@@ -798,19 +798,16 @@ def _loans_of(e, typ):
 
 
 def _loans_release(e, owned, gen):
-    """Statement: the loans a value of the owned type `owned` holds end in `gen` (each the borrow of its root
-    registered where the value was made, by its id): the value is dropped, forgotten or replaced."""
+    """Statement: the loans a value of the owned type `owned` holds end in `gen` (each by its id, every stake of it:
+    registered where the value was made, a landing's other arrivals' joined since): the value is dropped, forgotten
+    or replaced."""
     return e.foreach(
         _loans_of(e, owned),
         "__lo",
         e.seq(
             e.let(
                 "__lun",
-                e.call_m(
-                    tr(e),
-                    "unborrow",
-                    e.rec(p("gen", gen), p("root", e.fld(e.v("__lo"), "root")), p("id", e.fld(e.v("__lo"), "id"))),
-                ),
+                e.call_m(tr(e), "unborrow_all", e.rec(p("gen", gen), p("id", e.fld(e.v("__lo"), "id")))),
             )
         ),
     )

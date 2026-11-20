@@ -10,7 +10,11 @@ are handles over the same pointer representation, and a type's identity is its o
 neither the pointer type nor the other vec type takes the value for its own.
 
 vec-test-err-temp.atz (mode `err_temp`) must fail to build: `if c { v.at(i) } else { -1 }`, the element uncast: the
-`if` is the element's borrow type, and a temporary (the second arm) has no place to borrow."""
+`if` is the element's borrow type, and a temporary (the second arm) has no place to borrow.
+
+vec-test-err-set.atz (mode `err_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a plain
+heap place reached through the vec) holds a shared reservation of the vec until the assignment consumes it, and the
+push in the value block mutates the vec while it stands (the push could move the elements)."""
 
 from ..root_mode import APP, root_mode_finish
 from .. import apps
@@ -18,6 +22,7 @@ from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 
 ERR_CAST = "err_cast"
 ERR_TEMP = "err_temp"
+ERR_SET = "err_set"
 
 COUNT = 100
 MESSAGE = b"hi"
@@ -198,6 +203,19 @@ def module(e, mode):
                     e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(0)),
                     method("v", "at", e.n(0)),
                     e.mb.as_(e.n(-1), _lo(e, "t_i32")),
+                ),
+            ),
+            e.ret(e.n(0)),
+        )
+    elif mode == ERR_SET:
+        body = e.seq(
+            e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
+            method("v", "push", e.n(1)),
+            e.mb.set(
+                method("v", "at", e.n(0)),
+                e.mb.labeled(
+                    "__blk",
+                    e.seq(method("v", "push", e.n(1)), e.mb.return_to("__blk", e.mb.as_(e.n(5), _lo(e, "t_i32")))),
                 ),
             ),
             e.ret(e.n(0)),

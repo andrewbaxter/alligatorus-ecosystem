@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/landing-test-err-same-set.atz",
+  "mode": "build_fail"
+}

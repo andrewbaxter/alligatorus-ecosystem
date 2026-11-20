@@ -339,16 +339,6 @@ def drop_value(e, cv):
     return e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", cv)))
 
 
-def const_str(e, cv):
-    return bim(
-        e,
-        e.mb.eval_aspect_string_const(),
-        "get",
-        lookup_v(e, xx(e), cve_type(e, cv), e.mb.eval_aspect_string_const()),
-        cve_value(e, cv),
-    )
-
-
 def dispatch(e, own_ids, fallback):
     branches = []
     for id_ in own_ids:
@@ -363,10 +353,6 @@ def tr(e):
 
 def _mkind_t(e):
     return e.lower(e.fld(e.v("values"), "mkind_i"))
-
-
-def deref_t_v(e):
-    return e.v("deref_t")
 
 
 def path_t(e):
@@ -545,10 +531,9 @@ def loans_end(e, loans):
                 "__len",
                 e.call_m(
                     tr(e),
-                    "unborrow",
+                    "unborrow_all",
                     e.rec(
                         p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
-                        p("root", e.fld(e.v("__le"), "root")),
                         p("id", e.fld(e.v("__le"), "id")),
                     ),
                 ),
@@ -600,10 +585,6 @@ def origin_root(e, origin):
     return e.fld(e.fld(origin, "value"), "root")
 
 
-def origin_gen(e, origin):
-    return e.fld(e.fld(origin, "value"), "gen")
-
-
 def origin_via(e, origin):
     """The payload bindings the provenance `origin` (one that has a root) reaches its root through."""
     return e.fld(e.fld(origin, "value"), "via")
@@ -618,28 +599,52 @@ def has_owned(e, owned):
     return e.fld(owned, "is_some")
 
 
-def _unreserve(e, origin, held):
-    """Statement: reservation `held` of the reference with provenance `origin` ends (nothing when `held` is none: no
+def _unreserve(e, held):
+    """Statement: reservation `held` (an option) ends, every stake of it (nothing when `held` is none: no
     reservation)."""
     return e.if_only(
         e.fld(held, "is_some"),
-        e.seq(
-            e.let(
-                "__rel",
+        e.seq(e.let("__rel", e.call_m(tr(e), "unreserve", e.rec(p("id", e.fld(held, "value")))))),
+    )
+
+
+def promote_m(e, origin, held, path, kind, how, ret_inner):
+    """Statement value: the reference with provenance `origin` (one with a root) at `path`, holding reservation `held`
+    (an option: none for a root's own reference, an owned binding's), becomes a borrow at `kind` (`how`: an argument,
+    a receiver, carried) checked against the live borrows (tracker `borrow_as`), under the reservation's own id (the
+    type goes on naming it) or, holding none, a new one; the id."""
+    return e.seq(
+        e.let("__pid", e.if_else(e.fld(held, "is_some"), e.fld(held, "value"), e.call_m(tr(e), "next_id", e.tup()))),
+        e.let(
+            "__pb",
+            unwrap_m(
+                e,
                 e.call_m(
                     tr(e),
-                    "unreserve",
-                    e.rec(p("root", origin_root(e, origin)), p("id", e.fld(held, "value"))),
+                    "borrow_as",
+                    e.rec(
+                        p("loc", loc(e)),
+                        p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                        p("from", held),
+                        p("to", e.v("__pid")),
+                        p("root", origin_root(e, origin)),
+                        p("path", path),
+                        p("kind", kind),
+                        p("via", origin_via(e, origin)),
+                        p("how", e.s(how)),
+                    ),
                 ),
-            )
+                ret_inner,
+            ),
         ),
+        e.ret(e.v("__pid")),
     )
 
 
 def reservation_end(e, typ):
     """Statement: the reservation the borrow type `typ` holds ends (nothing when it holds none): its value is consumed
     by host code deriving another borrow from its provenance (which registers its own when bound)."""
-    return _unreserve(e, lb_acc(e, typ, "origin"), lb_acc(e, typ, "held"))
+    return _unreserve(e, lb_acc(e, typ, "held"))
 
 
 def is_output(e, io_level):
@@ -1101,7 +1106,7 @@ def _braw(e, x):
                             "raw call",
                         ),
                     ),
-                    _unreserve(e, in_(e, "origin"), in_(e, "held")),
+                    _unreserve(e, in_(e, "held")),
                     e.ret(ok_cve(e, retag_m(e, in_(e, "self"), in_(e, "under"), cve_t(e)))),
                 ),
             ),
@@ -1462,11 +1467,11 @@ def _host_fns(e, x):
     # h_wrap({xx, loc, r, cap, origin, path, key, held, loans}): the result `r` of a field access, element
     # access or match on a reference, given the reference's provenance: a bound method becomes a tracked method
     # (`lmeth`), a borrow place a reference at the path extended by `key` (its kind narrowed to `cap`), any other
-    # runtime place a plain reference at that path when there is a root or the access is shared (one that binds
-    # tracked when it is a pointer to a borrow place, as a container's `get` yields: values.atz's `deref_i`), a
-    # runtime temporary that drops an error (a borrow needs a place), else itself (a constant stays what it is, a
-    # temporary that does not drop is a plain value). A reference that would bind tracked holds a reservation from
-    # here on: the reference's own (`held`, passed down a chain of accesses) or a new one. The loans the accessed
+    # runtime place a plain reference at that path (an owned part a borrow of its owner at the path), a runtime
+    # temporary that drops an error (a borrow needs a place), else itself (a constant stays what it is, a temporary
+    # that does not drop is a plain value). A reference to a place with a root holds a reservation from here on,
+    # derived from the accessed reference's (`held`, ended here: a chain of accesses narrows one reservation to the
+    # part reached) or new for a root's own reference (an owned binding's). The loans the accessed
     # reference holds (`loans`: a `lifetimes.call_of` result's, consumed by the access) are the result's when it is a
     # reference (or a tracked method), ending where it ends (consumed, assigned through, bound, dropped), and end here
     # when it is a plain value (a match arm binding nothing ends them in that arm: a payload-less variant's payload is
@@ -1493,9 +1498,10 @@ def _host_fns(e, x):
 
     def hold(tracked, path):
         """Expression (in h_wrap): the reservation the wrapped reference holds when it would bind tracked (`tracked`)
-        and has a root: a new one of the access's path `path` (the one passed in, of the path the access started
-        from, ends: the reference it came from is consumed by this access, so what stays reserved is only the part
-        reached); otherwise none, and the one passed in ends (a plain result is a copy nothing checks).
+        and has a root: a new one derived from the one passed in (tracker `derive`: a shared stake on the access's
+        path `path`, and the stakes on the other roots the reference borrows, a block landing's, narrowed by the
+        access's key), which ends (the reference it came from is consumed by this access, so what stays reserved is
+        only the part reached); otherwise none, and the one passed in ends (a plain result is a copy nothing checks).
         """
         return e.if_else(
             and_b(
@@ -1506,25 +1512,33 @@ def _host_fns(e, x):
             e.mb.labeled(
                 "hn",
                 e.seq(
-                    _unreserve(e, a(e, "origin"), a(e, "held")),
-                    e.mb.return_to(
-                        "hn",
-                        e.opt_some(
-                            int_t(e),
-                            load_held(
-                                e,
-                                e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
-                                origin_root(e, a(e, "origin")),
-                                path,
+                    e.let("__hd", e.call_m(tr(e), "next_id", e.tup())),
+                    e.let(
+                        "__hdr",
+                        e.call_m(
+                            tr(e),
+                            "derive",
+                            e.rec(
+                                p("loc", loc(e)),
+                                p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                p("from", a(e, "held")),
+                                p("id", e.v("__hd")),
+                                p("root", origin_root(e, a(e, "origin"))),
+                                p("path", path),
+                                p("kind", bk(e, False)),
+                                p("ext", _path_add(e, empty_path(e), a(e, "key"))),
+                                p("how", e.s("reached")),
                             ),
                         ),
                     ),
+                    _unreserve(e, a(e, "held")),
+                    e.mb.return_to("hn", e.opt_some(int_t(e), e.v("__hd"))),
                 ),
             ),
             e.mb.labeled(
                 "hz",
                 e.seq(
-                    _unreserve(e, a(e, "origin"), a(e, "held")),
+                    _unreserve(e, a(e, "held")),
                     e.mb.return_to("hz", e.opt_none(int_t(e))),
                 ),
             ),
@@ -1673,49 +1687,10 @@ def _host_fns(e, x):
                     ),
                 ),
             ),
-            # A pointer to a borrow place (values.atz's `deref_i`: a container's accessor yielding the element's
-            # borrow type through a pointer) is that borrow: the pointer is its representation.
-            e.let("deref_t", e.lower(e.fld(e.v("values"), "deref_i"))),
-            e.let(
-                "to_borrow",
-                and_b(
-                    e,
-                    has_b(e, xx(e), e.v("rt"), deref_t_v(e)),
-                    has(
-                        e,
-                        xx(e),
-                        bim0(e, deref_t_v(e), "pointee", lookup_v(e, xx(e), e.v("rt"), deref_t_v(e))),
-                        "lb_m",
-                    ),
-                ),
-            ),
-            e.if_only(
-                and_b(e, e.v("to_borrow"), e.v("reached")),
-                e.seq(
-                    e.let("pte", bim0(e, deref_t_v(e), "pointee", lookup_v(e, xx(e), e.v("rt"), deref_t_v(e)))),
-                    e.let("h5", hold(e.b(True), e.v("npath"))),
-                    ret_m(
-                        e,
-                        retag(
-                            e,
-                            a(e, "r"),
-                            lb(
-                                e,
-                                kind_min(e, a(e, "cap"), lb_acc(e, e.v("pte"), "kind")),
-                                lb_acc(e, e.v("pte"), "under"),
-                                lb_acc(e, e.v("pte"), "owned"),
-                                e.b(False),
-                                a(e, "origin"),
-                                e.v("npath"),
-                                e.v("h5"),
-                                loans=a(e, "loans"),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
             # Any other runtime place reached from a root is a place of it: a plain reference to it at the path (its
-            # address); a temporary (a value computed or loaded from it) that does not drop is a plain value.
+            # address), holding a shared reservation of the place until it is consumed (a derived borrow of a plain
+            # heap element: `v.at(0) = { v.push(1); 5 }` is refused, the push would move the place); a temporary (a
+            # value computed or loaded from it) that does not drop is a plain value.
             e.if_only(
                 and_b(
                     e,
@@ -1723,7 +1698,7 @@ def _host_fns(e, x):
                     and_b(e, has_addr(e, e.v("rt")), is_place(e, e.v("rt"), a(e, "r"))),
                 ),
                 e.seq(
-                    e.let("h2", hold(e.b(False), e.v("npath"))),
+                    e.let("h2", hold(e.b(True), e.v("npath"))),
                     ret_m(
                         e,
                         retag(
@@ -1769,7 +1744,7 @@ def _host_fns(e, x):
                 ),
             ),
             # a plain value: nothing reached from the reference outlives the access
-            _unreserve(e, a(e, "origin"), a(e, "held")),
+            _unreserve(e, a(e, "held")),
             loans_end(e, a(e, "loans")),
             e.ret(a(e, "r")),
         ),
@@ -1826,12 +1801,15 @@ def _lborrow(e, x):
     written as such (`destructor.ref/mut`, a cast, a container's pointee type), which binds as a tracked borrow; a
     reference derived from another (a field, an element) must be cast to a kind before it binds, unless it is plain (no
     owned type), which binds a copy. A plain value of the under type never converts to one (borrows come only from owned
-    values; the sys layers' `lbun` makes a raw pointer or host handle a borrow). It has the runtime representation of
-    `under`. `held` is the reservation the reference holds while it is a value (an option): a shared borrow of its place
-    that refuses mutable uses and borrows by others, made where the reference is (h_wrap, loading a borrow binding),
-    passed down a chain of accesses, and ended when the value is consumed (`consume_dynamic`), converted (a cast), bound
-    (the binding borrows at its kind) or dropped. Its own uses are checked against the other borrows: a mutable use
-    through the reference is allowed while only its reservation stands (two-phase).
+    values; the sys layers' `lbun` makes a raw pointer or host handle a borrow). Its value is the pointer to the place
+    (`lb_ptr_t`). `held` is the reservation the reference holds while it is a value (an option): a borrow of its
+    place (shared for one a load makes, of the cast's kind for one a cast makes) that refuses conflicting uses and
+    borrows by others, made where the reference is (h_wrap, loading a borrow binding, a cast), derived down a chain of
+    accesses and casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a
+    cast), bound (the binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation
+    covers: a block landing's covers every arrival's root (`land`), while its type names the first arrival's. Its own
+    uses are checked against the other borrows: a mutable use through the reference is allowed while only its
+    reservation stands (two-phase).
     """
     br_t = e.mb.types_bind_result()
     fields = [
@@ -1856,7 +1834,7 @@ def _lborrow(e, x):
 
     def release():
         """Statement: the reservation ends (the value is consumed, converted, bound or dropped)."""
-        return _unreserve(e, in_(e, "origin"), in_(e, "held"))
+        return _unreserve(e, in_(e, "held"))
 
     def release_to(dest):
         """Statements of a conversion to `dest`: the reservation ends, and the loans too when `dest` is a function's
@@ -1892,14 +1870,35 @@ def _lborrow(e, x):
         )
 
     def derived_held(kind):
-        """The reservation a borrow of `kind` derived from this reference by a cast holds (`cast_held`: of this
-        reference's path of its root, at the cast's kind; none for a reference with no root). The source's own ends
-        as the derived one takes over (`release_to`): the derived borrow exists as a value from the cast on, so until
-        it is consumed the root is not used in a way it excludes (`f(m as mut, marker(m))` with `m` a borrow
-        binding)."""
+        """The reservation a borrow of `kind` derived from this reference by a cast holds (tracker `derive`: a stake
+        on this reference's path of its root at the cast's kind, and this reference's stakes on any other root as they
+        are; none for a reference with no root). The source's own ends as the derived one takes over (`release_to`):
+        the derived borrow exists as a value from the cast on, so until it is consumed the root is not used in a way
+        it excludes (`f(m as mut, marker(m))` with `m` a borrow binding)."""
         return e.if_else(
             has_origin(e, in_(e, "origin")),
-            cast_held(e, kind, origin_root(e, in_(e, "origin")), in_(e, "path")),
+            e.seq(
+                e.let("__dh", e.call_m(tr(e), "next_id", e.tup())),
+                e.let(
+                    "__dhr",
+                    e.call_m(
+                        tr(e),
+                        "derive",
+                        e.rec(
+                            p("loc", loc(e)),
+                            p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                            p("from", in_(e, "held")),
+                            p("id", e.v("__dh")),
+                            p("root", origin_root(e, in_(e, "origin"))),
+                            p("path", in_(e, "path")),
+                            p("kind", kind),
+                            p("ext", empty_path(e)),
+                            p("how", e.s("cast")),
+                        ),
+                    ),
+                ),
+                e.ret(e.opt_some(int_t(e), e.v("__dh"))),
+            ),
             e.opt_none(int_t(e)),
         )
 
@@ -1941,66 +1940,184 @@ def _lborrow(e, x):
             ),
         )
 
-    def same_held():
-        """Whether this reference holds the reservation `dest_type` names (the landing's first arrival)."""
+    def dest_lends():
+        """Whether `dest_type` is a block's landing (or another value's type) whose loans carry: one holding no
+        reservation of its own (no root: a lifetime function's result) but loans, named by its type."""
+        d = a(e, "dest_type")
         return and_b(
             e,
-            dest_holds(),
+            is_lb(e, d),
             and_b(
                 e,
-                e.fld(in_(e, "held"), "is_some"),
-                e.eq(e.fld(in_(e, "held"), "value"), e.fld(lb_acc(e, a(e, "dest_type"), "held"), "value")),
+                e.not_(e.fld(lb_acc(e, d, "held"), "is_some")),
+                e.not_(e.eq(e.fld(lb_acc(e, d, "loans"), "len"), e.int_of(0))),
             ),
         )
 
-    def release_landing():
-        """Statements of a conversion to `dest_type`: this reference's reservation ends (`release_to`), except that
-        a block's landing (`dest_holds`) holds the reservation its type names until the landing value is consumed:
-        the first arrival keeps its own (the carried borrow), another arrival's ends and the landing's is
-        registered in its generation (of the landing's root and path, at its kind: the reservation the landing
-        value's type names, ended wherever it was registered when that value is consumed)."""
+    def carrier():
+        """Expression: the reservation a landing `dest_type` carries other arrivals' borrows under: the one its type
+        names, else its first loan's."""
+        d = a(e, "dest_type")
+        return e.if_else(
+            e.fld(lb_acc(e, d, "held"), "is_some"),
+            e.fld(lb_acc(e, d, "held"), "value"),
+            e.fld(e.call_m(lb_acc(e, d, "loans"), "get", e.int_of(0)), "id"),
+        )
+
+    def same_held():
+        """Whether this reference holds what `dest_type` names (the landing's first arrival, converted to its own
+        type again): the reservation, or (holding none) the loans (the first loan's id: a loan's id is one value's).
+        """
+        d = a(e, "dest_type")
+        return or_b(
+            e,
+            and_b(
+                e,
+                dest_holds(),
+                and_b(
+                    e,
+                    e.fld(in_(e, "held"), "is_some"),
+                    e.eq(e.fld(in_(e, "held"), "value"), e.fld(lb_acc(e, d, "held"), "value")),
+                ),
+            ),
+            and_b(
+                e,
+                dest_lends(),
+                and_b(
+                    e,
+                    e.not_(e.fld(in_(e, "held"), "is_some")),
+                    and_b(
+                        e,
+                        e.not_(e.eq(e.fld(in_(e, "loans"), "len"), e.int_of(0))),
+                        e.eq(
+                            e.fld(e.call_m(in_(e, "loans"), "get", e.int_of(0)), "id"),
+                            e.fld(e.call_m(lb_acc(e, d, "loans"), "get", e.int_of(0)), "id"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    def land():
+        """Statements of a conversion to `dest_type`: this reference's reservation ends (`release_to`), except at a
+        block's landing (or another value's type: an `if`'s later arm converted to the first's), which is typed by its
+        first arrival and holds what that type names until the landing value is consumed: the first arrival keeps
+        its own (`same_held`); another arrival's stakes (its reservation's, on its own root and any it borrows
+        besides, and its loans') join the landing's under the id the landing's type names (its reservation, `dest_holds`,
+        else its first loan's, `dest_lends`: tracker `adopt`, which registers the union in every generation holding
+        it), so the landing value borrows every arrival's roots for as long as it lives (the first of them to drop
+        is refused), and the arrival's own reservation and loans end. A landing whose reference carries a level is
+        not held (what it borrows lives in the caller): the arrival's reservation ends."""
         dest = a(e, "dest_type")
         return e.if_only(
             e.not_(same_held()),
-            e.seq(
-                release_to(dest),
-                e.if_only(
-                    dest_holds(),
-                    e.seq(
-                        e.let(
-                            "__lh",
+            e.if_else(
+                and_b(
+                    e,
+                    e.not_(is_output(e, lb_acc(e, dest, "level"))),
+                    or_b(e, dest_holds(), dest_lends()),
+                ),
+                e.seq(
+                    e.let(
+                        "__lad",
+                        unwrap_m(
+                            e,
                             e.call_m(
                                 tr(e),
-                                "reserve",
+                                "adopt",
                                 e.rec(
                                     p("loc", loc(e)),
                                     p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
-                                    p("root", origin_root(e, lb_acc(e, dest, "origin"))),
-                                    p("path", lb_acc(e, dest, "path")),
+                                    p("into", carrier()),
+                                    p(
+                                        "from",
+                                        e.if_else(
+                                            and_b(e, has_origin(e, in_(e, "origin")), e.fld(in_(e, "held"), "is_some")),
+                                            e.opt_some(
+                                                e.rec(p("id", int_t(e)), p("root", int_t(e))),
+                                                e.rec(
+                                                    p("id", e.fld(in_(e, "held"), "value")),
+                                                    p("root", origin_root(e, in_(e, "origin"))),
+                                                ),
+                                            ),
+                                            e.opt_none(e.rec(p("id", int_t(e)), p("root", int_t(e)))),
+                                        ),
+                                    ),
                                     p("kind", lb_acc(e, dest, "kind")),
-                                    p("id", e.fld(lb_acc(e, dest, "held"), "value")),
+                                    p(
+                                        "via",
+                                        e.if_else(
+                                            has_origin(e, in_(e, "origin")),
+                                            origin_via(e, in_(e, "origin")),
+                                            e.list_new(int_t(e)),
+                                        ),
+                                    ),
+                                    p("loans", in_(e, "loans")),
                                 ),
                             ),
-                        )
+                            cve_t(e),
+                        ),
                     ),
+                    release_all(),
                 ),
+                release_to(dest),
             ),
         )
 
     def to_out(derived):
         """The type a cast to `dest_type` yields: the destination itself when it is a function's output (a
         function-level return's value, checked above: it carries the output typing, not a provenance) or a block's
-        landing (`dest_names`: the value holds the reservation the landing's type names when it is held,
-        `release_landing`, and none else: a derived one would go unnamed), else the derived borrow `derived`."""
+        landing (`dest_names`, `dest_lends`: the value holds what the landing's type names, `land`, and nothing else: a
+        derived reservation would go unnamed), else the derived borrow `derived`."""
         return e.if_else(
             or_b(
                 e,
                 and_b(e, is_lb(e, a(e, "dest_type")), is_output(e, lb_acc(e, a(e, "dest_type"), "level"))),
-                dest_names(),
+                or_b(e, dest_names(), dest_lends()),
             ),
             a(e, "dest_type"),
             derived,
         )
+
+    def to_plain(what):
+        """Statements (in a method yielding an eresult of a code value): the reference becomes a plain value of its
+        under (a cast to the under or to what it converts to; a runtime operand, `consume_dynamic`): refused for a
+        reference to an owned thing with a root (the plain value could outlive the borrow) and for an under that
+        drops (the copy would drop it again: a field is used through the borrow, or the value moved out of its owner);
+        else a shared use (`what`), then the reservation and the loans end."""
+        return [
+            e.if_only(
+                and_b(e, has_owned(e, in_(e, "owned")), has_origin(e, in_(e, "origin"))),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        plain_refused(e, e.fld(in_(e, "owned"), "value"), under()),
+                    ),
+                ),
+            ),
+            e.if_only(
+                has_b(e, xx(e), under(), drop_i(e)),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s("borrow: a reference to "),
+                            ty_desc(e, under()),
+                            e.s(
+                                " (which drops) cannot become a plain copy of it: use its fields through the reference,"
+                                " or move the value out of its owner"
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.let("__u2", use_(bk(e, False), cve_t(e), what)),
+            release_all(),
+        ]
 
     def upcast_borrow(dest):
         """The borrow type `dest` (over a type this under converts to) with this reference's provenance."""
@@ -2336,7 +2453,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
-                    release_landing(),
+                    land(),
                     ret_m(
                         e,
                         ok_cve(
@@ -2362,7 +2479,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
-                    release_landing(),
+                    land(),
                     # an element view's place is the viewed type's, an owner's under is what it reads as (the
                     # same place: the pointer as it is); another under converts, the converted value's place
                     # borrowed
@@ -2403,39 +2520,7 @@ def _lborrow(e, x):
                     ),
                 ),
             ),
-            e.if_only(
-                and_b(e, has_owned(e, in_(e, "owned")), has_origin(e, in_(e, "origin"))),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        plain_refused(e, e.fld(in_(e, "owned"), "value"), under()),
-                    ),
-                ),
-            ),
-            # A borrow of a value that drops is never a plain copy of it (the copy would drop it again): a field is
-            # used through the borrow, or the value moved out of its owner.
-            e.if_only(
-                has_b(e, xx(e), under(), drop_i(e)),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        e.cat(
-                            e.s("borrow: a reference to "),
-                            ty_desc(e, under()),
-                            e.s(
-                                " (which drops) cannot become a plain copy of it: use its fields through the reference,"
-                                " or move the value out of its owner"
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            e.let("__u2", use_(bk(e, False), cve_t(e), "borrow to under")),
-            release_all(),
+            *to_plain("borrow to under"),
             e.let("v", lb_deref_m(e, under(), a(e, "cv"), cve_t(e))),
             e.if_only(
                 is_equal(e, xx(e), under(), a(e, "dest_type")),
@@ -2473,10 +2558,12 @@ def _lborrow(e, x):
             p("escape", escape_refused(e, outer(e))),
         )
     )
-    # A block's result leaving the block (values.atz's `carry_i`): a borrow of its place at its kind, registered
-    # before the block's bindings drop (its own reservation ends: the borrow replaces it) and held by the carried
-    # value, so a root the block drops refuses to drop while the result borrows it; the landing is typed by its first
-    # arrival, so the landing value goes on holding it (the cast's `release_landing`) until it is consumed.
+    # A block's result leaving the block (values.atz's `carry_i`): its reservation becomes a borrow of its place at
+    # its kind (`promote_m`, checked), registered before the block's bindings drop and held by the carried value
+    # under the id its type already names (a later arrival is converted to the landing's type first, so it holds
+    # the landing's reservation here: promoting in place keeps the type and the tracker in step), so a root the
+    # block drops refuses to drop while the result borrows it; the landing value goes on holding it (the cast's
+    # `land`) until it is consumed.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2485,26 +2572,10 @@ def _lborrow(e, x):
                 "carry",
                 body(
                     e,
-                    release(),
-                    e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     e.let(
-                        "__b",
-                        unwrap_m(
-                            e,
-                            e.call_m(
-                                tr(e),
-                                "borrow",
-                                e.rec(
-                                    p("loc", loc(e)),
-                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
-                                    p("root", origin_root(e, in_(e, "origin"))),
-                                    p("path", in_(e, "path")),
-                                    p("kind", in_(e, "kind")),
-                                    p("id", e.v("id")),
-                                    p("via", origin_via(e, in_(e, "origin"))),
-                                ),
-                            ),
-                            cve_t(e),
+                        "id",
+                        promote_m(
+                            e, in_(e, "origin"), in_(e, "held"), in_(e, "path"), in_(e, "kind"), "carried", cve_t(e)
                         ),
                     ),
                     e.ret(
@@ -2533,10 +2604,9 @@ def _lborrow(e, x):
             ),
         )
     )
-    # An argument of a call: a borrow of its place at its kind, registered for the call (checked against the live
-    # borrows, the call's earlier arguments' among them), ended once the call has all its arguments. The reservation
-    # the converted argument holds (an owned binding's reference converted to the parameter reserves it) ends as the
-    # hold takes its place.
+    # An argument of a call: its reservation (an owned binding's reference converted to the parameter reserves it)
+    # becomes a borrow of its place at its kind for the call (`promote_m`: checked against the live borrows, the
+    # call's earlier arguments' among them), ended once the call has all its arguments.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2545,25 +2615,15 @@ def _lborrow(e, x):
                 "arg_hold",
                 body(
                     e,
-                    _unreserve(e, in_(e, "origin"), in_(e, "held")),
-                    e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     e.let(
-                        "__b",
-                        unwrap_m(
+                        "id",
+                        promote_m(
                             e,
-                            e.call_m(
-                                tr(e),
-                                "borrow",
-                                e.rec(
-                                    p("loc", loc(e)),
-                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
-                                    p("root", origin_root(e, in_(e, "origin"))),
-                                    p("path", in_(e, "path")),
-                                    p("kind", in_(e, "kind")),
-                                    p("id", e.v("id")),
-                                    p("via", origin_via(e, in_(e, "origin"))),
-                                ),
-                            ),
+                            in_(e, "origin"),
+                            in_(e, "held"),
+                            in_(e, "path"),
+                            in_(e, "kind"),
+                            "argument",
                             e.mb.types_int_box(),
                         ),
                     ),
@@ -2574,18 +2634,7 @@ def _lborrow(e, x):
                 "arg_release",
                 body(
                     e,
-                    e.let(
-                        "__n",
-                        e.call_m(
-                            tr(e),
-                            "unborrow",
-                            e.rec(
-                                p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
-                                p("root", origin_root(e, in_(e, "origin"))),
-                                p("id", a(e, "id")),
-                            ),
-                        ),
-                    ),
+                    e.let("__n", e.call_m(tr(e), "unreserve", e.rec(p("id", a(e, "id"))))),
                     e.ret(e.int_of(0)),
                 ),
             ),
@@ -2895,6 +2944,8 @@ def _lborrow(e, x):
                     e.if_only(e.v("__lcp"), ret_m(e, e.eresult_ok(br_t, e.v("r")))),
                     e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
+                    # the binding borrows what the reference's reservation covered (its root at the reference's kind,
+                    # and a landing's other roots), under its own id
                     e.if_only(
                         has_origin(e, in_(e, "origin")),
                         e.seq(
@@ -2904,15 +2955,17 @@ def _lborrow(e, x):
                                     e,
                                     e.call_m(
                                         tr(e),
-                                        "borrow",
+                                        "borrow_as",
                                         e.rec(
                                             p("loc", loc(e)),
                                             p("gen", e.v("gen")),
+                                            p("from", in_(e, "held")),
+                                            p("to", e.v("id")),
                                             p("root", origin_root(e, in_(e, "origin"))),
                                             p("path", in_(e, "path")),
                                             p("kind", in_(e, "kind")),
-                                            p("id", e.v("id")),
                                             p("via", origin_via(e, in_(e, "origin"))),
+                                            p("how", e.s("bound")),
                                         ),
                                     ),
                                     br_t,
@@ -2992,7 +3045,8 @@ def _lborrow(e, x):
             ),
         )
     )
-    # Consuming the value (it becomes a runtime operand) ends its reservation; the under type converts it.
+    # Consuming the value (it becomes a runtime operand) is a plain use of it (`to_plain`: the same refusals as the
+    # cast to the under); the under type converts it.
     consume_t = asp_iface(e, "consume_dynamic")
     x.append(
         e.impl_interface(
@@ -3002,7 +3056,7 @@ def _lborrow(e, x):
                 "to_dynamic",
                 body(
                     e,
-                    release_all(),
+                    *to_plain("borrow operand"),
                     e.let("v", lb_deref_m(e, under(), a(e, "cv"), cve_t(e))),
                     e.ret(
                         bim(
@@ -3011,28 +3065,6 @@ def _lborrow(e, x):
                             "to_dynamic",
                             lookup_v(e, xx(e), under(), consume_t),
                             rec_xl(e, p("cv", e.v("v"))),
-                        )
-                    ),
-                ),
-            ),
-        )
-    )
-    dynamic_t = asp_iface(e, "dynamic")
-    x.append(
-        e.impl_interface(
-            e.v("lborrow"),
-            dynamic_t,
-            p(
-                "jvm_class",
-                body(
-                    e,
-                    e.ret(
-                        bim(
-                            e,
-                            dynamic_t,
-                            "jvm_class",
-                            lookup_v(e, e.v("arg"), in_(e, "under"), dynamic_t),
-                            e.v("arg"),
                         )
                     ),
                 ),
@@ -3166,35 +3198,21 @@ def _lbb_impl(e, x):
                                 "__n",
                                 e.call_m(
                                     tr(e),
-                                    "unborrow",
-                                    e.rec(
-                                        p("gen", in_(e, "gen")),
-                                        p("root", origin_root(e, lb_f("origin"))),
-                                        p("id", in_(e, "id")),
-                                    ),
+                                    "unborrow_all",
+                                    e.rec(p("gen", in_(e, "gen")), p("id", in_(e, "id"))),
                                 ),
                             )
                         ),
                     ),
-                    # its loans end (each on its root, by its own id; `lids` in the loans' order)
-                    e.let("__lj", e.rec(p("v", e.int_of(0)))),
+                    # its loans end (each by its own id, every stake of it)
                     e.foreach(
-                        lb_f("loans"),
-                        "__ln",
+                        in_(e, "lids"),
+                        "__li",
                         e.seq(
                             e.let(
                                 "__ln_n",
-                                e.call_m(
-                                    tr(e),
-                                    "unborrow",
-                                    e.rec(
-                                        p("gen", in_(e, "gen")),
-                                        p("root", e.fld(e.v("__ln"), "root")),
-                                        p("id", e.call_m(in_(e, "lids"), "get", e.fld(e.v("__lj"), "v"))),
-                                    ),
-                                ),
-                            ),
-                            e.incr(e.fld(e.v("__lj"), "v")),
+                                e.call_m(tr(e), "unborrow_all", e.rec(p("gen", in_(e, "gen")), p("id", e.v("__li")))),
+                            )
                         ),
                     ),
                     e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e)))),
@@ -3572,24 +3590,26 @@ def _lmeth(e, x):
                             ),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(ms_is(e, e.v("sk"), "inherit")),
-                        e.seq(
-                            e.let(
-                                "__u",
-                                use_m(
+                    # the receiver is held as a borrow at the method's self kind for the call (`promote_m`: checked
+                    # against the live borrows, the arguments' among them, so `x.m(x as ref)` with a `mut` self is
+                    # refused), under its reservation or a new one (`rh`); the result derives from it or ends it below
+                    e.let(
+                        "rh",
+                        e.if_else(
+                            and_b(e, e.not_(ms_is(e, e.v("sk"), "inherit")), has_origin(e, in_(e, "origin"))),
+                            e.opt_some(
+                                int_t(e),
+                                promote_m(
                                     e,
                                     in_(e, "origin"),
-                                    in_(e, "path"),
-                                    e.if_else(
-                                        ms_is(e, e.v("sk"), "mut"),
-                                        bk(e, True),
-                                        bk(e, False),
-                                    ),
                                     in_(e, "held"),
+                                    in_(e, "path"),
+                                    e.if_else(ms_is(e, e.v("sk"), "mut"), bk(e, True), bk(e, False)),
+                                    "receiver",
                                     cve_t(e),
                                 ),
-                            )
+                            ),
+                            in_(e, "held"),
                         ),
                     ),
                     e.let(
@@ -3612,7 +3632,7 @@ def _lmeth(e, x):
                     e.let("is_borrow", mr_is_borrow(e, e.fld(e.v("kinds"), "result"))),
                     e.if_only(
                         e.not_(e.v("is_borrow")),
-                        e.seq(_unreserve(e, in_(e, "origin"), in_(e, "held")), loans_end(e, in_(e, "loans"))),
+                        e.seq(_unreserve(e, e.v("rh")), loans_end(e, in_(e, "loans"))),
                     ),
                     *call_result(
                         e,
@@ -3625,7 +3645,7 @@ def _lmeth(e, x):
                                 in_(e, "origin"),
                                 in_(e, "path"),
                                 e.dstr("*"),
-                                in_(e, "held"),
+                                e.v("rh"),
                                 in_(e, "loans"),
                                 cve_t(e),
                             ),

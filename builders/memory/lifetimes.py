@@ -29,14 +29,19 @@ else `T` itself), every binding of an owner or a borrow is a root, and what is r
 (fields, elements, methods, `match`) carries the root and the path down from it; a mutable borrow excludes other
 borrows of a related path, a shared one excludes mutable ones, until the borrowing binding drops, and a root cannot
 be dropped, moved or reassigned while borrowed. In the tracker, a root (a tracked binding, by its id) has a list of
-live borrows per generation (borrow binding ids), each with a kind (`ref` or `mut`) and a path (the field names
-from the root down; "*" an element). `borrow` registers one, refusing it while a live borrow of a
-related path (one a prefix of the other) is mutable or the new one is; `use_check` makes the same test for a
-temporary use by the holder of a reservation (its own is not counted); `unborrow` ends one; `root_drop` refuses
-dropping, moving or reassigning a root while any borrow of it is live. A reservation (`reserve`) is a borrow registered
-without a check for a reference that exists as a value but is not bound yet (shared for a reference a load makes, of
-the cast's kind for one a cast to a borrow type makes): it refuses conflicting uses and borrows by others until the
-value is consumed (`unreserve` ends it in every generation it was copied into).
+live borrow ids per generation; a borrow id names a reservation, a set of stakes, each on one root with a kind (`ref`
+or `mut`) and a path (the field names from the root down; "*" an element): a reference's type names one id, the
+tracker knows what it covers (a block landing fed by two arms borrows both roots under the first arm's id, `adopt`).
+`borrow` registers one stake, refusing it while a live borrow of a related path (one a prefix of the other) is
+mutable or the new one is; `use_check` makes the same test for a temporary use by the holder of a reservation (its
+own is not counted); `unborrow` ends one stake, `unborrow_all` every stake of an id in a generation; `root_drop`
+refuses dropping, moving or reassigning a root while any borrow of it is live. A reservation (`reserve`) is a stake
+registered without a check for a reference that exists as a value but is not bound yet (shared for a reference a load
+makes, of the cast's kind for one a cast to a borrow type makes): it refuses conflicting uses and borrows by others
+until the value is consumed (`unreserve` ends it in every generation it was copied into); `derive` makes the
+reservation of a reference derived from another (a part reached, a cast: the stakes narrowed to the part), and
+`borrow_as` makes a reservation a checked borrow (bound, a call's argument or receiver, a block's carried result),
+under a new id or in place.
 
 Borrows come only from owned values: a plain `under` value (a plain local, parameter, field or temporary: one that
 does not drop) never converts to a borrow type, so nothing takes the address of a place no binding tracks. A plain
@@ -285,7 +290,8 @@ def _event(e, set_, gen):
 
 
 def _borrow_fns(e, x):
-    """`h_related(a, b)`: whether two paths overlap (equal up to the shorter one); `h_path_desc(path)`: its text."""
+    """`h_related(a, b)`: whether two paths overlap (equal up to the shorter one); `h_common(a, b)`: their common
+    prefix; `h_path_desc(path)`: its text."""
     fn_def(
         e,
         x,
@@ -326,6 +332,40 @@ def _borrow_fns(e, x):
             e.ret(e.eq(e.fld(e.v("ok"), "v"), e.int_of(1))),
         ),
     )
+    fn_def(e, x, TARGET, "h_common", e.rec(p("a", path_t(e)), p("b", path_t(e))), path_t(e))
+    fn_impl(
+        e,
+        x,
+        "h_common",
+        body(
+            e,
+            count_let(e, "nb"),
+            count_loop(e, "nb", a(e, "b")),
+            e.let("i", e.rec(p("v", e.int_of(0)))),
+            e.let("same", e.rec(p("v", e.int_of(1)))),
+            e.let("c", e.list_new(e.mb.types_constkey())),
+            e.foreach(
+                a(e, "a"),
+                "ca",
+                e.seq(
+                    e.if_only(
+                        and_b(
+                            e,
+                            e.eq(e.fld(e.v("same"), "v"), e.int_of(1)),
+                            e.mb.operator_lt(e.fld(e.v("i"), "v"), e.fld(e.v("nb"), "v")),
+                        ),
+                        e.if_else(
+                            e.eq(e.v("ca"), e.call_m(a(e, "b"), "get", e.fld(e.v("i"), "v"))),
+                            e.push(e.v("c"), e.v("ca")),
+                            e.mb.set(e.fld(e.v("same"), "v"), e.int_of(0)),
+                        ),
+                    ),
+                    e.incr(e.fld(e.v("i"), "v")),
+                ),
+            ),
+            e.ret(e.v("c")),
+        ),
+    )
     fn_def(e, x, TARGET, "h_path_desc", path_t(e), str_(e))
     fn_impl(
         e,
@@ -335,12 +375,25 @@ def _borrow_fns(e, x):
     )
 
 
+def _rkey(e, root, id_):
+    return e.cat(to_str(e, root), e.s("/"), to_str(e, id_))
+
+
 def _lset_borrows(e, x):
-    """The borrow tracker methods of the set (see the module doc). The live borrows of a root in a generation are a
-    list of borrow binding ids (`borrows`, keyed "gen/root"); a borrow's kind and path are kept by id (`bkinds`,
-    `bpaths`); `broots` lists the roots with a borrow list per generation, for copying a generation; `bgens` lists the
-    generations holding each id, for ending a reservation wherever it was copied."""
+    """The borrow tracker methods of the set (see the module doc). A reservation (one id) covers a set of stakes, each
+    a root, a path of it and a kind: a value's type names one id (its `held`), the tracker knows what the id covers,
+    so a value can borrow more than its own root (a block landing fed by two arms borrows both arms' roots, `adopt`)
+    while its type, fixed where it was first made, stays the same. The live borrow ids of a root in a generation are
+    a list (`borrows`, keyed "gen/root"); a stake's kind and path are keyed "root/id" (`bkinds`, `bpaths`); the roots
+    an id has a stake on are `bstakes` (by id); `blocs` and `bhows` (where and how an id was registered, for its
+    errors) are by id; `broots` lists the roots with a borrow list per generation, for copying a generation; `bgens`
+    lists the generations holding each id, for ending a reservation wherever it was copied."""
     eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
+    counter = [0]
+
+    def fresh(prefix):
+        counter[0] += 1
+        return prefix + str(counter[0])
 
     def ids_of(gen, root, bind):
         """Statements binding `bind` to the live borrow ids of `root` in `gen` (an empty list when none)."""
@@ -356,54 +409,68 @@ def _lset_borrows(e, x):
             ),
         ]
 
-    def kind_of(id_):
+    def kind_of(root, id_):
         return e.mb.as_(
-            e.call_m(in_(e, "bkinds"), "get", to_str(e, id_)),
+            e.call_m(in_(e, "bkinds"), "get", _rkey(e, root, id_)),
             e.lower(borrows.bkind_t(e)),
         )
 
-    def path_of(id_):
-        return e.call_m(in_(e, "bpaths"), "get", to_str(e, id_))
+    def path_of(root, id_):
+        return e.call_m(in_(e, "bpaths"), "get", _rkey(e, root, id_))
 
     def loc_of(id_):
         return e.call_m(in_(e, "blocs"), "get", to_str(e, id_))
 
-    def conflict_check(path, kind, loc_, except_, what, via):
-        """Statements leaving the method (label `m`) with an error for every live borrow in `ids` other than `except_`
-        (the user's own reservation, an option) and those in `via` (the payload bindings the user reaches the root
-        through: it derives from their borrows) that conflicts with a `kind` use of `path`.
+    def roots_of(id_):
+        """Expression: the roots reservation `id_` has a stake on (an empty list for an unknown id)."""
+        return e.if_else(
+            e.call_m(in_(e, "bstakes"), "has", to_str(e, id_)),
+            e.call_m(in_(e, "bstakes"), "get", to_str(e, id_)),
+            e.list_new(int_t(e)),
+        )
+
+    def has_stake(id_, root):
+        """Expression: whether reservation `id_` has a stake on `root`."""
+        v = fresh("__hs")
+        return tm.any_of(e, roots_of(id_), v, e.eq(e.v(v), root), v + "l")
+
+    def conflict_check(ids, root, path, kind, loc_, excepts, what, via):
+        """Statements leaving the method (label `m`) with an error for every live borrow in `ids` (the live ids of
+        `root`) other than those in `excepts` (the user's own reservations) and those in `via` (the payload bindings
+        the user reaches the root through: it derives from their borrows) that conflicts with a `kind` use of `path`.
         """
+        bid = fresh("__bid")
+        cc = fresh("__cc")
+        ex = fresh("__ex")
+        cv = fresh("__cv")
+        g3 = fresh("__g")
         loop = e.foreach(
-            e.v("ids"),
-            "bid",
+            e.v(ids),
+            bid,
             e.if_only(
                 and_b(
                     e,
                     e.not_(
                         or_b(
                             e,
-                            e.if_else(
-                                e.fld(except_, "is_some"),
-                                e.eq(e.v("bid"), e.fld(except_, "value")),
-                                e.b(False),
-                            ),
-                            tm.any_of(e, via, "__cv", e.eq(e.v("__cv"), e.v("bid")), "__cvh"),
+                            tm.any_of(e, excepts, ex, e.eq(e.v(ex), e.v(bid)), ex + "l"),
+                            tm.any_of(e, via, cv, e.eq(e.v(cv), e.v(bid)), cv + "l"),
                         )
                     ),
                     and_b(
                         e,
-                        hf_rec(e, "h_related", p("a", path_of(e.v("bid"))), p("b", path)),
+                        hf_rec(e, "h_related", p("a", path_of(root, e.v(bid))), p("b", path)),
                         or_b(
                             e,
                             borrows.is_mut(e, kind),
-                            borrows.is_mut(e, kind_of(e.v("bid"))),
+                            borrows.is_mut(e, kind_of(root, e.v(bid))),
                         ),
                     ),
                 ),
                 e.seq(
                     _err_add(
                         e,
-                        "__cc",
+                        cc,
                         loc_,
                         e.cat(
                             e.s("borrow: "),
@@ -411,53 +478,49 @@ def _lset_borrows(e, x):
                             e.s(" used "),
                             _kind_desc(e, kind),
                             e.s(" while "),
-                            hf(e, "h_path_desc", path_of(e.v("bid"))),
+                            hf(e, "h_path_desc", path_of(root, e.v(bid))),
                             e.s(" is borrowed "),
-                            _kind_desc(e, kind_of(e.v("bid"))),
+                            _kind_desc(e, kind_of(root, e.v(bid))),
                             e.s(" (by "),
                             what,
                             e.s(", root "),
-                            to_str(e, a(e, "root")),
-                            e.s(", except "),
-                            e.match_of(
-                                except_, "__ex", None, p("some", to_str(e, e.v("__ex"))), p("none", e.dstr("none"))
-                            ),
+                            to_str(e, root),
                             e.s(")"),
                         ),
                     ),
                     _err_add(
                         e,
-                        "__cc",
-                        loc_of(e.v("bid")),
+                        cc,
+                        loc_of(e.v(bid)),
                         e.cat(
                             e.s("borrow: "),
-                            hf(e, "h_path_desc", path_of(e.v("bid"))),
+                            hf(e, "h_path_desc", path_of(root, e.v(bid))),
                             e.s(" is borrowed here ("),
-                            e.call_m(in_(e, "bhows"), "get", to_str(e, e.v("bid"))),
+                            e.call_m(in_(e, "bhows"), "get", to_str(e, e.v(bid))),
                             e.s(" id "),
-                            to_str(e, e.v("bid")),
+                            to_str(e, e.v(bid)),
                             e.s(", use in gen "),
                             to_str(e, a(e, "gen")),
                             e.s("), still live at the conflicting use"),
                         ),
                     ),
                     e.foreach(
-                        e.call_m(in_(e, "bgens"), "get", to_str(e, e.v("bid"))),
-                        "__g3",
+                        e.call_m(in_(e, "bgens"), "get", to_str(e, e.v(bid))),
+                        g3,
                         e.seq(
                             _err_add(
                                 e,
-                                "__cc",
-                                loc_of(e.v("bid")),
-                                e.cat(e.s("registered in gen "), to_str(e, e.v("__g3"))),
+                                cc,
+                                loc_of(e.v(bid)),
+                                e.cat(e.s("registered in gen "), to_str(e, e.v(g3))),
                             ),
                             e.if_only(
-                                e.call_m(in_(e, "dropped"), "has", _lkey(e, e.v("__g3"), e.v("bid"))),
+                                e.call_m(in_(e, "dropped"), "has", _lkey(e, e.v(g3), e.v(bid))),
                                 _err_add(
                                     e,
-                                    "__cc",
-                                    loc_of(e.v("bid")),
-                                    e.cat(e.s("dropped in gen "), to_str(e, e.v("__g3"))),
+                                    cc,
+                                    loc_of(e.v(bid)),
+                                    e.cat(e.s("dropped in gen "), to_str(e, e.v(g3))),
                                 ),
                             ),
                         ),
@@ -465,31 +528,44 @@ def _lset_borrows(e, x):
                 ),
             ),
         )
-        return [tm.gather_let(e, "__cc"), loop, _errs_leave(e, "__cc")]
+        return [tm.gather_let(e, cc), loop, _errs_leave(e, cc)]
 
-    def note_gen(id_, gen):
+    def add_once(map_, key, elem):
+        """Statement: `elem` appended to the int list at `key` of `map_` (made when absent) unless already in it."""
+        v = fresh("__ao")
         return e.seq(
-            e.let("__ik", to_str(e, id_)),
             e.if_only(
-                e.not_(e.call_m(in_(e, "bgens"), "has", e.v("__ik"))),
-                e.call_m(in_(e, "bgens"), "put", e.tup(e.v("__ik"), e.list_new(int_t(e)))),
+                e.not_(e.call_m(in_(e, map_), "has", key)),
+                e.call_m(in_(e, map_), "put", e.tup(key, e.list_new(int_t(e)))),
             ),
-            e.push(e.call_m(in_(e, "bgens"), "get", e.v("__ik")), gen),
+            e.if_only(
+                e.not_(tm.any_of(e, e.call_m(in_(e, map_), "get", key), v, e.eq(e.v(v), elem), v + "l")),
+                e.push(e.call_m(in_(e, map_), "get", key), elem),
+            ),
         )
 
-    def register(gen, root, path, kind, id_, loc_, how):
-        """Statements adding borrow `id_` of `path` of `root` with `kind` to `gen` (no conflict check), registered
-        at `loc_` (named by the errors of a drop it outlives)."""
+    def stake_put(gen, root, path, kind, id_, loc_, how):
+        """Statements: reservation `id_` has a stake of `kind` on `path` of `root` in `gen` (no conflict check; a stake
+        it already has on the root is replaced), registered at `loc_` as `how` (named by the errors of a drop it
+        outlives and of a use it refuses)."""
+        ids = fresh("__ids")
+        nids = fresh("__nids")
+        bid = fresh("__b")
         return [
-            e.let("nids", e.list_new(int_t(e))),
-            e.foreach(e.v("ids"), "bid2", e.push(e.v("nids"), e.v("bid2"))),
-            e.push(e.v("nids"), id_),
-            e.call_m(in_(e, "bkinds"), "put", e.tup(to_str(e, id_), kind)),
-            e.call_m(in_(e, "bpaths"), "put", e.tup(to_str(e, id_), path)),
+            *ids_of(gen, root, ids),
+            e.let(nids, e.list_new(int_t(e))),
+            e.foreach(e.v(ids), bid, e.push(e.v(nids), e.v(bid))),
+            e.if_only(
+                e.not_(tm.any_of(e, e.v(ids), bid + "a", e.eq(e.v(bid + "a"), id_), bid + "al")),
+                e.push(e.v(nids), id_),
+            ),
+            e.call_m(in_(e, "bkinds"), "put", e.tup(_rkey(e, root, id_), kind)),
+            e.call_m(in_(e, "bpaths"), "put", e.tup(_rkey(e, root, id_), path)),
             e.call_m(in_(e, "blocs"), "put", e.tup(to_str(e, id_), loc_)),
-            e.call_m(in_(e, "bhows"), "put", e.tup(to_str(e, id_), e.s(how))),
-            note_gen(id_, gen),
-            put_ids(gen, root, e.v("nids")),
+            e.call_m(in_(e, "bhows"), "put", e.tup(to_str(e, id_), e.s(how) if isinstance(how, str) else how)),
+            add_once("bgens", to_str(e, id_), gen),
+            add_once("bstakes", to_str(e, id_), root),
+            put_ids(gen, root, e.v(nids)),
         ]
 
     def put_ids(gen, root, ids):
@@ -497,18 +573,48 @@ def _lset_borrows(e, x):
         `broots` once, when it first gets a list there (a root listed once per update made every copy of the
         generation copy its borrows once per update, and every copy note the generation that many times in `bgens`:
         growth without bound over a body's registrations and ends)."""
+        gk = fresh("__gk")
         return e.seq(
-            e.let("__gk", to_str(e, gen)),
+            e.let(gk, to_str(e, gen)),
             e.if_only(
-                e.not_(e.call_m(in_(e, "broots"), "has", e.v("__gk"))),
-                e.call_m(in_(e, "broots"), "put", e.tup(e.v("__gk"), e.list_new(int_t(e)))),
+                e.not_(e.call_m(in_(e, "broots"), "has", e.v(gk))),
+                e.call_m(in_(e, "broots"), "put", e.tup(e.v(gk), e.list_new(int_t(e)))),
             ),
             e.if_only(
                 e.not_(e.call_m(in_(e, "borrows"), "has", _bkey(e, gen, root))),
-                e.push(e.call_m(in_(e, "broots"), "get", e.v("__gk")), root),
+                e.push(e.call_m(in_(e, "broots"), "get", e.v(gk)), root),
             ),
             e.call_m(in_(e, "borrows"), "put", e.tup(_bkey(e, gen, root), ids)),
         )
+
+    def path_cat(path, ext, bind):
+        """Statements binding `bind` to the path `path` extended by the keys `ext`."""
+        c = fresh("__pc")
+        return [
+            e.let(bind, e.list_new(e.mb.types_constkey())),
+            e.foreach(path, c, e.push(e.v(bind), e.v(c))),
+            e.foreach(ext, c + "x", e.push(e.v(bind), e.v(c + "x"))),
+        ]
+
+    def copy_stakes(id_, gens, loc_, how):
+        """Statement: every stake of `id_` registered (unchecked) in every generation of `gens`."""
+        g = fresh("__cg")
+        r = fresh("__cr")
+        return e.foreach(
+            gens,
+            g,
+            e.foreach(
+                roots_of(id_),
+                r,
+                e.seq(*stake_put(e.v(g), e.v(r), path_of(e.v(r), id_), kind_of(e.v(r), id_), id_, loc_, how)),
+            ),
+        )
+
+    def event():
+        return e.let(fresh("__ev"), e.call_m(outer(e), "event", a(e, "gen")))
+
+    def ok0():
+        return e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0)))
 
     # borrow({loc, gen, root, path, kind, id, via}): binding `id` borrows `path` of `root` with `kind` in `gen`,
     # through the payload bindings `via` (their borrows do not conflict with it).
@@ -530,15 +636,20 @@ def _lset_borrows(e, x):
         e.mb.labeled(
             "m",
             e.seq(
-                e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
+                event(),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
                 *conflict_check(
-                    a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e)), e.dstr("borrow"), a(e, "via")
+                    "ids",
+                    a(e, "root"),
+                    a(e, "path"),
+                    a(e, "kind"),
+                    a(e, "loc"),
+                    e.list_new(int_t(e)),
+                    e.dstr("borrow"),
+                    a(e, "via"),
                 ),
-                *register(a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id"), a(e, "loc"), "bound"),
-                count_let(e, "n"),
-                count_loop(e, "n", e.v("nids")),
-                e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.fld(e.v("n"), "v"))),
+                *stake_put(a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id"), a(e, "loc"), "bound"),
+                ok0(),
             ),
         ),
     )
@@ -564,10 +675,14 @@ def _lset_borrows(e, x):
         e.mb.labeled(
             "m",
             e.seq(
-                e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
+                event(),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-                *conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), a(e, "except"), a(e, "what"), a(e, "via")),
-                e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0))),
+                e.let("exs", e.list_new(int_t(e))),
+                e.if_only(e.fld(a(e, "except"), "is_some"), e.push(e.v("exs"), e.fld(a(e, "except"), "value"))),
+                *conflict_check(
+                    "ids", a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "loc"), e.v("exs"), a(e, "what"), a(e, "via")
+                ),
+                ok0(),
             ),
         ),
     )
@@ -590,28 +705,294 @@ def _lset_borrows(e, x):
         ),
         int_t(e),
         e.seq(
-            e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
-            *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-            *register(
-                a(e, "gen"),
-                a(e, "root"),
-                a(e, "path"),
-                a(e, "kind"),
-                a(e, "id"),
-                a(e, "loc"),
-                "reserved",
+            event(),
+            *stake_put(a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id"), a(e, "loc"), "reserved"),
+            e.ret(a(e, "id")),
+        ),
+    )
+    # derive({loc, gen, from, id, root, path, kind, ext, how}): a reference derived (an access of a part, a cast) from
+    # a reference rooted at `root` holding reservation `from` (an option: none for a root's own reference, an owned
+    # binding's) holds reservation `id`: its primary stake of `kind` on `root` at `path` (the derived type's own
+    # provenance), or where `from` has a stake on `root` at a prefix of the source's path (a landing's two arrivals
+    # from one root, joined) at that stake's path extended by the keys `ext` as far as it agrees with `path` (the
+    # join kept); and, for every other stake of `from`, one of the same kind on that stake's path extended by `ext`
+    # (a landing's second root, borrowed by what is reached through the landing value as well). Unchecked (the
+    # derived reference's uses are checked); the caller ends `from`.
+    method(
+        e,
+        x,
+        "lset",
+        "derive",
+        e.rec(
+            p("loc", e.types_loc()),
+            p("gen", int_t(e)),
+            p("from", borrows.opt_int_t(e)),
+            p("id", int_t(e)),
+            p("root", int_t(e)),
+            p("path", path_t(e)),
+            p("kind", borrows.bkind_t(e)),
+            p("ext", path_t(e)),
+            p("how", str_(e)),
+        ),
+        int_t(e),
+        e.seq(
+            event(),
+            e.let(
+                "pp",
+                e.if_else(
+                    and_b(
+                        e,
+                        e.fld(a(e, "from"), "is_some"),
+                        has_stake(e.fld(a(e, "from"), "value"), a(e, "root")),
+                    ),
+                    e.seq(
+                        *path_cat(path_of(a(e, "root"), e.fld(a(e, "from"), "value")), a(e, "ext"), "dpp"),
+                        e.ret(hf_rec(e, "h_common", p("a", e.v("dpp")), p("b", a(e, "path")))),
+                    ),
+                    a(e, "path"),
+                ),
+            ),
+            *stake_put(a(e, "gen"), a(e, "root"), e.v("pp"), a(e, "kind"), a(e, "id"), a(e, "loc"), a(e, "how")),
+            e.if_only(
+                e.fld(a(e, "from"), "is_some"),
+                e.foreach(
+                    roots_of(e.fld(a(e, "from"), "value")),
+                    "dr",
+                    e.if_only(
+                        e.not_(e.eq(e.v("dr"), a(e, "root"))),
+                        e.seq(
+                            *path_cat(path_of(e.v("dr"), e.fld(a(e, "from"), "value")), a(e, "ext"), "dp"),
+                            *stake_put(
+                                a(e, "gen"),
+                                e.v("dr"),
+                                e.v("dp"),
+                                kind_of(e.v("dr"), e.fld(a(e, "from"), "value")),
+                                a(e, "id"),
+                                a(e, "loc"),
+                                a(e, "how"),
+                            ),
+                        ),
+                    ),
+                ),
             ),
             e.ret(a(e, "id")),
         ),
     )
-    # unreserve({root, id}): reservation `id` of `root` ends in every generation holding it (a value is consumed
+    # borrow_as({loc, gen, from, to, root, path, kind, via, how}): a reference rooted at `root` (its own provenance:
+    # `path` of it) holding reservation `from` (an option: none for a root's own reference) becomes a borrow (`how`: a
+    # binding, a call's argument, a call's receiver, a block's carried result) held by `to` (the same id: the
+    # reservation promoted in place, the type naming it unchanged): every stake of `from` is checked in `gen` against
+    # the live borrows of its root (`from` and `to` excepted, and the payload bindings `via`), the primary one (on
+    # `root`, at the stake's path: a landing's join kept) at `kind` and the others at their own kinds, then registered
+    # under `to`; without a stake on `root` (no reservation), the borrow is of `path` at `kind`.
+    method(
+        e,
+        x,
+        "lset",
+        "borrow_as",
+        e.rec(
+            p("loc", e.types_loc()),
+            p("gen", int_t(e)),
+            p("from", borrows.opt_int_t(e)),
+            p("to", int_t(e)),
+            p("root", int_t(e)),
+            p("path", path_t(e)),
+            p("kind", borrows.bkind_t(e)),
+            p("via", e.list_type(int_t(e))),
+            p("how", str_(e)),
+        ),
+        eres_int,
+        e.mb.labeled(
+            "m",
+            e.seq(
+                event(),
+                e.let("exs", e.list_new(int_t(e), a(e, "to"))),
+                e.let("prim", e.rec(p("v", e.int_of(0)))),
+                e.if_only(
+                    e.fld(a(e, "from"), "is_some"),
+                    e.seq(
+                        e.let("bfr", e.fld(a(e, "from"), "value")),
+                        e.push(e.v("exs"), e.v("bfr")),
+                        e.foreach(
+                            roots_of(e.v("bfr")),
+                            "br",
+                            e.seq(
+                                e.if_only(
+                                    e.eq(e.v("br"), a(e, "root")), e.mb.set(e.fld(e.v("prim"), "v"), e.int_of(1))
+                                ),
+                                e.let(
+                                    "bkd",
+                                    e.if_else(
+                                        e.eq(e.v("br"), a(e, "root")), a(e, "kind"), kind_of(e.v("br"), e.v("bfr"))
+                                    ),
+                                ),
+                                e.let("bpt", path_of(e.v("br"), e.v("bfr"))),
+                                *ids_of(a(e, "gen"), e.v("br"), "bids"),
+                                *conflict_check(
+                                    "bids",
+                                    e.v("br"),
+                                    e.v("bpt"),
+                                    e.v("bkd"),
+                                    a(e, "loc"),
+                                    e.v("exs"),
+                                    a(e, "how"),
+                                    a(e, "via"),
+                                ),
+                                *stake_put(
+                                    a(e, "gen"), e.v("br"), e.v("bpt"), e.v("bkd"), a(e, "to"), a(e, "loc"), a(e, "how")
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                e.if_only(
+                    e.eq(e.fld(e.v("prim"), "v"), e.int_of(0)),
+                    e.seq(
+                        *ids_of(a(e, "gen"), a(e, "root"), "pids"),
+                        *conflict_check(
+                            "pids",
+                            a(e, "root"),
+                            a(e, "path"),
+                            a(e, "kind"),
+                            a(e, "loc"),
+                            e.v("exs"),
+                            a(e, "how"),
+                            a(e, "via"),
+                        ),
+                        *stake_put(
+                            a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "to"), a(e, "loc"), a(e, "how")
+                        ),
+                    ),
+                ),
+                ok0(),
+            ),
+        ),
+    )
+    # adopt({loc, gen, into, from, kind, via, loans}): a block landing holding reservation `into` (its first
+    # arrival's, or its first loan's) is reached by another arrival in `gen`, the holder of reservation `from` (an
+    # option: its id and the root of its primary stake; none for an arrival with no reservation of its own) reaching
+    # it through the payload bindings `via`, and holding the loans `loans` besides: the landing value borrows the
+    # arrival's roots too, for as long as it lives. The arrival's stakes (the primary at `kind`, the landing's; the
+    # others as they are) and its loans' are checked in `gen` against the live borrows of their roots (`from`, `into`
+    # and the loans' own ids excepted) and added under `into`; a root the landing already has a stake on gets one
+    # stake, on the common prefix of the two paths, mutable if either is. The landing's stakes are then registered in every generation holding `into` (a merge
+    # continues from one branch's table, so each branch's must hold them all). The caller ends `from` and the loans.
+    method(
+        e,
+        x,
+        "lset",
+        "adopt",
+        e.rec(
+            p("loc", e.types_loc()),
+            p("gen", int_t(e)),
+            p("into", int_t(e)),
+            p("from", e.call(e.mb.types_option(), e.rec(p("id", int_t(e)), p("root", int_t(e))))),
+            p("kind", borrows.bkind_t(e)),
+            p("via", e.list_type(int_t(e))),
+            p("loans", e.list_type(borrows.loan_t(e, module=True))),
+        ),
+        eres_int,
+        e.mb.labeled(
+            "m",
+            e.seq(
+                event(),
+                e.let("exs", e.list_new(int_t(e), a(e, "into"))),
+                e.let("adds", e.list_new(borrows.loan_t(e))),
+                e.foreach(a(e, "loans"), "alo", e.push(e.v("exs"), e.fld(e.v("alo"), "id"))),
+                e.if_only(
+                    e.fld(a(e, "from"), "is_some"),
+                    e.seq(
+                        e.let("afr", e.fld(a(e, "from"), "value", "id")),
+                        e.let("afo", e.fld(a(e, "from"), "value", "root")),
+                        e.push(e.v("exs"), e.v("afr")),
+                        e.foreach(
+                            roots_of(e.v("afr")),
+                            "ar",
+                            e.push(
+                                e.v("adds"),
+                                e.rec(
+                                    p("root", e.v("ar")),
+                                    p("path", path_of(e.v("ar"), e.v("afr"))),
+                                    p(
+                                        "kind",
+                                        e.if_else(
+                                            e.eq(e.v("ar"), e.v("afo")), a(e, "kind"), kind_of(e.v("ar"), e.v("afr"))
+                                        ),
+                                    ),
+                                    p("id", e.v("afr")),
+                                    p("via", a(e, "via")),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                e.foreach(a(e, "loans"), "ast", e.push(e.v("adds"), e.v("ast"))),
+                e.foreach(
+                    e.v("adds"),
+                    "ad",
+                    e.seq(
+                        *ids_of(a(e, "gen"), e.fld(e.v("ad"), "root"), "aids"),
+                        *conflict_check(
+                            "aids",
+                            e.fld(e.v("ad"), "root"),
+                            e.fld(e.v("ad"), "path"),
+                            e.fld(e.v("ad"), "kind"),
+                            a(e, "loc"),
+                            e.v("exs"),
+                            e.dstr("a block landing's other arrival"),
+                            e.fld(e.v("ad"), "via"),
+                        ),
+                        e.if_else(
+                            has_stake(a(e, "into"), e.fld(e.v("ad"), "root")),
+                            e.seq(
+                                *stake_put(
+                                    a(e, "gen"),
+                                    e.fld(e.v("ad"), "root"),
+                                    hf_rec(
+                                        e,
+                                        "h_common",
+                                        p("a", path_of(e.fld(e.v("ad"), "root"), a(e, "into"))),
+                                        p("b", e.fld(e.v("ad"), "path")),
+                                    ),
+                                    e.if_else(
+                                        borrows.is_mut(e, kind_of(e.fld(e.v("ad"), "root"), a(e, "into"))),
+                                        kind_of(e.fld(e.v("ad"), "root"), a(e, "into")),
+                                        e.fld(e.v("ad"), "kind"),
+                                    ),
+                                    a(e, "into"),
+                                    a(e, "loc"),
+                                    "landing",
+                                )
+                            ),
+                            e.seq(
+                                *stake_put(
+                                    a(e, "gen"),
+                                    e.fld(e.v("ad"), "root"),
+                                    e.fld(e.v("ad"), "path"),
+                                    e.fld(e.v("ad"), "kind"),
+                                    a(e, "into"),
+                                    a(e, "loc"),
+                                    "landing",
+                                )
+                            ),
+                        ),
+                    ),
+                ),
+                copy_stakes(
+                    a(e, "into"), e.call_m(in_(e, "bgens"), "get", to_str(e, a(e, "into"))), a(e, "loc"), "landing"
+                ),
+                ok0(),
+            ),
+        ),
+    )
+    # unreserve({id}): reservation `id` ends, every stake of it in every generation holding it (a value is consumed
     # wherever control went since it was made).
     method(
         e,
         x,
         "lset",
         "unreserve",
-        e.rec(p("root", int_t(e)), p("id", int_t(e))),
+        e.rec(p("id", int_t(e))),
         int_t(e),
         e.seq(
             e.let("__ik", to_str(e, a(e, "id"))),
@@ -623,15 +1004,7 @@ def _lset_borrows(e, x):
                     e.seq(
                         e.let(
                             "__n",
-                            e.call_m(
-                                outer(e),
-                                "unborrow",
-                                e.rec(
-                                    p("gen", e.v("g0")),
-                                    p("root", a(e, "root")),
-                                    p("id", a(e, "id")),
-                                ),
-                            ),
+                            e.call_m(outer(e), "unborrow_all", e.rec(p("gen", e.v("g0")), p("id", a(e, "id")))),
                         )
                     ),
                 ),
@@ -639,9 +1012,35 @@ def _lset_borrows(e, x):
             e.ret(e.int_of(0)),
         ),
     )
-    # unborrow({gen, root, id}): borrow binding `id` of `root` ends in `gen`; yields the borrows left. Bookkeeping,
-    # not an event: a reservation ends in every generation holding it (`unreserve`), old ones included, and the
-    # body's current generation must not follow them back.
+    # unborrow_all({gen, id}): every stake of reservation `id` ends in `gen` (a borrow binding drops, a loan ends).
+    method(
+        e,
+        x,
+        "lset",
+        "unborrow_all",
+        e.rec(p("gen", int_t(e)), p("id", int_t(e))),
+        int_t(e),
+        e.seq(
+            e.foreach(
+                roots_of(a(e, "id")),
+                "ur",
+                e.seq(
+                    e.let(
+                        "__n",
+                        e.call_m(
+                            outer(e),
+                            "unborrow",
+                            e.rec(p("gen", a(e, "gen")), p("root", e.v("ur")), p("id", a(e, "id"))),
+                        ),
+                    )
+                ),
+            ),
+            e.ret(e.int_of(0)),
+        ),
+    )
+    # unborrow({gen, root, id}): the stake of borrow `id` on `root` ends in `gen`; yields the borrows left.
+    # Bookkeeping, not an event: a reservation ends in every generation holding it (`unreserve`), old ones included,
+    # and the body's current generation must not follow them back.
     method(
         e,
         x,
@@ -684,7 +1083,7 @@ def _lset_borrows(e, x):
         e.mb.labeled(
             "m",
             e.seq(
-                e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
+                event(),
                 e.call_m(
                     in_(e, "dropped"),
                     "put",
@@ -705,9 +1104,9 @@ def _lset_borrows(e, x):
                                 e.s("borrow: the value is "),
                                 a(e, "what"),
                                 e.s(" while "),
-                                hf(e, "h_path_desc", path_of(e.v("bid"))),
+                                hf(e, "h_path_desc", path_of(a(e, "root"), e.v("bid"))),
                                 e.s(" is borrowed "),
-                                _kind_desc(e, kind_of(e.v("bid"))),
+                                _kind_desc(e, kind_of(a(e, "root"), e.v("bid"))),
                             ),
                         ),
                         _err_add(
@@ -716,7 +1115,7 @@ def _lset_borrows(e, x):
                             loc_of(e.v("bid")),
                             e.cat(
                                 e.s("borrow: "),
-                                hf(e, "h_path_desc", path_of(e.v("bid"))),
+                                hf(e, "h_path_desc", path_of(a(e, "root"), e.v("bid"))),
                                 e.s(" is borrowed here ("),
                                 e.call_m(in_(e, "bhows"), "get", to_str(e, e.v("bid"))),
                                 e.s("), outliving the value"),
@@ -725,7 +1124,7 @@ def _lset_borrows(e, x):
                     ),
                 ),
                 _errs_leave(e, "__rdc"),
-                e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0))),
+                ok0(),
             ),
         ),
     )
@@ -1202,6 +1601,7 @@ def _lset(e, x):
                     p("bpaths", e.map_new(str_(e), path_t(e))),
                     p("blocs", e.map_new(str_(e), e.types_loc())),
                     p("bhows", e.map_new(str_(e), str_(e))),
+                    p("bstakes", e.map_new(str_(e), _ints_t(e))),
                     p("broots", e.map_new(str_(e), _ints_t(e))),
                     p("bgens", e.map_new(str_(e), _ints_t(e))),
                     p("dropped", e.map_new(str_(e), e.mb.types_int_box())),
@@ -2155,6 +2555,7 @@ def module(e, variant="public"):
             p("bpaths", e.map_type(str_(e), path_t(e))),
             p("blocs", e.map_type(str_(e), e.types_loc())),
             p("bhows", e.map_type(str_(e), str_(e))),
+            p("bstakes", e.map_type(str_(e), _ints_t(e))),
             p("broots", e.map_type(str_(e), _ints_t(e))),
             p("bgens", e.map_type(str_(e), _ints_t(e))),
             p("dropped", e.map_type(str_(e), e.mb.types_int_box())),
