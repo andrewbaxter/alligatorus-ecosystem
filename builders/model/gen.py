@@ -11,6 +11,7 @@ from ..target_mb import (
     cve_type,
     loc,
     ok_cve,
+    record_target,
     ret_m,
     unwrap_cve_m,
     xx,
@@ -100,7 +101,7 @@ def object_lets(e, graph, type_handle, field_value, empty):
             xx(e),
             loc(e),
             e.call_m(graph, "type", type_handle),
-            e.call(e.eval_builtin("record_value"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("fields")))),
+            record_target(e, e.v("fields")),
         ),
     )
     made = (

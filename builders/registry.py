@@ -534,6 +534,7 @@ LINUX = {
         ("inarybay-llvm.atz", "inarybay_llvm", ()),
         ("inarybay-llvm-test-setup.atz", "inarybay_llvm_test", ("setup",)),
         ("inarybay-llvm-test.atz", "inarybay_llvm_test", ("test",)),
+        ("record-target-test.atz", "record_target_test", ()),
         *iby_llvm_cases.FORMATS.entries(),
         *iby_llvm_cases.NETWORK.entries(),
     ],
