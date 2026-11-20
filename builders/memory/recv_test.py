@@ -26,8 +26,9 @@ def module(e, mode):
     top = []
     printf = llvm_top(e, top, setup)
     top.append(e.let("recv", e.import_local("recv", "recv-test-lib-llvm.atz")))
+    top.append(e.let("ct", e.call(e.fld(e.v("recv"), "cell"), e.tup())))
     for f in ["new", "ref"]:
-        top.append(e.let("ct_" + f, e.fld(e.v("recv"), f)))
+        top.append(e.let("ct_" + f, e.fld(e.v("ct"), f)))
     check = llvm_check(e, printf, lambda name: _lo(e, name))
 
     def new():
