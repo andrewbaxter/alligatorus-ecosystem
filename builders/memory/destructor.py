@@ -2142,7 +2142,45 @@ def _oref(e, x):
                             ),
                         ),
                     ),
-                    ret_m(e, ok_cve(e, retag_m(e, e.v("uc"), a(e, "dest_type"), cve_t(e)))),
+                    # the reference carries the binding's provenance in its view (a shared borrow of the under rooted
+                    # here, holding the cast's reservation): leaving, escaping, being carried out of a block or
+                    # passed to a call is checked for the level reference as for the borrow
+                    ret_m(
+                        e,
+                        ok_cve(
+                            e,
+                            retag_m(
+                                e,
+                                e.v("uc"),
+                                e.call_m(
+                                    e.v("ls"),
+                                    "at",
+                                    e.rec(
+                                        p("index", e.v("ll")),
+                                        p("under", e.v("lu")),
+                                        p(
+                                            "view",
+                                            lb(
+                                                e,
+                                                bk(e, False),
+                                                e.v("lu"),
+                                                e.if_else(
+                                                    is_equal(e, xx(e), _ref_under(e), e.v("lu")),
+                                                    e.opt_some(ty(e), in_(e, "owned")),
+                                                    e.opt_none(ty(e)),
+                                                ),
+                                                e.b(True),
+                                                origin_of(e, in_(e, "id"), in_(e, "gen")),
+                                                empty_path(e),
+                                                cast_held(e, bk(e, False), in_(e, "id"), empty_path(e)),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                cve_t(e),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             # an owned local's copy: its value, then the under's conversion to the destination

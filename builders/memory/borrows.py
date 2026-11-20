@@ -2776,10 +2776,22 @@ def _lborrow(e, x):
             ),
         ],
     )
-    # Assigning through a reference: the value converted, a mutable use, then the place's value replaced. A place whose type drops (the
-    # owner type's when the under has one: destructor.atz's owned values, a dropping union; a composite whose
-    # components drop) holds a value: it is taken out and dropped and the new one put in (`replace_in_place`);
-    # any other place is assigned by the under type's own assignment.
+
+    # Assigning through a reference: the place's value replaced, then the target's mutable use. A place whose type
+    # drops (the owner type's when the under has one: destructor.atz's owned values, a dropping union; a composite
+    # whose components drop) holds a value: it is taken out and dropped and the new one put in (`replace_in_place`);
+    # any other place is assigned by the under type's own assignment. Each converts the value (consuming a
+    # reservation it holds: `c.at(i) = c.at(j)`, the read element's shared reservation) before the mutable use of the
+    # target is checked (`assigned`), as the write follows the read.
+    def assigned(r):
+        """Leaves the `set` method with the assignment's result `r` after the target's mutable use and release."""
+        return e.seq(
+            e.let("__sr", r),
+            e.let("__u", use_(bk(e, True), cve_t(e), "borrow set")),
+            release_all(),
+            ret_m(e, e.v("__sr")),
+        )
+
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2799,19 +2811,6 @@ def _lborrow(e, x):
                         e.not_(cve_has(e, a(e, "value"))),
                         ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
                     ),
-                    # the value is converted first, consuming a reservation it holds (`c.at(i) = c.at(j)`: the read
-                    # element's shared reservation ends before the target's mutable use is checked); an owned place
-                    # takes the value as it is (`replace_in_place` converts it)
-                    e.let(
-                        "nv",
-                        e.if_else(
-                            has_owned(e, in_(e, "owned")),
-                            a(e, "value"),
-                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), under(), a(e, "value"))),
-                        ),
-                    ),
-                    e.let("__u", use_(bk(e, True), cve_t(e), "borrow set")),
-                    release_all(),
                     e.if_only(
                         has_owned(e, in_(e, "owned")),
                         e.seq(
@@ -2824,7 +2823,7 @@ def _lborrow(e, x):
                                     cve_t(e),
                                 ),
                                 a(e, "value"),
-                                lambda r: ret_m(e, r),
+                                assigned,
                             )
                         ),
                     ),
@@ -2835,7 +2834,7 @@ def _lborrow(e, x):
                                 e,
                                 lb_deref_m(e, under(), a(e, "target"), cve_t(e)),
                                 a(e, "value"),
-                                lambda r: ret_m(e, r),
+                                assigned,
                             )
                         ),
                     ),
@@ -2844,7 +2843,7 @@ def _lborrow(e, x):
                         e.not_(e.fld(e.v("us"), "is_some")),
                         ret_m(e, err_cve(e, loc(e), "the value is not assignable")),
                     ),
-                    e.ret(
+                    assigned(
                         bim(
                             e,
                             e.mb.eval_aspect_set(),
@@ -2853,7 +2852,7 @@ def _lborrow(e, x):
                             rec_xl(
                                 e,
                                 p("target", lb_deref_m(e, under(), a(e, "target"), cve_t(e))),
-                                p("value", e.v("nv")),
+                                p("value", a(e, "value")),
                             ),
                         )
                     ),

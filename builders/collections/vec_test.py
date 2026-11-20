@@ -3,7 +3,8 @@ failed checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length a
 the slice, sub-slice length and element, write through a sub-slice element, pop, length, capacity, write through `at`,
 clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on the
 other, in both orders: an `if` takes its first valued arm's type, so an element first is cast to the element type,
-`if c { v.at(i) as i32 } else { -1 }`).
+`if c { v.at(i) as i32 } else { -1 }`); then `pushed(v)` through a `lifetimes.mut` parameter (the length read, three
+pushes, `v.at(n) = 7`) on an owned vec, with its length and elements checked after.
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
@@ -18,7 +19,7 @@ push in the value block mutates the vec while it stands (the push could move the
 
 from ..root_mode import APP, root_mode_finish
 from .. import apps
-from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
+from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top, typed_func_dep
 
 ERR_CAST = "err_cast"
 ERR_TEMP = "err_temp"
@@ -38,6 +39,7 @@ def module(e, mode):
     setup.append(e.let("t_u8", e.fld(e.v("llvm"), "u8")))
     setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
     setup.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
+    setup.append(e.let("t_void", e.fld(e.v("llvm"), "void")))
     setup.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_u8"))))
     setup.append(
         e.let(
@@ -61,6 +63,27 @@ def module(e, mode):
         e.let(
             "loop",
             e.fld(e.v("llvm"), "loop"),
+        )
+    )
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("ints_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("ints_type"))))
+    # pushed(v): through a mutable borrow parameter, the length read, three elements pushed, the first of them
+    # assigned (each use of the parameter ends with its statement)
+    top.append(
+        typed_func_dep(
+            e,
+            e.v("llvm"),
+            "pushed",
+            ["v"],
+            ["ints_mut"],
+            "t_void",
+            e.seq(
+                e.let("n", e.mb.as_(e.fld(e.v("v"), "len"), _lo(e, "t_usize"))),
+                e.call(e.fld(e.v("v"), "push"), e.n(1)),
+                e.call(e.fld(e.v("v"), "push"), e.n(2)),
+                e.call(e.fld(e.v("v"), "push"), e.n(3)),
+                e.mb.set(e.call(e.fld(e.v("v"), "at"), e.v("n")), e.mb.as_(e.n(7), _lo(e, "t_i32"))),
+            ),
         )
     )
 
@@ -185,8 +208,17 @@ def module(e, mode):
             )
         ),
     )
+    through = e.seq(
+        e.let("pv", e.call(_lo(e, "ints_new"), e.tup())),
+        method("pv", "push", e.n(5)),
+        e.call(_lo(e, "pushed"), e.mb.as_(e.v("pv"), _lo(e, "ints_mut"))),
+        check(e.eq(e.fld(e.v("pv"), "len"), e.n(4))),
+        check(e.eq(method("pv", "at", e.n(0)), e.n(5))),
+        check(e.eq(method("pv", "at", e.n(1)), e.n(7))),
+        check(e.eq(method("pv", "at", e.n(3)), e.n(3))),
+    )
     if mode == APP:
-        body = llvm_fails_body(e, [checks], lambda name: _lo(e, name))
+        body = llvm_fails_body(e, [checks, through], lambda name: _lo(e, name))
     elif mode == ERR_CAST:
         body = e.seq(
             e.let("v", e.call(_lo(e, "ints_new"), e.tup())),

@@ -61,6 +61,8 @@ cannot drop, move or reassign while they live). An owned binding takes a level w
 `L<i>` (once), or at bind when its type is leveled.
 """
 
+import functools
+
 from .. import target_mb as tm
 
 from ..core import elem_view, values
@@ -73,6 +75,7 @@ from .borrows import (
     dispatch,
     path_t,
     rec_xl,
+    retag,
     retag_m,
     retag_use,
     setter_get_inner,
@@ -83,6 +86,7 @@ from .borrows import (
 from ..eco_mb import p
 from ..target_mb import (
     bind_value_aspects,
+    drop_i,
     drop_id,
     unique_t,
     fresh_unique,
@@ -133,6 +137,10 @@ from ..target_mb import (
     type_aspect,
     type_can_cast_from,
     unwrap_m,
+    unwrap_cve_m,
+    use_then,
+    as_er,
+    has_b,
     lookup_v,
     xx,
 )
@@ -261,6 +269,25 @@ def _at_level(e, lat):
 
 def _at_under(e, lat):
     return acc(e, xx(e), lat, "lat_m", "under")
+
+
+def _at_view(e, lat):
+    return acc(e, xx(e), lat, "lat_m", "view")
+
+
+def _lat_with_view(e, lat, view):
+    """The level type of `lat`'s set, level and under over `view` (a borrow type of the under) as its view."""
+    return e.mb.as_(
+        mk(
+            e,
+            "lat",
+            p("set", _at_set(e, lat)),
+            p("level", _at_level(e, lat)),
+            p("under", _at_under(e, lat)),
+            p("view", view),
+        ),
+        ty(e),
+    )
 
 
 def _acquire(e, set_, gen, level):
@@ -2093,10 +2120,41 @@ def _luref(e, x):
 
 
 def _lat(e, x):
-    """`L<i>(under)`: a reference of level i; binding one counts as live at that level until it is dropped."""
+    """`L<i>(under)`: a reference of level i; binding one counts as live at that level until it is dropped. Its `view`
+    is the shared borrow type of the under the reference reads through (fields and methods), carrying the reference's
+    provenance when it has one (a cast of an owned binding to the level type: the binding as the root, holding the
+    cast's reservation; `lifetimes.at`'s declared type names none): what the borrow layer checks of a borrow
+    (leaving its function, escaping into a frame, being carried out of a block, held for a call, read as a plain
+    value, bound) is checked of the level reference by delegating to the view's implementations, the results
+    retagged to level types over the view they yield."""
 
     def under():
         return in_(e, "under")
+
+    def view():
+        return in_(e, "view")
+
+    def as_view(cv):
+        """Statement value: the reference `cv` as its view (the same pointer); for methods returning eresult(cve) (`drop`,
+        returning eresult(code), retags with `code_t`)."""
+        return retag_m(e, cv, view(), cve_t(e))
+
+    def as_lat(cv):
+        """Statement value: the borrow `cv` the view's implementation yielded, as the level type over its type."""
+        return retag_m(e, cv, _lat_with_view(e, outer(e), cve_type(e, cv)), cve_t(e))
+
+    def values_i(name):
+        """values.atz's `name` (an interface or id), in a method body or dispatch (one stage in)."""
+        return e.lower(e.fld(e.v("values"), name))
+
+    def values_t(name):
+        """values.atz's interface `name` at the module level (an `impl_interface`'s interface)."""
+        return e.fld(e.v("values"), name)
+
+    def view_bim(iface, name, *fields):
+        """The view type's implementation of `name` of the values.atz interface `iface`, over `fields` with this
+        method's `xx` and `loc`."""
+        return bim(e, iface, name, lookup_v(e, xx(e), view(), iface), rec_xl(e, *fields))
 
     x.append(
         e.impl_interface(
@@ -2105,6 +2163,7 @@ def _lat(e, x):
             p("set", in_(e, "set")),
             p("level", in_(e, "level")),
             p("under", in_(e, "under")),
+            p("view", in_(e, "view")),
         )
     )
     self_type(
@@ -2122,27 +2181,49 @@ def _lat(e, x):
                 lv(e, "lat_m_id"),
                 e.lower(e.fld(e.v("values"), "under_id")),
             ],
-            # An operator is the under's, which takes its operands by casting them to its type (the reference reads
-            # as its place); what the reference is to the target (its storage, size, alignment, zero) is the pointer
-            # type's (values.atz's `addr_i` `rep`), and so is assigning one (a field or binding of it stores the
-            # pointer: `set` below); nothing else.
+            # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked of
+            # the level reference when its view answers it (one with provenance). An operator is the under's, which
+            # takes its operands by casting them to its type (the reference reads as its place); what the reference
+            # is to the target (its storage, size, alignment, zero) is the pointer type's (values.atz's `addr_i`
+            # `rep`), and so is assigning one (a field or binding of it stores the pointer: `set` below); nothing
+            # else.
             e.if_else(
-                borrows.is_operator_key(e, a(e, "key")),
-                type_aspect(e, xx(e), under(), a(e, "key")),
-                e.if_else(
-                    borrows.has_addr(e, under()),
-                    e.if_else(
-                        e.eq(a(e, "key"), asp_id(e, "set")),
-                        e.opt_some(e.mb.types_aspect(), outer(e)),
-                        bim(
+                functools.reduce(
+                    lambda acc, c: or_b(e, acc, c),
+                    [
+                        and_b(
                             e,
-                            borrows.addr_t(e),
-                            "rep",
-                            lookup_v(e, xx(e), under(), borrows.addr_t(e)),
-                            e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
+                            e.eq(a(e, "key"), values_i(vid)),
+                            has_b(e, xx(e), view(), values_i(vi)),
+                        )
+                        for vid, vi in [
+                            ("leaves_id", "leaves_i"),
+                            ("escape_id", "escape_i"),
+                            ("arg_id", "arg_i"),
+                            ("carry_id", "carry_i"),
+                            ("plain_id", "plain_i"),
+                        ]
+                    ],
+                ),
+                e.opt_some(e.mb.types_aspect(), outer(e)),
+                e.if_else(
+                    borrows.is_operator_key(e, a(e, "key")),
+                    type_aspect(e, xx(e), under(), a(e, "key")),
+                    e.if_else(
+                        borrows.has_addr(e, under()),
+                        e.if_else(
+                            e.eq(a(e, "key"), asp_id(e, "set")),
+                            e.opt_some(e.mb.types_aspect(), outer(e)),
+                            bim(
+                                e,
+                                borrows.addr_t(e),
+                                "rep",
+                                lookup_v(e, xx(e), under(), borrows.addr_t(e)),
+                                e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
+                            ),
                         ),
+                        e.opt_none(e.mb.types_aspect()),
                     ),
-                    e.opt_none(e.mb.types_aspect()),
                 ),
             ),
         ),
@@ -2165,23 +2246,37 @@ def _lat(e, x):
         ),
         body(
             e,
+            # to a level type of this set, level and under (a block landing's type, a declared field's or
+            # parameter's): the view's cast to the destination's view (a borrow landing or leaving to a declared
+            # type, as the borrow layer does it), the result over the view it yields
             e.if_only(
                 is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+                e.seq(
+                    e.let(
+                        "vr",
+                        unwrap_cve_m(
+                            e,
+                            bim(
+                                e,
+                                e.mb.eval_type(),
+                                "cast_to",
+                                view(),
+                                rec_xl(e, p("cv", as_view(a(e, "cv"))), p("dest_type", _at_view(e, a(e, "dest_type")))),
+                            ),
+                        ),
+                    ),
+                    ret_m(e, ok_cve(e, as_lat(e.v("vr")))),
+                ),
             ),
-            # the referenced place, as its under
-            e.let("v", borrows.lb_deref_m(e, under(), a(e, "cv"), cve_t(e))),
-            e.if_only(
-                is_equal(e, xx(e), under(), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, e.v("v"))),
-            ),
+            # to the under or what it converts to: the view's conversion (a plain use of the referenced place,
+            # refused for an owned thing with a root)
             e.ret(
                 bim(
                     e,
                     e.mb.eval_type(),
                     "cast_to",
-                    under(),
-                    rec_xl(e, p("cv", e.v("v")), p("dest_type", a(e, "dest_type"))),
+                    view(),
+                    rec_xl(e, p("cv", as_view(a(e, "cv"))), p("dest_type", a(e, "dest_type"))),
                 )
             ),
         ),
@@ -2216,13 +2311,14 @@ def _lat(e, x):
     )
     # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
     x.append(e.impl_interface(e.v("lat"), e.fld(e.v("values"), "under_i"), p("under", under())))
-    # bound or a parameter: the pointer, live at this level until the binding drops
+    # bound or a parameter: the view's binding (a borrow binding: the pointer, registered with the root the view
+    # borrows), live at this level until the binding drops
     borrows.bind_wrapping(
         e,
         x,
         "lat",
         "lifetimes",
-        borrows.lb_ptr_t(e, under()),
+        view(),
         lambda inner, rt: _latb(
             e,
             inner,
@@ -2248,6 +2344,23 @@ def _lat(e, x):
                 body(
                     e,
                     e.let("ov", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value")), cve_t(e))),
+                    # the converted value is stored (consumed): its view's reservation ends (the view's drop: the
+                    # conversion's result carries its own view, which may differ from the place type's), the pointer
+                    # is what is stored
+                    e.let("ovw", _at_view(e, cve_type(e, e.v("ov")))),
+                    e.let(
+                        "__vd",
+                        unwrap_cve_m(
+                            e,
+                            bim(
+                                e,
+                                drop_i(e),
+                                "drop",
+                                lookup_v(e, xx(e), e.v("ovw"), drop_i(e)),
+                                rec_xl(e, p("cv", retag_m(e, e.v("ov"), e.v("ovw"), cve_t(e)))),
+                            ),
+                        ),
+                    ),
                     e.let("pv", retag_m(e, e.v("ov"), borrows.lb_ptr_t(e, under()), cve_t(e))),
                     e.let("pt", retag_m(e, a(e, "target"), borrows.lb_ptr_t(e, under()), cve_t(e))),
                     e.ret(
@@ -2262,8 +2375,8 @@ def _lat(e, x):
             ),
         )
     )
-    # A reference value outside a binding (a temporary) carries no live count of its own; dropping it drops the
-    # pointer (the referent is the owner's).
+    # A reference value outside a binding (a temporary) carries no live count of its own; dropping it drops it as its
+    # view (the borrow's drop: its reservation ends) and drops the pointer (the referent is the owner's).
     x.append(
         e.impl_interface(
             e.v("lat"),
@@ -2272,8 +2385,75 @@ def _lat(e, x):
                 "drop",
                 body(
                     e,
+                    e.let(
+                        "__vd",
+                        unwrap_m(
+                            e,
+                            bim(
+                                e,
+                                drop_i(e),
+                                "drop",
+                                lookup_v(e, xx(e), view(), drop_i(e)),
+                                rec_xl(e, p("cv", retag_m(e, a(e, "cv"), view(), code_t(e)))),
+                            ),
+                            code_t(e),
+                        ),
+                    ),
                     e.let("v", retag_m(e, a(e, "cv"), borrows.lb_ptr_t(e, under()), code_t(e))),
                     e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
+                ),
+            ),
+        )
+    )
+    # The borrow layer's checks (values.atz's interfaces, dispatched when the view answers them): the view's
+    # implementations over the reference as its view; a carried result is a level reference over the carried view.
+    for iface, name, fields, ret in [
+        ("leaves_i", "leaves", [], None),
+        ("escape_i", "escape", [], None),
+        ("plain_i", "plain", [p("cv", as_view(a(e, "cv")))], None),
+    ]:
+        x.append(
+            e.impl_interface(
+                e.v("lat"),
+                values_t(iface),
+                p(name, body(e, e.ret(view_bim(values_i(iface), name, *fields)))),
+            )
+        )
+    x.append(
+        e.impl_interface(
+            e.v("lat"),
+            values_t("arg_i"),
+            p("arg_hold", body(e, e.ret(view_bim(values_i("arg_i"), "arg_hold")))),
+            p(
+                "arg_release",
+                body(
+                    e,
+                    e.ret(
+                        bim(
+                            e,
+                            values_i("arg_i"),
+                            "arg_release",
+                            lookup_v(e, xx(e), view(), values_i("arg_i")),
+                            e.rec(p("xx", xx(e)), p("id", a(e, "id"))),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v("lat"),
+            values_t("carry_i"),
+            p(
+                "carry",
+                body(
+                    e,
+                    e.let(
+                        "vr",
+                        unwrap_cve_m(e, view_bim(values_i("carry_i"), "carry", p("cv", as_view(a(e, "cv"))))),
+                    ),
+                    e.ret(ok_cve(e, as_lat(e.v("vr")))),
                 ),
             ),
         )
@@ -2290,8 +2470,10 @@ def _lat(e, x):
                 "use",
                 e.seq(
                     _event(e, lat_set(), in_(e, "gen")),
+                    # the view's binding loads a borrow rooted at the binding (holding its reservation): the level
+                    # type over it
                     e.ret(
-                        retag_use(
+                        use_then(
                             e,
                             binding_use(
                                 e,
@@ -2307,7 +2489,8 @@ def _lat(e, x):
                                 ),
                                 a(e, "code"),
                             ),
-                            in_(e, "lat"),
+                            lambda u: as_er(e, retag(e, u, _lat_with_view(e, in_(e, "lat"), cve_type(e, u))), cve_t(e)),
+                            cve_t(e),
                         )
                     ),
                 ),
@@ -2425,8 +2608,9 @@ def _lat(e, x):
 
 def _at_factory(e, x):
     """`lifetimes.at({set, index, under})`, in the borrow layer: the level type of a set over `under`, its view (what
-    its fields and methods are reached through) the shared borrow type of `under` with no provenance (the level holds
-    the owner's shared borrow). `lset` names the set type here (the sets' level exports it)."""
+    its fields and methods are reached through, and what the borrow layer's checks delegate to) the declared shared
+    borrow type of `under` with no provenance (a value of the declared type is a pointer, bound as one; the level
+    holds the owner's shared borrow). `lset` names the set type here (the sets' level exports it)."""
     fn_def(
         e,
         x,
@@ -2455,7 +2639,7 @@ def _at_factory(e, x):
                                 borrows.bk(e, False),
                                 a(e, "under"),
                                 e.opt_none(ty(e)),
-                                e.b(False),
+                                e.b(True),
                                 borrows.no_origin(e),
                                 borrows.empty_path(e),
                                 e.opt_none(int_t(e)),
@@ -2573,7 +2757,7 @@ def module(e, variant="public"):
     )
     gen_id = [p("gen", int_t(e)), p("id", int_t(e)), p("set", t(e, "lset"))]
     def_iface(e, x, "lown_m", p("set", t(e, "lset")), p("under", ty(e)))
-    def_iface(e, x, "lat_m", p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)))
+    def_iface(e, x, "lat_m", p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e)))
     def_iface(
         e,
         x,
