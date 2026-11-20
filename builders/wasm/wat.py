@@ -4964,20 +4964,6 @@ def _fn_ref_fn(e, x):
     )
 
 
-def bind_types(e, out, target="wasm"):
-    """The primitive types of the target bound as `target` (the wat target, or any with the same names: llvm's) as
-    `t_<name>`, and the pointers `t_pv`, `t_pu8`, `t_pu32` and `t_pu64`."""
-    for prim in ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "f32", "f64", "void"]:
-        out.append(e.let("t_" + prim, e.fld(e.v(target), prim)))
-    for prim in ["void", "u8", "u32", "u64"]:
-        out.append(
-            e.let(
-                "t_p" + ("v" if prim == "void" else prim),
-                e.call(e.fld(e.v(target), "ptr"), e.v("t_" + prim)),
-            )
-        )
-
-
 DEP_FACTORIES = [
     "func_dep",
     "func_declare",
@@ -9897,108 +9883,35 @@ def module(e):
             # The callee owns its parameters: when the body falls through, drop them, last first (an exit inside the
             # body dropped them through its cleanup chain). The drops are collected by position and emitted in reverse
             # (after the result's code).
-            e.let("drops", e.map_new(str_(e), code_t(e))),
-            count_let(e, "pn"),
-            count_loop(e, "pn", e.v("entries")),
-            e.if_only(
-                e.not_(e.v("ended")),
-                e.seq(
-                    # The bindings as they stand after the body (a parameter's setter may have replaced its
-                    # binding: an owned parameter moved out is dropped as moved), read off the scope's levels by
-                    # the parameters' names.
-                    e.let("cur", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
-                    e.foreach(
-                        e.fld(e.v("sc"), "levels"),
-                        "lv",
-                        e.match_of(
-                            e.v("lv"),
-                            "l",
-                            e.seq(),
-                            e.p(
-                                "entry",
-                                e.if_only(
-                                    e.fld(e.fld(e.v("l"), "name"), "is_some"),
-                                    e.call_m(
-                                        e.v("cur"),
-                                        "put",
-                                        e.tup(
-                                            e.fld(e.fld(e.v("l"), "name"), "value"),
-                                            e.fld(e.v("l"), "binding"),
-                                        ),
-                                    ),
+            # The callee owns its parameters: when the body falls through, drop what the scope holds (the bindings as
+            # they stand after the body: a parameter's setter may have replaced its binding, so an owned parameter
+            # moved out is dropped as moved), last first (`eval.drop_scope`); an exit inside the body dropped them
+            # through its cleanup chain. None when the body ended.
+            e.let(
+                "dc_o",
+                e.mb.labeled(
+                    "__frd",
+                    e.seq(
+                        e.if_only(e.v("ended"), e.mb.return_to("__frd", e.opt_none(code_t(e)))),
+                        e.let(
+                            "dc",
+                            unwrap_or(
+                                e,
+                                e.call(
+                                    e.eval_builtin("drop_scope"),
+                                    e.rec(e.p("xx", e.v("ctx")), e.p("loc", e.v("loc")), e.p("fork", e.b(False))),
                                 ),
+                                fail_collect(e, "__fac", e.mb.return_to("__frd", e.opt_none(code_t(e)))),
                             ),
                         ),
-                    ),
-                    e.let("di", e.rec(e.p("v", e.int_of(0)))),
-                    e.foreach(
-                        e.v("entries"),
-                        "en",
-                        e.seq(
-                            e.mb.labeled(
-                                "__fad",
-                                e.call_m(
-                                    e.v("drops"),
-                                    "put",
-                                    e.tup(
-                                        to_str(e, e.fld(e.v("di"), "v")),
-                                        unwrap_or(
-                                            e,
-                                            bim(
-                                                e,
-                                                e.mb.eval_binding(),
-                                                "drop",
-                                                e.call_m(
-                                                    e.v("cur"),
-                                                    "get",
-                                                    e.fld(e.v("en"), "key"),
-                                                ),
-                                                e.rec(
-                                                    e.p("xx", e.v("ctx")),
-                                                    e.p("loc", e.v("loc")),
-                                                ),
-                                            ),
-                                            fail_collect(e, "__fac", e.mb.return_label("__fad")),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            e.incr(e.fld(e.v("di"), "v")),
-                        ),
+                        e.mb.return_to("__frd", e.opt_some(code_t(e), e.v("dc"))),
                     ),
                 ),
             ),
             fail_gathered(e, "__fac", _fail_er(e, str_(e), e.v("loc"))),
             e.let("v", e.fld(e.v("v_o"), "value")),
             append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-            e.if_only(
-                e.not_(e.v("ended")),
-                e.seq(
-                    e.let("dj", e.rec(e.p("v", e.int_of(0)))),
-                    e.foreach(
-                        e.v("entries"),
-                        "_",
-                        e.seq(
-                            append_code(
-                                e,
-                                e.v("out"),
-                                e.call_m(
-                                    e.v("drops"),
-                                    "get",
-                                    to_str(
-                                        e,
-                                        e.mb.operator_sub(
-                                            e.mb.operator_sub(e.fld(e.v("pn"), "v"), e.int_of(1)),
-                                            e.fld(e.v("dj"), "v"),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            e.incr(e.fld(e.v("dj"), "v")),
-                        ),
-                    ),
-                ),
-            ),
+            e.if_only(e.fld(e.v("dc_o"), "is_some"), append_code(e, e.v("out"), e.fld(e.v("dc_o"), "value"))),
             e.if_only(
                 e.v("need_cast"),
                 push(
@@ -12327,6 +12240,19 @@ def module(e):
                                     e.p("lowers", e.v("__ls")),
                                 ),
                             ),
+                        )
+                    ),
+                ),
+            ),
+            e.p(
+                "condition",
+                body(
+                    e,
+                    e.ret(
+                        as_er(
+                            e,
+                            _operand(e, xx(e), loc(e), _mod(e), _int_ty(e, "i1"), a(e, "cv")),
+                            cve_t(e),
                         )
                     ),
                 ),

@@ -158,8 +158,8 @@ def module(e, err=None):
         return k.cast(k.gptr(name), "t_pu8")
 
     def text(name):
-        """A text dependency as a hook's text argument: (ptr(u8), u32)."""
-        return [k.cstr("s_" + name), k.num(len(name.encode()), "t_u32")]
+        """A text dependency as a hook's text argument: (ptr(u8), usize)."""
+        return [k.cstr("s_" + name), k.num(len(name.encode()), "t_usize")]
 
     def caps(field):
         """The handle the closure captures as `field`, as the raw handle of its interface."""

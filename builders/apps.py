@@ -10,7 +10,7 @@ import itertools
 
 from . import target_mb as tm
 from .root_mode import APP, platform_let, root_mode_finish
-from .wasm.wat import bind_types
+from .wasm.wat_types import bind_types
 
 WASM = "wasm"
 LLVM = "llvm"

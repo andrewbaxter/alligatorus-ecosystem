@@ -165,9 +165,11 @@ def module(e):
             ),
         ),
         _log(e, e.mb.operator_add(_s(e, "v "), _num(e, e.v("v")))),
+        # the panic's `try` has a throw site (`check(1)`, which does not throw at runtime) so its catch is reachable
+        # as an exception handler; the panic itself is not an exception and escapes it
         _try(
             e,
-            e.call(e.lower(_jsf(e, "panic")), _s(e, "boom")),
+            e.seq(e.call(check, e.n(1)), e.call(e.lower(_jsf(e, "panic")), _s(e, "boom"))),
             "err",
             string_s,
             _log(e, e.mb.operator_add(_s(e, "caught "), e.v("err"))),

@@ -38,6 +38,7 @@ from ..target_mb import (
     loc,
     lookup,
     must_ok,
+    record_target,
     set_func,
     ty_desc,
     unwrap_cve_m,
@@ -2314,13 +2315,7 @@ def fn_args(e, top):
                         e.incr(e.v("__i")),
                     ),
                 ),
-                e.mb.return_to(
-                    "__tv",
-                    e.call(
-                        e.eval_builtin("record_value"),
-                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("__parts"))),
-                    ),
-                ),
+                e.mb.return_to("__tv", record_target(e, e.v("__parts"))),
             ),
         )
 
@@ -2333,7 +2328,7 @@ def fn_args(e, top):
     def mode(m, *stmts):
         return e.if_only(e.eq(e.v("mode"), e.int_of(ARG_MODES[m])), e.seq(*stmts))
 
-    rv = e.call(e.eval_builtin("record_value"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("rf"))))
+    rv = record_target(e, e.v("rf"))
 
     def params(first, write):
         """Host: the procedure's parameters, the call's elements from `first` on."""

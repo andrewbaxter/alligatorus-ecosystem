@@ -8000,6 +8000,7 @@ def module(e):
                     ),
                 ),
             ),
+            e.p("condition", body(e, e.ret(cast_value(e, xx(e), loc(e), _bool_t(e), a(e, "cv"))))),
             e.p("if", _if_hook(e)),
             e.p(
                 "loop",

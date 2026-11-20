@@ -7,7 +7,7 @@ and the app exit with status 1.
 """
 
 from .. import target_mb as tm
-from ..wasm.wat import bind_types
+from ..wasm.wat_types import bind_types
 from . import json_dynamic
 
 DOC = "json-echo-dynamic.json"

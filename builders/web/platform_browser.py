@@ -20,9 +20,15 @@ platform-linux-heapcheck.atz does: knowing them, the optimizer deletes an alloca
 it). The module has no entry (the loader calls
 `__wasm_call_ctors`, the static constructors wasm-ld gathers, then `_start`); its imports are the host's alone (the
 `webidl` ones), the function table exported (`__indirect_function_table`: the host calls callbacks through it).
-Aggregate results cross as multiple values (`experimental-mv`, the only ABI under which LLVM lowers a struct
-return to multivalue): the host is JS, where an import or export returning an aggregate returns several wasm
-results, an iterable, instead of writing it to linear memory through a pointer. The module keeps its DWARF line
+Aggregate results cross as multiple values (`MV_ABI`, `experimental-mv`, the only ABI under which LLVM lowers a
+struct return to multivalue): the host is JS, where an import returning an aggregate (a webidl hook's option pair)
+returns several wasm results, an iterable, instead of writing it to linear memory through a pointer. The C runtime's
+objects are compiled under the default ABI, so the link has two ABIs, which agree on scalars alone (an integer, a
+float, a pointer; void): everything crossing between the app's IR and the C runtime (libc-core.atz's externs,
+crt-browser.atz's own functions) and every export to the host (`export_host_fn`, `main_fn`) takes and yields
+scalars. The invariant is checked: crt-browser.atz refuses an aggregate in its extern table when it is generated,
+llvm-wasm32.atz's `export_host_fn` refuses an export of an aggregate parameter or result as a compile error. The
+module keeps its DWARF line
 table, whose lines are frame indices plus one; srcmap-wasm.atz then turns that table into the map (a segment per row
 at the row's offset in the module: the code section's payload offset plus the row's address; a row of another file,
 of line 0 or ending a sequence ends a range), strips the DWARF and names the map in the module's `sourceMappingURL`
@@ -62,13 +68,17 @@ RUNTIME_LIBS = ["clang_rt.builtins-wasm32"]
 # The entry point the loader calls.
 ENTRY = "_start"
 
+# The ABI the app's IR is compiled under (the module's doc): LLVM's wasm multivalue ABI.
+MV_ABI = "experimental-mv"
+
 # The build (`sh -c`, its arguments the driver, then the link's libraries; the target in the environment): the C
 # runtime's objects (crt/build.sh), app.ll's object, then them linked into linked.wasm, `-L` each directory of
-# `LIBRARY_PATH`. The app's IR compiled by the driver, or (the heap check) by `opt` and `llc`.
-APP_CC = '"$cc" $TARGET -Xclang -target-abi -Xclang experimental-mv -c app.ll -o app.o'
+# `LIBRARY_PATH`. The app's IR compiled by the driver (the ABI through `-Xclang`, a cc1 option), or (the heap check)
+# by `opt` and `llc`.
+APP_CC = f'"$cc" $TARGET -Xclang -target-abi -Xclang {MV_ABI} -c app.ll -o app.o'
 APP_HEAPCHECK = (
     "opt -O2 " + " ".join("-disable-builtin=" + f for f in HEAP_FNS) + " app.ll -o app.bc\n"
-    "llc -O2 -filetype=obj -target-abi=experimental-mv app.bc -o app.o"
+    f"llc -O2 -filetype=obj -target-abi={MV_ABI} app.bc -o app.o"
 )
 LINK = r"""set -eu
 cc="$1"

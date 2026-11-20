@@ -7,7 +7,7 @@ from .. import target_mb as tm
 
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import up
-from ..wasm.wat import bind_types
+from ..wasm.wat_types import bind_types
 from ..apps import lowered, wasi_proc_exit
 
 LLVM = "llvm"

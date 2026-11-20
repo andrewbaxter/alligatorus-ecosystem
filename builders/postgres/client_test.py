@@ -198,4 +198,5 @@ def module(e):
         ),
         check(e.v("password")),
     )
-    return app.finish([guarded(trusted), guarded(password), guarded(wrong)])
+    # `wrong` is one expected-error try and a check: nothing in it throws past a catch, so it is not guarded
+    return app.finish([guarded(trusted), guarded(password), wrong])

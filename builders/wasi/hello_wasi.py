@@ -1,7 +1,7 @@
 """hello-wasi.atz / hello-wasi-wat.atz: wasm module printing a message via WASI fd_write."""
 
 from ..target_mb import conv, module_must
-from ..wasm.wat import bind_types
+from ..wasm.wat_types import bind_types
 
 MESSAGE = "hello wasi!\n"
 
