@@ -3947,6 +3947,15 @@ def fail_ret(e):
     )
 
 
+def fail_er(e, result_type, loc_):
+    """The `fail` of a method yielding `eresult(result_type)`: its error result (a message at `loc_`)."""
+    return Fail(
+        lambda msg: ret_m(e, e.eresult_err(result_type, loc_, e.s(msg) if isinstance(msg, str) else msg)),
+        lambda errs: ret_m(e, e.eresult_errs(result_type, errs)),
+        True,
+    )
+
+
 def fail_collect(e, c, leave):
     """The `fail` of one independent part: its errors are added to the expr_err list `c` (see `fail_gathered`) and
     the part leaves by `leave` (a statement)."""
@@ -4117,8 +4126,9 @@ def fn_call_impl(
     callee_bind=()
 ):
     """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them)
-    converted to `params` (`call_args`), the rest as they are when `varargs` (a bool expression), then the call
-    yielding a value of `ret`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
+    converted to `params` (`call_args`), the rest as they are when `varargs` (a bool expression; none: the target
+    has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
+    `ret`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
     `boundary`: the callee is foreign (`boundary_arg`). The target supplies its instruction list (`insts_new`,
     `append_code`, `code_of`), its module (`xmod`), its operand value type `val_t` and reader `val_of(cv)`, the
     conversion `operand(xx, loc, mod, ty, cv)` of an argument to a parameter type, `is_void(ty)`, the statements of
@@ -4132,6 +4142,29 @@ def fn_call_impl(
     """
     valued_stmts, valued_value = call_valued()
     arg_fail = fail_collect(e, "__aec", e.mb.return_label("__al"))
+    varargs_b = dfalse(e) if varargs is None else varargs
+    # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
+    # calls has no `h_ssa`
+    extra_arg = (
+        []
+        if varargs is None
+        else [
+            e.let(
+                "v",
+                unwrap_or(
+                    e,
+                    as_er(
+                        e,
+                        ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
+                        cve_t(e),
+                    ),
+                    arg_fail,
+                ),
+            ),
+            append_code(e.v("out"), cve_code(e, e.v("v"))),
+            push(e, e.v("args"), val_of(e.v("v"))),
+        ]
+    )
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -4147,7 +4180,7 @@ def fn_call_impl(
                     *callee,
                     e.let("args", e.list_new(val_t)),
                     e.let("holds", e.list_new(e.rec(p("type", e.mb.eval_type()), p("id", int_t(e))))),
-                    *call_args(e, params, varargs),
+                    *call_args(e, params, varargs_b),
                     e.foreach(
                         e.v("elems"),
                         "ec",
@@ -4215,7 +4248,7 @@ def fn_call_impl(
                                         e.mb.operator_ge(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                                         e.seq(
                                             e.if_only(
-                                                e.not_(varargs),
+                                                e.not_(varargs_b),
                                                 e.seq(
                                                     # the first argument past the parameters reports the count once
                                                     e.if_only(
@@ -4225,20 +4258,7 @@ def fn_call_impl(
                                                     e.mb.return_label("__al"),
                                                 ),
                                             ),
-                                            e.let(
-                                                "v",
-                                                unwrap_or(
-                                                    e,
-                                                    as_er(
-                                                        e,
-                                                        ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
-                                                        cve_t(e),
-                                                    ),
-                                                    arg_fail,
-                                                ),
-                                            ),
-                                            append_code(e.v("out"), cve_code(e, e.v("v"))),
-                                            push(e, e.v("args"), val_of(e.v("v"))),
+                                            *extra_arg,
                                         ),
                                     ),
                                 ),

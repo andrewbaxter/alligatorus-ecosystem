@@ -168,15 +168,6 @@ def _unwrap_s(e, res):
     return unwrap_m(e, res, str_(e))
 
 
-def _fail_er(e, result_type, loc_):
-    """The `fail` of a method yielding `eresult(result_type)`: its error result (a message at `loc_`)."""
-    return tm.Fail(
-        lambda msg: ret_m(e, e.eresult_err(result_type, loc_, e.s(msg) if isinstance(msg, str) else msg)),
-        lambda errs: ret_m(e, e.eresult_errs(result_type, errs)),
-        True,
-    )
-
-
 def _wval_t(e):
     return t(e, "wval")
 
@@ -2104,7 +2095,7 @@ def _tuple_type(e, x):
                     fail_gathered(
                         e,
                         "__tdc",
-                        _fail_er(e, code_t(e), loc(e)),
+                        tm.fail_er(e, code_t(e), loc(e)),
                     ),
                     *reversed_codes(e, e.v("codes")),
                     e.let("dcodes", e.list_new(code_t(e), e.v("mcode"))),
@@ -9813,7 +9804,7 @@ def module(e):
                     e.incr(e.fld(e.v("pi"), "i")),
                 ),
             ),
-            fail_gathered(e, "__fac", _fail_er(e, str_(e), e.v("loc"))),
+            fail_gathered(e, "__fac", tm.fail_er(e, str_(e), e.v("loc"))),
             e.let("is_void", has(e, in_(e, "xx", "value"), e.v("fret"), "wvoid")),
             e.if_only(
                 e.not_(e.v("is_void")),
@@ -9971,7 +9962,7 @@ def module(e):
                     ),
                 ),
             ),
-            fail_gathered(e, "__fac", _fail_er(e, str_(e), e.v("loc"))),
+            fail_gathered(e, "__fac", tm.fail_er(e, str_(e), e.v("loc"))),
             e.let("v", e.fld(e.v("v_o"), "value")),
             append_code(e, e.v("out"), cve_code(e, e.v("v"))),
             e.if_only(e.fld(e.v("dc_o"), "is_some"), append_code(e, e.v("out"), e.fld(e.v("dc_o"), "value"))),
