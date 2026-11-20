@@ -775,8 +775,8 @@ def is_operator_key(e, key):
 
 def ref_i(e):
     """The compiler's reference aspect (`eval.aspect_reference`, docs/borrows-per-target-2026-11-20.md): what a target
-    type answers for its places, and all the library asks of the target about a reference: `ref_type`, `make`,
-    `read`, `write`, `materialize`. The library holds no runtime model of a reference."""
+    type answers for its places, and all the library asks of the target about a reference: `ref_type`, `is_place`,
+    `make`, `read`, `write`, `materialize`. The library holds no runtime model of a reference."""
     return e.mb.eval_aspect_reference()
 
 
@@ -812,6 +812,20 @@ def ref_type(e, under, kind):
         "ref_type",
         lookup_v(e, xx(e), under, ref_i(e)),
         e.rec(p("xx", xx(e)), p("kind", ref_kind(e, kind))),
+    )
+
+
+def ref_is_place(e, under, cv):
+    """Whether the runtime value `cv` (of `under`, which it is retagged to) is a place the target can reference (the
+    aspect's `is_place`: what `make` accepts at some kind; a temporary is not). Asked before `make` where a value that
+    is not a place is not an error but a plain value: `make`'s own errors are then the target's refusals, and
+    propagate."""
+    return bim(
+        e,
+        ref_i(e),
+        "is_place",
+        lookup_v(e, xx(e), under, ref_i(e)),
+        e.rec(p("xx", xx(e)), p("cv", retag(e, cv, under))),
     )
 
 
@@ -860,19 +874,10 @@ def ref_make_m(e, under, cv, kind, type_, ret_inner):
 
 def is_ref_place(e, under, cv, kind):
     """Whether the borrow value `cv` (of a reference type over `under` at `kind`) is itself held at a place (a
-    composite's part where the composite stores it): the reference type's own `make` over it succeeds. A reference
-    type the target cannot reference holds no borrow at a place."""
+    composite's part where the composite stores it): the reference type's own `is_place` over it. A reference type
+    the target cannot reference holds no borrow at a place."""
     rt = ref_type(e, under, kind)
-    return and_b(
-        e,
-        has_ref(e, rt),
-        e.match_er(
-            _ref_call(e, "make", rt, retag(e, cv, rt), p("kind", ref_kind(e, bk(e, False)))),
-            "__ip",
-            e.mb.as_(e.b(True), bool_t(e)),
-            e.mb.as_(e.b(False), bool_t(e)),
-        ),
-    )
+    return and_b(e, has_ref(e, rt), ref_is_place(e, rt, cv))
 
 
 def ref_read_er(e, under, cv, kind):
@@ -1794,18 +1799,17 @@ def _host_fns(e, x):
             # Any other runtime place reached from a root is a place of it: a plain reference to it at the path (its
             # address), holding a shared reservation of the place until it is consumed (a derived borrow of a plain
             # heap element: `v.at(0) = { v.push(1); 5 }` is refused, the push would move the place); a temporary (a
-            # value computed or loaded from it) that does not drop is a plain value: the target's `make` refuses it
-            # (the reference aspect answers whether a value is a place through `make` alone).
+            # value computed or loaded from it) that does not drop is a plain value (the aspect's `is_place` is
+            # false), as is a constant; a place the target refuses to reference at `cap` is `make`'s error.
             e.let(
                 "__rp",
                 e.if_else(
-                    and_b(e, e.v("reached"), has_ref(e, e.v("rt"))),
-                    e.match_er(
-                        ref_make_er(e, e.v("rt"), a(e, "r"), a(e, "cap")),
-                        "__rpv",
-                        e.opt_some(cve_t(e), e.v("__rpv")),
-                        e.opt_none(cve_t(e)),
+                    and_b(
+                        e,
+                        and_b(e, e.v("reached"), has_ref(e, e.v("rt"))),
+                        and_b(e, _is_runtime(e, a(e, "r")), ref_is_place(e, e.v("rt"), a(e, "r"))),
                     ),
+                    e.opt_some(cve_t(e), must(e, ref_make_er(e, e.v("rt"), a(e, "r"), a(e, "cap")))),
                     e.opt_none(cve_t(e)),
                 ),
             ),

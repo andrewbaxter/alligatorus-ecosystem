@@ -3581,8 +3581,9 @@ def _ref_place(e, ret_inner):
 
 def _reference_impl(e, x, obj):
     """The compiler's reference aspect for the type `obj`, the pointer model: a reference of either kind to an `obj`
-    place is the pointer `ptr(obj)` to it (`ref_type`); `make` is the place's address (`_place_ptr`: a temporary is
-    the error); `read` the place at the pointer, as an `obj` value in memory; `write` the store through it (the
+    place is the pointer `ptr(obj)` to it (`ref_type`); `is_place` whether the value has an address (`_lv_place`);
+    `make` is the place's address (`_place_ptr`: a temporary is the error); `read` the place at the pointer, as an
+    `obj` value in memory; `write` the store through it (the
     place's own set, `h_set`); `materialize` the pointer as it is: every place is in memory, so a reference of any
     kind is kept, passed, returned and stored as the pointer."""
     code_t = e.mb.types_code()
@@ -3591,6 +3592,7 @@ def _reference_impl(e, x, obj):
             e.v(obj),
             e.mb.eval_aspect_reference(),
             e.p("ref_type", _ptr_to(e)),
+            e.p("is_place", e.fld(_lv_place(e, _lval_of(e, a(e, "cv"))), "is_some")),
             e.p("make", _place_ptr(e, _ptr_to(e))),
             e.p("read", body(e, e.ret(ok_cve(e, _ref_place(e, e.mb.types_cve()))))),
             e.p(

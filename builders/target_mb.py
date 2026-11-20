@@ -5098,9 +5098,9 @@ def set_impl(e, x, obj, mod):
 def reference_value_impl(e, x, obj, slot, label, is_place, kept, slot_where):
     """The compiler's reference aspect (`eval.aspect_reference`) for the type `obj` of a target with the value model
     (docs/borrows-per-target-2026-11-20.md: reference semantics for objects, value semantics for what sits in a slot):
-    a reference to an `obj` place is the place's value (`ref_type` is `obj` itself; `make` the code value `cv` as it is:
-    a value that is not a place, `is_place(cv)` false (a literal, a computed temporary), is the error; `read` the
-    value). `write` reaches the place while the reference is still the place (the type's own set aspect); through a
+    a reference to an `obj` place is the place's value (`ref_type` is `obj` itself; the aspect's `is_place` is the
+    predicate `is_place(cv)`; `make` the code value `cv` as it is: a value that is not a place, `is_place(cv)` false
+    (a literal, a computed temporary), is the error; `read` the value). `write` reaches the place while the reference is still the place (the type's own set aspect); through a
     kept reference it is refused. `materialize` keeps the reference as `kept()` (an eresult(cve): the value, no longer
     the place): a shared reference, and a mutable one to an object reference (`slot` False); a mutable one to a slot
     value (`slot` True) is refused: kept, it would be an independent copy. `label` names the target in errors,
@@ -5141,6 +5141,7 @@ def reference_value_impl(e, x, obj, slot, label, is_place, kept, slot_where):
             e.v(obj),
             e.mb.eval_aspect_reference(),
             p("ref_type", outer(e)),
+            p("is_place", is_place(a(e, "cv"))),
             p(
                 "make",
                 e.if_else(
@@ -6544,6 +6545,7 @@ def elem_view(e, x):
             e.v("eview"),
             ref_i,
             p("ref_type", under_ref("ref_type", p("kind", a(e, "kind")))),
+            p("is_place", under_ref("is_place", p("cv", place(a(e, "cv"))))),
             p("make", under_ref("make", p("loc", loc(e)), p("cv", place(a(e, "cv"))), p("kind", a(e, "kind")))),
             p("read", under_ref("read", p("loc", loc(e)), p("cv", a(e, "cv")))),
             p(
