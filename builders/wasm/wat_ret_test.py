@@ -3,7 +3,7 @@
 """
 
 from ..apps import lowered
-from .wat import bind_types
+from .wat_types import bind_types
 from .. import target_mb as tm
 
 

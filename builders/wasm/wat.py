@@ -4964,20 +4964,6 @@ def _fn_ref_fn(e, x):
     )
 
 
-def bind_types(e, out, target="wasm"):
-    """The primitive types of the target bound as `target` (the wat target, or any with the same names: llvm's) as
-    `t_<name>`, and the pointers `t_pv`, `t_pu8`, `t_pu32` and `t_pu64`."""
-    for prim in ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "f32", "f64", "void"]:
-        out.append(e.let("t_" + prim, e.fld(e.v(target), prim)))
-    for prim in ["void", "u8", "u32", "u64"]:
-        out.append(
-            e.let(
-                "t_p" + ("v" if prim == "void" else prim),
-                e.call(e.fld(e.v(target), "ptr"), e.v("t_" + prim)),
-            )
-        )
-
-
 DEP_FACTORIES = [
     "func_dep",
     "func_declare",
