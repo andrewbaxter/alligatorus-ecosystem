@@ -160,6 +160,8 @@ FREE = {
         ("js-srcmap-test.atz", "js_srcmap_test", ()),
         ("js-loop-test.atz", "js_loop_test", ()),
         ("js-types-test.atz", "js_types_test", ()),
+        ("js-reference-test.atz", "js_reference_test", ("test",)),
+        ("js-fail-reference.atz", "js_reference_test", ("fail",)),
         ("js-data-test.atz", "js_data_test", ()),
         ("js-exc-test.atz", "js_exc_test", ()),
         ("js-decls-test.atz", "js_decls_test", ("decls",)),
@@ -212,6 +214,9 @@ FREE = {
         ("errs-test.atz", "errs_test", ()),
         ("errs-test-err-throw.atz", "errs_test", ("err_throw",)),
         ("values-test-wasm.atz", "values_test", ("wasm",)),
+        ("reference-test-lib.atz", "reference_test", ("lib",)),
+        ("reference-test-wasm.atz", "reference_test", ("wasm",)),
+        ("reference-test-wasm-err.atz", "reference_test", ("wasm_err",)),
         ("recursion-test-wasm.atz", "recursion_test", ("wasm",)),
         ("const-big-lib.atz", "const_big", ("lib",)),
         ("const-big-test.atz", "const_big", ("test",)),
@@ -438,6 +443,7 @@ LINUX = {
     "core": [
         ("values-test.atz", "values_test", ("llvm",)),
         ("values-test-ir.atz", "values_test", ("llvm", IR)),
+        ("reference-test.atz", "reference_test", ("llvm",)),
         ("recursion-test.atz", "recursion_test", ("llvm",)),
     ],
     "memory": [

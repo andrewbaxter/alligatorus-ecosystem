@@ -833,6 +833,29 @@ def _wv_is_mem(e, wval_tp):
     return e.eq(e.call_m(wval_tp, "is_mem", e.tup()), num(e, 1))
 
 
+def _wv_is_place(e, wval_tp):
+    return hf_rec(e, "h_is_place", e.p("wv", wval_tp))
+
+
+def _reference_impl(e, x, obj, slot):
+    """The compiler's reference aspect for the type `obj` (target_mb.reference_value_impl, the wasm target's value
+    model): a place is what a store reaches (`h_is_place`); a kept reference is the value in a fresh local (`h_ssa`).
+    `slot`: a mutable reference to an `obj` place cannot be kept (a scalar, a function reference, a tuple of parts;
+    a pointer is kept, its pointee reached through it)."""
+
+    def kept():
+        return ok_cve(
+            e,
+            unwrap_m(
+                e,
+                as_er(e, tm.ssa(e, xx(e), loc(e), _xmod(e), a(e, "cv")), cve_t(e)),
+                e.mb.types_cve(),
+            ),
+        )
+
+    tm.reference_value_impl(e, x, obj, slot, "wasm", lambda cv: _wv_is_place(e, _wval_of(e, cv)), kept, "slot")
+
+
 def _wv_is_addr(e, wval_tp):
     return e.eq(e.call_m(wval_tp, "is_addr", e.tup()), num(e, 1))
 
@@ -1360,6 +1383,7 @@ def _tuple_type(e, x):
                 asp_id(e, "initial_bind"),
                 asp_id(e, "bind"),
                 asp_id(e, "set"),
+                asp_id(e, "reference"),
                 asp_id(e, "field"),
                 lv(e, "wtuple_id"),
                 lv(e, "zero_id"),
@@ -1844,6 +1868,7 @@ def _tuple_type(e, x):
             ),
         )
     )
+    _reference_impl(e, x, "wt_tuple", True)
     # Assigning a composite: to a composite binding's use (component code values: the parts' own places), part by
     # part through each part's set aspect (an owned part destroys its old value); else stored whole.
     x.append(
@@ -4240,6 +4265,7 @@ def _fnref_type(e, x):
             op_id(e, "ne"),
             asp_id(e, "bind"),
             asp_id(e, "set"),
+            asp_id(e, "reference"),
             asp_id(e, "function"),
         ),
         body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
@@ -4287,6 +4313,7 @@ def _fnref_type(e, x):
         ),
     )
     set_impl(e, x, "wt_fnref", _xmod(e))
+    _reference_impl(e, x, "wt_fnref", True)
     _fn_call_impl(
         e,
         x,
@@ -6192,6 +6219,7 @@ def module(e):
         e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))),
         e.mb.types_bool(),
     )
+    _fn_def(e, x, "h_is_place", e.rec(e.p("wv", _wval_t(e))), e.mb.types_bool())
     _fn_def(
         e,
         x,
@@ -6564,6 +6592,41 @@ def module(e):
                     e,
                     e.v("mv"),
                     cve_type(e, a(e, "cv")),
+                )
+            ),
+        ),
+    )
+    # `h_is_place{wv}`: whether the value is a place a store reaches (what `h_set` stores to): a binding's slot, a
+    # memory place, or a multi-value whose every part is one; a local, a constant, a function or table reference or
+    # an unmaterialized composite is not.
+    fn_impl(
+        e,
+        x,
+        "h_is_place",
+        body(
+            e,
+            e.ret(
+                e.match_of(
+                    e.call_m(a(e, "wv"), "source", e.tup()),
+                    "__s",
+                    dfalse(e),
+                    e.p("slot", e.not_(dfalse(e))),
+                    e.p("mem", e.not_(dfalse(e))),
+                    e.p(
+                        "multi",
+                        e.seq(
+                            e.let("__all", e.rec(e.p("v", e.not_(dfalse(e))))),
+                            e.foreach(
+                                e.v("__s"),
+                                "__p",
+                                e.if_only(
+                                    e.not_(hf_rec(e, "h_is_place", e.p("wv", e.v("__p")))),
+                                    e.mb.set(e.fld(e.v("__all"), "v"), dfalse(e)),
+                                ),
+                            ),
+                            e.ret(e.fld(e.v("__all"), "v")),
+                        ),
+                    ),
                 )
             ),
         ),
@@ -10044,6 +10107,7 @@ def module(e):
             op_id(e, "bit_not"),
             asp_id(e, "bind"),
             asp_id(e, "set"),
+            asp_id(e, "reference"),
             asp_id(e, "field"),
         ),
         body(e, e.ret(tm.int_can_cast_from(e, "wint", "wtype"))),
@@ -10324,6 +10388,7 @@ def module(e):
         ),
     )
     set_impl(e, x, "wt_int", _xmod(e))
+    _reference_impl(e, x, "wt_int", True)
 
     self_type(
         e,
@@ -10351,6 +10416,7 @@ def module(e):
             op_id(e, "neg"),
             asp_id(e, "bind"),
             asp_id(e, "set"),
+            asp_id(e, "reference"),
             asp_id(e, "field"),
         ),
         body(
@@ -10632,6 +10698,7 @@ def module(e):
         ),
     )
     set_impl(e, x, "wt_float", _xmod(e))
+    _reference_impl(e, x, "wt_float", True)
 
     # A pointer's element place type (values.atz `deref_i`): destructor.atz follows a reference through it.
     x.append(
@@ -10666,6 +10733,7 @@ def module(e):
             op_id(e, "sub"),
             asp_id(e, "bind"),
             asp_id(e, "set"),
+            asp_id(e, "reference"),
             asp_id(e, "field"),
         ),
         body(
@@ -10992,6 +11060,7 @@ def module(e):
         ),
     )
     set_impl(e, x, "wt_ptr", _xmod(e))
+    _reference_impl(e, x, "wt_ptr", False)
     # `at(p, i)`: the `i`th element after `p`, a place (a constant index folds into the access's offset).
     _ptr_at_method(e, x, "wt_ptr", "wptr", "wasm")
 
