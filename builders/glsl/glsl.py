@@ -3218,6 +3218,11 @@ def _def_target(e, x):
                 "stage",
                 err_cve(e, loc(e), "glsl target: nested staging is not supported"),
             ),
+            # a condition is consumed as it is evaluated (before any arm): converted to glsl's `bool`
+            e.p(
+                "condition",
+                body(e, e.ret(_operand_er(e, e.mb.as_(_scalar_t(e, "bool"), ty(e)), a(e, "cv")))),
+            ),
             e.p(
                 "if",
                 body(
