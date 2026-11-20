@@ -33,9 +33,10 @@ live borrows per generation (borrow binding ids), each with a kind (`ref` or `mu
 from the root down; "*" an element). `borrow` registers one, refusing it while a live borrow of a
 related path (one a prefix of the other) is mutable or the new one is; `use_check` makes the same test for a
 temporary use by the holder of a reservation (its own is not counted); `unborrow` ends one; `root_drop` refuses
-dropping, moving or reassigning a root while any borrow of it is live. A reservation (`reserve`) is a shared borrow
-registered without a check for a reference that exists as a value but is not bound yet: it refuses mutable uses and
-borrows by others until the value is consumed (`unreserve` ends it in every generation it was copied into).
+dropping, moving or reassigning a root while any borrow of it is live. A reservation (`reserve`) is a borrow registered
+without a check for a reference that exists as a value but is not bound yet (shared for a reference a load makes, of
+the cast's kind for one a cast to a borrow type makes): it refuses conflicting uses and borrows by others until the
+value is consumed (`unreserve` ends it in every generation it was copied into).
 
 Borrows come only from owned values: a plain `under` value (a plain local, parameter, field or temporary: one that
 does not drop) never converts to a borrow type, so nothing takes the address of a place no binding tracks. A plain
@@ -563,9 +564,10 @@ def _lset_borrows(e, x):
             ),
         ),
     )
-    # reserve({loc, gen, root, path, id}): a reference to `path` of `root` exists as a value (not yet bound): a shared
-    # borrow registered without a check (its uses are checked), which refuses mutable uses and borrows by others
-    # until it is consumed, bound (then it borrows at its kind) or dropped.
+    # reserve({loc, gen, root, path, kind, id}): a reference to `path` of `root` exists as a value (not yet bound): a
+    # borrow of `kind` registered without a check (its uses are checked), which refuses conflicting uses and borrows
+    # by others (any, for a mutable one; mutable ones, for a shared one) until it is consumed, bound (then it borrows
+    # at its kind) or dropped.
     method(
         e,
         x,
@@ -576,6 +578,7 @@ def _lset_borrows(e, x):
             p("gen", int_t(e)),
             p("root", int_t(e)),
             p("path", path_t(e)),
+            p("kind", borrows.bkind_t(e)),
             p("id", int_t(e)),
         ),
         int_t(e),
@@ -586,7 +589,7 @@ def _lset_borrows(e, x):
                 a(e, "gen"),
                 a(e, "root"),
                 a(e, "path"),
-                borrows.bk(e, False),
+                a(e, "kind"),
                 a(e, "id"),
                 a(e, "loc"),
                 "reserved",

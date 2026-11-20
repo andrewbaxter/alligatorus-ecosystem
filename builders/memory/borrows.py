@@ -463,8 +463,8 @@ def lb(e, kind, under, owned, declared, origin, path, held, level=None, loans=No
     )
 
 
-def reserve(e, gen, root, path):
-    """Expression: a new reservation (a shared borrow registered unchecked) of `path` of `root` in `gen`; its id."""
+def _reserve(e, gen, root, path, kind):
+    """Expression: a new reservation (a borrow of `kind` registered unchecked) of `path` of `root` in `gen`; its id."""
     return e.call_m(
         tr(e),
         "reserve",
@@ -473,9 +473,25 @@ def reserve(e, gen, root, path):
             p("gen", gen),
             p("root", root),
             p("path", path),
+            p("kind", kind),
             p("id", e.call_m(tr(e), "next_id", e.tup())),
         ),
     )
+
+
+def load_held(e, gen, root, path):
+    """Expression: the reservation id a reference made by a load (an access, a borrow binding's use) holds: shared,
+    of `path` of `root` in `gen` (the mutation it may lead to is checked at its use, two-phase)."""
+    return _reserve(e, gen, root, path, bk(e, False))
+
+
+def cast_held(e, kind, root, path):
+    """Expression: the reservation (an option) a borrow of `kind` made by a cast to a borrow type holds: of `path` of
+    `root`, in the body's current generation, at the cast's kind. The borrow exists as a value from the cast on, so
+    until it is consumed (converted, bound, held by a call, dropped) the root is not moved, dropped or used in a way
+    the borrow excludes (a mutable one: any other use of a related path; `f(x as mut, x.move())`, `f(x as mut, x as
+    ref)`: a call holds its arguments' borrows only once it has them all)."""
+    return e.opt_some(int_t(e), _reserve(e, e.call_m(tr(e), "cur_gen", tm.scope_body(e)), root, path, kind))
 
 
 def opt_int_t(e):
@@ -1495,7 +1511,7 @@ def _host_fns(e, x):
                         "hn",
                         e.opt_some(
                             int_t(e),
-                            reserve(
+                            load_held(
                                 e,
                                 e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
                                 origin_root(e, a(e, "origin")),
@@ -2979,8 +2995,8 @@ def _lbb_impl(e, x):
                         "rid",
                         e.if_else(
                             aliased(),
-                            reserve(e, in_(e, "gen"), origin_root(e, lb_f("origin")), lb_f("path")),
-                            reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e)),
+                            load_held(e, in_(e, "gen"), origin_root(e, lb_f("origin")), lb_f("path")),
+                            load_held(e, in_(e, "gen"), in_(e, "id"), empty_path(e)),
                         ),
                     ),
                     e.let("__uvia", e.list_new(int_t(e))),

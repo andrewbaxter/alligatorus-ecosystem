@@ -20,6 +20,7 @@ from .. import target_mb as tm
 from ..eco_mb import p
 from ..memory.borrows import (
     bk,
+    cast_held,
     drop_value,
     empty_path,
     is_lb_over,
@@ -948,7 +949,7 @@ def _bound_ref(e, sh, x):
                     e.b(True),
                     _ub_origin(e, ub),
                     empty_path(e),
-                    e.opt_none(int_t(e)),
+                    cast_held(e, e.v("bk"), e.call_m(ub, "id", e.tup()), empty_path(e)),
                 ),
             ),
             e.ret(ok_cve(e, retag_values(e, e.v("uc"), e.v("blt")))),

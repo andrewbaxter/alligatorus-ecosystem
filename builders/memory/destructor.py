@@ -151,6 +151,7 @@ from .borrows import (
     binding_t,
     binding_use,
     bk,
+    cast_held,
     cat_m,
     consumed,
     delegate_field,
@@ -171,7 +172,6 @@ from .borrows import (
     origin_of,
     raw_method,
     rec_xl,
-    reserve,
     retag,
     retag_m,
     retag_use,
@@ -2030,16 +2030,7 @@ def _oref(e, x):
                                     e.b(True),
                                     origin_of(e, in_(e, "id"), in_(e, "gen")),
                                     empty_path(e),
-                                    # the borrow exists as a value from here on: it holds a reservation of the
-                                    # binding until it is consumed (converted, bound, held by a call, dropped),
-                                    # so the binding is not moved, dropped or used mutably meanwhile (`f(x as mut,
-                                    # x.move())`: the call holds its arguments' borrows only once it has them all)
-                                    e.opt_some(
-                                        int_t(e),
-                                        reserve(
-                                            e, e.call_m(tr(e), "cur_gen", tm.scope_body(e)), in_(e, "id"), empty_path(e)
-                                        ),
-                                    ),
+                                    cast_held(e, e.v("bk"), in_(e, "id"), empty_path(e)),
                                 ),
                                 cve_t(e),
                             ),

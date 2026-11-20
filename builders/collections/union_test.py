@@ -30,6 +30,9 @@ ERR_BORROW_MOVED = "err_borrow_moved"
 # into `eat_own`, while it is used after.
 ERR_YIELD_DROP = "err_yield_drop"
 ERR_YIELD_MOVE = "err_yield_move"
+# The union cast to a mutable borrow and moved, the two arguments of one call (`ou_mut_eat`): the borrow would outlive
+# the move.
+ERR_CAST_MOVE = "err_cast_move"
 # The layout union: variants of different shapes, each payload's components with the type binding they are made of;
 # each is the one storage, sized for the largest (`r`).
 LAYOUT = [
@@ -272,6 +275,15 @@ def _owned(e, lo, check, malloc, mode):
             e.let("ub", e.call(lo("eat_own"), e.v("ob"))),
             e.let("tb", e.call(lo("blk_live"), e.v("hb"))),
         ],
+        ERR_CAST_MOVE: [
+            e.let(
+                "tb",
+                e.call(
+                    lo("ou_mut_eat"),
+                    e.tup(e.mb.as_(e.v("ob"), lo("ou_mut")), e.call(e.fld(e.v("ob"), "move"), e.tup())),
+                ),
+            ),
+        ],
     }[mode]
     return out + [e.seq(e.let("ob", blk("ou_blk")), *bad)]
 
@@ -343,11 +355,24 @@ def _owned_union_lets(e, top, lib):
     arr = e.call(e.fld(e.v(lib), "array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(2))))
     _union(e, top, "zu", ("a",), [("a", arr)])
     top.append(e.let("ou_ref", e.fld(e.v("ou"), "ref")))
+    top.append(e.let("ou_mut", e.fld(e.v("ou"), "mut")))
     top.append(e.let("blk_ref", e.fld(e.v("blk"), "ref")))
     # 1 for a block taken by shared borrow (a use of the borrow)
     top.append(
         typed_func_dep(
             e, e.v(lib), "blk_live", ["b"], ["blk_ref"], "t_i32", e.seq(e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32")))))
+        )
+    )
+    # a union taken by mutable borrow beside one taken whole (which drops at the end): 1
+    top.append(
+        typed_func_dep(
+            e,
+            e.v(lib),
+            "ou_mut_eat",
+            ["m", "w"],
+            ["ou_mut", "ou_t"],
+            "t_i32",
+            e.seq(e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32"))))),
         )
     )
     # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
