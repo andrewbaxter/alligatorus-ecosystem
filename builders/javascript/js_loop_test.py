@@ -4,6 +4,7 @@ the outer block, and a function returning from inside a loop (tests/javascript/j
 loops count in the module variables `cnt` and `o`."""
 
 from .. import target_mb as tm
+from .js_test_mb import log_num as _log
 
 
 def _bytes_t(e):
@@ -14,20 +15,8 @@ def _utf8(e, text):
     return e.call(e.mb.eval_str_utf8(), text)
 
 
-def _js(e, name):
-    return e.lower(e.fld(e.v("js"), name))
-
-
 def _fn(e, params, ret):
     return e.call(e.fld(e.v("js"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
-
-
-def _log(e, label, n):
-    """Logs `label n` (`n` a number)."""
-    return e.call(
-        e.lower(e.v("log")),
-        e.mb.operator_add(e.mb.as_(e.s(label + " "), _js(e, "string")), e.call(e.lower(e.v("str")), n)),
-    )
 
 
 def _incr(e, var):
