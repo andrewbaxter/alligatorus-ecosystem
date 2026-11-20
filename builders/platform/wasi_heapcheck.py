@@ -61,7 +61,7 @@ def module(e, triple):
         "__main_void",
         [],
         "wasm32-unknown-wasi-clang",
-        ["--no-wasm-opt", "-Wl," + ",".join(links)],
+        [*wasi.LINK_ARGS, "-Wl," + ",".join(links)],
         [],
         e.opt_some(e.mb.types_string(), e.s("wasmtime")),
     )
