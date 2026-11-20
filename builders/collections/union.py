@@ -241,6 +241,8 @@ def _objs(e, x):
                                     ),
                                 ),
                             ),
+                            # the union takes the converted payload whole (what the conversion made it hold ends)
+                            *tm.taken_whole(e, e.v("c"), lambda errs: tm.ret_m(e, e.eresult_errs(tm.cve_t(e), errs))),
                             _leave(
                                 e,
                                 "__pay",

@@ -17,7 +17,11 @@ checks:
   the call): `fstep(m)` runs three rounds of `padd(m, d)` (adds `d` to `m.n`) with `d` copied out of `m.k` before
   the call, then `m.k += 1`, and yields `m.n`: 10 on {n: 1, k: 2};
 - an owned block cast to a shared borrow twice, the two arguments of one call (shared reservations allow each
-  other): `bboth(n)` calls `bshare(bb as ref, bb as ref)` (the sum of both marks) on a block marked `n`: 2 on 1.
+  other): `bboth(n)` calls `bshare(bb as ref, bb as ref)` (the sum of both marks) on a block marked `n`: 2 on 1;
+  the same from a borrow binding (a cast of a borrow to a borrow reserves at its kind too): `bbboth(n)` passes the
+  block to `bbshare(m)` (a mutable borrow parameter), which yields `bshare(m as ref, m as ref)`: 2 on 1; and with
+  the first argument a labeled block's result (`lboth(n)`: `bshare(land(bb as ref), bb as ref)`, the landing value
+  holding the block's shared borrow until the call has it): 2 on 1.
 
 ERR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
 (the frame can be spawned or stored: nothing bounds how long it holds the borrow), `init` the same in a frame
@@ -28,14 +32,28 @@ block as both a mutable and a shared borrow of one call (`bmixed`), `cast_move` 
 moved, the two arguments of one call (`bmove`: the borrow would outlive the move), `cast_mut_use` the block cast to a
 mutable borrow and read (its mark, a shared use), the two arguments of one call (`bmuse`: the cast's reservation is
 mutable, so it excludes the read), `cast_mut_ref` the block cast to a mutable and to a shared borrow, the two
-arguments of `bmixed`, `field_twice` one field of a record borrow as both mutable borrows of `ppair`.
+arguments of `bmixed`, `bcast_mut_use` and `bcast_mut_ref` the same two calls from a borrow binding (`bbad(m)`, a
+mutable borrow parameter passed the block: `bmuse(m as mut, marker(m))`, `bmixed(m as mut, m as ref)`: the reborrow's
+reservation is mutable), `land_mut_use` the block's mutable borrow as a labeled block's result, read before the call
+has it (`bmuse(land(bb as mut), marker(bb))`: the landing value holds the carried borrow until it is consumed),
+`field_twice` one field of a record borrow as both mutable borrows of `ppair`.
 """
 
 from ..eco_mb import p
 from ..apps import block_marker, fails_check, frame_dep, func, llvm_setup, main_func, marked_block
 from ..root_mode import APP, root_mode_finish
 
-PLAIN_ERRS = ["twice_held_plain", "ref_mut", "field_twice", "cast_move", "cast_mut_use", "cast_mut_ref"]
+PLAIN_ERRS = [
+    "twice_held_plain",
+    "ref_mut",
+    "field_twice",
+    "cast_move",
+    "cast_mut_use",
+    "cast_mut_ref",
+    "bcast_mut_use",
+    "bcast_mut_ref",
+    "land_mut_use",
+]
 ERR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRS]
 # PLAIN_ERRS: the modes whose failing call is in a plain function (`bad`, called from `main`).
 
@@ -123,6 +141,10 @@ def module(e, mode=APP):
 
     def marker(b):
         return block_marker(e, lo, b)
+
+    def land(v):
+        """A labeled block whose result is `v` (the value lands at the block's landing)."""
+        return e.mb.labeled("__land", e.mb.return_to("__land", v))
 
     def block():
         """Statements: a block `bb` owned by the coroutine, marked `n`."""
@@ -239,6 +261,20 @@ def module(e, mode=APP):
             *block(),
             e.ret(pcall("bshare", e.mb.as_(e.v("bb"), lo("blk_ref")), e.mb.as_(e.v("bb"), lo("blk_ref")))),
         )
+        plain(
+            "bbshare",
+            ["m"],
+            "blk_fn_t",
+            e.ret(pcall("bshare", e.mb.as_(e.v("m"), lo("blk_ref")), e.mb.as_(e.v("m"), lo("blk_ref")))),
+        )
+        plain("bbboth", ["n"], "i32_fn_t", *block(), e.ret(pcall("bbshare", e.v("bb"))))
+        plain(
+            "lboth",
+            ["n"],
+            "i32_fn_t",
+            *block(),
+            e.ret(pcall("bshare", land(e.mb.as_(e.v("bb"), lo("blk_ref"))), e.mb.as_(e.v("bb"), lo("blk_ref")))),
+        )
         top.append(frame_dep(e, "outer"))
         top.append(frame_dep(e, "bouter"))
         check = fails_check(e)
@@ -263,6 +299,8 @@ def module(e, mode=APP):
             e.let("s2", rec_local(i32(1), i32(2))),
             check(e.eq(pcall("fstep", e.v("s2")), e.n(10))),
             check(e.eq(pcall("bboth", i32(1)), e.n(2))),
+            check(e.eq(pcall("bbboth", i32(1)), e.n(2))),
+            check(e.eq(pcall("lboth", i32(1)), e.n(2))),
             e.ret(e.v("fails")),
         ]
     elif err in PLAIN_ERRS:
@@ -287,6 +325,12 @@ def module(e, mode=APP):
                 *block(),
                 e.let("c", pcall("bmixed", e.mb.as_(e.v("bb"), lo("blk_mut")), e.mb.as_(e.v("bb"), lo("blk_ref")))),
             ],
+            "bcast_mut_use": [*block(), e.let("c", pcall("bbad", e.v("bb")))],
+            "bcast_mut_ref": [*block(), e.let("c", pcall("bbad", e.v("bb")))],
+            "land_mut_use": [
+                *block(),
+                e.let("c", pcall("bmuse", land(e.mb.as_(e.v("bb"), lo("blk_mut"))), marker(e.v("bb")))),
+            ],
             "field_twice": [
                 e.let("s", rec_local(e.v("n"), e.v("n"))),
                 e.let("c", pcall("fsame", e.v("s"))),
@@ -294,6 +338,15 @@ def module(e, mode=APP):
         }
         if err == "field_twice":
             plain("fsame", ["m"], "rec_fn_t", e.ret(pcall("ppair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "n"))))
+        if err == "bcast_mut_use":
+            plain("bbad", ["m"], "blk_fn_t", e.ret(pcall("bmuse", e.mb.as_(e.v("m"), lo("blk_mut")), marker(e.v("m")))))
+        if err == "bcast_mut_ref":
+            plain(
+                "bbad",
+                ["m"],
+                "blk_fn_t",
+                e.ret(pcall("bmixed", e.mb.as_(e.v("m"), lo("blk_mut")), e.mb.as_(e.v("m"), lo("blk_ref")))),
+            )
         plain("bad", ["n"], "i32_fn_t", *bodies[err], e.ret(e.v("n")))
         checks = [e.ret(pcall("bad", i32(1)))]
     else:

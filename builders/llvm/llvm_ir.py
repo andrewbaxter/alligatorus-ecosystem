@@ -7144,24 +7144,22 @@ def module(e):
                         e.not_(e.fld(e.v("bstored"), "is_some")),
                         e.seq(
                             e.let(
-                                "bsv",
-                                target_mb.ssa(
+                                "bsc",
+                                must_ok(
                                     e,
-                                    xx(e),
-                                    loc(e),
-                                    a(e, "mod"),
-                                    must_ok(
+                                    cast_value(
                                         e,
-                                        cast_value(
-                                            e,
-                                            xx(e),
-                                            loc(e),
-                                            e.v("bet"),
-                                            e.call_m(e.v("bqs"), "get", e.fld(e.v("bi"), "v")),
-                                        ),
+                                        xx(e),
+                                        loc(e),
+                                        e.v("bet"),
+                                        e.call_m(e.v("bqs"), "get", e.fld(e.v("bi"), "v")),
                                     ),
                                 ),
                             ),
+                            # the part's place takes the converted value whole (what the conversion made it hold
+                            # ends: the part binding bound over the place holds its own)
+                            *target_mb.taken_whole(e, e.v("bsc"), lambda errs: target_mb.fail_errs(e, errs)),
+                            e.let("bsv", target_mb.ssa(e, xx(e), loc(e), a(e, "mod"), e.v("bsc"))),
                             append_code(e, e.v("out"), cve_code(e, e.v("bsv"))),
                             push(e, e.v("out"), _store_inst(e, loc(e), _lval_of(e, e.v("bsv")), e.v("bpr"))),
                         ),

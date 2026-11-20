@@ -315,6 +315,8 @@ def _objs(e, x):
         "some",
         [
             e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument")))),
+            # the option takes the converted element whole (what the conversion made it hold ends)
+            *tm.taken_whole(e, e.v("c"), lambda errs: tm.ret_m(e, e.eresult_errs(tm.cve_t(e), errs))),
             e.let("spl", _split(e, e.v("c"))),
             *_pair_value(e, _tag_cell(e, 1), e.fld(e.v("spl"), "leaves"), e.fld(e.v("spl"), "code")),
         ],
@@ -366,6 +368,7 @@ def _objs(e, x):
                 ("tag", cast_value(e, xx(e), loc(e), in_(e, "i32"), e.call_m(e.v("els"), "get", e.int_of(0)))),
                 ("ov", cast_value(e, xx(e), loc(e), in_(e, "elem"), e.call_m(e.v("els"), "get", e.int_of(1)))),
             ),
+            *tm.taken_whole(e, e.v("ov"), lambda errs: tm.ret_m(e, e.eresult_errs(tm.cve_t(e), errs))),
             e.let("spl", _split(e, e.v("ov"))),
             *_pair_value(
                 e,

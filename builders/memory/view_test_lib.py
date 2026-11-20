@@ -2,7 +2,8 @@
 (lifetimes.atz), is a handle type over `b` (target_mb's `handle_type`, made from its representation) whose one place
 `n` is the field `n` of the borrowed record: the shape of a library state handle over a record's mutable borrow
 (json-llvm.atz's parser places). A loaded borrow binding converts to it by its own conversion to `b` first, so the
-reservation its load holds ends there (loans-test `view`)."""
+reservation its load holds ends there, and the handle ends the one the conversion's borrow holds (loans-test
+`view`)."""
 
 from ..core import values
 from ..eco_mb import p

@@ -493,13 +493,20 @@ def _lset_borrows(e, x):
         ]
 
     def put_ids(gen, root, ids):
+        """Statement: the live borrow ids of `root` in `gen` become `ids`; the root is listed in the generation's
+        `broots` once, when it first gets a list there (a root listed once per update made every copy of the
+        generation copy its borrows once per update, and every copy note the generation that many times in `bgens`:
+        growth without bound over a body's registrations and ends)."""
         return e.seq(
             e.let("__gk", to_str(e, gen)),
             e.if_only(
                 e.not_(e.call_m(in_(e, "broots"), "has", e.v("__gk"))),
                 e.call_m(in_(e, "broots"), "put", e.tup(e.v("__gk"), e.list_new(int_t(e)))),
             ),
-            e.push(e.call_m(in_(e, "broots"), "get", e.v("__gk")), root),
+            e.if_only(
+                e.not_(e.call_m(in_(e, "borrows"), "has", _bkey(e, gen, root))),
+                e.push(e.call_m(in_(e, "broots"), "get", e.v("__gk")), root),
+            ),
             e.call_m(in_(e, "borrows"), "put", e.tup(_bkey(e, gen, root), ids)),
         )
 

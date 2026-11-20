@@ -46,7 +46,8 @@ Aspects on types (looked up through the type's aspect dispatch):
   (the block's result), before the block's bindings drop: a reference into the borrow tracker (lifetimes.atz's
   borrow with a root) registers a borrow of its place at its kind and yields itself holding it, so a root the block
   drops refuses to drop under it (the result would outlive it); the target's conversion of the carried value to the
-  landing's type, after the drops, ends it.
+  landing's type, after the drops, keeps it held by the landing value (the landing's type names it) until that value
+  is consumed.
 - `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
   type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
@@ -799,8 +800,8 @@ def module(e):
             e.ret(e.int_of(0)),
         ),
     )
-    # `carry({xx, loc, cv})`: the value `cv` leaving a block for its landing, holding its borrow until the target
-    # converts it to the landing's type (`carry_i`); the value itself for a type without the aspect.
+    # `carry({xx, loc, cv})`: the value `cv` leaving a block for its landing, holding its borrow across the block's
+    # drops and, as the landing value, until it is consumed (`carry_i`); the value itself for a type without the aspect.
     fn_def(
         e,
         top,

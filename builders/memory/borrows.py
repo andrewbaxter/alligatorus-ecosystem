@@ -1891,6 +1891,18 @@ def _lborrow(e, x):
             ),
         )
 
+    def derived_held(kind):
+        """The reservation a borrow of `kind` derived from this reference by a cast holds (`cast_held`: of this
+        reference's path of its root, at the cast's kind; none for a reference with no root). The source's own ends
+        as the derived one takes over (`release_to`): the derived borrow exists as a value from the cast on, so until
+        it is consumed the root is not used in a way it excludes (`f(m as mut, marker(m))` with `m` a borrow
+        binding)."""
+        return e.if_else(
+            has_origin(e, in_(e, "origin")),
+            cast_held(e, kind, origin_root(e, in_(e, "origin")), in_(e, "path")),
+            e.opt_none(int_t(e)),
+        )
+
     def reborrow(kind, declared):
         return lb(
             e,
@@ -1900,15 +1912,92 @@ def _lborrow(e, x):
             declared,
             in_(e, "origin"),
             in_(e, "path"),
-            e.opt_none(int_t(e)),
+            derived_held(kind),
             loans=in_(e, "loans"),
         )
 
+    def dest_names():
+        """Whether `dest_type` is a borrow type naming a reservation: another value's type, the landing of a block
+        (typed by its first arrival)."""
+        return and_b(e, is_lb(e, a(e, "dest_type")), e.fld(lb_acc(e, a(e, "dest_type"), "held"), "is_some"))
+
+    def dest_holds():
+        """Whether `dest_type` is a block's landing holding the reservation it names: one whose first arrival was
+        carried (`carry_i`: a reference with a root and no carried level, holding the borrow registered as it left).
+        A reference carrying a level is not carried (what it borrows lives in the caller, so it may outlive a root
+        the block drops, a borrow binding it was reached through): its reservation ends at the landing."""
+        return and_b(
+            e,
+            dest_names(),
+            and_b(
+                e,
+                has_origin(e, lb_acc(e, a(e, "dest_type"), "origin")),
+                e.not_(
+                    e.fld(
+                        carried_level(e, lb_acc(e, a(e, "dest_type"), "origin"), lb_acc(e, a(e, "dest_type"), "level")),
+                        "is_some",
+                    )
+                ),
+            ),
+        )
+
+    def same_held():
+        """Whether this reference holds the reservation `dest_type` names (the landing's first arrival)."""
+        return and_b(
+            e,
+            dest_holds(),
+            and_b(
+                e,
+                e.fld(in_(e, "held"), "is_some"),
+                e.eq(e.fld(in_(e, "held"), "value"), e.fld(lb_acc(e, a(e, "dest_type"), "held"), "value")),
+            ),
+        )
+
+    def release_landing():
+        """Statements of a conversion to `dest_type`: this reference's reservation ends (`release_to`), except that
+        a block's landing (`dest_holds`) holds the reservation its type names until the landing value is consumed:
+        the first arrival keeps its own (the carried borrow), another arrival's ends and the landing's is
+        registered in its generation (of the landing's root and path, at its kind: the reservation the landing
+        value's type names, ended wherever it was registered when that value is consumed)."""
+        dest = a(e, "dest_type")
+        return e.if_only(
+            e.not_(same_held()),
+            e.seq(
+                release_to(dest),
+                e.if_only(
+                    dest_holds(),
+                    e.seq(
+                        e.let(
+                            "__lh",
+                            e.call_m(
+                                tr(e),
+                                "reserve",
+                                e.rec(
+                                    p("loc", loc(e)),
+                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                    p("root", origin_root(e, lb_acc(e, dest, "origin"))),
+                                    p("path", lb_acc(e, dest, "path")),
+                                    p("kind", lb_acc(e, dest, "kind")),
+                                    p("id", e.fld(lb_acc(e, dest, "held"), "value")),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
+
     def to_out(derived):
-        """The type a cast to `dest_type` yields: the output type itself when it is one (a function-level return's
-        value, checked above: it carries the output typing, not a provenance), else the derived borrow `derived`."""
+        """The type a cast to `dest_type` yields: the destination itself when it is a function's output (a
+        function-level return's value, checked above: it carries the output typing, not a provenance) or a block's
+        landing (`dest_names`: the value holds the reservation the landing's type names when it is held,
+        `release_landing`, and none else: a derived one would go unnamed), else the derived borrow `derived`."""
         return e.if_else(
-            and_b(e, is_lb(e, a(e, "dest_type")), is_output(e, lb_acc(e, a(e, "dest_type"), "level"))),
+            or_b(
+                e,
+                and_b(e, is_lb(e, a(e, "dest_type")), is_output(e, lb_acc(e, a(e, "dest_type"), "level"))),
+                dest_names(),
+            ),
             a(e, "dest_type"),
             derived,
         )
@@ -1923,7 +2012,7 @@ def _lborrow(e, x):
             e.b(True),
             in_(e, "origin"),
             in_(e, "path"),
-            e.opt_none(int_t(e)),
+            derived_held(lb_acc(e, dest, "kind")),
             loans=in_(e, "loans"),
         )
 
@@ -2247,7 +2336,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
-                    release_to(a(e, "dest_type")),
+                    release_landing(),
                     ret_m(
                         e,
                         ok_cve(
@@ -2273,7 +2362,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
-                    release_to(a(e, "dest_type")),
+                    release_landing(),
                     # an element view's place is the viewed type's, an owner's under is what it reads as (the
                     # same place: the pointer as it is); another under converts, the converted value's place
                     # borrowed
@@ -2386,8 +2475,8 @@ def _lborrow(e, x):
     )
     # A block's result leaving the block (values.atz's `carry_i`): a borrow of its place at its kind, registered
     # before the block's bindings drop (its own reservation ends: the borrow replaces it) and held by the carried
-    # value, so a root the block drops refuses to drop while the result borrows it; the target's conversion of the
-    # carried value to the landing's type (after the drops) ends it.
+    # value, so a root the block drops refuses to drop while the result borrows it; the landing is typed by its first
+    # arrival, so the landing value goes on holding it (the cast's `release_landing`) until it is consumed.
     x.append(
         e.impl_interface(
             e.v("lborrow"),

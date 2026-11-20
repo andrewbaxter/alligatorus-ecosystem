@@ -619,7 +619,8 @@ def cast_parts_deferred(e, operand, push_value):
     """Statements of a register target's `h_cast_parts` (in a host function declaring `list(expr_err)`, binding
     `out`, `own` and `held`): each part of `parts` converted to its slot's type (a held part cast as a value, a slot
     part made an operand by `operand(type, cv)`), all of them before any is read, so every part's errors are
-    thrown together; then their code appended in order and each slot part's value given to `push_value(cv)`."""
+    thrown together; then their code appended in order and each slot part's value taken by the composite
+    (`taken_whole`) and given to `push_value(cv)`."""
     key = e.fld(e.v("en"), "key")
     return [
         e.let("__ec", e.call(errs_fn(e, "collector"), e.tup())),
@@ -665,7 +666,10 @@ def cast_parts_deferred(e, operand, push_value):
             e.seq(
                 e.let("v", must_ok(e, e.call_m(e.v("__pr"), "get", key))),
                 append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                e.if_only(e.not_(e.call_m(e.v("held"), "has", key)), push_value(e.v("v"))),
+                e.if_only(
+                    e.not_(e.call_m(e.v("held"), "has", key)),
+                    e.seq(*taken_whole(e, e.v("v"), lambda errs: fail_errs(e, errs)), push_value(e.v("v"))),
+                ),
             ),
         ),
     ]
@@ -2908,7 +2912,8 @@ def exit_value_hook(e, is_target, carried, holds=False):
     as `carried(cv)`: a stand-in (a declaration's, a global's) as the value it names, so the landing is typed with
     the base type; any other value (a constant, a host object) is the block's result itself, carried by nothing. On a
     target whose values can be borrows (`holds`), the carried value holds its borrow across the block's drops
-    (values.atz's `carry`): the target's `exit` converts it to the landing's type after them, which ends it."""
+    (values.atz's `carry`): the target's `exit` converts it to the landing's type after them, which the landing value
+    then holds until it is consumed."""
 
     def ev(carries, cv):
         return e.eresult_ok(
@@ -3333,10 +3338,40 @@ def self_v(e, type_field="pv"):
     return e.mb.as_(graft(e, e.v("recv")), e.lower(e.v(type_field)))
 
 
+def taken_whole(e, hv, fail):
+    """Statements: a value made of the converted value `hv` (a handle of its representation, a composite of its
+    part: `hv` is that value's alone, no other derives from it) takes it as a call takes an argument (values.atz's
+    `arg_hold`, released at once: the made value holds no borrow of its own, a borrow is tracked only as a value of
+    its own type), so what the conversion made it hold (a borrow's reservation, lifetimes.atz's `cast_held`) ends; a
+    conflicting live borrow leaves by `fail(errors)`."""
+    return [
+        e.let(
+            "__hh",
+            e.match_er(
+                e.call(
+                    e.lower(e.fld(e.v("values"), "arg_hold")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, hv))),
+                ),
+                "__hr",
+                e.v("__hr"),
+                fail(e.v("__hr")),
+            ),
+        ),
+        e.let(
+            "__hn",
+            e.call(
+                e.lower(e.fld(e.v("values"), "arg_release")),
+                e.rec(p("xx", xx(e)), p("type", cve_type(e, hv)), p("id", e.v("__hh"))),
+            ),
+        ),
+    ]
+
+
 def handle_binding(e, x, obj, desc):
     """A binding of a handle value: the representation's binding (`inner`), whose uses are converted to the
     representation type (`rep`: what a use of the representation's binding holds as a value, a loaded borrow's
-    reservation, ends there, as the handle's cast from it ends it) and retagged as the handle type (`ty`);
+    reservation, ends there, and what the conversion made it hold ends as the handle takes it, `taken_whole`, as
+    the handle's cast from it does) and retagged as the handle type (`ty`);
     assignments through it rebind the representation and wrap again."""
     bt = e.mb.eval_binding()
     st = e.mb.builtin("eval", "binding_setter")
@@ -3377,11 +3412,23 @@ def handle_binding(e, x, obj, desc):
                             p("code", a(e, "code")),
                         ),
                     ),
-                    lambda u: e.match_er(
-                        cast_value(e, xx(e), loc(e), in_(e, "rep"), u),
-                        "__hc",
-                        ok_cve(e, retag_values(e, e.v("__hc"), in_(e, "ty"))),
-                        e.eresult_errs(cve_t(e), e.v("__hc")),
+                    lambda u: e.mb.labeled(
+                        "__hu",
+                        e.seq(
+                            e.let(
+                                "__hc",
+                                e.match_er(
+                                    cast_value(e, xx(e), loc(e), in_(e, "rep"), u),
+                                    "__hx",
+                                    e.v("__hx"),
+                                    e.mb.return_to("__hu", e.eresult_errs(cve_t(e), e.v("__hx"))),
+                                ),
+                            ),
+                            *taken_whole(
+                                e, e.v("__hc"), lambda errs: e.mb.return_to("__hu", e.eresult_errs(cve_t(e), errs))
+                            ),
+                            e.mb.return_to("__hu", ok_cve(e, retag_values(e, e.v("__hc"), in_(e, "ty")))),
+                        ),
                     ),
                     cve_t(e),
                 ),
@@ -3673,8 +3720,10 @@ def handle_type(
             ),
             # the representation value viewed as the handle (values.atz's one retag; a constant is refused), after its
             # own conversion to the representation type: a value of a type equal to it but not it (a loaded borrow
-            # holding a reservation, lifetimes.atz) is consumed by its type, which ends what the value holds
+            # holding a reservation, lifetimes.atz) is consumed by its type, which ends what the value holds; the
+            # handle takes the converted value (`taken_whole`), which ends what the conversion made it hold
             e.let("hv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, under), a(e, "cv")))),
+            *taken_whole(e, e.v("hv"), lambda errs: ret_m(e, e.eresult_errs(cve_t(e), errs))),
             e.ret(
                 ok_cve(
                     e,
