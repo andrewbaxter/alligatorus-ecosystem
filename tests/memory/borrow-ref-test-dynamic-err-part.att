@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/borrow-ref-test-dynamic-err-part.atz",
+  "mode": "build_fail"
+}

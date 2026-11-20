@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/js-borrow-ref-test-err-ret.atz",
+  "mode": "build_fail"
+}

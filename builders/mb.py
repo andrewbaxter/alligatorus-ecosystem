@@ -281,9 +281,6 @@ class Mb:
     def eval_aspect_consume_dynamic_id(self):
         return self.builtin("eval", "aspect_consume_dynamic_id")
 
-    def eval_aspect_dynamic_id(self):
-        return self.builtin("eval", "aspect_dynamic_id")
-
     def eval_aspect_bind_dynamic_id(self):
         return self.builtin("eval", "aspect_bind_dynamic_id")
 

@@ -830,6 +830,7 @@ def module(e):
         "is_runtime_value",
         body(
             e,
+            # a target's value object (it retags) or a register (`types.value_dynamic`, as `retag_value` retags it)
             e.ret(
                 e.match_er(
                     e.call(
@@ -842,7 +843,15 @@ def module(e):
                     ),
                     "__t",
                     e.mb.as_(e.b(True), e.mb.types_bool()),
-                    e.mb.as_(e.b(False), e.mb.types_bool()),
+                    e.match_er(
+                        e.call(
+                            e.mb.reinterpret(),
+                            e.tup(loc(e), cve_value(e, a(e, "cv")), e.mb.builtin("types", "value_dynamic")),
+                        ),
+                        "__d",
+                        e.mb.as_(e.b(True), e.mb.types_bool()),
+                        e.mb.as_(e.b(False), e.mb.types_bool()),
+                    ),
                 )
             ),
         ),

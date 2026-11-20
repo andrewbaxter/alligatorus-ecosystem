@@ -188,17 +188,15 @@ def under_initial_bind(e, label, under, slot):
 
 
 def slot_retagged(e, under):
-    """The parameter slot viewed as one of the under type `under` (values.atz's `retag_slot`), as `bind` retags the
-    value."""
-    return bim(
-        e,
-        e.lower(e.fld(e.v("values"), "retag_slot")),
-        "retag_slot",
-        e.call(
-            e.mb.must_reinterpret(),
-            e.tup(a(e, "slot"), e.lower(e.fld(e.v("values"), "retag_slot"))),
-        ),
-        under,
+    """The parameter slot viewed as one of the under type `under`, as `bind` retags the value: a typed slot (one
+    answering values.atz's `retag_slot`: the in-language targets' parameter objects carry their type) retagged; a
+    slot carrying no type (the compiler's `eval.binding_slot_dynamic`, a binding id alone) is the slot itself."""
+    retag_t = e.lower(e.fld(e.v("values"), "retag_slot"))
+    return e.match_er(
+        e.call(e.mb.reinterpret(), e.tup(loc(e), a(e, "slot"), retag_t)),
+        "__typed",
+        bim(e, retag_t, "retag_slot", e.v("__typed"), under),
+        a(e, "slot"),
     )
 
 
@@ -2299,19 +2297,17 @@ def _lborrow(e, x):
                     e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "view_id"))),
                     e.opt_none(e.mb.types_aspect()),
                 ),
+                # a runtime operand (a register of the dynamic target): the kept reference, as its reference type
+                # becomes one
                 (
                     and_b(
                         e,
                         e.eq(a(e, "key"), e.mb.eval_aspect_consume_dynamic_id()),
-                        has_b(e, xx(e), under(), asp_iface(e, "consume_dynamic")),
-                    ),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
-                ),
-                (
-                    and_b(
-                        e,
-                        e.eq(a(e, "key"), e.mb.eval_aspect_dynamic_id()),
-                        has_b(e, xx(e), under(), asp_iface(e, "dynamic")),
+                        and_b(
+                            e,
+                            has_ref(e, under()),
+                            has_b(e, xx(e), ref_type(e, under(), in_(e, "kind")), asp_iface(e, "consume_dynamic")),
+                        ),
                     ),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
@@ -3199,18 +3195,27 @@ def _lborrow(e, x):
         e.impl_interface(
             e.v("lborrow"),
             consume_t,
+            # A runtime operand (the dynamic target's register for an argument, a result, a stored value): the
+            # reference is kept past its expression (`materialize`: the value model keeps an object reference, refuses
+            # a mutable reference to a slot value), and the register is the reference type's; the reservation and the
+            # loans end as for any consumed value.
             p(
                 "to_dynamic",
                 body(
                     e,
-                    *to_plain("borrow operand"),
-                    e.let("v", ref_read_m(e, under(), a(e, "cv"), in_(e, "kind"), cve_t(e))),
+                    e.let("__u2", use_(in_(e, "kind"), cve_t(e), "borrow operand")),
+                    release_all(),
+                    e.let("__rt", ref_type(e, under(), in_(e, "kind"))),
+                    e.let(
+                        "v",
+                        ref_materialize_m(e, under(), a(e, "cv"), in_(e, "kind"), e.v("__rt"), cve_t(e)),
+                    ),
                     e.ret(
                         bim(
                             e,
                             consume_t,
                             "to_dynamic",
-                            lookup_v(e, xx(e), under(), consume_t),
+                            lookup_v(e, xx(e), e.v("__rt"), consume_t),
                             rec_xl(e, p("cv", e.v("v"))),
                         )
                     ),
@@ -3286,23 +3291,39 @@ def _lbb_impl(e, x):
                             ),
                         ),
                     ),
+                    e.let(
+                        "__lu",
+                        binding_use(
+                            e,
+                            in_(e, "inner"),
+                            mk(
+                                e,
+                                "lbs",
+                                p("setter", a(e, "setter")),
+                                p("lb", in_(e, "lb")),
+                                p("gen", in_(e, "gen")),
+                                p("id", in_(e, "id")),
+                                p("lids", in_(e, "lids")),
+                                p("alias", in_(e, "alias")),
+                            ),
+                            a(e, "code"),
+                        ),
+                    ),
                     e.ret(
                         retag_use(
                             e,
-                            binding_use(
-                                e,
-                                in_(e, "inner"),
-                                mk(
+                            # a binding's reference is one kept past the expression that made it: the target's kept
+                            # form (`materialize`: on the value model no longer the place it was made from, so a
+                            # replacement through it is refused); an alias is the matched place read in place
+                            e.if_else(
+                                aliased(),
+                                e.v("__lu"),
+                                use_then(
                                     e,
-                                    "lbs",
-                                    p("setter", a(e, "setter")),
-                                    p("lb", in_(e, "lb")),
-                                    p("gen", in_(e, "gen")),
-                                    p("id", in_(e, "id")),
-                                    p("lids", in_(e, "lids")),
-                                    p("alias", in_(e, "alias")),
+                                    e.v("__lu"),
+                                    lambda u: ref_materialize_er(e, lb_f("under"), u, lb_f("kind")),
+                                    cve_t(e),
                                 ),
-                                a(e, "code"),
                             ),
                             lb(
                                 e,

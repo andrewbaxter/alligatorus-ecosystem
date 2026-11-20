@@ -6653,6 +6653,15 @@ def module(e):
     # `id`: the function compile this context stands for (its builder's identity).
     def_obj(e, x, "jtarget", "js target", e.rec(e.p("mod", _jmod_t(e))))
     def_obj(e, x, "jbinding", "js binding", e.rec(e.p("name", str_(e)), e.p("ty", ty(e))))
+    # the same variable as a parameter slot of another type (values.atz's `retag_slot`: a borrow parameter's slot
+    # viewed as its reference type's)
+    x.append(
+        e.impl_interface(
+            e.v("jbinding"),
+            e.fld(e.v("values"), "retag_slot"),
+            e.p("retag_slot", mk(e, "jbinding", e.p("name", in_(e, "name")), e.p("ty", e.v("arg")))),
+        )
+    )
     for obj, desc in [
         ("jt_number", "js number type"),
         ("jt_bigint", "js bigint type"),
