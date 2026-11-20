@@ -2825,7 +2825,6 @@ def _tuple_type(e, x):
             e.aspect_dispatch(
                 lv(e, "ltype_id"),
                 lv(e, "ltuple_id"),
-                lv(e, "addr_id"),
                 asp_id(e, "reference"),
                 lv(e, "zero_id"),
                 lv(e, "size_id"),
@@ -3009,7 +3008,6 @@ def _tuple_type(e, x):
     )
     aggregate_layout_impls(e, x, "lt_tuple", in_(e, "elems"))
     _zero_impl(e, x, "lt_tuple")
-    _addr_impl(e, x, "lt_tuple")
     _reference_impl(e, x, "lt_tuple")
     # A parameter whose components drop binds part by part over its component slots (h_param_slot).
     x.append(
@@ -3626,30 +3624,6 @@ def _reference_impl(e, x, obj):
                 ),
             ),
             e.p("materialize", ok_cve(e, a(e, "cv"))),
-        )
-    )
-
-
-def _addr_impl(e, x, obj):
-    """The type `obj`'s address of a place (values.atz's `addr_i`): the pointer `ptr(obj)` to it (`_place_ptr`). A
-    value represented by the pointer (a borrow) is the pointer to llvm: its llvm type, size, alignment and zero. The
-    type answers the compiler's reference aspect with the same model (`_reference_impl`, applied beside this)."""
-    pty = _ptr_to(e)
-    rep_ids = ["ltype_id", "size_id", "align_id", "zero_id"]
-    is_rep = e.eq(a(e, "key"), lv(e, rep_ids[0]))
-    for rid in rep_ids[1:]:
-        is_rep = or_b(e, is_rep, e.eq(a(e, "key"), lv(e, rid)))
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            e.fld(e.v("values"), "addr_i"),
-            e.p("addr", _place_ptr(e, pty)),
-            e.p("is_place", e.fld(_lv_place(e, _lval_of(e, a(e, "cv"))), "is_some")),
-            e.p("ptr_type", pty),
-            e.p(
-                "rep",
-                e.if_else(is_rep, type_aspect(e, a(e, "xx"), pty, a(e, "key")), e.opt_none(e.mb.types_aspect())),
-            ),
         )
     )
 
@@ -5556,7 +5530,6 @@ def module(e):
         "eq_id",
         "zero_id",
         "deref_id",
-        "addr_id",
         "view_id",
         "parts_id",
     ]:
@@ -9983,7 +9956,6 @@ def module(e):
         _lval_new,
     )
     for obj in ["lt_ptr", "lt_int", "lt_float", "lt_arr"]:
-        _addr_impl(e, x, obj)
         _reference_impl(e, x, obj)
     self_type(
         e,
@@ -9997,7 +9969,6 @@ def module(e):
             lv(e, "ltype_id"),
             asp_id(e, "initial_bind"),
             lv(e, "lint_id"),
-            lv(e, "addr_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
             lv(e, "align_id"),
@@ -10307,7 +10278,6 @@ def module(e):
             lv(e, "ltype_id"),
             asp_id(e, "initial_bind"),
             lv(e, "lfloat_id"),
-            lv(e, "addr_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
             lv(e, "align_id"),
@@ -10587,7 +10557,6 @@ def module(e):
             lv(e, "ltype_id"),
             asp_id(e, "initial_bind"),
             lv(e, "lptr_id"),
-            lv(e, "addr_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
             lv(e, "deref_id"),
@@ -10891,7 +10860,6 @@ def module(e):
             e.aspect_dispatch(
                 lv(e, "ltype_id"),
                 lv(e, "larr_id"),
-                lv(e, "addr_id"),
                 asp_id(e, "reference"),
                 lv(e, "size_id"),
                 lv(e, "align_id"),
@@ -11164,7 +11132,6 @@ def module(e):
         e.aspect_dispatch(
             lv(e, "ltype_id"),
             lv(e, "lstruct_id"),
-            lv(e, "addr_id"),
             asp_id(e, "reference"),
             lv(e, "zero_id"),
             asp_id(e, "field"),
@@ -11332,7 +11299,6 @@ def module(e):
     set_impl(e, x, "lt_struct", _xmod(e))
     _struct_parts(e, x)
     _zero_impl(e, x, "lt_struct")
-    _addr_impl(e, x, "lt_struct")
     _reference_impl(e, x, "lt_struct")
     x.append(
         e.impl_interface(

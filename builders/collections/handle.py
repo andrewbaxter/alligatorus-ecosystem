@@ -84,8 +84,8 @@ def _delegated(e, key):
     alignment, hashing, equality and assignment (never the target's integer aspect: that is what lets a numeric
     literal convert and what `wrap`/`trunc` read)."""
     ids = [e.lower(e.fld(e.v("lib"), "type_id"))]
-    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id", "addr_id"]]
-    ids += [asp_id(e, n) for n in ["initial_bind", "bind"]]
+    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
+    ids += [asp_id(e, n) for n in ["initial_bind", "bind", "reference"]]
     test = e.eq(key, ids[0])
     for i in ids[1:]:
         test = or_b(e, test, e.eq(key, i))

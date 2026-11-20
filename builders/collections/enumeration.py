@@ -245,8 +245,8 @@ def _host_int(e, n):
 def _delegated(e, key):
     """Whether the aspect `key` is one an enumeration takes from its i32."""
     ids = [e.lower(e.fld(e.v("lib"), "type_id")), e.lower(e.fld(e.v("lib"), "int_id"))]
-    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id", "addr_id"]]
-    ids += [asp_id(e, n) for n in ["initial_bind", "bind"]] + [
+    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
+    ids += [asp_id(e, n) for n in ["initial_bind", "bind", "reference"]] + [
         op_id(e, "eq"),
         op_id(e, "ne"),
     ]
