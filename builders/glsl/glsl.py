@@ -3218,8 +3218,7 @@ def _def_target(e, x):
                 "stage",
                 err_cve(e, loc(e), "glsl target: nested staging is not supported"),
             ),
-            # an if condition is converted to bool as soon as it is evaluated (the compiler consumes it before the
-            # arms); the if hook's later conversion is a no-op on the converted value
+            # a condition is consumed as it is evaluated (before any arm): converted to glsl's `bool`
             e.p(
                 "condition",
                 body(e, e.ret(_operand_er(e, e.mb.as_(_scalar_t(e, "bool"), ty(e)), a(e, "cv")))),
