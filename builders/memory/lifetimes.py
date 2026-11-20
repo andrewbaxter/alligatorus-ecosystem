@@ -19,7 +19,7 @@ its source generation's table, events in a branch only touch that branch's table
 join, likewise) continues from the table of a branch that did not drop the merged binding (one that did had exited).
 
 Owners have the runtime representation of `under` (they are retagged values); a level reference `L<i>(under)` is the
-address of the owner's place (values.atz's `addr_i`), as a borrow is: writes through it reach the owner, and it reads
+target's reference to the owner's place (the compiler's reference aspect), as a borrow is: writes through it reach the owner, and it reads
 as the place (its fields, operators and conversions are the place's).
 
 A set is also a borrow tracker, and the module keeps one (`tracker`) for the borrow checking it provides over any
@@ -2163,7 +2163,12 @@ def _luref(e, x):
                     # the level reference is the owner's place's address
                     ret_m(
                         e,
-                        ok_cve(e, borrows.lb_addr_m(e, under(), a(e, "cv"), a(e, "dest_type"), cve_t(e))),
+                        ok_cve(
+                            e,
+                            borrows.ref_make_m(
+                                e, under(), a(e, "cv"), borrows.bk(e, False), a(e, "dest_type"), cve_t(e)
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -2289,9 +2294,9 @@ def _lat(e, x):
             # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked of
             # the level reference when its view answers it (one with provenance). An operator is the under's, which
             # takes its operands by casting them to its type (the reference reads as its place); what the reference
-            # is to the target (its storage, size, alignment, zero) is the pointer type's (values.atz's `addr_i`
-            # `rep`), and so is assigning one (a field or binding of it stores the pointer: `set` below); nothing
-            # else.
+            # is to the target (its storage, size, alignment, zero) is the reference type's (the reference aspect's
+            # `ref_type`, a shared reference), and so is assigning one (a field or binding of it stores the
+            # reference: `set` below); nothing else.
             e.if_else(
                 functools.reduce(
                     lambda acc, c: or_b(e, acc, c),
@@ -2315,17 +2320,11 @@ def _lat(e, x):
                     borrows.is_operator_key(e, a(e, "key")),
                     type_aspect(e, xx(e), under(), a(e, "key")),
                     e.if_else(
-                        borrows.has_addr(e, under()),
+                        borrows.has_ref(e, under()),
                         e.if_else(
                             e.eq(a(e, "key"), asp_id(e, "set")),
                             e.opt_some(e.mb.types_aspect(), outer(e)),
-                            bim(
-                                e,
-                                borrows.addr_t(e),
-                                "rep",
-                                lookup_v(e, xx(e), under(), borrows.addr_t(e)),
-                                e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
-                            ),
+                            type_aspect(e, xx(e), borrows.ref_type(e, under(), borrows.bk(e, False)), a(e, "key")),
                         ),
                         e.opt_none(e.mb.types_aspect()),
                     ),
@@ -2437,9 +2436,9 @@ def _lat(e, x):
             e.let("__n", _acquire(e, in_(e, "set"), e.v("gen"), in_(e, "level"))),
         ],
     )
-    # Assigning a reference (a record field of it, a binding's use) stores the pointer: the value converted to the
-    # reference, both sides as the pointer type over the under (`lb_ptr_t`), assigned by the pointer's set aspect.
-    # Only a target whose places have addresses dispatches to it (see the dispatch above).
+    # Assigning a reference (a record field of it, a binding's use) stores the reference: the value converted to the
+    # level reference, both sides as the target's reference type over the under (`ref_type`), assigned by that
+    # type's set aspect. Only a target whose places can be referenced dispatches to it (see the dispatch above).
     x.append(
         e.impl_interface(
             e.v("lat"),
@@ -2466,8 +2465,10 @@ def _lat(e, x):
                             ),
                         ),
                     ),
-                    e.let("pv", retag_m(e, e.v("ov"), borrows.lb_ptr_t(e, under()), cve_t(e))),
-                    e.let("pt", retag_m(e, a(e, "target"), borrows.lb_ptr_t(e, under()), cve_t(e))),
+                    e.let("pv", retag_m(e, e.v("ov"), borrows.ref_type(e, under(), borrows.bk(e, False)), cve_t(e))),
+                    e.let(
+                        "pt", retag_m(e, a(e, "target"), borrows.ref_type(e, under(), borrows.bk(e, False)), cve_t(e))
+                    ),
                     e.ret(
                         tm.const_eval_in(
                             e,
@@ -2504,7 +2505,7 @@ def _lat(e, x):
                             code_t(e),
                         ),
                     ),
-                    e.let("v", retag_m(e, a(e, "cv"), borrows.lb_ptr_t(e, under()), code_t(e))),
+                    e.let("v", retag_m(e, a(e, "cv"), borrows.ref_type(e, under(), borrows.bk(e, False)), code_t(e))),
                     e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
                 ),
             ),

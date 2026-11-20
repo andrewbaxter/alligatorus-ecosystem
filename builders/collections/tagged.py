@@ -27,7 +27,7 @@ from ..memory.borrows import (
     is_owner_over,
     lb,
     lb_acc,
-    lb_addr_er,
+    ref_make_er,
     merge_gen,
     origin_of,
     root_drop_m,
@@ -927,7 +927,7 @@ def _bound_ref(e, sh, x):
                 "uc",
                 unwrap_m(
                     e,
-                    lb_addr_er(
+                    ref_make_er(
                         e,
                         e.v("du"),
                         e.if_else(
@@ -935,6 +935,7 @@ def _bound_ref(e, sh, x):
                             retag_values(e, e.v("uv"), e.v("du")),
                             unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("uv")), cve_t(e)),
                         ),
+                        e.v("bk"),
                     ),
                     cve_t(e),
                 ),

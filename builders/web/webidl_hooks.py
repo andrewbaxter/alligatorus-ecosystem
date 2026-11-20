@@ -1606,7 +1606,7 @@ def module(e):
                             e.let("crt", _handle_types(e, e.opt_some(str_(e), e.v("iface")))),
                             e.let("cra", _handle_types(e, e.opt_none(str_(e)))),
                             e.let("crraw", _raw_of(e, e.opt_none(str_(e)))),
-                            e.let("crp", borrows.lb_ptr_t(e, e.v("crraw"))),
+                            e.let("crp", borrows.ref_type(e, e.v("crraw"), borrows.bk(e, False))),
                             e.let("cro", _opt_types(e, e.v("crp"), tm.fail_ret(e))),
                             ret_m(
                                 e,

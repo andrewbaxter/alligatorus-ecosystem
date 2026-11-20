@@ -36,6 +36,7 @@ from ..target_mb import (
     code_none,
     code_seq,
     code_t,
+    cv_no,
     cv_of,
     cve_code,
     cve_has,
@@ -772,48 +773,69 @@ def is_operator_key(e, key):
     return r
 
 
-def addr_t(e):
-    return e.lower(e.fld(e.v("values"), "addr_i"))
+def ref_i(e):
+    """The compiler's reference aspect (`eval.aspect_reference`, docs/borrows-per-target-2026-11-20.md): what a target
+    type answers for its places, and all the library asks of the target about a reference: `ref_type`, `make`,
+    `read`, `write`, `materialize`. The library holds no runtime model of a reference."""
+    return e.mb.eval_aspect_reference()
 
 
-def has_addr(e, under):
-    """Whether the target's places of type `under` have addresses (values.atz's `addr_i`): only then are there
-    borrows of them."""
-    return has_b(e, xx(e), under, addr_t(e))
+def has_ref(e, under):
+    """Whether the target's places of type `under` can be referenced (the type answers the reference aspect): only
+    then are there borrows of them."""
+    return has_b(e, xx(e), under, ref_i(e))
 
 
-def is_place(e, under, cv):
-    """Whether the runtime value `cv` of `under` (a type with addresses) is a place (values.atz's `addr_i`): a
-    temporary (a register: a computed or loaded value) is not."""
-    return bim(e, addr_t(e), "is_place", lookup_v(e, xx(e), under, addr_t(e)), e.rec(p("xx", xx(e)), p("cv", cv)))
+def ref_kind(e, kind):
+    """The compiler's reference kind of the borrow kind `kind` (values.atz's `bk_ref`/`bk_mut`; a constant kind is
+    widened to the kind type first: a match sees both variants)."""
+    return e.match_of(
+        e.mb.as_(kind, e.lower(bkind_t(e))),
+        "__k",
+        None,
+        p("mut", e.mb.eval_reference_kind_mut()),
+        p("ref", e.mb.eval_reference_kind_ref()),
+    )
 
 
-def lb_ptr_t(e, under):
-    """The target's pointer type over `under` (values.atz's `addr_i`): what a borrow of an `under` place is."""
-    return bim(e, addr_t(e), "ptr_type", lookup_v(e, xx(e), under, addr_t(e)), e.rec(p("xx", xx(e))))
+def _ref_call(e, method, typ, cv, *fields):
+    """The reference aspect of the type `typ`'s `method` on `{xx, loc, cv, fields...}`."""
+    return bim(e, ref_i(e), method, lookup_v(e, xx(e), typ, ref_i(e)), rec_xl(e, p("cv", cv), *fields))
 
 
-def lb_addr_er(e, under, cv):
-    """eresult(cve): the address of the place `cv` (a value of `under`, which it is retagged to), a value of the
-    pointer type over `under` (`lb_ptr_t`); an error for a type without addresses, a constant or a value that is not
-    a place (a temporary: nothing to borrow). `cv` is evaluated once."""
-    no_addr = err_cve(
+def ref_type(e, under, kind):
+    """The target's type of a reference to an `under` place at `kind` (the aspect's `ref_type`): what a borrow of
+    such a place is to the target (its storage, size, alignment, zero: `_lborrow`'s dispatch)."""
+    return bim(
+        e,
+        ref_i(e),
+        "ref_type",
+        lookup_v(e, xx(e), under, ref_i(e)),
+        e.rec(p("xx", xx(e)), p("kind", ref_kind(e, kind))),
+    )
+
+
+def as_ref(e, under, cv, kind):
+    """The borrow value `cv` without its code (grafted, it would run again) as the target's reference type."""
+    return retag(e, cv_of(e, code_none(e, loc(e)), cve_value(e, cv)), ref_type(e, under, kind))
+
+
+def ref_make_er(e, under, cv, kind):
+    """eresult(cve): the reference at `kind` to the place `cv` (a value of `under`, which it is retagged to), a value
+    of the reference type over `under` (`ref_type`: the aspect's `make`); an error for a type the target cannot
+    reference, a constant, or what the target refuses (a value that is not a place: a temporary, nothing to borrow).
+    `cv` is evaluated once."""
+    no_ref = err_cve(
         e,
         loc(e),
-        e.cat(
-            e.s("borrow: "),
-            ty_desc(e, under),
-            e.s(" has no address on this target (values.atz's addr_i): it cannot be borrowed"),
-        ),
+        e.cat(e.s("borrow: "), ty_desc(e, under), e.s(" cannot be referenced on this target: it cannot be borrowed")),
     )
     constant = err_cve(
         e,
         loc(e),
         e.cat(e.s("borrow: a constant "), ty_desc(e, under), e.s(" is not a place: it cannot be borrowed")),
     )
-    address = bim(
-        e, addr_t(e), "addr", lookup_v(e, xx(e), under, addr_t(e)), rec_xl(e, p("cv", retag(e, e.v("__lac"), under)))
-    )
+    make = _ref_call(e, "make", under, retag(e, e.v("__lac"), under), p("kind", ref_kind(e, kind)))
     return e.mb.labeled(
         "__la",
         e.seq(
@@ -821,35 +843,49 @@ def lb_addr_er(e, under, cv):
             e.mb.return_to(
                 "__la",
                 e.if_else(
-                    e.not_(has_addr(e, under)),
-                    no_addr,
-                    e.if_else(e.not_(_is_runtime(e, e.v("__lac"))), constant, address),
+                    e.not_(has_ref(e, under)),
+                    no_ref,
+                    e.if_else(e.not_(_is_runtime(e, e.v("__lac"))), constant, make),
                 ),
             ),
         ),
     )
 
 
-def lb_addr_m(e, under, cv, type_, ret_inner):
-    """Statement value: the borrow `cv`'s place's address (`lb_addr_er`) as a value of the borrow type `type_`; the
+def ref_make_m(e, under, cv, kind, type_, ret_inner):
+    """Statement value: the reference to the place `cv` (`ref_make_er`) as a value of the borrow type `type_`; the
     errors leave the method."""
-    return retag_m(e, unwrap_m(e, lb_addr_er(e, under, cv), ret_inner), type_, ret_inner)
+    return retag_m(e, unwrap_m(e, ref_make_er(e, under, cv, kind), ret_inner), type_, ret_inner)
 
 
-def lb_deref_er(e, under, cv):
-    """eresult(cve): the place the borrow `cv` (a value represented as the pointer over `under`) points at, as a
-    value of `under` (the pointer's element place, `at(0)`). `cv` is evaluated once."""
+def is_ref_place(e, under, cv, kind):
+    """Whether the borrow value `cv` (of a reference type over `under` at `kind`) is itself held at a place (a
+    composite's part where the composite stores it): the reference type's own `make` over it succeeds. A reference
+    type the target cannot reference holds no borrow at a place."""
+    rt = ref_type(e, under, kind)
+    return and_b(
+        e,
+        has_ref(e, rt),
+        e.match_er(
+            _ref_call(e, "make", rt, retag(e, cv, rt), p("kind", ref_kind(e, bk(e, False)))),
+            "__ip",
+            e.mb.as_(e.b(True), bool_t(e)),
+            e.mb.as_(e.b(False), bool_t(e)),
+        ),
+    )
+
+
+def ref_read_er(e, under, cv, kind):
+    """eresult(cve): the place the borrow `cv` (a value of the reference type over `under` at `kind`) denotes, as a
+    value of `under` (the aspect's `read`); the result is `cv`'s code, then the read's. `cv` is evaluated once."""
     return e.mb.labeled(
         "__ld",
         e.seq(
             e.let("__ldi", cv),
-            # the pointer without its code (grafted, it would run again): the result is `cv`'s code, then the
-            # dereference's, as a retag keeps the code
-            e.let("__lp", retag(e, cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("__ldi"))), lb_ptr_t(e, under))),
             e.mb.return_to(
                 "__ld",
                 e.match_er(
-                    tm.const_eval_in(e, xx(e), loc(e), e.stage(tm.ptr_at(e, e.mb.graft(e.v("__lp")), e.n(0)))),
+                    _ref_call(e, "read", under, as_ref(e, under, e.v("__ldi"), kind)),
                     "__ldp",
                     e.match_er(
                         code_seq(e, cve_code(e, e.v("__ldi")), cve_code(e, e.v("__ldp"))),
@@ -864,9 +900,66 @@ def lb_deref_er(e, under, cv):
     )
 
 
-def lb_deref_m(e, under, cv, ret_inner):
-    """Statement value: the place the borrow `cv` points at (`lb_deref_er`); the errors leave the method."""
-    return unwrap_m(e, lb_deref_er(e, under, cv), ret_inner)
+def ref_read_m(e, under, cv, kind, ret_inner):
+    """Statement value: the place the borrow `cv` denotes (`ref_read_er`); the errors leave the method."""
+    return unwrap_m(e, ref_read_er(e, under, cv, kind), ret_inner)
+
+
+def ref_write_er(e, under, cv, kind, value):
+    """eresult(code): the place the mutable borrow `cv` denotes replaced by `value` (the aspect's `write`: an error
+    where the target cannot reach the place through the reference); the result is `cv`'s code, then the store's.
+    `cv` is evaluated once."""
+    return e.mb.labeled(
+        "__lw",
+        e.seq(
+            e.let("__lwi", cv),
+            e.mb.return_to(
+                "__lw",
+                e.match_er(
+                    _ref_call(e, "write", under, as_ref(e, under, e.v("__lwi"), kind), p("value", value)),
+                    "__lwc",
+                    code_seq(e, cve_code(e, e.v("__lwi")), e.v("__lwc")),
+                    e.eresult_errs(code_t(e), e.v("__lwc")),
+                ),
+            ),
+        ),
+    )
+
+
+def ref_materialize_er(e, under, cv, kind):
+    """eresult(cve): the borrow `cv` as the target keeps it past the expression it was made in (the aspect's
+    `materialize`: bound, passed, returned, stored or carried out of a block; an error for a reference the target
+    cannot keep), a value of the reference type over `under` at `kind` whose code is `cv`'s, then the
+    materialization's. The library asks it at those points and nowhere else: an in-place use never materializes.
+    `cv` is evaluated once."""
+    return e.mb.labeled(
+        "__lm",
+        e.seq(
+            e.let("__lmi", cv),
+            e.mb.return_to(
+                "__lm",
+                e.match_er(
+                    _ref_call(
+                        e, "materialize", under, as_ref(e, under, e.v("__lmi"), kind), p("kind", ref_kind(e, kind))
+                    ),
+                    "__lmp",
+                    e.match_er(
+                        code_seq(e, cve_code(e, e.v("__lmi")), cve_code(e, e.v("__lmp"))),
+                        "__lmc",
+                        as_er(e, cv_of(e, e.v("__lmc"), cve_value(e, e.v("__lmp"))), cve_t(e)),
+                        e.eresult_errs(cve_t(e), e.v("__lmc")),
+                    ),
+                    e.eresult_errs(cve_t(e), e.v("__lmp")),
+                ),
+            ),
+        ),
+    )
+
+
+def ref_materialize_m(e, under, cv, kind, type_, ret_inner):
+    """Statement value: the borrow `cv` kept (`ref_materialize_er`) as a value of the borrow type `type_`; the errors
+    leave the method."""
+    return retag_m(e, unwrap_m(e, ref_materialize_er(e, under, cv, kind), ret_inner), type_, ret_inner)
 
 
 def use_m(e, origin, path, kind, held, ret_inner, what=""):
@@ -1141,7 +1234,12 @@ def _lbun(e, x):
                 )
             ),
         ),
-        body(e, e.ret(ok_cve(e, lb_addr_m(e, under(), a(e, "cv"), in_(e, "lb"), cve_t(e))))),
+        body(
+            e,
+            e.ret(
+                ok_cve(e, ref_make_m(e, under(), a(e, "cv"), lb_acc(e, in_(e, "lb"), "kind"), in_(e, "lb"), cve_t(e)))
+            ),
+        ),
         e.mb.as_(e.b(False), bool_t(e)),
         cast_to_panic(e),
         body(
@@ -1296,10 +1394,11 @@ def _lunion_impl(e, x):
                 "bd",
                 e.if_else(
                     e.fld(in_(e, "through"), "is_some"),
-                    lb_deref_m(
+                    ref_read_m(
                         e,
                         e.fld(in_(e, "through"), "value"),
                         cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "base"))),
+                        in_(e, "cap"),
                         cve_t(e),
                     ),
                     a(e, "base"),
@@ -1639,7 +1738,9 @@ def _host_fns(e, x):
                         e,
                         retag(
                             e,
-                            must(e, lb_addr_er(e, acc(e, xx(e), e.v("rt"), "owner_m", "under"), a(e, "r"))),
+                            must(
+                                e, ref_make_er(e, acc(e, xx(e), e.v("rt"), "owner_m", "under"), a(e, "r"), a(e, "cap"))
+                            ),
                             lb(
                                 e,
                                 a(e, "cap"),
@@ -1671,7 +1772,10 @@ def _host_fns(e, x):
                         e,
                         retag(
                             e,
-                            must(e, lb_addr_er(e, acc(e, xx(e), e.v("own_t"), "owner_m", "under"), a(e, "r"))),
+                            must(
+                                e,
+                                ref_make_er(e, acc(e, xx(e), e.v("own_t"), "owner_m", "under"), a(e, "r"), a(e, "cap")),
+                            ),
                             lb(
                                 e,
                                 a(e, "cap"),
@@ -1690,20 +1794,30 @@ def _host_fns(e, x):
             # Any other runtime place reached from a root is a place of it: a plain reference to it at the path (its
             # address), holding a shared reservation of the place until it is consumed (a derived borrow of a plain
             # heap element: `v.at(0) = { v.push(1); 5 }` is refused, the push would move the place); a temporary (a
-            # value computed or loaded from it) that does not drop is a plain value.
-            e.if_only(
-                and_b(
-                    e,
-                    e.v("reached"),
-                    and_b(e, has_addr(e, e.v("rt")), is_place(e, e.v("rt"), a(e, "r"))),
+            # value computed or loaded from it) that does not drop is a plain value: the target's `make` refuses it
+            # (the reference aspect answers whether a value is a place through `make` alone).
+            e.let(
+                "__rp",
+                e.if_else(
+                    and_b(e, e.v("reached"), has_ref(e, e.v("rt"))),
+                    e.match_er(
+                        ref_make_er(e, e.v("rt"), a(e, "r"), a(e, "cap")),
+                        "__rpv",
+                        e.opt_some(cve_t(e), e.v("__rpv")),
+                        e.opt_none(cve_t(e)),
+                    ),
+                    e.opt_none(cve_t(e)),
                 ),
+            ),
+            e.if_only(
+                e.fld(e.v("__rp"), "is_some"),
                 e.seq(
                     e.let("h2", hold(e.b(True), e.v("npath"))),
                     ret_m(
                         e,
                         retag(
                             e,
-                            must(e, lb_addr_er(e, e.v("rt"), a(e, "r"))),
+                            e.fld(e.v("__rp"), "value"),
                             lb(
                                 e,
                                 a(e, "cap"),
@@ -1802,7 +1916,7 @@ def _lborrow(e, x):
     reference derived from another (a field, an element) must be cast to a kind before it binds, unless it is plain (no
     owned type), which binds a copy. A plain value of the under type never converts to one (borrows come only from owned
     values; the sys layers' `lbun` makes a raw pointer or host handle a borrow). Its value is the pointer to the place
-    (`lb_ptr_t`). `held` is the reservation the reference holds while it is a value (an option): a borrow of its
+    (`ref_type`). `held` is the reservation the reference holds while it is a value (an option): a borrow of its
     place (shared for one a load makes, of the cast's kind for one a cast makes) that refuses conflicting uses and
     borrows by others, made where the reference is (h_wrap, loading a borrow binding, a cast), derived down a chain of
     accesses and casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a
@@ -2279,19 +2393,13 @@ def _lborrow(e, x):
             ],
             # An operator is the under's, which takes its operands by casting them to its type (a borrow reads as
             # its place); what the borrow is to the target (its storage, size, alignment, zero) is the pointer
-            # type's (values.atz's `addr_i` `rep`); nothing else.
+            # reference type's (the reference aspect's `ref_type`); nothing else.
             e.if_else(
                 is_operator_key(e, a(e, "key")),
                 type_aspect(e, xx(e), under(), a(e, "key")),
                 e.if_else(
-                    has_addr(e, under()),
-                    bim(
-                        e,
-                        addr_t(e),
-                        "rep",
-                        lookup_v(e, xx(e), under(), addr_t(e)),
-                        e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
-                    ),
+                    has_ref(e, under()),
+                    type_aspect(e, xx(e), ref_type(e, under(), in_(e, "kind")), a(e, "key")),
                     e.opt_none(e.mb.types_aspect()),
                 ),
             ),
@@ -2334,7 +2442,7 @@ def _lborrow(e, x):
                 )
             ),
         ),
-        body(e, e.ret(ok_cve(e, lb_addr_m(e, under(), a(e, "cv"), outer(e), cve_t(e))))),
+        body(e, e.ret(ok_cve(e, ref_make_m(e, under(), a(e, "cv"), in_(e, "kind"), outer(e), cve_t(e))))),
         # A reference casts to a borrow type whose kind it allows over the same under (a reborrow) or over a type the
         # under converts to (an upcast, the provenance kept) and, unless it is a borrow of an owned thing with a root
         # (the plain value could outlive the borrow), to the under type itself (a shared use) and to whatever the
@@ -2494,7 +2602,7 @@ def _lborrow(e, x):
                             a(e, "cv"),
                             unwrap_cve_m(
                                 e,
-                                lb_addr_er(
+                                ref_make_er(
                                     e,
                                     lb_acc(e, a(e, "dest_type"), "under"),
                                     unwrap_cve_m(
@@ -2504,24 +2612,34 @@ def _lborrow(e, x):
                                             xx(e),
                                             loc(e),
                                             lb_acc(e, a(e, "dest_type"), "under"),
-                                            lb_deref_m(e, under(), a(e, "cv"), cve_t(e)),
+                                            ref_read_m(e, under(), a(e, "cv"), in_(e, "kind"), cve_t(e)),
                                         ),
                                     ),
+                                    e.v("bk"),
                                 ),
                             ),
                         ),
                     ),
+                    # the converted reference is kept by whatever the cast is for (a declared binding, a parameter,
+                    # a result, a composite's part, a landing): the target keeps it (`materialize`)
                     ret_m(
                         e,
                         ok_cve(
                             e,
-                            retag_m(e, e.v("uc"), to_out(upcast_borrow(a(e, "dest_type"))), cve_t(e)),
+                            ref_materialize_m(
+                                e,
+                                lb_acc(e, a(e, "dest_type"), "under"),
+                                e.v("uc"),
+                                e.v("bk"),
+                                to_out(upcast_borrow(a(e, "dest_type"))),
+                                cve_t(e),
+                            ),
                         ),
                     ),
                 ),
             ),
             *to_plain("borrow to under"),
-            e.let("v", lb_deref_m(e, under(), a(e, "cv"), cve_t(e))),
+            e.let("v", ref_read_m(e, under(), a(e, "cv"), in_(e, "kind"), cve_t(e))),
             e.if_only(
                 is_equal(e, xx(e), under(), a(e, "dest_type")),
                 ret_m(e, ok_cve(e, e.v("v"))),
@@ -2578,12 +2696,15 @@ def _lborrow(e, x):
                             e, in_(e, "origin"), in_(e, "held"), in_(e, "path"), in_(e, "kind"), "carried", cve_t(e)
                         ),
                     ),
+                    # the carried reference is kept past the block: the target keeps it (`materialize`)
                     e.ret(
                         ok_cve(
                             e,
-                            retag_m(
+                            ref_materialize_m(
                                 e,
+                                under(),
                                 a(e, "cv"),
+                                in_(e, "kind"),
                                 lb(
                                     e,
                                     in_(e, "kind"),
@@ -2669,7 +2790,7 @@ def _lborrow(e, x):
                     e,
                     e.let("__u", use_(bk(e, False), cve_t(e), "borrow plain")),
                     release_all(),
-                    e.ret(lb_deref_er(e, under(), a(e, "cv"))),
+                    e.ret(ref_read_er(e, under(), a(e, "cv"), in_(e, "kind"))),
                 ),
             ),
         )
@@ -2698,7 +2819,7 @@ def _lborrow(e, x):
                                 lookup_v(e, xx(e), under(), iface),
                                 rec_xl(
                                     e,
-                                    p(args[0], lb_deref_m(e, under(), a(e, args[0]), cve_t(e))),
+                                    p(args[0], ref_read_m(e, under(), a(e, args[0]), in_(e, "kind"), cve_t(e))),
                                     *[p(n, a(e, n)) for n in args[1:]],
                                 ),
                             )
@@ -2732,7 +2853,7 @@ def _lborrow(e, x):
         under,
         "the value has no fields",
         wrap=wrap_part,
-        read=lambda cv: lb_deref_m(e, under(), cv, cve_t(e)),
+        read=lambda cv: ref_read_m(e, under(), cv, in_(e, "kind"), cve_t(e)),
         prelude=[
             e.if_only(
                 and_b(
@@ -2750,7 +2871,7 @@ def _lborrow(e, x):
                             raw_method(
                                 e,
                                 under(),
-                                lb_deref_m(e, under(), a(e, "value"), cve_t(e)),
+                                ref_read_m(e, under(), a(e, "value"), in_(e, "kind"), cve_t(e)),
                                 in_(e, "origin"),
                                 in_(e, "path"),
                                 in_(e, "held"),
@@ -2767,7 +2888,7 @@ def _lborrow(e, x):
                     e.call_m(bim0(e, record_t, "field_types", e.fld(e.v("urk"), "value")), "has", a(e, "key")),
                 ),
                 e.seq(
-                    e.let("upv", lb_deref_m(e, under(), a(e, "value"), cve_t(e))),
+                    e.let("upv", ref_read_m(e, under(), a(e, "value"), in_(e, "kind"), cve_t(e))),
                     e.let(
                         "upr",
                         unwrap_m(
@@ -2799,7 +2920,7 @@ def _lborrow(e, x):
     # Assigning through a reference: the place's value replaced, then the target's mutable use. A place whose type
     # drops (the owner type's when the under has one: destructor.atz's owned values, a dropping union; a composite
     # whose components drop) holds a value: it is taken out and dropped and the new one put in (`replace_in_place`);
-    # any other place is assigned by the under type's own assignment. Each converts the value (consuming a
+    # any other place is replaced through the reference (the aspect's `write`). Each converts the value (consuming a
     # reservation it holds: `c.at(i) = c.at(j)`, the read element's shared reservation) before the mutable use of the
     # target is checked (`assigned`), as the write follows the read.
     def assigned(r):
@@ -2837,7 +2958,7 @@ def _lborrow(e, x):
                                 e,
                                 retag_m(
                                     e,
-                                    lb_deref_m(e, under(), a(e, "target"), cve_t(e)),
+                                    ref_read_m(e, under(), a(e, "target"), in_(e, "kind"), cve_t(e)),
                                     e.fld(in_(e, "owned"), "value"),
                                     cve_t(e),
                                 ),
@@ -2851,28 +2972,20 @@ def _lborrow(e, x):
                         e.seq(
                             *tm.replace_in_place(
                                 e,
-                                lb_deref_m(e, under(), a(e, "target"), cve_t(e)),
+                                ref_read_m(e, under(), a(e, "target"), in_(e, "kind"), cve_t(e)),
                                 a(e, "value"),
                                 assigned,
                             )
                         ),
                     ),
-                    e.let("us", lookup(e, xx(e), under(), e.mb.eval_aspect_set())),
-                    e.if_only(
-                        e.not_(e.fld(e.v("us"), "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "the value is not assignable")),
-                    ),
+                    # any other place is replaced through the reference (the aspect's `write`: the target's store,
+                    # refused where it cannot reach the place through a kept reference)
                     assigned(
-                        bim(
-                            e,
-                            e.mb.eval_aspect_set(),
-                            "set",
-                            e.fld(e.v("us"), "value"),
-                            rec_xl(
-                                e,
-                                p("target", lb_deref_m(e, under(), a(e, "target"), cve_t(e))),
-                                p("value", a(e, "value")),
-                            ),
+                        e.match_er(
+                            ref_write_er(e, under(), a(e, "target"), in_(e, "kind"), a(e, "value")),
+                            "__wc",
+                            ok_cve(e, cv_no(e, e.v("__wc"))),
+                            e.eresult_errs(cve_t(e), e.v("__wc")),
                         )
                     ),
                 ),
@@ -2901,9 +3014,9 @@ def _lborrow(e, x):
     # owned parts) is a place, never copied; a borrow of it is bound as the borrow it is. Reads through the binding
     # derive from the borrow (`h_wrap`). A type that does not drop is a value: a derived reference to one is a copy,
     # read once where it is bound.
-    def no_addr(ret_t, what):
+    def no_ref(ret_t, what):
         return e.if_only(
-            e.not_(has_addr(e, under())),
+            e.not_(has_ref(e, under())),
             ret_m(
                 e,
                 e.eresult_err(
@@ -2912,7 +3025,7 @@ def _lborrow(e, x):
                     e.cat(
                         e.s("borrow: "),
                         ty_desc(e, under()),
-                        e.s(" has no address on this target (values.atz's addr_i): a borrow of it cannot " + what),
+                        e.s(" cannot be referenced on this target: a borrow of it cannot " + what),
                     ),
                 ),
             ),
@@ -2926,7 +3039,7 @@ def _lborrow(e, x):
             and_b(e, e.not_(has_owned(e, in_(e, "owned"))), e.not_(has_b(e, xx(e), under(), drop_i(e)))),
             # the reference held at a place already (a composite's part bound where the composite stores it) is
             # bound as the pointer it is there: the composite's type holds the borrow
-            e.not_(is_place(e, lb_ptr_t(e, under()), a(e, "cv"))),
+            e.not_(is_ref_place(e, under(), a(e, "cv"), in_(e, "kind"))),
         ),
     )
     x.append(
@@ -2937,7 +3050,7 @@ def _lborrow(e, x):
                 "bind",
                 body(
                     e,
-                    no_addr(br_t, "be bound"),
+                    no_ref(br_t, "be bound"),
                     e.let("__lcp", copied),
                     e.let(
                         "r",
@@ -2953,7 +3066,7 @@ def _lborrow(e, x):
                                             under(),
                                             br_t,
                                             between=[e.let("__u", use_(bk(e, False), br_t, "borrow bind")), release()],
-                                            value=lb_deref_m(e, under(), a(e, "cv"), br_t),
+                                            value=ref_read_m(e, under(), a(e, "cv"), in_(e, "kind"), br_t),
                                         ),
                                         e.mb.return_to("__lbr", e.v("r")),
                                     ),
@@ -2961,10 +3074,10 @@ def _lborrow(e, x):
                                 *under_bind(
                                     e,
                                     "reference",
-                                    lb_ptr_t(e, under()),
+                                    ref_type(e, under(), in_(e, "kind")),
                                     br_t,
                                     between=[e.let("__u", use_(bk(e, False), br_t, "borrow bind")), release()],
-                                    value=retag_m(e, a(e, "cv"), lb_ptr_t(e, under()), br_t),
+                                    value=unwrap_m(e, ref_materialize_er(e, under(), a(e, "cv"), in_(e, "kind")), br_t),
                                 ),
                                 e.mb.return_to("__lbr", e.v("r")),
                             ),
@@ -3040,8 +3153,13 @@ def _lborrow(e, x):
                 "initial_bind",
                 body(
                     e,
-                    no_addr(binding_t(e), "be a parameter"),
-                    *under_initial_bind(e, "reference", lb_ptr_t(e, under()), slot_retagged(e, lb_ptr_t(e, under()))),
+                    no_ref(binding_t(e), "be a parameter"),
+                    *under_initial_bind(
+                        e,
+                        "reference",
+                        ref_type(e, under(), in_(e, "kind")),
+                        slot_retagged(e, ref_type(e, under(), in_(e, "kind"))),
+                    ),
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
@@ -3086,7 +3204,7 @@ def _lborrow(e, x):
                 body(
                     e,
                     *to_plain("borrow operand"),
-                    e.let("v", lb_deref_m(e, under(), a(e, "cv"), cve_t(e))),
+                    e.let("v", ref_read_m(e, under(), a(e, "cv"), in_(e, "kind"), cve_t(e))),
                     e.ret(
                         bim(
                             e,

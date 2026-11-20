@@ -163,8 +163,8 @@ from .borrows import (
     is_owner_over,
     lb,
     lb_acc,
-    lb_addr_er,
-    lb_addr_m,
+    ref_make_er,
+    ref_make_m,
     lunion_dispatch,
     merge_gen,
     must,
@@ -1615,7 +1615,7 @@ def _owned(e, x):
                 body(
                     e,
                     e.let("mt", hf_rec(e, "c_mut", p("xx", xx(e)), p("loc", loc(e)), p("type", outer(e)))),
-                    e.ret(ok_cve(e, lb_addr_m(e, in_(e, "under"), a(e, "cv"), e.v("mt"), cve_t(e)))),
+                    e.ret(ok_cve(e, ref_make_m(e, in_(e, "under"), a(e, "cv"), bk(e, True), e.v("mt"), cve_t(e)))),
                 ),
             ),
             p(
@@ -1992,7 +1992,7 @@ def _oref(e, x):
                                 is_equal(e, xx(e), _ref_under(e), e.v("du")),
                                 is_owner_over(e, _ref_under(e), e.v("du")),
                             ),
-                            unwrap_cve_m(e, lb_addr_er(e, _ref_under(e), a(e, "cv"))),
+                            unwrap_cve_m(e, ref_make_er(e, _ref_under(e), a(e, "cv"), e.v("bk"))),
                             e.mb.labeled(
                                 "__uv",
                                 e.seq(
@@ -2001,10 +2001,11 @@ def _oref(e, x):
                                         "__uv",
                                         unwrap_cve_m(
                                             e,
-                                            lb_addr_er(
+                                            ref_make_er(
                                                 e,
                                                 e.v("du"),
                                                 unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("vw"))),
+                                                e.v("bk"),
                                             ),
                                         ),
                                     ),
@@ -2133,11 +2134,14 @@ def _oref(e, x):
                         "uc",
                         e.if_else(
                             is_equal(e, xx(e), _ref_under(e), e.v("lu")),
-                            unwrap_cve_m(e, lb_addr_er(e, e.v("lu"), e.v("rv"))),
+                            unwrap_cve_m(e, ref_make_er(e, e.v("lu"), e.v("rv"), bk(e, False))),
                             unwrap_cve_m(
                                 e,
-                                lb_addr_er(
-                                    e, e.v("lu"), unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("lu"), e.v("rv")))
+                                ref_make_er(
+                                    e,
+                                    e.v("lu"),
+                                    unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("lu"), e.v("rv"))),
+                                    bk(e, False),
                                 ),
                             ),
                         ),

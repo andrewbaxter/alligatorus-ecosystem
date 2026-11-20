@@ -6524,28 +6524,40 @@ def elem_view(e, x):
         """The viewed element's place, as the composite type (with the code of `cv`)."""
         return retag_values(e, cv, in_(e, "under"))
 
-    # The view's place is the element's: its address (values.atz's `addr_i`) is the under's of the place.
-    addr_t = e.lower(e.fld(e.v("values"), "addr_i"))
+    # The view's place is the element's: a reference to it (the compiler's reference aspect) is the under's of the
+    # place, and the under's reference type, read and materialization are the view's. A write through it is the
+    # view's own assignment (`set` below: the element taken out and dropped, the new one put in) over the place the
+    # under reads at the reference: never the under's bare store.
+    ref_i = e.mb.eval_aspect_reference()
+    code_t = e.mb.types_code()
 
-    def under_addr():
-        return lookup_v(e, xx(e), in_(e, "under"), addr_t)
+    def under_ref(method, *fields):
+        return bim(e, ref_i, method, lookup_v(e, xx(e), in_(e, "under"), ref_i), e.rec(p("xx", xx(e)), *fields))
+
+    def write_leave(r):
+        return e.ret(
+            e.match_er(r, "__wr", e.eresult_ok(code_t, cve_code(e, e.v("__wr"))), e.eresult_errs(code_t, e.v("__wr")))
+        )
 
     x.append(
         e.impl_interface(
             e.v("eview"),
-            e.fld(e.v("values"), "addr_i"),
+            ref_i,
+            p("ref_type", under_ref("ref_type", p("kind", a(e, "kind")))),
+            p("make", under_ref("make", p("loc", loc(e)), p("cv", place(a(e, "cv"))), p("kind", a(e, "kind")))),
+            p("read", under_ref("read", p("loc", loc(e)), p("cv", a(e, "cv")))),
             p(
-                "addr",
-                bim(
-                    e, addr_t, "addr", under_addr(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", place(a(e, "cv"))))
+                "write",
+                body(
+                    e,
+                    e.let("__wp", unwrap_m(e, under_ref("read", p("loc", loc(e)), p("cv", a(e, "cv"))), code_t)),
+                    *replace_in_place(e, e.v("__wp"), a(e, "value"), leave=write_leave, ret_inner=code_t),
                 ),
             ),
             p(
-                "is_place",
-                bim(e, addr_t, "is_place", under_addr(), e.rec(p("xx", xx(e)), p("cv", place(a(e, "cv"))))),
+                "materialize",
+                under_ref("materialize", p("loc", loc(e)), p("cv", a(e, "cv")), p("kind", a(e, "kind"))),
             ),
-            p("ptr_type", bim(e, addr_t, "ptr_type", under_addr(), e.rec(p("xx", xx(e))))),
-            p("rep", bim(e, addr_t, "rep", under_addr(), e.rec(p("xx", a(e, "xx")), p("key", a(e, "key"))))),
         )
     )
 
@@ -6563,8 +6575,8 @@ def elem_view(e, x):
                 (
                     and_b(
                         e,
-                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "addr_id"))),
-                        has_b(e, xx(e), in_(e, "under"), addr_t),
+                        e.eq(a(e, "key"), asp_id(e, "reference")),
+                        has_b(e, xx(e), in_(e, "under"), ref_i),
                     ),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
@@ -6714,28 +6726,30 @@ def _values_op(e, name, *fields):
     return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
 
 
-def replace_in_place(e, target, value, leave=None):
+def replace_in_place(e, target, value, leave=None, ret_inner=None):
     """The statements of a `set` aspect (yielding an eresult of cve; the module binds `values`) assigning `value` to
     `target`, the place of a value of a type that drops which holds one (an element in its container's storage, the
     place a mutable borrow points at): as Rust's `*p = v`, the target's code, the new value's, the old value taken out
     of the place (values.atz's `elem_take_fn`) and dropped, the new one put in (`elem_put_fn`, which moves it).
-    `leave(value)` leaves the method with the result (a return by default; `ret_m` inside a statement)."""
+    `leave(value)` leaves the method with the result (a return by default; `ret_m` inside a statement); the method
+    returns an eresult of `ret_inner` (cve by default), which its errors leave it as."""
     leave = leave or e.ret
+    ret_inner = ret_inner or e.mb.types_cve()
     return [
         e.let("__rpl", target),
         e.let("__rpb", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("__rpl")))),
-        e.let("__rpo", unwrap_cve_m(e, _values_op(e, "elem_take_fn", p("cv", e.v("__rpb"))))),
+        e.let("__rpo", unwrap_m(e, _values_op(e, "elem_take_fn", p("cv", e.v("__rpb"))), ret_inner)),
         e.let(
             "__rpd",
             unwrap_m(
                 e,
                 e.call(e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("__rpo")))),
-                e.mb.types_cve(),
+                ret_inner,
             ),
         ),
         e.let(
             "__rpp",
-            unwrap_cve_m(
+            unwrap_m(
                 e,
                 _values_op(
                     e,
@@ -6743,6 +6757,7 @@ def replace_in_place(e, target, value, leave=None):
                     p("place", e.v("__rpb")),
                     p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, value))),
                 ),
+                ret_inner,
             ),
         ),
         leave(
@@ -6760,7 +6775,7 @@ def replace_in_place(e, target, value, leave=None):
                             e.v("__rpd"),
                             cve_code(e, e.v("__rpp")),
                         ),
-                        e.mb.types_cve(),
+                        ret_inner,
                     ),
                 ),
             )
