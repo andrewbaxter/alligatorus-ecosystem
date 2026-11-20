@@ -4063,10 +4063,12 @@ def fn_result_check(e, xx_, loc_, r, fail):
     )
 
 
-def call_args(e, params, varargs):
+def call_args(e, params, varargs, receiver):
     """Host statements of a callable type's `call`: the parameter types `params` indexed in `pmap` (`pn` their count),
     the call's argument split into `elems`: the one argument itself when there is one parameter (and no varargs),
-    else the elements of the argument tuple; `st.i` counts the elements converted so far.
+    else the elements of the argument tuple; with `receiver` (a method reference: its argument is the flat tuple of
+    the receiver and the arguments, the receiver its first parameter) always the elements; `st.i` counts the
+    elements converted so far.
     """
     return [
         e.let("pmap", e.map_new(str_(e), ty(e))),
@@ -4085,7 +4087,10 @@ def call_args(e, params, varargs):
         ),
         e.let("elems", e.list_new(e.mb.types_cve())),
         e.let("argv", a(e, "argument")),
-        e.let("single", and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs))),
+        e.let(
+            "single",
+            dfalse(e) if receiver else and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs)),
+        ),
         e.if_only(e.v("single"), push(e, e.v("elems"), e.v("argv"))),
         e.if_only(
             e.not_(e.v("single")),
@@ -4123,10 +4128,12 @@ def fn_call_impl(
     call_void,
     call_valued,
     exception_type=None,
-    callee_bind=()
+    callee_bind=(),
+    receiver=False
 ):
-    """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them)
-    converted to `params` (`call_args`), the rest as they are when `varargs` (a bool expression; none: the target
+    """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them;
+    with `receiver`, a method reference's: always the tuple of the receiver and the arguments) converted to `params`
+    (`call_args`), the rest as they are when `varargs` (a bool expression; none: the target
     has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
     `ret`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
     `boundary`: the callee is foreign (`boundary_arg`). The target supplies its instruction list (`insts_new`,
@@ -4180,7 +4187,7 @@ def fn_call_impl(
                     *callee,
                     e.let("args", e.list_new(val_t)),
                     e.let("holds", e.list_new(e.rec(p("type", e.mb.eval_type()), p("id", int_t(e))))),
-                    *call_args(e, params, varargs_b),
+                    *call_args(e, params, varargs_b, receiver),
                     e.foreach(
                         e.v("elems"),
                         "ec",

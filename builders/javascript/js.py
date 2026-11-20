@@ -4286,12 +4286,13 @@ def _empty_callable_type(e, x, obj, marker, desc, is_equal_, fields):
     )
 
 
-def _fn_call_impl(e, x, obj, params, ret, call_text, callee, callee_bind=(), exception_type=None):
+def _fn_call_impl(e, x, obj, params, ret, call_text, callee, callee_bind=(), exception_type=None, receiver=False):
     """The `function` aspect of a callable js type `obj` (`target_mb.fn_call_impl`: the arguments converted to
     `params`, a borrow passed held for the call and released, the arguments' loans ended): `call_text` is the call
     expression over the converted argument expressions `args` (a list of str), a statement when `ret` is `void`,
     else into a fresh `var`, the value of type `ret`. `callee` are the statements binding what `call_text` reads
-    (their errors gathered with the arguments'), `callee_bind` those run once every error was gathered."""
+    (their errors gathered with the arguments'), `callee_bind` those run once every error was gathered; `receiver`:
+    a method reference, whose argument is always the tuple of the receiver and the arguments."""
 
     def call_valued():
         return [
@@ -4320,6 +4321,7 @@ def _fn_call_impl(e, x, obj, params, ret, call_text, callee, callee_bind=(), exc
         call_valued=call_valued,
         exception_type=exception_type,
         callee_bind=callee_bind,
+        receiver=receiver,
     )
 
 
@@ -4414,6 +4416,7 @@ def _mref_type(e, x):
             e.let("__ps", e.list_new(ty(e), in_(e, "object"))),
             e.foreach(acc(e, xx(e), sig, "jfn_m", "params"), "__p", push(e, e.v("__ps"), e.v("__p"))),
         ],
+        receiver=True,
     )
 
 
