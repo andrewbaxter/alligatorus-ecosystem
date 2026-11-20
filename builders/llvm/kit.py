@@ -182,8 +182,7 @@ class Kit:
         return self.str_of(e.fld(b, "data"), e.fld(b, "len"))
 
     def sargs(self, s):
-        """A `str` value as a web hook's text argument, (ptr(u8), usize): the hooks' `(ptr, u32)` on wasm32, where
-        `usize` is u32."""
+        """A `str` value as a web hook's text argument, (ptr(u8), usize): its data pointer and byte length."""
         e = self.e
         return [e.fld(s, "data"), e.fld(s, "len")]
 

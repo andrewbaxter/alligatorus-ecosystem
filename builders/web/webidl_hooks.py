@@ -17,12 +17,13 @@ yields what `match` reads as an option of a shared borrow of `iface`'s owned han
 the argument's provenance (lifetimes.atz: binding the payload borrows the argument's root, so it cannot outlive the
 handle), one JS test and no new table slot; bound, it borrows the argument's root for the binding's life (borrows.py's
 `payload_borrow_bind`), and it never leaves its function or a call past the argument's borrow. A string or buffer
-argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one tuple type. An optional or nullable argument
-is an option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option of an option when
-both), the import taking the option's pair: `handle(name)` yields `opt`
-(the option of the raw handle), `some` (a const function making one from an owned handle or a borrow of one: the handle
-as the plain value it is at the boundary, as a hook argument of the handle type is) and `none` for them; a scalar's or
-bytes' option is option-llvm.atz's own. A hook whose result is nullable yields an option of the result (an owned option
+argument is two parameters, `(ptr(u8), usize)` (its pointer and byte length, the address-sized integer: an i32 on
+wasm32, what webidl-js.atz's glue reads as a number); `bytes_t` is that pair as one tuple type. An optional or
+nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option
+of an option when both), the import taking the option's pair: `handle(name)` yields `opt` (the option of the raw
+handle), `some` (a const function making one from an owned handle or a borrow of one: the handle as the plain value it
+is at the boundary, as a hook argument of the handle type is) and `none` for them; a scalar's or bytes' option is
+option-llvm.atz's own. A hook whose result is nullable yields an option of the result (an owned option
 over an owned handle or string handle, an option of the scalar otherwise), the import returning the option's pair; it is
 read with `match`. A callback hook takes the owned callback by move (closure-llvm.atz's `callback_of`: an owned callable
 as the triple of its call function's pointer, its object pointer and its destroy's pointer), whose call function type
@@ -34,7 +35,7 @@ a handler of another interface does not convert.
 """
 
 from .. import target_mb as tm
-from ..wasm.wat import bind_types
+from ..llvm.extern import bind_types
 from ..memory import borrows, lifetimes
 from ..core import values
 from ..memory import destructor
@@ -147,6 +148,11 @@ def _target_imports(e):
 
 
 MODULE = "webidl"
+
+
+def _target_of(e):
+    """Field accessor over the target binding `target` (the llvm target), for the type bindings (`bind_types`)."""
+    return lambda name: e.fld(e.v("target"), name)
 
 
 # The hook kinds webidl-llvm.atz offers as const functions (`webidl.op`, ...): webidl.atz's `mkind` variants but
@@ -887,11 +893,11 @@ def module(e):
     x.extend(_target_imports(e))
     x.append(e.let("webidl", e.import_local("webidl", "webidl.atz")))
     x.append(e.let("values", e.import_local("values", values.FILE)))
-    bind_types(e, x, "target")
+    bind_types(e, x, _target_of(e))
     x.append(
         e.let(
             "t_bytes",
-            e.call(e.fld(e.v("target"), "tuple"), e.tup(e.v("t_pu8"), e.v("t_u32"))),
+            e.call(e.fld(e.v("target"), "tuple"), e.tup(e.v("t_pu8"), e.v("t_usize"))),
         )
     )
     for t_ in ["i16", "u16"]:
@@ -899,7 +905,7 @@ def module(e):
     # The release import's type, lifted (an import's type must be a constant), and the import.
     setup0 = []
     setup0.append(_target_imports(e)[0])
-    bind_types(e, setup0, "target")
+    bind_types(e, setup0, _target_of(e))
     setup0.append(
         e.let(
             "release_t",
@@ -1504,7 +1510,7 @@ def module(e):
                                     and_b(e, e.v("abytes"), e.not_(e.v("absent_able"))),
                                     e.seq(
                                         push(e, e.v("params"), e.lower_v("t_pu8")),
-                                        push(e, e.v("params"), e.lower_v("t_u32")),
+                                        push(e, e.v("params"), e.lower_v("t_usize")),
                                     ),
                                     e.mb.labeled(
                                         "__oal",
