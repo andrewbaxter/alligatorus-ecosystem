@@ -26,7 +26,12 @@ The heap check's variant compiles dlmalloc under `USE_DL_PREFIX` (`dlmalloc`, `d
 `calloc`, `realloc` and `free` in llvm code over them, counting the live blocks in `heap_live` as
 platform-linux-heapcheck.atz does (+1 for a non-null block of `malloc`, `calloc` or `realloc(NULL, n)`, -1 for
 `free` of a non-null pointer and a `realloc(p, 0)` yielding NULL), and exports `heap_live()` to the host: a test
-reads it at its end point. A link-time `--wrap` cannot count dlmalloc: wasm-ld wraps the references inside its own
+reads it at its end point.
+
+The C runtime is compiled under the default ABI while the app's IR is compiled under the multivalue one
+(platform-browser.atz), so every function crossing between them (libc-core.atz's externs, which the app declares, and
+the runtime's own, `sbrk` and `___errno_location`) takes and yields scalars alone (`SCALARS`): an aggregate in the
+table is a generation error. A link-time `--wrap` cannot count dlmalloc: wasm-ld wraps the references inside its own
 object too (its `calloc` calls `malloc`)."""
 
 from .. import target_mb as tm
@@ -112,6 +117,20 @@ PAGE = 65536
 ENOMEM = 12
 HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
 
+# The types that cross between the app's IR and the C runtime's objects, scalars (platform-browser.atz: the link's
+# two ABIs agree on them alone): the integers, the floats, void, and the pointers the externs name.
+SCALARS = {"i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "isize", "f32", "f64", "void", "pv", "pu8", "pi32"}
+
+
+def _scalars_check(externs):
+    """Generation error: an extern of the C runtime boundary with an aggregate parameter or result."""
+    for ex in externs:
+        for name in [*ex.params, ex.ret]:
+            if name not in SCALARS:
+                raise ValueError(
+                    f"crt-browser: {ex.name}: {name} crosses the C runtime boundary, where scalars alone do"
+                )
+
 
 def _script(heapcheck):
     def q(arg):
@@ -140,7 +159,6 @@ def _headers(e):
     """The generated architecture headers, (path under crt/gen, text expression)."""
     arch = e.fld(e.v("llvm"), "arch")
     bits = e.to_str(e.fld(arch, "usize", "bits"))
-    is32 = e.eq(e.fld(arch, "usize", "bits"), e.int_of(32))
     alltypes = e.cat(
         # the address-sized integer is `long` (ILP32 and LP64 alike), as clang's size_t
         e.s("#define _Addr long\n#define _Int64 long long\n#define _Reg long\n\n#define __BYTE_ORDER 1234\n"),
@@ -168,11 +186,8 @@ def _headers(e):
     limits = [("INTPTR_MIN", "INT", "MIN"), ("INTPTR_MAX", "INT", "MAX"), ("UINTPTR_MAX", "UINT", "MAX")]
     limits += [("PTRDIFF_MIN", "INT", "MIN"), ("PTRDIFF_MAX", "INT", "MAX"), ("SIZE_MAX", "UINT", "MAX")]
     stdint = e.cat(e.s(fast), *[e.cat(e.s(f"#define {m} {t}"), bits, e.s(f"_{lim}\n")) for m, t, lim in limits])
-    posix = e.if_else(
-        is32,
-        e.dstr("#define _POSIX_V6_ILP32_OFFBIG 1\n#define _POSIX_V7_ILP32_OFFBIG 1\n"),
-        e.dstr("#define _POSIX_V6_LP64_OFF64 1\n#define _POSIX_V7_LP64_OFF64 1\n"),
-    )
+    # the programming environment: wasm32's is ILP32
+    posix = e.s("#define _POSIX_V6_ILP32_OFFBIG 1\n#define _POSIX_V7_ILP32_OFFBIG 1\n")
     syscalls = "".join(f"long __syscall{n}(long{', long' * n});\n" for n in range(7))
     return [
         ("arch/bits/alltypes.h.in", alltypes),
@@ -285,6 +300,7 @@ def module(e, heapcheck):
     types = {x.name: x for x in libc_core.EXTERNS}
     types["sbrk"] = Extern("sbrk", ["isize"], "pv", False)
     types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
+    _scalars_check(types.values())
     fns += [
         (
             "sbrk",
