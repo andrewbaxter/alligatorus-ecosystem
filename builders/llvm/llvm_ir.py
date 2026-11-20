@@ -12154,6 +12154,19 @@ def module(e):
                     ),
                 ),
             ),
+            e.p(
+                "condition",
+                body(
+                    e,
+                    e.ret(
+                        as_er(
+                            e,
+                            _operand(e, xx(e), loc(e), _mod(e), _int_ty(e, "i1"), a(e, "cv")),
+                            cve_t(e),
+                        )
+                    ),
+                ),
+            ),
             e.p("if", if_hook(e, _arms_body)),
             e.p(
                 "loop",
