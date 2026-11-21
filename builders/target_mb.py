@@ -3358,6 +3358,51 @@ def self_v(e, type_field="pv"):
     return e.mb.as_(graft(e, e.v("recv")), e.lower(e.v(type_field)))
 
 
+def arg_holds_let(e):
+    """Statement: the call's `holds` list, the {type, id} of each argument borrow held for the call (`arg_hold_stmts`,
+    ended by `arg_holds_release`)."""
+    return e.let("holds", e.list_new(e.rec(p("type", e.mb.eval_type()), p("id", int_t(e)))))
+
+
+def arg_hold_stmts(e, hv_name, fail_errs):
+    """Statements: the converted argument (the variable `hv_name`, read anew at each use) is held for the call
+    (values.atz's `arg_hold`): every argument borrow of the call coexists, so overlapping ones conflict; the hold is
+    pushed to `holds` (`arg_holds_let`); a conflicting live borrow leaves by `fail_errs(errors)`."""
+    return [
+        e.let(
+            "__ah",
+            e.match_er(
+                e.call(
+                    e.lower(e.fld(e.v("values"), "arg_hold")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, e.v(hv_name)))),
+                ),
+                "__r",
+                e.mb.as_(e.v("__r"), int_t(e)),
+                fail_errs(e.v("__r")),
+            ),
+        ),
+        push(e, e.v("holds"), e.rec(p("type", cve_type(e, e.v(hv_name))), p("id", e.v("__ah")))),
+    ]
+
+
+def arg_holds_release(e):
+    """Statement: the call has all its arguments: their holds (`holds`) end (values.atz's `arg_release`; nothing is
+    checked before the call returns)."""
+    return e.foreach(
+        e.v("holds"),
+        "__ho",
+        e.seq(
+            e.let(
+                "__hr",
+                e.call(
+                    e.lower(e.fld(e.v("values"), "arg_release")),
+                    e.rec(p("xx", xx(e)), p("type", e.fld(e.v("__ho"), "type")), p("id", e.fld(e.v("__ho"), "id"))),
+                ),
+            )
+        ),
+    )
+
+
 def taken_whole(e, hv, fail):
     """Statements: a value made of the converted value `hv` (a handle of its representation, a composite of its
     part: `hv` is that value's alone, no other derives from it) takes it as a call takes an argument (values.atz's
@@ -4186,7 +4231,7 @@ def fn_call_impl(
                     gather_let(e, "__aec"),
                     *callee,
                     e.let("args", e.list_new(val_t)),
-                    e.let("holds", e.list_new(e.rec(p("type", e.mb.eval_type()), p("id", int_t(e))))),
+                    arg_holds_let(e),
                     *call_args(e, params, varargs_b, receiver),
                     e.foreach(
                         e.v("elems"),
@@ -4226,29 +4271,7 @@ def fn_call_impl(
                                             ),
                                             append_code(e.v("out"), cve_code(e, e.v("v"))),
                                             push(e, e.v("args"), val_of(e.v("v"))),
-                                            # a borrow passed is held for the call (`arg_hold`): every argument
-                                            # borrow of the call coexists, so overlapping ones conflict
-                                            e.let(
-                                                "__ah",
-                                                e.match_er(
-                                                    e.call(
-                                                        e.lower(e.fld(e.v("values"), "arg_hold")),
-                                                        e.rec(
-                                                            p("xx", xx(e)),
-                                                            p("loc", loc(e)),
-                                                            p("type", cve_type(e, e.v("v"))),
-                                                        ),
-                                                    ),
-                                                    "__r",
-                                                    e.mb.as_(e.v("__r"), int_t(e)),
-                                                    arg_fail.errs(e.v("__r")),
-                                                ),
-                                            ),
-                                            push(
-                                                e,
-                                                e.v("holds"),
-                                                e.rec(p("type", cve_type(e, e.v("v"))), p("id", e.v("__ah"))),
-                                            ),
+                                            *arg_hold_stmts(e, "v", arg_fail.errs),
                                         ),
                                     ),
                                     e.if_only(
@@ -4277,24 +4300,7 @@ def fn_call_impl(
                         e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                         e.seq(*err_push(e, "__aec", "too few call arguments")),
                     ),
-                    # the call has all its arguments: their holds end (nothing is checked before it returns)
-                    e.foreach(
-                        e.v("holds"),
-                        "__ho",
-                        e.seq(
-                            e.let(
-                                "__hr",
-                                e.call(
-                                    e.lower(e.fld(e.v("values"), "arg_release")),
-                                    e.rec(
-                                        p("xx", xx(e)),
-                                        p("type", e.fld(e.v("__ho"), "type")),
-                                        p("id", e.fld(e.v("__ho"), "id")),
-                                    ),
-                                ),
-                            )
-                        ),
-                    ),
+                    arg_holds_release(e),
                     fail_gathered(e, "__aec", fail_ret(e)),
                     *callee_bind,
                     # the arguments' loans end (theirs and their parts'): the call borrows them for its duration only

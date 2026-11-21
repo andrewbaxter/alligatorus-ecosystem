@@ -20,7 +20,10 @@ reassigned with one over another block in one branch only (`branch`), and a resu
 its argument (`escape`: the block drops while the result, whose loans were registered at the call, lives), as is a
 borrow result of a lifetime function (`escape_borrow`: `idf`, returning its mutable borrow); through the borrow a
 lifetime function returns of a record (a reference without a root), its plain field assigned through the shared one
-(`wrap_set`) and its owned field passed where an owned block is taken (`wrap_take`: a borrow of the field).
+(`wrap_set`) and its owned field passed where an owned block is taken (`wrap_take`: a borrow of the field); a call's
+argument borrows coexist (each is held for the call, as every target's call holds them), so one block passed to `pair`
+(a mutable borrow and a shared one) as both arguments (`overlap`), or to `pairm` (two mutable borrows) twice (`twice`),
+is refused, while two blocks passed to `pair` build and run (`pair2`).
 """
 
 from .. import target_mb as tm
@@ -41,6 +44,8 @@ ERR_STEPS = [
     "wrap_set",
     "wrap_take",
     "wrap_bound",
+    "overlap",
+    "twice",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -60,6 +65,7 @@ RUN_STEPS = [
     ("match_else", 1),
     ("match_else_some", 1),
     ("match_arm", 1),
+    ("pair2", 2),
 ]
 
 
@@ -151,6 +157,16 @@ def module(e, mode=APP):
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "pend", ["b"], ["blk_ref"], "prec_type", result(e.v("b"))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "pendm", ["b"], ["blk_mut"], "prec_type", result(e.v("b"))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idf", ["b"], ["blk_mut"], "blk_mut", e.seq(e.ret(e.v("b")))))
+    # two borrowed parameters: a mutable one and a shared one, and two mutable ones (the call's holds of its
+    # argument borrows coexist, so both over one block are refused)
+    top.extend(
+        lifetime_func_deps(e, lib, e.v("lt"), "pair", ["a", "b"], ["blk_mut", "blk_ref"], "prec_type", result(e.v("a")))
+    )
+    top.extend(
+        lifetime_func_deps(
+            e, lib, e.v("lt"), "pairm", ["a", "b"], ["blk_mut", "blk_mut"], "prec_type", result(e.v("a"))
+        )
+    )
     top.append(fn_dep("msink", ["q"], ["blk_mut"], "t_void", e.seq()))
     # a record of a plain field and an owned one, and lifetime functions returning their borrow of it (references
     # without a root: what is reached through them is wrapped at the borrow's kind)
@@ -339,6 +355,11 @@ def module(e, mode=APP):
             ),
         ),
     )
+    # one block as both arguments of a call: its mutable borrow and its shared one (`pair`), or two mutable ones
+    # (`pairm`), are held for the call together and conflict; two blocks are two unrelated paths
+    steps["overlap"] = e.seq(e.let("x", block()), e.let("r", call("pair", e.v("x"), e.v("x"))))
+    steps["twice"] = e.seq(e.let("x", block()), e.let("r", call("pairm", e.v("x"), e.v("x"))))
+    steps["pair2"] = e.seq(e.let("x", block()), e.let("y", block()), e.let("r", call("pair", e.v("x"), e.v("y"))))
     # a reference reached through the result and bound holds the loans: the record cannot move while it lives
     steps["wrap_bound"] = e.seq(
         e.let("x", hrec()),
