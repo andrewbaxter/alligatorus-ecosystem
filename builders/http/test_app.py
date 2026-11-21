@@ -7,30 +7,37 @@ free port, prints `listening on <port>`, spawns the acceptor, the client (http-t
 `$PEER_PORT`: a server to fetch from, 0 without it, and `$DEAD_PORT`: one nobody listens at) and a stopper per SIGTERM
 and SIGINT, then runs the executor and tears it down.
 
-The server (`serve`, one task per connection, each request under `$HTTP_TIMEOUT_MS`, 10 s without it) reads the
-request body up to 64 KiB and discards the rest (`body_discard`), then answers by target: `/hello` is `hello\\n` with
-a `Content-Length`; `/echo` is a chunked body holding the request line (method and target), each header as `name:
-value` on a line, then the request body; `/nobody` is 204; in http-test-instrumented.atz `/cost` is 200 with no body
-and `x-cost: <parses> <scanned>`, what parsing has cost on the connection so far (`conn_stats`); anything else 404
-with a `Content-Length` body. A HEAD request gets the head alone. A head or body framing the library refuses is
-answered 400 (431 when too long) and the connection closes; any other error ends the connection; the connection
-serves requests while the peer allows it (`conn_keep_alive`), then shuts down its write side and drains what the peer
-still sends (`drain`).
+The server (`serve`, one task per connection, each request under `$HTTP_TIMEOUT_MS`, 10 s without it) answers
+`/reject` at once, 417 with `Connection: close`, without reading the request's body (what a server that will not take
+a body a client expects to send does: the client's `Expect` gets this instead of `100 Continue`), then ends the
+connection; otherwise it reads the request body up to 64 KiB and discards the rest (`body_discard`), then answers by
+target: `/hello` is `hello\\n` with a `Content-Length`; `/echo` is a chunked body holding the request line (method
+and target), each header as `name: value` on a line, then the request body; `/nobody` is 204; in
+http-test-instrumented.atz `/cost` is 200 with no body and `x-cost: <parses> <scanned>`, what parsing has cost on the
+connection so far (`conn_stats`); anything else 404 with a `Content-Length` body. A HEAD request gets the head alone.
+A head or body framing the library refuses is answered 400 (431 when too long, 501 for a transfer coding it does not
+decode) and the connection closes; any other error ends the connection; the connection serves requests while the peer
+allows it (`conn_keep_alive`), then shuts down its write side and drains what the peer still sends (`drain`).
 
 The client connects to `localhost` at the port (the addresses tried in order) and, on one connection, checks `GET
-/hello` (200, the body and its length, `header_value_u64` of a header that is no number and of the end line `none`),
-`POST /echo` with a chunked body (the echo chunked back), `GET /nobody` (204, no body) and `HEAD /hello` (the head
-alone, the length header there); with a peer port it fetches from the peer `/data.bin` (1000 bytes with a
-`Content-Length`, HTTP/1.0), `/close` (a body running until the peer closes: the connection not kept), `/nosp` (a
-status line without the space before an empty reason), status lines the codec refuses (`malformed`: `/bad-digits`,
-`/low-status`, `/reason-unspaced`) and writes 8 MiB to `/sink` in one `body_write`, chunked and by length: the peer,
-its receive buffer small, reads nothing until the app prints `sink pending`, which `sink_signal` does once the
-client's write has suspended (the socket took part, the gather write copied the rest; checked by the task) and the
-buffer is overwritten with zeros, so the peer's 200 (every byte the pattern) means the rest went out of the copy.
-Then the failures, each checked by its error kind: connecting to the dead port and to an unresolvable name (`io`),
-to a name holding a NUL, writing a header value holding CRLF, header lines without the end line or with it first,
-statuses 99 and 1000, body ranges past their data and reading a body into no room (`invalid`). It prints `client
-done <failed checks>`, `peer done <failed checks>` and `errors done <failed checks>`.
+/hello` (200, the body and its length, the headers alone in the head (no terminator line), `header_value_u64` of a
+header that is no number `none`), `POST /echo` with a chunked body (the echo chunked back), `GET /nobody` (204, no
+body) and `HEAD /hello` (the head alone, the length header there); with a peer port it fetches from the peer
+`/data.bin` (1000 bytes with a `Content-Length`, HTTP/1.0), `/close` (a body running until the peer closes: the
+connection not kept), `/nosp` (a status line without the space before an empty reason), status lines the codec
+refuses (`malformed`: `/bad-digits`, `/low-status`, `/reason-unspaced`), `/early` (a 102 read bodiless, then the
+final 200 read next), `/notmod` (a 304 declaring a length has no body and keeps the connection), `/expect` (the
+request sent with `Expect: 100-continue`: the 100 read before the chunked body is written, then the 200),
+`/te-gzip-chunked` (`Transfer-Encoding: gzip, chunked`: the body is the chunked payload, undecoded, the connection
+kept) and `/te-gzip` (a coding without a final `chunked`: the body runs until the peer closes), and writes 8 MiB to
+`/sink` in one `body_write`, chunked and by length: the peer, its receive buffer small, reads nothing until the app
+prints `sink pending`, which `sink_signal` does once the client's write has suspended (the socket took part, the
+gather write copied the rest; checked by the task) and the buffer is overwritten with zeros, so the peer's 200 (every
+byte the pattern) means the rest went out of the copy. Then the failures, each checked by its error kind: connecting
+to the dead port, to an unresolvable name and to a name holding a NUL (`io`: the executor's refusal), a connection of
+no buffer, writing a header value holding CRLF, statuses 99 and 1000, body ranges past their data and reading a body
+into no room (`invalid`). It prints `client done <failed checks>`, `peer done <failed checks>` and `errors done
+<failed checks>`.
 """
 
 from ..llvm.kit import Kit
@@ -76,7 +83,6 @@ LIB_NAMES = [
     "header_value_is",
     "header_value_u64",
     "header",
-    "header_end",
 ]
 TEXTS = [
     ("s_port_env", "PORT"),
@@ -89,6 +95,16 @@ TEXTS = [
     ("s_low_status_path", "/low-status"),
     ("s_reason_unspaced_path", "/reason-unspaced"),
     ("s_sink_path", "/sink"),
+    ("s_reject_path", "/reject"),
+    ("s_early_path", "/early"),
+    ("s_notmod_path", "/notmod"),
+    ("s_expect_path", "/expect"),
+    ("s_te_gzip_chunked_path", "/te-gzip-chunked"),
+    ("s_te_gzip_path", "/te-gzip"),
+    ("s_expect", "expect"),
+    ("s_100_continue", "100-continue"),
+    ("s_expectation_failed", "Expectation Failed"),
+    ("s_not_implemented", "Not Implemented"),
     ("s_sink_pending", "sink pending\n"),
     ("s_close_body", CLOSE_BODY),
     ("s_nosp_body", NOSP_BODY),
@@ -144,7 +160,7 @@ ECHO_EXPECTED_LEN = len("POST /echo\nhost: localhost\ntransfer-encoding: chunked
 # the handler address that ignores a signal
 SIG_IGN = 1
 # the error kinds, numbered for the client's report
-ERROR_KINDS = ["io", "malformed", "too_large", "invalid"]
+ERROR_KINDS = ["io", "malformed", "unsupported", "too_large", "invalid"]
 
 
 def module(e, mode=APP, instrumented=False):
@@ -249,20 +265,20 @@ def module(e, mode=APP, instrumented=False):
     def b(name):
         return v("b_" + name)
 
-    def headers(*pairs, ended=True, end_first=False):
-        """A new owned header line list of the (name text, value text) `pairs`, the end line last (none unless
-        `ended`; first instead with `end_first`)."""
-        end = [e.call(e.fld(v("__hl"), "push"), e.call(k.lo("header_end"), e.tup()))]
+    def headers(*pairs):
+        """A new owned header list of the (name text, value text) `pairs`."""
         return e.mb.labeled(
             "__hv",
             e.seq(
                 let("__hl", e.call(k.lo("headers_new"), e.tup())),
-                *(end if end_first else []),
                 *[e.call(e.fld(v("__hl"), "push"), lib("header", text(n), text(val))) for n, val in pairs],
-                *(end if ended and not end_first else []),
                 e.mb.return_to("__hv", e.call_m0(v("__hl"), "move")),
             ),
         )
+
+    def header_at(resp, i):
+        """The header `i` (usize) of `resp`'s headers, in place."""
+        return e.call(e.fld(e.fld(v(resp), "headers"), "at"), i)
 
     def response(status, reason, hv):
         return e.mb.as_(
@@ -330,30 +346,19 @@ def module(e, mode=APP, instrumented=False):
             k.loop(
                 "lines",
                 k.if_(k.ge(v("line_i"), e.fld(e.fld(v("req"), "headers"), "len")), k.brk("lines")),
-                # a header line's header borrowed in place (the end line writes nothing)
-                e.match_of(
-                    e.call(e.fld(e.fld(v("req"), "headers"), "at"), v("line_i")),
-                    "header",
-                    None,
-                    p(
-                        "Field",
-                        e.seq(
-                            *fmt(
-                                "header_line_len",
-                                v("echo_bufp"),
-                                BODY_MAX,
-                                "s_header_line",
-                                *[
-                                    (prec if part == "len" else lambda x: x)(e.fld(e.fld(v("header"), f), part))
-                                    for f in ["name", "value"]
-                                    for part in ["len", "data"]
-                                ],
-                            ),
-                            awaited("body_write", v("conn"), v("echo_buf"), usize(0), v("header_line_len"), v("dl")),
-                        ),
-                    ),
-                    p("End", e.seq()),
+                # the header's name and value read in place
+                *fmt(
+                    "header_line_len",
+                    v("echo_bufp"),
+                    BODY_MAX,
+                    "s_header_line",
+                    *[
+                        (prec if part == "len" else lambda x: x)(e.fld(e.fld(header_at("req", v("line_i")), f), part))
+                        for f in ["name", "value"]
+                        for part in ["len", "data"]
+                    ],
                 ),
+                awaited("body_write", v("conn"), v("echo_buf"), usize(0), v("header_line_len"), v("dl")),
                 k.set(v("line_i"), k.add(v("line_i"), e.n(1))),
             ),
             awaited("body_write", v("conn"), v("body"), usize(0), v("total"), v("dl")),
@@ -380,7 +385,6 @@ def module(e, mode=APP, instrumented=False):
                 e.fld(v("cost_headers"), "push"),
                 lib("header", text("s_x_cost"), bytes_at(v("echo_bufp"), v("cost_len"))),
             ),
-            e.call(e.fld(v("cost_headers"), "push"), e.call(k.lo("header_end"), e.tup())),
             *send("conn", response(200, "s_ok", e.call_m0(v("cost_headers"), "move")), v("head_only")),
         ]
     )
@@ -394,6 +398,20 @@ def module(e, mode=APP, instrumented=False):
     )
     one_request = e.seq(
         let("req", awaited("request_read", v("conn"), v("dl"))),
+        # the final response before the body: what the peer's `Expect` gets instead of `100 Continue`, the connection
+        # then done (its body never read: `drain` drops what arrives)
+        k.if_(
+            target_is("reject_path"),
+            *send(
+                "conn",
+                response(
+                    417, "s_expectation_failed", headers(("s_content_length", "s_zero"), ("s_connection", "s_close"))
+                ),
+                i1(False),
+            ),
+            awaited("body_end", v("conn"), v("dl")),
+            k.brk("requests"),
+        ),
         let("total", usize(0)),
         *read_body("conn", "body", "total"),
         # what the buffer does not hold is dropped
@@ -454,6 +472,7 @@ def module(e, mode=APP, instrumented=False):
             "hello_path",
             "echo_path",
             "nobody_path",
+            "reject_path",
             *(["cost_path"] if instrumented else []),
         ),
         k.loop(
@@ -469,6 +488,7 @@ def module(e, mode=APP, instrumented=False):
                         "__pl",
                         k.brk("requests"),
                         p("malformed", e.seq(*refused(400, "s_bad_request"))),
+                        p("unsupported", e.seq(*refused(501, "s_not_implemented"))),
                         p("too_large", e.seq(*refused(431, "s_too_large"))),
                     ),
                 ),
@@ -491,7 +511,14 @@ def module(e, mode=APP, instrumented=False):
             let("tcp", io.ex("tcp_new", e.tup())),
             let("status", io.accept(v("listener"), v("tcp"))),
             k.if_(k.lt(v("status"), e.n(0)), io.await_op(io.ex("sleep", u64(100))), k.cont("conns")),
-            tasks.spawn(e, k, "serve", lib("conn_new", e.call(e.fld(v("tcp"), "move"), e.tup()), usize(CAP)), v("tmo")),
+            # (a connection over a capacity of zero is refused: this server's would be its own bug)
+            e.mb.try_catch_finally(
+                tasks.spawn(
+                    e, k, "serve", lib("conn_new", e.call(e.fld(v("tcp"), "move"), e.tup()), usize(CAP)), v("tmo")
+                ),
+                ("__e4", k.lo("error"), k.trap()),
+                None,
+            ),
         )
     )
     tasks.coro(e, k, top, "acceptor", ["listener", "tmo"], "acceptor_fn_t", acceptor)
@@ -510,29 +537,40 @@ def module(e, mode=APP, instrumented=False):
             n,
         )
 
-    def header_number_is(resp, i, number, n):
-        """The check `n`: line `i` (usize) of `resp` is a header whose value is the decimal `number` (None: no
-        number)."""
+    def header_number_is(resp, index, number, n):
+        """The check `n`: `resp` has the header at `index` (an option of a usize, `header_index`) and its value is
+        the decimal `number` (None: no number)."""
         return check(
             e.match_of(
-                lib("header_value_u64", e.fld(v(resp), "headers"), i),
-                "__number",
+                index,
+                "__hi",
                 None,
-                p("some", i1(False) if number is None else k.eq(v("__number"), e.n(number))),
-                p("none", i1(number is None)),
+                p(
+                    "some",
+                    e.match_of(
+                        lib("header_value_u64", e.fld(v(resp), "headers"), v("__hi")),
+                        "__number",
+                        None,
+                        p("some", i1(False) if number is None else k.eq(v("__number"), e.n(number))),
+                        p("none", i1(number is None)),
+                    ),
+                ),
+                p("none", i1(False)),
             ),
             n,
         )
 
     def header_index(resp, name):
-        """The index (usize) of `resp`'s header `b_<name>`, which it has."""
-        return e.match_of(
-            lib("header_find", e.fld(v(resp), "headers"), b(name)),
-            "__index",
-            None,
-            p("some", v("__index")),
-            p("none", usize(0)),
-        )
+        """The index (an option of a usize) of `resp`'s header `b_<name>`."""
+        return lib("header_find", e.fld(v(resp), "headers"), b(name))
+
+    def headers_count_is(resp, count, n):
+        """The check `n`: `resp` holds `count` headers (the headers alone: no terminator line)."""
+        return check(k.eq(e.fld(e.fld(v(resp), "headers"), "len"), e.n(count)), n)
+
+    def port16(name):
+        """The port `name` (an i32 from the environment) as a u16."""
+        return k.wrap(v(name), "t_u16")
 
     def body_is(name, length, n):
         """The check `n`: the body read (`total` bytes in `rbuf`) is the text `name` of `length` bytes."""
@@ -562,7 +600,7 @@ def module(e, mode=APP, instrumented=False):
 
     def connected(host):
         """A new connection to the peer at `b_<host>`."""
-        return let("remote", awaited("connect", b(host), v("peer"), usize(CAP), v("dl")))
+        return let("remote", awaited("connect", b(host), port16("peer"), usize(CAP), v("dl")))
 
     def kind_of():
         """The number of the error `err`'s kind (`ERROR_KINDS`)."""
@@ -577,7 +615,7 @@ def module(e, mode=APP, instrumented=False):
         )
 
     client_checks = [
-        let("remote", awaited("connect", b("localhost"), v("port"), usize(CAP), v("dl"))),
+        let("remote", awaited("connect", b("localhost"), port16("port"), usize(CAP), v("dl"))),
         # GET /hello
         exchange(
             request("s_get", "s_hello_path", headers(("s_host", "s_localhost"))),
@@ -586,9 +624,9 @@ def module(e, mode=APP, instrumented=False):
             header_is("resp", "content_length", "hello_len", 2),
             body_is("s_hello", len(HELLO), 3),
             check(lib("conn_keep_alive", v("remote")), 4),
-            # a header value that is no number, the end line (no header): `none`
+            # a header value that is no number: `none`; the two headers alone in the head
             header_number_is("resp", header_index("resp", "content_type"), None, 13),
-            header_number_is("resp", k.sub(e.fld(e.fld(v("resp"), "headers"), "len"), e.n(1)), None, 14),
+            headers_count_is("resp", 2, 14),
             header_number_is("resp", header_index("resp", "content_length"), len(HELLO), 15),
         ),
         # POST /echo, chunked
@@ -715,6 +753,78 @@ def module(e, mode=APP, instrumented=False):
             )
             for n, path in [(31, "s_bad_digits_path"), (32, "s_low_status_path"), (33, "s_reason_unspaced_path")]
         ],
+        # an interim response (102) read bodiless, then the final one
+        e.seq(
+            connected("loopback"),
+            exchange(
+                request("s_get", "s_early_path", headers(("s_host", "s_localhost"))),
+                i1(False),
+                check(status_is("resp", 102), 61),
+                check(k.eq(v("total"), e.n(0)), 62),
+            ),
+            let("resp_final", awaited("response_read", v("remote"), v("dl"), i1(False))),
+            let("total", usize(0)),
+            *read_body("remote", "rbuf", "total"),
+            check(status_is("resp_final", 200), 63),
+            body_is("s_nosp_body", len(NOSP_BODY), 64),
+        ),
+        # a 304 declaring a length has no body, and keeps the connection
+        e.seq(
+            connected("loopback"),
+            exchange(
+                request("s_get", "s_notmod_path", headers(("s_host", "s_localhost"))),
+                i1(False),
+                check(status_is("resp", 304), 65),
+                check(k.eq(v("total"), e.n(0)), 66),
+                check(lib("conn_keep_alive", v("remote")), 67),
+            ),
+        ),
+        # Expect: 100-continue: the 100 read before the body is written, then the final response
+        e.seq(
+            connected("loopback"),
+            let(
+                "__expect_req",
+                request(
+                    "s_post",
+                    "s_expect_path",
+                    headers(
+                        ("s_host", "s_localhost"), ("s_expect", "s_100_continue"), ("s_transfer_encoding", "s_chunked")
+                    ),
+                ),
+            ),
+            awaited("request_write", v("remote"), v("__expect_req"), v("dl")),
+            let("resp_100", awaited("response_read", v("remote"), v("dl"), i1(False))),
+            check(status_is("resp_100", 100), 68),
+            body_text("remote", "abc"),
+            awaited("body_end", v("remote"), v("dl")),
+            let("resp_after", awaited("response_read", v("remote"), v("dl"), i1(False))),
+            let("total", usize(0)),
+            *read_body("remote", "rbuf", "total"),
+            check(status_is("resp_after", 200), 69),
+            check(k.eq(v("total"), e.n(0)), 70),
+        ),
+        # codings before a final `chunked` are the application's: the body is the chunked payload, undecoded
+        e.seq(
+            connected("loopback"),
+            exchange(
+                request("s_get", "s_te_gzip_chunked_path", headers(("s_host", "s_localhost"))),
+                i1(False),
+                check(status_is("resp", 200), 71),
+                body_is("s_abc", 3, 72),
+                check(lib("conn_keep_alive", v("remote")), 73),
+            ),
+        ),
+        # a Transfer-Encoding without a final `chunked`: the body runs until the peer closes
+        e.seq(
+            connected("loopback"),
+            exchange(
+                request("s_get", "s_te_gzip_path", headers(("s_host", "s_localhost"))),
+                i1(False),
+                check(status_is("resp", 200), 74),
+                body_is("s_abc", 3, 75),
+                check(e.not_(lib("conn_keep_alive", v("remote"))), 76),
+            ),
+        ),
         # a body past what the socket takes at once (the gather write copies the rest), chunked and by length
         *owned_bytes("sink_buf", SINK_LEN),
         let("sev", io.ex("event_new", e.tup())),
@@ -725,19 +835,23 @@ def module(e, mode=APP, instrumented=False):
 
     error_checks = [
         # nobody listens at the dead port
-        expect_error("io", 41, let("remote", awaited("connect", b("loopback"), v("dead"), usize(CAP), v("dl")))),
+        expect_error("io", 41, let("remote", awaited("connect", b("loopback"), port16("dead"), usize(CAP), v("dl")))),
         # a name that never resolves (RFC 6761 `.invalid`)
-        expect_error("io", 42, let("remote", awaited("connect", b("invalid_host"), v("port"), usize(CAP), v("dl")))),
-        # a name holding a NUL is refused, not cut short
+        expect_error(
+            "io", 42, let("remote", awaited("connect", b("invalid_host"), port16("port"), usize(CAP), v("dl")))
+        ),
+        # a name holding a NUL is refused by the executor (`uv.e_inval`), not cut short
         e.seq(
             let("host_nul", text("s_localhost")),
             e.call(e.fld(v("host_nul"), "push"), k.num(0, "t_u8")),
             expect_error(
-                "invalid", 51, let("remote", awaited("connect", v("host_nul"), v("port"), usize(CAP), v("dl")))
+                "io", 51, let("remote", awaited("connect", v("host_nul"), port16("port"), usize(CAP), v("dl")))
             ),
         ),
+        # a connection of no buffer could hold no head
+        expect_error("invalid", 52, let("__c0", lib("conn_new", io.ex("tcp_new", e.tup()), usize(0)))),
         e.seq(
-            let("remote", awaited("connect", b("loopback"), v("port"), usize(CAP), v("dl"))),
+            let("remote", awaited("connect", b("loopback"), port16("port"), usize(CAP), v("dl"))),
             # a header value holding CRLF is never written
             expect_error(
                 "invalid",
@@ -746,19 +860,6 @@ def module(e, mode=APP, instrumented=False):
                     "__req",
                     request("s_get", "s_hello_path", headers(("s_host", "s_localhost"), ("s_x_note", "s_injected"))),
                 ),
-                awaited("request_write", v("remote"), v("__req"), v("dl")),
-            ),
-            # header lines without the end line, or with it first, are never written
-            expect_error(
-                "invalid",
-                45,
-                let("__req", request("s_get", "s_hello_path", headers(("s_host", "s_localhost"), ended=False))),
-                awaited("request_write", v("remote"), v("__req"), v("dl")),
-            ),
-            expect_error(
-                "invalid",
-                46,
-                let("__req", request("s_get", "s_hello_path", headers(("s_host", "s_localhost"), end_first=True))),
                 awaited("request_write", v("remote"), v("__req"), v("dl")),
             ),
             # a body read into no room is refused, not an empty read
@@ -875,7 +976,8 @@ def module(e, mode=APP, instrumented=False):
         *env_int("timeout", DEFAULT_TIMEOUT_MS),
         let("tmo", k.numc(v("timeout"), "t_u64")),
         let("listener", io.ex("tcp_new", e.tup())),
-        let("r", io.ex("tcp_listen", v("listener"), k.cstr("s_loopback"), v("port"), i32(BACKLOG))),
+        let("loopback", io.text_buf("s_loopback")),
+        let("r", io.ex("tcp_listen", v("listener"), v("loopback"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
         k.if_(
             k.lt(v("r"), e.n(0)),
             c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
