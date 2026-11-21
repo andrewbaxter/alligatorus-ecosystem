@@ -85,19 +85,24 @@ class Io:
         k = self.k
         return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
-    def text_buf(self, text):
-        """A new buffer (an owned `ex.buf`) holding the bytes of the text dependency `text` (no NUL); the module binds
-        `ex_str_of` (`bind_text`)."""
+    def bytes_of(self, ptr, len_):
+        """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `len_` (usize) bytes at `ptr` (a
+        `ptr(u8)`); the module binds `ex_str_of` (`bind_text`)."""
         e = self.e
         k = self.k
         return e.mb.labeled(
             "__tb",
             e.seq(
                 e.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
-                k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(k.cstr(text), k.clen(text)), k.lo("ex_str_of"))),
+                k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(ptr, len_), k.lo("ex_str_of"))),
                 e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
             ),
         )
+
+    def text_buf(self, text):
+        """A new owned byte vec holding the bytes of the text dependency `text` (no NUL)."""
+        k = self.k
+        return self.bytes_of(k.cstr(text), k.clen(text))
 
     def count(self, n):
         """The outcome `n` (an i64) of a read or write that completed as a byte count, as a `usize` length
