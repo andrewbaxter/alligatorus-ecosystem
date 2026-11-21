@@ -11,7 +11,8 @@ generation and the path down from it, and holds a reservation of its place while
 Passed to a call, it is held as a borrow at its parameter's kind until the call has all its arguments (values.atz's
 `arg_i`): a call's argument borrows coexist, so two overlapping ones of which one is mutable are refused. A
 reference to an owned thing refuses to convert to its plain under (the plain value could outlive the borrow); only a
-host import's argument gets it, through values.atz's `plain_i`, and an explicit `.raw()` call (`braw`). The hooks
+host import's argument gets it, through values.atz's `plain_i`, and the sys surface's `raw` field (`braw`, named by
+destructor-sys.atz's `raw_key` alone: a plain `.raw()` call is refused). The hooks
 `h_use`, `h_wrap`, `h_cat` and the helpers here that build calls to them are shared with destructor.atz, which binds the
 same names from this module's exports for its owned root references."""
 
@@ -1145,8 +1146,8 @@ def plain_refused(e, owned, under):
         ty_desc(e, owned),
         e.s(" cannot become a plain "),
         ty_desc(e, under),
-        e.s(" (the plain value could outlive the borrow): declare a ref or mut of the owned type there, or move() or"),
-        e.s(" forget() the owner"),
+        e.s(" (the plain value could outlive the borrow): declare a ref or mut of the owned type there, or move() the"),
+        e.s(" owner"),
     )
 
 
@@ -1161,7 +1162,7 @@ def empty_path(e):
 
 
 def raw_method(e, under, self_cv, origin, path, held):
-    """The `raw()` method value of a reference to an owned thing (`braw` over the reference's provenance)."""
+    """The sys key's `raw` method value of a reference to an owned thing (`braw` over the reference's provenance)."""
     return cv_of(
         e,
         code_none(e, loc(e)),
@@ -1181,7 +1182,7 @@ def raw_method(e, under, self_cv, origin, path, held):
 
 
 def _braw(e, x):
-    """`braw`: the `raw()` method of a reference to an owned thing. Its call is a shared use of the referent that
+    """`braw`: the sys key's `raw` method of a reference to an owned thing. Its call is a shared use of the referent that
     yields the plain under value, unchecked from there on (nothing relates it to the owner any more): for a record
     field, a closure capture or a global typed as the raw pointer, whose holder keeps the owner alive while it is
     used. Besides a host import's argument it is the one way a reference becomes plain, so `raw` finds every
@@ -1663,6 +1664,23 @@ def _host_fns(e, x):
             ),
         )
 
+    def need_place(under):
+        """Statement (in h_wrap): the error when the owned result (an `under` value; `rt` its owner type) is not a
+        place (a borrow-result method's body yielding an owned value by value, a temporary): a borrow needs a place.
+        What is a place is then `make`'s, whose own errors are the target's refusals."""
+        return e.if_only(
+            e.not_(ref_is_place(e, under, a(e, "r"))),
+            tm.fail_err(
+                e,
+                loc(e),
+                e.cat(
+                    e.s("borrow: "),
+                    ty_desc(e, e.v("rt")),
+                    e.s(" reached through a reference is not a place (a temporary): a borrow needs a place"),
+                ),
+            ),
+        )
+
     fn_impl(
         e,
         x,
@@ -1753,6 +1771,7 @@ def _host_fns(e, x):
                     e.v("reached"),
                 ),
                 e.seq(
+                    need_place(acc(e, xx(e), e.v("rt"), "owner_m", "under")),
                     e.let("h3", hold(e.b(True), e.v("npath"))),
                     ret_m(
                         e,
@@ -1787,6 +1806,7 @@ def _host_fns(e, x):
                 ),
                 e.seq(
                     e.let("own_t", acc(e, xx(e), e.v("rt"), "owner_ref_m", "owner")),
+                    need_place(acc(e, xx(e), e.v("own_t"), "owner_m", "under")),
                     e.let("h4", hold(e.b(True), e.v("npath"))),
                     ret_m(
                         e,

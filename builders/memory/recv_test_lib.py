@@ -4,7 +4,10 @@ borrow of its own type. `recv.cell(())` (a const function, as every library's ty
 `handle_type` over `ptr(void)`, the cell read as an i32), `ref` the owned type's shared borrow type. On a cell: `get()` (`shared` self) is its
 value, `add(o)` (`mut` self; `o` a `ref`) adds the referenced cell's value into it. `x.add(y as ref)` over two cells
 is fine; `x.add(x as ref)` must be refused by the tracker (lifetimes.atz `activation_check`: an argument holding a
-borrow of the receiver's root while the receiver is promoted to mutable for the call), not by a type error.
+borrow of the receiver's root while the receiver is promoted to mutable for the call), not by a type error. `mk()`
+(`shared` self, a `borrow` result: values.atz's `mr_borrow`) yields a NEW owned cell by value: a borrow-result
+method's body must yield a place of the receiver, so `x.mk()` is a compile error (lifetimes `h_wrap`: a borrow needs
+a place), not a compiler panic (recv-test-err-borrow).
 The method dependencies are fields of the handle (host locals of the method bodies): `m_get` directly; `m_add`, whose
 type names the owned type's borrow (made from the handle value, which holds the fields), through `m_late`, a map by
 method name filled once the owned type exists."""
@@ -35,8 +38,8 @@ from ..target_mb import (
 )
 
 FILE = "recv-test-lib-llvm.atz"
-METHODS = ["add", "get"]
-KINDS = {"add": ("mut", "value"), "get": ("shared", "value")}
+METHODS = ["add", "get", "mk"]
+KINDS = {"add": ("mut", "value"), "get": ("shared", "value"), "mk": ("shared", "borrow")}
 # A dependency body is staged in the const function's host body: a host local is one stage up, a module binding two.
 BODY_HOST = 1
 BODY_MOD = 2
@@ -127,6 +130,7 @@ def _setup(e, out, tg):
         )
     )
     out.append(e.call_m(e.v("m_late"), "put", e.tup(e.s("add"), e.v("m_add"))))
+    out.append(e.call_m(e.v("m_late"), "put", e.tup(e.s("new"), e.fld(e.v("owned_r"), "new"))))
     out.append(const_result(e, ("new", e.fld(e.v("owned_r"), "new")), ("ref", e.v("ref_t"))))
 
 
@@ -171,6 +175,8 @@ def module(e):
             )
         if name == "get":
             return e.call(e.lower(e.v("m_get")), self_v(e, "pv"))
+        if name == "mk":
+            return e.call(e.lower(e.call_m(e.v("m_late"), "get", e.s("new"))), e.tup())
         raise AssertionError(name)
 
     handle_methods(e, x, "ct", "ct_m", fields, METHODS, method_body)

@@ -497,6 +497,7 @@ LINUX = {
         ("loans-test.atz", "loans_test", ()),
         ("recv-test.atz", "recv_test", (APP,)),
         ("recv-test-err.atz", "recv_test", ("err",)),
+        ("recv-test-err-borrow.atz", "recv_test", ("errb",)),
         ("loans-test-err-move.atz", "loans_test", ("err_move",)),
         ("loans-test-err-set.atz", "loans_test", ("err_set",)),
         ("loans-test-err-mut.atz", "loans_test", ("err_mut",)),

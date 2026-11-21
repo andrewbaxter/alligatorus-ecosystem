@@ -2,12 +2,15 @@
 a shared borrow of its own type): `x = new(); y = new(); x.add(y as ref)` over two roots, then `x.get()` is 2; exits
 with the number of failed checks (`fail N` each).
 recv-test-err.atz (mode `err`) must fail to build: `x.add(x as ref)`, the receiver's own root held shared by the
-argument while the receiver is promoted to mutable for the call (lifetimes.atz `activation_check`)."""
+argument while the receiver is promoted to mutable for the call (lifetimes.atz `activation_check`).
+recv-test-err-borrow.atz (mode `errb`) must fail to build: `x.mk()`, a borrow-result method whose body yields a new
+owned cell by value (not a place of the receiver: lifetimes.atz `h_wrap` reports it, instead of panicking)."""
 
 from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 from ..root_mode import APP, root_mode_finish
 
 ERR = "err"
+ERR_BORROW = "errb"
 
 
 def _lo(e, name):
@@ -53,6 +56,8 @@ def module(e, mode):
         )
     elif mode == ERR:
         body = e.seq(e.let("x", new()), method("x", "add", as_ref("x")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32"))))
+    elif mode == ERR_BORROW:
+        body = e.seq(e.let("x", new()), e.let("y", method("x", "mk")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32"))))
     else:
         raise AssertionError(mode)
     top.append(
