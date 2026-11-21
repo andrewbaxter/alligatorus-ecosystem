@@ -408,9 +408,9 @@ def _value_ty(e, xx_, typ):
 
 def _arm_stmts(e, cv_var, fail):
     """Appends an arm's statements to `bo`, assigning its value (if any) to the result variable, converted to the
-    arm's landing type (`tm.arms_valued`: the latest valued arm's, the type it names for a declaration: `_value_ty`;
-    the compiler converted a later arm to the landing so far), and tracks in `st` whether arms
-    have values and whether any falls through; the arm's errors leave by `fail` (a `Fail`: the arm's part).
+    arms' type (the first valued arm's, `tm.arms_first_valued`; the compiler converted every arm to the landing's
+    join already; the type it names for a declaration: `_value_ty`), and tracks in `st` whether arms have values and
+    whether any falls through; the arm's errors leave by `fail` (a `Fail`: the arm's part).
     """
     valued = cve_has(e, e.v(cv_var))
     return e.seq(
@@ -418,7 +418,7 @@ def _arm_stmts(e, cv_var, fail):
         e.if_only(
             valued,
             e.seq(
-                tm.arms_valued(
+                tm.arms_first_valued(
                     e,
                     _value_ty(e, xx(e), cve_type(e, e.v(cv_var))),
                     e.if_only(
@@ -488,8 +488,9 @@ def _arms_layout(e, *pre):
     """A structured `if`/`match` over `arms` (a list of `{condition, body}`, each condition a `bool`) and `els` (the
     optional else body), after the statements `pre` (which also append to `out`, e.g. a match's base code): each later
     condition nests in the previous `else` (its statements run only there); a valued result is a variable assigned in
-    every arm, typed by the latest valued arm (`tm.arms_valued`). Every condition and every arm runs before any failure leaves: their
-    errors leave together (an arm whose first value fails types no result, so a later arm is the first valued one)."""
+    every arm, typed by the first valued arm (`tm.arms_first_valued`; the compiler converted every arm to the landing's
+    join). Every condition and every arm runs before any failure leaves: their errors leave together (an arm whose
+    first value fails types no result, so a later arm is the first valued one)."""
     return body(
         e,
         e.let("mod", _xmod(e)),
@@ -7764,7 +7765,7 @@ def module(e):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
-            tm.arrive_value_hook(e),
+            tm.join_hook(e),
             # A runtime value leaving a block is carried to its landing (assigned to the landing's variable); a
             # stand-in (a global) as the value it stands for.
             tm.exit_value_hook(

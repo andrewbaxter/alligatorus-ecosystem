@@ -11,18 +11,26 @@ record {n: 1, k: 2} (`destructor.local`):
 - `same(n)`: `if n == 1 { r.n as ref } else { r.k as ref }`, read: 1 or 2;
 - `decl(n)` and `decl_mut(n)`: a landing whose first arm borrows nothing (`a`'s raw pointer as lifetimes-sys's
   `unchecked` borrow type: a declared borrow, no root, no loans) and whose second arm borrows `b` (`b as ref`, or
-  `b as mut` arriving at the shared landing: its borrow at the landing's kind): the landing takes the second arm's
-  type (values.atz's `land_i`, the target's `arrive_value`), the mark read through `m` in an inner block, then `b`
-  moved once `m` has dropped: 1 or 2.
+  `b as mut` arriving at the shared landing: the join is the lesser kind, so its borrow is shared): the landing's
+  join takes the rooted arm's provenance (values.atz's `join_i`, the target's `join`), the mark read through `m` in
+  an inner block, then `b` moved once `m` has dropped: 1 or 2;
+- `fin(n)`: a labeled block owning a third block `c` (marked 3) whose two return sites (`a as ref` early, else `b as
+  ref`) leave through a `finally` that writes `c`'s mark: each site is carried as its own type, forks after the
+  finally and `c`'s drop, lands at its own stub and casts to the join there (the heap check sees `c` freed once on
+  either path); the mark read through `m`: 1 or 2;
+- `caught(n)`: `m = try { if n == 1 { throw 7 }; b as ref } catch err { a as ref }`, the try's value and the catch's
+  joined (the function declares the exception): 1 or 2.
 
 ERR_MODES each build one function `bad(n)` that must fail to compile, the landing value `m` bound and read after
 the offending statement: `if_move_a` and `if_move_b` move `a` or `b` (passed by value to `take`) while `pick`'s `m`
-lives; `land_move_b` moves `b` while `land`'s `m` lives (the second arrival's root: the landing's type names the
-first's); `twice_set` assigns `r.n` while `twice`'s `m` lives (the second arrival carried out of the block under the
-landing's own reservation, so it is still held: the ordering a landing's later arrival is converted, then carried);
-`same_set` assigns `r.k` while `same`'s `m` lives (the joined borrow covers both fields); `decl_move_b` and
-`decl_mut_move_b` move `b` while `decl`'s or `decl_mut`'s `m` lives (the landing's first arm borrowed nothing, so only
-the landing's type taken from the second arm names `b`'s borrow).
+lives; `land_move_b` moves `b` while `land`'s `m` lives (the second arrival's root, borrowed under the join's
+reservation); `twice_set` assigns `r.n` while `twice`'s `m` lives (the second arrival carried out of the block as its
+own type, its borrow moved under the join's by the cast at its stub, so it is still held); `same_set` assigns `r.k`
+while `same`'s `m` lives (the joined borrow covers both fields); `decl_move_b` and `decl_mut_move_b` move `b` while
+`decl`'s or `decl_mut`'s `m` lives (the landing's first arm borrowed nothing, so only the join's provenance, the second
+arm's, names `b`'s borrow). Two have the offence inside the landing itself: `fin_inner` returns `c as ref` (the block's
+own `c`) through the finally (the carried borrow would outlive its root, dropped as the site leaves), and
+`catch_inner` yields the try body's own block's borrow as the try's value (dropped as the body ends).
 """
 
 from .. import target_mb as tm
@@ -30,11 +38,27 @@ from ..eco_mb import p
 from ..apps import block_marker, fails_check, func, llvm_setup, main_func, marked_block
 from ..root_mode import APP, root_mode_finish
 
-ERR_MODES = ["if_move_a", "if_move_b", "land_move_b", "twice_set", "same_set", "decl_move_b", "decl_mut_move_b"]
+ERR_MODES = [
+    "if_move_a",
+    "if_move_b",
+    "land_move_b",
+    "twice_set",
+    "same_set",
+    "decl_move_b",
+    "decl_mut_move_b",
+    "fin_inner",
+    "catch_inner",
+]
 
 
 def _fn_t(e, params, ret):
     return e.call(e.fld(e.v("llvm"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
+
+
+def _fn_throws_t(e, params, ret, throws):
+    return e.call(
+        e.fld(e.v("llvm"), "fn_throws"), e.rec(p("params", e.tup(*params)), p("ret", ret), p("throws", throws))
+    )
 
 
 def module(e, mode=APP):
@@ -66,6 +90,7 @@ def module(e, mode=APP):
     top.append(e.let("rec_l_own", e.fld(e.call(e.fld(e.v("destructor"), "local"), e.v("rec_t")), "own")))
     top.append(e.let("i32_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("t_i32"))))
     top.append(e.let("i32_fn_t", _fn_t(e, [e.v("t_i32")], e.v("t_i32"))))
+    top.append(e.let("throws_fn_t", _fn_throws_t(e, [e.v("t_i32")], e.v("t_i32"), e.v("t_i32"))))
     top.append(e.let("take_fn_t", _fn_t(e, [e.v("blk_type")], e.v("t_i32"))))
     top.append(e.let("main_fn_t", _fn_t(e, [], e.v("t_i32"))))
 
@@ -112,6 +137,30 @@ def module(e, mode=APP):
     def move(name):
         return pcall("take", e.call(e.fld(e.v(name), "move"), e.tup()))
 
+    def fin_landed(late):
+        """A labeled block owning the block `c` (marked 3), leaving early with `a as ref` when `n` is 1, else with
+        `late`, each through a finally writing `c`'s mark: two arrivals forked after the finally and `c`'s drop."""
+        return e.mb.labeled(
+            "__f",
+            e.seq(
+                *block("c", i32(3)),
+                e.mb.try_catch_finally(
+                    e.seq(e.if_only(first(), e.mb.return_to("__f", blk_ref("a"))), e.mb.return_to("__f", late)),
+                    None,
+                    e.mb.set(marker(e.v("c")), i32(4)),
+                ),
+            ),
+        )
+
+    def caught_landing(tried):
+        """A try yielding `tried` unless `n` is 1 (it throws 7, caught: `a as ref`): the try's and the catch's values
+        joined."""
+        return e.mb.try_catch_finally(
+            e.seq(e.if_only(first(), e.call(e.lower(e.fld(e.v("llvm"), "throw")), i32(7))), tried),
+            ("err", lo("t_i32"), blk_ref("a")),
+            None,
+        )
+
     blocks_ab = [*block("a", i32(1)), *block("b", i32(2))]
     # the landings, each binding the landing value `m` over two blocks or the record
     bodies = {
@@ -121,35 +170,42 @@ def module(e, mode=APP):
         "same": ([rec_local("r")], e.if_else(first(), fld_ref("r", "n"), fld_ref("r", "k")), False),
         "decl": (blocks_ab, e.if_else(first(), raw_ref("a"), blk_ref("b")), True),
         "decl_mut": (blocks_ab, e.if_else(first(), raw_ref("a"), e.mb.as_(e.v("b"), lo("blk_mut"))), True),
+        "fin": (blocks_ab, fin_landed(blk_ref("b")), True),
+        "caught": (blocks_ab, caught_landing(blk_ref("b")), True),
     }
+    # the landings whose function declares the exception its landing catches
+    throwing = {"caught"}
     # the landings whose `m` drops before `b` is moved (an inner block reads the mark through it)
     moved_after = {"decl", "decl_mut"}
 
     def read(is_block):
         return marker(e.v("m")) if is_block else e.v("m")
 
+    def fn_t_of(name):
+        return "throws_fn_t" if name in throwing else "i32_fn_t"
+
     plain("take", ["b"], "take_fn_t", e.ret(marker(e.v("b"))))
+    check = fails_check(e)
     if err is None:
         for name, (setup, landing, is_block) in bodies.items():
             if name in moved_after:
                 plain(
                     name,
                     ["n"],
-                    "i32_fn_t",
+                    fn_t_of(name),
                     *setup,
                     e.let("v", e.mb.labeled("__r", e.seq(e.let("m", landing), e.mb.return_to("__r", read(is_block))))),
                     e.let("__q", move("b")),
                     e.ret(e.v("v")),
                 )
             else:
-                plain(name, ["n"], "i32_fn_t", *setup, e.let("m", landing), e.ret(read(is_block)))
-        check = fails_check(e)
-        checks = [e.let("fails", i32(0))]
+                plain(name, ["n"], fn_t_of(name), *setup, e.let("m", landing), e.ret(read(is_block)))
+        checks = []
         for name in bodies:
             for n in [1, 2]:
                 checks.append(check(e.eq(pcall(name, i32(n)), e.n(n))))
-        checks.append(e.ret(e.v("fails")))
     else:
+        # the offence after the landing (`None`: inside it), and the landing of the two whose offence is inside
         which, offence = {
             "if_move_a": ("pick", lambda: e.let("__q", move("a"))),
             "if_move_b": ("pick", lambda: e.let("__q", move("b"))),
@@ -158,10 +214,30 @@ def module(e, mode=APP):
             "same_set": ("same", lambda: e.mb.set(e.fld(e.v("r"), "k"), i32(5))),
             "decl_move_b": ("decl", lambda: e.let("__q", move("b"))),
             "decl_mut_move_b": ("decl_mut", lambda: e.let("__q", move("b"))),
+            "fin_inner": ("fin", None),
+            "catch_inner": ("caught", None),
         }[err]
         setup, landing, is_block = bodies[which]
-        plain("bad", ["n"], "i32_fn_t", *setup, e.let("m", landing), offence(), e.ret(read(is_block)))
-        checks = [e.ret(pcall("bad", i32(1)))]
-    top.append(main_func(e, "ll", "main_fn_t", e.seq(*checks)))
+        if err == "fin_inner":
+            landing = fin_landed(blk_ref("c"))
+        if err == "catch_inner":
+            landing = caught_landing(e.seq(*block("c", i32(3)), blk_ref("c")))
+        plain(
+            "bad",
+            ["n"],
+            fn_t_of(which),
+            *setup,
+            e.let("m", landing),
+            *([] if offence is None else [offence()]),
+            e.ret(read(is_block)),
+        )
+        checks = [check(e.eq(pcall("bad", i32(1)), e.n(1)))]
+    # the calls of the functions declaring an exception are guarded (none throws out)
+    body = e.seq(
+        e.let("fails", i32(0)),
+        e.mb.try_catch_finally(e.seq(*checks), ("err", lo("t_i32"), e.mb.set(e.v("fails"), i32(100))), None),
+        e.ret(e.v("fails")),
+    )
+    top.append(main_func(e, "ll", "main_fn_t", body))
     top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

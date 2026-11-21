@@ -31,8 +31,9 @@ borrows of a related path, a shared one excludes mutable ones, until the borrowi
 be dropped, moved or reassigned while borrowed. In the tracker, a root (a tracked binding, by its id) has a list of
 live borrow ids per generation; a borrow id names a reservation, a set of stakes, each on one root with a kind (`ref`
 or `mut`) and a path (the field names from the root down; "*" an element): a reference's type names one id, the
-tracker knows what it covers (a block landing fed by two arms borrows both roots under the first arm's id, `adopt`;
-a landing whose first arm borrowed nothing takes a later rooted arm's type, values.atz's `land_i`).
+tracker knows what it covers (a block landing fed by two arms borrows both roots under the landing's own id, `adopt`:
+the landing's type is the arrivals' join, values.atz's `join_i`, a borrow of the lesser kind over the first rooted
+arrival's provenance holding a fresh reservation every arrival's cast joins).
 `borrow` registers one stake, refusing it while a live borrow of a related path (one a prefix of the other) is
 mutable or the new one is; `use_check` makes the same test for a temporary use by the holder of a reservation (its
 own is not counted); `unborrow` ends one stake, `unborrow_all` every stake of an id in a generation; `root_drop`
@@ -2375,6 +2376,23 @@ def _lat(e, x):
         """values.atz's interface `name` at the module level (an `impl_interface`'s interface)."""
         return e.fld(e.v("values"), name)
 
+    def same_level_type(t_):
+        """Whether `t_` is a level type of this set and under (any level)."""
+        return and_b(
+            e,
+            has(e, xx(e), t_, "lat_m"),
+            and_b(
+                e,
+                same_set(e, in_(e, "set"), _at_set(e, t_)),
+                is_equal(e, xx(e), under(), _at_under(e, t_)),
+            ),
+        )
+
+    def to_level(dest):
+        """Whether `dest` is a level type of this set and under at this level or a shorter-lived one (a higher
+        number)."""
+        return and_b(e, same_level_type(dest), e.mb.operator_ge(_at_level(e, dest), in_(e, "level")))
+
     def view_bim(iface, name, *fields):
         """The view type's implementation of `name` of the values.atz interface `iface`, over `fields` with this
         method's `xx` and `loc`."""
@@ -2405,8 +2423,8 @@ def _lat(e, x):
                 lv(e, "lat_m_id"),
                 e.lower(e.fld(e.v("values"), "under_id")),
             ],
-            # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry, land and plain) is asked
-            # of the level reference when its view answers it (one with provenance; land always). An operator is the
+            # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry, join and plain) is asked
+            # of the level reference when its view answers it (one with provenance; join always). An operator is the
             # under's, which takes its operands by casting them to its type (the reference reads as its place); what the
             # reference is to the target (its storage, size, alignment, zero) is the reference type's (the reference
             # aspect's `ref_type`, a shared reference), and so is assigning one (a field or binding of it stores the
@@ -2425,7 +2443,7 @@ def _lat(e, x):
                             ("escape_id", "escape_i"),
                             ("arg_id", "arg_i"),
                             ("carry_id", "carry_i"),
-                            ("land_id", "land_i"),
+                            ("join_id", "join_i"),
                             ("plain_id", "plain_i"),
                         ]
                     ],
@@ -2449,7 +2467,7 @@ def _lat(e, x):
         body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "source_type")))),
         cast_from_self(e),
         e.if_else(
-            is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+            to_level(a(e, "dest_type")),
             e.mb.as_(e.b(True), bool_t(e)),
             or_b(
                 e,
@@ -2465,11 +2483,12 @@ def _lat(e, x):
         ),
         body(
             e,
-            # to a level type of this set, level and under (a block landing's type, a declared field's or
-            # parameter's): the view's cast to the destination's view (a borrow landing or leaving to a declared
-            # type, as the borrow layer does it), the result over the view it yields
+            # to a level type of this set and under at this level or a shorter-lived one (a higher number: a block
+            # landing's join, a declared field's or parameter's; never a longer-lived one, which the reference could
+            # not outlive): the view's cast to the destination's view (a borrow landing or leaving to a declared
+            # type, as the borrow layer does it), the result the destination's level over the view it yields
             e.if_only(
-                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                to_level(a(e, "dest_type")),
                 e.seq(
                     e.let(
                         "vr",
@@ -2484,7 +2503,15 @@ def _lat(e, x):
                             ),
                         ),
                     ),
-                    ret_m(e, ok_cve(e, as_lat(e.v("vr")))),
+                    ret_m(
+                        e,
+                        ok_cve(
+                            e,
+                            retag_m(
+                                e, e.v("vr"), _lat_with_view(e, a(e, "dest_type"), cve_type(e, e.v("vr"))), cve_t(e)
+                            ),
+                        ),
+                    ),
                 ),
             ),
             # to the under or what it converts to: the view's conversion (a plain use of the referenced place,
@@ -2681,86 +2708,103 @@ def _lat(e, x):
         )
     )
 
-    # A later arrival at a block's landing (values.atz's `land_i`). A landing's reference lives as long as the lesser
-    # of its arrivals: at a landing typed by a level reference of this set and under, the landing's level from then on
-    # is the HIGHER of the two level numbers (a lower level lives longer: the merged reference promises only what the
-    # shorter-lived arrival does, so it is bound, kept and checked at that level), and its view is what the views'
-    # arrival yields (values.atz's `land` of this view at the landing's: the borrow layer's landing, the arrival's
-    # stakes joined to what the landing's view names, or the landing's view becoming the arrival's when it names
-    # nothing), the value retagged to the level reference over it. Equal levels are the view's landing alone. Any
-    # other landing is the conversion to it, as a cast (a level reference converts to no level reference but its own
-    # type: a cast between levels is refused, only a landing merges them).
+    # The type of a block landing fed by level references (values.atz's `join_i`, asked when this type is an
+    # arrival's): a list every member of which is a level reference of this set and under is joined as a whole; any
+    # other list is declined. A landing's reference lives as long as the lesser of its arrivals: the join's level is
+    # the HIGHEST of the arrivals' level numbers (a lower level lives longer: the merged reference promises only what
+    # the shortest-lived arrival does, so it is bound, kept and checked at that level), over the join of the views
+    # (values.atz's `join` of the arrivals' views: the borrow layer's join, a borrow of every rooted view's roots). The
+    # anchor is the views' when that arrival is at the join's level (its type is the join already), else none: every
+    # arrival casts to the join, the cast above (to a level at or above its own) casting its view to the joined view.
     x.append(
         e.impl_interface(
             e.v("lat"),
-            values_t("land_i"),
+            values_t("join_i"),
             p(
-                "land",
+                "join",
                 body(
                     e,
                     e.if_only(
-                        e.not_(
-                            and_b(
-                                e,
-                                has(e, xx(e), a(e, "landing"), "lat_m"),
-                                and_b(
-                                    e,
-                                    same_set(e, in_(e, "set"), _at_set(e, a(e, "landing"))),
-                                    is_equal(e, xx(e), under(), _at_under(e, a(e, "landing"))),
-                                ),
-                            )
-                        ),
-                        ret_m(
+                        tm.any_of(e, a(e, "arrivals"), "__ja", e.not_(same_level_type(e.v("__ja"))), "__jal"),
+                        ret_m(e, e.eresult_ok(values.opt_join_t(e), e.opt_none(e.mb.types_join_result()))),
+                    ),
+                    e.let("__jv", e.list_new(ty(e))),
+                    e.foreach(a(e, "arrivals"), "__jt", e.push(e.v("__jv"), _at_view(e, e.v("__jt")))),
+                    e.let(
+                        "__jw",
+                        unwrap_m(
                             e,
-                            e.eresult_ok(
-                                values.landed_t(e),
-                                e.rec(
-                                    p("type", a(e, "landing")),
-                                    p(
-                                        "cv",
-                                        unwrap_m(
-                                            e,
-                                            cast_value(e, xx(e), loc(e), a(e, "landing"), a(e, "cv")),
-                                            values.landed_t(e),
+                            e.call(values_i("join"), rec_xl(e, p("arrivals", e.v("__jv")))),
+                            values.opt_join_t(e),
+                        ),
+                    ),
+                    e.let("__jm", e.rec(p("v", in_(e, "level")))),
+                    e.foreach(
+                        a(e, "arrivals"),
+                        "__jl",
+                        e.if_only(
+                            e.mb.operator_gt(_at_level(e, e.v("__jl")), e.fld(e.v("__jm"), "v")),
+                            e.mb.set(e.fld(e.v("__jm"), "v"), _at_level(e, e.v("__jl"))),
+                        ),
+                    ),
+                    # the views' anchor stands when that arrival is at the join's level
+                    e.let(
+                        "__jn",
+                        e.mb.labeled(
+                            "__jnl",
+                            e.seq(
+                                e.if_only(
+                                    e.fld(e.fld(e.v("__jw"), "anchor"), "is_some"),
+                                    e.seq(
+                                        e.let("__ji", e.rec(p("v", e.int_of(0)))),
+                                        e.foreach(
+                                            a(e, "arrivals"),
+                                            "__jx",
+                                            e.seq(
+                                                e.if_only(
+                                                    and_b(
+                                                        e,
+                                                        e.eq(
+                                                            e.mb.as_(e.fld(e.v("__ji"), "v"), e.mb.types_long()),
+                                                            e.mb.as_(
+                                                                e.fld(e.fld(e.v("__jw"), "anchor"), "value"),
+                                                                e.mb.types_long(),
+                                                            ),
+                                                        ),
+                                                        e.eq(_at_level(e, e.v("__jx")), e.fld(e.v("__jm"), "v")),
+                                                    ),
+                                                    e.mb.return_to("__jnl", e.fld(e.v("__jw"), "anchor")),
+                                                ),
+                                                e.incr(e.fld(e.v("__ji"), "v")),
+                                            ),
                                         ),
                                     ),
                                 ),
+                                e.mb.return_to("__jnl", e.opt_none(e.mb.types_long_box())),
                             ),
-                        ),
-                    ),
-                    e.let(
-                        "__vl",
-                        unwrap_m(
-                            e,
-                            e.call(
-                                values_i("land"),
-                                rec_xl(
-                                    e,
-                                    p("landing", _at_view(e, a(e, "landing"))),
-                                    p("cv", retag_m(e, a(e, "cv"), view(), values.landed_t(e))),
-                                ),
-                            ),
-                            values.landed_t(e),
-                        ),
-                    ),
-                    e.let(
-                        "__lk",
-                        _lat_with_view(
-                            e,
-                            e.if_else(
-                                e.mb.operator_ge(_at_level(e, a(e, "landing")), in_(e, "level")),
-                                a(e, "landing"),
-                                outer(e),
-                            ),
-                            e.fld(e.v("__vl"), "type"),
                         ),
                     ),
                     e.ret(
                         e.eresult_ok(
-                            values.landed_t(e),
-                            e.rec(
-                                p("type", e.v("__lk")),
-                                p("cv", retag_m(e, e.fld(e.v("__vl"), "cv"), e.v("__lk"), values.landed_t(e))),
+                            values.opt_join_t(e),
+                            e.opt_some(
+                                e.mb.types_join_result(),
+                                e.call(
+                                    e.mb.eval_join_result(),
+                                    e.rec(
+                                        p(
+                                            "join",
+                                            _lat_of(
+                                                e,
+                                                in_(e, "set"),
+                                                e.fld(e.v("__jm"), "v"),
+                                                under(),
+                                                e.fld(e.v("__jw"), "join"),
+                                            ),
+                                        ),
+                                        p("anchor", e.v("__jn")),
+                                    ),
+                                ),
                             ),
                         )
                     ),

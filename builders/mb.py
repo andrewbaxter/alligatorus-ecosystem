@@ -299,11 +299,14 @@ class Mb:
     def types_exit_value(self):
         return self.builtin("types", "exit_value")
 
-    def eval_arrive_value(self):
-        return self.builtin("eval", "arrive_value")
+    def eval_join_default(self):
+        return self.builtin("eval", "join_default")
 
-    def types_arrive_value(self):
-        return self.builtin("types", "arrive_value")
+    def eval_join_result(self):
+        return self.builtin("eval", "join_result")
+
+    def types_join_result(self):
+        return self.builtin("types", "join_result")
 
     def eval_lower_empty(self):
         return self.builtin("eval", "lower_empty")
@@ -376,6 +379,9 @@ class Mb:
 
     def types_long(self):
         return self.builtin("types", "long")
+
+    def types_long_box(self):
+        return self.builtin("types", "long_box")
 
     def types_option(self):
         return self.builtin("types", "option")

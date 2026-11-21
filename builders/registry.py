@@ -561,6 +561,8 @@ LINUX = {
         ("landing-test-err-same-set.atz", "landing_test", ("err_same_set",)),
         ("landing-test-err-decl-move-b.atz", "landing_test", ("err_decl_move_b",)),
         ("landing-test-err-decl-mut-move-b.atz", "landing_test", ("err_decl_mut_move_b",)),
+        ("landing-test-err-fin-inner.atz", "landing_test", ("err_fin_inner",)),
+        ("landing-test-err-catch-inner.atz", "landing_test", ("err_catch_inner",)),
         ("box-test.atz", "box_test", ()),
         ("box-test-err-borrow-elem.atz", "box_test", ("borrow_elem",)),
         ("box-test-err-shared-set.atz", "box_test", ("shared_set",)),
