@@ -6,7 +6,7 @@ retagged with `Kit.cast`."""
 
 from .. import target_mb as tm
 
-from ..apps import lifetime_func_deps
+from .app import lifetime_func_deps
 from ..eco_mb import p
 from ..target_mb import conv, lib_func_dep
 
@@ -218,7 +218,7 @@ class Kit:
         return self.m(v, "trunc", self.lo("t_i32"))
 
     def floor(self, v):
-        """libm's `floor` (libc-2.42.atz bound as `libc`), as the other f64 functions."""
+        """libm's `floor` (libc-hosted.atz bound as `libc`), as the other f64 functions."""
         return self.lib("libc", "floor", v)
 
     def ceil(self, v):

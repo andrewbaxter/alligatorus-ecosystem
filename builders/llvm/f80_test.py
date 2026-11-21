@@ -17,7 +17,7 @@ The expected output comes from a C reference using `long double` and the same in
 
 from ..core import values
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup, main_func
+from .app import llvm_setup, main_func
 from .. import target_mb as tm
 from . import llvm_x86_64
 

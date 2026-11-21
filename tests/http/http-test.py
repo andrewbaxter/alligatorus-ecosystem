@@ -3,17 +3,21 @@ which: `full` or `cost`): runs the app's server (and client) against real socket
 
 `full` (http-test.atz, over the plain http.atz): a Python peer serves the app's client `/data.bin` (1000 bytes,
 HTTP/1.0 with a Content-Length), `/close` (a body running until it closes), `/nosp` (a status line without the space
-before an empty reason), status lines the app refuses (`/bad-digits`, `/low-status`, `/reason-unspaced`) and `/sink`
-(an 8 MiB body, chunked or by length, through a small receive buffer, read only once the app prints `sink pending`:
-its write suspended with the rest copied and its buffer overwritten; 200 when every byte is the pattern, twice):
-`peer done 0`; the app's own client reports `client done 0` and `errors done 0` (its failures checked by error
-kind). Raw requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies by length (larger
-than the app's buffer too: the rest discarded) and chunked (with trailers, an extension after whitespace), HEAD, 204,
-HTTP/1.0 closing, heads split over packets and refusals (400 and the connection closed): garbage, a header name with
-a space, a bad, duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another coding,
-an HTTP/1.1 request without `Host` or any with two, CR or LF in the request line, a bad version, malformed chunk
-sizes; an oversized head is 431; an idle connection, a body stalled past the deadline and one cut by EOF are dropped
-without the server failing.
+before an empty reason), status lines the app refuses (`/bad-digits`, `/low-status`, `/reason-unspaced`), `/early` (a
+102, then the 200), `/notmod` (a 304 declaring a length), `/expect` (100 Continue once the head with `Expect` arrived,
+then the chunked body read, then 200), `/te-gzip-chunked` and `/te-gzip` (`Transfer-Encoding` with a coding before
+`chunked`, and without `chunked`: until close) and `/sink` (an 8 MiB body, chunked or by length, through a small
+receive buffer, read only once the app prints `sink pending`: its write suspended with the rest copied and its buffer
+overwritten; 200 when every byte is the pattern, twice): `peer done 0`; the app's own client reports `client done 0`
+and `errors done 0` (its failures checked by error kind). Raw requests to the app's server check keep-alive and
+pipelining, empty lines before a request line, `Connection` lists, bodies by length (larger than the app's buffer too:
+the rest discarded) and chunked (with trailers, an extension after whitespace), `Expect: 100-continue` (the 100 before
+the body is sent; `/reject`'s 417 instead, the connection closed), HEAD, 204, HTTP/1.0 closing, heads split over
+packets and refusals (400 and the connection closed): garbage, a header name with a space, a bad, duplicate-differing
+or listed Content-Length, Content-Length with Transfer-Encoding, `chunked` twice or not last, an HTTP/1.1 request
+without `Host` or any with two, CR or LF in the request line, a bad version, malformed chunk sizes; a coding before
+`chunked` is 501, an oversized head 431; an idle connection, a body stalled past the deadline and one cut by EOF are
+dropped without the server failing.
 
 `cost` (http-test-instrumented.atz, the server alone over http-instrumented.atz): a long head arriving a byte at a
 time is parsed once (the server's `/cost`). Either server exits 0 on SIGTERM (its heap balanced: the test platform
@@ -96,7 +100,7 @@ class Conn:
         for line in lines[1:]:
             k, _, v = line.partition(":")
             headers[k.strip().lower()] = v.strip()
-        if head_only or status in (204, 304):
+        if head_only or status in (204, 304) or status < 200:
             return status, headers, b""
         if headers.get("transfer-encoding") == "chunked":
             body = b""
@@ -136,6 +140,8 @@ SINK_RCVBUF = 4096
 sink_pending = threading.Semaphore(0)
 # what each `/sink` request ended as: whether its body was the pattern
 sinks = []
+# what the `/expect` request did: the head alone arrived with its expectation, then the body after the 100
+expects = []
 
 
 def tcp_wmem_max():
@@ -177,6 +183,18 @@ class Peer(socketserver.BaseRequestHandler):
         del self.buf[: at + 2]
         return out
 
+    def chunked(self):
+        """A chunked body read whole (no trailers)."""
+        parts = []
+        while True:
+            size = int(self.line(), 16)
+            if size == 0:
+                self.line()
+                break
+            parts.append(self.need(size))
+            self.need(2)
+        return b"".join(parts)
+
     def sink(self, head):
         """The body of a `/sink` request, read once the app's `sink pending` arrived, and whether it is the
         pattern."""
@@ -184,15 +202,7 @@ class Peer(socketserver.BaseRequestHandler):
             sinks.append("no sink pending")
             return b"HTTP/1.1 500 Wrong\r\nContent-Length: 0\r\n\r\n"
         if b"transfer-encoding: chunked" in head.lower():
-            parts = []
-            while True:
-                size = int(self.line(), 16)
-                if size == 0:
-                    self.line()
-                    break
-                parts.append(self.need(size))
-                self.need(2)
-            body = b"".join(parts)
+            body = self.chunked()
         else:
             body = self.need(SINK_LEN)
         sinks.append(body == SINK)
@@ -219,6 +229,20 @@ class Peer(socketserver.BaseRequestHandler):
             out = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + CLOSE_BODY
         elif target == b"/nosp":
             out = b"HTTP/1.1 200\r\nContent-Length: 2\r\n\r\nok"
+        elif target == b"/early":
+            out = b"HTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        elif target == b"/notmod":
+            out = b"HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n"
+        elif target == b"/expect":
+            # the body must not have been sent before the 100: nothing is buffered past the head
+            expects.append(b"expect: 100-continue" in head.lower() and self.buf == bytearray())
+            self.request.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+            expects.append(self.chunked() == b"abc")
+            out = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+        elif target == b"/te-gzip-chunked":
+            out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+        elif target == b"/te-gzip":
+            out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nabc"
         else:
             out = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
         self.request.sendall(out)
@@ -236,8 +260,8 @@ class PeerServer(socketserver.ThreadingTCPServer):
         super().server_bind()
 
 
-def refused(port, data, what, pause=0.0):
-    """`data` (bytes, or a list of parts sent `pause` apart) is answered 400 and the connection closed."""
+def refused(port, data, what, pause=0.0, status=400):
+    """`data` (bytes, or a list of parts sent `pause` apart) is answered `status` and the connection closed."""
     with connect(port) as s:
         for part in data if isinstance(data, list) else [data]:
             s.sendall(part)
@@ -247,7 +271,7 @@ def refused(port, data, what, pause=0.0):
         except (EOFError, ConnectionResetError) as err:
             check(False, "%s: no response (%r)" % (what, err))
             return
-        check(st == 400 and s.closed(), "%s is 400 and closed: %r" % (what, st))
+        check(st == status and s.closed(), "%s is %d and closed: %r" % (what, status, st))
 
 
 def dropped(port, data, what, eof):
@@ -288,6 +312,31 @@ def full(port):
         st2, h2, b2 = s.response()
         check(st1 == 200 and b1 == b"hello\n" and st2 == 204 and b2 == b"", "pipelined requests: %r %r" % (st1, st2))
         check("content-length" not in h2, "204 has no length")
+
+    # empty lines before a request line are dropped (RFC 9112 2.2)
+    with connect(port) as s:
+        s.sendall(b"\r\nGET /hello HTTP/1.1\r\nHost: x\r\n\r\n\r\n\r\nGET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+        st1, _, b1 = s.response()
+        st2, _, b2 = s.response()
+        check(st1 == 200 and b1 == b"hello\n" and st2 == 200 and b2 == b"hello\n", "leading CRLFs: %r %r" % (st1, st2))
+
+    # Expect: 100-continue: the 100 comes before the body is sent, once; the body then echoed
+    with connect(port) as s:
+        s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n")
+        first, second = s.line(), s.line()
+        check(first == b"HTTP/1.1 100 Continue" and second == b"", "100 Continue first: %r %r" % (first, second))
+        s.sendall(b"hello")
+        st, h, b = s.response()
+        check(st == 200 and b.endswith(b"\nhello"), "the body after the 100 is echoed: %r %r" % (st, b))
+        # a request without the expectation on the same connection gets no 100
+        s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhi")
+        st, h, b = s.response()
+        check(st == 200 and b.endswith(b"\nhi"), "no 100 without Expect: %r %r" % (st, b))
+    # the final response instead of the 100: 417, the connection closed without the body
+    with connect(port) as s:
+        s.sendall(b"POST /reject HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 417 and h.get("connection") == "close" and s.closed(), "417 instead of 100, closed: %r" % st)
 
     # a body by length, echoed chunked
     with connect(port) as s:
@@ -396,12 +445,20 @@ def full(port):
         b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
         "Content-Length with Transfer-Encoding",
     )
+    # a coding the library does not decode is 501 (RFC 9112 7); chunked twice, or not last, cannot frame a body
     refused(
-        port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", "another coding"
+        port,
+        b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n",
+        "a coding before chunked",
+        status=501,
     )
     refused(
         port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, chunked\r\n\r\n0\r\n\r\n", "chunked twice"
     )
+    refused(
+        port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", "chunked not last"
+    )
+    refused(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\nabc", "a coding without chunked")
     # Host (RFC 9112 3.2): exactly one in HTTP/1.1, at most one in HTTP/1.0
     refused(port, b"GET /hello HTTP/1.1\r\n\r\n", "an HTTP/1.1 request without Host")
     refused(port, b"GET /hello HTTP/1.1\r\nHost: x\r\nHost: y\r\n\r\n", "two Host headers")
@@ -479,6 +536,7 @@ def full(port):
     check("peer done 0\n" in lines, "the client's checks against the peer pass: %r" % client_lines)
     check("errors done 0\n" in lines, "the client's failures have their kinds: %r" % client_lines)
     check(sinks == [True, True], "the sink bodies arrived whole, from the write's copy: %r" % sinks)
+    check(expects == [True, True], "the expecting request sent its body after the 100: %r" % expects)
 
 
 def cost(port):

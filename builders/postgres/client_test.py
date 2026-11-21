@@ -7,7 +7,7 @@ connection usable after it; a multi-statement query of two selects, whose result
 two fields, its one row of two columns, its tag); closing; a cleartext password connection; a wrong password thrown as
 `server` with SQLSTATE 28P01."""
 
-from ..apps import AppTest
+from ..llvm.app import AppTest
 from ..eco_mb import p
 from . import client
 
@@ -32,7 +32,7 @@ INVALID_PASSWORD = "28P01"
 
 def module(e):
     mb = e.mb
-    app = AppTest(e, "llvm")
+    app = AppTest(e)
     for prim in ["u8", "i1"]:
         app.prim(prim)
     for name, text in TEXTS:

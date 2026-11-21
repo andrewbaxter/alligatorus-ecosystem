@@ -1,4 +1,4 @@
-"""The editor protocol around an editor's own code (merman-editor-llvm.atz): an `App` makes the llvm module (a browser
+"""The editor protocol around an editor's own code (merman-editor.atz): an `App` makes the llvm module (a browser
 app on wasm32, its entry `_start` the browser platform layer's `main_fn`), imports merman's host functions and the
 component libraries, and defines the exports merman calls, wired to a document store (editor-state.atz).
 

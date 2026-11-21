@@ -35,7 +35,8 @@ own `c`) through the finally (the carried borrow would outlive its root, dropped
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..apps import block_marker, fails_check, func, llvm_setup, main_func, marked_block
+from ..llvm.app import fails_check, func, llvm_setup, main_func
+from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
 ERR_MODES = [

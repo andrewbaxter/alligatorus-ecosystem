@@ -27,7 +27,7 @@ is refused, while two blocks passed to `pair` build and run (`pair2`).
 """
 
 from .. import target_mb as tm
-from ..apps import lifetime_func_deps, typed_func_dep
+from ..llvm.app import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERR_STEPS = [
@@ -78,7 +78,7 @@ def module(e, mode=APP):
     top = []
     top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     lib = e.v("llvm")
     for t in ["i32", "void"]:
         top.append(e.let("t_" + t, e.fld(lib, t)))

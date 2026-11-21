@@ -1,4 +1,0 @@
-{
-  "module": "../../code/core/reference-test-wasm-err.atz",
-  "mode": "build_fail"
-}

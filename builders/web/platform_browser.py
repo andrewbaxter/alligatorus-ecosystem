@@ -11,24 +11,28 @@ The build builds the browser's C runtime (crt-browser.atz: the C library's core,
 `crt/build.sh`) and compiles the llvm module's IR, both under the triple and its data layout, with the host's `clang`
 for `wasm32-unknown-unknown` (`CC`: the C runtime's files are freestanding, `-nostdinc`, so the wrapper's host
 headers are never searched), and links them with `wasm-ld` itself (the host clang's wrapper would hand the link the
-host's dynamic linker) and compiler-rt's wasm32 builtins (musl's `strtod` scans in `long double`, which wasm32's is
-f128, whose arithmetic is compiler-rt's), found on the link path the environment gives (`LIBRARY_PATH`). The heap
-check's layer (platform-browser-heapcheck.atz, the test layer of every browser app but the production ones: the
-`heapcheck` variant) links crt-browser-heapcheck.atz instead, whose `heap_live()` export counts the app's live heap
-blocks, and compiles the IR through `opt -O2` with the heap functions disabled as library functions and `llc` (as
+host's dynamic linker). The link takes nothing from outside the build: the C runtime includes compiler-rt's
+builtins (musl's `strtod` scans in `long double`, which wasm32's is f128, whose arithmetic is theirs; `i128`
+arithmetic too), compiled from pinned sources (compiler_rt.py) rather than linked from the toolchain's archive, so
+the shipped module depends on no library path of the environment. The heap check's
+layer (platform-browser-heapcheck.atz, the test layer of every browser app but the production ones: the `heapcheck`
+variant) links crt-browser-heapcheck.atz instead, whose `heap_live()` export counts the app's live heap blocks, and
+compiles the IR through `opt -O2` with the heap functions disabled as library functions and `llc` (as
 platform-linux-heapcheck.atz does: knowing them, the optimizer deletes an allocation nothing reads, and the leak with
-it). The module has no entry (the loader calls
-`__wasm_call_ctors`, the static constructors wasm-ld gathers, then `_start`); its imports are the host's alone (the
-`webidl` ones), the function table exported (`__indirect_function_table`: the host calls callbacks through it).
-Aggregate results cross as multiple values (`MV_ABI`, `experimental-mv`, the only ABI under which LLVM lowers a
-struct return to multivalue): the host is JS, where an import returning an aggregate (a webidl hook's option pair)
-returns several wasm results, an iterable, instead of writing it to linear memory through a pointer. The C runtime's
-objects are compiled under the default ABI, so the link has two ABIs, which agree on scalars alone (an integer, a
-float, a pointer; void): everything crossing between the app's IR and the C runtime (libc-core.atz's externs,
-crt-browser.atz's own functions) and every export to the host (`export_host_fn`, `main_fn`) takes and yields
-scalars. The invariant is checked: crt-browser.atz refuses an aggregate in its extern table when it is generated,
-llvm-wasm32.atz's `export_host_fn` refuses an export of an aggregate parameter or result as a compile error. The
-module keeps its DWARF line
+it). The module has no entry (the loader calls `__wasm_call_ctors`, the static constructors wasm-ld gathers, then
+`_start`); its imports are the host's alone (the `webidl` ones), the function table exported
+(`__indirect_function_table`: the host calls callbacks through it). A library the render declares (`libs`) reaches
+the link as `-l` with no search path: the browser has no host library, so a module declaring one fails to link.
+
+The whole module is one ABI, LLVM's wasm multivalue ABI (`MV_ABI`, `experimental-mv`, the only ABI under which LLVM
+lowers an aggregate return to multivalue): the app's IR, the C runtime's llvm code (crt.ll through `llc
+-target-abi`) and its C (musl and dlmalloc through clang's cc1 option `-target-abi`, `-Xclang`) are all compiled
+under it, so an aggregate crosses any boundary inside the module the same way, and an export to the host (a webidl
+hook's option pair) returns several wasm results, an iterable in JS, instead of writing it to linear memory through
+a pointer. The ABI reaches 128-bit scalars too: an `i128` or `f128` result (the compiler-rt builtins LLVM and musl
+call) is a pair of `i64` results under it, written through a pointer under the default ABI, which is why the
+toolchain's compiler-rt archive (compiled under the default one) is not linked and the builtins are compiled here
+with the rest. The module keeps its DWARF line
 table, whose lines are frame indices plus one; srcmap-wasm.atz then turns that table into the map (a segment per row
 at the row's offset in the module: the code section's payload offset plus the row's address; a row of another file,
 of line 0 or ending a sequence ends a range), strips the DWARF and names the map in the module's `sourceMappingURL`
@@ -62,32 +66,26 @@ TARGET = ["--target=wasm32-unknown-unknown", "-O2"]
 # The heap functions the heap check's optimizer does not know as library functions.
 HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
 
-# The libraries the link takes after the module: compiler-rt's builtins.
-RUNTIME_LIBS = ["clang_rt.builtins-wasm32"]
-
 # The entry point the loader calls.
 ENTRY = "_start"
 
-# The ABI the app's IR is compiled under (the module's doc): LLVM's wasm multivalue ABI.
+# The ABI the module is compiled under (the module's doc): LLVM's wasm multivalue ABI.
 MV_ABI = "experimental-mv"
 
 # The build (`sh -c`, its arguments the driver, then the link's libraries; the target in the environment): the C
-# runtime's objects (crt/build.sh), app.ll's object, then them linked into linked.wasm, `-L` each directory of
-# `LIBRARY_PATH`. The app's IR compiled by the driver (the ABI through `-Xclang`, a cc1 option), or (the heap check)
-# by `opt` and `llc`.
+# runtime's objects (crt/build.sh, under the ABI), app.ll's object, then them linked into linked.wasm. The app's IR
+# compiled by the driver (the ABI through `-Xclang`, a cc1 option), or (the heap check) by `opt` and `llc`.
 APP_CC = f'"$cc" $TARGET -Xclang -target-abi -Xclang {MV_ABI} -c app.ll -o app.o'
 APP_HEAPCHECK = (
     "opt -O2 " + " ".join("-disable-builtin=" + f for f in HEAP_FNS) + " app.ll -o app.bc\n"
     f"llc -O2 -filetype=obj -target-abi={MV_ABI} app.bc -o app.o"
 )
-LINK = r"""set -eu
+LINK = f"""set -eu
 cc="$1"
 shift
-sh crt/build.sh "$cc" $TARGET
-{app}
-dirs=""
-for d in $(printf '%s' "${{LIBRARY_PATH:-}}" | tr ':' ' '); do dirs="$dirs -L$d"; done
-wasm-ld --no-entry --export-table --export=__wasm_call_ctors $dirs app.o crt/obj/*.o "$@" -o linked.wasm
+sh crt/build.sh "$cc" {MV_ABI} $TARGET
+{{app}}
+wasm-ld --no-entry --export-table --export=__wasm_call_ctors app.o crt/obj/*.o "$@" -o linked.wasm
 """
 
 # The linked module's map, named in it by its sourceMappingURL, and the map's one source (the frame sidecar).
@@ -159,8 +157,6 @@ def _exec_files(e, body, triple, heapcheck):
     link = LINK.format(app=APP_HEAPCHECK if heapcheck else APP_CC)
     body.append(e.let("args", e.str_list(e.s("-c"), e.s(link), e.s("sh"), e.s(CC))))
     body.append(e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l")))))
-    for lib in RUNTIME_LIBS:
-        body.append(tm.push(e, e.v("args"), e.s("-l" + lib)))
     body.append(
         e.let(
             "files",

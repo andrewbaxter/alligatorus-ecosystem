@@ -2,7 +2,7 @@
 prints nothing, since buffered stdout is lost in the trap."""
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup, llvm_top
+from ..llvm.app import llvm_setup, llvm_top
 
 
 def module(e):

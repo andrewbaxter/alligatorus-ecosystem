@@ -8,7 +8,7 @@ signed comparisons, `num_cast` from and to `i64` at its edges (sign extension, w
 differ above bit 63, so their hashes do) and of one value twice. The exit status is the number of failed checks.
 """
 
-from ..apps import fails_check, llvm_setup
+from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 UNSET = "ALLIG_I128_TEST_UNSET"

@@ -10,7 +10,7 @@ ERR_PLAIN converts a borrow of an owned binding to its plain under type (only an
 does in APP): each must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup
+from ..llvm.app import llvm_setup
 from .. import target_mb as tm
 
 ERR = "err"

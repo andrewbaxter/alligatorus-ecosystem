@@ -1,4 +1,4 @@
-"""merman-editor-llvm.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
+"""merman-editor.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
 editor on the llvm target (a browser app on wasm32, platform-browser.atz).
 
 A module whose root export is an `editor` instance shows an editor button in merman. The editor's `files` hold an
@@ -29,7 +29,7 @@ the file from outside arrives as another `on_doc`.
 from .. import target_mb as tm
 from ..llvm.kit import Kit
 
-FILE = "merman-editor-llvm.atz"
+FILE = "merman-editor.atz"
 
 MODULE = "merman"
 

@@ -10,7 +10,7 @@ for, one of:
   module of any platform on that architecture imports it (`LIBS`: each library lists its architectures);
 - a target triple (`TRIPLE_*`): the module is one platform's (`OF_TRIPLE`): it uses what only that platform has (its
   platform layer, `PLATFORMS`, an app's C entry point and build, a test app's the triple's test layer when it has one,
-  `PLATFORMS_TEST`: Linux's, WASI's and the browser's with a heap balance check; the hosted C library libc-2.42.atz,
+  `PLATFORMS_TEST`: Linux's, WASI's and the browser's with a heap balance check; the hosted C library libc-hosted.atz,
   WASI's or the browser host's imports), and imports the modules of its triple and of its triple's architecture
   (`ARCH_OF`).
 
@@ -19,7 +19,7 @@ file; one with several (a library portable on both architectures, a test app run
 library of Linux and WASI) has a file per build, its name suffixed by the build (`vec-llvm-x86_64.atz`,
 `vec-llvm-wasm32.atz`; `box-test-x86_64-unknown-linux-gnu.atz`, `box-test-wasm32-unknown-wasi.atz`), and a module
 importing it gets the build its own build may import. An import of a module with no build the importer may import
-(a portable library importing a platform's module, a browser module importing libc-2.42.atz, a module of one
+(a portable library importing a platform's module, a browser module importing libc-hosted.atz, a module of one
 architecture importing a library of the other only) fails the generation, naming both. A sys-only module
 (`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`)."""
 
@@ -126,6 +126,9 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite"),
         ("net", "socket"),
         ("platform", "heap_leak_test"),
+        # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
+        # here as the one place the editors hand raw memory to a host; it imports no sys-only module
+        ("editor", "editor_mem"),
     }
 )
 
@@ -139,24 +142,6 @@ FREE = {
         ("good-ormning-pg-test.atz", "pg_test", ()),
         ("good-ormning-mariadb.atz", "mariadb", ()),
         ("good-ormning-mariadb-test.atz", "mariadb_test", ()),
-    ],
-    "wasm": [
-        ("wat-float-test.atz", "wat_float_test", ()),
-        ("wat-multi-test.atz", "wat_multi_test", ()),
-        ("wat-record-test.atz", "wat_record_test", ()),
-        ("struct-test-wasm.atz", "struct_test", ("wasm",)),
-        ("struct-decl-test-wasm.atz", "struct_decl_test", ("wasm",)),
-        ("struct-decl-err.atz", "struct_decl_test", ("err",)),
-        ("wat-table-test.atz", "wat_table_test", ()),
-        ("wat-ret-err.atz", "wat_ret_test", ()),
-        ("alloc-dep-err-float.atz", "alloc_dep_err", ("float",)),
-        ("alloc-dep-err-str.atz", "alloc_dep_err", ("str",)),
-        ("wat-2.0.atz", "wat", ()),
-    ],
-    "wasi": [
-        ("wasi-0.1.atz", "wasi", ("wasm",)),
-        ("hello-wasi.atz", "hello_wasi", (APP,)),
-        ("hello-wasi-wat.atz", "hello_wasi", ("wat",)),
     ],
     "javascript": [
         ("js-es2020.atz", "js", ()),
@@ -216,11 +201,7 @@ FREE = {
         ("errs.atz", "errs", ()),
         ("errs-test.atz", "errs_test", ()),
         ("errs-test-err-throw.atz", "errs_test", ("err_throw",)),
-        ("values-test-wasm.atz", "values_test", ("wasm",)),
         ("reference-test-lib.atz", "reference_test", ("lib",)),
-        ("reference-test-wasm.atz", "reference_test", ("wasm",)),
-        ("reference-test-wasm-err.atz", "reference_test", ("wasm_err",)),
-        ("recursion-test-wasm.atz", "recursion_test", ("wasm",)),
         ("const-big-lib.atz", "const_big", ("lib",)),
         ("const-big-test.atz", "const_big", ("test",)),
         ("const-kinds-lib.atz", "const_big", ("kinds_lib",)),
@@ -233,7 +214,6 @@ FREE = {
         ("destructor.atz", "destructor", ()),
         ("readonly.atz", "readonly", ()),
         ("defer.atz", "defer", ()),
-        ("defer-test-wasm.atz", "defer_test", ("wasm",)),
         ("borrow-ref-test-dynamic.atz", "borrow_ref_dynamic_test", ("test",)),
         ("borrow-ref-test-dynamic-field.atz", "borrow_ref_dynamic_test", ("field",)),
         ("borrow-ref-test-dynamic-err-bind.atz", "borrow_ref_dynamic_test", ("err_bind",)),
@@ -300,11 +280,6 @@ FREE = {
         ("json-dynamic.atz", "json_dynamic", ()),
         ("json-js.atz", "json_js", ()),
         ("json-js-test.atz", "json_js_test", ()),
-        ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
-    ],
-    "collections": [
-        ("tuple-test-wasm.atz", "tuple_test", ("wasm",)),
-        ("bool-test-wasm.atz", "bool_test", ("wasm",)),
     ],
 }
 
@@ -351,16 +326,16 @@ LIBS = {
         ("closure-llvm.atz", "closure", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "editor": [
-        ("editor-types.atz", "editor_types", (), (ARCH_WASM32,)),
-        ("editor-mem.atz", "editor_mem", (), (ARCH_WASM32,)),
-        ("editor-json.atz", "editor_json", (), (ARCH_WASM32,)),
-        ("editor-state.atz", "editor_state", (), (ARCH_WASM32,)),
-        ("vector-spline.atz", "vector_spline", (), (ARCH_WASM32,)),
-        ("editor-fit.atz", "editor_fit", (), (ARCH_WASM32,)),
-        ("raster-color.atz", "raster_color", (), (ARCH_WASM32,)),
-        ("raster-tiles.atz", "raster_tiles", (), (ARCH_WASM32,)),
-        ("raster-brush.atz", "raster_brush", (), (ARCH_WASM32,)),
-        ("image-png.atz", "image_png", (), (ARCH_WASM32,)),
+        ("editor-types.atz", "editor_types", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-mem.atz", "editor_mem", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-json.atz", "editor_json", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-state.atz", "editor_state", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("vector-spline.atz", "vector_spline", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-fit.atz", "editor_fit", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("raster-color.atz", "raster_color", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("raster-tiles.atz", "raster_tiles", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("raster-brush.atz", "raster_brush", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("image-png.atz", "image_png", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
 }
 
@@ -386,11 +361,10 @@ LINUX = {
         ("float-test-llvm.atz", "float_test_llvm", ()),
         ("random-test-llvm.atz", "random_test", ()),
     ],
-    "wasm": [
-        ("struct-test-ir.atz", "struct_test", ("llvm",)),
-        ("struct-decl-test-ir.atz", "struct_decl_test", ("llvm",)),
-    ],
     "llvm": [
+        ("struct-test.atz", "struct_test", ()),
+        ("struct-decl-test.atz", "struct_decl_test", ()),
+        ("struct-decl-err.atz", "struct_decl_test", ("err",)),
         ("llvm-record-test.atz", "llvm_record_test", ()),
         ("llvm-coro-test.atz", "llvm_coro_test", ()),
         ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
@@ -426,7 +400,7 @@ LINUX = {
         ("http-test-instrumented.atz", "test_app", (APP, True)),
         ("coverage-http.atz", "coverage_test", ()),
     ],
-    "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
+    "libc": [("libc-hosted.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
     "platform": [
         *HEAP_BALANCE_APPS,
         *[("heap-leak-test-" + route + ".atz", "heap_leak_test", (route,)) for route in HEAP_LEAK_ROUTES],
@@ -463,10 +437,10 @@ LINUX = {
         ("synth-midi-sine-ir.atz", "synth", (IR,)),
     ],
     "core": [
-        ("values-test.atz", "values_test", ("llvm",)),
-        ("values-test-ir.atz", "values_test", ("llvm", IR)),
-        ("reference-test.atz", "reference_test", ("llvm",)),
-        ("recursion-test.atz", "recursion_test", ("llvm",)),
+        ("values-test.atz", "values_test", ()),
+        ("values-test-ir.atz", "values_test", (IR,)),
+        ("reference-test.atz", "reference_test", (APP,)),
+        ("recursion-test.atz", "recursion_test", ()),
     ],
     "memory": [
         ("lifetimes-test.atz", "lifetimes_test", (APP,)),
@@ -497,6 +471,7 @@ LINUX = {
         ("loans-test.atz", "loans_test", ()),
         ("recv-test.atz", "recv_test", (APP,)),
         ("recv-test-err.atz", "recv_test", ("err",)),
+        ("recv-test-err-borrow.atz", "recv_test", ("errb",)),
         ("loans-test-err-move.atz", "loans_test", ("err_move",)),
         ("loans-test-err-set.atz", "loans_test", ("err_set",)),
         ("loans-test-err-mut.atz", "loans_test", ("err_mut",)),
@@ -520,7 +495,7 @@ LINUX = {
         ("tracker-body-test-llvm.atz", "tracker_body_llvm", ("loop",)),
         ("tracker-body-test-err-llvm.atz", "tracker_body_llvm", ("err_borrow",)),
         ("owned-returns-test-llvm.atz", "owned_returns", ()),
-        ("defer-test.atz", "defer_test", ("llvm",)),
+        ("defer-test.atz", "defer_test", ()),
         ("borrow-ref-test.atz", "borrow_ref_test", ()),
         ("reborrow-test.atz", "reborrow_test", ()),
         ("reborrow-test-err-new.atz", "reborrow_test", ("err_new",)),
@@ -596,6 +571,7 @@ LINUX = {
     "json": [
         ("json-echo-libc.atz", "json_echo", ()),
         ("json-echo-libc-ir.atz", "json_echo", (IR,)),
+        ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
         ("json-two-libc.atz", "json_two", ()),
         ("json-two-libc-ir.atz", "json_two", (IR,)),
         ("json-two-libc-err-parser-escape.atz", "json_two", ("err_parser_escape",)),
@@ -646,7 +622,7 @@ LINUX = {
         ("vec-usize-trap-sub.atz", "vec_usize_test", ("sub_max",)),
         ("vec-usize-trap-zeroed.atz", "vec_usize_test", ("zeroed_max",)),
         ("vec-usize-err-i32.atz", "vec_usize_test", ("err_i32",)),
-        ("tuple-test.atz", "tuple_test", ("llvm",)),
+        ("tuple-test.atz", "tuple_test", ()),
         ("option-test.atz", "option_test", ()),
         ("iface-tagged-test.atz", "iface_tagged_test", ()),
         ("union-test.atz", "union_test", ()),
@@ -663,7 +639,7 @@ LINUX = {
         ("enum-test-err-set.atz", "enum_test", ("err_set",)),
         ("handle-test.atz", "handle_test", ()),
         ("handle-test-err.atz", "handle_test", ("err",)),
-        ("bool-test.atz", "bool_test", ("llvm",)),
+        ("bool-test.atz", "bool_test", ()),
         ("idmap-test-llvm.atz", "idmap_test", ()),
         ("hashmap-test.atz", "hashmap_test", ()),
         ("owned-test.atz", "owned_test", ()),
@@ -682,13 +658,24 @@ LINUX = {
 }
 
 WASI = {
-    "libc": [("libc-2.42.atz", "libc", ())],
+    "libc": [("libc-hosted.atz", "libc", ())],
+    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
     "platform": HEAP_BALANCE_APPS,
-    "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
+    "wasi": [("wasi-0.1.atz", "wasi", ())],
     "wasm32": [
         ("hello-wasm32.atz", "hello", ()),
     ],
+    "llvm": [
+        ("struct-test.atz", "struct_test", ()),
+        ("struct-decl-test.atz", "struct_decl_test", ()),
+    ],
+    "core": [
+        ("values-test.atz", "values_test", ()),
+        ("reference-test.atz", "reference_test", (APP,)),
+        ("recursion-test.atz", "recursion_test", ()),
+    ],
     "memory": [
+        ("defer-test.atz", "defer_test", ()),
         ("box-test.atz", "box_test", ()),
         ("box-trap-rw.atz", "box_test", ("rw",)),
         ("box-trap-wr.atz", "box_test", ("wr",)),
@@ -705,6 +692,8 @@ WASI = {
         ("owned-returns-test-llvm.atz", "owned_returns", ()),
     ],
     "collections": [
+        ("tuple-test.atz", "tuple_test", ()),
+        ("bool-test.atz", "bool_test", ()),
         ("vec-test.atz", "vec_test", (APP,)),
         ("vec-usize-test.atz", "vec_usize_test", (APP,)),
         ("vec-usize-trap-at.atz", "vec_usize_test", ("at_max",)),
@@ -768,8 +757,8 @@ BROWSER = {
         ("calligraphy.atz", "calligraphy", ()),
     ],
     "merman": [
-        ("merman-editor-llvm.atz", "merman_editor", ()),
-        ("editor-hello-test-llvm.atz", "editor_hello_test_llvm", ()),
+        ("merman-editor.atz", "merman_editor", ()),
+        ("editor-hello-test.atz", "editor_hello_test", ()),
         ("stylus-recorder.atz", "stylus_recorder", ()),
     ],
     "web": [
@@ -777,16 +766,16 @@ BROWSER = {
         ("crt-browser-heapcheck.atz", "crt_browser", (True,)),
         ("webidl-llvm.atz", "webidl_hooks", ()),
         ("webgl-uniforms.atz", "webgl_uniforms", ()),
-        ("hello-web-llvm.atz", "hello_web", ()),
-        ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ()),
-        ("webidl-events-test-err-pair-llvm.atz", "webidl_events_test_llvm", ("err_pair",)),
-        ("webidl-events-test-err-i32-llvm.atz", "webidl_events_test_llvm", ("err_i32",)),
-        ("webidl-events-test-err-adopt-llvm.atz", "webidl_events_test_llvm", ("err_adopt",)),
-        ("webidl-events-test-err-downcast-llvm.atz", "webidl_events_test_llvm", ("err_downcast",)),
-        ("webidl-events-test-err-outlive-llvm.atz", "webidl_events_test_llvm", ("err_outlive",)),
-        ("webidl-events-test-err-outlive-bound-llvm.atz", "webidl_events_test_llvm", ("err_outlive_bound",)),
-        ("webidl-events-test-err-return-llvm.atz", "webidl_events_test_llvm", ("err_return",)),
-        ("webidl-events-test-err-listener-type-llvm.atz", "webidl_events_test_llvm", ("err_listener_type",)),
+        ("hello-web.atz", "hello_web", ()),
+        ("webidl-events-test-closure.atz", "webidl_events_test", ()),
+        ("webidl-events-test-err-pair.atz", "webidl_events_test", ("err_pair",)),
+        ("webidl-events-test-err-i32.atz", "webidl_events_test", ("err_i32",)),
+        ("webidl-events-test-err-adopt.atz", "webidl_events_test", ("err_adopt",)),
+        ("webidl-events-test-err-downcast.atz", "webidl_events_test", ("err_downcast",)),
+        ("webidl-events-test-err-outlive.atz", "webidl_events_test", ("err_outlive",)),
+        ("webidl-events-test-err-outlive-bound.atz", "webidl_events_test", ("err_outlive_bound",)),
+        ("webidl-events-test-err-return.atz", "webidl_events_test", ("err_return",)),
+        ("webidl-events-test-err-listener-type.atz", "webidl_events_test", ("err_listener_type",)),
         ("web-wiggle.atz", "web_wiggle", ()),
     ],
 }
@@ -826,9 +815,14 @@ def _entries():
 _ENTRIES = _entries()
 
 
+def builds_of(name):
+    """The builds of the registered module `name` (empty: it has none)."""
+    return _ENTRIES[name][3]
+
+
 def file_of(name, build):
     """The file of the build `build` of the module `name`."""
-    builds = _ENTRIES[name][3]
+    builds = builds_of(name)
     if len(builds) <= 1:
         return name
     return name.removesuffix(".atz") + "-" + build + ".atz"

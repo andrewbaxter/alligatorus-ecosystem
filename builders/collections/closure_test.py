@@ -14,7 +14,7 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
 from . import closure
-from ..apps import LLVM, AppTest
+from ..llvm.app import AppTest
 from ..root_mode import APP
 
 CELLS = ["counter_cell", "b_cell"]
@@ -23,7 +23,7 @@ ERR_STEPS = ["cb_binding", "cb_ref"]
 
 def module(e, mode=APP):
     err = mode[4:] if mode.startswith("err_") else None
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     lib = app.lib_v()
     app.prim("void")
     app.ptr("t_pv", "t_void")
@@ -32,7 +32,7 @@ def module(e, mode=APP):
     app.fn_type("unary_t", ["t_pv"], "t_void")
     app.fn_type("dbl_t", ["t_pv", "t_i32"], "t_i32")
     for name in CELLS:
-        app.block(name, "t_i32", 4)
+        app.block(name, "t_i32")
     check = app.lower()
     top = app.top
     lo = app.lo

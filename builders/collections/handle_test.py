@@ -5,7 +5,7 @@ with `==` and `!=`, bound and assigned, passed to and returned from a function, 
 handle-test-err.atz (mode `err`) must fail to build: an integer literal cast to a handle type.
 """
 
-from ..apps import LLVM, AppTest
+from ..llvm.app import AppTest
 from ..root_mode import APP
 
 ERR = "err"
@@ -47,7 +47,7 @@ def _err_body(e, lo):
 
 
 def module(e, mode=APP):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     app.setup.append(e.let("handle", e.import_local("handle", "handle-llvm.atz")))
     app.setup.append(e.let("sec", e.call(e.fld(e.v("handle"), "type"), e.v("t_i32"))))
     app.let("sec_t", e.fld(e.v("sec"), "type"))

@@ -1,6 +1,6 @@
 """jiff-now-wasi.atz: the now area under WASI preview 1 (now_native.py), through wasi-libc: the clocks are WASI's
 `clock_time_get` (realtime, monotonic; precision 1, as Rust's std asks; wasi-libc's `clockid_t` is no integer: the
-import is llvm-wasm32.atz's, typed by wasi-0.1-llvm.atz), its unsigned 64-bit nanoseconds into a heap cell; there
+import is llvm-wasm32.atz's, typed by wasi-0.1.atz), its unsigned 64-bit nanoseconds into a heap cell; there
 is no platform zone and no link (jiff's fallback `sys`). A file is opened under the preopened directories
 (wasi-libc's `open`, as Rust's `fs::read` there); wasi-libc's `O_RDONLY` is `O_READ` (0x04000000), its `O_CLOEXEC`
 0, its `EINTR` WASI's errno `intr`."""
@@ -15,7 +15,7 @@ CLOCK_MONOTONIC = 1
 
 def _imports(e, x):
     x.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
-    x.append(e.let("wasi", e.import_local("wasi", "wasi-0.1-llvm.atz")))
+    x.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
     imported = e.rec(
         p("module", e.fld(e.v("wasi"), "module")),
         p("name", e.s("clock_time_get")),

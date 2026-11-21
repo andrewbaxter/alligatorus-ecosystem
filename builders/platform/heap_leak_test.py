@@ -101,7 +101,7 @@ def module(e, route):
             io.ex("teardown", e.tup()),
         ]
     elif route == "libc":
-        import_("c", "libc", "libc-2.42.atz")
+        import_("c", "libc", "libc-hosted.atz")
         k.text(top, "s_dot", ".")
         body = [e.let("x", k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")))]
     elif route == "uv":
@@ -116,7 +116,10 @@ def module(e, route):
             "look",
             ["n"],
             "look_fn_t",
-            e.seq(e.let("r", io.resolve(k.cstr("s_host"), i32(80), k.num(5000, "t_u64")))),
+            e.seq(
+                e.let("h", io.text_buf("s_host")),
+                e.let("r", io.resolve(v("h"), k.num(80, "t_u16"), k.num(5000, "t_u64"))),
+            ),
         )
         body = [tasks.spawn(e, k, "look", i32(0)), e.let("left", io.ex("run", e.tup()))]
     else:

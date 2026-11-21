@@ -10,13 +10,13 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
 from . import iface
-from ..apps import LLVM, AppTest
+from ..llvm.app import AppTest
 
 CELLS = ["counter_cell", "a_cell", "b_cell"]
 
 
 def module(e):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     lib = app.lib_v()
     app.prim("void")
     app.ptr("t_pv", "t_void")
@@ -26,7 +26,7 @@ def module(e):
     app.fn_type("binary_t", ["t_pv", "t_i32"], "t_void")
     app.fn_type("getter_t", ["t_pv"], "t_i32")
     for name in CELLS:
-        app.block(name, "t_i32", 4)
+        app.block(name, "t_i32")
     check = app.lower()
     top = app.top
     lo = app.lo

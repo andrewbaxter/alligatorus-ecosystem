@@ -14,7 +14,7 @@ from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import conv
 from . import record
-from ..apps import LLVM, AppTest
+from ..llvm.app import AppTest
 
 
 def _keys(e, staged):
@@ -30,7 +30,7 @@ def _keys(e, staged):
 
 
 def module(e, err=None):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     lib = app.lib_v()
     for name in ["void", "f64"]:
         app.prim(name)
@@ -41,7 +41,7 @@ def module(e, err=None):
     app.let("q_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_f64"), e.v("t_i32"))))
     app.fn_type("unary_t", ["t_pv"], "t_void")
     for name in ["counter_cell", "b_cell"]:
-        app.block(name, "t_i32", 4)
+        app.block(name, "t_i32")
     check = app.lower()
     top = app.top
     lo = app.lo

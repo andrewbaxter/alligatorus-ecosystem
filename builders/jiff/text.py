@@ -6,7 +6,7 @@ The kit functions (`spec.kit_fn`: every kit writes its own body, over its own `t
     text_byte(t, i) -> i32          the byte `i` of `t` (0 to 255; `i` lies within the text)
     text_sub(t, start, end) -> text the bytes `start` to `end` of `t` (`0 <= start <= end <= text_len(t)`)
     sink_push(w, b) -> i64          appends the byte `b` (0 to 255) to `w`; the sink's length after it
-    sink_len(w) -> i64              the sink's length (the bytes appended to it, on wat and llvm the buffer's)
+    sink_len(w) -> i64              the sink's length (the bytes appended to it, on llvm the buffer's)
     text_buf_of(t) -> text_buf      an owned copy of `t`'s bytes (spec.BUF_TYPES)
     text_buf_text(b) -> text        the text of a borrowed buffer (a view while the buffer lives)
     bytes_buf_of(b) -> bytes_buf    an owned copy of binary data

@@ -23,7 +23,7 @@ def module(e, variant):
     k.bind(top)
     v = e.v
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
 
     def size(n):

@@ -1,4 +1,0 @@
-{
-  "module": "../../code/matrix/matrix-llvm-x4-add-u64-f64.atz",
-  "mode": "build_fail"
-}

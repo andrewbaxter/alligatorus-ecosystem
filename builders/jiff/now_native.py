@@ -1,7 +1,7 @@
 """jiff-now-<platform>.atz (now_linux.py, now_wasi.py): the now area's functions (now.py) on the llvm kit, over
 jiff-llvm.atz built for the platform's triple (kit_native.py: its `setup` types, the functions the area calls,
 `fns`, and its text constants, `texts`), the platform's facilities its kit functions (`Platform`). Every platform's
-libc is reached through libc-2.42.atz (`size_t` and `ssize_t` its `usize` and `isize`).
+libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `usize` and `isize`).
 
 - every platform: `TZ` is `getenv`'s value, copied into an owned buffer; a file is `open(O_RDONLY | O_CLOEXEC)` then
   `read` to the end in chunks (retrying `EINTR`, as Rust's `read_to_end`), each chunk's bytes appended to the owned
@@ -18,7 +18,7 @@ from collections import namedtuple
 
 from ..eco_mb import p
 from ..core import values
-from ..apps import typed_func_dep
+from ..llvm.app import typed_func_dep
 from ..target_mb import conv, ptr_at
 from . import core, kit_native, spec
 
@@ -60,7 +60,7 @@ def top(e, x):
     def dep(name, factory, field):
         x.append(e.let(name, e.call(e.fld(lib, factory), e.rec(p("name", e.s(name)), field))))
 
-    x.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     dep("jiff_c_tz", "cstr_dep", p("text", e.s("TZ")))
     dep("jiff_cache_registered", "alloc_dep", p("ty", e.fld(lib, "i8")))
     dep("jiff_cache", "alloc_dep", p("ty", e.v("t_cache")))

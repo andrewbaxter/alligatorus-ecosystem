@@ -1,5 +1,0 @@
-{
-  "module": "../../code/core/reference-test-wasm.atz",
-  "mode": "run",
-  "stdout": ""
-}

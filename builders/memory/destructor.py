@@ -12,16 +12,18 @@ by passing where an owned value is expected. Binding an owned value tracks a mov
 binding yields a reference that acts as `under` everywhere. Moving is the default: where the owned value itself is
 taken (binding the reference, an owned parameter, a return, a store into an owned place) the reference converts to
 the owned value and marks the binding moved, as `.move()` does explicitly; a use after that is a compile error.
-`.forget()` yields the plain `under` value and marks the binding moved (ownership leaves the
-tracked bindings, as for a value parked in a global), and assigning an owned value to it destroys the previous one
-first. When the binding is dropped unmoved, `destroy(value)` is emitted. A binding moved in some branches but not
+The sys surface's `forget` field (destructor-sys.atz's `forget_key`, a unique the sys layers alone name: a plain
+`.forget()` call is refused, public-test-err-forget) yields the plain `under` value and marks the binding moved
+(ownership leaves the tracked bindings, as for a value parked in a global). Assigning an owned value to a binding
+destroys the previous one first. When the binding is dropped unmoved, `destroy(value)` is emitted. A binding moved in some branches but not
 others is a compile error.
 
 Through lifetimes.atz, an owned binding is a root: loading it yields a reference (`oref`) whose fields, element
 accessors, methods and `match` carry the root (lifetimes' `h_wrap`), that casts to the borrow types over the under
 (`ref`/`mut`, the ones `destructor.type` returns beside the owned type) but not to the under itself (a plain value
-could outlive the binding; a host import's argument gets it through values.atz's `plain_i`, and an explicit
-`.raw()` call does: for a field, capture or global typed as the raw pointer whose holder keeps the binding alive),
+could outlive the binding; a host import's argument gets it through values.atz's `plain_i`, and the sys surface's
+`raw` field does (destructor-sys.atz's `raw_key`: a plain `.raw()` call is refused, public-test-err-raw), for a
+field, capture or global typed as the raw pointer whose holder keeps the binding alive),
 and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place replaces the value
 there: the old value is destroyed first. A plain assignment to a raw place of the owned type (a pointer's element, a
@@ -2217,7 +2219,8 @@ def _oref(e, x):
     )
     # the owner this reference refers to (lifetimes' `owner_ref_m`: reached from a root, it is a borrow of it)
     x.append(e.impl_interface(e.v("oref"), t(e, "owner_ref_m"), p("owner", in_(e, "owned"))))
-    # Fields: `.raw()` (lifetimes' `braw`: the plain under, unchecked), `.move()`, `.forget()` and `.drop()` first;
+    # Fields: the sys keys' `raw` (lifetimes' `braw`: the plain under, unchecked) and `forget`, `.move()` and
+    # `.drop()` first;
     # every other field is the under type's, given this reference's provenance (an owned part's reference becomes a
     # borrow of it at this root: `h_wrap`).
     delegate_field(

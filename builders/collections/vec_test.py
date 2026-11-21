@@ -19,8 +19,8 @@ heap place reached through the vec) holds a shared reservation of the vec until 
 push in the value block mutates the vec while it stands (the push could move the elements)."""
 
 from ..root_mode import APP, root_mode_finish
-from .. import apps
-from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top, typed_func_dep
+from ..llvm import app
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, typed_func_dep
 
 ERR_CAST = "err_cast"
 ERR_SET = "err_set"
@@ -116,7 +116,7 @@ def module(e, mode):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
     def counted_loop(label, limit, body, int_t="t_i32"):
-        return apps.counted_loop(e, _lo(e, "loop"), _lo(e, int_t), label, limit, body)
+        return app.counted_loop(e, _lo(e, "loop"), _lo(e, int_t), label, limit, body)
 
     checks = e.seq(
         e.let("s", e.call(_lo(e, "bytes_new"), e.tup())),

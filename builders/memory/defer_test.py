@@ -1,18 +1,13 @@
-"""defer-test.atz (llvm) / defer-test-wasm.atz (wasi): apps exercising defer.atz; the exit status encodes the order of
-four `tick(k)` calls (`cell = cell * 4 + k`): a direct tick(1) in an inner block, that block's deferred tick(2) at its
-end, a deferred tick(3) run by a labeled return out of its block (the tick(2) after the return never runs), and the
-outer block's deferred tick(1) last: 109."""
+"""defer-test.atz: an llvm app exercising defer.atz; the exit status encodes the order of four `tick(k)` calls
+(`cell = cell * 4 + k`): a direct tick(1) in an inner block, that block's deferred tick(2) at its end, a deferred
+tick(3) run by a labeled return out of its block (the tick(2) after the return never runs), and the outer block's
+deferred tick(1) last: 109."""
 
 from .. import target_mb as tm
 
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import up
-from ..wasm.wat_types import bind_types
-from ..apps import lowered, wasi_proc_exit
 
-LLVM = "llvm"
-WASM = "wasm"
-FILES = {LLVM: "defer-test.atz", WASM: "defer-test-wasm.atz"}
 EXPECTED_STATUS = 109
 
 
@@ -20,44 +15,26 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def module(e, kind):
-    setup = []
-    if kind == LLVM:
-        setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        lib = e.v("llvm")
-        for t in ["i32", "void"]:
-            setup.append(e.let("t_" + t, e.fld(lib, t)))
-        setup.append(
-            e.let(
-                "main_fn_t",
-                e.call(
-                    e.fld(lib, "fn"),
-                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
-                ),
-            )
+def module(e):
+    top = []
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+    lib = e.v("llvm")
+    mod = e.v("ll")
+    for t in ["i32", "void"]:
+        top.append(e.let("t_" + t, e.fld(lib, t)))
+    top.append(
+        e.let(
+            "main_fn_t",
+            e.call(
+                e.fld(lib, "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+            ),
         )
-        cell_arg = e.p("ty", e.v("t_i32"))
-    else:
-        setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        lib = e.v("wasm")
-        bind_types(e, setup)
-        setup.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-        setup.append(
-            e.let(
-                "start_fn_t",
-                e.call(
-                    e.fld(lib, "fn"),
-                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
-                ),
-            )
-        )
-        cell_arg = e.p("size", e.n(4))
-    setup.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
-    setup.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
-    setup.append(
+    )
+    top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
+    top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
+    top.append(
         e.let(
             "tick_fn_t",
             e.call(
@@ -66,20 +43,13 @@ def module(e, kind):
             ),
         )
     )
-    setup.append(
+    top.append(
         e.let(
             "cells",
-            e.call(e.fld(lib, "alloc_dep"), e.rec(e.p("name", e.s("cells")), cell_arg)),
+            e.call(e.fld(lib, "alloc_dep"), e.rec(e.p("name", e.s("cells")), e.p("ty", e.v("t_i32")))),
         )
     )
-
-    top = []
-    lowered(e, top, setup)
-    if kind == WASM:
-        wasi_proc_exit(e, top)
     top.append(e.let("defer", e.import_local("defer", "defer.atz")))
-    lib = e.v("llvm" if kind == LLVM else "wasm")
-    mod = e.v("ll" if kind == LLVM else "m")
 
     def cell():
         return tm.ptr_at(
@@ -141,49 +111,20 @@ def module(e, kind):
             ),
         ),
     )
-    if kind == LLVM:
-        top.append(platform_let(e))
-        top.append(
-            e.let(
-                "main",
-                e.call(
-                    e.fld(e.v("platform"), "main_fn"),
-                    e.rec(
-                        e.p("mod", mod),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("main_fn_t")),
-                        e.p("body", e.stage(e.seq(body, e.ret(cell())))),
-                    ),
-                ),
-            )
-        )
-        top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
-        return top
+    top.append(platform_let(e))
     top.append(
         e.let(
-            "start",
+            "main",
             e.call(
-                e.fld(lib, "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", mod),
-                    e.p("name", e.s("_start")),
                     e.p("params", e.tup()),
-                    e.p("ty", e.v("start_fn_t")),
-                    e.p(
-                        "body",
-                        e.stage(
-                            e.seq(
-                                body,
-                                e.call(
-                                    _lo(e, "proc_exit"),
-                                    e.call(e.fld(cell(), "wrap"), _lo(e, "t_u32")),
-                                ),
-                            )
-                        ),
-                    ),
+                    e.p("ty", e.v("main_fn_t")),
+                    e.p("body", e.stage(e.seq(body, e.ret(cell())))),
                 ),
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(lib, "build"), tm.module_must(e, e.call_m0(mod, "render")))))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

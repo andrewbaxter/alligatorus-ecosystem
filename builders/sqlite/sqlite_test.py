@@ -12,7 +12,7 @@ before the first `step`, `done` after `step` yields false, `index` past the row'
 past the statement's last.
 """
 
-from ..apps import fails_check, llvm_setup, main_func
+from ..llvm.app import fails_check, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 from .sqlite import FILE
 

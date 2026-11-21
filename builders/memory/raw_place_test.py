@@ -16,7 +16,7 @@ struct's `blk` field through the raw place of the struct (`p.at(0).a = v`).
 
 from .. import target_mb as tm
 
-from ..apps import typed_func_dep
+from ..llvm.app import typed_func_dep
 from ..root_mode import APP, platform_let, root_mode_finish
 
 KINDS = ["own", "option", "record"]
@@ -31,7 +31,7 @@ def module(e, err=None):
     top = []
     top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("heap", e.import_local("libc", "libc-hosted.atz")))
     lib = e.v("llvm")
     for t in ["i32", "void"]:
         top.append(e.let("t_" + t, e.fld(lib, t)))

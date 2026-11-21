@@ -1,4 +1,4 @@
-"""libc-linux.atz: what glibc has beyond the C contract of libc-2.42.atz (wasi-libc has none of it: WASI has no
+"""libc-linux.atz: what glibc has beyond the C contract of libc-hosted.atz (wasi-libc has none of it: WASI has no
 signals and no pipes), for x86_64 Linux programs: `signal`, `raise`, `pipe`."""
 
 from ..llvm.extern import Extern

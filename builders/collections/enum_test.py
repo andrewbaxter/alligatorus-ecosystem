@@ -6,7 +6,7 @@ enum-test-err-set.atz (mode `err_set`) must fail to build: a runtime i32 assigne
 enum-test-err.atz (mode `err`) must fail to build: a match over an enumeration missing a variant and without a
 fallback."""
 
-from ..apps import LLVM, AppTest
+from ..llvm.app import AppTest
 from ..root_mode import APP
 
 ERR = "err"
@@ -75,7 +75,7 @@ def _err_entry(e, app, body):
 
 
 def module(e, mode=APP):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     app.setup.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
     app.setup.append(e.let("color", e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in NAMES]))))
     app.let("color_t", e.fld(e.v("color"), "type"))

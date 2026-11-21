@@ -39,7 +39,7 @@ from `sqlite3_malloc64` (a failed allocation is `result_nomem` to SQLite); the a
 shared block), where a failed allocation traps.
 """
 
-from ..apps import func as func_fn
+from ..llvm.app import func as func_fn
 from ..eco_mb import p
 from ..llvm.extern import bind_types, llvm_top
 from ..memory import box, destructor

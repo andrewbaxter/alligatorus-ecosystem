@@ -12,7 +12,7 @@ failed checks.
 """
 
 from .. import target_mb as tm
-from ..apps import fails_check, func, llvm_setup
+from .app import fails_check, func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 

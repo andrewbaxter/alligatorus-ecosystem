@@ -1,11 +1,10 @@
-"""tuple-test-wasm.atz / tuple-test.atz: apps exercising the targets' tuple values (wasm multi-value, llvm first-class
-aggregates): a tuple built from a host tuple, bound, read by component, passed to and returned from a function,
+"""tuple-test.atz: an llvm app exercising the target's tuple values (first-class aggregates): a tuple built from a host tuple, bound, read by component, passed to and returned from a function,
 yielded by an `if`, assigned through its binding and returned through a labeled block; and the tuples' storage layout
 (values.atz `size`/`align`: a pair of i32 is 8 bytes aligned to 4, an (i32, f64, i32) is 24 bytes aligned to 8, as C
-lays out a struct). Both apps exit with the number of failed checks."""
+lays out a struct). The app exits with the number of failed checks."""
 
 from ..core import values
-from ..apps import AppTest
+from ..llvm.app import AppTest
 
 
 def _checks(e, lo, check, pair, swap):
@@ -53,8 +52,8 @@ def _swap_body(e, pair_t):
     return e.mb.as_(e.tup(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))), pair_t)
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
+def module(e):
+    app = AppTest(e)
     app.prim("f64")
     app.let("pair_t", e.call(e.fld(app.lib_v(), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
     app.let(

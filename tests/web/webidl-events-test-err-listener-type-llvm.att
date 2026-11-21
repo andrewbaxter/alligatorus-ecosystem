@@ -1,4 +1,0 @@
-{
-  "module": "../../code/web/webidl-events-test-err-listener-type-llvm.atz",
-  "mode": "build_fail"
-}

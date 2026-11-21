@@ -11,34 +11,39 @@ the memory past its initial size, which `sbrk(0)` yields; it cannot shrink) and 
 one has the `no-builtins` attribute, so LLVM does not turn its body into a call of itself.
 
 The rest is upstream C, fetched at pinned versions: Doug Lea's dlmalloc (malloc.c 2.8.6, configured by its macros
-for `sbrk` alone: no mmap, no trimming, 64 KiB pages, no stats, no locks, `ABORT` a trap) and musl's (v1.2.5) libm
-functions LLVM lowers to library calls, its `strtod` and what they use. musl has no wasm32 architecture: its
-architecture headers are generated here from the llvm target's `arch` (the address-sized integers' width and range;
-the floating types from the compiler's own predefined macros), `bits/alltypes.h` by musl's own
-`tools/mkalltypes.sed` in the build, and the system call headers declare no call (the browser has none).
+for `sbrk` alone: no mmap, no trimming, 64 KiB pages, no stats, no locks, `ABORT` a trap), musl's (v1.2.5) libm
+functions LLVM lowers to library calls, its `strtod` and what they use, and compiler-rt's builtins (compiler_rt.py:
+LLVM's runtime functions for `i128` and f128 arithmetic, compiled here, under the module's ABI, rather than linked
+from the toolchain's archive, which is compiled under the default one). musl has no wasm32 architecture: its
+architecture headers are generated here for wasm32's ILP32 (the floating types from the compiler's own predefined
+macros), `bits/alltypes.h` by musl's own `tools/mkalltypes.sed` in the build, and the system call headers declare no
+call (the browser has none); compiler-rt's sources include musl's freestanding headers.
 
 `files` maps each path under `crt/` to its bytes: the sources and headers, the generated headers and `crt/build.sh`,
-which (run as `sh crt/build.sh CC TARGET...` in the build's directory after `ir`, under the triple, is written to
-`crt/crt.ll`) leaves every object in `crt/obj/`: crt.ll stripped of its debug info (its line table would name the
-app's frame sidecar) through `opt` and `llc`, the C files through `CC`.
+which (run as `sh crt/build.sh CC ABI TARGET...` in the build's directory after `ir`, under the triple, is written
+to `crt/crt.ll`) leaves every object in `crt/obj/`: crt.ll stripped of its debug info (its line table would name the
+app's frame sidecar) through `opt` and `llc`, the C files through `CC`. `ABI` is the wasm ABI the whole module is
+compiled under (platform-browser.atz `MV_ABI`, the multivalue one; the app's IR is compiled under it too): `llc`
+gets it as `-target-abi`, `CC` as the cc1 option `-target-abi` through `-Xclang`, so the runtime's objects and the
+app's are one ABI, and the link takes nothing from outside the build.
 
 The heap check's variant compiles dlmalloc under `USE_DL_PREFIX` (`dlmalloc`, `dlfree`, ...) and defines `malloc`,
 `calloc`, `realloc` and `free` in llvm code over them, counting the live blocks in `heap_live` as
 platform-linux-heapcheck.atz does (+1 for a non-null block of `malloc`, `calloc` or `realloc(NULL, n)`, -1 for
 `free` of a non-null pointer and a `realloc(p, 0)` yielding NULL), and exports `heap_live()` to the host: a test
 reads it at its end point.
+ A link-time `--wrap` cannot count dlmalloc: wasm-ld wraps the references inside its own object too (its
+`calloc` calls `malloc`).
 
-The C runtime is compiled under the default ABI while the app's IR is compiled under the multivalue one
-(platform-browser.atz), so every function crossing between them (libc-core.atz's externs, which the app declares, and
-the runtime's own, `sbrk` and `___errno_location`) takes and yields scalars alone (`SCALARS`): an aggregate in the
-table is a generation error. A link-time `--wrap` cannot count dlmalloc: wasm-ld wraps the references inside its own
-object too (its `calloc` calls `malloc`)."""
+The module is wasm32's alone (the browser's), so it hard-codes ILP32 (`BITS`: `long`, `size_t` and pointers 32 bits
+wide, `long long` 64) in the generated musl headers and in the llvm code (the memory intrinsics' length type)."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
 from ..libc import libc_core
 from ..llvm.extern import Extern
 from ..llvm.kit import Kit
+from . import compiler_rt
 
 FILE = "crt-browser.atz"
 FILE_HEAPCHECK = "crt-browser-heapcheck.atz"
@@ -69,7 +74,7 @@ MUSL_HEADERS = [
     "arch/generic/bits/limits.h",
     "arch/generic/fp_arch.h",
     *[f"include/{h}.h" for h in "alloca ctype endian errno features float limits math stdint stdio stdlib".split()],
-    *[f"include/{h}.h" for h in "string strings unistd sys/syscall sys/types sys/select".split()],
+    *[f"include/{h}.h" for h in "stdbool string strings unistd sys/syscall sys/types sys/select".split()],
     *[f"src/include/{h}.h" for h in "errno features stdio stdlib string unistd".split()],
     *[f"src/internal/{h}.h" for h in "floatscan libm shgetc stdio_impl syscall".split()],
     *[f"src/math/{h}.h" for h in "exp2f_data exp_data log_data logf_data pow_data powf_data".split()],
@@ -78,20 +83,21 @@ MUSL_HEADERS = [
 ]
 
 GEN = "crt/gen"
-# musl's flags for clang (its configure's), its include order: the architecture's, the generic ones, the internal and
-# then the installed headers
+RT = "crt/compiler-rt"
+# musl's installed headers, in musl's include order: the architecture's, the generic ones, the generated and the
+# installed (compiler-rt's sources include them too)
+INCLUDES = [f"-I{GEN}/arch", "-Icrt/musl/arch/generic", f"-I{GEN}/obj/include", "-Icrt/musl/include"]
+# musl's flags for clang (its configure's), its include order: the installed headers after the internal ones
 CFLAGS = [
     "-std=c99",
     "-nostdinc",
     "-ffreestanding",
     "-fno-strict-aliasing",
     "-D_XOPEN_SOURCE=700",
-    f"-I{GEN}/arch",
-    "-Icrt/musl/arch/generic",
+    *INCLUDES[:2],
     "-Icrt/musl/src/include",
     "-Icrt/musl/src/internal",
-    f"-I{GEN}/obj/include",
-    "-Icrt/musl/include",
+    *INCLUDES[2:],
     "-w",
     "-Qunused-arguments",
     "-Wno-pointer-to-int-cast",
@@ -115,21 +121,9 @@ DLMALLOC_FLAGS = [
 ]
 PAGE = 65536
 ENOMEM = 12
+# wasm32's address width (the module's doc): `long`, `size_t` and a pointer.
+BITS = 32
 HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
-
-# The types that cross between the app's IR and the C runtime's objects, scalars (platform-browser.atz: the link's
-# two ABIs agree on them alone): the integers, the floats, void, and the pointers the externs name.
-SCALARS = {"i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "isize", "f32", "f64", "void", "pv", "pu8", "pi32"}
-
-
-def _scalars_check(externs):
-    """Generation error: an extern of the C runtime boundary with an aggregate parameter or result."""
-    for ex in externs:
-        for name in [*ex.params, ex.ret]:
-            if name not in SCALARS:
-                raise ValueError(
-                    f"crt-browser: {ex.name}: {name} crosses the C runtime boundary, where scalars alone do"
-                )
 
 
 def _script(heapcheck):
@@ -139,34 +133,37 @@ def _script(heapcheck):
     lines = [
         "set -eu",
         'cc="$1"',
-        "shift",
+        'abi="$2"',
+        "shift 2",
         f"mkdir -p crt/obj {GEN}/obj/include/bits",
         f"sed -f crt/musl/tools/mkalltypes.sed {GEN}/arch/bits/alltypes.h.in crt/musl/include/alltypes.h.in"
         f" > {GEN}/obj/include/bits/alltypes.h",
         "opt -O2 --strip-debug crt/crt.ll -o crt/obj/crt.bc",
-        "llc -O2 -filetype=obj crt/obj/crt.bc -o crt/obj/crt.o",
+        'llc -O2 -filetype=obj -target-abi="$abi" crt/obj/crt.bc -o crt/obj/crt.o',
     ]
-    flags = " ".join(q(f) for f in CFLAGS)
+    abi = '-Xclang -target-abi -Xclang "$abi"'
+    flags = abi + " " + " ".join(q(f) for f in CFLAGS)
     for src in MUSL_SOURCES:
         obj = "musl-" + src.removeprefix("src/").replace("/", "-").removesuffix(".c") + ".o"
         lines.append(f'"$cc" "$@" {flags} -c {q("crt/musl/" + src)} -o {q("crt/obj/" + obj)}')
     dl = DLMALLOC_FLAGS + (["-DUSE_DL_PREFIX"] if heapcheck else [])
     lines.append(f'"$cc" "$@" {flags} {" ".join(q(f) for f in dl)} -c crt/dlmalloc/malloc.c -o crt/obj/dlmalloc.o')
+    rt_flags = abi + " " + " ".join(q(f) for f in compiler_rt.CFLAGS + INCLUDES)
+    for src in compiler_rt.SOURCES:
+        lines.append(
+            f'"$cc" "$@" {rt_flags} -c {q(RT + "/" + src)} -o {q("crt/obj/rt-" + src.removesuffix(".c") + ".o")}'
+        )
     return "\n".join(lines) + "\n"
 
 
-def _headers(e):
-    """The generated architecture headers, (path under crt/gen, text expression)."""
-    arch = e.fld(e.v("llvm"), "arch")
-    bits = e.to_str(e.fld(arch, "usize", "bits"))
-    alltypes = e.cat(
-        # the address-sized integer is `long` (ILP32 and LP64 alike), as clang's size_t
-        e.s("#define _Addr long\n#define _Int64 long long\n#define _Reg long\n\n#define __BYTE_ORDER 1234\n"),
-        e.s("#define __LONG_MAX "),
-        e.to_str(e.mb.as_(e.fld(arch, "isize", "max"), e.mb.types_int())),
-        e.s("L\n\n#ifndef __cplusplus\nTYPEDEF __WCHAR_TYPE__ wchar_t;\n#endif\n\n"),
-        e.s("TYPEDEF float float_t;\nTYPEDEF double double_t;\n\n"),
-        e.s("TYPEDEF struct { long long __ll; long double __ld; } max_align_t;\n"),
+def _headers():
+    """The generated architecture headers, (path under crt/gen, text)."""
+    # the address-sized integer is `long`, as clang's size_t
+    alltypes = (
+        "#define _Addr long\n#define _Int64 long long\n#define _Reg long\n\n#define __BYTE_ORDER 1234\n"
+        f"#define __LONG_MAX 0x{2 ** (BITS - 1) - 1:X}L\n\n#ifndef __cplusplus\nTYPEDEF __WCHAR_TYPE__ wchar_t;\n#endif\n\n"
+        "TYPEDEF float float_t;\nTYPEDEF double double_t;\n\n"
+        "TYPEDEF struct { long long __ll; long double __ld; } max_align_t;\n"
     )
     float_h = "".join(
         f"#define {m} __{c}__\n"
@@ -185,17 +182,17 @@ def _headers(e):
     )
     limits = [("INTPTR_MIN", "INT", "MIN"), ("INTPTR_MAX", "INT", "MAX"), ("UINTPTR_MAX", "UINT", "MAX")]
     limits += [("PTRDIFF_MIN", "INT", "MIN"), ("PTRDIFF_MAX", "INT", "MAX"), ("SIZE_MAX", "UINT", "MAX")]
-    stdint = e.cat(e.s(fast), *[e.cat(e.s(f"#define {m} {t}"), bits, e.s(f"_{lim}\n")) for m, t, lim in limits])
-    # the programming environment: wasm32's is ILP32
-    posix = e.s("#define _POSIX_V6_ILP32_OFFBIG 1\n#define _POSIX_V7_ILP32_OFFBIG 1\n")
+    stdint = fast + "".join(f"#define {m} {t}{BITS}_{lim}\n" for m, t, lim in limits)
+    # the programming environment: ILP32
+    posix = "#define _POSIX_V6_ILP32_OFFBIG 1\n#define _POSIX_V7_ILP32_OFFBIG 1\n"
     syscalls = "".join(f"long __syscall{n}(long{', long' * n});\n" for n in range(7))
     return [
         ("arch/bits/alltypes.h.in", alltypes),
-        ("arch/bits/float.h", e.s(float_h)),
+        ("arch/bits/float.h", float_h),
         ("arch/bits/stdint.h", stdint),
         ("arch/bits/posix.h", posix),
-        ("arch/syscall_arch.h", e.s(syscalls)),
-        ("obj/include/bits/syscall.h", e.s("")),
+        ("arch/syscall_arch.h", syscalls),
+        ("obj/include/bits/syscall.h", ""),
     ]
 
 
@@ -223,11 +220,10 @@ def module(e, heapcheck):
     top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(e.let("t_pi32", k.ptr_t("t_i32")))
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
-    width = e.to_str(e.fld(e.v("llvm"), "arch", "usize", "bits"))
     intrinsics = [
-        ("i_memcpy", e.cat(e.s("llvm.memcpy.p0.p0.i"), width), ["pv", "pv", "usize", "i1"], "void"),
-        ("i_memmove", e.cat(e.s("llvm.memmove.p0.p0.i"), width), ["pv", "pv", "usize", "i1"], "void"),
-        ("i_memset", e.cat(e.s("llvm.memset.p0.i"), width), ["pv", "i8", "usize", "i1"], "void"),
+        ("i_memcpy", e.s(f"llvm.memcpy.p0.p0.i{BITS}"), ["pv", "pv", "usize", "i1"], "void"),
+        ("i_memmove", e.s(f"llvm.memmove.p0.p0.i{BITS}"), ["pv", "pv", "usize", "i1"], "void"),
+        ("i_memset", e.s(f"llvm.memset.p0.i{BITS}"), ["pv", "i8", "usize", "i1"], "void"),
         ("i_fmin", e.s("llvm.minimumnum.f64"), ["f64", "f64"], "f64"),
         ("i_fmax", e.s("llvm.maximumnum.f64"), ["f64", "f64"], "f64"),
     ]
@@ -300,7 +296,6 @@ def module(e, heapcheck):
     types = {x.name: x for x in libc_core.EXTERNS}
     types["sbrk"] = Extern("sbrk", ["isize"], "pv", False)
     types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
-    _scalars_check(types.values())
     fns += [
         (
             "sbrk",
@@ -392,11 +387,13 @@ def module(e, heapcheck):
     top.append(e.let("render", tm.module_must(e, e.call_m0(v("m"), "render"))))
     utf8 = e.mb.eval_str_utf8()
     entries = [p("crt/build.sh", e.call(utf8, e.s(_script(heapcheck))))]
-    entries += [p(f"{GEN}/{path}", e.call(utf8, text)) for path, text in _headers(e)]
+    entries += [p(f"{GEN}/{path}", e.call(utf8, e.s(text))) for path, text in _headers()]
     musl = e.import_git("musl", MUSL_REPO, MUSL_COMMIT)
     for path in MUSL_SOURCES + MUSL_HEADERS:
         entries.append(p("crt/musl/" + path, _read(e, e.fld(musl, *path.split("/")))))
     entries.append(p("crt/dlmalloc/malloc.c", _read(e, e.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))))
+    for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
+        entries.append(p(f"{RT}/{name}", _read(e, e.import_http(name, compiler_rt.URL + name, sha256))))
     top.append(
         e.ret(
             e.rec(

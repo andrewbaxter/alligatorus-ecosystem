@@ -54,9 +54,10 @@ root nothing checks against. The other direction is refused: a borrow of an owne
 becomes a plain `under` value (as one it could be stored and outlive the borrow), so a parameter, field or element
 that wants the value takes a `ref`/`mut` of the owned type, or the owner is moved or forgotten. Two things get the
 plain value: a host import's argument (values.atz's `plain_i`, asked by the targets' import and extern calls:
-tracking ends at the foreign boundary) and an explicit `.raw()` call on the reference (borrows.py's `braw`), for a
-field, closure capture or global typed as the raw pointer whose holder keeps the owner alive while it is used; the
-word `raw` finds every such place. A borrow type is refused as a field or element type: a reference kept in an
+tracking ends at the foreign boundary) and the sys surface's `raw` field of the reference (borrows.py's `braw`, named
+by destructor-sys.atz's `raw_key`: sys layers only, a plain `.raw()` call is refused), for a field, closure capture
+or global typed as the raw pointer whose holder keeps the owner alive while it is used; the word `raw` finds every
+such place. A borrow type is refused as a field or element type: a reference kept in an
 aggregate is a level reference `L<i>` of a set, and the aggregate is bound as a leveled owned type above i
 (destructor.leveled: its bindings are live at their level from the moment they bind, and the owner at level i
 cannot drop, move or reassign while they live). An owned binding takes a level when a reference to it converts to

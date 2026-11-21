@@ -30,7 +30,7 @@ def public(f):
 
 def fn_t(e, lib, params, ret):
     """The function type over the parameter types `params` returning `ret`, by the target library bound as `lib`'s
-    `fn` (wat/llvm `lib`, js `js`)."""
+    `fn` (llvm `lib`, js `js`)."""
     return e.call(e.fld(e.v(lib), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
 
 

@@ -7,7 +7,7 @@ from ..eco_mb import p
 def bind_libs(e, k, top):
     """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
     slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `ll`)."""
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
@@ -85,19 +85,24 @@ class Io:
         k = self.k
         return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
-    def text_buf(self, text):
-        """A new buffer (an owned `ex.buf`) holding the bytes of the text dependency `text` (no NUL); the module binds
-        `ex_str_of` (`bind_text`)."""
+    def bytes_of(self, ptr, len_):
+        """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `len_` (usize) bytes at `ptr` (a
+        `ptr(u8)`); the module binds `ex_str_of` (`bind_text`)."""
         e = self.e
         k = self.k
         return e.mb.labeled(
             "__tb",
             e.seq(
                 e.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
-                k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(k.cstr(text), k.clen(text)), k.lo("ex_str_of"))),
+                k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(ptr, len_), k.lo("ex_str_of"))),
                 e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
             ),
         )
+
+    def text_buf(self, text):
+        """A new owned byte vec holding the bytes of the text dependency `text` (no NUL)."""
+        k = self.k
+        return self.bytes_of(k.cstr(text), k.clen(text))
 
     def count(self, n):
         """The outcome `n` (an i64) of a read or write that completed as a byte count, as a `usize` length
@@ -109,15 +114,17 @@ class Io:
         return self.await_pending("event_wait", self.ex("event_wait", event))
 
     def open(self, path, flags, mode):
-        """Opens `path`: an `ex.opened` union, `file` the owned file or `err` the status."""
+        """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `err` `uv.e_inval`): an `ex.opened`
+        union, `file` the owned file or `err` the status."""
         k = self.k
         return self._await(
             k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode)
         )
 
     def resolve(self, host, port, ms):
-        """Resolves `host` (a NUL-terminated name or address) and `port` within `ms` milliseconds: an `ex.resolved`
-        union, `addrs` the owned address list or `err` the status (`uv.e_timedout` past the deadline)."""
+        """Resolves `host` (a text: a byte vec, borrowed, a name or address; one holding a NUL byte is `err`
+        `uv.e_inval`) and `port` (a u16) within `ms` milliseconds: an `ex.resolved` union, `addrs` the owned address
+        list or `err` the status (`uv.e_timedout` past the deadline)."""
         k = self.k
         return self._await(
             k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", host, port, ms)
@@ -152,7 +159,8 @@ class Io:
         return self.await_pending("fs_read", self.ex("fs_read", file, buf, at, len_, offset))
 
     def realpath(self, path, buf):
-        """The canonical form of `path` into `buf` (which must hold it with its NUL): its length or an error."""
+        """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buf`
+        (which must hold it with its NUL): its length or an error."""
         return self.await_pending("fs_realpath", self.ex("fs_realpath", path, buf))
 
     def stdout(self, buf, at, len_):

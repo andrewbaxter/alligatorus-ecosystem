@@ -1,13 +1,13 @@
-"""recursion-test.atz (llvm) / recursion-test-wasm.atz (wasi): apps whose dependencies recurse: `fact` calls itself
+"""recursion-test.atz: an llvm app whose dependencies recurse: `fact` calls itself
 and `even`/`odd` call each other, declared (`func_declare`) before their bodies are given (`func_impl`); the exit
 status is `fact(4) + 100 * even(10)` = 124."""
 
-from ..apps import AppTest
+from ..llvm.app import AppTest
 from ..target_mb import lib_func_impl
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
+def module(e):
+    app = AppTest(e)
     app.fn_type("i32_fn_t", ["t_i32"], "t_i32")
     app.lower()
     lib = app.lib_v()

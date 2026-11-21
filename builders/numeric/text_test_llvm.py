@@ -27,7 +27,7 @@ def app_main(e, k, top, imports, body, extra=()):
     and the `main` export over `body` (statements in a block labeled `main`: `return_to("main", status)` leaves it
     with an i32 status, its values dropped; main yields 0 after the last); returns the module's statements ending in
     the built app."""
-    top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("libc", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     for bind, file, names in imports:
         top.append(e.let(bind, e.import_local(bind, file)))

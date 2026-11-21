@@ -6,7 +6,7 @@ instances' arguments: `vec`, `slice`, `option`, `idmap`, `box`, `shared` and `ce
 over a key and a value type (the value the one that drops), `set` over an `i32` key, `record` over a record of
 fields (one of them the dropping type)."""
 
-from ..apps import coverage_app
+from ..llvm.app import coverage_app
 from ..eco_mb import p
 
 

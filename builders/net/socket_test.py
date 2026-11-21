@@ -6,7 +6,7 @@ nothing listens on (ECONNREFUSED, port 1 on the loopback address) and a host hol
 status is the number of failed checks, or 100 plus the code of an exception no check expected.
 """
 
-from ..apps import fails_check, llvm_setup, main_func
+from ..llvm.app import fails_check, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 from . import socket
 
@@ -23,9 +23,10 @@ def module(e, mode=APP):
     top = []
     llvm_setup(e, top)
     top.append(e.let("sk", e.import_local("socket", socket.FILE)))
-    top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
+    # the read buffer: an owned byte vec (its `data` is what `read` fills, for the call), dropped with the checks
+    top.append(e.let("bytes_new", e.fld(e.call(e.fld(e.v("vec"), "type"), e.fld(e.v("llvm"), "u8")), "new")))
     top.append(
         e.let(
             "main_fn_t",
@@ -71,28 +72,17 @@ def module(e, mode=APP):
             e.mb.try_catch_finally(e.seq(body_, e.ret(i32(-1))), ("err", lo("t_i32"), e.v("err")), None),
         )
 
-    def conv(value, ty):
-        return e.call(
-            e.lower(e.fld(e.v("llvm"), "ptr_cast")),
-            e.rec(e.p("value", value), e.p("to", ty)),
-        )
-
     def byte(i):
-        return e.call(e.fld(e.v("buf"), "at"), e.n(i))
+        return e.call(e.fld(e.v("buf"), "at"), usize(i))
 
     check = fails_check(e)
     a = e.fld(e.v("pr"), "a")
     b = e.fld(e.v("pr"), "b")
-    buf = e.v("buf")
+    buf = e.fld(e.v("buf"), "data")
     checks = e.seq(
         e.let("pr", call("pair", e.tup())),
-        e.let(
-            "buf",
-            conv(
-                e.call(e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(16), lo("t_usize"))),
-                lo("t_pu8"),
-            ),
-        ),
+        e.let("buf", e.call(lo("bytes_new"), e.tup())),
+        e.call(e.fld(e.v("buf"), "zeroed"), usize(16)),
         call("write_all", a, text("s_hello")),
         check(e.eq(call("read", b, buf, usize(3)), e.n(3))),
         check(e.eq(byte(0), e.n(104))),
@@ -112,7 +102,6 @@ def module(e, mode=APP):
         check(e.eq(e.v("refused"), e.n(111))),
         caught("nul", e.let("n", call("tcp_connect", text("s_nul_host"), i32(5432)))),
         check(e.eq(e.v("nul"), e.n(-2))),
-        e.call(e.lower(e.fld(e.v("c"), "free")), conv(e.v("buf"), lo("t_pv"))),
     )
     body = e.seq(
         e.let("fails", i32(0)),
