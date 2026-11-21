@@ -1,0 +1,5 @@
+{
+  "module": "../../code/matrix/matrix-llvm-x2-x86_64-unknown-linux-gnu.atz",
+  "mode": "run",
+  "stdout": ""
+}

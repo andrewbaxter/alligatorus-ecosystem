@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-llvm-x15-range-i16-wasm32-unknown-wasi.atz",
+  "mode": "build_fail"
+}

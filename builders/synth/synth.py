@@ -220,7 +220,7 @@ def module(e, mode):
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(e))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     setup.append(e.let("pw", e.call(e.import_local("pipewire", "pipewire-1.6.atz"), e.v("ll"))))
     setup.append(e.let("t_pv", e.call_m(e.v("llvm"), "ptr", e.fld(e.v("llvm"), "void"))))
     setup.append(e.let("t_events", _pw_t(e, _refs_top(e), "pw_stream_events")))

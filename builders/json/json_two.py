@@ -182,7 +182,7 @@ def module(e, mode=APP):
     setup = []
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     for prim in ["i32", "usize", "u8", "void"]:
         setup.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
     setup.append(e.let("main_fn_t", fn_const_type(e, "llvm", [], "t_i32")))

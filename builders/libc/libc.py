@@ -1,4 +1,4 @@
-"""libc-2.42.atz: the hosted C library, the C contract glibc and wasi-libc both implement beyond the core every C
+"""libc-hosted.atz: the hosted C library, the C contract glibc and wasi-libc both implement beyond the core every C
 runtime has (libc-core.atz, re-exported here): stdio, files, the environment, clocks, process exit and exit handlers,
 errno and strings beyond `strlen` (built for Linux and WASI, registry.py; a browser has no hosted C library). `size_t`
 is the llvm target's `usize` and `ssize_t` its `isize` (the architecture's). What one libc has beyond it is its own

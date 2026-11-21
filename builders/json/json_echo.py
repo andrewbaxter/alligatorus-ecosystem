@@ -109,7 +109,7 @@ def module(e, mode=APP):
     # The module, the reader and sink dependencies (typed by the library's contract) and the entry point's type.
     setup = []
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     setup.append(e.let("json", e.import_local("json", "json-llvm.atz")))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     setup.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))

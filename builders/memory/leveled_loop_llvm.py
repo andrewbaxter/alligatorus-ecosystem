@@ -28,7 +28,7 @@ def module(e, mode=INLINE):
     k.bind(top)
     v = e.v
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2))))))

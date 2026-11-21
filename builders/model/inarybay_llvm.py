@@ -75,7 +75,7 @@ def module(e):
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
     top.append(e.let("ib", e.import_local("ib", inarybay.FILE)))
     top.append(e.let("lib", e.import_local("llvm", themodel_llvm.LLVM_FILE)))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
     top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))

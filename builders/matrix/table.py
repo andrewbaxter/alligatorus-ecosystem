@@ -1,12 +1,13 @@
 """The matrix's kits and module files, for the registry (which can't import the case builders) and the test files
-(`python3 -m builders.matrix`)."""
+(`python3 -m builders.matrix`, which hands `test_files` the registry's builds: a module file per build)."""
 
 import json
 
 from . import kit_dynamic, kit_glsl, kit_js, kit_llvm, spec
 
 KITS = [kit_dynamic, kit_llvm, kit_js, kit_glsl]
-# The kits whose roots import the llvm target (Linux apps, registry.py) and those whose roots import no llvm target.
+# The kits whose roots import the llvm target (apps of Linux and WASI, registry.py: a root file per triple) and those
+# whose roots import no llvm target.
 KITS_LLVM = [kit_llvm]
 KITS_FREE = [kit for kit in KITS if kit not in KITS_LLVM]
 
@@ -83,19 +84,21 @@ def _test(module, mode, **keys):
     return json.dumps({"module": _module(module), "mode": mode, **keys}, indent=2) + "\n"
 
 
-def test_files():
+def test_files(files_of):
     """tests/matrix's files: name -> text. A cell's root is a test that runs (exiting 0, printing nothing) or
     builds, each rejected module one that must fail to build, and each gap a check (gap.sh) failing with its
-    reason; `excluded` lists the exclusions (cases, then checks on one assignment), for the reader."""
+    reason; `excluded` lists the exclusions (cases, then checks on one assignment), for the reader. `files_of(name)`
+    gives a registered module's files, one per build (registry.py: an llvm kit's root per triple), a test each."""
     out = {}
     for kit, case in cells():
-        file = root_file(kit.TARGET, case.id)
         keys = {"exclusive": kit.EXCLUSIVE} if kit.EXCLUSIVE else {}
         if kit.RUN == "run":
             keys["stdout"] = ""
-        out[file.removesuffix(".atz") + ".att"] = _test(file, kit.RUN, **keys)
-        for file, _, _ in bad_modules(kit, case):
-            out[file.removesuffix(".atz") + ".att"] = _test(file, "build_fail")
+        for file in files_of(root_file(kit.TARGET, case.id)):
+            out[file.removesuffix(".atz") + ".att"] = _test(file, kit.RUN, **keys)
+        for name, _, _ in bad_modules(kit, case):
+            for file in files_of(name):
+                out[file.removesuffix(".atz") + ".att"] = _test(file, "build_fail")
     for kit in KITS:
         for case_id, reason in sorted(kit.GAPS.items()):
             name = kit.TARGET + "-" + case_id
