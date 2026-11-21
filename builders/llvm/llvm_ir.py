@@ -264,8 +264,8 @@ DEP_FACTORIES = [
     "cstr_dep",
 ]
 
-# The integer types: the register targets' shared ones (target_mb.INT_SPECS) and llvm's own i128 (wasm has no
-# 128-bit integer).
+# The integer types: the register targets' shared ones (target_mb.INT_SPECS) and llvm's own i128 (on every
+# architecture: LLVM legalizes it as a pair of its 64-bit registers, on wasm32 too).
 LLVM_INT_SPECS = INT_SPECS + [IntSpec("i128", 128, True, -(2.0**127), 2.0**127 - 1)]
 
 LlvmPrim = namedtuple("LlvmPrim", ["llvm", "ir", "host", "bits", "signed", "is_float"])
@@ -871,12 +871,6 @@ def _ir_arg_mod(e):
 
 def _ir_fn(e, xx_, mod_, ty_):
     return hf_rec(e, "h_ir", e.p("xx", xx_), e.p("mod", mod_), e.p("ty", ty_))
-
-
-def _scalar(e, xx_, ty_):
-    """Host expression: `ty_` is one of LLVM's single value types, an integer, a float or a pointer (a type
-    delegating its aspects to one of them is)."""
-    return or_b(e, or_b(e, has(e, xx_, ty_, "lint"), has(e, xx_, ty_, "lfloat")), has(e, xx_, ty_, "lptr"))
 
 
 def _insts_t(e):
@@ -9123,41 +9117,6 @@ def module(e):
             e.p("xx", in_(e, "xx", "value")),
             e.p("mod", e.opt_some(lt(e, "lmod"), outer(e))),
             e.p("ty", e.v("arg")),
-        ),
-    )
-    # `abi_aggregates(ty)`: the description of each parameter type of the function type `ty` and of its ABI result
-    # type (`h_abi_ret`: the aggregate of a throwing function) that is not a scalar, LLVM's single value types: an
-    # integer, a float or a pointer (void as a result). A boundary whose two sides may disagree on how an aggregate
-    # passes (a platform layer's host exports: llvm-wasm32.atz `export_host_fn`) refuses the types listed.
-    method(
-        e,
-        x,
-        "lmod",
-        "abi_aggregates",
-        ty(e),
-        e.list_type(str_(e)),
-        e.seq(
-            e.let("xx0", in_(e, "xx", "value")),
-            e.let("agg", e.list_new(str_(e))),
-            e.foreach(
-                im0(e, "lfn", "params", asp(e, e.v("xx0"), e.v("arg"), "lfn")),
-                "pt",
-                e.if_only(e.not_(_scalar(e, e.v("xx0"), e.v("pt"))), push(e, e.v("agg"), ty_desc(e, e.v("pt")))),
-            ),
-            e.let(
-                "rt",
-                exc.abi_ret(
-                    e,
-                    e.v("xx0"),
-                    im0(e, "lfn", "ret", asp(e, e.v("xx0"), e.v("arg"), "lfn")),
-                    im0(e, "lfn", "throws", asp(e, e.v("xx0"), e.v("arg"), "lfn")),
-                ),
-            ),
-            e.if_only(
-                e.not_(or_b(e, _scalar(e, e.v("xx0"), e.v("rt")), has(e, e.v("xx0"), e.v("rt"), "lvoid"))),
-                push(e, e.v("agg"), ty_desc(e, e.v("rt"))),
-            ),
-            e.ret(e.v("agg")),
         ),
     )
     method(
