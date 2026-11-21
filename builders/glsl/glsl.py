@@ -3026,7 +3026,7 @@ def _if_branch_stmts(e, cv_var, c, label):
                 cv_var,
                 valued,
                 [
-                    tm.arms_first_valued(e, cve_type(e, e.v(cv_var))),
+                    tm.arms_valued(e, cve_type(e, e.v(cv_var))),
                     e.let("bv", tm.unwrap_or(e, _operand_er(e, e.fld(e.v("st"), "ty", "value"), e.v(cv_var)), fail)),
                     _append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
                     push(

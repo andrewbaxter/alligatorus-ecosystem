@@ -4406,15 +4406,17 @@ def arms_state(e, *extra):
     )
 
 
-def arms_first_valued(e, type_expr, *extra):
-    """Statement: the first valued arm types the result (`extra` statements run then too)."""
-    return e.if_only(
-        e.not_(e.fld(e.v("st"), "has")),
-        e.seq(
-            *extra,
-            e.mb.set(e.fld(e.v("st"), "ty"), e.option_type_lowered_some(type_expr)),
-            e.mb.set(e.fld(e.v("st"), "has"), dtrue(e)),
+def arms_valued(e, type_expr, *extra):
+    """Statement: a valued arm types the result, the latest one winning: the compiler converts each valued arm after
+    the first to the arms' landing so far (the target's `arrive_value`), whose type is the landing's from then on (a
+    borrow landing typed by a first arm that borrowed nothing takes a later arm's borrow), so the last valued arm's
+    type is the landing's. The `extra` statements run at the first valued arm alone (the arms' shared storage)."""
+    return e.seq(
+        e.if_only(
+            e.not_(e.fld(e.v("st"), "has")),
+            e.seq(*extra, e.mb.set(e.fld(e.v("st"), "has"), dtrue(e))),
         ),
+        e.mb.set(e.fld(e.v("st"), "ty"), e.option_type_lowered_some(type_expr)),
     )
 
 

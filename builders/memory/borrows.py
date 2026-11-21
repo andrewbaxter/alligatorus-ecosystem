@@ -17,6 +17,7 @@ same names from this module's exports for its owned root references."""
 
 from .. import target_mb as tm
 
+from ..core.values import landed_t
 from ..eco_mb import p
 from ..target_mb import (
     drop_i,
@@ -1923,7 +1924,8 @@ def _lborrow(e, x):
     borrows by others, made where the reference is (h_wrap, loading a borrow binding, a cast), derived down a chain of
     accesses and casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a
     cast), bound (the binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation
-    covers: a block landing's covers every arrival's root (`land`), while its type names the first arrival's. Its own
+    covers: a block landing's covers every arrival's root (`land`), while its type names the first arrival's (a later
+    rooted one's when the first borrowed nothing: values.atz's `land_i`). Its own
     uses are checked against the other borrows: a mutable use through the reference is allowed while only its
     reservation stands (two-phase).
     """
@@ -2367,6 +2369,11 @@ def _lborrow(e, x):
                     ),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
+                # it decides how it arrives at a block's landing (values.atz's `land_i`, below)
+                (
+                    e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "land_id"))),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
                 *[
                     (
@@ -2718,6 +2725,68 @@ def _lborrow(e, x):
                                     loans=in_(e, "loans"),
                                 ),
                                 cve_t(e),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    # A later arrival at a block's landing (values.atz's `land_i`): the conversion to the landing's type, as any cast
+    # (`land` above: the arrival's stakes join what the landing's type names, a reservation or loans). A landing that
+    # names neither (its first arrival borrowed nothing: a declared borrow type, a parameter's, a `lifetimes.at`
+    # view) over this under and not a function's output is told apart from any declared borrow type only here: when
+    # this arrival borrows something (a root, or loans), the cast to it yields the arrival's borrow at the landing's
+    # kind (`to_out`'s derived borrow: the lesser kind, a `mut` arriving at a `ref` landing derived as `ref`, a `ref`
+    # at a `mut` one refused as by the cast), and that type is the landing's from then on: it names the arrival's
+    # reservation and loans, so the landing value borrows the arrival's root until it is consumed (nothing is adopted
+    # from the first arrival, which borrowed nothing). Under the landing's type the derived reservation would be
+    # named by nothing and never end.
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "land_i"),
+            p(
+                "land",
+                body(
+                    e,
+                    e.let("__lc", unwrap_m(e, cast_value(e, xx(e), loc(e), a(e, "landing"), a(e, "cv")), landed_t(e))),
+                    e.ret(
+                        e.eresult_ok(
+                            landed_t(e),
+                            e.rec(
+                                p(
+                                    "type",
+                                    e.if_else(
+                                        and_b(
+                                            e,
+                                            is_lb_of(e, a(e, "landing"), under()),
+                                            and_b(
+                                                e,
+                                                e.not_(is_output(e, lb_acc(e, a(e, "landing"), "level"))),
+                                                and_b(
+                                                    e,
+                                                    e.not_(e.fld(lb_acc(e, a(e, "landing"), "held"), "is_some")),
+                                                    and_b(
+                                                        e,
+                                                        e.eq(
+                                                            e.fld(lb_acc(e, a(e, "landing"), "loans"), "len"),
+                                                            e.int_of(0),
+                                                        ),
+                                                        or_b(
+                                                            e,
+                                                            has_origin(e, in_(e, "origin")),
+                                                            e.not_(e.eq(e.fld(in_(e, "loans"), "len"), e.int_of(0))),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                        cve_type(e, e.v("__lc")),
+                                        a(e, "landing"),
+                                    ),
+                                ),
+                                p("cv", e.v("__lc")),
                             ),
                         )
                     ),

@@ -1068,7 +1068,7 @@ def _if_branch_stmts(e, cv_var, fail):
                         fail,
                     ),
                 ),
-                tm.arms_first_valued(e, cve_type(e, e.v("bv"))),
+                tm.arms_valued(e, cve_type(e, e.v("bv"))),
                 append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
                 push(
                     e,

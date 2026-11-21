@@ -31,7 +31,8 @@ borrows of a related path, a shared one excludes mutable ones, until the borrowi
 be dropped, moved or reassigned while borrowed. In the tracker, a root (a tracked binding, by its id) has a list of
 live borrow ids per generation; a borrow id names a reservation, a set of stakes, each on one root with a kind (`ref`
 or `mut`) and a path (the field names from the root down; "*" an element): a reference's type names one id, the
-tracker knows what it covers (a block landing fed by two arms borrows both roots under the first arm's id, `adopt`).
+tracker knows what it covers (a block landing fed by two arms borrows both roots under the first arm's id, `adopt`;
+a landing whose first arm borrowed nothing takes a later rooted arm's type, values.atz's `land_i`).
 `borrow` registers one stake, refusing it while a live borrow of a related path (one a prefix of the other) is
 mutable or the new one is; `use_check` makes the same test for a temporary use by the holder of a reservation (its
 own is not counted); `unborrow` ends one stake, `unborrow_all` every stake of an id in a generation; `root_drop`
@@ -2291,11 +2292,11 @@ def _lat(e, x):
                 lv(e, "lat_m_id"),
                 e.lower(e.fld(e.v("values"), "under_id")),
             ],
-            # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked of
-            # the level reference when its view answers it (one with provenance). An operator is the under's, which
-            # takes its operands by casting them to its type (the reference reads as its place); what the reference
-            # is to the target (its storage, size, alignment, zero) is the reference type's (the reference aspect's
-            # `ref_type`, a shared reference), and so is assigning one (a field or binding of it stores the
+            # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry, land and plain) is asked
+            # of the level reference when its view answers it (one with provenance; land always). An operator is the
+            # under's, which takes its operands by casting them to its type (the reference reads as its place); what the
+            # reference is to the target (its storage, size, alignment, zero) is the reference type's (the reference
+            # aspect's `ref_type`, a shared reference), and so is assigning one (a field or binding of it stores the
             # reference: `set` below); nothing else.
             e.if_else(
                 functools.reduce(
@@ -2311,6 +2312,7 @@ def _lat(e, x):
                             ("escape_id", "escape_i"),
                             ("arg_id", "arg_i"),
                             ("carry_id", "carry_i"),
+                            ("land_id", "land_i"),
                             ("plain_id", "plain_i"),
                         ]
                     ],
@@ -2560,6 +2562,94 @@ def _lat(e, x):
                         unwrap_cve_m(e, view_bim(values_i("carry_i"), "carry", p("cv", as_view(a(e, "cv"))))),
                     ),
                     e.ret(ok_cve(e, as_lat(e.v("vr")))),
+                ),
+            ),
+        )
+    )
+
+    # A later arrival at a block's landing (values.atz's `land_i`). A landing's reference lives as long as the lesser
+    # of its arrivals: at a landing typed by a level reference of this set and under, the landing's level from then on
+    # is the HIGHER of the two level numbers (a lower level lives longer: the merged reference promises only what the
+    # shorter-lived arrival does, so it is bound, kept and checked at that level), and its view is what the views'
+    # arrival yields (values.atz's `land` of this view at the landing's: the borrow layer's landing, the arrival's
+    # stakes joined to what the landing's view names, or the landing's view becoming the arrival's when it names
+    # nothing), the value retagged to the level reference over it. Equal levels are the view's landing alone. Any
+    # other landing is the conversion to it, as a cast (a level reference converts to no level reference but its own
+    # type: a cast between levels is refused, only a landing merges them).
+    x.append(
+        e.impl_interface(
+            e.v("lat"),
+            values_t("land_i"),
+            p(
+                "land",
+                body(
+                    e,
+                    e.if_only(
+                        e.not_(
+                            and_b(
+                                e,
+                                has(e, xx(e), a(e, "landing"), "lat_m"),
+                                and_b(
+                                    e,
+                                    same_set(e, in_(e, "set"), _at_set(e, a(e, "landing"))),
+                                    is_equal(e, xx(e), under(), _at_under(e, a(e, "landing"))),
+                                ),
+                            )
+                        ),
+                        ret_m(
+                            e,
+                            e.eresult_ok(
+                                values.landed_t(e),
+                                e.rec(
+                                    p("type", a(e, "landing")),
+                                    p(
+                                        "cv",
+                                        unwrap_m(
+                                            e,
+                                            cast_value(e, xx(e), loc(e), a(e, "landing"), a(e, "cv")),
+                                            values.landed_t(e),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "__vl",
+                        unwrap_m(
+                            e,
+                            e.call(
+                                values_i("land"),
+                                rec_xl(
+                                    e,
+                                    p("landing", _at_view(e, a(e, "landing"))),
+                                    p("cv", retag_m(e, a(e, "cv"), view(), values.landed_t(e))),
+                                ),
+                            ),
+                            values.landed_t(e),
+                        ),
+                    ),
+                    e.let(
+                        "__lk",
+                        _lat_with_view(
+                            e,
+                            e.if_else(
+                                e.mb.operator_ge(_at_level(e, a(e, "landing")), in_(e, "level")),
+                                a(e, "landing"),
+                                outer(e),
+                            ),
+                            e.fld(e.v("__vl"), "type"),
+                        ),
+                    ),
+                    e.ret(
+                        e.eresult_ok(
+                            values.landed_t(e),
+                            e.rec(
+                                p("type", e.v("__lk")),
+                                p("cv", retag_m(e, e.fld(e.v("__vl"), "cv"), e.v("__lk"), values.landed_t(e))),
+                            ),
+                        )
+                    ),
                 ),
             ),
         )

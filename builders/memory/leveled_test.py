@@ -1,13 +1,18 @@
-"""leveled-test.atz: an llvm app owning a heap block (libc's malloc, destructor.atz; its destroy counts into a cell
-and frees it) and keeping a level reference to it in a record (record-llvm.atz) bound as a leveled type
+"""leveled-test.atz: an llvm app owning a heap block (libc's malloc, destructor.atz; its destroy counts into a cell and
+frees it) and keeping a level reference to it in a record (record-llvm.atz) bound as a leveled type
 (`destructor.leveled`); its exit status is the number of destroy calls, expected 1. APP binds the block `a`, a record
 `r` at level 1 holding `a as L0` (the binding `a` takes level 0) and a copy of that reference, and lets them drop in
 order. ERR_DROP (leveled-test-err-drop.atz) moves `a` out while `r` is alive, which must fail to compile (an owner of
-level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-level.atz) declares the record at
-level 0, not above its field's level, which must fail to compile. A level reference carries its root's provenance
-(its view, a borrow): ERR_RETURN returns a block-local owner `o` as `L0` from a plain function, ERR_CARRY carries
-`o as L0` out of the labeled block that drops `o`, ERR_FRAME passes `o as L0` to a coroutine's `new` (the frame keeps
-it past the call); each must fail to compile. The ERR modes log the rendered IR instead of building."""
+level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-level.atz) declares the record at level
+0, not above its field's level, which must fail to compile. A level reference carries its root's provenance (its view, a
+borrow): ERR_RETURN returns a block-local owner `o` as `L0` from a plain function, ERR_CARRY carries `o as L0` out of
+the labeled block that drops `o`, ERR_FRAME passes `o as L0` to a coroutine's `new` (the frame keeps it past the call);
+each must fail to compile. LAND (leveled-test-land.atz) lands level references of two levels at one `if` (values.atz's
+`land_i`): two more blocks `o` (level 0) and `s` (level 1, both assigned before the `if`: a level is assigned in every
+branch or none), `m0 = if c { o as L0 } else { s as L1 }` and `m1 = if c { s as L1 } else { o as L0 }`, each bound as
+`L1` (a landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status is 3. ERR_LAND
+binds `m0` as the landing yields it and keeps it where level 1 is too short (a record whose field is `L0`), which must
+fail to compile. The ERR modes log the rendered IR instead of building."""
 
 from .. import target_mb as tm
 from ..apps import frame_dep, func, typed_func_dep
@@ -18,6 +23,8 @@ ERR_LEVEL = "err_level"
 ERR_RETURN = "err_return"
 ERR_CARRY = "err_carry"
 ERR_FRAME = "err_frame"
+LAND = "land"
+ERR_LAND = "err_land"
 EXPECTED_DESTROYS = 1
 
 
@@ -59,6 +66,16 @@ def module(e, mode):
             e.call(
                 e.fld(e.v("lifetimes"), "at"),
                 e.rec(e.p("set", e.v("lt")), e.p("index", e.n(0)), e.p("under", e.v("t_pv"))),
+            ),
+        )
+    )
+
+    top.append(
+        e.let(
+            "L1",
+            e.call(
+                e.fld(e.v("lifetimes"), "at"),
+                e.rec(e.p("set", e.v("lt")), e.p("index", e.n(1)), e.p("under", e.v("t_pv"))),
             ),
         )
     )
@@ -164,6 +181,25 @@ def module(e, mode):
     if mode == ERR_FRAME:
         uses.append(owned_block("o"))
         uses.append(e.let("f", e.call(e.lower(e.fld(e.v("keep"), "new")), as_l0("o"))))
+    if mode in (LAND, ERR_LAND):
+        # a runtime condition (no destroy has run yet): either arm may arrive
+        cond = e.eq(cell(), e.n(0))
+
+        def as_l1(name):
+            return e.mb.as_(e.v(name), _lo(e, "L1"))
+
+        # bound before `r` (level 1), so the level 0 owner `o` drops after it
+        uses[1:1] = [owned_block("o"), owned_block("s")]
+        # the owners take their levels before the arms (a level is assigned in every branch or none)
+        uses.append(e.let("ol", as_l0("o")))
+        uses.append(e.let("sl", as_l1("s")))
+        lower_first = e.if_else(cond, as_l0("o"), as_l1("s"))
+        if mode == LAND:
+            uses.append(e.let("m0", e.mb.as_(lower_first, _lo(e, "L1"))))
+            uses.append(e.let("m1", e.mb.as_(e.if_else(cond, as_l1("s"), as_l0("o")), _lo(e, "L1"))))
+        else:
+            uses.append(e.let("m0", lower_first))
+            uses.append(e.let("k", e.call(_lo(e, "rec_new"), e.rec(e.p("a", e.v("m0"))))))
     # the uses' bindings drop at their sequence's end, before the count is read
     top.append(platform_let(e))
     top.append(
@@ -180,5 +216,5 @@ def module(e, mode):
             ),
         )
     )
-    top.append(root_mode_finish(APP if mode == APP else IR, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP if mode in (APP, LAND) else IR, e, e.v("platform"), e.v("ll")))
     return top

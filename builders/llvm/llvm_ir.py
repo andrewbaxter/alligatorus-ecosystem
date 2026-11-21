@@ -1654,7 +1654,7 @@ def _if_branch_stmts(e, cv_var, fail):
                         fail,
                     ),
                 ),
-                target_mb.arms_first_valued(
+                target_mb.arms_valued(
                     e,
                     cve_type(e, e.v("bv")),
                     e.mb.set(
