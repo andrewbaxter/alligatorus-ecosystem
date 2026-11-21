@@ -101,7 +101,7 @@ def module(e, route):
             io.ex("teardown", e.tup()),
         ]
     elif route == "libc":
-        import_("c", "libc", "libc-2.42.atz")
+        import_("c", "libc", "libc-hosted.atz")
         k.text(top, "s_dot", ".")
         body = [e.let("x", k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")))]
     elif route == "uv":

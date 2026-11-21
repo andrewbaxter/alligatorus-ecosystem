@@ -1446,7 +1446,7 @@ def module(e, instrumented=False):
     parsing cost counted, `conn_stats`)."""
     top = []
     _TG.imports(e, top, libs=("union", "option"))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("box", e.import_local("box", box.FILES[box.BOX])))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))

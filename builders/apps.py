@@ -182,7 +182,7 @@ def llvm_setup(e, setup):
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(e))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     setup.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
 
 

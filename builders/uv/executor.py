@@ -299,7 +299,7 @@ def module(e):
     top = []
     k.bind(top)
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("vec", e.import_local("vec", vec.FILE)))

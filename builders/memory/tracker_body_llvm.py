@@ -21,7 +21,7 @@ def module(e, mode=LOOP):
     k.bind(top)
     v = e.v
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(
         e.let(

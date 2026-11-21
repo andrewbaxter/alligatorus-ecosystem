@@ -218,7 +218,7 @@ class Kit:
         return self.m(v, "trunc", self.lo("t_i32"))
 
     def floor(self, v):
-        """libm's `floor` (libc-2.42.atz bound as `libc`), as the other f64 functions."""
+        """libm's `floor` (libc-hosted.atz bound as `libc`), as the other f64 functions."""
         return self.lib("libc", "floor", v)
 
     def ceil(self, v):

@@ -7,7 +7,7 @@ from ..eco_mb import p
 def bind_libs(e, k, top):
     """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
     slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `ll`)."""
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))

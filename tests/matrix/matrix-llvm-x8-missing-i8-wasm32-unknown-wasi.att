@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-llvm-x8-missing-i8-wasm32-unknown-wasi.atz",
+  "mode": "build_fail"
+}

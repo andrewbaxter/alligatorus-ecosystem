@@ -10,7 +10,7 @@ for, one of:
   module of any platform on that architecture imports it (`LIBS`: each library lists its architectures);
 - a target triple (`TRIPLE_*`): the module is one platform's (`OF_TRIPLE`): it uses what only that platform has (its
   platform layer, `PLATFORMS`, an app's C entry point and build, a test app's the triple's test layer when it has one,
-  `PLATFORMS_TEST`: Linux's, WASI's and the browser's with a heap balance check; the hosted C library libc-2.42.atz,
+  `PLATFORMS_TEST`: Linux's, WASI's and the browser's with a heap balance check; the hosted C library libc-hosted.atz,
   WASI's or the browser host's imports), and imports the modules of its triple and of its triple's architecture
   (`ARCH_OF`).
 
@@ -19,7 +19,7 @@ file; one with several (a library portable on both architectures, a test app run
 library of Linux and WASI) has a file per build, its name suffixed by the build (`vec-llvm-x86_64.atz`,
 `vec-llvm-wasm32.atz`; `box-test-x86_64-unknown-linux-gnu.atz`, `box-test-wasm32-unknown-wasi.atz`), and a module
 importing it gets the build its own build may import. An import of a module with no build the importer may import
-(a portable library importing a platform's module, a browser module importing libc-2.42.atz, a module of one
+(a portable library importing a platform's module, a browser module importing libc-hosted.atz, a module of one
 architecture importing a library of the other only) fails the generation, naming both. A sys-only module
 (`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`)."""
 
@@ -351,16 +351,16 @@ LIBS = {
         ("closure-llvm.atz", "closure", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "editor": [
-        ("editor-types.atz", "editor_types", (), (ARCH_WASM32,)),
-        ("editor-mem.atz", "editor_mem", (), (ARCH_WASM32,)),
-        ("editor-json.atz", "editor_json", (), (ARCH_WASM32,)),
-        ("editor-state.atz", "editor_state", (), (ARCH_WASM32,)),
-        ("vector-spline.atz", "vector_spline", (), (ARCH_WASM32,)),
-        ("editor-fit.atz", "editor_fit", (), (ARCH_WASM32,)),
-        ("raster-color.atz", "raster_color", (), (ARCH_WASM32,)),
-        ("raster-tiles.atz", "raster_tiles", (), (ARCH_WASM32,)),
-        ("raster-brush.atz", "raster_brush", (), (ARCH_WASM32,)),
-        ("image-png.atz", "image_png", (), (ARCH_WASM32,)),
+        ("editor-types.atz", "editor_types", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-mem.atz", "editor_mem", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-json.atz", "editor_json", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-state.atz", "editor_state", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("vector-spline.atz", "vector_spline", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-fit.atz", "editor_fit", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("raster-color.atz", "raster_color", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("raster-tiles.atz", "raster_tiles", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("raster-brush.atz", "raster_brush", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("image-png.atz", "image_png", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
 }
 
@@ -426,7 +426,7 @@ LINUX = {
         ("http-test-instrumented.atz", "test_app", (APP, True)),
         ("coverage-http.atz", "coverage_test", ()),
     ],
-    "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
+    "libc": [("libc-hosted.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
     "platform": [
         *HEAP_BALANCE_APPS,
         *[("heap-leak-test-" + route + ".atz", "heap_leak_test", (route,)) for route in HEAP_LEAK_ROUTES],
@@ -681,7 +681,8 @@ LINUX = {
 }
 
 WASI = {
-    "libc": [("libc-2.42.atz", "libc", ())],
+    "libc": [("libc-hosted.atz", "libc", ())],
+    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
     "platform": HEAP_BALANCE_APPS,
     "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
     "wasm32": [
@@ -825,9 +826,14 @@ def _entries():
 _ENTRIES = _entries()
 
 
+def builds_of(name):
+    """The builds of the registered module `name` (empty: it has none)."""
+    return _ENTRIES[name][3]
+
+
 def file_of(name, build):
     """The file of the build `build` of the module `name`."""
-    builds = _ENTRIES[name][3]
+    builds = builds_of(name)
     if len(builds) <= 1:
         return name
     return name.removesuffix(".atz") + "-" + build + ".atz"
