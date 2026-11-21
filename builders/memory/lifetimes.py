@@ -231,7 +231,8 @@ def _lkey(e, gen, level):
     return e.cat(to_str(e, gen), e.s(":"), to_str(e, level))
 
 
-def _lbinding(e, inner, lown, level, gen, id_, set_):
+def _lbinding(e, inner, lown, level, gen, id_, set_, tgen, tid):
+    """An owner binding: its level in its set (`gen`/`id` there) and its root in the tracker (`tgen`/`tid`)."""
     return mk(
         e,
         "lbinding",
@@ -241,6 +242,8 @@ def _lbinding(e, inner, lown, level, gen, id_, set_):
         p("gen", gen),
         p("id", id_),
         p("set", set_),
+        p("tgen", tgen),
+        p("tid", tid),
     )
 
 
@@ -280,41 +283,39 @@ def _at_view(e, lat):
     return acc(e, xx(e), lat, "lat_m", "view")
 
 
-def _lat_with_view(e, lat, view):
-    """The level type of `lat`'s set, level and under over `view` (a borrow type of the under) as its view."""
+def _lat_of(e, set_, level, under, view):
+    """The level type `L<level>(under)` of the set `set_` over `view` (a borrow type of the under) as its view."""
     return e.mb.as_(
-        mk(
-            e,
-            "lat",
-            p("set", _at_set(e, lat)),
-            p("level", _at_level(e, lat)),
-            p("under", _at_under(e, lat)),
-            p("view", view),
-        ),
+        mk(e, "lat", p("set", set_), p("level", level), p("under", under), p("view", view)),
         ty(e),
     )
+
+
+def _lat_with_view(e, lat, view):
+    """The level type of `lat`'s set, level and under over `view` (a borrow type of the under) as its view."""
+    return _lat_of(e, _at_set(e, lat), _at_level(e, lat), _at_under(e, lat), view)
 
 
 def _acquire(e, set_, gen, level):
     return e.call_m(set_, "acquire", e.rec(p("gen", gen), p("level", level)))
 
 
-def _release_m(e, set_, gen, level, id_, check, ret_inner):
-    return unwrap_m(
-        e,
-        e.call_m(
-            set_,
-            "release",
-            e.rec(
-                p("loc", loc(e)),
-                p("gen", gen),
-                p("level", level),
-                p("id", id_),
-                p("check", check),
-            ),
+def _release_er(e, set_, gen, level, id_, check):
+    return e.call_m(
+        set_,
+        "release",
+        e.rec(
+            p("loc", loc(e)),
+            p("gen", gen),
+            p("level", level),
+            p("id", id_),
+            p("check", check),
         ),
-        ret_inner,
     )
+
+
+def _release_m(e, set_, gen, level, id_, check, ret_inner):
+    return unwrap_m(e, _release_er(e, set_, gen, level, id_, check), ret_inner)
 
 
 def _event(e, set_, gen):
@@ -1273,60 +1274,6 @@ def _lset(e, x):
         ("live", e.map_type(str_(e), _live_t(e))),
     ]:
         x.append(e.method_impl(e.v("lset"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
-    method(
-        e,
-        x,
-        "lset",
-        "own",
-        ty(e),
-        ty(e),
-        e.mb.as_(mk(e, "lown", p("set", outer(e)), p("under", e.v("arg"))), ty(e)),
-    )
-    method(
-        e,
-        x,
-        "lset",
-        "at",
-        e.rec(p("index", int_t(e)), p("under", ty(e)), p("view", ty(e))),
-        ty(e),
-        e.seq(
-            e.if_only(
-                e.mb.operator_lt(a(e, "index"), e.int_of(0)),
-                e.mb.panic(
-                    e.cat(
-                        e.s("lifetimes: level "),
-                        to_str(e, a(e, "index")),
-                        e.s(" is negative"),
-                    )
-                ),
-            ),
-            e.if_only(
-                e.mb.operator_ge(a(e, "index"), in_(e, "count")),
-                e.mb.panic(
-                    e.cat(
-                        e.s("lifetimes: level "),
-                        to_str(e, a(e, "index")),
-                        e.s(" is beyond the set's "),
-                        to_str(e, in_(e, "count")),
-                        e.s(" levels"),
-                    )
-                ),
-            ),
-            e.ret(
-                e.mb.as_(
-                    mk(
-                        e,
-                        "lat",
-                        p("set", outer(e)),
-                        p("level", a(e, "index")),
-                        p("under", a(e, "under")),
-                        p("view", a(e, "view")),
-                    ),
-                    ty(e),
-                )
-            ),
-        ),
-    )
     # event(gen): a use, drop, bind or count change in generation `gen` closes any open fork/merge burst and makes
     # `gen` current in its function body (new bindings of that body join its current generation). A burst is never
     # split by another body's events: the compiler forks or merges one branch's bindings in one go.
@@ -1857,6 +1804,8 @@ def _lown(e, x):
             e.call_m(in_(e, "set"), "cur_gen", tm.scope_body(e)),
             e.call_m(in_(e, "set"), "next_id", e.tup()),
             in_(e, "set"),
+            e.call_m(borrows.tr(e), "cur_gen", tm.scope_body(e)),
+            e.call_m(borrows.tr(e), "next_id", e.tup()),
         ),
     )
     # An owner value outside a binding carries no level: dropping it drops the `under` value.
@@ -1889,6 +1838,12 @@ def _lbinding_impl(e, x):
     def set_():
         return in_(e, "set")
 
+    def tgen():
+        return in_(e, "tgen")
+
+    def tid():
+        return in_(e, "tid")
+
     x.append(
         e.impl_interface(
             e.v("lbinding"),
@@ -1897,6 +1852,7 @@ def _lbinding_impl(e, x):
                 "use",
                 e.seq(
                     _event(e, set_(), in_(e, "gen")),
+                    e.let("__tev", e.call_m(borrows.tr(e), "event", tgen())),
                     e.ret(
                         retag_use(
                             e,
@@ -1912,6 +1868,8 @@ def _lbinding_impl(e, x):
                                     p("gen", in_(e, "gen")),
                                     p("id", in_(e, "id")),
                                     p("set", in_(e, "set")),
+                                    p("tgen", tgen()),
+                                    p("tid", tid()),
                                 ),
                                 a(e, "code"),
                             ),
@@ -1925,6 +1883,8 @@ def _lbinding_impl(e, x):
                                 p("gen", in_(e, "gen")),
                                 p("id", in_(e, "id")),
                                 p("set", in_(e, "set")),
+                                p("tgen", tgen()),
+                                p("tid", tid()),
                             ),
                         )
                     ),
@@ -1934,25 +1894,63 @@ def _lbinding_impl(e, x):
                 "drop",
                 body(
                     e,
+                    # the level's release, the tracker's drop check and the inner drop are independent: the errors
+                    # of all of them are the drop's
+                    tm.gather_let(e, "__ldc"),
                     e.if_else(
                         e.fld(in_(e, "level"), "is_some"),
-                        e.seq(
-                            e.let(
-                                "__n",
-                                _release_m(
-                                    e,
-                                    set_(),
-                                    in_(e, "gen"),
-                                    e.fld(in_(e, "level"), "value"),
-                                    in_(e, "id"),
-                                    e.b(True),
-                                    code_t(e),
-                                ),
-                            )
+                        e.mb.labeled(
+                            "__ld_lr",
+                            e.seq(
+                                e.let(
+                                    "__n",
+                                    tm.unwrap_or(
+                                        e,
+                                        _release_er(
+                                            e,
+                                            set_(),
+                                            in_(e, "gen"),
+                                            e.fld(in_(e, "level"), "value"),
+                                            in_(e, "id"),
+                                            e.b(True),
+                                        ),
+                                        tm.fail_collect(e, "__ldc", e.mb.return_label("__ld_lr")),
+                                    ),
+                                )
+                            ),
                         ),
                         _event(e, set_(), in_(e, "gen")),
                     ),
-                    e.ret(bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
+                    e.mb.labeled(
+                        "__ld_rd",
+                        e.seq(
+                            e.let(
+                                "__rd",
+                                tm.unwrap_or(
+                                    e,
+                                    borrows.root_drop_er(
+                                        e,
+                                        tgen(),
+                                        tid(),
+                                        e.cat(e.s("dropped ("), ty_desc(e, in_(e, "lown")), e.s(")")),
+                                    ),
+                                    tm.fail_collect(e, "__ldc", e.mb.return_label("__ld_rd")),
+                                ),
+                            )
+                        ),
+                    ),
+                    tm.part_opt(
+                        e,
+                        "__ldc",
+                        "c",
+                        code_t(e),
+                        lambda fail: [
+                            e.let("c", tm.unwrap_or(e, bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e)), fail))
+                        ],
+                    ),
+                    tm.fail_gathered(e, "__ldc", borrows.fail_result(e, code_t(e))),
+                    tm.part_value(e, "c"),
+                    e.ret(e.eresult_ok(code_t(e), e.v("c"))),
                 ),
             ),
             p(
@@ -1969,6 +1967,8 @@ def _lbinding_impl(e, x):
                     ),
                     in_(e, "id"),
                     set_(),
+                    e.call_m(borrows.tr(e), "fork_gen", e.rec(p("src", tgen()), p("id", tid()))),
+                    tid(),
                 ),
             ),
             p(
@@ -1995,6 +1995,7 @@ def _lbinding_impl(e, x):
                         a(e, "others"),
                         "lbinding",
                     ),
+                    *merge_gen(e, borrows.tr(e), tgen(), tid(), a(e, "others"), "lbinding", "tgen", "mtgen"),
                     borrows.inner_merge(e, "__lmc"),
                     tm.fail_gathered(e, "__lmc", borrows.fail_result(e, binding_t(e))),
                     tm.part_value(e, "m"),
@@ -2009,6 +2010,8 @@ def _lbinding_impl(e, x):
                                 e.v("mgen"),
                                 in_(e, "id"),
                                 set_(),
+                                e.v("mtgen"),
+                                tid(),
                             ),
                         )
                     ),
@@ -2036,6 +2039,8 @@ def _lbinding_impl(e, x):
                         in_(e, "gen"),
                         in_(e, "id"),
                         in_(e, "set"),
+                        tgen(),
+                        tid(),
                     ),
                     a(e, "drop_modified"),
                 ),
@@ -2072,6 +2077,8 @@ def _luref(e, x):
             p("gen", in_(e, "gen")),
             p("id", in_(e, "id")),
             p("set", in_(e, "set")),
+            p("tgen", in_(e, "tgen")),
+            p("tid", in_(e, "tid")),
         )
     )
     self_type(
@@ -2083,6 +2090,7 @@ def _luref(e, x):
             e,
             [
                 asp_id(e, "field"),
+                asp_id(e, "set"),
                 drop_id(e),
                 asp_id(e, "bind"),
                 lv(e, "luref_m_id"),
@@ -2150,6 +2158,8 @@ def _luref(e, x):
                                         in_(e, "gen"),
                                         in_(e, "id"),
                                         in_(e, "set"),
+                                        in_(e, "tgen"),
+                                        in_(e, "tid"),
                                     ),
                                     e.b(True),
                                 ),
@@ -2160,13 +2170,27 @@ def _luref(e, x):
                             ),
                         ),
                     ),
-                    # the level reference is the owner's place's address
+                    # the level reference is the owner's place's address, carrying the owner binding's provenance
+                    # in its view (a shared borrow of the under rooted there, holding the cast's reservation):
+                    # leaving, escaping, being carried out of a block or passed to a call is checked for the level
+                    # reference as for the borrow
                     ret_m(
                         e,
                         ok_cve(
                             e,
                             borrows.ref_make_m(
-                                e, under(), a(e, "cv"), borrows.bk(e, False), a(e, "dest_type"), cve_t(e)
+                                e,
+                                under(),
+                                a(e, "cv"),
+                                borrows.bk(e, False),
+                                _lat_of(
+                                    e,
+                                    _at_set(e, a(e, "dest_type")),
+                                    e.v("lvl"),
+                                    under(),
+                                    borrows.level_view(e, under(), e.opt_none(ty(e)), in_(e, "tid"), in_(e, "tgen")),
+                                ),
+                                cve_t(e),
                             ),
                         ),
                     ),
@@ -2205,6 +2229,92 @@ def _luref(e, x):
         "luref",
         under,
         "lifetime reference: the value has no fields",
+    )
+    # Assigning an owner: refused while the binding is borrowed (a level reference derived from it is alive); the
+    # value (an owner value or one of the under, which converts to the owner type) is assigned as the under. The
+    # binding is read as it is now, not as the reference was loaded. Its level stays: what has it is the binding.
+    x.append(
+        e.impl_interface(
+            e.v("luref"),
+            e.mb.eval_aspect_set(),
+            p(
+                "set",
+                body(
+                    e,
+                    e.let(
+                        "__cur",
+                        e.match_of(
+                            tm.setter_get(e, in_(e, "setter")),
+                            "__g",
+                            None,
+                            p(
+                                "none",
+                                ret_m(
+                                    e,
+                                    err_cve(
+                                        e, loc(e), "assignment to a lifetime owner binding that is no longer in scope"
+                                    ),
+                                ),
+                            ),
+                            p("some", reinterpret(e, e.v("__g"), "lbinding")),
+                        ),
+                    ),
+                    # the drop check, the under's set and the value are independent: the errors of all of them are
+                    # the assignment's
+                    tm.gather_let(e, "__lsc"),
+                    e.mb.labeled(
+                        "__ls_rd",
+                        e.seq(
+                            e.let(
+                                "__rd",
+                                tm.unwrap_or(
+                                    e,
+                                    borrows.root_drop_er(
+                                        e,
+                                        e.call_m(e.v("__cur"), "tgen", e.tup()),
+                                        e.call_m(e.v("__cur"), "tid", e.tup()),
+                                        "reassigned",
+                                    ),
+                                    tm.fail_collect(e, "__lsc", e.mb.return_label("__ls_rd")),
+                                ),
+                            )
+                        ),
+                    ),
+                    e.let("us", tm.lookup(e, xx(e), under(), e.mb.eval_aspect_set())),
+                    e.if_only(
+                        e.not_(e.fld(e.v("us"), "is_some")),
+                        tm.fail_collect(e, "__lsc", e.seq())("lifetime owner: the value is not assignable"),
+                    ),
+                    tm.part_opt(
+                        e,
+                        "__lsc",
+                        "nv",
+                        cve_t(e),
+                        lambda fail: [
+                            e.if_only(e.not_(cve_has(e, a(e, "value"))), fail("assigned expression has no value")),
+                            e.let(
+                                "ov",
+                                tm.unwrap_or(e, cast_value(e, xx(e), loc(e), in_(e, "lown"), a(e, "value")), fail),
+                            ),
+                            e.let("nv", tm.unwrap_or(e, as_er(e, retag(e, e.v("ov"), under()), cve_t(e)), fail)),
+                        ],
+                    ),
+                    tm.fail_gathered(e, "__lsc", tm.fail_ret(e)),
+                    tm.part_value(e, "nv"),
+                    e.ret(
+                        bim(
+                            e,
+                            e.mb.eval_aspect_set(),
+                            "set",
+                            e.fld(e.v("us"), "value"),
+                            rec_xl(
+                                e, p("target", retag_m(e, a(e, "target"), under(), cve_t(e))), p("value", e.v("nv"))
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
     )
     x.append(
         e.impl_interface(
@@ -2722,7 +2832,7 @@ def _at_factory(e, x):
         x,
         TARGET,
         "c_at",
-        e.rec(p("set", e.v("lset")), p("index", int_t(e)), p("under", ty(e))),
+        e.rec(p("set", t(e, "lset")), p("index", int_t(e)), p("under", ty(e))),
         ty(e),
     )
     fn_impl(
@@ -2732,29 +2842,40 @@ def _at_factory(e, x):
         body(
             e,
             e.ret(
-                e.call_m(
+                _lat_of(
+                    e,
                     a(e, "set"),
-                    "at",
-                    e.rec(
-                        p("index", a(e, "index")),
-                        p("under", a(e, "under")),
-                        p(
-                            "view",
-                            borrows.lb(
-                                e,
-                                borrows.bk(e, False),
-                                a(e, "under"),
-                                e.opt_none(ty(e)),
-                                e.b(True),
-                                borrows.no_origin(e),
-                                borrows.empty_path(e),
-                                e.opt_none(int_t(e)),
-                            ),
-                        ),
+                    a(e, "index"),
+                    a(e, "under"),
+                    borrows.lb(
+                        e,
+                        borrows.bk(e, False),
+                        a(e, "under"),
+                        e.opt_none(ty(e)),
+                        e.b(True),
+                        borrows.no_origin(e),
+                        borrows.empty_path(e),
+                        e.opt_none(int_t(e)),
                     ),
                 )
             ),
         ),
+    )
+    # `at_view({set, index, under, view})`: the level type over a given view (a borrow carrying a root's provenance:
+    # destructor.atz's cast of an owned binding's reference to a level type), for host code.
+    fn_def(
+        e,
+        x,
+        TARGET,
+        "c_at_view",
+        e.rec(p("set", t(e, "lset")), p("index", int_t(e)), p("under", ty(e)), p("view", ty(e))),
+        ty(e),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_at_view",
+        body(e, e.ret(_lat_of(e, a(e, "set"), a(e, "index"), a(e, "under"), a(e, "view")))),
     )
     fail = tm.fail_ret(e)
 
@@ -2795,29 +2916,111 @@ def _at_factory(e, x):
         (
             "rec",
             [
-                ("set", ("obj", e.lower(e.v("lset")))),
+                ("set", ("obj", e.lower(t(e, "lset")))),
                 ("index", "int"),
                 ("under", "type"),
             ],
         ),
         check=at_check,
     )
-    tm.const_factory(
+
+
+def _level_objs(e, x):
+    """The owner and level objects, over the finished set type and the borrow layer (the tracker an owner binding
+    is a root in, the borrow types a level reference's view is one of)."""
+    gen_id = [p("gen", int_t(e)), p("id", int_t(e)), p("set", t(e, "lset"))]
+    def_iface(e, x, "lown_m", p("set", t(e, "lset")), p("under", ty(e)))
+    # an owner binding's root in the tracker: its generation and id there
+    tgen_id = [p("tgen", int_t(e)), p("tid", int_t(e))]
+    def_iface(
         e,
         x,
-        "at_b",
-        "lifetimes.at",
-        e.v("c_at"),
-        (
-            "rec",
-            [
-                ("set", ("obj", e.lower(e.v("lset")))),
-                ("index", "int"),
-                ("under", "type"),
-            ],
-        ),
-        check=at_check,
+        "luref_m",
+        p("lown", ty(e)),
+        p("inner", binding_t(e)),
+        p("setter", setter_t(e)),
+        p("level", borrows.opt_int_t(e)),
+        *gen_id,
+        *tgen_id,
     )
+    def_obj(
+        e,
+        x,
+        "lown",
+        "lifetime owner type",
+        e.rec(p("set", t(e, "lset")), p("under", ty(e))),
+    )
+    def_obj(
+        e,
+        x,
+        "lbinding",
+        "lifetime owner binding",
+        e.rec(
+            p("inner", binding_t(e)),
+            p("lown", ty(e)),
+            p("level", borrows.opt_int_t(e)),
+            *gen_id,
+            *tgen_id,
+        ),
+    )
+    def_obj(
+        e,
+        x,
+        "lsetter",
+        "lifetime owner binding setter",
+        e.rec(
+            p("setter", setter_t(e)),
+            p("lown", ty(e)),
+            p("level", borrows.opt_int_t(e)),
+            *gen_id,
+            *tgen_id,
+        ),
+    )
+    def_obj(
+        e,
+        x,
+        "luref",
+        "lifetime reference type",
+        e.rec(
+            p("lown", ty(e)),
+            p("inner", binding_t(e)),
+            p("setter", setter_t(e)),
+            p("level", borrows.opt_int_t(e)),
+            *gen_id,
+            *tgen_id,
+        ),
+    )
+    def_obj(
+        e,
+        x,
+        "lat",
+        "lifetime level type",
+        e.rec(p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e))),
+    )
+    def_obj(
+        e,
+        x,
+        "latb",
+        "lifetime level binding",
+        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *gen_id),
+    )
+    def_obj(
+        e,
+        x,
+        "latsetter",
+        "lifetime level binding setter",
+        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *gen_id),
+    )
+    for f, ft in [
+        ("inner", binding_t(e)),
+        ("level", borrows.opt_int_t(e)),
+        ("gen", int_t(e)),
+        ("tgen", int_t(e)),
+        ("tid", int_t(e)),
+    ]:
+        x.append(e.method_impl(e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+    for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
+        x.append(e.method_impl(e.v("latb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
 
 
 def module(e, variant="public"):
@@ -2862,103 +3065,10 @@ def module(e, variant="public"):
             p("open_merge_pick", int_t(e)),
         ),
     )
-    gen_id = [p("gen", int_t(e)), p("id", int_t(e)), p("set", t(e, "lset"))]
-    def_iface(e, x, "lown_m", p("set", t(e, "lset")), p("under", ty(e)))
     def_iface(e, x, "lat_m", p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e)))
-    def_iface(
-        e,
-        x,
-        "luref_m",
-        p("lown", ty(e)),
-        p("inner", binding_t(e)),
-        p("setter", setter_t(e)),
-        p("level", borrows.opt_int_t(e)),
-        *gen_id,
-    )
-    def_obj(
-        e,
-        x,
-        "lown",
-        "lifetime owner type",
-        e.rec(p("set", t(e, "lset")), p("under", ty(e))),
-    )
-    def_obj(
-        e,
-        x,
-        "lbinding",
-        "lifetime owner binding",
-        e.rec(
-            p("inner", binding_t(e)),
-            p("lown", ty(e)),
-            p("level", borrows.opt_int_t(e)),
-            *gen_id,
-        ),
-    )
-    def_obj(
-        e,
-        x,
-        "lsetter",
-        "lifetime owner binding setter",
-        e.rec(
-            p("setter", setter_t(e)),
-            p("lown", ty(e)),
-            p("level", borrows.opt_int_t(e)),
-            *gen_id,
-        ),
-    )
-    def_obj(
-        e,
-        x,
-        "luref",
-        "lifetime reference type",
-        e.rec(
-            p("lown", ty(e)),
-            p("inner", binding_t(e)),
-            p("setter", setter_t(e)),
-            p("level", borrows.opt_int_t(e)),
-            *gen_id,
-        ),
-    )
-    def_obj(
-        e,
-        x,
-        "lat",
-        "lifetime level type",
-        e.rec(p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e))),
-    )
-    def_obj(
-        e,
-        x,
-        "latb",
-        "lifetime level binding",
-        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *gen_id),
-    )
-    def_obj(
-        e,
-        x,
-        "latsetter",
-        "lifetime level binding setter",
-        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *gen_id),
-    )
-    for f, ft in [
-        ("inner", binding_t(e)),
-        ("level", borrows.opt_int_t(e)),
-        ("gen", int_t(e)),
-    ]:
-        x.append(e.method_impl(e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
-    for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
-        x.append(e.method_impl(e.v("latb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     _borrow_fns(e, x)
     _lset(e, x)
     _lset_borrows(e, x)
-    _lown(e, x)
-    _lbinding_impl(e, x)
-    _luref(e, x)
-    _lat(e, x)
-    # `lifetimes.own({set, under})`: the owning type of a set, as a host function (`lifetimes.at` is the borrow
-    # layer's, below: a level type's view is a borrow type).
-    fn_def(e, x, TARGET, "c_own", e.rec(p("set", t(e, "lset")), p("under", ty(e))), ty(e))
-    fn_impl(e, x, "c_own", body(e, e.ret(e.call_m(a(e, "set"), "own", a(e, "under")))))
     # The set and type factories as const functions (constants in, constants out); the host functions (`h_set`...)
     # are for host code.
     fail = tm.fail_ret(e)
@@ -2976,21 +3086,11 @@ def module(e, variant="public"):
             )
         ],
     )
-
-    tm.const_factory(
-        e,
-        x,
-        "own_b",
-        "lifetimes.own",
-        e.v("c_own"),
-        ("rec", [("set", ("obj", e.lower(t(e, "lset")))), ("under", "type")]),
-    )
     x.append(e.finish(e.v("d")))
     x.append(
         e.ret(
             e.rec(
                 p("set", e.fld(e.v("set_b"), "func")),
-                p("own", e.fld(e.v("own_b"), "func")),
                 p("h_set", e.v("c_set")),
                 p("lat_m", t(e, "lat_m")),
                 p("lat_m_id", e.v("lat_m_id")),
@@ -3006,8 +3106,11 @@ def module(e, variant="public"):
     x2.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(e, x2)
     x2.append(e.let("k1", e.lower(e.mb.seq(x))))
-    for n in ["set", "lat_m", "lat_m_id", "lset", "own", "h_set"]:
+    for n in ["set", "lat_m_id", "h_set"]:
         x2.append(e.let(n, e.fld(e.v("k1"), n)))
+    # the level interface and the set type, as the sets' module names them (`t(e, name)`)
+    for n in ["lat_m", "lset"]:
+        x2.append(e.let(n, e.rec(p("type", e.fld(e.v("k1"), n)))))
     x2.append(
         e.let(
             "tracker",
@@ -3020,17 +3123,36 @@ def module(e, variant="public"):
     x2.append(e.option_type_let())
     borrows.defs(e, x2)
     borrows.build(e, x2)
+    _level_objs(e, x2)
+    _lown(e, x2)
+    _lbinding_impl(e, x2)
+    _luref(e, x2)
+    _lat(e, x2)
+    # `lifetimes.own({set, under})`: the owning type of a set, as a host function (`lifetimes.at` is the borrow
+    # layer's, below: a level type's view is a borrow type).
+    fn_def(e, x2, TARGET, "c_own", e.rec(p("set", t(e, "lset")), p("under", ty(e))), ty(e))
+    fn_impl(
+        e, x2, "c_own", body(e, e.ret(e.mb.as_(mk(e, "lown", p("set", a(e, "set")), p("under", a(e, "under"))), ty(e))))
+    )
+    tm.const_factory(
+        e,
+        x2,
+        "own_b",
+        "lifetimes.own",
+        e.v("c_own"),
+        ("rec", [("set", ("obj", e.lower(t(e, "lset")))), ("under", "type")]),
+    )
     borrows.func_builder(e, x2)
     _at_factory(e, x2)
     x2.append(e.let("at", e.fld(e.v("at_b"), "func")))
+    x2.append(e.let("own", e.fld(e.v("own_b"), "func")))
     x2.append(e.finish(e.v("d")))
     # The level API: the level types' interface (its id for dispatch tables) and the set type a level names.
     level_exports = [
         ("at", "at"),
+        ("at_view", "c_at_view"),
         ("own", "own"),
-        ("level_m", "lat_m"),
         ("level_m_id", "lat_m_id"),
-        ("set_t", "lset"),
     ]
     x2.append(
         e.ret(
@@ -3044,6 +3166,8 @@ def module(e, variant="public"):
                 p("output", e.fld(e.v("output_b"), "func")),
                 p("call_of", e.fld(e.v("call_of_b"), "func")),
                 *[p(n, e.v(local)) for n, local in level_exports],
+                p("level_m", t(e, "lat_m")),
+                p("set_t", t(e, "lset")),
                 *borrows.exports(e),
             )
         )

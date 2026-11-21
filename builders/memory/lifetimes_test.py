@@ -1,13 +1,18 @@
-"""lifetimes-test.atz / lifetimes-test-err.atz: llvm apps exercising lifetimes.atz. The app binds two owners, gives the
-earlier one level 0 and the later one level 1 (so drops happen in descending level order) and prints `ok`; the err
-module assigns the levels the other way round, so the level-0 owner is dropped while the level-1 owner is alive,
-which must fail to compile."""
+"""lifetimes-test.atz / lifetimes-test-err*.atz: llvm apps exercising lifetimes.atz. The app binds two owners, gives the
+earlier one level 0 and the later one level 1 (so drops happen in descending level order) and prints `ok`; before
+that it takes a level reference to the first owner in a block, uses it there and reassigns the owner after the block
+(the reference, a borrow of the owner binding, has dropped). ERR assigns the levels the other way round, so the
+level-0 owner is dropped while the level-1 owner is alive; ERR_REASSIGN reassigns an owner while a level reference
+derived from it is bound; ERR_RETURN returns a level reference to a function-local owner from a plain function: each
+must fail to compile (the ERR modes log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
 from ..apps import llvm_setup
 from .. import target_mb as tm
 
 ERR = "err"
+ERR_REASSIGN = "err_reassign"
+ERR_RETURN = "err_return"
 
 
 def _lo(e, name):
@@ -111,12 +116,19 @@ def module(e, mode):
             e.let("b", e.mb.as_(malloc(16), _lo(e, "own"))),
         ]
 
+    def free(ref):
+        return e.call(e.lower(e.fld(e.v("c"), "free")), e.mb.as_(ref, _lo(e, "t_pv")))
+
     if mode == APP:
         # a (declared first, dropped last) is the longer-lived level 0; b is level 1.
         flag = e.v("flag")
         body = e.seq(
             e.let("flag", e.mb.as_(e.n(0), _lo(e, "t_i32"))),
             *owners(),
+            # a level reference to a in a block, used there (the block freed through it): it drops at the block's
+            # end, so a can be reassigned after
+            e.mb.labeled("scoped", e.seq(e.let("s0", e.mb.as_(e.v("a"), _lo(e, "L0"))), free(e.v("s0")))),
+            e.mb.set(e.v("a"), e.mb.as_(malloc(16), _lo(e, "own"))),
             e.let("r0", e.mb.as_(e.v("a"), _lo(e, "L0"))),
             e.let("r1", e.mb.as_(e.v("b"), _lo(e, "L1"))),
             # an early exit: its cleanup chain drops forked bindings speculatively, which must not disturb the check
@@ -133,8 +145,8 @@ def module(e, mode):
             ),
             e.call(_lo(e, "use_ref"), e.mb.as_(e.v("b"), _lo(e, "L1"))),
             # references act as their underlying type; the owners have no destroy, so the app frees both blocks
-            e.call(e.lower(e.fld(e.v("c"), "free")), e.mb.as_(e.v("r1"), _lo(e, "t_pv"))),
-            e.call(e.lower(e.fld(e.v("c"), "free")), e.mb.as_(e.v("r0"), _lo(e, "t_pv"))),
+            free(e.v("r1")),
+            free(e.v("r0")),
             e.call(e.lower(e.fld(e.v("c"), "puts")), _lo(e, "s_ok")),
             e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32"))),
         )
@@ -153,13 +165,30 @@ def module(e, mode):
             )
         )
         top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
-    elif mode == ERR:
-        # b (dropped first) is given the longer level 0 while a keeps level 1: dropping b violates the order.
-        body = e.seq(
-            *owners(),
-            e.let("r0", e.mb.as_(e.v("b"), _lo(e, "L0"))),
-            e.let("r1", e.mb.as_(e.v("a"), _lo(e, "L1"))),
-        )
+    elif mode in (ERR, ERR_REASSIGN, ERR_RETURN):
+        ty = e.v("void_fn_t")
+        if mode == ERR:
+            # b (dropped first) is given the longer level 0 while a keeps level 1: dropping b violates the order.
+            body = e.seq(
+                *owners(),
+                e.let("r0", e.mb.as_(e.v("b"), _lo(e, "L0"))),
+                e.let("r1", e.mb.as_(e.v("a"), _lo(e, "L1"))),
+            )
+        elif mode == ERR_REASSIGN:
+            # a is reassigned while r0, a level reference derived from it, is bound (and used after)
+            body = e.seq(
+                *owners(),
+                e.let("r0", e.mb.as_(e.v("a"), _lo(e, "L0"))),
+                e.mb.set(e.v("a"), e.mb.as_(malloc(16), _lo(e, "own"))),
+                free(e.v("r0")),
+            )
+        else:
+            # the level reference to o, an owner of the function's own, is the function's result
+            ty = e.call(
+                e.fld(e.v("llvm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("L0"))),
+            )
+            body = e.seq(e.let("o", e.mb.as_(malloc(16), _lo(e, "own"))), e.ret(e.mb.as_(e.v("o"), _lo(e, "L0"))))
         top.append(
             e.let(
                 "bad",
@@ -169,7 +198,7 @@ def module(e, mode):
                         e.p("mod", e.v("ll")),
                         e.p("name", e.s("bad")),
                         e.p("params", e.tup()),
-                        e.p("ty", e.v("void_fn_t")),
+                        e.p("ty", ty),
                         e.p("body", e.stage(body)),
                     ),
                 ),

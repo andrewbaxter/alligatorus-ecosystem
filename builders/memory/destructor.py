@@ -163,6 +163,7 @@ from .borrows import (
     is_owner_over,
     lb,
     lb_acc,
+    level_view,
     ref_make_er,
     ref_make_m,
     lunion_dispatch,
@@ -2156,28 +2157,24 @@ def _oref(e, x):
                             retag_m(
                                 e,
                                 e.v("uc"),
-                                e.call_m(
-                                    e.v("ls"),
-                                    "at",
-                                    e.rec(
-                                        p("index", e.v("ll")),
-                                        p("under", e.v("lu")),
-                                        p(
-                                            "view",
-                                            lb(
-                                                e,
-                                                bk(e, False),
-                                                e.v("lu"),
-                                                e.if_else(
-                                                    is_equal(e, xx(e), _ref_under(e), e.v("lu")),
-                                                    e.opt_some(ty(e), in_(e, "owned")),
-                                                    e.opt_none(ty(e)),
-                                                ),
-                                                e.b(True),
-                                                origin_of(e, in_(e, "id"), in_(e, "gen")),
-                                                empty_path(e),
-                                                cast_held(e, bk(e, False), in_(e, "id"), empty_path(e)),
+                                hf_rec(
+                                    e,
+                                    "c_at_view",
+                                    p("set", e.v("ls")),
+                                    p("index", e.v("ll")),
+                                    p("under", e.v("lu")),
+                                    p(
+                                        "view",
+                                        level_view(
+                                            e,
+                                            e.v("lu"),
+                                            e.if_else(
+                                                is_equal(e, xx(e), _ref_under(e), e.v("lu")),
+                                                e.opt_some(ty(e), in_(e, "owned")),
+                                                e.opt_none(ty(e)),
                                             ),
+                                            in_(e, "id"),
+                                            in_(e, "gen"),
                                         ),
                                     ),
                                 ),
@@ -3229,7 +3226,7 @@ def module(e, variant="public"):
     # The borrow machinery is lifetimes.atz's: its tracker, hooks, borrow objects and interfaces are bound here under
     # the names the shared builders (borrows.py) use.
     bind_exports(e, x, e.v("lifetimes"))
-    for n in ["ref", "mut"]:
+    for n in ["ref", "mut", "at_view"]:
         x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))
     # The lifetime levels (lifetimes.atz's sets): the level type interface `lat_m`, the set type, a binding's level
     # (`lvl`: a record per set it has a level in: set, level, generation and id there) and an aggregate's floor (the

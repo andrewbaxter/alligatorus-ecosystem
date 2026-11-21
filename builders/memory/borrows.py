@@ -640,6 +640,22 @@ def promote_m(e, origin, held, path, kind, how, ret_inner):
     )
 
 
+def level_view(e, under, owned, root, gen):
+    """The view of a level reference cast from a root binding's reference (lifetimes.atz's owner binding,
+    destructor.atz's owned binding): a shared borrow of `under` (`owned`: the root's owned type when `under` is its
+    under, an option) rooted at binding `root` of generation `gen`, holding the cast's reservation."""
+    return lb(
+        e,
+        bk(e, False),
+        under,
+        owned,
+        e.b(True),
+        origin_of(e, root, gen),
+        empty_path(e),
+        cast_held(e, bk(e, False), root, empty_path(e)),
+    )
+
+
 def reservation_end(e, typ):
     """Statement: the reservation the borrow type `typ` holds ends (nothing when it holds none): its value is consumed
     by host code deriving another borrow from its provenance (which registers its own when bound)."""
@@ -1846,7 +1862,7 @@ def _host_fns(e, x):
                     and_b(
                         e,
                         has_b(e, xx(e), e.v("rt"), drop_i(e)),
-                        e.not_(has_b(e, xx(e), e.v("rt"), e.lower(e.v("lat_m")))),
+                        e.not_(has_b(e, xx(e), e.v("rt"), lt(e, "lat_m"))),
                     ),
                 ),
                 tm.fail_err(
@@ -1867,20 +1883,21 @@ def _host_fns(e, x):
     )
 
 
-def merge_gen(e, set_, self_gen, self_id, others, obj):
-    """Statements binding `mgen`, the generation a merged binding continues in, in the lifetime set `set_`: from a
-    branch that did not drop it, this one first."""
+def merge_gen(e, set_, self_gen, self_id, others, obj, gen_method="gen", name="mgen"):
+    """Statements binding `name` (`mgen`), the generation a merged binding continues in, in the lifetime set `set_`:
+    from a branch that did not drop it, this one first (`gen_method` the `obj` method reading a branch's generation
+    there)."""
     return [
-        e.let("cands", e.list_new(int_t(e))),
-        e.push(e.v("cands"), self_gen),
+        e.let(name + "_cands", e.list_new(int_t(e))),
+        e.push(e.v(name + "_cands"), self_gen),
         e.foreach(
             others,
             "o2",
-            e.push(e.v("cands"), e.call_m(reinterpret(e, e.v("o2"), obj), "gen", e.tup())),
+            e.push(e.v(name + "_cands"), e.call_m(reinterpret(e, e.v("o2"), obj), gen_method, e.tup())),
         ),
         e.let(
-            "mgen",
-            e.call_m(set_, "merge_gen", e.rec(p("gens", e.v("cands")), p("id", self_id))),
+            name,
+            e.call_m(set_, "merge_gen", e.rec(p("gens", e.v(name + "_cands")), p("id", self_id))),
         ),
     ]
 

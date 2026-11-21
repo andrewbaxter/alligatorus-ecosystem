@@ -468,6 +468,8 @@ LINUX = {
     "memory": [
         ("lifetimes-test.atz", "lifetimes_test", (APP,)),
         ("lifetimes-test-err.atz", "lifetimes_test", ("err",)),
+        ("lifetimes-test-err-reassign.atz", "lifetimes_test", ("err_reassign",)),
+        ("lifetimes-test-err-return.atz", "lifetimes_test", ("err_return",)),
         ("destructor-test.atz", "destructor_test", (APP,)),
         ("destructor-test-err.atz", "destructor_test", ("err",)),
         ("destructor-test-err-loan.atz", "destructor_test", ("err_loan",)),
