@@ -116,7 +116,10 @@ def module(e, route):
             "look",
             ["n"],
             "look_fn_t",
-            e.seq(e.let("r", io.resolve(k.cstr("s_host"), i32(80), k.num(5000, "t_u64")))),
+            e.seq(
+                e.let("h", io.text_buf("s_host")),
+                e.let("r", io.resolve(v("h"), k.num(80, "t_u16"), k.num(5000, "t_u64"))),
+            ),
         )
         body = [tasks.spawn(e, k, "look", i32(0)), e.let("left", io.ex("run", e.tup()))]
     else:

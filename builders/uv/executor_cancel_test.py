@@ -138,10 +138,11 @@ def module(e, mode=APP):
         check(k.eq(io.read(v("r2"), v("buf"), usize(0), usize(16)), e.n(1))),
         # file operations dropped while the thread pool may run them: cancelled, the file closing after them
         e.seq(
+            let("dot", io.text_buf("s_dot")),
             let(
                 "df",
                 e.match_of(
-                    io.open(k.cstr("s_dot"), k.lof("uv", "o_rdonly"), i32(0)),
+                    io.open(v("dot"), k.lof("uv", "o_rdonly"), i32(0)),
                     "f",
                     None,
                     p("file", e.call(e.fld(v("f"), "move"), e.tup())),
@@ -153,11 +154,14 @@ def module(e, mode=APP):
                 # mutably)
                 let("pbuf", io.ex("buf_new", usize(4096))),
                 let("pr", io.ex("fs_read", v("df"), v("buf"), usize(0), usize(16), k.num(0, "t_i64"))),
-                let("pp", io.ex("fs_realpath", k.cstr("s_dot"), v("pbuf"))),
+                let("pp", io.ex("fs_realpath", v("dot"), v("pbuf"))),
             ),
         ),
         # an open never taken closes with its operation
-        e.seq(let("un", io.ex("fs_open", k.cstr("s_dot"), k.lof("uv", "o_rdonly"), i32(0)))),
+        e.seq(
+            let("dot2", io.text_buf("s_dot")),
+            let("un", io.ex("fs_open", v("dot2"), k.lof("uv", "o_rdonly"), i32(0))),
+        ),
         # a stdout write never awaited still goes out
         e.seq(
             let("swb", io.text_buf("s_unawaited")),

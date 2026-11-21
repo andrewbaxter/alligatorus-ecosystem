@@ -109,15 +109,17 @@ class Io:
         return self.await_pending("event_wait", self.ex("event_wait", event))
 
     def open(self, path, flags, mode):
-        """Opens `path`: an `ex.opened` union, `file` the owned file or `err` the status."""
+        """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `err` `uv.e_inval`): an `ex.opened`
+        union, `file` the owned file or `err` the status."""
         k = self.k
         return self._await(
             k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode)
         )
 
     def resolve(self, host, port, ms):
-        """Resolves `host` (a NUL-terminated name or address) and `port` within `ms` milliseconds: an `ex.resolved`
-        union, `addrs` the owned address list or `err` the status (`uv.e_timedout` past the deadline)."""
+        """Resolves `host` (a text: a byte vec, borrowed, a name or address; one holding a NUL byte is `err`
+        `uv.e_inval`) and `port` (a u16) within `ms` milliseconds: an `ex.resolved` union, `addrs` the owned address
+        list or `err` the status (`uv.e_timedout` past the deadline)."""
         k = self.k
         return self._await(
             k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", host, port, ms)
@@ -152,7 +154,8 @@ class Io:
         return self.await_pending("fs_read", self.ex("fs_read", file, buf, at, len_, offset))
 
     def realpath(self, path, buf):
-        """The canonical form of `path` into `buf` (which must hold it with its NUL): its length or an error."""
+        """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buf`
+        (which must hold it with its NUL): its length or an error."""
         return self.await_pending("fs_realpath", self.ex("fs_realpath", path, buf))
 
     def stdout(self, buf, at, len_):

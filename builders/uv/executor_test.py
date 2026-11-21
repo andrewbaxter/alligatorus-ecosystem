@@ -64,7 +64,14 @@ def module(e, mode=APP):
         return k.num(n, "t_i32")
 
     def open_(path, flags):
-        return io.open(k.cstr(path), flags, i32(0o644))
+        """The text dependency `path` opened (the text as an owned buffer bound for the call)."""
+        return e.mb.labeled(
+            "__op",
+            e.seq(
+                let("__opb", io.text_buf(path)),
+                e.mb.return_to("__op", io.open(v("__opb"), flags, i32(0o644))),
+            ),
+        )
 
     def must_open(name, path, flags):
         """Binds `name` to the file `path` opens; an error ends the run (a failed check, then a trap)."""
