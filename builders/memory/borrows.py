@@ -1664,22 +1664,22 @@ def _host_fns(e, x):
             ),
         )
 
-    def need_place(under):
-        """Statement (in h_wrap): the error when the owned result (an `under` value; `rt` its owner type) is not a
-        place (a borrow-result method's body yielding an owned value by value, a temporary): a borrow needs a place.
-        What is a place is then `make`'s, whose own errors are the target's refusals."""
-        return e.if_only(
-            e.not_(ref_is_place(e, under, a(e, "r"))),
-            tm.fail_err(
-                e,
-                loc(e),
-                e.cat(
-                    e.s("borrow: "),
-                    ty_desc(e, e.v("rt")),
-                    e.s(" reached through a reference is not a place (a temporary): a borrow needs a place"),
-                ),
+    def not_place_err():
+        """Statement (in h_wrap): the error for an owned result (`rt` its owner type) that is not a place (a
+        borrow-result method's body yielding an owned value by value, a temporary): a borrow needs a place. Asked
+        (`ref_is_place`) before `make`, whose own errors are then the target's refusals."""
+        return tm.fail_err(
+            e,
+            loc(e),
+            e.cat(
+                e.s("borrow: "),
+                ty_desc(e, e.v("rt")),
+                e.s(" reached through a reference is not a place (a temporary): a borrow needs a place"),
             ),
         )
+
+    def need_place(under):
+        return e.if_only(e.not_(ref_is_place(e, under, a(e, "r"))), not_place_err())
 
     fn_impl(
         e,
