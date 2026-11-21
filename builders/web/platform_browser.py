@@ -11,11 +11,10 @@ The build builds the browser's C runtime (crt-browser.atz: the C library's core,
 `crt/build.sh`) and compiles the llvm module's IR, both under the triple and its data layout, with the host's `clang`
 for `wasm32-unknown-unknown` (`CC`: the C runtime's files are freestanding, `-nostdinc`, so the wrapper's host
 headers are never searched), and links them with `wasm-ld` itself (the host clang's wrapper would hand the link the
-host's dynamic linker) and compiler-rt's wasm32 builtins (musl's `strtod` scans in `long double`, which wasm32's is
-f128, whose arithmetic is compiler-rt's). The builtins archive is the WASI driver's (`RUNTIME_DRIVER`,
-`wasm32-unknown-wasi-clang`, the driver platform-wasi.atz compiles with, which carries compiler-rt for wasm32 in its
-resource dir: `-print-file-name` yields the archive's path), so the build reads nothing from the environment but
-PATH: the builtins have no system dependence, so the archive built for WASI serves the browser. The heap check's
+host's dynamic linker). The link takes nothing from outside the build: the C runtime includes compiler-rt's
+builtins (musl's `strtod` scans in `long double`, which wasm32's is f128, whose arithmetic is theirs; `i128`
+arithmetic too), compiled from pinned sources (compiler_rt.py) rather than linked from the toolchain's archive, so
+the shipped module depends on no library path of the environment. The heap check's
 layer (platform-browser-heapcheck.atz, the test layer of every browser app but the production ones: the `heapcheck`
 variant) links crt-browser-heapcheck.atz instead, whose `heap_live()` export counts the app's live heap blocks, and
 compiles the IR through `opt -O2` with the heap functions disabled as library functions and `llc` (as
@@ -30,9 +29,10 @@ lowers an aggregate return to multivalue): the app's IR, the C runtime's llvm co
 -target-abi`) and its C (musl and dlmalloc through clang's cc1 option `-target-abi`, `-Xclang`) are all compiled
 under it, so an aggregate crosses any boundary inside the module the same way, and an export to the host (a webidl
 hook's option pair) returns several wasm results, an iterable in JS, instead of writing it to linear memory through
-a pointer. compiler-rt's builtins are the one object set not compiled here; every function of the archive takes and
-yields scalars (integers, floats, pointers: an `i128` or `f128` passes as a pair of `i64`, by the multivalue
-feature's lowering, the same under both ABIs), so the ABI name does not reach them. The module keeps its DWARF line
+a pointer. The ABI reaches 128-bit scalars too: an `i128` or `f128` result (the compiler-rt builtins LLVM and musl
+call) is a pair of `i64` results under it, written through a pointer under the default ABI, which is why the
+toolchain's compiler-rt archive (compiled under the default one) is not linked and the builtins are compiled here
+with the rest. The module keeps its DWARF line
 table, whose lines are frame indices plus one; srcmap-wasm.atz then turns that table into the map (a segment per row
 at the row's offset in the module: the code section's payload offset plus the row's address; a row of another file,
 of line 0 or ending a sequence ends a range), strips the DWARF and names the map in the module's `sourceMappingURL`
@@ -66,11 +66,6 @@ TARGET = ["--target=wasm32-unknown-unknown", "-O2"]
 # The heap functions the heap check's optimizer does not know as library functions.
 HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
 
-# The library the link takes after the module, compiler-rt's wasm32 builtins, and the driver whose resource dir has
-# it (the module's doc).
-RUNTIME_LIB = "libclang_rt.builtins-wasm32.a"
-RUNTIME_DRIVER = "wasm32-unknown-wasi-clang"
-
 # The entry point the loader calls.
 ENTRY = "_start"
 
@@ -78,9 +73,8 @@ ENTRY = "_start"
 MV_ABI = "experimental-mv"
 
 # The build (`sh -c`, its arguments the driver, then the link's libraries; the target in the environment): the C
-# runtime's objects (crt/build.sh, under the ABI), app.ll's object, then them linked into linked.wasm with the
-# builtins archive the runtime driver names. The app's IR compiled by the driver (the ABI through `-Xclang`, a cc1
-# option), or (the heap check) by `opt` and `llc`.
+# runtime's objects (crt/build.sh, under the ABI), app.ll's object, then them linked into linked.wasm. The app's IR
+# compiled by the driver (the ABI through `-Xclang`, a cc1 option), or (the heap check) by `opt` and `llc`.
 APP_CC = f'"$cc" $TARGET -Xclang -target-abi -Xclang {MV_ABI} -c app.ll -o app.o'
 APP_HEAPCHECK = (
     "opt -O2 " + " ".join("-disable-builtin=" + f for f in HEAP_FNS) + " app.ll -o app.bc\n"
@@ -91,8 +85,7 @@ cc="$1"
 shift
 sh crt/build.sh "$cc" {MV_ABI} $TARGET
 {{app}}
-rt="$({RUNTIME_DRIVER} -print-file-name={RUNTIME_LIB})"
-wasm-ld --no-entry --export-table --export=__wasm_call_ctors app.o crt/obj/*.o "$@" "$rt" -o linked.wasm
+wasm-ld --no-entry --export-table --export=__wasm_call_ctors app.o crt/obj/*.o "$@" -o linked.wasm
 """
 
 # The linked module's map, named in it by its sourceMappingURL, and the map's one source (the frame sidecar).

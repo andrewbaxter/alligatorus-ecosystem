@@ -11,11 +11,13 @@ the memory past its initial size, which `sbrk(0)` yields; it cannot shrink) and 
 one has the `no-builtins` attribute, so LLVM does not turn its body into a call of itself.
 
 The rest is upstream C, fetched at pinned versions: Doug Lea's dlmalloc (malloc.c 2.8.6, configured by its macros
-for `sbrk` alone: no mmap, no trimming, 64 KiB pages, no stats, no locks, `ABORT` a trap) and musl's (v1.2.5) libm
-functions LLVM lowers to library calls, its `strtod` and what they use. musl has no wasm32 architecture: its
+for `sbrk` alone: no mmap, no trimming, 64 KiB pages, no stats, no locks, `ABORT` a trap), musl's (v1.2.5) libm
+functions LLVM lowers to library calls, its `strtod` and what they use, and compiler-rt's builtins (compiler_rt.py:
+LLVM's runtime functions for `i128` and f128 arithmetic, compiled here, under the module's ABI, rather than linked
+from the toolchain's archive, which is compiled under the default one). musl has no wasm32 architecture: its
 architecture headers are generated here for wasm32's ILP32 (the floating types from the compiler's own predefined
 macros), `bits/alltypes.h` by musl's own `tools/mkalltypes.sed` in the build, and the system call headers declare no
-call (the browser has none).
+call (the browser has none); compiler-rt's sources include musl's freestanding headers.
 
 `files` maps each path under `crt/` to its bytes: the sources and headers, the generated headers and `crt/build.sh`,
 which (run as `sh crt/build.sh CC ABI TARGET...` in the build's directory after `ir`, under the triple, is written
@@ -23,7 +25,7 @@ to `crt/crt.ll`) leaves every object in `crt/obj/`: crt.ll stripped of its debug
 app's frame sidecar) through `opt` and `llc`, the C files through `CC`. `ABI` is the wasm ABI the whole module is
 compiled under (platform-browser.atz `MV_ABI`, the multivalue one; the app's IR is compiled under it too): `llc`
 gets it as `-target-abi`, `CC` as the cc1 option `-target-abi` through `-Xclang`, so the runtime's objects and the
-app's are one ABI.
+app's are one ABI, and the link takes nothing from outside the build.
 
 The heap check's variant compiles dlmalloc under `USE_DL_PREFIX` (`dlmalloc`, `dlfree`, ...) and defines `malloc`,
 `calloc`, `realloc` and `free` in llvm code over them, counting the live blocks in `heap_live` as
@@ -41,6 +43,7 @@ from ..eco_mb import p
 from ..libc import libc_core
 from ..llvm.extern import Extern
 from ..llvm.kit import Kit
+from . import compiler_rt
 
 FILE = "crt-browser.atz"
 FILE_HEAPCHECK = "crt-browser-heapcheck.atz"
@@ -71,7 +74,7 @@ MUSL_HEADERS = [
     "arch/generic/bits/limits.h",
     "arch/generic/fp_arch.h",
     *[f"include/{h}.h" for h in "alloca ctype endian errno features float limits math stdint stdio stdlib".split()],
-    *[f"include/{h}.h" for h in "string strings unistd sys/syscall sys/types sys/select".split()],
+    *[f"include/{h}.h" for h in "stdbool string strings unistd sys/syscall sys/types sys/select".split()],
     *[f"src/include/{h}.h" for h in "errno features stdio stdlib string unistd".split()],
     *[f"src/internal/{h}.h" for h in "floatscan libm shgetc stdio_impl syscall".split()],
     *[f"src/math/{h}.h" for h in "exp2f_data exp_data log_data logf_data pow_data powf_data".split()],
@@ -80,20 +83,21 @@ MUSL_HEADERS = [
 ]
 
 GEN = "crt/gen"
-# musl's flags for clang (its configure's), its include order: the architecture's, the generic ones, the internal and
-# then the installed headers
+RT = "crt/compiler-rt"
+# musl's installed headers, in musl's include order: the architecture's, the generic ones, the generated and the
+# installed (compiler-rt's sources include them too)
+INCLUDES = [f"-I{GEN}/arch", "-Icrt/musl/arch/generic", f"-I{GEN}/obj/include", "-Icrt/musl/include"]
+# musl's flags for clang (its configure's), its include order: the installed headers after the internal ones
 CFLAGS = [
     "-std=c99",
     "-nostdinc",
     "-ffreestanding",
     "-fno-strict-aliasing",
     "-D_XOPEN_SOURCE=700",
-    f"-I{GEN}/arch",
-    "-Icrt/musl/arch/generic",
+    *INCLUDES[:2],
     "-Icrt/musl/src/include",
     "-Icrt/musl/src/internal",
-    f"-I{GEN}/obj/include",
-    "-Icrt/musl/include",
+    *INCLUDES[2:],
     "-w",
     "-Qunused-arguments",
     "-Wno-pointer-to-int-cast",
@@ -137,12 +141,18 @@ def _script(heapcheck):
         "opt -O2 --strip-debug crt/crt.ll -o crt/obj/crt.bc",
         'llc -O2 -filetype=obj -target-abi="$abi" crt/obj/crt.bc -o crt/obj/crt.o',
     ]
-    flags = '-Xclang -target-abi -Xclang "$abi" ' + " ".join(q(f) for f in CFLAGS)
+    abi = '-Xclang -target-abi -Xclang "$abi"'
+    flags = abi + " " + " ".join(q(f) for f in CFLAGS)
     for src in MUSL_SOURCES:
         obj = "musl-" + src.removeprefix("src/").replace("/", "-").removesuffix(".c") + ".o"
         lines.append(f'"$cc" "$@" {flags} -c {q("crt/musl/" + src)} -o {q("crt/obj/" + obj)}')
     dl = DLMALLOC_FLAGS + (["-DUSE_DL_PREFIX"] if heapcheck else [])
     lines.append(f'"$cc" "$@" {flags} {" ".join(q(f) for f in dl)} -c crt/dlmalloc/malloc.c -o crt/obj/dlmalloc.o')
+    rt_flags = abi + " " + " ".join(q(f) for f in compiler_rt.CFLAGS + INCLUDES)
+    for src in compiler_rt.SOURCES:
+        lines.append(
+            f'"$cc" "$@" {rt_flags} -c {q(RT + "/" + src)} -o {q("crt/obj/rt-" + src.removesuffix(".c") + ".o")}'
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -382,6 +392,8 @@ def module(e, heapcheck):
     for path in MUSL_SOURCES + MUSL_HEADERS:
         entries.append(p("crt/musl/" + path, _read(e, e.fld(musl, *path.split("/")))))
     entries.append(p("crt/dlmalloc/malloc.c", _read(e, e.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))))
+    for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
+        entries.append(p(f"{RT}/{name}", _read(e, e.import_http(name, compiler_rt.URL + name, sha256))))
     top.append(
         e.ret(
             e.rec(
