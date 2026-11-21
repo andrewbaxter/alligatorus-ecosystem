@@ -1,24 +1,30 @@
 """http-proto.atz: the HTTP/1.1 message framing (RFC 9112) that is structured text, as an inarybay.atz schema over a
 themodel.atz model, generated for the llvm target (inarybay-llvm.atz): the constant function `setup(())` builds the
 model, the schema, the graph (themodel-llvm) and the codec (inarybay-llvm) in its body and yields them as constants,
-`{graph, codec, types, variants, handles, lists}` (`types` the llvm type of each model type by name, `variants` the
-variant handles `HeaderLine_End` and `HeaderLine_Field`, `handles` each model type's handle by name, `lists` the
-vecinfo `lines` of `list(HeaderLine)`). Bodies are not
-here: a message body is bytes framed by what the head says (http.atz streams it); the chunk framing's size line is.
+`{graph, codec, types, handles, lists}` (`types` the llvm type of each model type by name, `handles` each model
+type's handle by name, `lists` the vecinfo `headers` of `list(Header)`). Bodies are not here: a message body is bytes
+framed by what the head says (http.atz streams it); the chunk framing's size line is.
 
 Scopes (each reads and writes; strings are byte vecs, as themodel-llvm has them):
-- `request`: `Request{method, target, version, headers: list(HeaderLine)}`: the request line (three fields separated
-  by one space, ended by CRLF) and the header lines up to and including the empty line that ends them;
+- `request`: `Request{method, target, version, headers: list(Header)}`: the request line (three fields separated
+  by one space, ended by CRLF) and the header lines up to and including the empty line that ends them, presented as
+  the headers alone;
 - `response`: `Response{version, status, reason, headers}`: the status line (the version, one space, the status's
   three digits as a u16 (100..999), then the reason after one space, or nothing: a status line without the space
   before an empty reason is read too; written with the space whatever the reason), then the header lines;
 - `trailers`: `Trailers{headers}`: header lines alone (what follows a chunked body's last chunk);
 - `chunk`: `ChunkHead{size: u64}`: a chunk's size line, hexadecimal digits (an extension after `;`, whitespace allowed
   before the `;`, is dropped when read, never written) ended by CRLF.
-A header line is `HeaderLine`, a union on its first byte: `End` (CR, then the LF: the empty line, its payload the
-empty `EndOfHeaders`) or `Field` (`Header{name, value}`: the first byte put back onto the name, which runs to the
-`:`, then the value to the CRLF with its surrounding spaces and tabs dropped, written after one space); a list of them
-ends with the one `End` (inarybay_network.header_lines, the dynamic test's schema, unpresented).
+On the wire a header line is `HeaderLine`, a union on its first byte: `End` (CR, then the LF: the empty line, its
+payload the empty `EndOfHeaders`) or `Field` (`Header{name, value}`: the first byte put back onto the name, which runs
+to the `:`, then the value to the CRLF with its surrounding spaces and tabs dropped, written after one space); the
+lines end with the one `End`. The heads hold the headers alone (inarybay_network.header_lines' presented form: the
+node functions `http_headers_read`, moving each line's header out of the lines, which are its own, and dropping the
+end line, and `http_headers_write`, the lines of the headers lent to it, copied, then the end line), so a head never
+holds the terminator and an application never writes one. Those two functions make the model's values (the header
+and line vecs, `Header` records, `HeaderLine` union values) through the constructors their argument record holds
+(inarybay-llvm's `types`, `ctors`, `lists`): the model and its graph live in the setup body, which a node function's
+staged body cannot lower from.
 
 Reading and writing refuse what RFC 9112 does not allow (the node functions' failures are the codec's `custom`
 error): a method or a header name that is not a token (RFC 9110 5.6.2: no whitespace, `:`, CR, LF or other
@@ -30,6 +36,7 @@ RFC 9112 allows it), a chunk size with no digits, more than 16, or anything but 
 them. The functions making text make it with the codec's byte vec constructor (inarybay-llvm's argument record).
 """
 
+from ..core import values
 from ..eco_mb import p
 from ..model import inarybay, inarybay_llvm, themodel, themodel_llvm
 from ..model.inarybay_formats import uint
@@ -55,9 +62,8 @@ STATUS_DIGITS = 3
 # the statuses there are (RFC 9110 15: three digits, the first 1 to 5 defined, the rest allowed)
 STATUS_MIN, STATUS_MAX = 100, 999
 
-# model type name -> the fields http.atz reaches (for the docs: what `types` holds)
-MODEL_TYPES = ["Request", "Response", "Trailers", "ChunkHead", "Header", "HeaderLine", "EndOfHeaders"]
-VARIANTS = [("HeaderLine", "End"), ("HeaderLine", "Field")]
+# the model types http.atz reaches (`types` holds every one, the wire's `HeaderLine` and `EndOfHeaders` too)
+MODEL_TYPES = ["Request", "Response", "Trailers", "ChunkHead", "Header"]
 
 
 def _checked_string(m, scope, id_, delimiter, fn):
@@ -95,7 +101,7 @@ def schema(m):
             ("method", _checked_string(m, s, "method", SP, "method")),
             ("target", _checked_string(m, s, "target", SP, "target")),
             ("version", _checked_string(m, s, "request_version", CRLF, "version")),
-            ("headers", header_lines(m, s, "request_headers", False)),
+            ("headers", header_lines(m, s, "request_headers")),
         ],
     )
     s = m.scope("response", "response")
@@ -108,11 +114,11 @@ def schema(m):
             ("version", _checked_string(m, s, "response_version", SP, "version")),
             ("status", _status(m, s)),
             ("reason", _checked_string(m, s, "reason", CRLF, "reason")),
-            ("headers", header_lines(m, s, "response_headers", False)),
+            ("headers", header_lines(m, s, "response_headers")),
         ],
     )
     s = m.scope("trailers", "trailers")
-    _struct(m, s, "trailers_obj", "Trailers", [("headers", header_lines(m, s, "trailer_headers", False))])
+    _struct(m, s, "trailers_obj", "Trailers", [("headers", header_lines(m, s, "trailer_headers"))])
     s = m.scope("chunk", "chunk")
     line = s.serial().delimited_bytes("chunk_size_line", CRLF)
     size = s.custom("chunk_size", "u64", "chunk_size_read", "chunk_size_write")
@@ -230,21 +236,24 @@ class Fns(LlvmFns):
         return [e.let(var, self.i32(-1)), between("0", "9", 0), between("a", "f", 10), between("A", "F", 10)]
 
 
-def _checked_fns(f, name, test, detail, empty_ok=False):
-    """The node functions `<name>_read`/`<name>_write` of a string: its bytes each passing `test`, not empty unless
-    `empty_ok`; the string itself the field."""
+def _checked_fns(f, name, test, detail):
+    """The node functions `<name>_read`/`<name>_write` of a string: its bytes each passing `test`, not empty; the
+    string itself the field (reading, the raw bytes are the function's own: moved; writing, the value is lent:
+    copied)."""
     e = f.e
     s, v = f.arg("inputs"), f.arg("value")
-    for suffix, kind, src in [("_read", READ, s), ("_write", WRITE, v)]:
-        stmts = [] if empty_ok else [e.if_only(e.eq(f.len_(src), f.usize(0)), f.throw(detail))]
+    for suffix, kind, src, out in [
+        ("_read", READ, s, lambda: [e.call_m0(s, "move")]),
+        ("_write", WRITE, v, lambda: f.copied("__k" + name, v, f.usize(0))),
+    ]:
         f.func(
             name + suffix,
             kind,
             f.valued(
                 "__m",
-                *stmts,
+                e.if_only(e.eq(f.len_(src), f.usize(0)), f.throw(detail)),
                 f.all_bytes("__c" + name, src, f.usize(0), test, detail),
-                *f.copied("__k" + name, src, f.usize(0)),
+                *out(),
             ),
         )
 
@@ -264,14 +273,17 @@ def functions(e):
             test = f.and_(test, e.eq(f.at(src, f.usize(i)), f.u8(c)))
         return f.and_(test, f.is_digit(f.at(src, f.usize(len(VERSION_PREFIX)))))
 
-    for suffix, kind, src in [("_read", READ, s), ("_write", WRITE, v)]:
+    for suffix, kind, src, out in [
+        ("_read", READ, s, lambda: [e.call_m0(s, "move")]),
+        ("_write", WRITE, v, lambda: f.copied("__kv", v, f.usize(0))),
+    ]:
         f.func(
             "version" + suffix,
             kind,
             f.valued(
                 "__m",
                 e.if_only(e.not_(version_ok(src)), f.throw("a version is HTTP/1.<digit>")),
-                *f.copied("__kv", src, f.usize(0)),
+                *out(),
             ),
         )
     # a status: three digits, 100..999
@@ -363,8 +375,7 @@ def functions(e):
             "__m",
             e.let("__out", f.new_bytes()),
             f.push(e.v("__out"), e.mb.field(s, e.n(0))),
-            e.let("__rest", e.mb.field(s, e.n(1))),
-            f.copy_range("__out", e.v("__rest"), "__nr", f.usize(0), f.len_(e.v("__rest"))),
+            f.copy_range("__out", e.mb.field(s, e.n(1)), "__nr", f.usize(0), f.len_(e.mb.field(s, e.n(1)))),
             f.all_bytes("__nv", e.v("__out"), f.usize(0), f.is_tchar, bad_name),
             e.call_m0(e.v("__out"), "move"),
         ),
@@ -423,6 +434,80 @@ def functions(e):
     )
     # the empty line ends the header lines
     f.func(f"{NAME}_line_is_end", DERIVE, e.match_of(cx, "__o", f.false(), p("End", f.true())))
+    # the lines presented as the headers: reading, the lines are the function's own: each taken off the front, a
+    # header moved into the headers, the end line dropped; writing, the headers (lent) copied into new lines, the end
+    # line last
+    f.func(
+        f"{NAME}_headers_read",
+        READ,
+        f.valued(
+            "__m",
+            e.let("__hs", f.list_new("output")),
+            f.while_(
+                "__hl",
+                e.mb.operator_gt(f.len_(s), f.usize(0)),
+                e.match_of(
+                    e.call(e.fld(s, "remove"), f.usize(0)),
+                    "__ln",
+                    None,
+                    p("Field", f.push(e.v("__hs"), e.v("__ln"))),
+                    p("End", e.seq()),
+                ),
+            ),
+            e.call_m0(e.v("__hs"), "move"),
+        ),
+    )
+
+    def line_of(variant, payload):
+        return f.make("HeaderLine", variant, payload)
+
+    def header_at(i):
+        return f.at(v, e.v(i))
+
+    f.func(
+        f"{NAME}_headers_write",
+        WRITE,
+        f.valued(
+            "__m",
+            e.let("__ls", f.list_new("lines")),
+            f.for_range(
+                "__hw",
+                "__hi",
+                f.usize(0),
+                f.len_(v),
+                e.let("__hn", f.new_bytes()),
+                f.copy_range(
+                    "__hn",
+                    e.fld(header_at("__hi"), "name"),
+                    "__hwn",
+                    f.usize(0),
+                    f.len_(e.fld(header_at("__hi"), "name")),
+                ),
+                e.let("__hv", f.new_bytes()),
+                f.copy_range(
+                    "__hv",
+                    e.fld(header_at("__hi"), "value"),
+                    "__hwv",
+                    f.usize(0),
+                    f.len_(e.fld(header_at("__hi"), "value")),
+                ),
+                f.push(
+                    e.v("__ls"),
+                    line_of(
+                        "Field",
+                        e.mb.as_(
+                            e.rec(
+                                p("name", e.call_m0(e.v("__hn"), "move")), p("value", e.call_m0(e.v("__hv"), "move"))
+                            ),
+                            f.model_type("Header"),
+                        ),
+                    ),
+                ),
+            ),
+            f.push(e.v("__ls"), line_of("End", e.call(e.fld(f.U("values"), "zero"), f.model_type("EndOfHeaders")))),
+            e.call_m0(e.v("__ls"), "move"),
+        ),
+    )
     # a chunk size line: hex digits, then optional whitespace before an extension (`;`, RFC 9112 7.1.1's BWS) or the
     # end; too many digits do not fit a u64
     bad_chunk = "a chunk size is hexadecimal digits, then nothing or an extension"
@@ -507,6 +592,7 @@ def module(e):
         e.let("tml", e.import_local("tml", themodel_llvm.FILE)),
         e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)),
         e.let("llvm", e.import_local("llvm", themodel_llvm.LLVM_FILE)),
+        e.let("values", e.import_local("values", values.FILE)),
     ]
     for prim in ["i32", "u8", "u16", "u64", "usize", "i1"]:
         top.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
@@ -525,24 +611,20 @@ def module(e):
     def host(lib, name, *fields):
         return unwrap_cve_m(e, e.call(e.lower(e.fld(e.v(lib), name)), e.rec(*xl, *fields)))
 
-    lines_ref = e.call(e.fld(e.v("tm"), "ref", "list"), e.call(e.fld(e.v("tm"), "ref", "named"), m.h("HeaderLine")))
+    headers_ref = e.call(e.fld(e.v("tm"), "ref", "list"), e.call(e.fld(e.v("tm"), "ref", "named"), m.h("Header")))
     blk = [
         e.let("tm", e.lower(e.v("tm"))),
         e.let("ib", e.lower(e.v("ib"))),
         *stmts,
         e.let("g_http", host("tml", "build_h", p("model", e.v(f"{NAME}_m")))),
         e.let("c_http", host("ibl", "build_h", p("schema", e.v(f"{NAME}_s")), p("graph", e.v("g_http")))),
-        e.let("lines_r", e.call_m(e.v("g_http"), "list", lines_ref)),
+        e.let("headers_r", e.call_m(e.v("g_http"), "list", headers_ref)),
     ]
     exports = [
         p("graph", e.v("g_http")),
         p("codec", e.v("c_http")),
-        p("lists", e.rec(p("lines", e.v("lines_r")))),
+        p("lists", e.rec(p("headers", e.v("headers_r")))),
         p("types", e.rec(*[p(n, e.call_m(e.v("g_http"), "type", m.h(n))) for n in [*m.records, *m.unions]])),
-        p(
-            "variants",
-            e.rec(*[p(f"{u}_{vn}", e.v(f"{NAME}_v_{u}_{vn}")) for u, vs in m.unions.items() for vn, _ in vs]),
-        ),
         p("handles", e.rec(*[p(n, m.h(n)) for n in [*m.records, *m.unions]])),
     ]
     cf_impl(

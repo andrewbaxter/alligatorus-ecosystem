@@ -2242,9 +2242,11 @@ def fn_args(e, top):
     """`gen_args((codec, scope, node, mode))`: the argument record of the node's function (see ARG_MODES): a
     procedure's call `(__data, __end, __pos, <params>)` reading, `(value, <params>)` writing; a function's
     `{ctx, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a tuple
-    of several, `()` for none; `bytes_new` the codec's byte vec constructor (an owner out), for a function making bytes
-    or text; a serial function's input `data` (at the position) and `len` (what remains of the region), its output
-    `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result stored to
+    of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot (the function
+    owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a function making
+    bytes or text; a custom node's `types`, `ctors` and `lists` (`model_cv`), for a function making a list, an
+    object or a union value of the model; a serial function's input `data` (at the position) and `len` (what remains
+    of the region), its output `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result stored to
     the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope, node, r))` the
     elements of the tuple `r` (a binding) stored."""
     ck = e.mb.types_constkey()
@@ -2274,13 +2276,22 @@ def fn_args(e, top):
             ),
         )
 
-    def tuple_cv(ports_expr, write):
+    def tuple_cv(ports_expr, write, take=False):
         """Host: the cve of the ports' values: the value itself for one port, a tuple for several, `()` for none.
         Writing, each value is lent as its net's `lent` type (`_VR`: a dropping value read in place, an array's
         element say, is a borrow the function binds; a plain one a copy); reading, the stored value is already a
-        reference or a copy (gen_val's `held`)."""
+        reference or a copy (gen_val's `held`), or with `take` (a custom node's inputs: the raw form the function
+        presents, which nothing reads after it) a dropping value is the function's own (`gen_take`: moved out of its
+        slot, so the function moves its parts into what it yields), a plain one a copy."""
 
         def val(pv):
+            if take:
+                vty = e.call_m0(e.call_m(e.v("codec"), "info", ib_call(e, "net_of", e.v(pv))), "type")
+                return e.if_else(
+                    e.fld(e.call(e.mb.eval_aspect_lookup(), e.tup(vty, e.lower(e.v("drop_i")), xx(e))), "is_some"),
+                    S(e, _TK(e, pv)),
+                    S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, pv), e.b(False))),
+                )
             if not write:
                 return S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, pv), e.b(False)))
             return e.mb.labeled(
@@ -2319,8 +2330,87 @@ def fn_args(e, top):
             ),
         )
 
-    def ins(write):
-        return tuple_cv(ib_call(e, "inputs_of", e.v("node")), write)
+    def ins(write, take=False):
+        return tuple_cv(ib_call(e, "inputs_of", e.v("node")), write, take)
+
+    def model_cv():
+        """Host statements: a custom node's `types`, `ctors` and `lists` (every one a record of constants lowered in,
+        empty when the model has none): `types` the llvm type of each named type of the model by name; `ctors` the
+        constructors of each union's variants, by union name then variant name (a function over the payload, as
+        `bytes_new` is one over `()`); `lists` the constructors of the node's list-typed ports' vecs by port name
+        (`output` the value's)."""
+        cve_res = e.call(e.mb.types_eresult(), e.mb.types_cve())
+        true_ = e.mb.as_(e.b(True), e.mb.types_bool())
+        false_ = e.mb.as_(e.b(False), e.mb.types_bool())
+
+        def put_in(map_name, key_expr, cv):
+            return e.call_m(e.v(map_name), "put", e.tup(key(e, key_expr), e.eresult_ok(e.mb.types_cve(), cv)))
+
+        return [
+            e.let("__mtypes", e.map_new(ck, cve_res)),
+            e.let("__mctors", e.map_new(ck, cve_res)),
+            e.foreach(
+                e.call_m0(e.call_m0(e.v("gr"), "model"), "handles"),
+                "__mh",
+                e.seq(
+                    put_in(
+                        "__mtypes",
+                        e.call_m0(e.v("__mh"), "name"),
+                        S(e, e.lower(e.call_m(e.v("gr"), "type", e.v("__mh")))),
+                    ),
+                    e.match_of(
+                        e.call_m0(e.v("__mh"), "kind"),
+                        "__mk",
+                        e.seq(),
+                        p(
+                            "union",
+                            e.seq(
+                                e.let("__mvs", e.map_new(ck, cve_res)),
+                                e.foreach(
+                                    e.call_m0(e.v("__mh"), "variants"),
+                                    "__mv",
+                                    put_in(
+                                        "__mvs",
+                                        e.call_m0(e.v("__mv"), "name"),
+                                        S(e, e.lower(e.call_m(e.v("gr"), "ctor", e.v("__mv")))),
+                                    ),
+                                ),
+                                put_in("__mctors", e.call_m0(e.v("__mh"), "name"), record_target(e, e.v("__mvs"))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            put("types", record_target(e, e.v("__mtypes"))),
+            put("ctors", record_target(e, e.v("__mctors"))),
+            e.let("__mlists", e.map_new(ck, cve_res)),
+            e.foreach(
+                e.fld(e.v("node"), "ports"),
+                "__mp",
+                e.seq(
+                    e.let(
+                        "__mr",
+                        ib_call(
+                            e,
+                            "ptype_ref",
+                            e.call_m(e.fld(ib_call(e, "net_of", e.v("__mp")), "type"), "get", e.int_of(0)),
+                        ),
+                    ),
+                    e.if_only(
+                        e.match_of(e.call_m0(e.v("__mr"), "view"), "__mrv", false_, p("list", true_)),
+                        e.seq(
+                            _info(e, "list_of", e.v("__mr"), "__mli"),
+                            put_in(
+                                "__mlists",
+                                e.fld(e.v("__mp"), "name"),
+                                S(e, e.lower(e.call_m0(e.v("__mli"), "new"))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            put("lists", record_target(e, e.v("__mlists"))),
+        ]
 
     def ctxs(write):
         return tuple_cv(ib_call(e, "contexts_of", e.v("node")), write)
@@ -2369,6 +2459,7 @@ def fn_args(e, top):
             e,
             *args(e, "gen_args", [("codec", codec_spec(e)), ("scope", "scope"), ("node", "node"), ("mode", "int")]),
             e.let("nid", e.call_m(e.v("codec"), "id_by", key(e, e.fld(e.v("node"), "uid")))),
+            e.let("gr", e.call_m0(e.v("codec"), "graph")),
             e.let("bmut", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "mut")),
             e.let("bnew", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "new")),
             e.let("rf", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
@@ -2408,8 +2499,21 @@ def fn_args(e, top):
                 put("value", value),
                 put("context", ctxs(True)),
             ),
-            mode("custom_read", put("ctx", ctx(False)), put("inputs", ins(False)), put("context", ctxs(False))),
-            mode("custom_write", *vlets, put("ctx", ctx(True)), put("value", value), put("context", ctxs(True))),
+            mode(
+                "custom_read",
+                put("ctx", ctx(False)),
+                put("inputs", ins(False, True)),
+                put("context", ctxs(False)),
+                *model_cv(),
+            ),
+            mode(
+                "custom_write",
+                *vlets,
+                put("ctx", ctx(True)),
+                put("value", value),
+                put("context", ctxs(True)),
+                *model_cv(),
+            ),
             mode("derive", put("ctx", ctx(False)), put("context", ctxs(False))),
             mode("derive_write", put("ctx", ctx(True)), put("context", ctxs(True))),
             mode("check", put("ctx", ctx(False)), put("inputs", ctxs(False))),
