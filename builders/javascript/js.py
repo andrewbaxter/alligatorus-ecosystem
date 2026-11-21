@@ -7298,7 +7298,8 @@ def module(e):
     )
     # `func_gen({name, params, ty, loc, gen})`: a function whose body the callable `gen` makes from its parameters:
     # `gen` is called (its function aspect, in the function's context) with the parameters as one tuple code value
-    # and yields the body's code value, which the function returns as `func` returns a body's.
+    # (each the value a reference to the parameter yields in that context: its binding's use) and yields the body's
+    # code value, which the function returns as `func` returns a body's.
     method(
         e,
         x,
@@ -7340,36 +7341,28 @@ def module(e):
                     str_(e),
                 ),
             ),
-            e.let("pcvs", e.list_new(e.call(e.mb.types_eresult(), cve_t(e)))),
-            e.foreach(
-                e.v("ps"),
-                "pn",
-                push(
-                    e,
-                    e.v("pcvs"),
-                    ok_cve(
-                        e,
-                        cv_of(
-                            e,
-                            code_none(e, a(e, "loc")),
-                            _jval(
-                                e,
-                                e.fld(e.v("pn"), "ty"),
-                                e.fld(e.v("pn"), "name"),
-                                False,
-                                True,
-                            ),
-                        ),
-                    ),
-                ),
-            ),
+            # each parameter as a reference to it in the function's context yields it (`eval.const_eval` of a staged
+            # `scope_use` of its name: the scope entry's binding used through the entry's setter, the path a
+            # variable reference in a compiled body takes), so a borrow parameter reaches `gen` tracked
             e.let("pparts", tm.parts_new(e)),
             count_let(e, "ppi"),
             e.foreach(
-                e.v("pcvs"),
-                "ppc",
+                e.v("ps"),
+                "pn",
                 e.seq(
-                    e.call_m(e.v("pparts"), "put", e.tup(tm.index_key(e, e.fld(e.v("ppi"), "v")), e.v("ppc"))),
+                    e.call_m(
+                        e.v("pparts"),
+                        "put",
+                        e.tup(
+                            tm.index_key(e, e.fld(e.v("ppi"), "v")),
+                            const_eval_in(
+                                e,
+                                e.v("ctx"),
+                                a(e, "loc"),
+                                e.stage(e.mb.scope_use_key(e.lower(e.fld(e.v("pn"), "name")))),
+                            ),
+                        ),
+                    ),
                     e.incr(e.fld(e.v("ppi"), "v")),
                 ),
             ),

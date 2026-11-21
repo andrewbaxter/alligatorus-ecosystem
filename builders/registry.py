@@ -249,6 +249,9 @@ FREE = {
         ("js-borrow-ref-test-err-part.atz", "js_borrow_ref_test", ("err_part",)),
         ("js-borrow-ref-test-err-set.atz", "js_borrow_ref_test", ("err_set",)),
         ("js-borrow-ref-test-err-swap.atz", "js_borrow_ref_test", ("err_swap",)),
+        ("js-borrow-ref-test-gen-lib.atz", "js_borrow_ref_test", ("gen_lib",)),
+        ("js-borrow-ref-test-gen.atz", "js_borrow_ref_test", ("gen",)),
+        ("js-borrow-ref-test-err-gen.atz", "js_borrow_ref_test", ("err_gen",)),
     ],
     "model": [
         ("themodel.atz", "themodel", ()),
