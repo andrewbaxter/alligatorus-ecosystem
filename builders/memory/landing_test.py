@@ -153,11 +153,19 @@ def module(e, mode=APP):
             ),
         )
 
-    def caught_landing(tried):
-        """A try yielding `tried` unless `n` is 1 (it throws 7, caught: `a as ref`): the try's and the catch's values
-        joined."""
+    def caught_landing(*tried):
+        """A try yielding the last of `tried` (after the statements before it) unless `n` is 1 (it throws 7, caught:
+        `a as ref`): the try's and the catch's values joined. The body is a labeled block leaving with its value (a
+        sequence yields none)."""
         return e.mb.try_catch_finally(
-            e.seq(e.if_only(first(), e.call(e.lower(e.fld(e.v("llvm"), "throw")), i32(7))), tried),
+            e.mb.labeled(
+                "__c",
+                e.seq(
+                    e.if_only(first(), e.call(e.lower(e.fld(e.v("llvm"), "throw")), i32(7))),
+                    *tried[:-1],
+                    e.mb.return_to("__c", tried[-1]),
+                ),
+            ),
             ("err", lo("t_i32"), blk_ref("a")),
             None,
         )
@@ -222,7 +230,7 @@ def module(e, mode=APP):
         if err == "fin_inner":
             landing = fin_landed(blk_ref("c"))
         if err == "catch_inner":
-            landing = caught_landing(e.seq(*block("c", i32(3)), blk_ref("c")))
+            landing = caught_landing(*block("c", i32(3)), blk_ref("c"))
         plain(
             "bad",
             ["n"],
