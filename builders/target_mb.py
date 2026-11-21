@@ -2948,6 +2948,40 @@ def exit_value_hook(e, is_target, carried, holds=False):
     )
 
 
+def arrive_value_hook(e):
+    """The target hook `arrive_value`: a later arrival `cv` at a block's landing already typed `landing` (an
+    `if`/`match` arm after the first valued one, a later `return`, the fall-through after a return) yields the
+    landing's type from then on and the value converted to it, as values.atz's `land` decides (the arriving value's
+    type's `land_i`: a borrow type knows a landing typed by an arrival that borrowed nothing; the conversion to
+    `landing` otherwise)."""
+    return p(
+        "arrive_value",
+        body(
+            e,
+            e.let(
+                "__lv",
+                unwrap_m(
+                    e,
+                    e.call(
+                        e.lower(e.fld(e.v("values"), "land")),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("landing", a(e, "landing")), p("cv", a(e, "cv"))),
+                    ),
+                    e.mb.types_arrive_value(),
+                ),
+            ),
+            e.ret(
+                e.eresult_ok(
+                    e.mb.types_arrive_value(),
+                    e.call(
+                        e.mb.eval_arrive_value(),
+                        e.rec(p("landing", e.fld(e.v("__lv"), "type")), p("cv", e.fld(e.v("__lv"), "cv"))),
+                    ),
+                )
+            ),
+        ),
+    )
+
+
 def can_cast_from_self(e):
     return body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e))))
 
@@ -4378,15 +4412,17 @@ def arms_state(e, *extra):
     )
 
 
-def arms_first_valued(e, type_expr, *extra):
-    """Statement: the first valued arm types the result (`extra` statements run then too)."""
-    return e.if_only(
-        e.not_(e.fld(e.v("st"), "has")),
-        e.seq(
-            *extra,
-            e.mb.set(e.fld(e.v("st"), "ty"), e.option_type_lowered_some(type_expr)),
-            e.mb.set(e.fld(e.v("st"), "has"), dtrue(e)),
+def arms_valued(e, type_expr, *extra):
+    """Statement: a valued arm types the result, the latest one winning: the compiler converts each valued arm after
+    the first to the arms' landing so far (the target's `arrive_value`), whose type is the landing's from then on (a
+    borrow landing typed by a first arm that borrowed nothing takes a later arm's borrow), so the last valued arm's
+    type is the landing's. The `extra` statements run at the first valued arm alone (the arms' shared storage)."""
+    return e.seq(
+        e.if_only(
+            e.not_(e.fld(e.v("st"), "has")),
+            e.seq(*extra, e.mb.set(e.fld(e.v("st"), "has"), dtrue(e))),
         ),
+        e.mb.set(e.fld(e.v("st"), "ty"), e.option_type_lowered_some(type_expr)),
     )
 
 

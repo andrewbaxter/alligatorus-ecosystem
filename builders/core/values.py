@@ -48,6 +48,12 @@ Aspects on types (looked up through the type's aspect dispatch):
   drops refuses to drop under it (the result would outlive it); the target's conversion of the carried value to the
   landing's type, after the drops, keeps it held by the landing value (the landing's type names it) until that value
   is consumed.
+- `land_i`: `land({xx, loc, landing, cv}) -> eresult({type, cv})`, asked by a target of a later arrival at a block's
+  landing that already has a type (an `if`/`match` arm after the first valued one, a block's later `return` or its
+  fall-through after a return; the target's `arrive_value`), of the ARRIVING value's type: the landing's type from
+  then on and the value converted to it. A type knowing it is a landing's decides it (lifetimes.atz's borrow types: a
+  landing typed by a first arrival that borrows nothing becomes the rooted arrival's own type); any other is the
+  conversion to the landing.
 - `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
   type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
@@ -72,12 +78,14 @@ target's values and the target libraries' value objects alike (a constant is a b
 `is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `arg_hold({xx, loc, type}) ->
 eresult(int)` and `arg_release({xx, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no borrow);
 `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_i` (the value itself for a type without
-it).
+it); `land({xx, loc, landing, cv}) -> eresult({type, cv})`, a later arrival's `land_i` (the conversion to `landing`,
+the landing's type unchanged, for a type without it).
 
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `carry_id`, `plain_id`, `mkind_id`,
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `carry_id`, `land_id`, `plain_id`,
+`mkind_id`,
 `deref_id`, `under_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
 """
 
@@ -85,6 +93,8 @@ from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
     unwrap_cve_m,
+    unwrap_m,
+    cast_value,
     tuple_parts,
     def_iface,
     fn_impl,
@@ -118,6 +128,16 @@ FILE = "values.atz"
 
 def _eres_cve_t(e):
     return e.call(e.mb.types_eresult(), cve_t(e))
+
+
+def landed_t(e):
+    """The record a landing's arrival yields (`land_i`): the landing's type from then on and the value converted to
+    it."""
+    return e.rec(p("type", e.mb.eval_type()), p("cv", cve_t(e)))
+
+
+def _eres_landed_t(e):
+    return e.call(e.mb.types_eresult(), landed_t(e))
 
 
 def _arg_cve(e, label):
@@ -488,6 +508,17 @@ def module(e):
     def_iface(
         e,
         top,
+        "land_i",
+        (
+            "land",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("landing", e.mb.eval_type()), p("cv", cve_t(e))),
+            _eres_landed_t(e),
+        ),
+        id_name="land_id",
+    )
+    def_iface(
+        e,
+        top,
         "plain_i",
         (
             "plain",
@@ -811,6 +842,49 @@ def module(e):
             e.ret(e.eresult_ok(e.mb.types_cve(), a(e, "cv"))),
         ),
     )
+    # `land({xx, loc, landing, cv})`: the value `cv` arriving at a block's landing typed `landing` by an earlier arrival:
+    # the landing's type from now on and the value converted to it, as the arriving value's type decides (`land_i`);
+    # the conversion to `landing` (the landing's type unchanged) for a type without the aspect.
+    fn_def(
+        e,
+        top,
+        "values",
+        "land",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("landing", e.mb.eval_type()), p("cv", cve_t(e))),
+        _eres_landed_t(e),
+    )
+    land_i = e.lower(e.fld(e.v("land_i"), "type"))
+    fn_impl(
+        e,
+        top,
+        "land",
+        body(
+            e,
+            e.let("__lt", lookup(e, xx(e), cve_type(e, a(e, "cv")), land_i)),
+            e.if_only(
+                e.fld(e.v("__lt"), "is_some"),
+                ret_m(
+                    e,
+                    bim(
+                        e,
+                        land_i,
+                        "land",
+                        e.fld(e.v("__lt"), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("landing", a(e, "landing")), p("cv", a(e, "cv"))),
+                    ),
+                ),
+            ),
+            e.ret(
+                e.eresult_ok(
+                    landed_t(e),
+                    e.rec(
+                        p("type", a(e, "landing")),
+                        p("cv", unwrap_m(e, cast_value(e, xx(e), loc(e), a(e, "landing"), a(e, "cv")), landed_t(e))),
+                    ),
+                )
+            ),
+        ),
+    )
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
     # type: a target library's value object, one that implements `retag`); a
     # constant is neither, and reinterpreting it as a `retag` implementer is the caller's bug.
@@ -971,6 +1045,7 @@ def module(e):
         p("escape_i", e.fld(e.v("escape_i"), "type")),
         p("arg_i", e.fld(e.v("arg_i"), "type")),
         p("carry_i", e.fld(e.v("carry_i"), "type")),
+        p("land_i", e.fld(e.v("land_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
@@ -1000,6 +1075,7 @@ def module(e):
         p("escape_id", e.v("escape_id")),
         p("arg_id", e.v("arg_id")),
         p("carry_id", e.v("carry_id")),
+        p("land_id", e.v("land_id")),
         p("plain_id", e.v("plain_id")),
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
@@ -1024,6 +1100,7 @@ def module(e):
         p("arg_hold", e.v("arg_hold")),
         p("arg_release", e.v("arg_release")),
         p("carry", e.v("carry")),
+        p("land", e.v("land")),
     ]
     top.append(e.ret(e.rec(*exported)))
     return top

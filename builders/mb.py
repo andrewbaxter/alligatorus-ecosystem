@@ -299,6 +299,12 @@ class Mb:
     def types_exit_value(self):
         return self.builtin("types", "exit_value")
 
+    def eval_arrive_value(self):
+        return self.builtin("eval", "arrive_value")
+
+    def types_arrive_value(self):
+        return self.builtin("types", "arrive_value")
+
     def eval_lower_empty(self):
         return self.builtin("eval", "lower_empty")
 
