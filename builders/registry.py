@@ -503,6 +503,8 @@ LINUX = {
         ("loans-test-err-wrap-set.atz", "loans_test", ("err_wrap_set",)),
         ("loans-test-err-wrap-take.atz", "loans_test", ("err_wrap_take",)),
         ("loans-test-err-wrap-bound.atz", "loans_test", ("err_wrap_bound",)),
+        ("loans-test-err-overlap.atz", "loans_test", ("err_overlap",)),
+        ("loans-test-err-twice.atz", "loans_test", ("err_twice",)),
         ("public-test.atz", "public_test", (APP,)),
         ("public-test-err-adopt.atz", "public_test", ("err_adopt",)),
         ("public-test-err-type.atz", "public_test", ("err_type",)),

@@ -4276,6 +4276,10 @@ def func_builder(e, x):
                     ),
                     e.let("fields", e.map_new(e.mb.types_constkey(), er_t)),
                     e.let("k", e.rec(p("v", e.int_of(0)))),
+                    # each converted argument borrow is held for the call (target_mb's `fn_call_impl` alike): all of
+                    # the call's argument borrows coexist, so overlapping ones (a mutable one and any other of a
+                    # related path) are refused; the holds end once the call has its arguments
+                    tm.arg_holds_let(e),
                     e.foreach(
                         in_(e, "params"),
                         "pt",
@@ -4293,6 +4297,7 @@ def func_builder(e, x):
                                     ),
                                 ),
                             ),
+                            *tm.arg_hold_stmts(e, "acv", lambda errs: ret_m(e, e.eresult_errs(cve_t(e), errs))),
                             e.let("at", cve_type(e, e.v("acv"))),
                             # a borrowed argument: its own provenance is a loan (as the parameter's kind), and the
                             # loans it holds (another call's result passed on) stay the result's (registered anew
@@ -4361,6 +4366,10 @@ def func_builder(e, x):
                             e.incr(e.fld(e.v("k"), "v")),
                         ),
                     ),
+                    tm.arg_holds_release(e),
+                    # no `loans_end` over the arguments here (unlike `fn_call_impl`): a borrow argument's loans stay
+                    # the result's, carried into the converted type (`release_to` keeps them: the parameter is an
+                    # input, not an output) and registered anew below with the result's own ids
                     e.let(
                         "argcv",
                         e.if_else(
