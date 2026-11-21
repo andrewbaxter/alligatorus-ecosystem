@@ -12076,6 +12076,7 @@ def module(e):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
+            tm.arrive_value_hook(e),
             # A runtime value leaving a block is read now, as an operand (a place of a binding the block drops is read
             # before the drop; a declaration, a global's or a function's, as the value it names), and carried to its
             # landing (stored in the landing's locals there).

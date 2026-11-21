@@ -2948,6 +2948,40 @@ def exit_value_hook(e, is_target, carried, holds=False):
     )
 
 
+def arrive_value_hook(e):
+    """The target hook `arrive_value`: a later arrival `cv` at a block's landing already typed `landing` (an
+    `if`/`match` arm after the first valued one, a later `return`, the fall-through after a return) yields the
+    landing's type from then on and the value converted to it, as values.atz's `land` decides (the arriving value's
+    type's `land_i`: a borrow type knows a landing typed by an arrival that borrowed nothing; the conversion to
+    `landing` otherwise)."""
+    return p(
+        "arrive_value",
+        body(
+            e,
+            e.let(
+                "__lv",
+                unwrap_m(
+                    e,
+                    e.call(
+                        e.lower(e.fld(e.v("values"), "land")),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("landing", a(e, "landing")), p("cv", a(e, "cv"))),
+                    ),
+                    e.mb.types_arrive_value(),
+                ),
+            ),
+            e.ret(
+                e.eresult_ok(
+                    e.mb.types_arrive_value(),
+                    e.call(
+                        e.mb.eval_arrive_value(),
+                        e.rec(p("landing", e.fld(e.v("__lv"), "type")), p("cv", e.fld(e.v("__lv"), "cv"))),
+                    ),
+                )
+            ),
+        ),
+    )
+
+
 def can_cast_from_self(e):
     return body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e))))
 

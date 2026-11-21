@@ -3160,6 +3160,7 @@ def _def_target(e, x):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
+            tm.arrive_value_hook(e),
             # A glsl value is carried to the block's landing (its result variable), a global as the value it holds
             # (its held type's); a constant is the result itself.
             tm.exit_value_hook(

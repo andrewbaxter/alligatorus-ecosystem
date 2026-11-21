@@ -7770,6 +7770,7 @@ def module(e):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
+            tm.arrive_value_hook(e),
             # A runtime value leaving a block is carried to its landing (assigned to the landing's variable); a
             # stand-in (a global) as the value it stands for.
             tm.exit_value_hook(
