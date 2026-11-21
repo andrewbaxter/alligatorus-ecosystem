@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/recv-test-err-borrow.atz",
+  "mode": "build_fail"
+}

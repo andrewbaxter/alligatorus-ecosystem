@@ -5,10 +5,8 @@ module's top level runs in the compiler; tests/memory/borrow-ref-test-dynamic.at
 - `shared 3`: an owned local int read in a function taking a shared borrow of it;
 - `level 6`: a list owned through a lifetime set (`lifetimes.own`), an element pushed, read through `L0`.
 borrow-ref-test-dynamic-field.atz (its own module: tests/memory/borrow-ref-test-dynamic-field.att) checks `field 5`, an
-owned local record's (`destructor.local`) field assigned in a function taking a mutable borrow of it. It fails on the
-compiler of 2026-11-20: a kept reference is a register (`materialize`), and the dynamic target's field store refuses a
-register base as a temporary (DynUtil.dynamicSet), where the value model wants a field written through a reference to
-an object to reach the object.
+owned local record's (`destructor.local`) field assigned in a function taking a mutable borrow of it: a kept reference
+is a register (`materialize`), and a field written through it reaches the object (the value model).
 The `-err` variants are build failures (tests/memory/borrow-ref-test-dynamic-err-*.att): a mutable borrow of a slot
 value (an int, a record's int part) cannot be kept (bound, passed, returned) on this target, and a mutable borrow of an
 object (a record, an owned handle) passed to a function cannot replace the object in the caller (`write` through a kept

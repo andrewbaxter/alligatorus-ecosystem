@@ -40,8 +40,8 @@ has it (`bmuse(land(bb as mut), marker(bb))`: the landing value holds the carrie
 """
 
 from ..eco_mb import p
-from ..apps import block_marker, marked_block
 from ..llvm.app import fails_check, frame_dep, func, llvm_setup, main_func
+from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
 PLAIN_ERRS = [

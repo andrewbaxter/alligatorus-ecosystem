@@ -14,6 +14,7 @@ failed checks. The `ERR_*` apps must fail to compile.
 
 from .. import target_mb as tm
 from ..llvm.app import typed_func_dep
+from ..memory.counted import owned_block
 from ..root_mode import APP
 from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
 
@@ -140,12 +141,12 @@ def _bump_body(e, lo):
     )
 
 
-def _owned(e, lo, check, malloc, mode):
+def _owned(e, lo, check, mode):
     def cell():
         return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
 
     def blk(ctor):
-        return e.call(lo(ctor), e.mb.as_(malloc(), lo("blk_own")))
+        return e.call(lo(ctor), owned_block(e, lo))
 
     def drop(o):
         return e.call(e.fld(o, "drop"), e.tup())
@@ -173,7 +174,7 @@ def _owned(e, lo, check, malloc, mode):
         return e.let(name, yield_of(o))
 
     n = OWNED_DESTROYS
-    out = owned_checks(e, lo, check, malloc, "ou_blk", "ou_empty", "blk", "empty") + [
+    out = owned_checks(e, lo, check, "ou_blk", "ou_empty", "blk", "empty") + [
         # a bound value matched through a shared borrow in a function (`ou_tag`): read in place, nothing moves or
         # drops; the value drops with its scope
         e.seq(
@@ -405,5 +406,5 @@ def module(e, mode=APP):
         _owned_union_lets,
         ("bump", "u", "u_t", _bump_body),
         _checks,
-        lambda e_, lo, check, malloc: _owned(e_, lo, check, malloc, mode),
+        lambda e_, lo, check: _owned(e_, lo, check, mode),
     )

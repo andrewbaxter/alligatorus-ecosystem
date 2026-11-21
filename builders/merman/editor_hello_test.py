@@ -4,11 +4,13 @@ document is edited to `edited` (an undo level), whose text the paragraph shows a
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles (the root's and the
 paragraph's, owned by the state the one global holds: a static block holding an option of the owned record, none again
 after `stop`). The host reads the document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and
-hands bytes in at what `alloc` returns (libc's malloc), each buffer the module's to free: a level's at once (its bytes
-are not read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
+hands bytes in at what `alloc` returns (editor-mem.atz's `mem_alloc`: the protocol's raw-buffer boundary, the one
+declared sys layer for it), each buffer the module's to free (`mem_free`): a level's at once (its bytes are not
+read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
 
 from .. import target_mb as tm
 from ..collections import record as record_lib
+from ..editor import editor_mem
 from ..llvm.kit import Kit
 from ..root_mode import platform_let
 from .merman_editor import FILE as EDITOR_FILE
@@ -38,7 +40,7 @@ def module(e):
     top.append(platform_let(e))
     top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+    top.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("record", e.import_local("record", record_lib.FILE)))
     # the option of a hook's optional text argument
@@ -157,7 +159,7 @@ def module(e):
 
     def release():
         """Frees the held host buffer (none: null, free does nothing)."""
-        return e.seq(k.lib("libc", "free", k.cast(cell("held"), "t_pv")), k.set(cell("held"), k.null("t_pu8")))
+        return e.seq(k.lib("mem", "mem_free", cell("held")), k.set(cell("held"), k.null("t_pu8")))
 
     on_doc = e.seq(
         release(),
@@ -175,7 +177,7 @@ def module(e):
     )
     # the level's bytes are not read: freed at once
     on_level = e.seq(
-        k.lib("libc", "free", k.cast(v("ptr"), "t_pv")),
+        k.lib("mem", "mem_free", v("ptr")),
         release(),
         k.set(cell("doc"), k.cstr("s_edited")),
         k.set(cell("len"), e.if_else(k.eq(v("redo"), e.n(0)), k.num(0, "t_usize"), length(EDITED))),
@@ -187,16 +189,9 @@ def module(e):
         k.set(kept(), e.call(k.lof("st_opt", "none"), e.tup())),
         release(),
     )
-    alloc = tm.alloc_or_trap(
-        e,
-        k.lib("libc", "malloc", v("n")),
-        k.lof("llvm", "ptr_to_int"),
-        k.lo("t_isize"),
-        e.call(k.lof("llvm", "trap"), e.tup()),
-    )
     exports = [
         ("stop", [], "void_t", stop),
-        ("alloc", ["n"], "alloc_t", e.ret(k.cast(alloc, "t_pu8"))),
+        ("alloc", ["n"], "alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n")))),
         ("doc_ptr", [], "ret_ptr_t", e.ret(cell("doc"))),
         ("doc_len", [], "ret_len_t", e.ret(cell("len"))),
         ("on_doc", ["ptr", "len"], "doc_t", on_doc),

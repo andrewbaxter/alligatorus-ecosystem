@@ -9,6 +9,7 @@ place, `.drop()` destroys it now, and branches that move the payload out (by a m
 drop the value destroy it once either way. The app exits with the number of failed checks."""
 
 from .. import target_mb as tm
+from ..memory.counted import owned_block
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import (
@@ -110,7 +111,7 @@ def _dec_body(e, lo):
     )
 
 
-def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
+def owned_checks(e, lo, check, mk, empty, mk_key, empty_key):
     """The checks over a type of an owned block or nothing (its constructors bound as `mk` and `empty`, read with
     `match` arms `mk_key` and `empty_key`), counting destroys in the cell."""
 
@@ -125,7 +126,7 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
         )
 
     def block():
-        return e.mb.as_(malloc(), lo("blk_own"))
+        return owned_block(e, lo)
 
     def osome(v):
         return e.call(lo(mk), v)
@@ -352,7 +353,7 @@ def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
     """The llvm app over the library `lib` ((binding, file)): `lets(e, top, "llvm")` binds the plain types,
     `owned_lets(e, top, "llvm")` the owned ones (after the block type), `fn` is (name, param, type binding) the test
     function mapping the type to itself with the body `fn[3](e, lo)`, `checks(e, lo, check, f)` and `owned(e, lo,
-    check, malloc)` the check statements."""
+    check)` the check statements (the owned ones over counted.py's blocks)."""
     top = []
     llvm_setup(e, top)
     top.append(e.let(lib[0], e.import_local(lib[0], lib[1])))
@@ -387,17 +388,14 @@ def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
     check = llvm_check(e, printf, lo)
     top.append(func(e, "llvm", "ll", name, [param], name + "_fn_t", body_(e, lo)))
 
-    def malloc():
-        return e.call(e.fld(lo("c"), "malloc"), e.n(16))
-
-    body = llvm_fails_body(e, [e.seq(*checks(e, lo, check, lo(name))), e.seq(*owned(e, lo, check, malloc))], lo)
+    body = llvm_fails_body(e, [e.seq(*checks(e, lo, check, lo(name))), e.seq(*owned(e, lo, check))], lo)
     top.append(main_func(e, "ll", "main_fn_t", body))
     top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top
 
 
-def _owned(e, lo, check, malloc):
-    return owned_checks(e, lo, check, malloc, "osome", "onone", "some", "none")
+def _owned(e, lo, check):
+    return owned_checks(e, lo, check, "osome", "onone", "some", "none")
 
 
 def _lets(e, top, lib):

@@ -126,6 +126,9 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite"),
         ("net", "socket"),
         ("platform", "heap_leak_test"),
+        # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
+        # here as the one place the editors hand raw memory to a host; it imports no sys-only module
+        ("editor", "editor_mem"),
     }
 )
 
@@ -468,6 +471,7 @@ LINUX = {
         ("loans-test.atz", "loans_test", ()),
         ("recv-test.atz", "recv_test", (APP,)),
         ("recv-test-err.atz", "recv_test", ("err",)),
+        ("recv-test-err-borrow.atz", "recv_test", ("errb",)),
         ("loans-test-err-move.atz", "loans_test", ("err_move",)),
         ("loans-test-err-set.atz", "loans_test", ("err_set",)),
         ("loans-test-err-mut.atz", "loans_test", ("err_mut",)),

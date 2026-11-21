@@ -31,7 +31,9 @@ def module(e, mode=APP):
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     tasks.bind_libs(e, k, top)
     top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    # the pipes' descriptors: an owned i32 vec (`pipe` fills two at a time through its `data`), dropped at the end
+    top.append(e.let("ints_new", e.fld(e.call(e.fld(e.v("vec"), "type"), e.v("t_i32")), "new")))
     top.append(e.let("holder_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
     top.append(e.let("reader_fn_t", k.fn_t(["t_event", "t_i32", "t_i32", "t_i32"], "t_void")))
     top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
@@ -198,16 +200,21 @@ def module(e, mode=APP):
     tasks.coro(e, k, top, "eof", ["fd"], "fd_fn_t", eof)
 
     def fd(i):
-        return k.at(v("fds"), i)
+        return k.m(v("fds"), "at", usize(i))
+
+    def fds_at(i):
+        """The pointer to descriptor `i` in the vec's storage: a `pipe` call's pair."""
+        return k.cast(k.add(e.fld(v("fds"), "data"), e.n(i)), "t_pv")
 
     body = tasks.main_body(
         e,
         k,
         k.set(fails(), i32(0)),
-        let("fds", k.cast(k.lib("c", "malloc", k.num(24, "t_usize")), "t_pi32")),
-        k.lib("c_linux", "pipe", k.cast(v("fds"), "t_pv")),
-        k.lib("c_linux", "pipe", k.cast(k.add(v("fds"), e.n(2)), "t_pv")),
-        k.lib("c_linux", "pipe", k.cast(k.add(v("fds"), e.n(4)), "t_pv")),
+        let("fds", k.call("ints_new", e.tup())),
+        k.m(v("fds"), "zeroed", usize(6)),
+        k.lib("c_linux", "pipe", fds_at(0)),
+        k.lib("c_linux", "pipe", fds_at(2)),
+        k.lib("c_linux", "pipe", fds_at(4)),
         let("ev", io.ex("event_new", e.tup())),
         tasks.spawn(e, k, "holder", io.ex("event_clone", v("ev")), fd(1)),
         count(k.eq(io.ex("run", e.tup()), e.n(1))),
@@ -218,7 +225,6 @@ def module(e, mode=APP):
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
         tasks.spawn(e, k, "eof", fd(4)),
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
-        k.lib("c", "free", k.cast(v("fds"), "t_pv")),
         e.mb.return_to("main", fails()),
     )
     top.append(platform_let(e))

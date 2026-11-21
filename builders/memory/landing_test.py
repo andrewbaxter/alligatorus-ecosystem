@@ -27,8 +27,8 @@ the landing's type taken from the second arm names `b`'s borrow).
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..apps import block_marker, marked_block
 from ..llvm.app import fails_check, func, llvm_setup, main_func
+from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
 ERR_MODES = ["if_move_a", "if_move_b", "land_move_b", "twice_set", "same_set", "decl_move_b", "decl_mut_move_b"]

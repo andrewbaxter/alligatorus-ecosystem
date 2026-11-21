@@ -1,7 +1,7 @@
 """Shorthand builders over `Mb` shared by every ecosystem module."""
 
 from .mb import Mb
-from .registry import ARCH_OF, SYS_FILES, SYS_IMPORTERS, platform_of, resolve
+from .registry import ARCH_OF, ARCH_X86_64, SYS_FILES, SYS_IMPORTERS, platform_of, resolve
 
 
 def p(key, value):
@@ -213,17 +213,22 @@ class EcoMb:
         )
 
     def source_local(self, path):
+        """The source of the local file `path` (`import_local`). A sys-only module (registry.py `SYS_FILES`) is
+        refused to every builder but the sys layers (`SYS_IMPORTERS`) by the imported file's name, whatever the
+        path's form (its bare registered name or a relative path to it): the gate is on the file, not on the
+        registration."""
+        file = path.rsplit("/", 1)[-1]
+        if file in SYS_FILES and (self.project, self.builder) not in SYS_IMPORTERS:
+            raise ValueError(
+                f"{self.project}.{self.builder} imports the sys-only module {file}: only the sys layers (registry.py "
+                "SYS_IMPORTERS) may"
+            )
         registered = resolve(path, self.build)
         if registered is None:
             return self.mb.source_local(self.mb.str(path))
         if self.project is None:
             raise ValueError("import of the module " + path + " from a builder with no project")
         target, file = registered
-        if file in SYS_FILES and (self.project, self.builder) not in SYS_IMPORTERS:
-            raise ValueError(
-                f"{self.project}.{self.builder} imports the sys-only module {file}: only the sys layers (registry.py "
-                "SYS_IMPORTERS) may"
-            )
         rel = file if target == self.project else "../" + target + "/" + file
         return self.mb.source_local(self.mb.str(rel))
 
@@ -373,3 +378,26 @@ def _zbase32(data):
     if bits > 0:
         out.append(ZBASE32[(buffer << (5 - bits)) & 31])
     return "".join(out)
+
+
+def sys_gate_check():
+    """The sys gate's self-check (`python3 -m builders --check`): a builder outside the sys layers is refused a sys-only
+    module by its registered name and by a relative path to its file alike (`source_local` raises), and a sys layer is
+    admitted either way. The builders named here are registry.py's: a test outside the memory project and the memory
+    surface itself."""
+    outsider = EcoMb("net", ARCH_X86_64, "socket_test", "socket-test.atz")
+    insider = EcoMb("memory", ARCH_X86_64, "lifetimes", "lifetimes.atz")
+    for path in [
+        "lifetimes-sys.atz",
+        "../memory/lifetimes-sys.atz",
+        "destructor-sys.atz",
+        "../memory/destructor-sys.atz",
+    ]:
+        try:
+            outsider.source_local(path)
+        except ValueError as err:
+            if "sys-only" not in str(err):
+                raise
+        else:
+            raise AssertionError(f"the sys gate admitted net.socket_test to {path}")
+        insider.source_local(path)

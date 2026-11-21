@@ -1,6 +1,13 @@
 """editor-mem.atz: raw memory for the editor protocol's buffers the ide hands over and takes back (llvm target;
 dependencies): `mem_alloc(n)` is a pointer to `n` zeroed bytes (libc's `calloc`; an allocation that fails traps),
-`mem_free(a)` frees one."""
+`mem_free(a)` frees one.
+
+This is a declared sys layer (registry.py `SYS_IMPORTERS`), the editor protocol's raw-buffer boundary: the ide host
+(merman, in JavaScript) calls the module's `alloc(n)` export, writes bytes into the module's memory at the pointer and
+hands it back in a later call (`on_doc`, `on_level`, `on_fs`), so the buffer is raw across calls on the host's side and
+no owned value can hold it for the host; the module side copies it into its own `bytes` and frees it at once (app.py
+`host_text`). Every editor and editor test that hands raw buffers across this boundary does so through these two
+functions alone; scratch memory inside a module is an owned vec or box, never this."""
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit, library
