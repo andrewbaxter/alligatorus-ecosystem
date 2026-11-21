@@ -3101,9 +3101,21 @@ def _def_target(e, x):
                     ),
                 ),
             ),
+            # A jump to a block's landing (the fall-through of a valueless block with return sites) is an exit of
+            # that block storing nothing, laid out by where the block lands as any exit (h_resolve: nothing where
+            # control falls through anyway, `break`/`continue`/`return` or an outlined body's return otherwise).
             e.p(
                 "jump",
-                e.eresult_err(code_t(e), loc(e), e.s("glsl target: jumps are not supported")),
+                e.eresult_ok(
+                    code_t(e),
+                    _code_of(
+                        e,
+                        e.list_new(
+                            lt(e, "ginst"),
+                            exit_inst(e, e.call_m(in_(e, "mod"), "label_of", a(e, "dest")), e.opt_none(str_(e))),
+                        ),
+                    ),
+                ),
             ),
             # A valued block's result is its variable, named by its label (declared by h_resolve).
             e.p(
