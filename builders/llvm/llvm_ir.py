@@ -9926,7 +9926,7 @@ def module(e):
             e.ret(e.tup()),
         ),
     )
-    # an integer takes whole bytes in memory: an i1 is one (as the wat target stores it)
+    # an integer takes whole bytes in memory: an i1 is one
     value_aspects(
         e,
         x,
@@ -12516,7 +12516,7 @@ def module(e):
         lptr,
         lambda cv, to: _conv(e, e.s("inttoptr"), cv, to),
     )
-    # The type and dependency factories as const functions (as wat-2.0's): constants in, constants out; the host
+    # The type and dependency factories as const functions: constants in, constants out; the host
     # functions (`h_<name>`) are for other libraries' host code.
     lfield_spec = (
         "tuple",

@@ -14,7 +14,7 @@ number of failed checks.
 """
 
 from .. import target_mb as tm
-from ..apps import fails_check, frame_dep, func, llvm_setup
+from .app import fails_check, frame_dep, func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 

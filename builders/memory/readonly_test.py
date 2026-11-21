@@ -3,7 +3,7 @@ The app reads a read-only value and a sealed value (assigned, then sealed) and p
 read-only value, and a sealed value after sealing, which must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup, llvm_top
+from ..llvm.app import llvm_setup, llvm_top
 from .. import target_mb as tm
 
 ERR_RO = "err_ro"

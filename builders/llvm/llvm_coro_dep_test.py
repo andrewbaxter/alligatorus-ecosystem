@@ -12,7 +12,7 @@ read after a suspension; the exit status is the number of failed checks.
 
 from ..eco_mb import p
 from ..memory import destructor
-from ..apps import fails_check, frame_dep, func, llvm_setup, main_func
+from .app import fails_check, frame_dep, func, llvm_setup, main_func
 from ..target_mb import lib_coro_dep
 from ..root_mode import APP, root_mode_finish
 

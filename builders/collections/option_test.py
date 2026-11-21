@@ -11,7 +11,7 @@ drop the value destroy it once either way. The app exits with the number of fail
 from .. import target_mb as tm
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import (
+from ..llvm.app import (
     func,
     typed_func_dep,
     llvm_check,

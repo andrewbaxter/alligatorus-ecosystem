@@ -7,7 +7,7 @@ rows), and one array bound to two statements. The exit status is the number of f
 of an exception no check expected.
 """
 
-from ..apps import fails_check, llvm_setup, main_func
+from ..llvm.app import fails_check, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 from .sqlite import FILE
 from .sqlite_rarray import FILE as RARRAY_FILE

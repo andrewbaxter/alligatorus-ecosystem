@@ -13,7 +13,7 @@ number constant takes `usize` itself.
 - vec-usize-err-i32.atz (`err_i32`) must fail to build: `at(i)` with `i` an `i32`."""
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 
 AT_MAX = "at_max"
 SUB_MAX = "sub_max"

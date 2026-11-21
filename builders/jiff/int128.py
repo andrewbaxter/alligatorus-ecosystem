@@ -1,7 +1,7 @@
 """128-bit integers (Rust's `i128`, which jiff uses for nanosecond totals and rounding), target-specific (spec.REPRS):
 
 - `native`: the target's own 128-bit integer (llvm `i128`, js `bigint`): the bodies are its operators;
-- `limbs`: where the target has none (wat, dynamic), the struct `i128_limbs` of two's complement limbs: `hi` the
+- `limbs`: where the target has none (dynamic), the struct `i128_limbs` of two's complement limbs: `hi` the
   signed upper 64 bits, `lo` the lower 64 bits as an i64 bit pattern. The bodies use wrapping i64 arithmetic (both
   targets wrap), unsigned comparisons of a limb as `(a ^ i64::MIN) < (b ^ i64::MIN)`, and the halves of a limb as
   `x & 0xffffffff` and `(x >> 32) & 0xffffffff`.

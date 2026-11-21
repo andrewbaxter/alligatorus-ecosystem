@@ -8,7 +8,7 @@ derived from it is bound; ERR_RETURN returns a level reference to a function-loc
 must fail to compile (the ERR modes log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup, typed_func_dep
+from ..llvm.app import llvm_setup, typed_func_dep
 from .. import target_mb as tm
 
 ERR = "err"

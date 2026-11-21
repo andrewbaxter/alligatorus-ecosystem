@@ -1,4 +1,0 @@
-{
-  "module": "../../code/wasm/alloc-dep-err-str.atz",
-  "mode": "build_fail"
-}

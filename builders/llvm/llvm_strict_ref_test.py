@@ -4,7 +4,7 @@ constrains its division, `plain_half` (`func_dep`) does neither. The app exits w
 `-ir` variant logs the IR (tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
 """
 
-from ..apps import fails_check, llvm_setup
+from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 # (binding, factory): the dependencies taken as values.

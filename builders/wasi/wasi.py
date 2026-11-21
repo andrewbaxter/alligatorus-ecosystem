@@ -1,6 +1,5 @@
-"""wasi-0.1.atz / wasi-0.1-llvm.atz: WASI preview1 function types, derived from the upstream witx spec, one module per
-target from this builder (the wat target's types, or the llvm target's: an llvm app for wasm32 imports WASI's
-functions with them, llvm-wasm32.atz's `import_fn`).
+"""wasi-0.1.atz: WASI preview1 function types, derived from the upstream witx spec, in the llvm target's types (an llvm
+app for wasm32 imports WASI's functions with them, llvm-wasm32.atz's `import_fn`).
 
 Exports `module`, the import module name, and one field per function of the spec, `<name>_t`, its function type
 in the target's types (a constant: an app passes `wasi.fd_write_t` to `import_fn` directly). The spec is parsed
@@ -49,11 +48,9 @@ SPEC_REPO = "https://github.com/WebAssembly/WASI"
 
 SPEC_COMMIT = "fae981bae14809d91f9bc2d63852d461f331d161"
 
-WASM = "wasm"
-LLVM = "llvm"
-FILES = {WASM: "wasi-0.1.atz", LLVM: "wasi-0.1-llvm.atz"}
+FILE = "wasi-0.1.atz"
 # The target module whose types the function types are made of.
-TARGETS = {WASM: "wat-2.0.atz", LLVM: "llvm-ir-22.atz"}
+TARGET = "llvm-ir-22.atz"
 
 
 def _fn_def(e, out, name, arg_type, ret):
@@ -236,9 +233,9 @@ def _exports_const_fn(e, x):
     const_fn(e, x, "exports_b", "wasi.exports", body(e, *parts))
 
 
-def module(e, kind):
+def module(e):
     x = []
-    x.append(e.let("target", e.import_local(kind, TARGETS[kind])))
+    x.append(e.let("target", e.import_local("llvm", TARGET)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_obj(

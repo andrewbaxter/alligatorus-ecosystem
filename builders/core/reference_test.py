@@ -1,28 +1,23 @@
-"""The compiler's reference aspect (`eval.aspect_reference`) as the in-language targets implement it
-(docs/borrows-per-target-2026-11-20.md).
+"""The compiler's reference aspect (`eval.aspect_reference`) as the llvm target implements it (the pointer model,
+docs/borrows-per-target-2026-11-20.md).
 
 reference-test-lib.atz (target-blind): const functions over any argument whose type answers the aspect, calling it
 as the borrow library will: `shared_read(x)` makes a shared reference to the place `x`, keeps it (`materialize`) and
-reads it; `keep_mut(x)` the same with a mutable reference (the pointer model keeps every reference; the value model
-keeps a mutable reference to an object and refuses one to a slot value); `assign_through(x)` makes a mutable
-reference, writes the constant 7 through it while it is still the place and reads the place back.
+reads it; `keep_mut(x)` the same with a mutable reference; `assign_through(x)` makes a mutable reference, writes the
+constant 7 through it while it is still the place and reads the place back.
 
-reference-test.atz (llvm, Linux) / reference-test-wasm.atz (wat, WASI): a test app (apps.AppTest) exiting with the
-count of failed checks: the shared read of an i32 binding is its value; the assignment through a reference lands in the binding; a
-kept mutable reference to a pointer reaches the pointee (a store through `keep_mut(p).at(0)` is seen through `p`);
-on llvm a kept mutable reference to the i32 binding is the binding itself (`keep_mut(x) = 9` lands).
-reference-test-wasm-err.atz: on the wat target a kept mutable reference to an i32 binding is refused (build_fail).
+reference-test.atz: an llvm test app (llvm.app.AppTest) exiting with the count of failed checks: the shared read of an
+i32 binding is its value; the assignment through a reference lands in the binding; a kept mutable reference to the
+i32 binding is the binding itself (`keep_mut(x) = 9` lands); a kept mutable reference to a pointer reaches the pointee
+(a store through `keep_mut(p).at(0)` is seen through `p`).
 """
 
-from .. import apps
 from .. import target_mb as tm
-from ..apps import AppTest
+from ..llvm.app import AppTest
+from ..root_mode import APP
 from ..target_mb import a, bim, const_fn, cve_type, cve_value, cv_of, err_cve, loc, lookup, ok_cve, xx, body
 
 LIB = "lib"
-LLVM = "llvm"
-WASM = "wasm"
-WASM_ERR = "wasm_err"
 FUNCS = ["shared_read", "keep_mut", "assign_through"]
 
 
@@ -114,8 +109,8 @@ def _lib(e):
     return top
 
 
-def _checks(e, kind, check):
-    """The program's statements over `check` (apps.AppTest: a failed check counted)."""
+def _checks(e, check):
+    """The program's statements over `check` (llvm.app.AppTest: a failed check counted)."""
     lib = e.v("lib")
     shared_read, keep_mut, assign_through = [e.lower(e.fld(lib, f)) for f in FUNCS]
     lo = lambda n: e.lower(e.v(n))  # noqa: E731
@@ -125,16 +120,10 @@ def _checks(e, kind, check):
         e.let("a1", e.call(assign_through, e.v("x"))),
         check(e.eq(e.v("x"), e.n(7))),
         check(e.eq(e.v("a1"), e.n(7))),
-    ]
-    if kind == WASM_ERR:
-        # a kept mutable reference to a slot value: the value model refuses it
-        out.append(e.let("k", e.call(keep_mut, e.v("x"))))
-    if kind == LLVM:
         # the pointer model keeps every reference: the kept one is the binding itself
-        out.append(e.mb.set(e.call(keep_mut, e.v("x")), e.n(9)))
-        out.append(check(e.eq(e.v("x"), e.n(9))))
-    # a kept mutable reference to a pointer reaches the pointee
-    out += [
+        e.mb.set(e.call(keep_mut, e.v("x")), e.n(9)),
+        check(e.eq(e.v("x"), e.n(9))),
+        # a kept mutable reference to a pointer reaches the pointee
         e.let("p", tm.conv(e, lo("ptr_cast"), e.call(lo("key"), e.tup()), lo("t_pi32"))),
         e.mb.set(tm.ptr_at(e, e.v("p"), e.n(0)), e.n(3)),
         e.mb.set(tm.ptr_at(e, e.call(keep_mut, e.v("p")), e.n(0)), e.n(11)),
@@ -146,11 +135,12 @@ def _checks(e, kind, check):
 def module(e, kind):
     if kind == LIB:
         return _lib(e)
-    app = AppTest(e, apps.LLVM if kind == LLVM else apps.WASM)
+    assert kind == APP, kind
+    app = AppTest(e)
     app.let("lib", e.import_local("lib", "reference-test-lib.atz"))
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
     # A memory block to point into: the module's SipHash key block (an alloc dependency of its own).
     app.let("key", e.call_m(e.v(app.mod), "siphash_key", e.tup()))
     check = app.lower()
-    return app.finish(_checks(e, kind, check))
+    return app.finish(_checks(e, check))

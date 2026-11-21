@@ -16,7 +16,7 @@ struct's `blk` field through the raw place of the struct (`p.at(0).a = v`).
 
 from .. import target_mb as tm
 
-from ..apps import typed_func_dep
+from ..llvm.app import typed_func_dep
 from ..root_mode import APP, platform_let, root_mode_finish
 
 KINDS = ["own", "option", "record"]

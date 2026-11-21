@@ -8,16 +8,16 @@ checks (9).
 """
 
 from .. import target_mb as tm
-from ..apps import LLVM, AppTest, typed_func_dep
+from ..llvm.app import AppTest, typed_func_dep
 
 
 def module(e):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     app.prim("void")
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
-    app.block("count", "t_i32", 4)
+    app.block("count", "t_i32")
     check = app.lower()
     top = app.top
     lo = app.lo

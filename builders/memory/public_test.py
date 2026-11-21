@@ -8,7 +8,7 @@ raw value as an owned one (`adopt`: `destructor.adopt` of the vec type), making 
 (`type`: `destructor.type`), and reading the raw pointer out of an owned vec (`raw`: `v.raw()`) or giving up its
 ownership (`forget`: `v.forget()`), the fields only the sys surface's keys name."""
 
-from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top, main_func
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, main_func
 from ..root_mode import APP, root_mode_finish
 
 ERR_STEPS = ["adopt", "type", "raw", "forget"]

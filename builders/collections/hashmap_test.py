@@ -5,18 +5,18 @@ unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the st
 of failed checks (37)."""
 
 from .. import target_mb as tm
-from ..apps import LLVM, AppTest, opt_ptr_value, typed_func_dep
+from ..llvm.app import AppTest, opt_ptr_value, typed_func_dep
 
 COUNT = 200
 
 
 def module(e):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     app.prim("void")
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
-    app.block("count", "t_i32", 4)
+    app.block("count", "t_i32")
     check = app.lower()
     app.sibling("map")
     app.sibling("set")

@@ -7,14 +7,14 @@ root destroys the whole chain (counted into a cell). The exit status is the numb
 """
 
 from .. import target_mb as tm
-from ..apps import LLVM, AppTest
+from ..llvm.app import AppTest
 from ..memory import destructor
 from ..target_mb import conv
 from . import record
 
 
 def module(e):
-    app = AppTest(e, LLVM)
+    app = AppTest(e)
     lib = app.lib_v()
     app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     app.setup.append(e.let("record", e.import_local("record", record.FILE)))
@@ -23,7 +23,7 @@ def module(e):
     app.let("null_pv", e.call(e.fld(lib, "ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("t_pv")))))
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(lib, "ptr_cast"))
-    app.block("count", "t_i32", 4)
+    app.block("count", "t_i32")
     app.let(
         "node_s",
         e.call(

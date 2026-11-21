@@ -53,7 +53,7 @@ from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..memory import lifetimes
-from ..apps import lifetime_func_deps
+from ..llvm.app import lifetime_func_deps
 from ..target_mb import (
     lib_func_dep,
     TargetLlvm,

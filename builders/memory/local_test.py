@@ -15,7 +15,7 @@ mutably and shared, `plain_record` lends a plain record to `setn`, `plain_field`
 `plain_param` a plain parameter to `seti`. Its builder is not one of registry.py's `SYS_IMPORTERS`.
 """
 
-from ..apps import fails_check, func, llvm_setup, main_func
+from ..llvm.app import fails_check, func, llvm_setup, main_func
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
 

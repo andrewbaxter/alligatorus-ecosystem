@@ -10,7 +10,7 @@ array of its elements (built as a `values`, then shared with `new`) bound with `
 `Rc<Vec<Value>>` arrays.
 """
 
-from ..apps import func, llvm_setup, main_func
+from ..llvm.app import func, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 from ..sqlite.sqlite import FILE as SQLITE_FILE
 from ..sqlite.sqlite_rarray import FILE as RARRAY_FILE

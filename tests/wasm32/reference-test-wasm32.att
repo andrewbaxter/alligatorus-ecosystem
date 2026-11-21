@@ -1,0 +1,5 @@
+{
+  "module": "../../code/core/reference-test-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

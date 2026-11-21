@@ -33,7 +33,7 @@ PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 # The kit types (docs/jiff.md, Text): opaque to the core, each kit's own. `text` is a run of UTF-8 bytes the core
 # reads (`text_len`, `text_byte`, `text_sub`); `sink` is a byte output the core appends to (`sink_push`, `sink_len`);
 # `bytes` is a run of binary data the core reads (`bytes_len`, `bytes_byte`, `bytes_text`: tzif.py), the target's own
-# byte array in the public API too (no conversion: wat/llvm `str`, js `Uint8Array`, dynamic `list(byte)`).
+# byte array in the public API too (no conversion: llvm `str`, js `Uint8Array`, dynamic `list(byte)`).
 # A kit's public API takes and returns its target's string type where a function's own parameter or result is a
 # `text` (a `text` inside a struct is the kit's own representation), and a function with a `sink` parameter (a
 # printer) returns the text it printed.

@@ -3,7 +3,7 @@ pointer argument (`ptr(void)`: a reader yielding the end of input, a sink droppi
 `llvm.deps_check(())`, so a dependency they make whose body does not compile fails the build although nothing calls
 it. The library's own byte-vec parser and writer (their arguments drop) are checked as it compiles."""
 
-from ..apps import coverage_app
+from ..llvm.app import coverage_app
 from ..eco_mb import p
 
 

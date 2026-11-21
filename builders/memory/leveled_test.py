@@ -15,7 +15,7 @@ binds `m0` as the landing yields it and keeps it where level 1 is too short (a r
 fail to compile. The ERR modes log the rendered IR instead of building."""
 
 from .. import target_mb as tm
-from ..apps import frame_dep, func, typed_func_dep
+from ..llvm.app import frame_dep, func, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERR_DROP = "err_drop"

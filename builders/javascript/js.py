@@ -36,7 +36,7 @@ per module (`hint$n`).
 
 A `return` to a block exits with `break`: the block's landing is a marker statement, and when a region's statements
 (a function body, an `if`/`match` arm or condition, a loop body) are laid out, everything from the region's start to
-the marker is wrapped in a labeled block, `$Ln: { ... }`, as the wat target opens its `block`s. The wrap can take in
+the marker is wrapped in a labeled block, `$Ln: { ... }` (a wasm-style `block`). The wrap can take in
 variables the code after the block uses, so they are `var`s (function scoped) rather than block scoped `const`s.
 A block's runtime result is carried to its landing in a variable named after the landing's label (`$Lnv`): each
 exit assigns it, the landing reads it. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception

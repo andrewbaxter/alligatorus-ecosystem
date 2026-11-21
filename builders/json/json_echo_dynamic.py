@@ -1,13 +1,14 @@
 """json-echo-dynamic.atz: json-echo-dynamic.json parsed and rewritten compactly on the dynamic target.
 
 The document is read and echoed on the host at compile time, through json-dynamic.atz's parser and writer; the
-result then becomes the message of a hello-wasi style wasm app, only so `at run` has something to print: the
+result then becomes the message an llvm app prints (libc's `printf`), only so `at run` has something to print: the
 json work is all done by the time that app is built. A malformed document makes the message `json error <code>`
 and the app exit with status 1.
 """
 
 from .. import target_mb as tm
-from ..wasm.wat_types import bind_types
+from ..llvm.app import fn_types, llvm_setup, main_func
+from ..root_mode import APP, root_mode_finish
 from . import json_dynamic
 
 DOC = "json-echo-dynamic.json"
@@ -91,101 +92,23 @@ def _host(e):
             ),
         )
     )
-    out.append(e.let("mlen", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len")))
     return out
 
 
 def module(e):
-    # The wasm app printing the message, as hello-wasi does.
-    setup = []
-    setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-    bind_types(e, setup)
-    for name in ["fd_write", "proc_exit"]:
-        setup.append(e.let(name + "_fn_t", e.fld(e.v("wasi"), name + "_t")))
-    setup.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
-            ),
-        )
-    )
-    setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-
-    top = setup
+    top = []
+    llvm_setup(e, top)
+    fn_types(e, top, "llvm", [("main_fn_t", [], "t_i32")])
     top.extend(_host(e))
-    for name in ["fd_write", "proc_exit"]:
-        top.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("wasm"), "import_fn"),
-                    e.rec(
-                        e.p("module", e.fld(e.v("wasi"), "module")),
-                        e.p("name", e.s(name)),
-                        e.p("ty", e.v(name + "_fn_t")),
-                    ),
-                ),
-            )
-        )
-    top.append(e.let("text", e.call_m(e.v("m"), "cstr", e.v("message"))))
-    no_relocs = e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))
-    for name, values, relocs in [
-        ("iov", e.tup(e.n(0), e.v("mlen")), e.tup(e.rec(e.p("index", e.n(0)), e.p("decl", e.v("text"))))),
-        ("nwritten", e.tup(e.n(0)), no_relocs),
-    ]:
-        top.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("wasm"), "data_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s(name)),
-                        e.p("elem", e.v("t_u32")),
-                        e.p("values", values),
-                        e.p("relocs", relocs),
-                    ),
-                ),
-            )
-        )
+    top.append(e.let("s_text", e.call_m(e.v("ll"), "cstr", e.v("message"))))
+    top.append(e.let("s_fmt", e.call_m(e.v("ll"), "cstr", e.s("%s"))))
     body = e.seq(
-        e.call(
-            e.lower(e.v("fd_write")),
-            e.tup(
-                e.n(1),
-                tm.conv(
-                    e,
-                    e.lower(e.v("ptr_cast")),
-                    e.lower(e.v("iov")),
-                    e.lower(e.v("t_pv")),
-                ),
-                e.n(1),
-                e.lower(e.v("nwritten")),
-            ),
-        ),
-        e.call(
-            e.lower(e.v("proc_exit")),
-            e.mb.as_(e.lower(e.v("status")), e.lower(e.v("t_u32"))),
-        ),
-    )
-    top.append(
         e.let(
-            "start",
-            e.call(
-                e.fld(e.v("wasm"), "export_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("name", e.s("_start")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("start_fn_t")),
-                    e.p("body", e.stage(body)),
-                ),
-            ),
-        )
+            "written",
+            e.call(e.lower(e.fld(e.v("c"), "printf")), e.tup(e.lower(e.v("s_fmt")), e.lower(e.v("s_text")))),
+        ),
+        e.ret(e.mb.as_(e.lower(e.v("status")), e.lower(e.v("t_i32")))),
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
+    top.append(main_func(e, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

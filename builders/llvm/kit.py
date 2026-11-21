@@ -6,7 +6,7 @@ retagged with `Kit.cast`."""
 
 from .. import target_mb as tm
 
-from ..apps import lifetime_func_deps
+from .app import lifetime_func_deps
 from ..eco_mb import p
 from ..target_mb import conv, lib_func_dep
 

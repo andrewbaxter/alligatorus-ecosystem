@@ -16,7 +16,7 @@ number of the first check that failed:
 
 from .. import target_mb as tm
 
-from ..apps import typed_func_dep
+from ..llvm.app import typed_func_dep
 from ..root_mode import APP, platform_let, root_mode_finish
 
 

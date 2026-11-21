@@ -7,7 +7,7 @@ failed checks."""
 from .. import target_mb as tm
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import fails_check, llvm_setup
+from .app import fails_check, llvm_setup
 
 
 def module(e):

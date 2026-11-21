@@ -10,7 +10,7 @@ The model is the shared fixture with int map keys (`string_keys=False`): llvm's 
 string cannot key a map there.
 """
 
-from ..apps import AppTest
+from ..llvm.app import AppTest
 from ..eco_mb import p
 from . import fixture, themodel, themodel_llvm
 
@@ -19,7 +19,7 @@ HANDLES = ["point", "circle", "polygon", "shape", "node", "a_", "b_"]
 
 def module(e):
     mb = e.mb
-    app = AppTest(e, "llvm")
+    app = AppTest(e)
     for prim in ["f64", "u8", "i1", "i32", "i64", "usize"]:
         app.prim(prim)
     check = app.lower()

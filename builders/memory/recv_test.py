@@ -4,7 +4,7 @@ with the number of failed checks (`fail N` each).
 recv-test-err.atz (mode `err`) must fail to build: `x.add(x as ref)`, the receiver's own root held shared by the
 argument while the receiver is promoted to mutable for the call (lifetimes.atz `activation_check`)."""
 
-from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 from ..root_mode import APP, root_mode_finish
 
 ERR = "err"

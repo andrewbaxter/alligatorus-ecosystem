@@ -18,7 +18,7 @@ from collections import namedtuple
 
 from ..eco_mb import p
 from ..core import values
-from ..apps import typed_func_dep
+from ..llvm.app import typed_func_dep
 from ..target_mb import conv, ptr_at
 from . import core, kit_native, spec
 

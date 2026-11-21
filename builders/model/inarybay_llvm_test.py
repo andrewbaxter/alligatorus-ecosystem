@@ -5,7 +5,7 @@ crate expects to fail failing with a `range` error, the others writing their byt
 failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:
 themodel-llvm)."""
 
-from ..apps import AppTest
+from ..llvm.app import AppTest
 from ..core import values
 from ..eco_mb import p
 from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
@@ -173,7 +173,7 @@ def module(e, part="test"):
     if part == "setup":
         return setup_module(e, QUAL, {k: v for k, v in CASES.items() if k in _cases()}, LlvmFns(e, QUAL))
     mb = e.mb
-    app = AppTest(e, "llvm")
+    app = AppTest(e)
     for prim in PRIMS:
         app.prim(prim)
     check = app.lower()

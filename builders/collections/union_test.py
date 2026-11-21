@@ -13,7 +13,7 @@ failed checks. The `ERR_*` apps must fail to compile.
 """
 
 from .. import target_mb as tm
-from ..apps import typed_func_dep
+from ..llvm.app import typed_func_dep
 from ..root_mode import APP
 from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
 

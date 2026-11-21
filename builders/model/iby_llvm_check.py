@@ -1,5 +1,5 @@
 """Test cases over mirror schemas (iby_mirror.py) for the ported crate tests on the llvm target, the counterpart of
-iby_check.py: each case (one of the crate's test functions) is its own llvm app (apps.AppTest) printing nothing
+iby_check.py: each case (one of the crate's test functions) is its own llvm app (llvm.app.AppTest) printing nothing
 when every check holds, `fail N` (N the check's index in the case, from 0) per failed check or `error` when the
 case throws, and exiting with the number of failures; the modules are the setup module (`setup_module`: a constant
 function making the models, schemas, graphs, codecs and the test's node functions: iby_llvm_fns.LlvmFns) and one
@@ -25,7 +25,7 @@ its own."""
 
 import itertools
 
-from ..apps import AppTest, lowered
+from ..llvm.app import AppTest
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import bind_value_aspects, body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, xx
@@ -208,10 +208,10 @@ class Suite:
 
     def __init__(self, e, cases, fn_names, setup_file):
         self.e = e
-        self.app = AppTest(e, "llvm")
+        self.app = AppTest(e)
         for prim in PRIMS:
             self.app.prim(prim)
-        lowered(e, self.app.top, self.app.setup)
+        self.app.top.extend(self.app.setup)
         self.top = self.app.top
         self.ids = itertools.count()
         self.cases = []

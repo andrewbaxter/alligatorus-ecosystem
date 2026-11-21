@@ -2,7 +2,7 @@
 module using it makes it, then `llvm.deps_check(())`, so a dependency or coroutine the library makes whose body does
 not compile fails the build although nothing calls it."""
 
-from ..apps import coverage_app
+from ..llvm.app import coverage_app
 from . import http
 
 

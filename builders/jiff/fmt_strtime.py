@@ -30,7 +30,7 @@ contexts (`InvalidDate`, `InvalidISOWeekDate`, `RequiredDateForDateTime`, `Requi
 
 Not produced, as jiff can't on these paths: `DirectiveFailureDot` (`%.f` never fails) and a write's failure (a sink
 takes every byte). Format strings are the target's strings, valid UTF-8 on dynamic and js: `strftime_invalid_utf8`
-and the lenient replacement character are reachable on wat and llvm alone (no case: a case's text is a JSON
+and the lenient replacement character are reachable on llvm alone (no case: a case's text is a JSON
 string)."""
 
 from . import spec
