@@ -25,7 +25,6 @@ from ..target_mb import (
     asp_id,
     asp_iface,
     bim,
-    bim0,
     body,
     bool_t,
     cast_to_panic,
@@ -211,7 +210,7 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
                 ),
             ),
             p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p("fork", make(bim0(e, binding_t(e), "fork", in_(e, "inner")))),
+            p("fork", make(tm.fork_inner(e, binding_t(e), in_(e, "inner")))),
             p(
                 "merge",
                 body(
@@ -424,7 +423,7 @@ def _sealed(e, x):
                 "fork",
                 _sb(
                     e,
-                    bim0(e, binding_t(e), "fork", in_(e, "inner")),
+                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
                     in_(e, "sealed"),
                     in_(e, "done"),
                 ),

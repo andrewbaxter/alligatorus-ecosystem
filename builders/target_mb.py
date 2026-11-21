@@ -712,10 +712,16 @@ def xx(e):
     return e.fld(e.v("arg"), "xx")
 
 
-def scope_body(e):
-    """The identity of the function body the hook's context is in (`eval.scope_body`): one per body, kept by its
-    branches."""
-    return e.call(e.eval_builtin("scope_body"), xx(e))
+def scope_id(e):
+    """The id of the scope the hook's context runs in (`eval.scope_id`): a branch, arm, arrival or loop body is a
+    scope of its own, forked from the enclosing one; the lifetime trackers key their generations by it."""
+    return e.call(e.eval_builtin("scope_id"), xx(e))
+
+
+def fork_inner(e, iface, inner):
+    """Calls `fork` of the binding interface `iface` on `inner` with the scope the enclosing `fork` lands in (its
+    argument)."""
+    return bim(e, iface, "fork", inner, e.v("arg"))
 
 
 def loc(e):
@@ -3503,7 +3509,7 @@ def handle_binding(e, x, obj, desc):
                     e.rec(p("xx", xx(e)), p("loc", loc(e))),
                 ),
             ),
-            p("fork", wrap(bim0(e, bt, "fork", in_(e, "inner")))),
+            p("fork", wrap(fork_inner(e, bt, in_(e, "inner")))),
             p(
                 "merge",
                 body(
@@ -7073,7 +7079,7 @@ def composite_binding(e, x, b, comps_of, place_t=None):
                 "fork",
                 e.seq(
                     e.let("forked", e.list_new(bt)),
-                    e.foreach(in_(e, "parts"), "pb", e.push(e.v("forked"), bim0(e, bt, "fork", e.v("pb")))),
+                    e.foreach(in_(e, "parts"), "pb", e.push(e.v("forked"), fork_inner(e, bt, e.v("pb")))),
                     e.ret(mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("forked")), *kept_place(outer(e)))),
                 ),
             ),

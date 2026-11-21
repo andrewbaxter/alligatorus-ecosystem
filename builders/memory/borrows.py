@@ -478,7 +478,7 @@ def cast_held(e, kind, root, path):
     until it is consumed (converted, bound, held by a call, dropped) the root is not moved, dropped or used in a way
     the borrow excludes (a mutable one: any other use of a related path; `f(x as mut, x.move())`, `f(x as mut, x as
     ref)`: a call holds its arguments' borrows only once it has them all)."""
-    return e.opt_some(int_t(e), _reserve(e, e.call_m(tr(e), "cur_gen", tm.scope_body(e)), root, path, kind))
+    return e.opt_some(int_t(e), _reserve(e, e.call_m(tr(e), "cur_gen", tm.scope_id(e)), root, path, kind))
 
 
 def opt_int_t(e):
@@ -522,8 +522,20 @@ def _loan_spec_t(e):
     )
 
 
+def loans_unreserve(e, loans):
+    """Statement: the loans `loans` end in every generation holding them (`unreserve`): an unbound value's drop. The
+    compiler drops a value in a context of its own (`Eval.dropContext`: a fresh scope, no generation of the tracker),
+    so the loans of a temporary cannot end in that context's generation; a temporary dies within its statement on
+    every path, so every generation holding its loans is done with them."""
+    return e.foreach(
+        loans,
+        "__lu",
+        e.seq(e.let("__lun", e.call_m(tr(e), "unreserve", e.rec(p("id", e.fld(e.v("__lu"), "id")))))),
+    )
+
+
 def loans_end(e, loans):
-    """Statement: the loans `loans` end in the current generation (their value is dropped or consumed)."""
+    """Statement: the loans `loans` end in the current generation (their value is consumed in flight)."""
     return e.foreach(
         loans,
         "__le",
@@ -534,7 +546,7 @@ def loans_end(e, loans):
                     tr(e),
                     "unborrow_all",
                     e.rec(
-                        p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                        p("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                         p("id", e.fld(e.v("__le"), "id")),
                     ),
                 ),
@@ -625,7 +637,7 @@ def promote_m(e, origin, held, path, kind, how, ret_inner):
                     "borrow_as",
                     e.rec(
                         p("loc", loc(e)),
-                        p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                        p("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                         p("from", held),
                         p("to", e.v("__pid")),
                         p("root", origin_root(e, origin)),
@@ -1571,7 +1583,7 @@ def _host_fns(e, x):
                             p("loc", loc(e)),
                             # checked in the body's current generation: a reference made before a fork is used
                             # inside a branch against that branch's state, never the state it was made in
-                            p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                            p("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                             p("root", origin_root(e, a(e, "origin"))),
                             p("path", a(e, "path")),
                             p("kind", a(e, "kind")),
@@ -1640,7 +1652,7 @@ def _host_fns(e, x):
                             "derive",
                             e.rec(
                                 p("loc", loc(e)),
-                                p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                p("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                                 p("from", a(e, "held")),
                                 p("id", e.v("__hd")),
                                 p("root", origin_root(e, a(e, "origin"))),
@@ -1907,7 +1919,8 @@ def _host_fns(e, x):
 def merge_gen(e, set_, self_gen, self_id, others, obj, gen_method="gen", name="mgen"):
     """Statements binding `name` (`mgen`), the generation a merged binding continues in, in the lifetime set `set_`:
     from a branch that did not drop it, this one first (`gen_method` the `obj` method reading a branch's generation
-    there)."""
+    there), continuing in the merge's scope (`xx`'s). `name + "_cands"` is the list of branch generations, the key of
+    the join (`merge_pick`)."""
     return [
         e.let(name + "_cands", e.list_new(int_t(e))),
         e.push(e.v(name + "_cands"), self_gen),
@@ -1918,7 +1931,11 @@ def merge_gen(e, set_, self_gen, self_id, others, obj, gen_method="gen", name="m
         ),
         e.let(
             name,
-            e.call_m(set_, "merge_gen", e.rec(p("gens", e.v(name + "_cands")), p("id", self_id))),
+            e.call_m(
+                set_,
+                "merge_gen",
+                e.rec(p("gens", e.v(name + "_cands")), p("id", self_id), p("scope", tm.scope_id(e))),
+            ),
         ),
     ]
 
@@ -2041,7 +2058,7 @@ def _lborrow(e, x):
                         "derive",
                         e.rec(
                             p("loc", loc(e)),
-                            p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                            p("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                             p("from", in_(e, "held")),
                             p("id", e.v("__dh")),
                             p("root", origin_root(e, in_(e, "origin"))),
@@ -2192,7 +2209,7 @@ def _lborrow(e, x):
                                 "adopt",
                                 e.rec(
                                     p("loc", loc(e)),
-                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                                     p("into", carrier()),
                                     p(
                                         "from",
@@ -3290,7 +3307,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.if_only(e.v("__lcp"), ret_m(e, e.eresult_ok(br_t, e.v("r")))),
-                    e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                    e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     # the binding borrows what the reference's reservation covered (its root at the reference's kind,
                     # and a landing's other roots), under its own id
@@ -3371,7 +3388,7 @@ def _lborrow(e, x):
                             binding_t(e),
                             lbb(
                                 e.v("r"),
-                                e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
+                                e.call_m(tr(e), "cur_gen", tm.scope_id(e)),
                                 e.call_m(tr(e), "next_id", e.tup()),
                             ),
                         )
@@ -3388,13 +3405,20 @@ def _lborrow(e, x):
             p("loans_end", body(e, loans_end(e, in_(e, "loans")), e.ret(e.fld(in_(e, "loans"), "len")))),
         )
     )
+    # Dropped unbound (a temporary: a discarded call result): the reservation ends, and the loans in every generation
+    # holding them (the compiler's drop context has no generation of its own).
     x.append(
         e.impl_interface(
             e.v("lborrow"),
             e.v("drop_i"),
             p(
                 "drop",
-                body(e, release_all(), e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e))))),
+                body(
+                    e,
+                    release(),
+                    loans_unreserve(e, in_(e, "loans")),
+                    e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e)))),
+                ),
             ),
         )
     )
@@ -3472,7 +3496,6 @@ def _lbb_impl(e, x):
             p(
                 "use",
                 e.seq(
-                    e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
                     # the reservation: of the binding (a root), or of the aliased place
                     e.let(
                         "rid",
@@ -3599,11 +3622,11 @@ def _lbb_impl(e, x):
             p(
                 "fork",
                 lbb(
-                    bim0(e, binding_t(e), "fork", in_(e, "inner")),
+                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
                     e.call_m(
                         tr(e),
                         "fork_gen",
-                        e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id"))),
+                        e.rec(p("src", in_(e, "gen")), p("scope", e.v("arg"))),
                     ),
                     in_(e, "id"),
                 ),
@@ -3698,7 +3721,6 @@ def _lpb_impl(e, x):
             p(
                 "use",
                 e.seq(
-                    e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
                     e.ret(
                         retag_use(
                             e,
@@ -3761,8 +3783,8 @@ def _lpb_impl(e, x):
                 "fork",
                 _lpb(
                     e,
-                    bim0(e, binding_t(e), "fork", in_(e, "inner")),
-                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id")))),
+                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
+                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("scope", e.v("arg")))),
                     in_(e, "id"),
                     in_(e, "ids"),
                 ),
@@ -3833,7 +3855,7 @@ def payload_borrow_bind(e, x, obj, under, elem):
 
     def fresh():
         return [
-            e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+            e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
             e.let("id", e.call_m(tr(e), "next_id", e.tup())),
             e.let("ids", e.list_new(int_t(e))),
         ]
@@ -4617,7 +4639,7 @@ def func_builder(e, x):
                             and_b(e, is_lb(e, in_(e, "ret")), is_output(e, lb_acc(e, in_(e, "ret"), "level"))),
                         ),
                         e.seq(
-                            e.let("lgen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                            e.let("lgen", e.call_m(tr(e), "cur_gen", tm.scope_id(e))),
                             e.foreach(
                                 e.v("loans"),
                                 "__nl",

@@ -43,7 +43,6 @@ from ..target_mb import (
     asp_id,
     asp_iface,
     bim,
-    bim0,
     body,
     bool_t,
     cast_to_panic,
@@ -364,7 +363,7 @@ def _bound_of(e, sh, ut, br, br_t):
                         e.fld(br, "binding"),
                         _active_all(e, sh, ut),
                         _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(False), bool_t(e)), "mn"),
-                        e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
+                        e.call_m(tr(e), "cur_gen", tm.scope_id(e)),
                         e.call_m(tr(e), "next_id", e.tup()),
                     ),
                 ),
@@ -543,7 +542,6 @@ def bound(e, sh, x):
             p(
                 "use",
                 e.seq(
-                    e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
                     e.ret(
                         e.eresult_ok(
                             cve_t(e),
@@ -577,10 +575,10 @@ def bound(e, sh, x):
                 _ub_new(
                     e,
                     in_(e, "ut"),
-                    bim0(e, bt, "fork", in_(e, "pair")),
+                    tm.fork_inner(e, bt, in_(e, "pair")),
                     in_(e, "active"),
                     in_(e, "moved"),
-                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id")))),
+                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("scope", e.v("arg")))),
                     in_(e, "id"),
                 ),
             ),

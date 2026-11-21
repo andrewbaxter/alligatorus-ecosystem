@@ -140,34 +140,34 @@ from ..target_mb import (
 )
 from . import lifetimes
 from .borrows import (
-    is_raw_key,
-    field_stmts,
-    branch_check,
-    kind_eq,
-    loan_t,
-    inner_merge,
-    inners_let,
-    fail_result,
     bind_exports,
     bind_wrapping,
     binding_t,
     binding_use,
     bk,
+    branch_check,
     cast_held,
     cat_m,
+    consume_through_cell,
     consumed,
     delegate_field,
     dispatch,
     drop_value,
     empty_path,
     escape_refused,
+    fail_result,
+    field_stmts,
+    inner_merge,
+    inners_let,
     is_lb_over,
     is_owner_over,
+    is_raw_key,
+    kind_eq,
     lb,
     lb_acc,
     level_view,
-    ref_make_er,
-    ref_make_m,
+    loan_t,
+    loans_unreserve,
     lunion_dispatch,
     merge_gen,
     must,
@@ -175,13 +175,14 @@ from .borrows import (
     origin_of,
     raw_method,
     rec_xl,
+    ref_make_er,
+    ref_make_m,
     retag,
     retag_m,
     retag_use,
     root_drop_er,
     root_drop_m,
     same_set,
-    consume_through_cell,
     setter_get_inner,
     setter_set,
     setter_set_inner,
@@ -767,7 +768,7 @@ def _obinding_new(e, inner, owned, ret_inner):
         inner,
         owned,
         e.b(False),
-        e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
+        e.call_m(tr(e), "cur_gen", tm.scope_id(e)),
         e.call_m(tr(e), "next_id", e.tup()),
         _level_new(e, owned, ret_inner),
     )
@@ -994,7 +995,7 @@ def _level_new(e, owned, ret_inner):
             ),
             e.let("__ls", acc(e, xx(e), owned, "leveled_m", "set")),
             e.let("__ll", acc(e, xx(e), owned, "leveled_m", "level")),
-            e.let("__lg", e.call_m(e.v("__ls"), "cur_gen", tm.scope_body(e))),
+            e.let("__lg", e.call_m(e.v("__ls"), "cur_gen", tm.scope_id(e))),
             e.let(
                 "__ln",
                 e.call_m(
@@ -1007,15 +1008,6 @@ def _level_new(e, owned, ret_inner):
                 "__lv", _lvl_one(e, e.v("__ls"), e.v("__ll"), e.v("__lg"), e.call_m(e.v("__ls"), "next_id", e.tup()))
             ),
         ),
-    )
-
-
-def _lvl_event(e, lvl):
-    """Statement: each set the binding has a level in sees an event in the binding's generation there."""
-    return e.foreach(
-        lvl,
-        "__lr",
-        e.seq(e.let("__lev", e.call_m(e.fld(e.v("__lr"), "set"), "event", e.fld(e.v("__lr"), "gen")))),
     )
 
 
@@ -1062,8 +1054,9 @@ def _lvl_release(e, lvl, gen, root, fail):
     )
 
 
-def _lvl_fork(e, lvl):
-    """The levels of a forked binding: the same, each in its set's forked generation."""
+def _lvl_fork(e, lvl, scope):
+    """The levels of a forked binding: the same, each in its set's generation of the scope `scope` the fork lands
+    in."""
     return e.mb.labeled(
         "__lf",
         e.seq(
@@ -1080,7 +1073,7 @@ def _lvl_fork(e, lvl):
                         e.call_m(
                             e.fld(e.v("__lr"), "set"),
                             "fork_gen",
-                            e.rec(p("src", e.fld(e.v("__lr"), "gen")), p("id", e.fld(e.v("__lr"), "id"))),
+                            e.rec(p("src", e.fld(e.v("__lr"), "gen")), p("scope", scope)),
                         ),
                         e.fld(e.v("__lr"), "id"),
                         e.fld(e.v("__lr"), "held"),
@@ -1110,9 +1103,9 @@ def _lvl_find(e, lvl, set_, bind):
 def _lvl_merge(e, lvl, others, fail):
     """Statements binding `mlvl`, the levels of a merged binding. A level must be there on every branch, the same
     level. Each generation is the set's merge of the branches' ones. The borrow a level holds is the tracker's per
-    generation: the merged generation continues one branch's table (`merge_pick`, the candidate the join's merge was
-    copied from, the same for every binding of the join), so the merged level holds that branch's borrow. No
-    tracker event happens here: the merges of a join are one burst. A disagreement leaves by `fail`."""
+    generation: the merged generation continues one branch's table (`merge_pick` of the tracker's join, `mgen_cands`:
+    the candidate the join's merge was copied from, the same for every binding of the join), so the merged level
+    holds that branch's borrow. A disagreement leaves by `fail`."""
     others_lvl = e.call_m(reinterpret(e, e.v("o2"), "obinding"), "lvl", e.tup())
     return [
         # every set any branch has a level in, once
@@ -1150,7 +1143,7 @@ def _lvl_merge(e, lvl, others, fail):
                     e.mb.operator_gt(e.fld(e.v("__mmiss"), "n"), e.int_of(0)),
                     fail("lifetime level assigned in some branches but not others"),
                 ),
-                e.let("__mheld", e.call_m(e.v("hcands"), "get", e.call_m(tr(e), "merge_pick", e.tup()))),
+                e.let("__mheld", e.call_m(e.v("hcands"), "get", e.call_m(tr(e), "merge_pick", e.v("mgen_cands")))),
                 e.push(
                     e.v("mlvl"),
                     _lvl_rec(
@@ -1160,7 +1153,9 @@ def _lvl_merge(e, lvl, others, fail):
                         e.call_m(
                             e.v("__mset"),
                             "merge_gen",
-                            e.rec(p("gens", e.v("lcands")), p("id", e.fld(e.v("__ma"), "id"))),
+                            e.rec(
+                                p("gens", e.v("lcands")), p("id", e.fld(e.v("__ma"), "id")), p("scope", tm.scope_id(e))
+                            ),
                         ),
                         e.fld(e.v("__ma"), "id"),
                         e.v("__mheld"),
@@ -1205,8 +1200,6 @@ def _obinding_impl(e, x):
             p(
                 "use",
                 e.seq(
-                    e.let("__ev", e.call_m(tr(e), "event", gen())),
-                    _lvl_event(e, in_(e, "lvl")),
                     e.ret(
                         retag_use(
                             e,
@@ -1247,7 +1240,6 @@ def _obinding_impl(e, x):
                     e.if_only(
                         in_(e, "moved"),
                         e.seq(
-                            e.let("__ev", e.call_m(tr(e), "event", gen())),
                             ret_m(e, e.eresult_ok(code_t(e), code_none(e, loc(e)))),
                         ),
                     ),
@@ -1323,12 +1315,12 @@ def _obinding_impl(e, x):
                 "fork",
                 _obinding(
                     e,
-                    bim0(e, binding_t(e), "fork", in_(e, "inner")),
+                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
                     in_(e, "owned"),
                     in_(e, "moved"),
-                    e.call_m(tr(e), "fork_gen", e.rec(p("src", gen()), p("id", in_(e, "id")))),
+                    e.call_m(tr(e), "fork_gen", e.rec(p("src", gen()), p("scope", e.v("arg")))),
                     in_(e, "id"),
-                    _lvl_fork(e, in_(e, "lvl")),
+                    _lvl_fork(e, in_(e, "lvl"), e.v("arg")),
                 ),
             ),
             p(
@@ -1380,7 +1372,7 @@ def _obinding_impl(e, x):
                                 e.call_m(
                                     _owned_cands(e, in_(e, "owned"), a(e, "others")),
                                     "get",
-                                    e.call_m(tr(e), "merge_pick", e.tup()),
+                                    e.call_m(tr(e), "merge_pick", e.v("mgen_cands")),
                                 ),
                                 in_(e, "moved"),
                                 e.v("mgen"),
@@ -1658,8 +1650,11 @@ def _owned(e, x):
     )
     # Dropping an owned value held outside a binding (a temporary) is dropping it bound: the binding's drop destroys
     # it and drops what the destroy left of the under (a destroy taking the under by value consumes its owned parts,
-    # one borrowing it does not: destroying, then dropping the under whole, would drop those parts twice); its loans
-    # end with the binding.
+    # one borrowing it does not: destroying, then dropping the under whole, would drop those parts twice). The
+    # compiler drops a value in a context of its own (`Eval.dropContext`: a fresh scope, no generation of the
+    # tracker), so the loans of an unbound temporary end here in every generation holding them (`unreserve`: a
+    # temporary dies within its statement on every path; the binding below is made in the drop context's own
+    # generation, where nothing is live).
     x.append(
         e.impl_interface(
             e.v("owned"),
@@ -1668,6 +1663,7 @@ def _owned(e, x):
                 "drop",
                 body(
                     e,
+                    loans_unreserve(e, _loans_of(e, outer(e))),
                     e.let(
                         "__tb",
                         unwrap_m(
@@ -2066,7 +2062,7 @@ def _oref(e, x):
                             ),
                         ),
                         e.seq(
-                            e.let("lg", e.call_m(e.v("ls"), "cur_gen", tm.scope_body(e))),
+                            e.let("lg", e.call_m(e.v("ls"), "cur_gen", tm.scope_id(e))),
                             e.let(
                                 "__ln",
                                 e.call_m(

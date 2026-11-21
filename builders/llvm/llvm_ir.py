@@ -5083,7 +5083,7 @@ def _fn_method(e, x, is_coro):
             e.let("out", _insts_new(e)),
             # The parameter stores: a plain function's body starts with them; a coroutine's `init` holds them.
             *([e.let("pre", _insts_new(e))] if is_coro else []),
-            # The function's own context first: its parameters bind in its body (`eval.scope_body`), not the module's.
+            # The function's own context first: its parameters bind in its body scope, not the module's.
             e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
             e.let(
                 "tgt",
