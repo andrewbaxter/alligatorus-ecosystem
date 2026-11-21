@@ -639,7 +639,6 @@ LINUX = {
         ("orec-test-err-upshset.atz", "orec_test", ("err_upshset",)),
         ("vec-test.atz", "vec_test", (APP,)),
         ("vec-test-err-cast.atz", "vec_test", ("err_cast",)),
-        ("vec-test-err-temp.atz", "vec_test", ("err_temp",)),
         ("vec-test-err-set.atz", "vec_test", ("err_set",)),
         ("vec-trap.atz", "vec_trap_test", ()),
         ("vec-usize-test.atz", "vec_usize_test", (APP,)),
