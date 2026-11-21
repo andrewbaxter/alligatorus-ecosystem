@@ -1,13 +1,14 @@
 """lifetimes-test.atz / lifetimes-test-err*.atz: llvm apps exercising lifetimes.atz. The app binds two owners, gives the
 earlier one level 0 and the later one level 1 (so drops happen in descending level order) and prints `ok`; before
 that it takes a level reference to the first owner in a block, uses it there and reassigns the owner after the block
-(the reference, a borrow of the owner binding, has dropped). ERR assigns the levels the other way round, so the
+(the reference, a borrow of the owner binding, has dropped), and passes a level reference through a plain function
+returning its level parameter. ERR assigns the levels the other way round, so the
 level-0 owner is dropped while the level-1 owner is alive; ERR_REASSIGN reassigns an owner while a level reference
 derived from it is bound; ERR_RETURN returns a level reference to a function-local owner from a plain function: each
 must fail to compile (the ERR modes log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup
+from ..apps import llvm_setup, typed_func_dep
 from .. import target_mb as tm
 
 ERR = "err"
@@ -104,6 +105,10 @@ def module(e, mode):
         )
     )
 
+    # A plain function returning its L1 parameter: the parameter reads as the declared level type (what it references
+    # lives in the caller), so it may leave.
+    top.append(typed_func_dep(e, e.v("llvm"), "pass_ref", ["r"], ["L1"], "L1", e.seq(e.ret(e.v("r")))))
+
     def malloc(n):
         return e.call(
             e.lower(e.fld(e.v("c"), "malloc")),
@@ -144,6 +149,9 @@ def module(e, mode):
                 e.seq(e.mb.set(flag, e.mb.as_(e.n(3), _lo(e, "t_i32")))),
             ),
             e.call(_lo(e, "use_ref"), e.mb.as_(e.v("b"), _lo(e, "L1"))),
+            # the returned parameter is the caller's level reference to b, used here
+            e.let("r1p", e.call(_lo(e, "pass_ref"), e.mb.as_(e.v("b"), _lo(e, "L1")))),
+            e.let("p1p", e.mb.as_(e.v("r1p"), _lo(e, "t_pv"))),
             # references act as their underlying type; the owners have no destroy, so the app frees both blocks
             free(e.v("r1")),
             free(e.v("r0")),

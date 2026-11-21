@@ -202,9 +202,9 @@ def slot_retagged(e, under):
 
 def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
     """`bind` and `initial_bind` of the wrapping type `obj` over the type `under` (an expression over the type's
-    fields): the under type's binding, wrapped by `make_binding(inner, ret_t)` (`ret_t` the method's result type);
-    `slot` is the parameter slot handed down (the type's own by default), `pre` statements run after the under's
-    binding, before the wrap, in both."""
+    fields): the under type's binding, wrapped by `make_binding(inner, ret_t, initial)` (`ret_t` the method's result
+    type, `initial` whether this is the initial bind: a parameter's); `slot` is the parameter slot handed down (the
+    type's own by default), `pre` statements run after the under's binding, before the wrap, in both."""
     br_t = e.mb.types_bind_result()
     x.append(
         e.impl_interface(
@@ -225,7 +225,7 @@ def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
                                     p("code", e.fld(e.v("r"), "code")),
                                     p(
                                         "binding",
-                                        make_binding(e.fld(e.v("r"), "binding"), br_t),
+                                        make_binding(e.fld(e.v("r"), "binding"), br_t, False),
                                     ),
                                 ),
                             ),
@@ -245,7 +245,7 @@ def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
                     e,
                     *under_initial_bind(e, label, under, a(e, "slot") if slot is None else slot),
                     *pre,
-                    e.ret(e.eresult_ok(binding_t(e), make_binding(e.v("r"), binding_t(e)))),
+                    e.ret(e.eresult_ok(binding_t(e), make_binding(e.v("r"), binding_t(e), True))),
                 ),
             ),
         )

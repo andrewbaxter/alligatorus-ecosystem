@@ -324,7 +324,7 @@ def _ro(e, x):
         "ro",
         "readonly",
         in_(e, "under"),
-        lambda inner, rt: (lambda inner: mk(e, "rob", p("inner", inner), p("ty", outer(e))))(inner),
+        lambda inner, rt, initial: mk(e, "rob", p("inner", inner), p("ty", outer(e))),
     )
     _plain_binding(
         e,
@@ -386,7 +386,7 @@ def _sealed(e, x):
         "sealed",
         "sealed",
         in_(e, "under"),
-        lambda inner, rt: (lambda inner: _sb(e, inner, outer(e), e.b(False)))(inner),
+        lambda inner, rt, initial: _sb(e, inner, outer(e), e.b(False)),
     )
     # the binding: loads yield a reference that knows whether the binding is sealed
     x.append(

@@ -247,7 +247,9 @@ def _lbinding(e, inner, lown, level, gen, id_, set_, tgen, tid):
     )
 
 
-def _latb(e, inner, lat, gen, id_, set_):
+def _latb(e, inner, lat, gen, id_, set_, declared):
+    """A level binding: live at its level in its set (`gen`/`id` there); `declared` for a parameter's (its loads
+    are the declared level type: what it references lives in the caller)."""
     return mk(
         e,
         "latb",
@@ -256,6 +258,7 @@ def _latb(e, inner, lat, gen, id_, set_):
         p("gen", gen),
         p("id", id_),
         p("set", set_),
+        p("declared", declared),
     )
 
 
@@ -1796,7 +1799,7 @@ def _lown(e, x):
         "lown",
         "lifetimes",
         in_(e, "under"),
-        lambda inner, rt: _lbinding(
+        lambda inner, rt, initial: _lbinding(
             e,
             inner,
             outer(e),
@@ -2533,13 +2536,14 @@ def _lat(e, x):
         "lat",
         "lifetimes",
         view(),
-        lambda inner, rt: _latb(
+        lambda inner, rt, initial: _latb(
             e,
             inner,
             outer(e),
             e.v("gen"),
             e.call_m(in_(e, "set"), "next_id", e.tup()),
             in_(e, "set"),
+            e.b(initial),
         ),
         pre=[
             e.let("gen", e.call_m(in_(e, "set"), "cur_gen", tm.scope_body(e))),
@@ -2687,7 +2691,8 @@ def _lat(e, x):
                 e.seq(
                     _event(e, lat_set(), in_(e, "gen")),
                     # the view's binding loads a borrow rooted at the binding (holding its reservation): the level
-                    # type over it
+                    # type over it; a parameter's is the declared level type (the borrow's reservation ends: what the
+                    # parameter references lives in the caller, which checks it, so it may be returned)
                     e.ret(
                         use_then(
                             e,
@@ -2702,10 +2707,18 @@ def _lat(e, x):
                                     p("gen", in_(e, "gen")),
                                     p("id", in_(e, "id")),
                                     p("set", in_(e, "set")),
+                                    p("declared", in_(e, "declared")),
                                 ),
                                 a(e, "code"),
                             ),
-                            lambda u: as_er(e, retag(e, u, _lat_with_view(e, in_(e, "lat"), cve_type(e, u))), cve_t(e)),
+                            lambda u: e.if_else(
+                                in_(e, "declared"),
+                                e.seq(
+                                    borrows.reservation_end(e, cve_type(e, u)),
+                                    e.ret(as_er(e, retag(e, u, in_(e, "lat")), cve_t(e))),
+                                ),
+                                as_er(e, retag(e, u, _lat_with_view(e, in_(e, "lat"), cve_type(e, u))), cve_t(e)),
+                            ),
                             cve_t(e),
                         )
                     ),
@@ -2743,6 +2756,7 @@ def _lat(e, x):
                     ),
                     in_(e, "id"),
                     lat_set(),
+                    in_(e, "declared"),
                 ),
             ),
             p(
@@ -2790,6 +2804,7 @@ def _lat(e, x):
                                 e.v("mgen"),
                                 in_(e, "id"),
                                 lat_set(),
+                                in_(e, "declared"),
                             ),
                         )
                     ),
@@ -2814,6 +2829,7 @@ def _lat(e, x):
                         in_(e, "gen"),
                         in_(e, "id"),
                         in_(e, "set"),
+                        in_(e, "declared"),
                     ),
                     a(e, "drop_modified"),
                 ),
@@ -3002,14 +3018,14 @@ def _level_objs(e, x):
         x,
         "latb",
         "lifetime level binding",
-        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *gen_id),
+        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *gen_id, p("declared", bool_t(e))),
     )
     def_obj(
         e,
         x,
         "latsetter",
         "lifetime level binding setter",
-        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *gen_id),
+        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *gen_id, p("declared", bool_t(e))),
     )
     for f, ft in [
         ("inner", binding_t(e)),

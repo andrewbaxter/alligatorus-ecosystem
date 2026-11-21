@@ -1533,7 +1533,7 @@ def _owned(e, x):
         "owned",
         "owned",
         in_(e, "under"),
-        lambda inner, rt: _obinding_new(e, inner, outer(e), rt),
+        lambda inner, rt, initial: _obinding_new(e, inner, outer(e), rt),
         slot=slot_retagged(e, in_(e, "under")),
     )
     # An owned value that is not bound is a temporary: used as the receiver of a field access or a method call, it
@@ -1787,7 +1787,7 @@ def _olev(e, x):
         "olev",
         "owned",
         _under_of(e, in_(e, "inner")),
-        lambda inner, rt: _obinding_new(e, inner, outer(e), rt),
+        lambda inner, rt, initial: _obinding_new(e, inner, outer(e), rt),
         slot=slot_retagged(e, _under_of(e, in_(e, "inner"))),
     )
 
