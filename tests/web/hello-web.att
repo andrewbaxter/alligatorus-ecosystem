@@ -1,5 +1,5 @@
 {
-  "module": "../../code/web/webidl-events-test-closure-llvm.atz",
+  "module": "../../code/web/hello-web.atz",
   "mode": "build",
   "files": {
     "frames.json": [
@@ -26,9 +26,6 @@
   },
   "check": [
     "sh",
-    "webidl-events-test-closure-llvm.sh"
-  ],
-  "exclusive": [
-    "chromium"
+    "hello-web.sh"
   ]
 }

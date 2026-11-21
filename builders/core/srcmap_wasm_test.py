@@ -7,7 +7,7 @@ failing the build). The expectations come from a reference implementation here i
   set_column (an operand skipped), const_add_pc, fixed_advance_pc, a row of line 0, and rows of the second unit at
   addresses before and equal to the first unit's (ordered, the last row at an address kept). `sections`,
   `line_rows`, `mappings`, `strip` and `build` are each checked against the reference.
-- A real one: hello-web-llvm's linked module (srcmap_wasm_fixture/linked.wasm, clang's DWARF 5): `build`'s map must
+- A real one: hello-web's linked module (srcmap_wasm_fixture/linked.wasm, clang's DWARF 5): `build`'s map must
   equal, byte for byte, the one the replaced shell pipeline (llvm tools) wrote (srcmap_wasm_fixture/main.wasm.map), and
   its module the reference's stripping.
 """

@@ -1,9 +1,12 @@
 {
-  "module": "../../code/web/hello-web-llvm.atz",
+  "module": "../../code/web/webidl-events-test-closure.atz",
   "mode": "build",
   "files": {
     "frames.json": [
       "frames.json"
+    ],
+    "index.html": [
+      "index.html"
     ],
     "main.js": [
       "main.js"
@@ -23,8 +26,7 @@
   },
   "check": [
     "sh",
-    "hello-web-trap.sh",
-    "code/web/hello-web-llvm.atz"
+    "webidl-events-test-closure.sh"
   ],
   "exclusive": [
     "chromium"

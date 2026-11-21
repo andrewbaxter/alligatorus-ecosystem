@@ -1,4 +1,4 @@
-"""webidl-events-test-closure-llvm.atz: a web app on the llvm target (wasm32, browser) exercising typed WebIDL
+"""webidl-events-test-closure.atz: a web app on the llvm target (wasm32, browser) exercising typed WebIDL
 callbacks and the intrinsics. Each listener is a closure (closure-llvm.atz) owning its captures: the pointer listener
 the canvas, a duplicate of the body and the number input, the key listener a duplicate of the body; `callback_of`
 moves it into the callback hook, whose JS function handle owns it. `_start` creates a canvas and listens for
@@ -15,7 +15,7 @@ and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and heigh
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
 body's `data-key` attribute. A third listener (`click`, setting `data-click`) is registered and its handle released
 before `_start` returns: the body still holds the JS function, whose call must throw a JS Error and never reach the
-destroyed closure (tests/web/webidl-events-test-closure-llvm.att)."""
+destroyed closure (tests/web/webidl-events-test-closure.att)."""
 
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish

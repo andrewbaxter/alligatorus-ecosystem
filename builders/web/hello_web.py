@@ -1,4 +1,4 @@
-"""hello-web-llvm.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
+"""hello-web.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
 a browser app on wasm32. Its handles (window, document, the h1, the body
 matched out of its option) are owned and released when `_start` returns.
 """

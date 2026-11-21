@@ -1,11 +1,11 @@
-"""editor-hello-test-llvm.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
-merman-editor-llvm.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
+"""editor-hello-test.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
+merman-editor.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
 document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles (the root's and the
 paragraph's, owned by the state the one global holds: a static block holding an option of the owned record, none again
 after `stop`). The host reads the document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and
 hands bytes in at what `alloc` returns (libc's malloc), each buffer the module's to free: a level's at once (its bytes
-are not read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test-llvm.att)."""
+are not read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
 
 from .. import target_mb as tm
 from ..collections import record as record_lib
