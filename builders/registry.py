@@ -126,6 +126,9 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite"),
         ("net", "socket"),
         ("platform", "heap_leak_test"),
+        # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
+        # here as the one place the editors hand raw memory to a host; it imports no sys-only module
+        ("editor", "editor_mem"),
     }
 )
 
