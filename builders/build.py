@@ -3,8 +3,9 @@
     python3 -m builders [--check | --dups] [FILE.atz ...]   (run from the ecosystem root)
 
 Writes each module whose JSON changed (unchanged files are left untouched). With `--check`, writes nothing and
-exits non-zero if any file's JSON differs from what the builders produce, or if the builders hold duplicate
-functions (`dupcheck`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
+exits non-zero if any file's JSON differs from what the builders produce, if the sys gate admits a builder outside
+the sys layers to a sys-only module (`eco_mb.sys_gate_check`), or if the builders hold duplicate functions
+(`dupcheck`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
 whose builder package is not present (a project kept outside the repository) is skipped.
 """
 
@@ -15,7 +16,7 @@ import subprocess
 import sys
 
 from . import dupcheck, fails
-from .eco_mb import EcoMb
+from .eco_mb import EcoMb, sys_gate_check
 from .mb import module_json
 from .registry import modules
 
@@ -86,4 +87,5 @@ def main():
     if mismatched:
         sys.exit(1)
     if args.check:
+        sys_gate_check()
         dupcheck.main()
