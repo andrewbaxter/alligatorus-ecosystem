@@ -160,6 +160,14 @@ def module(e, mode=APP):
         plain pointer for libc, while the buffer is bound)."""
         return [let(name, io.ex("buf_new", usize(n))), let(name + "p", k.cast(e.fld(v(name), "data"), "t_pu8"))]
 
+    def text_vec(name, ptr):
+        """Statements binding `name` to an owned buffer holding the NUL-terminated text at `ptr` (a `ptr(u8)`),
+        without its NUL: what an executor operation takes as a text."""
+        return [
+            let(name, io.ex("buf_new", usize(0))),
+            k.m(v(name), "extend", e.mb.as_(e.tup(ptr, c("strlen", ptr)), k.lo("ex_str_of"))),
+        ]
+
     def write_buf(stream, buf, len_):
         return io.await_op(timed(io.ex("write", stream, buf, usize(0), len_)))
 
@@ -365,11 +373,12 @@ def module(e, mode=APP):
         *owned_bytes("fpath_b", REQ_MAX + 16),
         let("fpath", v("fpath_bp")),
         snprintf(v("fpath"), REQ_MAX + 16, "s_file_path", v("path"), v("suffix")),
+        *text_vec("fpath_v", v("fpath")),
         # The file owned: every way out of `serve` closes it. Out of descriptors: the peer may retry.
         let(
             "file",
             e.match_of(
-                io.open(v("fpath"), k.lof("uv", "o_rdonly"), i32(0)),
+                io.open(v("fpath_v"), k.lof("uv", "o_rdonly"), i32(0)),
                 "f",
                 None,
                 p("file", e.call(e.fld(v("f"), "move"), e.tup())),
@@ -388,7 +397,8 @@ def module(e, mode=APP):
         *content_type,
         # Where the descriptor really is (symbolic links followed): inside the root, or refused.
         snprintf(v("fpath"), REQ_MAX + 16, "s_proc_fd", k.numc(io.ex("file_fd", v("file")), "t_i64")),
-        let("rl", io.realpath(v("fpath"), v("rbuf"))),
+        *text_vec("proc_v", v("fpath")),
+        let("rl", io.realpath(v("proc_v"), v("rbuf"))),
         k.if_(k.lt(v("rl"), e.n(0)), fail(404)),
         k.if_(
             e.not_(
@@ -519,7 +529,8 @@ def module(e, mode=APP):
         let("rootlen", c("strlen", v("root"))),
         k.if_(k.eq(v("rootlen"), e.n(1)), k.set(v("rootlen"), usize(0))),
         let("listener", io.ex("tcp_new", e.tup())),
-        let("r", io.ex("tcp_listen", v("listener"), k.cstr("s_any"), v("port"), i32(BACKLOG))),
+        let("any", io.text_buf("s_any")),
+        let("r", io.ex("tcp_listen", v("listener"), v("any"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
         k.if_(
             k.lt(v("r"), e.n(0)),
             c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),

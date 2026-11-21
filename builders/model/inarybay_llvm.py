@@ -40,8 +40,16 @@ one record; `ctx` is `ctx.type` `{node, offset}` (`offset` `some` input position
 `inputs`/`context` the value of the node's single input (context input), a tuple of them in creation order when there
 are several, `()` when there are none (a written value is a borrow); every record also holds `bytes_new`, the graph's
 byte vec constructor (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
-- `custom`: read `{ctx, inputs, context}` -> the value; write `{ctx, value, context}` -> the inputs (one value or a
-  tuple; nothing without inputs);
+- `custom`: read `{ctx, inputs, context, types, ctors, lists}` -> the value, its inputs the function's own (a
+  dropping input is moved out of its slot: the raw form the node presents, which nothing reads after it, so the
+  function moves its parts into what it yields; a plain one is a copy); write `{ctx, value, context, types, ctors,
+  lists}` -> the inputs (one value or a tuple; nothing without inputs); `types`, `ctors` and `lists` are records of
+  the model's constructors lowered in, so a function making a value of the model reaches them: `types` the llvm type
+  of each named type by name (`types.Header`: what a record literal casts to, what `values.zero` takes for an empty
+  struct), `ctors` each union's variant constructors by union then variant name (`ctors.HeaderLine.Field(payload)`,
+  `()` for a variant carrying nothing; the value is the union's), `lists` the vec constructor of each list-typed
+  port of the node by port name (`lists.output(())` a new owned vec of the value's type, `lists.<input>(())` of an
+  input's; a function making a list);
 - `serial_custom`: read `{ctx, data, len, inputs, context}` (`data` the input at the node's position, a byte
   pointer, `len` the bytes left in the region, a usize) -> `{value, len}` (`len` the bytes it consumed, an integer
   checked to a usize: a `range` error when negative or past usize); write `{ctx, out,

@@ -631,12 +631,13 @@ def _delimited_string(m, scope, id_, delimiter):
     return scope.string_utf8(id_, b.output()).output()
 
 
-def header_lines(m, scope, id_, presented=True):
+def header_lines(m, scope, id_):
     """HTTP header lines up to and including the blank line ending them, as a list of `Header`: the first byte of a
     line is read as the enum tag (`\\r` for the blank line) and, for a header, put back onto the front of the name.
     The node functions are `header_name_read/write`, `header_value_read/write`, the mirror's `<name>_line_is_end`
-    and, when `presented`, `<name>_headers_read/write` presenting the lines as just the headers (else the lines are
-    the output, the end line last: http/proto.py's on the llvm target)."""
+    and `<name>_headers_read/write` presenting the lines as just the headers (reading, the lines are the function's
+    own: it moves the headers out and drops the end line; writing, it makes the lines of the headers lent to it and
+    adds the end line)."""
     lines, el = scope.serial().array_until(f"{id_}_lines")
     first = uint(m, el, f"{id_}_first", 1)
     en = el.serial().enum_(f"{id_}_line", "HeaderLine")
@@ -661,8 +662,6 @@ def header_lines(m, scope, id_, presented=True):
     is_end = el.derive(f"{id_}_is_end", "bool", f"{m.name}_line_is_end")
     m.connect(en.output(), is_end.input("line"))
     m.connect(is_end.output(), lines.stop())
-    if not presented:
-        return lines.output()
     # the lines presented as just the headers
     headers = scope.custom(id_, "Vec<Header>", f"{m.name}_headers_read", f"{m.name}_headers_write")
     m.connect(lines.output(), headers.input("lines"))
