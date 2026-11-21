@@ -1,11 +1,14 @@
 """The check of http-static-uv.att (`at test`; $OUT holds the built app): serves a scratch tree on a free port and
-requests it over real sockets: index files, content types, HEAD, a 300 KB file whole, a directory redirect,
-percent-decoding, `..` components and symbolic links leaving the root (403), a redirect for a long path and for a
-path with a space (re-encoded), a control character in a path (400), the error statuses (404, 403, 405, 400, 431),
-an idle connection dropped after the deadline, 16 concurrent downloads; the
-server keeps printing `HH:MM:SS UTC` lines every second while it serves, and exits 0 on SIGTERM. A second server,
-started with its stdout closed and a low descriptor limit, keeps serving after connections exhaust its
-descriptors."""
+requests it over real sockets: index files, content types, HEAD (a missing file's too, bodiless), a 300 KB file whole,
+a directory redirect, percent-decoding, `..` components (plain, encoded, through a subdirectory) and symbolic links
+leaving the root (403), an absolute path (relative to the root: 404) and an absolute-form target (400), a redirect
+for a long path and for a path with a space (re-encoded), a control character in a path (400), the error statuses
+(404, 403, 405 with `Allow`, 400, 431, a missing `Host`, a bad version), keep-alive (two requests on one connection,
+no `Connection: close`), pipelining (two requests sent at once), a POST with a body and one with `Expect:
+100-continue` (405 after the body is read away, the connection kept), HTTP/1.0 (`Connection: close`, then the
+server closes), an idle connection dropped after the deadline, 16 concurrent downloads; the server keeps printing
+`HH:MM:SS UTC` lines every second while it serves, and exits 0 on SIGTERM. A second server, started with its stdout
+closed and a low descriptor limit, keeps serving after connections exhaust its descriptors."""
 
 import concurrent.futures
 import os
@@ -37,28 +40,63 @@ def free_port():
         return s.getsockname()[1]
 
 
-def request(port, raw):
-    """The raw response to the raw request bytes: (status, headers dict, body)."""
-    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
-        s.sendall(raw)
-        data = b""
-        while True:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-    head, _, body = data.partition(b"\r\n\r\n")
-    lines = head.decode("latin-1").split("\r\n")
-    status = int(lines[0].split(" ")[1])
-    headers = {}
-    for line in lines[1:]:
-        k, _, v = line.partition(":")
-        headers[k.strip().lower()] = v.strip()
-    return status, headers, body
+class Peer:
+    """A client connection reading responses one at a time, what arrives beyond one kept for the next."""
+
+    def __init__(self, port):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.data = b""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.sock.close()
+
+    def send(self, raw):
+        self.sock.sendall(raw)
+
+    def _fill(self, what):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise EOFError("closed inside %s: %r" % (what, self.data))
+        self.data += chunk
+
+    def response(self, head_only=False):
+        """The next response: (status, headers dict, body); the body is read by its `Content-Length` (none for a HEAD
+        or a 1xx), so the connection may serve another request."""
+        while b"\r\n\r\n" not in self.data:
+            self._fill("the head")
+        head, _, self.data = self.data.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        status = int(lines[0].split(" ")[1])
+        headers = {}
+        for line in lines[1:]:
+            k, _, v = line.partition(":")
+            headers[k.strip().lower()] = v.strip()
+        length = 0 if head_only or status < 200 else int(headers.get("content-length", "0"))
+        while len(self.data) < length:
+            self._fill("the body")
+        body, self.data = self.data[:length], self.data[length:]
+        return status, headers, body
+
+    def closes(self):
+        """Whether the server ends the connection (nothing more arrives but its end)."""
+        try:
+            return self.data == b"" and self.sock.recv(100) == b""
+        except socket.timeout:
+            return False
+
+
+def request(port, raw, head_only=False):
+    """The response to the raw request bytes on a fresh connection: (status, headers dict, body)."""
+    with Peer(port) as s:
+        s.send(raw)
+        return s.response(head_only)
 
 
 def get(port, path, method="GET"):
-    return request(port, ("%s %s HTTP/1.1\r\nHost: localhost\r\n\r\n" % (method, path)).encode())
+    return request(port, ("%s %s HTTP/1.1\r\nHost: localhost\r\n\r\n" % (method, path)).encode(), method == "HEAD")
 
 
 root = tempfile.mkdtemp(prefix="http-static-")
@@ -119,13 +157,19 @@ try:
     check(st == 200 and b == index, "GET / serves index.html")
     check(h.get("content-type") == "text/html; charset=utf-8", "index content type: %r" % h.get("content-type"))
     check(h.get("content-length") == str(len(index)), "index length")
-    check(h.get("connection") == "close", "connection close")
+    check("connection" not in h, "an HTTP/1.1 response keeps the connection: %r" % h.get("connection"))
 
     st, h, b = get(port, "/a.txt")
     check(st == 200 and b == text and h.get("content-type") == "text/plain; charset=utf-8", "GET /a.txt")
 
     st, h, b = get(port, "/a.txt", "HEAD")
     check(st == 200 and b == b"" and h.get("content-length") == str(len(text)), "HEAD /a.txt")
+    with Peer(port) as s:
+        s.send(b"HEAD /a.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        st, h, b = s.response(True)
+        check(st == 200 and s.closes(), "a HEAD response is the head alone")
+    st, h, b = get(port, "/missing", "HEAD")
+    check(st == 404 and b == b"" and h.get("content-length") == "14", "HEAD of a missing file: %d %r" % (st, h))
 
     st, h, b = get(port, "/big.bin?x=1")
     check(st == 200 and b == big and h.get("content-type") == "application/octet-stream", "GET /big.bin whole")
@@ -152,6 +196,10 @@ try:
     check(get(port, "/escape.txt")[0] == 403, "a link leaving the root is 403")
     check(get(port, "/outdir/f.txt")[0] == 403, "a directory link leaving the root is 403")
     check(get(port, "/sub/..")[0] == 403, "a trailing dotdot is 403")
+    check(get(port, "/sub/%2e%2e/%2e%2e/etc/passwd")[0] == 403, "an encoded dotdot through a subdirectory is 403")
+    check(get(port, "/..%2f..%2fetc/passwd")[0] == 403, "an encoded slash before dotdot is 403")
+    check(get(port, "/etc/passwd")[0] == 404, "an absolute path is relative to the root")
+    check(get(port, "http://localhost/a.txt")[0] == 400, "an absolute-form target is 400")
     long_path = "/sub" + "/." * 1500
     st, h, b = get(port, long_path)
     check(st == 301 and h.get("location") == long_path + "/" and b == b"", "a long redirect is whole")
@@ -162,35 +210,74 @@ try:
     check(get(port, "/%2e%2e/etc/passwd")[0] == 403, "encoded dotdot is 403")
     check(get(port, "/x%00")[0] == 400, "NUL escape is 400")
     check(get(port, "/x%zz")[0] == 400, "bad escape is 400")
-    check(get(port, "/", "POST")[0] == 405, "POST is 405")
+    st, h, b = get(port, "/", "POST")
+    check(st == 405 and h.get("allow") == "GET, HEAD", "POST is 405 with Allow: %d %r" % (st, h.get("allow")))
     check(get(port, "nopath")[0] == 400, "relative path is 400")
     check(request(port, b"garbage\r\n\r\n")[0] == 400, "garbage is 400")
-    check(request(port, b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n")[0] == 431, "oversized head is 431")
+    check(request(port, b"GET /a.txt HTTP/2.0\r\nHost: x\r\n\r\n")[0] == 400, "a bad version is 400")
+    check(request(port, b"GET /a.txt HTTP/1.1\r\n\r\n")[0] == 400, "a missing Host is 400")
+    with Peer(port) as s:
+        s.send(b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 431 and h.get("connection") == "close" and s.closes(), "oversized head is 431 and closes")
+
+    # Keep-alive: two requests on one connection; pipelining: two sent at once.
+    with Peer(port) as s:
+        s.send(b"GET /a.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        first = s.response()
+        s.send(b"GET /sub/style.css HTTP/1.1\r\nHost: x\r\n\r\n")
+        second = s.response()
+        check(first[0] == 200 and first[2] == text and second[0] == 200 and second[2] == b"body{}\n", "keep-alive")
+        s.send(b"GET /a.txt HTTP/1.1\r\nHost: x\r\n\r\nGET /missing HTTP/1.1\r\nHost: x\r\n\r\n")
+        p1 = s.response()
+        p2 = s.response()
+        check(p1[0] == 200 and p1[2] == text and p2[0] == 404, "pipelined requests: %d %d" % (p1[0], p2[0]))
+        s.send(b"GET /a.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and h.get("connection") == "close" and s.closes(), "Connection: close is honored")
+
+    # A POST with a body: 405 once the body is read away, the connection kept; with Expect, the 100 first.
+    with Peer(port) as s:
+        s.send(b"POST /a.txt HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello")
+        st, h, b = s.response()
+        check(st == 405 and h.get("allow") == "GET, HEAD" and b == b"405 Method Not Allowed\n", "POST with a body")
+        s.send(b"GET /a.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and b == text, "the connection serves after the POST")
+        s.send(b"POST /a.txt HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 100, "Expect gets 100 Continue: %d" % st)
+        s.send(b"abc")
+        st, h, b = s.response()
+        check(st == 405, "the expected body is read away, then 405: %d" % st)
+        s.send(b"GET /a.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        check(s.response()[0] == 200, "the connection serves after the expected body")
+
+    # HTTP/1.0: the response says close, then the server closes.
+    with Peer(port) as s:
+        s.send(b"GET /a.txt HTTP/1.0\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and b == text and h.get("connection") == "close" and s.closes(), "HTTP/1.0 closes")
 
     # A request head split over several packets.
-    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+    with Peer(port) as s:
         for part in [b"GET /a", b".txt HTTP/1.1\r\n", b"Host: x\r\n", b"\r\n"]:
-            s.sendall(part)
+            s.send(part)
             time.sleep(0.05)
-        data = b""
-        while True:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-    check(data.startswith(b"HTTP/1.1 200 OK") and data.endswith(text), "head over several packets")
+        st, h, b = s.response()
+    check(st == 200 and b == text, "head over several packets")
 
     # An idle connection is dropped once the deadline passes.
-    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+    with Peer(port) as s:
         t0 = time.monotonic()
-        idle = s.recv(100)
+        idle = s.sock.recv(100)
         waited = time.monotonic() - t0
     check(idle == b"" and TIMEOUT_MS / 1000 * 0.8 < waited < TIMEOUT_MS / 1000 * 4, "idle dropped: %.2fs" % waited)
 
     # A client that leaves mid-download does not stop the server.
-    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
-        s.sendall(b"GET /big.bin HTTP/1.1\r\n\r\n")
-        s.recv(100)
+    with Peer(port) as s:
+        s.send(b"GET /big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
+        s.sock.recv(100)
 
     with concurrent.futures.ThreadPoolExecutor(16) as pool:
         results = list(pool.map(lambda _: get(port, "/big.bin"), range(16)))

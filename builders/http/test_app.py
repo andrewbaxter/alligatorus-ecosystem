@@ -242,20 +242,8 @@ def module(e, mode=APP, instrumented=False):
         """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes (the vec's data)."""
         return [let(name, io.ex("buf_new", usize(n))), let(name + "p", k.cast(e.fld(v(name), "data"), "t_pu8"))]
 
-    def bytes_at(ptr, len_):
-        """A new owned byte vec of the `len_` (usize) bytes at `ptr`."""
-        return e.mb.labeled(
-            "__bv",
-            e.seq(
-                let("__bb", e.call(k.lo("bytes_new"), e.tup())),
-                k.m(v("__bb"), "extend", e.mb.as_(e.tup(ptr, len_), k.lo("ex_str_of"))),
-                e.mb.return_to("__bv", e.call_m0(v("__bb"), "move")),
-            ),
-        )
-
-    def text(name):
-        """A new owned byte vec of the text dependency `name` (no NUL)."""
-        return bytes_at(k.cstr(name), k.num(k.clen(name), "t_usize"))
+    # a new owned byte vec of a text dependency (no NUL)
+    text = io.text_buf
 
     def texts_let(*names):
         """Statements: each text dependency `s_<name>` of `names` as an owned byte vec `b_<name>` (what the library's
@@ -383,7 +371,7 @@ def module(e, mode=APP, instrumented=False):
             e.call(e.fld(v("cost_headers"), "push"), lib("header", text("s_content_length"), text("s_zero"))),
             e.call(
                 e.fld(v("cost_headers"), "push"),
-                lib("header", text("s_x_cost"), bytes_at(v("echo_bufp"), v("cost_len"))),
+                lib("header", text("s_x_cost"), io.bytes_of(v("echo_bufp"), v("cost_len"))),
             ),
             *send("conn", response(200, "s_ok", e.call_m0(v("cost_headers"), "move")), v("head_only")),
         ]
