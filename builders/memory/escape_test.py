@@ -14,7 +14,8 @@ local i32 (`block_local`), an owned block (`block_owned`), a field of an owned l
 """
 
 from ..eco_mb import p
-from ..apps import block_marker, fails_check, func, llvm_setup, main_func, marked_block
+from ..apps import fails_check, func, llvm_setup, main_func
+from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
 ERR_MODES = [

@@ -6,6 +6,7 @@ of failed checks (37)."""
 
 from .. import target_mb as tm
 from ..apps import LLVM, AppTest, opt_ptr_value, typed_func_dep
+from ..memory.counted import adopt_block, malloc_block
 
 COUNT = 200
 
@@ -62,11 +63,8 @@ def module(e):
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
-    def malloc():
-        return e.call(e.fld(lo("c"), "malloc"), e.n(16))
-
     def own(ptr):
-        return e.mb.as_(e.v(ptr), lo("blk_own"))
+        return adopt_block(e, lo, e.v(ptr))
 
     def ref(ptr):
         return e.mb.as_(e.v(ptr), lo("blk_ref_raw"))
@@ -76,8 +74,8 @@ def module(e):
 
     owned = [
         e.mb.set(cell(), e.n(0)),
-        e.let("p1", malloc()),
-        e.let("p2", malloc()),
+        e.let("p1", malloc_block(e, lo)),
+        e.let("p2", malloc_block(e, lo)),
         e.let("os", e.call(lo("oset_new"), e.tup())),
         # the set: two blocks moved in, looked up by address, one removed (destroyed), the rest cleared (destroyed)
         e.seq(
