@@ -81,6 +81,8 @@ def op_value(e, body, f, name):
         return body.prim(name[2:])
     if name.startswith("s_"):
         return body.struct(name[2:])
+    if name.startswith("rt_"):
+        return body.ref_type(name[3:])
     if name == "e" or name.startswith("r_") or name.startswith("n_"):
         return body.union(name)
     if name.startswith("o_"):

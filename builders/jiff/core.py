@@ -23,7 +23,7 @@ in the caller's context. The ops (`ops(f)`):
 The staged code is an expression whose value is the function's: a block (labeled `fn`) ending every path with a return
 of the function's value: a fallible function's is its result union (`ok` with the value; `err` with an error, which a
 call of a fallible function also returns as soon as the callee yields one). An owned parameter (one owning something,
-spec.owns, not borrowed) is moved into a local of the block first (`Ctx.own_lets`), so each path leaving the block moves
+spec.owns, not borrowed) is moved into a local of the block first (`Ctx.param_lets`), so each path leaving the block moves
 or drops it there: the parameter itself lives past the block, where paths moving it in some branches and not others
 would join. Only the matrix's standard forms are used, so the staged code works on every target."""
 
@@ -68,6 +68,7 @@ def _all_ops(f):
         + ["e"]
         + [spec.result_name(ty) for ty in spec.results()]
         + ["f_" + callee for callee in f.calls]
+        + ["rt_" + spec.ref_inner(ty) for _, ty in f.params if spec.is_ref(ty)]
         + [name for name, _ in f.params]
     )
 
@@ -96,8 +97,8 @@ def text_of_op(name):
 _READS = {"scope_use", "graft", "field"}
 
 
-def _own_local(param):
-    """The local a body moves the owned parameter `param` into (Ctx.own_lets)."""
+def _param_local(param):
+    """The local a body reads the parameter `param` through (Ctx.param_lets)."""
     return "__own_" + param
 
 
@@ -128,7 +129,7 @@ def ops(f, repr):
     if key not in _OPS:
         c = Ctx(EcoMb("jiff", None), f)
         spec.gens_of(f)[repr](c)
-        c.own_lets()
+        c.param_lets()
         _OPS[key] = [name for name in _all_ops(f) if name in c.used] + sorted(n for n in c.used if is_text_op(n))
         unused = {"f_" + callee for callee in f.calls} - c.used
         assert not unused, (f.name, "declares calls it doesn't make", sorted(unused))
@@ -160,9 +161,10 @@ class Ctx:
         self._n = 0
         # the ops the body has read
         self.used = set()
-        # the owned parameters, read through their locals (`own_lets`), and those the body has read
-        self.owned = [n for n, t in f.params if spec.owns(t) and not spec.is_ref(t)]
-        self.owned_read = set()
+        # the parameters read through locals (`param_lets`: the owned ones, moved; the borrowed ones and the sink,
+        # rebound), and those the body has read
+        self.rebound = [n for n, t in f.params if spec.owns(t) or spec.is_ref(t) or t == "sink"]
+        self.rebound_read = set()
 
     def fresh(self, prefix):
         self._n += 1
@@ -180,6 +182,8 @@ class Ctx:
             return self.op("ot_" + spec.option_inner(ty))
         if spec.is_enum(ty):
             return self.e.fld(self.op("n_" + ty), "type")
+        if spec.is_ref(ty):
+            return self.op("rt_" + spec.ref_inner(ty))
         return self.op(("t_" if spec.is_prim(ty) or spec.is_kit_type(ty) else "s_") + ty)
 
     def enum(self, name, variant, payload=None):
@@ -262,22 +266,26 @@ class Ctx:
             self.e.let(_text_local(n), graft(self.e, self.e.v("op_" + n))) for n in sorted(self.used) if is_text_op(n)
         ]
 
-    def own_lets(self):
-        """The bindings of the read owned parameters' locals, each moving its parameter, cast to its type (before
-        the body)."""
+    def param_lets(self):
+        """The bindings of the read parameters' locals (before the body), each its parameter cast to its type: an
+        owned one is moved into its local; a borrowed one (`ref_`) or the sink is rebound as a borrow of its declared
+        type. The op of a parameter is one reference value, read where the body was staged: used as it is in several
+        arms it would be consumed (its reservation ended) only on the paths that use it and stay reserved on the
+        others (an arm leaving the function), so the owner's drop at the body end would refuse; a binding ends its
+        borrow on every path and each use of it is a fresh reservation, consumed where it is used."""
         types = dict(self.f.params)
         return [
-            self.e.let(_own_local(n), self.mb.as_(self.op(n), self.ty(types[n])))
-            for n in self.owned
-            if n in self.owned_read
+            self.e.let(_param_local(n), self.mb.as_(self.op(n), self.ty(types[n])))
+            for n in self.rebound
+            if n in self.rebound_read
         ]
 
     def p(self, name):
-        """The parameter `name` (an owned one's local)."""
+        """The parameter `name` (a rebound one's local, `param_lets`)."""
         assert name in [n for n, _ in self.f.params], (self.f.name, name)
-        if name in self.owned:
-            self.owned_read.add(name)
-            return self.e.v(_own_local(name))
+        if name in self.rebound:
+            self.rebound_read.add(name)
+            return self.e.v(_param_local(name))
         return self.op(name)
 
     def v(self, name):
@@ -467,7 +475,7 @@ def module(e, area):
         def made():
             c = Ctx(e, f)
             body = gen(c)
-            lets = c.own_lets() + c.text_lets()
+            lets = c.param_lets() + c.text_lets()
             return e.mb.labeled(FN_LABEL, e.seq(*lets, body) if lets else body)
 
         return made
