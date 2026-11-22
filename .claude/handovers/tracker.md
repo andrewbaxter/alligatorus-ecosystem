@@ -211,6 +211,34 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 7, CLOSING): the design of §2 is landed and green. Branch `tracker` head 3f52ff86 (compiler `http`
+  395a355b, schema 123). FULL SUITE `at-tracker test --jobs 2 tests`: 1546 tests, 0 failed, 643 s (was 1546/55 at
+  agent 6). Whole-tree regen: no module differs; `--check` exit 0; black/ruff clean. GROUPS: collections 79/0, core 9/0,
+  css 10/0, editor 10/0 (under `--jobs 2`, no solo rerun needed), http 4/0, javascript 16/0, jiff 353/0, json-echo 49/0,
+  json-echo-dynamic 1/0, json-js 1/0, json-two 8/0, llvm 18/0, matrix 607/0, memory 129/0, merman 2/0, model 72/0,
+  net 1/0, numeric 8/0, ormning 77/0, platform 17/0, postgres 1/0, sqlite 6/0, synth 1/0, uv 9/0, wasm32 46/0, web 12/0.
+  What each pass fixed (all eco-side; the two classes agents 5/6 reported as "compiler-side" were not):
+  (1) 5fb27b7c target_mb.py `fn_call_impl`: a tuple ARGUMENT BUILT IN HOST CODE and handed to a dep call by host code
+  (siphash `tup(graft(hashed), key(0), key(1))`) had its own code (the compiler hoists literal parts' code into the
+  literal, parts arrive code-free) never emitted: `cve_code(argv)` is now emitted before the converted parts' codes
+  (not when the single element IS argv). Fixed the "use of undefined value %tN" class: core values(-ir), collections
+  hashmap/idmap-llvm/owned(-ir), llvm i128, wasm32 4, model themodel-llvm, merman stylus-recorder, editor layers/state/ui.
+  (2) d01d06ea jiff core.py `Ctx.param_lets`/`rebound` + kit.py `rt_<inner>` op: borrowed (`ref_`) and sink parameters
+  are read through a local bound at the body start (as owned ones were). Root cause of the 36 jiff-llvm-test-* failures
+  (stake-history diagnostic, now5.log): a host-held grafted parameter reference (`op_w` from the ops record) used in
+  several match arms was released only on the paths that consumed it; an arm leaving by `c.fail` (return_to without
+  using `w`) kept the reservation in its arrival fork, the `fn` landing's union kept it (2.2's rule, correct) → live at
+  the parameter's drop. Through a local lbb the stake ends on every exit path (drop_scope); each use is a fresh load.
+  The root-level errors of jiff-llvm-test-now were a cascade (`h_funcdep_call` fails on the callee body's cell errors).
+  (3) c6830528 webgl_uniforms.py `ut_vec` set and 3f52ff86 glsl.py (`h_construct`, the multi-parameter function call
+  split, the builtin overload call): the same tuple-code shape on the GLSL/uniform side, which agent 6's audit had
+  wrongly cleared ("code-free or constant arguments"): `(mix(..), mix(..), 0, 1) as vec4` lost the mix definitions
+  ("'t5' : undeclared identifier"), so the editor canvas program never linked, `getUniformLocation` returned null and
+  `cv_new` trapped at startup (editor-canvas-test "until timed out: host.idle()", calligraphy); web-wiggle's fragment
+  shader lost `t37` (drawArrays INVALID_OPERATION, black canvas). Found by instrumenting WebGL2RenderingContext in the
+  kept test dir (compileShader/linkProgram logs), not an environment issue. The tuple's own code is emitted first at
+  every site that splits a tuple whose parts may carry hoisted code; `h_fields` (constant (key, type) pairs) unchanged.
+  Nothing tracker-attributable is open; no compiler change was needed beyond 395a355b.
 - 2026-11-22 (agent 6): REBORROW PROVENANCE landed (9a7f2971, rule in 2.1b; compiler 395a355b, schema 123): `lbb.use`
   roots a load at the binding's ORIGIN when it has one (path = the borrowed place's, via + the binding's id); only an
   origin-less lbb (parameter) is a root. Fixes editor raster-test (`rt_data`: `return t.data as mut` through the local
