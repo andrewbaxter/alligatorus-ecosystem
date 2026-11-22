@@ -713,9 +713,8 @@ def xx(e):
 
 
 def fork_inner(e, iface, inner):
-    """Calls `fork` of the binding interface `iface` on `inner` with the scope the enclosing `fork` lands in (its
-    argument)."""
-    return bim(e, iface, "fork", inner, e.v("arg"))
+    """Calls `fork` of the binding interface `iface` on `inner` (`fork` takes `()`)."""
+    return bim0(e, iface, "fork", inner)
 
 
 def loc(e):
