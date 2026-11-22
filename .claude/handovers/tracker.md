@@ -195,6 +195,25 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 5): compiler `http` f9cab9f8 (schema 122; two regressions of its record-literal/call-hoist rework
+  were reported and fixed on the way: meta.atz `types.map` operand, errs.add grafted tuple part). 17917be4: the `__ost`
+  let workaround is gone (`_obinding_new` composes `tr.state_new(())` inline; `bind_wrapping` lost `pre`); destructor
+  tests green. The remaining failure class (editor raster-test, http-test, jiff *) was traced with the stake-history
+  diagnostic (put/unborrow log per id, printed at root_drop; reverted) to TWO COMPILER behaviours, no eco site:
+  (A) `match`/`if` whose every arm ends control: ConstEval adopts `initialScope` (the pre-fork state) and
+  `constEvalSeq` still runs `Eval.dropBinding` (the checks) for the scope's entries after `controlEnded`; a temporary
+  consumed by the construct in its arms (match base reservation ended by `extract` in every arm fork; a fallible call's
+  argument reservation ended in the ok/errs arms) is live in the adopted state → false "outliving" at the seq end.
+  raster-tiles `match tiles.at(i) { some -> return, none -> trap }` (id 73 put at 1457, unborrowed in both arm forks at
+  1477, live at the 1478 drop); jiff `return offset_conflict_resolve({.., tz})` (id 221 put at the `tz` load, unborrowed
+  in three forks, live at the body end 109188).
+  (B) `eval.drop_scope(fork=true)` (exit/exception paths) drops `bindingFork()` copies in `dropContext` whose
+  `dropView` holds the LIVE lower entries: a dropped field-borrow fork releases its stake through its root's setter on
+  the live root's state ("unborrow found" at the drop loc), then the root's own fork is dropped with its copied state
+  still holding the stake → false error, and the continuing path lost a live stake. http-test: snprintf (throwing
+  extern) landing inside `check`'s if body; stakes 2383/2384 "bound" on the conn root.
+  Both need compiler changes (A: no drop checks after control ended, or an adopted state reflecting the construct's
+  consumption; B: forked drops resolve setters to the forks being dropped). Awaiting the coordinator.
 - 2026-11-22 (agent 4): compiler ebd7e533 (schema 119): `fork` takes `()` again (24daa7ea). loans-test FIXED (8b7e8212):
   the failing step was `branch1`, not `hold` (locexpr prints literal lists only; both steps bind `x`,`r`): see 2.2's
   union-by-id rule. loans-test-err-* (15) each fail for their documented reason (verified by `at-tracker build` of each
