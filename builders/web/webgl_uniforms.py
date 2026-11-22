@@ -685,7 +685,9 @@ def module(e):
                         ),
                     ),
                     tm.fail_gathered(e, "__usc", tm.fail_ret(e)),
-                    e.let("codes", e.list_new(code_t(e))),
+                    # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the
+                    # literal's), then each component's store
+                    e.let("codes", e.list_new(code_t(e), cve_code(e, a(e, "value")))),
                     e.foreach(e.v("out"), "c", push(e, e.v("codes"), cve_code(e, e.v("c")))),
                     e.ret(
                         ok_cve(
