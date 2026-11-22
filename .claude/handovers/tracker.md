@@ -75,6 +75,12 @@ rule, moved into the structural merge; a landing's arrivals narrow their stakes 
 branch and ended in another stays live after the join (conservative: the value may still be held on the
 continuing path; it ends when its holder ends). Moved-on-one-path stays destructor's "owned value moved in some
 branches but not others" error; loans differing per branch stay destructor's loans error.
+Loans a binding holds (`obinding.owned`'s `loans_m`, `lbb.lloans`) merge to the UNION BY ID (`borrows.loans_add`,
+the landing merge's rule): the branches' values hold the same loans (root/path/kind, ids aside, checked) but each
+branch registered its own ids as stakes, and the state union keeps a stake released in one branch and live in
+another, so the merged binding must end every id when it ends (2026-11-22: loans-test step `branch1`, `set r =
+pend(x)` in one branch, gave a false "dropped while borrowed (bound)" at x's drop because the merged `r` kept one
+branch's loans). `obinding.merge` retypes `owned` by `with_loans(union)`.
 
 ### 2.3 Levels (L<i>, lifetimes sets)
 A level set is a module-level value used from many bodies (tests bind `lifetimes.set` at module level), so its
@@ -189,6 +195,10 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 4): compiler ebd7e533 (schema 119): `fork` takes `()` again (24daa7ea). loans-test FIXED (8b7e8212):
+  the failing step was `branch1`, not `hold` (locexpr prints literal lists only; both steps bind `x`,`r`): see 2.2's
+  union-by-id rule. loans-test-err-* (15) each fail for their documented reason (verified by `at-tracker build` of each
+  module). Suite runs: see the entries below (updated as they complete).
 - 2026-11-22 (agent 3): IMPLEMENTATION COMPLETE AND GENERATED; commits 0861d595, 9cbf913e, 5e5a9113 on `tracker` (details
   + verified facts + the open failure in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a031ad59e3c86031f.md). PROVEN:
   `setter.get` → must_reinterpret(eval.binding → in-language `root_m`) → `tracked()` resolves roots (destructor-test runs,
