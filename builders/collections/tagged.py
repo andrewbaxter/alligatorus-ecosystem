@@ -28,10 +28,13 @@ from ..memory.borrows import (
     lb,
     lb_acc,
     ref_make_er,
-    merge_gen,
     origin_of,
     root_drop_m,
+    rref,
+    rstate_t,
     slot_retagged,
+    state_copy,
+    states_merge,
     tr,
     use_m,
 )
@@ -183,7 +186,7 @@ def _st(e):
     return e.mb.builtin("eval", "binding_setter")
 
 
-def _ub_new(e, ut, pair, active, moved, gen, id_):
+def _ub_new(e, ut, pair, active, moved, st, id_):
     return mk(
         e,
         "ubinding",
@@ -191,33 +194,38 @@ def _ub_new(e, ut, pair, active, moved, gen, id_):
         p("pair", pair),
         p("active", active),
         p("moved", moved),
-        p("gen", gen),
+        p("st", st),
         p("id", id_),
     )
 
 
 def _ub_with(e, ub, pair, active, moved):
-    """The union binding `ub` with a new storage binding and tracker state: the same root (its type, generation and
-    id)."""
+    """The union binding `ub` with a new storage binding and variant state: the same root (its type, tracker state
+    and id)."""
     return _ub_new(
         e,
         e.call_m(ub, "ut", e.tup()),
         pair,
         active,
         moved,
-        e.call_m(ub, "gen", e.tup()),
+        e.call_m(ub, "st", e.tup()),
         e.call_m(ub, "id", e.tup()),
     )
 
 
-def _ub_origin(e, ub):
-    """The provenance of a reference to the union binding `ub`: the binding as the root, in its generation."""
-    return origin_of(e, e.call_m(ub, "id", e.tup()), e.call_m(ub, "gen", e.tup()))
+def _ub_origin(e, ub, setter):
+    """The provenance of a reference to the union binding `ub`: the binding as the root, reached through `setter`
+    (the reference's handle)."""
+    return origin_of(e, rref(e, e.call_m(ub, "id", e.tup()), setter))
 
 
 def _ub_use(e, ub, kind, ret_t):
-    """Statement: a `kind` use of the union binding `ub` (a temporary one, checked against the borrows of it)."""
-    return e.let("__u", use_m(e, _ub_origin(e, ub), empty_path(e), kind, e.opt_none(int_t(e)), ret_t, "union use"))
+    """Statement, inside a `uref` method: a `kind` use of the union binding `ub` (a temporary one, checked against
+    the borrows of it)."""
+    return e.let(
+        "__u",
+        use_m(e, _ub_origin(e, ub, in_(e, "setter")), empty_path(e), kind, e.opt_none(int_t(e)), ret_t, "union use"),
+    )
 
 
 def _ub_get(e, ret_t):
@@ -363,7 +371,7 @@ def _bound_of(e, sh, ut, br, br_t):
                         e.fld(br, "binding"),
                         _active_all(e, sh, ut),
                         _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(False), bool_t(e)), "mn"),
-                        e.call_m(tr(e), "cur_gen", tm.scope_id(e)),
+                        e.call_m(tr(e), "state_new", e.tup()),
                         e.call_m(tr(e), "next_id", e.tup()),
                     ),
                 ),
@@ -373,12 +381,12 @@ def _bound_of(e, sh, ut, br, br_t):
 
 
 def bound(e, sh, x):
-    """The union binding `ubinding{ut, pair, active, moved, gen, id}` of a union whose payloads drop, its use's
+    """The union binding `ubinding{ut, pair, active, moved, st, id}` of a union whose payloads drop, its use's
     reference type `uref{ut, setter}` and the storage setter `usetter{setter}`. `pair` is the plain binding of the tuple
     (the storage); `active` the variants the value may be (every one when bound; the one a match case extracts, there);
     `moved` whether each variant's payload was moved out (by a match, or with the whole value; only a variant whose
-    payload drops is ever marked); `gen` and `id` make it a root in the borrow tracker (lifetimes.atz): a borrow of the
-    union registers against it, and matching, taking whole, assigning and dropping the binding are uses checked against
+    payload drops is ever marked); `st` and `id` make it a root in the borrow tracker (lifetimes.atz, `root_m`: its own
+    state of live borrows, its id): a borrow of the union registers against it, and matching, taking whole, assigning and dropping the binding are uses checked against
     the live borrows (a match that moves a payload out, and taking it whole, are mutable uses; the test of a tag and the
     extraction of a payload that does not drop are shared).
 
@@ -406,7 +414,7 @@ def bound(e, sh, x):
             p("pair", bt),
             p("active", ints_t),
             p("moved", bools_t),
-            p("gen", int_t(e)),
+            p("st", rstate_t(e, module=True)),
             p("id", int_t(e)),
         ),
     )
@@ -414,8 +422,9 @@ def bound(e, sh, x):
     tm.accessor(e, x, "ubinding", "pair", bt)
     tm.accessor(e, x, "ubinding", "active", ints_t)
     tm.accessor(e, x, "ubinding", "moved", bools_t)
-    tm.accessor(e, x, "ubinding", "gen", int_t(e))
+    tm.accessor(e, x, "ubinding", "st", rstate_t(e, module=True))
     tm.accessor(e, x, "ubinding", "id", int_t(e))
+    x.append(e.impl_interface(e.v("ubinding"), t(e, "root_m"), p("tracked", in_(e, "st"))))
     def_obj(e, x, "usetter", "union storage setter", e.rec(p("setter", st)))
     x.append(
         e.impl_interface(
@@ -565,7 +574,7 @@ def bound(e, sh, x):
                 "drop",
                 body(
                     e,
-                    e.let("__rd", root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped (union binding)", code_t(e))),
+                    e.let("__rd", root_drop_m(e, in_(e, "st"), "dropped (union binding)", code_t(e))),
                     *_ub_drop_live(e, sh, lambda f: in_(e, f), code_t(e)),
                     e.ret(_ub_codes(e, e.v("dcodes"))),
                 ),
@@ -578,7 +587,7 @@ def bound(e, sh, x):
                     tm.fork_inner(e, bt, in_(e, "pair")),
                     in_(e, "active"),
                     in_(e, "moved"),
-                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("scope", e.v("arg")))),
+                    state_copy(e, in_(e, "st")),
                     in_(e, "id"),
                 ),
             ),
@@ -612,12 +621,12 @@ def bound(e, sh, x):
                         "mpair",
                         unwrap_m(e, bim(e, bt, "merge", in_(e, "pair"), rec_xl(p("others", e.v("opairs")))), bt),
                     ),
-                    *merge_gen(e, tr(e), in_(e, "gen"), in_(e, "id"), a(e, "others"), "ubinding"),
+                    *states_merge(e, in_(e, "st"), a(e, "others"), "ubinding", "mst"),
                     e.ret(
                         e.eresult_ok(
                             bt,
                             _ub_new(
-                                e, in_(e, "ut"), e.v("mpair"), e.v("mact"), e.v("mmoved"), e.v("mgen"), in_(e, "id")
+                                e, in_(e, "ut"), e.v("mpair"), e.v("mact"), e.v("mmoved"), e.v("mst"), in_(e, "id")
                             ),
                         )
                     ),
@@ -946,9 +955,11 @@ def _bound_ref(e, sh, x):
                     e.v("du"),
                     lb_acc(e, a(e, "dest_type"), "owned"),
                     e.b(True),
-                    _ub_origin(e, ub),
+                    _ub_origin(e, ub, in_(e, "setter")),
                     empty_path(e),
-                    cast_held(e, e.v("bk"), e.call_m(ub, "id", e.tup()), empty_path(e)),
+                    cast_held(
+                        e, e.v("bk"), rref(e, e.call_m(ub, "id", e.tup()), in_(e, "setter")), empty_path(e), cve_t(e)
+                    ),
                 ),
             ),
             e.ret(ok_cve(e, retag_values(e, e.v("uc"), e.v("blt")))),
@@ -1094,9 +1105,7 @@ def _bound_ref(e, sh, x):
                     *_ub_get(e, cve_t(e)),
                     e.let(
                         "__rd",
-                        root_drop_m(
-                            e, e.call_m(ub, "gen", e.tup()), e.call_m(ub, "id", e.tup()), "reassigned", cve_t(e)
-                        ),
+                        root_drop_m(e, e.call_m(ub, "st", e.tup()), "reassigned", cve_t(e)),
                     ),
                     *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
                     e.let("odc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
@@ -1277,7 +1286,7 @@ def _udrop(e, sh, x):
                     *_ub_get(e, cve_t(e)),
                     e.let(
                         "__rd",
-                        root_drop_m(e, e.call_m(ub, "gen", e.tup()), e.call_m(ub, "id", e.tup()), "dropped", cve_t(e)),
+                        root_drop_m(e, e.call_m(ub, "st", e.tup()), "dropped", cve_t(e)),
                     ),
                     *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
                     e.let("ddc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),

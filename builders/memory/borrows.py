@@ -6,8 +6,10 @@ reference to a value of type `under`; when `T` is an owner type (`owner_m`: a ty
 destructor.atz's owned types) the reference reads as the under and `owned` names the owner type (assigning through the
 reference is the owner type's assignment). Every binding of a borrow is a root in the tracker (the module's `tracker`
 set); a reference loaded from a root, and everything reached from it through fields (`delegate_field`), element
-accessors and methods (`lmeth`, kinds from values.atz's `mkind_i`) and `match` (`lunion`), carries the root, its
-generation and the path down from it, and holds a reservation of its place while it is a value (`h_wrap`, `h_use`).
+accessors and methods (`lmeth`, kinds from values.atz's `mkind_i`) and `match` (`lunion`), carries the root (an
+`rref_t`: its id and the handle leading to the binding, through which the tracker resolves the root's own state in
+the context of each check) and the path down from it, and holds a reservation of its place while it is a value
+(`h_wrap`, `h_use`).
 Passed to a call, it is held as a borrow at its parameter's kind until the call has all its arguments (values.atz's
 `arg_i`): a call's argument borrows coexist, so two overlapping ones of which one is mutable are refused. A
 reference to an owned thing refuses to convert to its plain under (the plain value could outlive the borrow); only a
@@ -464,7 +466,9 @@ def stake_t(e, module=False):
     (`how`) it was registered, for the errors of a drop it outlives and of a use it refuses. In a body by default;
     `module` at module level (the kind unlowered, as `loan_t` does)."""
     kind = bkind_t(e) if module else e.lower(bkind_t(e))
-    return e.rec(p("id", int_t(e)), p("kind", kind), p("path", path_t(e)), p("loc", e.types_loc()), p("how", e.mb.types_string()))
+    return e.rec(
+        p("id", int_t(e)), p("kind", kind), p("path", path_t(e)), p("loc", e.types_loc()), p("how", e.mb.types_string())
+    )
 
 
 def rstate_t(e, module=False):
@@ -662,7 +666,10 @@ def _unreserve(e, origin, held):
                     tr(e),
                     "unborrow",
                     e.rec(
-                        p("xx", xx(e)), p("loc", loc(e)), p("root", origin_root(e, origin)), p("id", e.fld(held, "value"))
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("root", origin_root(e, origin)),
+                        p("id", e.fld(held, "value")),
                     ),
                 ),
             )
@@ -1993,7 +2000,7 @@ def is_lb_of(e, dest, under):
 def _lborrow(e, x):
     """`lborrow`: a reference of a kind (0 shared, 1 mutable) to a value of type `under` (`owned` its owned type when it
     has one: assigning through the reference then destroys the old value), with its provenance when it has one
-    (`origin`: the root binding and its generation, and the `path` down from it). `declared` marks a type
+    (`origin`: the root binding's reference and the `path` down from it). `declared` marks a type
     written as such (`destructor.ref/mut`, a cast, a container's pointee type), which binds as a tracked borrow; a
     reference derived from another (a field, an element) must be cast to a kind before it binds, unless it is plain (no
     owned type), which binds a copy. A plain value of the under type never converts to one (borrows come only from owned
@@ -3717,9 +3724,13 @@ def _lbb_impl(e, x):
                         ),
                     ),
                     # its borrow of its root ends, and its loans (each its stake on its root)
-                    _unreserve(e, lb_f("origin"), e.if_else(
-                        has_origin(e, lb_f("origin")), e.opt_some(int_t(e), in_(e, "id")), e.opt_none(int_t(e))
-                    )),
+                    _unreserve(
+                        e,
+                        lb_f("origin"),
+                        e.if_else(
+                            has_origin(e, lb_f("origin")), e.opt_some(int_t(e), in_(e, "id")), e.opt_none(int_t(e))
+                        ),
+                    ),
                     loans_release(e, in_(e, "lloans")),
                     e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e)))),
                 ),
@@ -4442,9 +4453,13 @@ VALUE_EXPORTS = [
     "loans_m_id",
 ]
 TYPE_EXPORTS = ["lb_m", "owner_m", "owner_ref_m", "loans_m"]
+# The tracker's interfaces of a root binding (`root_m`: its own state) and a level holder (`holder_m`): the sets'
+# module defines them (lifetimes.py); the sys layers' root bindings (destructor's, a bound union's) implement them.
+SYS_TYPE_EXPORTS = ["root_m", "holder_m"]
 NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun", "lpb"]
 # What lifetimes.atz (the public surface) re-exports of these: the interfaces and the ids recognizing the borrow and
-# owner types; the tracker, the hooks, the object constructors and the `raw` key are the sys surface's alone.
+# owner types; the tracker, the hooks, the object constructors, the tracker interfaces and the `raw` key are the sys
+# surface's alone.
 PUBLIC_EXPORTS = ["lborrow_ident_id", "owner_m_id", "owner_ref_m_id", "loans_m_id", *TYPE_EXPORTS]
 
 
@@ -4453,7 +4468,7 @@ def exports(e):
     interfaces as their types, the objects as their constructors."""
     return (
         [p(n, e.v(n)) for n in VALUE_EXPORTS]
-        + [p(n, t(e, n)) for n in TYPE_EXPORTS]
+        + [p(n, t(e, n)) for n in TYPE_EXPORTS + SYS_TYPE_EXPORTS]
         + [p(n + "_new", e.fld(e.v(n), "new")) for n in NEW_EXPORTS]
     )
 
@@ -4467,7 +4482,7 @@ def bind_exports(e, x, lib):
     tm.fails_imported(e, "h_cat", code_t(e))
     tm.fails_imported(e, "h_use", int_t(e), boxed=e.mb.types_int_box())
     tm.fails_imported(e, "h_wrap", cve_t(e))
-    for n in TYPE_EXPORTS:
+    for n in TYPE_EXPORTS + SYS_TYPE_EXPORTS:
         x.append(e.let(n, e.rec(p("type", e.fld(lib, n)))))
     for n in NEW_EXPORTS:
         x.append(e.let(n, e.rec(p("new", e.fld(lib, n + "_new")))))

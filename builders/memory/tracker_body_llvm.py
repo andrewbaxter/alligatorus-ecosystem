@@ -1,9 +1,9 @@
 """tracker-body-test-llvm.atz: an llvm app whose `main` loops over owned heap blocks (destructor.atz), borrowing one
 and branching, and calls `mk`, a function with owned blocks and a branch of its own, compiled at that first call,
-inside main's body. The borrow tracker's generations are per function body: `mk`'s bindings and branches leave
-main's current generation as it was, so main's next fresh binding and its branch are checked against main's own.
+inside main's body. The borrow tracker's state is each root binding's own: `mk`'s bindings and branches leave
+main's bindings as they were, so main's next fresh binding and its branch are checked against main's own.
 Its exit status is 0. ERR_BORROW borrows a block of main's right after that first call and moves the block out
-while the borrow is alive, which must fail to compile: the borrow is main's, in main's generation, whatever `mk`'s
+while the borrow is alive, which must fail to compile: the borrow is main's, on main's binding, whatever `mk`'s
 compile did meanwhile."""
 
 from ..llvm.kit import Kit

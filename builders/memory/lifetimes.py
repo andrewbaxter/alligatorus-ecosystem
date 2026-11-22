@@ -75,8 +75,10 @@ from .. import target_mb as tm
 from ..core import elem_view, values
 from . import borrows
 from .borrows import (
+    rref_t,
     rstate_t,
     same_set,
+    stake_t,
     binding_t,
     binding_use,
     dispatch,
