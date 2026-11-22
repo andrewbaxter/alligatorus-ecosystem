@@ -195,6 +195,10 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 5, later): compiler 395a355b fixed (A)+(B). raster-test/http-test now fail with "the root of this
+  reference is no longer in scope" (an unresolvable root at a landing/catch arrival; raster = a borrow derived from the
+  local lbb `tiles` returned out of the block: design question lbb-rooted escapes; http root 684 unidentified). Details,
+  diagnostic recipe and next steps in /mnt/home-dev/r/alligs/allig3/.work/eco-tracker/.claude/handovers/a1279589d9b4e9e17.md.
 - 2026-11-22 (agent 5): compiler `http` f9cab9f8 (schema 122; two regressions of its record-literal/call-hoist rework
   were reported and fixed on the way: meta.atz `types.map` operand, errs.add grafted tuple part). 17917be4: the `__ost`
   let workaround is gone (`_obinding_new` composes `tr.state_new(())` inline; `bind_wrapping` lost `pre`); destructor
