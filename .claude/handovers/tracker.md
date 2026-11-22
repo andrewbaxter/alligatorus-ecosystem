@@ -211,7 +211,9 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
   destructor-sys.atz ("bytecode rendering failed for object(owned type)._iface6_method0: register used before its
   definition", the same bug agent 3 hit; the identical module compiled fine in the dedicated memory run 205/0), which
   then fails every importer fast. Rerun memory to confirm, report to the compiler owner, consider restructuring
-  `owned`'s bind body; details in the notes file.
+  `owned`'s bind body; details in the notes file. CORRECTION: an uncommitted edit NOT by agent 4 (removing the `__ost`/
+  `pre` workaround in bind_wrapping/_obinding_new + regenerated destructor-sys.atz) appeared in the worktree during
+  the suite and is the cause; `git checkout` of those 3 files restores the committed, passing state.
 - 2026-11-22 (agent 3): IMPLEMENTATION COMPLETE AND GENERATED; commits 0861d595, 9cbf913e, 5e5a9113 on `tracker` (details
   + verified facts + the open failure in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a031ad59e3c86031f.md). PROVEN:
   `setter.get` → must_reinterpret(eval.binding → in-language `root_m`) → `tracked()` resolves roots (destructor-test runs,
