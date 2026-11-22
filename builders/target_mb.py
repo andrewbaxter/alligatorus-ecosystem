@@ -3392,7 +3392,12 @@ def arg_holds_release(e):
                 "__hr",
                 e.call(
                     e.lower(e.fld(e.v("values"), "arg_release")),
-                    e.rec(p("xx", xx(e)), p("type", e.fld(e.v("__ho"), "type")), p("id", e.fld(e.v("__ho"), "id"))),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("type", e.fld(e.v("__ho"), "type")),
+                        p("id", e.fld(e.v("__ho"), "id")),
+                    ),
                 ),
             )
         ),
@@ -3422,7 +3427,7 @@ def taken_whole(e, hv, fail):
             "__hn",
             e.call(
                 e.lower(e.fld(e.v("values"), "arg_release")),
-                e.rec(p("xx", xx(e)), p("type", cve_type(e, hv)), p("id", e.v("__hh"))),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, hv)), p("id", e.v("__hh"))),
             ),
         ),
     ]

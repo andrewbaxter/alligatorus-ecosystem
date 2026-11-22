@@ -40,7 +40,8 @@ Aspects on types (looked up through the type's aspect dispatch):
 - `arg_i`: a reference passed as a call's argument, converted to its parameter: `arg_hold({xx, loc}) -> eresult(int)`
   registers a borrow of its place at its kind for the call's duration (an error when a live borrow conflicts, the
   call's earlier arguments' among them: every argument borrow of one call coexists), yielding its id;
-  `arg_release({xx, id}) -> int` ends it once the call has all its arguments (nothing else runs before it returns).
+  `arg_release({xx, loc, id}) -> int` ends it once the call has all its arguments (nothing else runs before it
+  returns; `loc` the call's).
   Answered by a reference into the borrow tracker (lifetimes.atz's borrow with a root).
 - `carry_i`: `carry({xx, loc, cv}) -> eresult(cve)`, asked by a target of a value leaving a block for its landing
   (the block's result), before the block's bindings drop: a reference into the borrow tracker (lifetimes.atz's
@@ -70,7 +71,8 @@ cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's t
 type without it; `retag_value({xx, loc, cv, type}) -> cve`, the runtime value of `cv` viewed as `type`, the dynamic
 target's values and the target libraries' value objects alike (a constant is a bug of the caller), and
 `is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `arg_hold({xx, loc, type}) ->
-eresult(int)` and `arg_release({xx, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no borrow);
+eresult(int)` and `arg_release({xx, loc, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no
+borrow);
 `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_i` (the value itself for a type without
 it). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
 its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is every type's
@@ -476,7 +478,7 @@ def module(e):
             e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))),
             e.call(e.mb.types_eresult(), e.mb.types_int_box()),
         ),
-        ("arg_release", e.rec(p("xx", xx_t(e)), p("id", int_t(e))), int_t(e)),
+        ("arg_release", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("id", int_t(e))), int_t(e)),
         id_name="arg_id",
     )
     def_iface(
@@ -719,7 +721,7 @@ def module(e):
         ),
     )
     # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
-    # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, type, id})` ends it.
+    # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, loc, type, id})` ends it.
     eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
     fn_def(
         e,
@@ -757,7 +759,7 @@ def module(e):
         top,
         "values",
         "arg_release",
-        e.rec(p("xx", xx_t(e)), p("type", e.mb.eval_type()), p("id", int_t(e))),
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("type", e.mb.eval_type()), p("id", int_t(e))),
         int_t(e),
     )
     fn_impl(
@@ -775,7 +777,7 @@ def module(e):
                         arg_i,
                         "arg_release",
                         e.fld(lookup(e, xx(e), a(e, "type"), arg_i), "value"),
-                        e.rec(p("xx", xx(e)), p("id", a(e, "id"))),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("id", a(e, "id"))),
                     ),
                 ),
             ),

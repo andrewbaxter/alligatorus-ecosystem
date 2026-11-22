@@ -244,15 +244,16 @@ def _lbinding(e, inner, lown, level, set_, st, tid):
     )
 
 
-def _latb(e, inner, lat, set_, declared):
-    """A level binding: live at its level in its set while it is bound; `declared` for a parameter's (its loads are
-    the declared level type: what it references lives in the caller)."""
+def _latb(e, inner, lat, set_, level, declared):
+    """A level binding: live at its `level` in its set while it is bound (`holder_m`); `declared` for a parameter's
+    (its loads are the declared level type: what it references lives in the caller)."""
     return mk(
         e,
         "latb",
         p("inner", inner),
         p("lat", lat),
         p("set", set_),
+        p("level", level),
         p("declared", declared),
     )
 
@@ -2051,7 +2052,7 @@ def _lat(e, x):
         "lat",
         "lifetimes",
         view(),
-        lambda inner, rt, initial: _latb(e, inner, outer(e), in_(e, "set"), e.b(initial)),
+        lambda inner, rt, initial: _latb(e, inner, outer(e), in_(e, "set"), in_(e, "level"), e.b(initial)),
     )
     # Assigning a reference (a record field of it, a binding's use) stores the reference: the value converted to the
     # level reference, both sides as the target's reference type over the under (`ref_type`), assigned by that
@@ -2157,7 +2158,7 @@ def _lat(e, x):
                             values_i("arg_i"),
                             "arg_release",
                             lookup_v(e, xx(e), view(), values_i("arg_i")),
-                            e.rec(p("xx", xx(e)), p("id", a(e, "id"))),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("id", a(e, "id"))),
                         )
                     ),
                 ),
@@ -2207,6 +2208,7 @@ def _lat(e, x):
                                     p("setter", a(e, "setter")),
                                     p("lat", in_(e, "lat")),
                                     p("set", in_(e, "set")),
+                                    p("level", in_(e, "level")),
                                     p("declared", in_(e, "declared")),
                                 ),
                                 a(e, "code"),
@@ -2233,6 +2235,7 @@ def _lat(e, x):
                     tm.fork_inner(e, binding_t(e), in_(e, "inner")),
                     in_(e, "lat"),
                     lat_set(),
+                    in_(e, "level"),
                     in_(e, "declared"),
                 ),
             ),
@@ -2266,7 +2269,7 @@ def _lat(e, x):
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
-                            _latb(e, e.v("m"), in_(e, "lat"), lat_set(), in_(e, "declared")),
+                            _latb(e, e.v("m"), in_(e, "lat"), lat_set(), in_(e, "level"), in_(e, "declared")),
                         )
                     ),
                 ),
@@ -2283,7 +2286,7 @@ def _lat(e, x):
                 setter_set(
                     e,
                     in_(e, "setter"),
-                    _latb(e, a(e, "new_binding"), in_(e, "lat"), in_(e, "set"), in_(e, "declared")),
+                    _latb(e, a(e, "new_binding"), in_(e, "lat"), in_(e, "set"), in_(e, "level"), in_(e, "declared")),
                     a(e, "drop_modified"),
                 ),
             ),
@@ -2471,14 +2474,14 @@ def _level_objs(e, x):
         x,
         "latb",
         "lifetime level binding",
-        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *set_f, p("declared", bool_t(e))),
+        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *set_f, p("level", int_t(e)), p("declared", bool_t(e))),
     )
     def_obj(
         e,
         x,
         "latsetter",
         "lifetime level binding setter",
-        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *set_f, p("declared", bool_t(e))),
+        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *set_f, p("level", int_t(e)), p("declared", bool_t(e))),
     )
     for f, ft in [
         ("inner", binding_t(e)),
@@ -2493,7 +2496,7 @@ def _level_objs(e, x):
         e.impl_interface(
             e.v("latb"),
             t(e, "holder_m"),
-            p("levels", e.list_new(lvlh_t(e), e.rec(p("set", in_(e, "set")), p("level", _at_level(e, in_(e, "lat")))))),
+            p("levels", e.list_new(lvlh_t(e), e.rec(p("set", in_(e, "set")), p("level", in_(e, "level"))))),
         )
     )
 
@@ -2553,6 +2556,7 @@ def module(e, variant="public"):
             e.rec(
                 p("set", e.fld(e.v("set_b"), "func")),
                 p("h_set", e.v("c_set")),
+                p("h_common", e.v("h_common")),
                 p("lat_m", t(e, "lat_m")),
                 p("lat_m_id", e.v("lat_m_id")),
                 p("root_m", t(e, "root_m")),
@@ -2569,7 +2573,7 @@ def module(e, variant="public"):
     x2.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(e, x2)
     x2.append(e.let("k1", e.lower(e.mb.seq(x))))
-    for n in ["set", "lat_m_id", "h_set"]:
+    for n in ["set", "lat_m_id", "h_set", "h_common"]:
         x2.append(e.let(n, e.fld(e.v("k1"), n)))
     # the level interface and the set type, as the sets' module names them (`t(e, name)`)
     for n in ["lat_m", "root_m", "holder_m", "lset"]:
