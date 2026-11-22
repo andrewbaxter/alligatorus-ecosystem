@@ -12,7 +12,7 @@ record {n: 1, k: 2} (`destructor.local`):
 - `decl(n)` and `decl_mut(n)`: a landing whose first arm borrows nothing (`a`'s raw pointer as lifetimes-sys's
   `unchecked` borrow type: a declared borrow, no root, no loans) and whose second arm borrows `b` (`b as ref`, or
   `b as mut` arriving at the shared landing: the join is the lesser kind, so its borrow is shared): the landing's
-  join takes the rooted arm's provenance (values.atz's `join_i`, the target's `join`), the mark read through `m` in
+  join takes the rooted arm's provenance (the borrow type's `merge`), the mark read through `m` in
   an inner block, then `b` moved once `m` has dropped: 1 or 2;
 - `fin(n)`: a labeled block owning a third block `c` (marked 3) whose two return sites (`a as ref` early, else `b as
   ref`) leave through a `finally` that writes `c`'s mark: each site is carried as its own type, forks after the

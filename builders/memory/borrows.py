@@ -18,7 +18,6 @@ same names from this module's exports for its owned root references."""
 
 from .. import target_mb as tm
 
-from ..core.values import opt_join_t
 from ..eco_mb import p
 from ..target_mb import (
     drop_i,
@@ -1979,7 +1978,7 @@ def _lborrow(e, x):
     accesses and casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a
     cast), bound (the binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation
     covers: a block landing's covers every arrival's root (`land`), while its type names one root (the landing's
-    join, values.atz's `join_i` below: the first rooted arrival's provenance under a fresh reservation at the lesser
+    join, its `merge` below: the first rooted arrival's provenance under a fresh reservation at the lesser
     kind, which every arrival's cast to it joins). Its own uses are checked against the other borrows: a mutable use
     through the reference is allowed while only its reservation stands (two-phase).
     """
@@ -2089,12 +2088,12 @@ def _lborrow(e, x):
 
     def dest_names():
         """Whether `dest_type` is a borrow type naming a reservation: another value's type, the landing of a block
-        (its join, `join_i`)."""
+        (its join, `merge`)."""
         return and_b(e, is_lb(e, a(e, "dest_type")), e.fld(lb_acc(e, a(e, "dest_type"), "held"), "is_some"))
 
     def dest_holds():
         """Whether `dest_type` is a block's landing holding the reservation it names: a join over a rooted arrival
-        with no carried level (`join_i`: a fresh reservation every arrival's cast joins), or a carried value's type
+        with no carried level (`merge`: a fresh reservation every arrival's cast joins), or a carried value's type
         (`carry_i`: a reference with a root and no carried level, holding the borrow registered as it left). A
         reference carrying a level is not carried (what it borrows lives in the caller, so it may outlive a root the
         block drops, a borrow binding it was reached through): its reservation ends at the landing."""
@@ -2173,7 +2172,7 @@ def _lborrow(e, x):
 
     def land():
         """Statements of a conversion to `dest_type`: this reference's reservation ends (`release_to`), except at a
-        block's landing (its join, `join_i`; or another value's type naming a reservation), which holds what its type
+        block's landing (its join, `merge`; or another value's type naming a reservation), which holds what its type
         names until the landing value is consumed: a value holding that already keeps it (`same_held`); an arrival's
         stakes (its reservation's, on its own root and any it borrows besides, and its loans') join the landing's
         under the id the landing's type names (its reservation, `dest_holds`, at the landing's kind, else its first
@@ -2319,6 +2318,144 @@ def _lborrow(e, x):
         """Whether `dest` is a borrow type over a type this under converts to (an upcast of the referent)."""
         return and_b(e, e.not_(is_lb_of(e, dest, under())), is_lb_over(e, under(), dest))
 
+    # The type of a block landing fed by borrows (`merge`, asked of the first arrival's type with the other
+    # arrivals' types in order): a list every member of which is a borrow type over this under (an owned type's
+    # reference or a plain one, as this one) is joined as a whole; any other list is the compiler's default rule's
+    # (`type_merge_default`: another type's, or a mix). The join is a borrow of the lesser kind (shared when any
+    # arrival is: a `mut` arriving at it is derived as `ref`, as any cast lowers a kind; a `ref` can never arrive at
+    # a `mut` landing). When no arrival borrows anything (unchecked or declared borrows: no root, no loans) the
+    # first arrival of that kind is the join itself (every arrival's cast to it, this one's included, holds nothing to
+    # join: a reborrow holding no reservation). Otherwise the join takes the first rooted or lending arrival's
+    # provenance (its origin, path, declared level and loans) and, when that provenance is a root with no carried
+    # level, a fresh reservation of the tracker in place of the arrival's own: every arrival casts to it, and the
+    # cast (`land` above) joins the arrival's stakes under the join's reservation at the join's kind (tracker
+    # `adopt`) or keeps the loans it already names, so the landing value borrows every arrival's roots until it is
+    # consumed, and nothing is adopted from an arrival that borrowed nothing. A join over a provenance that carries
+    # a level (what it borrows lives in the caller) is not held: every arrival's reservation ends at it.
+    def _lb_over_under(t_):
+        return and_b(
+            e,
+            is_lb(e, t_),
+            and_b(
+                e,
+                is_equal(e, xx(e), under(), lb_acc(e, t_, "under")),
+                e.eq(has_owned(e, in_(e, "owned")), has_owned(e, lb_acc(e, t_, "owned"))),
+            ),
+        )
+
+    def _borrows_something(t_):
+        return or_b(
+            e,
+            has_origin(e, lb_acc(e, t_, "origin")),
+            e.not_(e.eq(e.fld(lb_acc(e, t_, "loans"), "len"), e.int_of(0))),
+        )
+
+    def _first_index(list_, var, cond, lbl, idx):
+        """The index of the first element of `list_` (bound to `var`) satisfying `cond`, -1 for none."""
+        return e.mb.labeled(
+            lbl,
+            e.seq(
+                e.let(idx, e.rec(p("v", e.int_of(0)))),
+                e.foreach(
+                    list_,
+                    var,
+                    e.seq(
+                        e.if_only(cond, e.mb.return_to(lbl, e.fld(e.v(idx), "v"))),
+                        e.incr(e.fld(e.v(idx), "v")),
+                    ),
+                ),
+                e.mb.return_to(lbl, e.int_of(-1)),
+            ),
+        )
+
+    def _merge():
+        """The `merge` method body: the landing's type over this type (the first arrival's) and `others`."""
+        return body(
+            e,
+            e.if_only(
+                tm.any_of(e, a(e, "others"), "__ja", e.not_(_lb_over_under(e.v("__ja"))), "__jal"),
+                ret_m(
+                    e,
+                    e.call(
+                        e.mb.eval_type_merge_default(),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("self", outer(e)), p("others", a(e, "others"))),
+                    ),
+                ),
+            ),
+            e.let("__jall", e.list_new(ty(e), outer(e))),
+            e.foreach(a(e, "others"), "__jo", e.push(e.v("__jall"), e.v("__jo"))),
+            e.let(
+                "__jk",
+                e.if_else(
+                    tm.any_of(
+                        e,
+                        e.v("__jall"),
+                        "__jr",
+                        e.not_(is_mut(e, lb_acc(e, e.v("__jr"), "kind"))),
+                        "__jrl",
+                    ),
+                    e.mb.as_(bk(e, False), e.lower(bkind_t(e))),
+                    e.mb.as_(bk(e, True), e.lower(bkind_t(e))),
+                ),
+            ),
+            e.let(
+                "__jb",
+                _first_index(e.v("__jall"), "__jx", _borrows_something(e.v("__jx")), "__jbl", "__jbi"),
+            ),
+            e.if_only(
+                e.eq(e.v("__jb"), e.int_of(-1)),
+                e.seq(
+                    e.let(
+                        "__jf",
+                        _first_index(
+                            e.v("__jall"),
+                            "__jy",
+                            kind_eq(e, lb_acc(e, e.v("__jy"), "kind"), e.v("__jk")),
+                            "__jfl",
+                            "__jfi",
+                        ),
+                    ),
+                    ret_m(e, e.eresult_ok(ty(e), e.call_m(e.v("__jall"), "get", e.v("__jf")))),
+                ),
+            ),
+            e.let("__jt", e.call_m(e.v("__jall"), "get", e.v("__jb"))),
+            e.ret(
+                e.eresult_ok(
+                    ty(e),
+                    lb(
+                        e,
+                        e.v("__jk"),
+                        under(),
+                        in_(e, "owned"),
+                        lb_acc(e, e.v("__jt"), "declared"),
+                        lb_acc(e, e.v("__jt"), "origin"),
+                        lb_acc(e, e.v("__jt"), "path"),
+                        e.if_else(
+                            and_b(
+                                e,
+                                has_origin(e, lb_acc(e, e.v("__jt"), "origin")),
+                                e.not_(
+                                    e.fld(
+                                        carried_level(
+                                            e,
+                                            lb_acc(e, e.v("__jt"), "origin"),
+                                            lb_acc(e, e.v("__jt"), "level"),
+                                        ),
+                                        "is_some",
+                                    )
+                                ),
+                            ),
+                            e.opt_some(int_t(e), e.call_m(tr(e), "next_id", e.tup())),
+                            lb_acc(e, e.v("__jt"), "held"),
+                        ),
+                        level=lb_acc(e, e.v("__jt"), "level"),
+                        loans=lb_acc(e, e.v("__jt"), "loans"),
+                        payload=lb_acc(e, e.v("__jt"), "payload"),
+                    ),
+                )
+            ),
+        )
+
     self_type(
         e,
         x,
@@ -2431,11 +2568,6 @@ def _lborrow(e, x):
                             e.not_(e.fld(carried_level(e, in_(e, "origin"), in_(e, "level")), "is_some")),
                         ),
                     ),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
-                ),
-                # it decides the type of a block landing it arrives at (values.atz's `join_i`, below)
-                (
-                    e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "join_id"))),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
                 # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
@@ -2718,6 +2850,7 @@ def _lborrow(e, x):
             e.ret(cast_value(e, xx(e), loc(e), a(e, "dest_type"), e.v("v"))),
         ),
         same_lb(a(e, "other")),
+        merge=_merge(),
     )
     x.append(
         e.impl_interface(
@@ -2798,156 +2931,6 @@ def _lborrow(e, x):
         )
     )
 
-    # The type of a block landing fed by borrows (values.atz's `join_i`, asked when this type is an arrival's): a
-    # list every member of which is a borrow type over this under (an owned type's reference or a plain one, as this
-    # one) is joined as a whole; any other list is declined (another type's rule, or the compiler's default).
-    # The join is a borrow of the lesser kind (shared when any arrival is: a `mut` arriving at it is derived as
-    # `ref`, as any cast lowers a kind; a `ref` can never arrive at a `mut` landing). When no arrival borrows
-    # anything (unchecked or declared borrows: no root, no loans) the first arrival of that kind is the join itself
-    # (its index the anchor). Otherwise the join takes the first rooted or lending arrival's provenance (its origin,
-    # path, declared level and loans) and, when that provenance is a root with no carried level, a fresh
-    # reservation of the tracker in place of the arrival's own; its anchor is none: every arrival casts to it, and
-    # the cast (`land` above) joins the arrival's stakes under the join's reservation at the join's kind (tracker
-    # `adopt`) or keeps the loans it already names, so the landing value borrows every arrival's roots until it is
-    # consumed, and nothing is adopted from an arrival that borrowed nothing. A join over a provenance that carries
-    # a level (what it borrows lives in the caller) is not held: every arrival's reservation ends at it.
-    def _lb_over_under(t_):
-        return and_b(
-            e,
-            is_lb(e, t_),
-            and_b(
-                e,
-                is_equal(e, xx(e), under(), lb_acc(e, t_, "under")),
-                e.eq(has_owned(e, in_(e, "owned")), has_owned(e, lb_acc(e, t_, "owned"))),
-            ),
-        )
-
-    def _borrows_something(t_):
-        return or_b(
-            e,
-            has_origin(e, lb_acc(e, t_, "origin")),
-            e.not_(e.eq(e.fld(lb_acc(e, t_, "loans"), "len"), e.int_of(0))),
-        )
-
-    def _first_index(list_, var, cond, lbl, idx):
-        """The index of the first element of `list_` (bound to `var`) satisfying `cond`, -1 for none."""
-        return e.mb.labeled(
-            lbl,
-            e.seq(
-                e.let(idx, e.rec(p("v", e.int_of(0)))),
-                e.foreach(
-                    list_,
-                    var,
-                    e.seq(
-                        e.if_only(cond, e.mb.return_to(lbl, e.fld(e.v(idx), "v"))),
-                        e.incr(e.fld(e.v(idx), "v")),
-                    ),
-                ),
-                e.mb.return_to(lbl, e.int_of(-1)),
-            ),
-        )
-
-    def _joined(join, anchor):
-        return e.eresult_ok(
-            opt_join_t(e),
-            e.opt_some(
-                e.mb.types_join_result(),
-                e.call(e.mb.eval_join_result(), e.rec(p("join", join), p("anchor", anchor))),
-            ),
-        )
-
-    x.append(
-        e.impl_interface(
-            e.v("lborrow"),
-            e.fld(e.v("values"), "join_i"),
-            p(
-                "join",
-                body(
-                    e,
-                    e.if_only(
-                        tm.any_of(e, a(e, "arrivals"), "__ja", e.not_(_lb_over_under(e.v("__ja"))), "__jal"),
-                        ret_m(e, e.eresult_ok(opt_join_t(e), e.opt_none(e.mb.types_join_result()))),
-                    ),
-                    e.let(
-                        "__jk",
-                        e.if_else(
-                            tm.any_of(
-                                e,
-                                a(e, "arrivals"),
-                                "__jr",
-                                e.not_(is_mut(e, lb_acc(e, e.v("__jr"), "kind"))),
-                                "__jrl",
-                            ),
-                            e.mb.as_(bk(e, False), e.lower(bkind_t(e))),
-                            e.mb.as_(bk(e, True), e.lower(bkind_t(e))),
-                        ),
-                    ),
-                    e.let(
-                        "__jb",
-                        _first_index(a(e, "arrivals"), "__jx", _borrows_something(e.v("__jx")), "__jbl", "__jbi"),
-                    ),
-                    e.if_only(
-                        e.eq(e.v("__jb"), e.int_of(-1)),
-                        e.seq(
-                            e.let(
-                                "__jf",
-                                _first_index(
-                                    a(e, "arrivals"),
-                                    "__jy",
-                                    kind_eq(e, lb_acc(e, e.v("__jy"), "kind"), e.v("__jk")),
-                                    "__jfl",
-                                    "__jfi",
-                                ),
-                            ),
-                            ret_m(
-                                e,
-                                _joined(
-                                    e.call_m(a(e, "arrivals"), "get", e.v("__jf")),
-                                    e.opt_some(e.mb.types_long_box(), e.mb.as_(e.v("__jf"), e.mb.types_long_box())),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let("__jt", e.call_m(a(e, "arrivals"), "get", e.v("__jb"))),
-                    e.ret(
-                        _joined(
-                            lb(
-                                e,
-                                e.v("__jk"),
-                                under(),
-                                in_(e, "owned"),
-                                lb_acc(e, e.v("__jt"), "declared"),
-                                lb_acc(e, e.v("__jt"), "origin"),
-                                lb_acc(e, e.v("__jt"), "path"),
-                                e.if_else(
-                                    and_b(
-                                        e,
-                                        has_origin(e, lb_acc(e, e.v("__jt"), "origin")),
-                                        e.not_(
-                                            e.fld(
-                                                carried_level(
-                                                    e,
-                                                    lb_acc(e, e.v("__jt"), "origin"),
-                                                    lb_acc(e, e.v("__jt"), "level"),
-                                                ),
-                                                "is_some",
-                                            )
-                                        ),
-                                    ),
-                                    e.opt_some(int_t(e), e.call_m(tr(e), "next_id", e.tup())),
-                                    lb_acc(e, e.v("__jt"), "held"),
-                                ),
-                                level=lb_acc(e, e.v("__jt"), "level"),
-                                loans=lb_acc(e, e.v("__jt"), "loans"),
-                                payload=lb_acc(e, e.v("__jt"), "payload"),
-                            ),
-                            e.opt_none(e.mb.types_long_box()),
-                        )
-                    ),
-                ),
-            ),
-        )
-    )
     # An argument of a call: its reservation (an owned binding's reference converted to the parameter reserves it)
     # becomes a borrow of its place at its kind for the call (`promote_m`: checked against the live borrows, the
     # call's earlier arguments' among them, and against the receivers awaiting their mutable borrow at the call,

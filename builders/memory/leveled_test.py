@@ -7,8 +7,8 @@ level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-
 0, not above its field's level, which must fail to compile. A level reference carries its root's provenance (its view, a
 borrow): ERR_RETURN returns a block-local owner `o` as `L0` from a plain function, ERR_CARRY carries `o as L0` out of
 the labeled block that drops `o`, ERR_FRAME passes `o as L0` to a coroutine's `new` (the frame keeps it past the call);
-each must fail to compile. LAND (leveled-test-land.atz) lands level references of two levels at one `if` (values.atz's
-`join_i`): two more blocks `o` (level 0) and `s` (level 1, both assigned before the `if`: a level is assigned in every
+each must fail to compile. LAND (leveled-test-land.atz) lands level references of two levels at one `if` (the level type's
+`merge`): two more blocks `o` (level 0) and `s` (level 1, both assigned before the `if`: a level is assigned in every
 branch or none), `m0 = if c { o as L0 } else { s as L1 }` and `m1 = if c { s as L1 } else { o as L0 }`, each bound as
 `L1` (a landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status is 3. ERR_LAND
 binds `m0` as the landing yields it and keeps it where level 1 is too short (a record whose field is `L0`), which must

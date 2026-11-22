@@ -11958,7 +11958,6 @@ def module(e):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
-            tm.join_hook(e),
             # A runtime value leaving a block is carried to its landing (stored in the landing's slot there); a
             # declaration (a global's or a function's) as the value it names.
             # A value leaving a block is read now, as an operand (a place of a binding the block drops is read before

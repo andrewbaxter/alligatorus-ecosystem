@@ -48,18 +48,6 @@ Aspects on types (looked up through the type's aspect dispatch):
   drops refuses to drop under it (the result would outlive it); the target's conversion of the carried value to the
   landing's type, after the drops, keeps it held by the landing value (the landing's type names it) until that value
   is consumed.
-- `join_i`: `join({xx, loc, arrivals}) -> eresult(option(types.join_result))`, asked by a target of a block landing's
-  arrival types (the valued arms of an `if`/`match`, the value of a try and its catch, a labeled block's return sites
-  and its fall-through; the target's `join` hook, through the host function `join` below) when the type is one of
-  the arrivals': the landing's type (`join`) and `anchor`, the index of the arrival whose type it is (the compiler
-  casts every OTHER arrival to the join, in that arrival's own scope, after the exit's cleanups), or none when the
-  join is none of the arrivals' types (every arrival casts). A type answers `some` for an arrival list it joins as a
-  whole (lifetimes.atz's borrow types: a borrow of every rooted arrival's roots at the lesser kind, which each
-  arrival's cast to it reserves; its level references: the shorter-lived level, over the joined views) and `none`
-  for one it has no rule for (another type's, or a mix), which the next arrival type with the aspect is asked about;
-  with no answer, the compiler's default (`eval.join_default`: the first arrival type every other arrival converts
-  to, by its cast predicates alone) decides. The casts a join asks for are ordinary casts: what a landing needs of
-  the arriving value (holding a borrow until the landing value is consumed) is the cast's doing.
 - `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
   type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
@@ -84,13 +72,16 @@ target's values and the target libraries' value objects alike (a constant is a b
 `is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `arg_hold({xx, loc, type}) ->
 eresult(int)` and `arg_release({xx, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no borrow);
 `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_i` (the value itself for a type without
-it); `join({xx, loc, arrivals}) -> eresult(types.join_result)`, a landing's join: the first arrival type answering
-`join_i` decides, else `eval.join_default`.
+it). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
+its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is every type's
+`merge` (the `eval.type` method, asked of the first valued arrival's type with the other arrivals' types in order;
+every arrival is then cast to the answer by the ordinary cast), which lifetimes.atz's borrow and level types answer
+for a list of their own kind.
 
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `carry_id`, `join_id`, `plain_id`,
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `carry_id`, `plain_id`,
 `mkind_id`,
 `deref_id`, `under_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
 """
@@ -99,7 +90,6 @@ from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
     unwrap_cve_m,
-    unwrap_m,
     tuple_parts,
     def_iface,
     fn_impl,
@@ -133,16 +123,6 @@ FILE = "values.atz"
 
 def _eres_cve_t(e):
     return e.call(e.mb.types_eresult(), cve_t(e))
-
-
-def opt_join_t(e):
-    """A join aspect's answer: the landing's join (`types.join_result`), or none for an arrival list the type has no
-    rule for."""
-    return e.call(e.mb.types_option(), e.mb.types_join_result())
-
-
-def _eresopt_join_t(e):
-    return e.call(e.mb.types_eresult(), opt_join_t(e))
 
 
 def _arg_cve(e, label):
@@ -513,17 +493,6 @@ def module(e):
     def_iface(
         e,
         top,
-        "join_i",
-        (
-            "join",
-            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("arrivals", e.list_type(e.mb.eval_type()))),
-            _eresopt_join_t(e),
-        ),
-        id_name="join_id",
-    )
-    def_iface(
-        e,
-        top,
         "plain_i",
         (
             "plain",
@@ -847,62 +816,6 @@ def module(e):
             e.ret(e.eresult_ok(e.mb.types_cve(), a(e, "cv"))),
         ),
     )
-    # `join({xx, loc, arrivals})`: a block landing's type over its arrivals' types, as the first arrival type
-    # answering `join_i` decides (asked in arrival order; a type declines a list it has no rule for), else the
-    # compiler's default rule (`eval.join_default`).
-    fn_def(
-        e,
-        top,
-        "values",
-        "join",
-        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("arrivals", e.list_type(e.mb.eval_type()))),
-        e.call(e.mb.types_eresult(), e.mb.types_join_result()),
-    )
-    join_i = e.lower(e.fld(e.v("join_i"), "type"))
-    fn_impl(
-        e,
-        top,
-        "join",
-        body(
-            e,
-            e.foreach(
-                a(e, "arrivals"),
-                "__jt",
-                e.seq(
-                    e.let("__jl", lookup(e, xx(e), e.v("__jt"), join_i)),
-                    e.if_only(
-                        e.fld(e.v("__jl"), "is_some"),
-                        e.seq(
-                            e.let(
-                                "__jr",
-                                unwrap_m(
-                                    e,
-                                    bim(
-                                        e,
-                                        join_i,
-                                        "join",
-                                        e.fld(e.v("__jl"), "value"),
-                                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("arrivals", a(e, "arrivals"))),
-                                    ),
-                                    e.mb.types_join_result(),
-                                ),
-                            ),
-                            e.if_only(
-                                e.fld(e.v("__jr"), "is_some"),
-                                ret_m(e, e.eresult_ok(e.mb.types_join_result(), e.fld(e.v("__jr"), "value"))),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            e.ret(
-                e.call(
-                    e.mb.eval_join_default(),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("arrivals", a(e, "arrivals"))),
-                )
-            ),
-        ),
-    )
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
     # type: a target library's value object, one that implements `retag`); a
     # constant is neither, and reinterpreting it as a `retag` implementer is the caller's bug.
@@ -1063,7 +976,6 @@ def module(e):
         p("escape_i", e.fld(e.v("escape_i"), "type")),
         p("arg_i", e.fld(e.v("arg_i"), "type")),
         p("carry_i", e.fld(e.v("carry_i"), "type")),
-        p("join_i", e.fld(e.v("join_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
@@ -1093,7 +1005,6 @@ def module(e):
         p("escape_id", e.v("escape_id")),
         p("arg_id", e.v("arg_id")),
         p("carry_id", e.v("carry_id")),
-        p("join_id", e.v("join_id")),
         p("plain_id", e.v("plain_id")),
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
@@ -1118,7 +1029,6 @@ def module(e):
         p("arg_hold", e.v("arg_hold")),
         p("arg_release", e.v("arg_release")),
         p("carry", e.v("carry")),
-        p("join", e.v("join")),
     ]
     top.append(e.ret(e.rec(*exported)))
     return top

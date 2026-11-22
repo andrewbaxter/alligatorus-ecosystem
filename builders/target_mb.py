@@ -2115,9 +2115,14 @@ def self_type(
     cast_to,
     is_equal_,
     exporter=None,
+    merge=None,
 ):
     """A type object `obj` that is its own type; `exporter` (an `option(eval.artifact_exporter)` expression) replaces
-    the exporter of its data (`artifact_exporter_impl`) when the type exports itself.
+    the exporter of its data (`artifact_exporter_impl`) when the type exports itself; `merge` (a method body over
+    `{xx, loc, others}`, yielding an `eresult(type)`) replaces the compiler's default merge rule
+    (`type_merge_default`) as the type of a block landing this type's value arrives at first (the valued arms of an
+    `if`/`match`, a try's value and its catch's, a labeled block's return sites and fall-through: the compiler asks
+    the first valued arrival's type with the other arrivals' types in order, and casts every arrival to the answer).
 
     The type has its own identity (values.atz's `ident_i`, the aspect id minted here as `<obj>_ident_id`), answered
     ahead of `dispatch` so a type that delegates its other aspects to a representation never passes the
@@ -2169,6 +2174,7 @@ def self_type(
             p("cast_from", cast_from),
             p("can_cast_to", can_cast_to),
             p("cast_to", cast_to),
+            p("merge", type_merge_default(e) if merge is None else merge),
             p(
                 "is_equal",
                 body(
@@ -2178,6 +2184,20 @@ def self_type(
                 ),
             ),
         )
+    )
+
+
+def type_merge_default(e):
+    """A type's `merge` by the compiler's default rule (`eval.type_merge_default`): the type itself when every other
+    arrival's type converts to it, else the first other that this type and the rest convert to, else an error."""
+    return body(
+        e,
+        e.ret(
+            e.call(
+                e.mb.eval_type_merge_default(),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("self", outer(e)), p("others", a(e, "others"))),
+            )
+        ),
     )
 
 
@@ -2926,25 +2946,6 @@ def exit_value_hook(e, is_target, carried, holds=False):
                 else []
             ),
             e.ret(ev(e.not_(e.b(False)), e.v("__cv3" if holds else "__cv2"))),
-        ),
-    )
-
-
-def join_hook(e):
-    """The target hook `join`: the type of a block landing over its arrivals' types (the valued arms of an `if`/
-    `match`, a try's value and its catch's, a labeled block's return sites and fall-through), and which arrival
-    already has it (`anchor`; none: every arrival casts): values.atz's `join` decides (an arrival type implementing
-    `join_i`, a borrow or level type joining the whole list, else the compiler's `eval.join_default`)."""
-    return p(
-        "join",
-        body(
-            e,
-            e.ret(
-                e.call(
-                    e.lower(e.fld(e.v("values"), "join")),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("arrivals", a(e, "arrivals"))),
-                )
-            ),
         ),
     )
 
