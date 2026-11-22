@@ -100,8 +100,98 @@ are the destructor's error). No scope ids anywhere.
 lifetimes.atz / destructor.atz exports and the `-sys` keys unchanged in name; `loans_m.loans` element shape
 changes (root is an `rref_t`). `lifetimes.set` keeps `{name, count}`.
 
+## 2.5 Implementation plan (worked out 2026-11-22, not yet coded; line numbers = commit f9f69588)
+
+Shared helpers (lifetimes.py, replacing `_live_t/_ints_t/_bkey/_lkey/_merge_t/_merge_key/_rkey`, lines 179-255, 432):
+- `rref_t(e) = rec{id: int, setter: setter_t}`; `stake_t(e, module) = rec{id, kind: bkind_t (lowered in bodies, as
+  loan_t does), path: path_t, loc: types_loc, how: str}`; `rstate_t(e, module) = rec{stakes: list(stake_t)}`.
+- `root_m` interface (def_iface in module `x` next to `lset`, exported to `x2` like `lat_m`: `x2.append(e.let(n,
+  e.rec(p("type", e.fld(e.v("k1"), n)))))`): `tracked(()) -> rstate_t`. Implemented by lbb, lpb, lbinding, obinding,
+  ubinding as `e.impl_interface(e.v(obj), t(e, "root_m"), p("tracked", in_(e, "st")))`.
+- Resolution inside lset methods: `e.match_of(tm.setter_get(e, a(e,"root","setter")), "__g", None, p("none", ...),
+  p("some", im0(e, "root_m", "tracked", reinterpret(e, e.v("__g"), "root_m"))))` (must_reinterpret is a JVM
+  checkcast, ReinterpretArgs.java: an interface target should work; VERIFY with the first test run, it is the one
+  unproven step). Methods take `xx: e.types_expr_context()`, `loc: e.types_loc()` (borrows.py `xl()` 1509).
+- lset fields: id, name, count, ids, activations, live (interim: `list(rec{body: unique_t, holders: list(rec{id,
+  level})})`, body = `e.call(e.eval_builtin("scope_body"), xx)`, uniques compare with `e.eq` as `same_set` does).
+- lset methods: `next_id`, `state_new(()) -> rstate_t`, `state_copy(rstate_t)`, `state_merge({self, others:
+  list(rstate_t)})` (union by id; same id: `h_common` paths, mut if any), `borrow{xx,loc,root:rref_t,path,kind,id,via}
+  -> eresult(int)` (unresolvable root = captured error "borrow: the root of this reference is no longer in scope"),
+  `use_check{xx,loc,root,path,kind,except: opt int,via,what}`, `reserve{xx,loc,root,path,kind,id} -> int` (an
+  unresolvable root, e.g. a use through `binding_setter_consumed` in a default drop path, registers nothing: the
+  root is ending), `derive{xx,loc,root,from: opt int,id,path,kind,ext,how} -> int`, `borrow_as{xx,loc,root,from,to,
+  path,kind,via,how} -> eresult(int)` (from's stake path kept, `kind` the new one, excepts [to, from]),
+  `unborrow{xx,loc,root,id} -> int` (no-op on none), `unstake{state, id} -> int` (a binding ending a stake on
+  ITSELF during its own drop/move: destructor `_lvl_release`'s held borrow), `root_drop{loc, state, id, what}`
+  (the dropping binding passes its own state), `activate/deactivate/activation_check` unchanged (root: int id),
+  interim `acquire{xx, level, id} -> int` and `release{xx, loc, level, id, check} -> eresult(int)` (remove own id
+  from the body's holders, then if `check` error for any holder with level > arg.level: message as today
+  "lifetime <name>: an owner of level i is dropped while a value of level j is still alive").
+- Deleted: `adopt`, `unreserve`, `unborrow_all`, `cur_gen`, `copy_gen`, `fork_gen`, `merge_gen`, `merge_pick`,
+  `_lset` `live/borrows/bkinds/bpaths/blocs/bhows/bstakes/broots/bgens/dropped/gens/scope_gens/merges` fields
+  (c_set 1640-1678), conflict_check's "use in gen"/"registered in gen"/"dropped in gen" notes (552-585).
+
+borrows.py sites:
+- `origin_t` 557-563 → `{root: rref_t, level, via}`; `origin_of(e, root_rref, level=None, via=None)` 571; add
+  `rref(e, id, setter)`; `origin_root` 597 returns the rref (callers needing the int: `.id`: `activate` 4014,
+  error texts). `loan_t` 505 root → rref_t; `_loan_spec_t` 516 too. Callers of `origin_of`: 666 (`level_view(e,
+  under, owned, root_rref)`), 3552/3555 (`lbb.use`: `rref(in_("id"), a(e,"setter"))`), destructor 1842/1931/2028/
+  2232/2254 (`rref(in_("id"), in_("setter"))`), tagged 215 (`_ub_origin(e, ub)` → needs the uref's `in_(e,
+  "setter")`: callers 220 (`_ub_use`), 949 both run inside uref methods with `in_("setter")`; change the signature).
+- `_reserve` 451 / `load_held` 466 / `cast_held` 474: drop `gen`, root is an rref. `_unreserve(e, origin, held)`
+  614 → `unborrow{root: origin_root(origin), id}`; callers 1234, 1665, 1672, 1911, 2008 (`release()`), 2983
+  (`arg_release`: `in_("origin")`), 4054 (`lmeth` rh). `loans_unreserve` 524 and `loans_end` 536 → ONE
+  `loans_release(e, loans)` = unborrow per loan (callers 548-area, 3402 drop, 4059, destructor 1666 `_loans_release`
+  804-816). `reservation_end` 672 passes the type's origin.
+- `promote_m` 624: `borrow_as` with `root: origin_root(origin)`, no gen. `h_use` 1550-1596: `use_check` with the
+  rref. `hold()` 1630-1676 and `derived_held` 2043-2074: `derive` with the rref, no gen. `merge_gen` helper
+  1918-1938: delete (import in lifetimes.py 77, destructor 172, tagged 31).
+- `_merge` 2371-2455: keep `__jt`/`__jk`/F; build `loans` = union by id of all arrivals' loans + one loan per
+  distinct root id of rooted arrivals other than `__jt`'s root `{root, path: that arrival's path, kind: __jk, id:
+  next_id, via}` (two arrivals on one such root: one loan, `h_common` path). `land()` 2173-2245: if `same_held` skip;
+  if dest_holds/dest_lends and this arrival has an origin: `to` = dest.held when `origin_root(..).id ==
+  origin_root(dest origin).id`, else the dest loan whose `root.id` matches (`kind` the loan's); `borrow_as{root,
+  from: held, to, path, kind, via, how: "landing"}`; then `release()` (held only; the loans are the landing's now,
+  NOT ended; `release_all` there goes). `carrier()`/`adopt` go.
+- `lborrow.bind` 3286-3345: `borrow_as` without gen; the binding stores `lloans: list(loan_t)` (was `lids`) so its
+  drop can `unborrow{root: loan.root, id}` per loan. `initial_bind` 3366-3380: `lbb(r, tr.state_new(()), next_id)`.
+  `lbb` objects 4234-4256: `gen` → `st: rstate_t`; `lbb` helpers 3202/3459; `lbs.set` 3651-3674 must read `st` from
+  the CURRENT binding (`setter_set_inner(..., lambda cur: ...)`, as `lsetter.set` does) not the captured one.
+  `lbb.drop` 3563-3600: `root_drop{state: in_("st"), id}`, `unborrow{root: origin_root(lb origin), id: in_("id")}`
+  when it has an origin, loans released. `fork` 3603-3615: `state_copy`. `merge` 3617-3645: `state_merge`.
+- `lpb` 3677-3812 same pattern (`ids` registered on `elem origin root`: `unborrow{root: origin_root(elem origin),
+  id}`); `payload_borrow_bind` 3839-3911 `fresh()` without gen. `call_of` 4625-4660: `borrow` per loan without gen.
+- `tm.scope_id` (target_mb.py 715-718): delete; `fork_inner` 721-724 stays (forwards the compiler's fork arg).
+
+lifetimes.py sites: `_lbinding(e, inner, lown, level, id_, set_, st, tid)` 256; `_latb(e, inner, lat, id_, set_,
+declared)` 272; `_acquire(e, set_, level, id_)` 324; `_release_er(e, set_, level, id_, check)` 328; `_lown` bind
+1770-1788 (`tr.state_new`, ids); `_lbinding_impl` 1815-2027 (use: `lsetter`/`luref` carry `st`, `tid`; drop:
+release + `root_drop_er(st, tid)`; fork: `state_copy`; merge: `state_merge`); `luref_m`/`luref` fields 2056-2066
++ objects 2986-3082 (`gen`/`tgen` → `st`); luref cast 2085-2170 (`_acquire(set, lvl, in_("id"))`, `level_view(...,
+rref(in_("tid"), in_("setter")))`); luref.set 2244 (`__cur.st`, `__cur.tid`); `lat` bind pre 2590-2594 (`lid =
+set.next_id`, `acquire{level, id: lid}`, binding uses `lid`); `latb.drop/fork/merge` 2729-2855 (no gens);
+`latsetter` 2857-2879. Module 3094-3119 lset def, 3166 tracker creation, exports 3205-3226 (+ `root_m`).
+
+destructor.py sites: `_obinding(e, inner, owned, moved, st, id_, lvl)` 749; `_obinding_new` 762 (`tr.state_new`);
+`_loans_release(e, owned)` 804 (unborrow per loan); `lvl_rec_t` 3239 → `{set, level, id, held: list(int)}` (helds
+UNION at merge: a level taken separately in two branches has two borrow ids; both end at release); `_lvl_rec/_lvl_one`
+934-944; `_level_new` 951-1011 (`__li = ls.next_id`; `acquire{xx, level, id: __li}`); `_lvl_release(e, lvl, st,
+fail)` 1014-1054 (`unstake{state: st, id}` per held; `release{level, id, check: true}`); `_lvl_fork` 1057 → the
+list as is (records immutable, replaced wholesale); `_lvl_merge` 1103-1166 (no gens, no merge_pick; helds unioned);
+`_obinding_impl` 1191-1410 (use: `osetter`/`oref` carry `st`; drop: `_loans_release`, `_lvl_release(lvl, st)`,
+`root_drop_er(st, id)`; fork: `state_copy`; merge: `state_merge`, owned = this branch's (the loans check already
+requires equality)); `osetter.set` 1392-1408 reads `st` from `cur`; oref cast 2036-2125 (`tr.borrow{root: rref(id,
+setter)}`, `acquire{level, id}`); oref.set 2300-2350 (`__cur.st`); `_moving` 2436-2462: resolve `__cur` through
+`field("setter")` (as oref.set does) for `st`; objects 3265-3333 (`gen_id` → `st`). `owned` temp drop 1651-1688:
+`loans_release`.
+
+tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_ub_origin(e, ub, setter)` 213, bound
+366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
+
 ## 3. Status
-- 2026-11-22: survey + design written (this file). Implementation not started.
+- 2026-11-22 (agent 1): survey + design + implementation plan written (this file). No code changed yet. The design
+  was NOT confirmed by the owner: 2.3's level verdict (compiler affordance needed; interim body-keyed live lists)
+  and 2.1's "landing arms as loans" are this agent's calls, flagged for the coordinator.
 
 ## 4. Next
 1. lifetimes.py: `root_m`, `rref_t`/`stake_t`/`rstate_t`, rewrite `_lset_borrows` over resolved states, delete
