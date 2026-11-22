@@ -202,7 +202,11 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
   differs). tests/memory + tests/collections 205/0. FULL SUITE: 5 failures, two tracker regressions (false "dropped
   while borrowed" at a root's drop: editor raster-tiles `tiles.at(i)` + match → "reached" stake outlives `tiles`;
   http-test field borrows "bound" outlive the record borrow across try/if exits) — details, repro commands and a
-  design suspicion in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a6d1f629bb7512a06.md. Other groups green.
+  design suspicion in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a6d1f629bb7512a06.md. Plus 15 tests/jiff
+  jiff-llvm-test-* failures of the same class ("reserved" stake outliving a borrow binding's drop, jiff core module).
+  Suite still running at hand-off (.work/tmp/t-all.log); no FAIL in memory/collections/llvm/core/javascript/json*/
+  matrix/uv/model before jiff. 2.2's "stake ended in one branch, live in another stays live" is the suspected cause
+  for holders that end on EVERY path (match arms, if, try exits, loop bodies): design needed, see the notes file.
 - 2026-11-22 (agent 3): IMPLEMENTATION COMPLETE AND GENERATED; commits 0861d595, 9cbf913e, 5e5a9113 on `tracker` (details
   + verified facts + the open failure in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a031ad59e3c86031f.md). PROVEN:
   `setter.get` → must_reinterpret(eval.binding → in-language `root_m`) → `tracked()` resolves roots (destructor-test runs,
