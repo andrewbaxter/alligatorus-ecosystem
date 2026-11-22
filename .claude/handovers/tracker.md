@@ -211,6 +211,43 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 6): REBORROW PROVENANCE landed (9a7f2971, rule in 2.1b; compiler 395a355b, schema 123): `lbb.use`
+  roots a load at the binding's ORIGIN when it has one (path = the borrowed place's, via + the binding's id); only an
+  origin-less lbb (parameter) is a root. Fixes editor raster-test (`rt_data`: `return t.data as mut` through the local
+  `tiles`) and http-test. http root 684 identified with the root-keyed stake diagnostic (puts "reserved"/"reached" at
+  http-proto's `value` load / `value.len` / `value.at(..)`; the failing check: `use_check` "borrow cast" at path
+  `value.\`): the `value` lbb of http-proto `header_name_write` (proto.py ~383, bound by inarybay_llvm_nodes `node_fn`
+  from the gen_args record part, an origin: the generator's state slot), whose body yields `(value.at(0), __rest.move())`:
+  the element reference derived through `value` left the body, and `node_fn`'s `scope_with` dropped `value` → the
+  landing's check on root 684 found it out of scope. Same shape as raster; no compiler cause. Three new escape tests
+  (block + lifetime-function reborrow pass; owner-through-lbb and parameter-lbb escapes refused for the right reasons,
+  verified by `at-tracker build`). Whole-tree regen: no module differs; `--check` exit 0; black/ruff clean.
+  GROUPS: editor 10/5 FAILED — all five (canvas, layers, state, ui, calligraphy) are ONE COMPILER llvm codegen bug,
+  NOT tracker: `opt: use of undefined value '%tN'` as the first operand (`m`, the hashed int/pointer) of
+  `call i32 @siphash13_u64.uniq_..(i64 %tN, i64 .., i64 ..)` (the hash aspect's SipHash call, llvm_ir.py `c_sip_dep`);
+  reproduced with the PRE-change lifetimes-sys (commit a8e59382's) in a scratch tree → independent of this branch.
+  http 4/0. jiff 353/36 FAILED — all `jiff-llvm-test-*`, one class: a "reserved" stake (a call argument's reservation,
+  e.g. the `tz` load for `return temporal_offset_conflict_resolve_with(conflict, dt, o, tz, sub)` in
+  fmt_temporal_parse.py `temporal_to_ambiguous_zoned`, compiled by core.py `call`/`ret` to
+  `return_to(fn, ok(match f(.., tz, ..) {ok => value, err => return_to(fn, err)}))` inside nested match arms that all
+  return) is PUT once at the argument hoist and UNBORROWED only in forks (stake-history diagnostic on tz-6: id 221 put
+  at lifetimes-sys 33484, "unborrow resolved" at 33133 and 33243 — two arms of the call's result construct — and once
+  more at the body's 109188), yet the root (`tz`, a borrow parameter lbb) is dropped at 109188 with the stake still in
+  its state: the continuing/adopted state never sees the arms' releases (= 2026-11-22 agent 5's shape (A), which
+  395a355b did not cover for this nesting). Also `jiff-llvm-test-now`: `now.system_report(out as bytes_mut)` then
+  `c.write(out, out.len)` — the argument's "borrow to under" reservation (id 2 on the OWNER root `out`) is still live at
+  `out.len` and at `out`'s drop: the same class on a call in plain sequence; IDENTICAL errors with the pre-change
+  lifetimes-sys (old-tree build) → pre-existing, not the reborrow rule. Repro: `at-tracker build
+  code/jiff/jiff-llvm-test-tz-6.atz` (~5 min) / `code/jiff/jiff-llvm-test-now.atz`. Diagnostics all reverted.
+  ALL GROUPS (`at-tracker test --jobs 2 tests/<group>`): tz6: 1 tests, 1 failed, 335.8s; editor: 10 tests, 5 failed, 204.1s; http: 4 tests, 0 failed, 476.1s; jiff: 353 tests, 36 failed, 1522.3s; memory: 129 tests, 0 failed, 48.1s; collections: 79 tests, 4 failed, 53.7s; llvm: 18 tests, 1 failed, 10.9s; core: 9 tests, 2 failed, 4.2s; javascript: 16 tests, 0 failed, 4.3s; json-echo: 49 tests, 0 failed, 11.0s; json-echo-dynamic: 1 tests, 0 failed, 2.0s; json-js: 1 tests, 0 failed, 2.7s; json-two: 8 tests, 0 failed, 10.6s; matrix: 607 tests, 0 failed, 191.9s; uv: 9 tests, 0 failed, 40.0s; model: 72 tests, 1 failed, 197.5s. The collections (hashmap, idmap-llvm, owned, owned-ir),
+  llvm (i128), core (values, values-ir) and model (themodel-llvm) failures are the SAME compiler llvm codegen class as
+  editor's ("use of undefined value '%tN'": a register used before its definition, the siphash call's first operand /
+  `load i64, ptr %t8`); core and model compiled NO memory module. Everything else green. Tracker-attributable
+  failures: none.
+  FULL SUITE (`at-tracker test --jobs 2 tests`, 9a7f2971 + this note): 1546 tests, 55 failed, 568s: 36 jiff-llvm (the
+  stale call-argument reservation class above) + 19 of the compiler llvm codegen class (editor 5, collections 4, wasm32
+  4: hashmap/idmap/owned/values, core 2, llvm 1, model 1, merman stylus-recorder 1, web web-wiggle 1: `store float
+  %t244` undefined). Both classes need the compiler owner; nothing left on the eco side for them.
 - 2026-11-22 (agent 5, later): compiler 395a355b fixed (A)+(B). raster-test/http-test now fail with "the root of this
   reference is no longer in scope" (an unresolvable root at a landing/catch arrival; raster = a borrow derived from the
   local lbb `tiles` returned out of the block: design question lbb-rooted escapes; http root 684 unidentified). Details,
