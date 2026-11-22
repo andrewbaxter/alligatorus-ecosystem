@@ -64,6 +64,7 @@ from .. import target_mb as tm
 from ..core import elem_view, values
 from ..eco_mb import p
 from ..target_mb import (
+    asp,
     bind_value_aspects,
     drop_i,
     drop_id,
@@ -114,6 +115,7 @@ from ..target_mb import (
     loc,
     lookup,
     lower_wrap,
+    lt,
     lv,
     mk,
     no_cast_from,
@@ -169,6 +171,7 @@ from .borrows import (
     lb_acc,
     level_view,
     loan_t,
+    loans_add,
     loans_release,
     lunion_dispatch,
     rref,
@@ -1281,6 +1284,34 @@ def _obinding_impl(e, x):
                     ),
                     *inners_let(e, a(e, "others"), "obinding"),
                     *states_merge(e, st(), a(e, "others"), "obinding", "mst"),
+                    # the loans the merged value holds: every branch's (the same loans, checked above, but each
+                    # branch's value registered its own ids: each is a live stake until this binding ends)
+                    e.let("mloans", e.list_new(lv(e, "loan_t"))),
+                    loans_add(e, e.v("mloans"), _loans_of(e, in_(e, "owned")), "__ml"),
+                    e.foreach(
+                        a(e, "others"),
+                        "o2",
+                        loans_add(
+                            e,
+                            e.v("mloans"),
+                            _loans_of(e, e.call_m(reinterpret(e, e.v("o2"), "obinding"), "owned", e.tup())),
+                            "__ml",
+                        ),
+                    ),
+                    e.let(
+                        "mowned",
+                        e.if_else(
+                            has(e, xx(e), in_(e, "owned"), "loans_m"),
+                            bim(
+                                e,
+                                lt(e, "loans_m"),
+                                "with_loans",
+                                asp(e, xx(e), in_(e, "owned"), "loans_m"),
+                                e.v("mloans"),
+                            ),
+                            in_(e, "owned"),
+                        ),
+                    ),
                     tm.part_opt(
                         e,
                         "__mec",
@@ -1298,8 +1329,7 @@ def _obinding_impl(e, x):
                             _obinding(
                                 e,
                                 e.v("m"),
-                                # the branches' owned types hold the same loans (checked above): this branch's
-                                in_(e, "owned"),
+                                e.v("mowned"),
                                 in_(e, "moved"),
                                 e.v("mst"),
                                 in_(e, "id"),

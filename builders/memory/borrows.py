@@ -596,6 +596,20 @@ def loans_release(e, loans):
     )
 
 
+def loans_add(e, into, loans, var):
+    """Statement: the loans of `loans` not yet in the list `into` (by id) are pushed onto it (`var` names the loop
+    variables): the union of loan lists, a loan held under several ids kept under each (every id is a stake of its
+    own; the branches of a merge register the same loan under their own ids)."""
+    return e.foreach(
+        loans,
+        var,
+        e.if_only(
+            e.not_(tm.any_of(e, into, var + "x", e.eq(e.fld(e.v(var + "x"), "id"), e.fld(e.v(var), "id")), var + "l")),
+            e.push(into, e.v(var)),
+        ),
+    )
+
+
 def origin_t(e):
     """A reference's provenance: its root binding (an `rref_t`: the id and the handle resolving the root's state in
     the context of a use), the level it carries (inside a function made by `lifetimes.func`: reached from a parameter
@@ -2500,22 +2514,7 @@ def _lborrow(e, x):
                 e.v("__jall"),
                 "__ja",
                 e.seq(
-                    e.foreach(
-                        lb_acc(e, e.v("__ja"), "loans"),
-                        "__jal",
-                        e.if_only(
-                            e.not_(
-                                tm.any_of(
-                                    e,
-                                    e.fld(e.v("__jl"), "l"),
-                                    "__jx",
-                                    e.eq(e.fld(e.v("__jx"), "id"), e.fld(e.v("__jal"), "id")),
-                                    "__jxl",
-                                )
-                            ),
-                            e.push(e.fld(e.v("__jl"), "l"), e.v("__jal")),
-                        ),
-                    ),
+                    loans_add(e, e.fld(e.v("__jl"), "l"), lb_acc(e, e.v("__ja"), "loans"), "__jal"),
                     e.if_only(
                         and_b(
                             e,
@@ -3602,7 +3601,7 @@ def _lbb_impl(e, x):
     def lb_f(f):
         return lb_acc(e, in_(e, "lb"), f)
 
-    def lbb(inner, st):
+    def lbb(inner, st, lloans=None):
         return mk(
             e,
             "lbb",
@@ -3610,7 +3609,7 @@ def _lbb_impl(e, x):
             p("lb", in_(e, "lb")),
             p("st", st),
             p("id", in_(e, "id")),
-            p("lloans", in_(e, "lloans")),
+            p("lloans", lloans if lloans is not None else in_(e, "lloans")),
             p("alias", in_(e, "alias")),
         )
 
@@ -3753,6 +3752,17 @@ def _lbb_impl(e, x):
                         ),
                     ),
                     *states_merge(e, in_(e, "st"), a(e, "others"), "lbb", "mst"),
+                    # the loans the merged binding holds: every branch's (each branch's value registered its own
+                    # ids; each is a live stake until this binding ends)
+                    e.let("mloans", e.list_new(loan_t(e))),
+                    loans_add(e, e.v("mloans"), in_(e, "lloans"), "__ml"),
+                    e.foreach(
+                        a(e, "others"),
+                        "o2",
+                        loans_add(
+                            e, e.v("mloans"), e.call_m(reinterpret(e, e.v("o2"), "lbb"), "lloans", e.tup()), "__ml"
+                        ),
+                    ),
                     e.let(
                         "m",
                         unwrap_m(
@@ -3767,7 +3777,7 @@ def _lbb_impl(e, x):
                             binding_t(e),
                         ),
                     ),
-                    e.ret(e.eresult_ok(binding_t(e), lbb(e.v("m"), e.v("mst")))),
+                    e.ret(e.eresult_ok(binding_t(e), lbb(e.v("m"), e.v("mst"), e.v("mloans")))),
                 ),
             ),
         )
@@ -4370,7 +4380,11 @@ def defs(e, x):
             p("alias", bool_t(e)),
         ),
     )
-    for f, ft in [("inner", binding_t(e)), ("st", rstate_t(e, module=True))]:
+    for f, ft in [
+        ("inner", binding_t(e)),
+        ("st", rstate_t(e, module=True)),
+        ("lloans", e.list_type(loan_t(e, module=True))),
+    ]:
         x.append(e.method_impl(e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     # The binding of a value whose payload is a borrow (an option of one, a union with one as a payload: a borrow
     # cast's result): `ty` the value's type, `elem` the payload's borrow type (its origin the borrowed root), `ids`
