@@ -198,7 +198,11 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 - 2026-11-22 (agent 4): compiler ebd7e533 (schema 119): `fork` takes `()` again (24daa7ea). loans-test FIXED (8b7e8212):
   the failing step was `branch1`, not `hold` (locexpr prints literal lists only; both steps bind `x`,`r`): see 2.2's
   union-by-id rule. loans-test-err-* (15) each fail for their documented reason (verified by `at-tracker build` of each
-  module). Suite runs: see the entries below (updated as they complete).
+  module). 077e0ff4: `tm.find_in` shared by `stake_of`/`_lvl_find` (dupcheck; `--check` otherwise clean, no module
+  differs). tests/memory + tests/collections 205/0. FULL SUITE: 5 failures, two tracker regressions (false "dropped
+  while borrowed" at a root's drop: editor raster-tiles `tiles.at(i)` + match → "reached" stake outlives `tiles`;
+  http-test field borrows "bound" outlive the record borrow across try/if exits) — details, repro commands and a
+  design suspicion in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a6d1f629bb7512a06.md. Other groups green.
 - 2026-11-22 (agent 3): IMPLEMENTATION COMPLETE AND GENERATED; commits 0861d595, 9cbf913e, 5e5a9113 on `tracker` (details
   + verified facts + the open failure in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a031ad59e3c86031f.md). PROVEN:
   `setter.get` → must_reinterpret(eval.binding → in-language `root_m`) → `tracked()` resolves roots (destructor-test runs,
