@@ -1019,18 +1019,10 @@ def _lvl_release(e, lvl, st, fail):
 
 
 def _lvl_find(e, lvl, set_, bind):
-    """Statements binding `bind` to the record (an option) of `lvl` in exactly `set_`."""
-    return [
-        e.let(bind, e.rec(p("r", e.opt_none(lv(e, "lvl_rec_t"))))),
-        e.foreach(
-            lvl,
-            bind + "_e",
-            e.if_only(
-                same_set(e, e.fld(e.v(bind + "_e"), "set"), set_),
-                e.mb.set(e.fld(e.v(bind), "r"), e.opt_some(lv(e, "lvl_rec_t"), e.v(bind + "_e"))),
-            ),
-        ),
-    ]
+    """Statements binding `bind.r` to the record (an option) of `lvl` in exactly `set_`."""
+    return tm.find_in(
+        e, lvl, lambda: lv(e, "lvl_rec_t"), bind, bind + "_e", lambda r: same_set(e, e.fld(r, "set"), set_)
+    )
 
 
 def _lvl_merge(e, lvl, others, fail):

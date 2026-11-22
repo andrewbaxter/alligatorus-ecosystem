@@ -189,6 +189,15 @@ def member_find(e, members, elem_t, key_of, key):
     )
 
 
+def find_in(e, list_, typ, bind, var, match):
+    """Statements binding `bind.r` to the element of `list_` (of the type `typ()` builds, bound to `var`) satisfying
+    `match(var)`, an option (the last such element when several do)."""
+    return [
+        e.let(bind, e.rec(p("r", e.opt_none(typ())))),
+        e.foreach(list_, var, e.if_only(match(e.v(var)), e.mb.set(e.fld(e.v(bind), "r"), e.opt_some(typ(), e.v(var))))),
+    ]
+
+
 def any_of(e, list_, var, cond, lbl):
     """Whether an element of `list_` (bound to `var`) satisfies `cond` (a valued block labeled `lbl`)."""
     return e.mb.labeled(

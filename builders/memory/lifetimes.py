@@ -450,18 +450,7 @@ def _lset_borrows(e, x):
 
     def stake_of(stakes_, id_, bind):
         """Statements binding `bind.r` to the stake of reservation `id_` in `stakes_`, an option."""
-        s = fresh("__so")
-        return [
-            e.let(bind, e.rec(p("r", e.opt_none(stake_t(e))))),
-            e.foreach(
-                stakes_,
-                s,
-                e.if_only(
-                    e.eq(e.fld(e.v(s), "id"), id_),
-                    e.mb.set(e.fld(e.v(bind), "r"), e.opt_some(stake_t(e), e.v(s))),
-                ),
-            ),
-        ]
+        return tm.find_in(e, stakes_, lambda: stake_t(e), bind, fresh("__so"), lambda s: e.eq(e.fld(s, "id"), id_))
 
     def conflict_check(st, root, path, kind, loc_, excepts, what, via):
         """Statements leaving the method (label `m`) with an error for every live stake of the state `st` (of the
