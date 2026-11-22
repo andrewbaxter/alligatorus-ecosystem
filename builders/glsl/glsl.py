@@ -640,6 +640,8 @@ def _def_arith(e, x):
             e.let("td", _desc_of(e, xx(e), a(e, "ty"))),
             e.let("elems", _elements(e, a(e, "argument"))),
             e.let("out", insts_new(e)),
+            # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's)
+            _append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
             e.let("exprs", e.list_new(str_(e))),
             e.let(
                 "st",
@@ -2126,6 +2128,12 @@ def _def_refs(e, x):
                                         tm.fail_collect(e, "__gc", e.mb.return_label("__gas")),
                                     ),
                                 ),
+                            ),
+                            # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's);
+                            # one parameter: the argument is the element, its code travels in the converted operand
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("np"), "v"), num(e, 1))),
+                                _append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
                             ),
                             count_let(e, "ne"),
                             count_loop(e, "ne", e.v("elems")),
@@ -4271,6 +4279,8 @@ def _def_builtins(e, x):
                     ),
                     e.let("parts", hf(e, "h_split", e.fld(e.v("chosen"), "v", "value"))),
                     e.let("out", insts_new(e)),
+                    # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's)
+                    _append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
                     e.let("exprs", e.list_new(str_(e))),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
                     e.let("rty", e.rec(e.p("v", e.option_type_lowered_none()))),
