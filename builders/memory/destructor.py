@@ -768,23 +768,18 @@ def _obinding(e, inner, owned, moved, st, id_, lvl):
 
 
 def _obinding_new(e, inner, owned, ret_inner):
-    """A fresh owned binding: a root in the tracker (its own state `__ost`, bound by `_obinding_pre` before; a fresh
-    id), at its type's level when it has one (`ret_inner`: the enclosing method's result type, left on an error). Its
-    value's loans, registered where the value was made, are its own from now on: they end where the binding does."""
+    """A fresh owned binding: a root in the tracker (a state of its own, a fresh id), at its type's level when it has
+    one (`ret_inner`: the enclosing method's result type, left on an error). Its value's loans, registered where the
+    value was made, are its own from now on: they end where the binding does."""
     return _obinding(
         e,
         inner,
         owned,
         e.b(False),
-        e.v("__ost"),
+        e.call_m(tr(e), "state_new", e.tup()),
         e.call_m(tr(e), "next_id", e.tup()),
         _level_new(e, owned, ret_inner),
     )
-
-
-def _obinding_pre(e):
-    """Statements before `_obinding_new`: the fresh root's own tracker state `__ost`."""
-    return [e.let("__ost", e.call_m(tr(e), "state_new", e.tup()))]
 
 
 def _loans_of(e, typ):
@@ -1477,7 +1472,6 @@ def _owned(e, x):
         in_(e, "under"),
         lambda inner, rt, initial: _obinding_new(e, inner, outer(e), rt),
         slot=slot_retagged(e, in_(e, "under")),
-        pre=_obinding_pre(e),
     )
     # An owned value that is not bound is a temporary: used as the receiver of a field access or a method call, it
     # would be consumed as its under type and never destroyed, so that is refused (the fields are the under type's,
@@ -1735,7 +1729,6 @@ def _olev(e, x):
         _under_of(e, in_(e, "inner")),
         lambda inner, rt, initial: _obinding_new(e, inner, outer(e), rt),
         slot=slot_retagged(e, _under_of(e, in_(e, "inner"))),
-        pre=_obinding_pre(e),
     )
 
 
