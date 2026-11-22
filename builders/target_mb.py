@@ -712,12 +712,6 @@ def xx(e):
     return e.fld(e.v("arg"), "xx")
 
 
-def scope_id(e):
-    """The id of the scope the hook's context runs in (`eval.scope_id`): a branch, arm, arrival or loop body is a
-    scope of its own, forked from the enclosing one; the lifetime trackers key their generations by it."""
-    return e.call(e.eval_builtin("scope_id"), xx(e))
-
-
 def fork_inner(e, iface, inner):
     """Calls `fork` of the binding interface `iface` on `inner` with the scope the enclosing `fork` lands in (its
     argument)."""
