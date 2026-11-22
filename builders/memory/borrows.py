@@ -3587,13 +3587,17 @@ def _lborrow(e, x):
 
 
 def _lbb_impl(e, x):
-    """The borrow binding `lbb`: loading it yields the reference rooted at it, holding a reservation of the binding;
-    dropping it ends its borrow (refused while something derived from it is borrowed) and nothing else: the referent
-    belongs to its owner, so the under's binding (a composite's parts bound through their own types) drops nothing.
-    An `alias` (a `match` payload read in place: `lb`'s `payload`) is no root: loading it yields the bound reference's
-    provenance (the matched place's root and path, the binding added to its `via`: what derives from it never
-    conflicts with the binding's own borrow of the place), holding a reservation of that place, so what is reached
-    through it borrows the place itself and can outlive the binding (an arm's result), never the place.
+    """The borrow binding `lbb`. Loading one bound from a rooted reference (it has an origin: `let t = x.f as mut`)
+    yields a REBORROW with the bound reference's provenance (the borrowed place's root and path, the binding added to
+    its `via`: what derives from it never conflicts with the binding's own borrow of the place), holding a reservation
+    of that place: the binding is a holder of its own stake on the root (ended when it drops), not a root, so what is
+    reached through it borrows the place itself and can outlive the binding (a block's or function's result, as Rust's
+    `&mut t.data` through `t: &mut T` lives as long as the borrow of the place, not the local), never the place. Only
+    a binding without an origin (a borrow parameter: the callee sees nothing past it) is itself a root: loading it
+    yields the reference rooted at it, holding a reservation of the binding. An `alias` (a `match` payload read in
+    place: `lb`'s `payload`) is read in place, not materialized. Dropping the binding ends its borrow (refused while
+    something derived from a root binding is borrowed) and nothing else: the referent belongs to its owner, so the
+    under's binding (a composite's parts bound through their own types) drops nothing.
     """
 
     def lb_f(f):
@@ -3611,9 +3615,13 @@ def _lbb_impl(e, x):
             p("alias", in_(e, "alias")),
         )
 
+    def through():
+        """Whether loading yields a reborrow of the bound reference's place (the binding has an origin)."""
+        return has_origin(e, lb_f("origin"))
+
     def aliased():
-        """Whether loading yields the bound reference's provenance (an alias of a place with a root)."""
-        return and_b(e, in_(e, "alias"), has_origin(e, lb_f("origin")))
+        """Whether loading yields the bound reference read in place (an alias of a place with a root)."""
+        return and_b(e, in_(e, "alias"), through())
 
     def self_root():
         """The binding as a root: its id and the handle the use was given."""
@@ -3628,18 +3636,18 @@ def _lbb_impl(e, x):
                 "use",
                 body(
                     e,
-                    # the reservation: of the binding (a root), or of the aliased place
+                    # the reservation: of the borrowed place (a reborrow), or of the binding (a root)
                     e.let(
                         "rid",
                         e.if_else(
-                            aliased(),
+                            through(),
                             load_held(e, origin_root(e, lb_f("origin")), lb_f("path"), cve_t(e)),
                             load_held(e, self_root(), empty_path(e), cve_t(e)),
                         ),
                     ),
                     e.let("__uvia", e.list_new(int_t(e))),
                     e.if_only(
-                        aliased(), e.foreach(origin_via(e, lb_f("origin")), "__vi", e.push(e.v("__uvia"), e.v("__vi")))
+                        through(), e.foreach(origin_via(e, lb_f("origin")), "__vi", e.push(e.v("__uvia"), e.v("__vi")))
                     ),
                     e.push(e.v("__uvia"), in_(e, "id")),
                     # the level its references carry: the bound type's declared level (a function's parameter),
@@ -3696,11 +3704,11 @@ def _lbb_impl(e, x):
                                 lb_f("owned"),
                                 e.b(False),
                                 e.if_else(
-                                    aliased(),
+                                    through(),
                                     origin_of(e, origin_root(e, lb_f("origin")), e.v("lvl"), e.v("__uvia")),
                                     origin_of(e, self_root(), e.v("lvl")),
                                 ),
-                                e.if_else(aliased(), lb_f("path"), empty_path(e)),
+                                e.if_else(through(), lb_f("path"), empty_path(e)),
                                 e.opt_some(int_t(e), e.v("rid")),
                             ),
                         )

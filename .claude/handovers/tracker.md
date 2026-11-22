@@ -68,6 +68,22 @@ The compiler merges ONLY branches that fall through (`controlEnded` branches are
   `Eval.dropContext` nothing resolves, so temporaries' reservations never end → false "still borrowed" errors at
   root drops and false conflicts. Those are the expected drop-path failures until compiler-int is rebuilt.
 
+### 2.1b Reborrow provenance (owner's decision 2026-11-22, implemented in borrows.py `_lbb_impl` `use`)
+A reference loaded or derived through a borrow binding (`lbb`) that HAS an origin is rooted at that origin: the
+reborrow inherits the borrowed place's provenance (root, the place's path, the origin's `via` plus the binding's own
+id), as Rust's `&mut t.data` through `t: &mut T` lives as long as the borrow of the place, not the local `t`. The
+binding is a HOLDER of its own stake on that root (registered "bound" at bind, ended by its drop), never a root: its
+own `rstate` stays empty, so what derives from it (field access, `lmeth`, element access, `h_wrap`: all derive from
+the loaded reference's origin) can outlive it (a labeled block's landing, a lifetime function's output) and is
+checked against the ORIGIN's root (alive, or refused there: an owner dropped while borrowed). Only an lbb WITHOUT an
+origin (a borrow parameter, `initial_bind`: the callee cannot see past it) is itself a root: loading it yields the
+reference rooted at it (level: its declared one, else none), so its derived borrows refuse to leave the function
+(`leaves_i`) and are refused at a landing the binding does not survive. A `use` of the binding while a reborrow is
+live is a conflicting use of the place (the reborrow's stake is not excepted: Rust's rule). The alias (`payload`)
+case is now just "read in place, not materialized" on top of this rule. Tests: escape-test (block + lifetime
+function reborrows assigned through), escape-test-err-ret-through-owned/-block-through-owned (owner dies),
+escape-test-err-ret-through-param (parameter root).
+
 ### 2.2 Merge rule for root states
 `merge` of a root binding unions the branches' stakes by id; an id present in several branches with different
 path/kind merges to the common path prefix (`h_common`) and `mut` if any branch has `mut` (today's `adopt`
