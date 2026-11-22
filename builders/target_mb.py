@@ -4242,6 +4242,10 @@ def fn_call_impl(
                     e.let("args", e.list_new(val_t)),
                     arg_holds_let(e),
                     *call_args(e, params, varargs_b, receiver),
+                    # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a
+                    # tuple a host function builds and hands to the call still carries it; a call expression's
+                    # argument arrives code-free, its code emitted by the call site), then each part's
+                    e.if_only(e.not_(e.v("single")), append_code(e.v("out"), cve_code(e, e.v("argv")))),
                     e.foreach(
                         e.v("elems"),
                         "ec",
