@@ -189,6 +189,15 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 3): IMPLEMENTATION COMPLETE AND GENERATED; commits 0861d595, 9cbf913e, 5e5a9113 on `tracker` (details
+  + verified facts + the open failure in /mnt/home-dev/r/alligs/allig3/.claude/handovers/a031ad59e3c86031f.md). PROVEN:
+  `setter.get` → must_reinterpret(eval.binding → in-language `root_m`) → `tracked()` resolves roots (destructor-test runs,
+  destructor-test-err-borrow/-err-loan fail to build as required, lifetimes-test + leveled-test pass: level release over
+  `eval.scope_bindings` works). tests/memory: 125/126 pass (`--jobs 2`); OPEN: tests/memory/loans-test.att step "hold"
+  (`let x = block(); let r = pend(x)`) gives a FALSE "dropped while borrowed shared ... (bound)" at x's drop: r's drop
+  does not end the call_of loan stake on x (compiler drop view verified correct: dropLevel = the dropping entry's index,
+  entries below resolvable). Suspects: `_loans_release`/`loans_release` path in obinding.drop, or the loan's root rref
+  setter not resolving x in the drop context. Other groups not run yet; `--check` not run yet.
 - 2026-11-22 (agent 2): CODING IN PROGRESS, nothing generated/tested. Commits ea5ddbcd (lifetimes.py + borrows.py +
   target_mb.py fully reworked: root_m/holder_m, rref origins, landing roots as loans, `release` over
   `eval.scope_bindings`, reserve/derive fallible, scope_id deleted) and 45d3e6d3 (destructor.py first pass). Detailed
