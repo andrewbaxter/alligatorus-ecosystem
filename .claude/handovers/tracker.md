@@ -189,6 +189,11 @@ tagged.py: `ubinding` 398-417 (`gen` → `st`), `_ub_new`/`_ub_with` 186-210, `_
 366 (`tr.state_new`), drop 568 (`root_drop_m(in_("st"), id)`), fork 574-583 (`state_copy`), merge 615 (`state_merge`).
 
 ## 3. Status
+- 2026-11-22 (agent 2): CODING IN PROGRESS, nothing generated/tested. Commits ea5ddbcd (lifetimes.py + borrows.py +
+  target_mb.py fully reworked: root_m/holder_m, rref origins, landing roots as loans, `release` over
+  `eval.scope_bindings`, reserve/derive fallible, scope_id deleted) and 45d3e6d3 (destructor.py first pass). Detailed
+  per-site remaining list (destructor.py second half, tagged.py, lifetimes-sys exports of root_m/holder_m, regenerate,
+  lint, tests) in /mnt/home-dev/r/alligs/allig3/.claude/handovers/ae7b1df629c4a209c.md.
 - 2026-11-22 (agent 1): survey + design + implementation plan written (this file). No code changed yet. The design
   was NOT confirmed by the owner: 2.3's level verdict (compiler affordance needed; interim body-keyed live lists)
   and 2.1's "landing arms as loans" are this agent's calls, flagged for the coordinator.
