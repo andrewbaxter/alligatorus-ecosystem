@@ -5572,6 +5572,35 @@ def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
         x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "hash_i"), e.p("hash", hash_stage)))
 
 
+# values.atz's thread aspects (`send`, `sync`, `detach`: each answered by an eresult of `()`, an error refusing).
+THREAD_ASPECTS = ["send", "sync", "detach"]
+
+
+def thread_yes(e):
+    """A thread aspect's answer accepting the value."""
+    return e.eresult_ok(e.tup(), e.tup())
+
+
+def thread_no(e, typ, reason):
+    """A thread aspect's answer refusing the value of type `typ`: the error at the asking location, `reason` (a text
+    expression) after the type."""
+    return e.eresult_err(e.tup(), a(e, "loc"), e.cat(ty_desc(e, typ), e.s(": "), reason))
+
+
+def thread_aspects(e, x, obj, send=None, sync=None, detach=None):
+    """Implements values.atz's thread aspects for the type object `obj`: each of `send`, `sync` and `detach` is None
+    (the value may) or the reason it may not (a text expression, after the type's description); `obj`'s dispatch
+    must name the three ids (`thread_ids`)."""
+    for name, reason in [("send", send), ("sync", sync), ("detach", detach)]:
+        answer = thread_yes(e) if reason is None else thread_no(e, outer(e), reason)
+        x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), name + "_i"), e.p(name, answer)))
+
+
+def thread_ids(e):
+    """The three thread aspect ids, lowered from the module's `values` binding, for a dispatch list."""
+    return [e.lower(e.fld(e.v("values"), name + "_id")) for name in THREAD_ASPECTS]
+
+
 def sip_i64(e, v):
     return e.mb.as_(e.n(v), e.lower(e.v("sh_i64")))
 

@@ -9919,6 +9919,17 @@ def module(e):
     )
     for obj in ["lt_ptr", "lt_int", "lt_float", "lt_arr"]:
         _reference_impl(e, x, obj)
+    # the thread aspects (values.atz): numbers and function values go anywhere; a raw pointer is tied to no binding
+    # (it detaches) but may alias anything, so it neither moves to another thread nor is shared between them
+    for obj in ["lt_int", "lt_float", "lt_fn"]:
+        tm.thread_aspects(e, x, obj)
+    tm.thread_aspects(
+        e,
+        x,
+        "lt_ptr",
+        send=e.s("a raw pointer may alias anything, so it does not move to another thread"),
+        sync=e.s("a raw pointer may alias anything, so it is not shared between threads"),
+    )
     self_type(
         e,
         x,
@@ -9933,6 +9944,7 @@ def module(e):
             lv(e, "lint_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
+            *tm.thread_ids(e),
             lv(e, "align_id"),
             lv(e, "zero_id"),
             lv(e, "hash_id"),
@@ -10242,6 +10254,7 @@ def module(e):
             lv(e, "lfloat_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
+            *tm.thread_ids(e),
             lv(e, "align_id"),
             lv(e, "zero_id"),
             lv(e, "eq_id"),
@@ -10521,6 +10534,7 @@ def module(e):
             lv(e, "lptr_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
+            *tm.thread_ids(e),
             lv(e, "deref_id"),
             lv(e, "align_id"),
             lv(e, "zero_id"),
@@ -11310,7 +11324,7 @@ def module(e):
         x,
         "lt_fn",
         e.s("fn"),
-        e.aspect_dispatch(lv(e, "ltype_id"), lv(e, "lfn_id"), asp_id(e, "function")),
+        e.aspect_dispatch(lv(e, "ltype_id"), lv(e, "lfn_id"), asp_id(e, "function"), *tm.thread_ids(e)),
         body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
         body(e, e.ret(ok_cve(e, a(e, "cv")))),
         no_cast_to(e),

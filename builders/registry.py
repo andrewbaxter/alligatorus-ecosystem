@@ -101,6 +101,7 @@ SYS_IMPORTERS = (
             "leveled_test",
             "leveled_loop_llvm",
             "tracker_body_llvm",
+            "thread_aspects_test",
         ]
     }
     | {
@@ -136,6 +137,8 @@ SYS_IMPORTERS = (
         ("web", "webidl_hooks"),
         ("pipewire", "pipewire"),
         ("uv", "executor"),
+        # the executor's escape probes own heap blocks through destructor-sys's `type`
+        ("uv", "executor_test"),
         # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
         ("uv", "executor_cancel_test"),
         ("sqlite", "sqlite_rarray"),
@@ -485,6 +488,8 @@ LINUX = {
         ("executor-uv-test-err-throw.atz", "executor_test", ("err_throw",)),
         ("executor-uv-test-err-pending.atz", "executor_test", ("err_pending",)),
         ("executor-uv-test-err-borrow.atz", "executor_test", ("err_borrow",)),
+        ("executor-uv-test-err-leveled.atz", "executor_test", ("err_leveled",)),
+        ("executor-uv-test-err-loaned.atz", "executor_test", ("err_loaned",)),
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
         ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
@@ -556,6 +561,7 @@ LINUX = {
         ("public-test-err-type.atz", "public_test", ("err_type",)),
         ("public-test-err-raw.atz", "public_test", ("err_raw",)),
         ("public-test-err-forget.atz", "public_test", ("err_forget",)),
+        ("thread-aspects-test.atz", "thread_aspects_test", ()),
         ("tracker-body-test.atz", "tracker_body_llvm", ("loop",)),
         ("tracker-body-test-err.atz", "tracker_body_llvm", ("err_borrow",)),
         ("owned-returns-test.atz", "owned_returns", ()),

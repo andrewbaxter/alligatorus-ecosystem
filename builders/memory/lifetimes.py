@@ -1926,6 +1926,7 @@ def _lat(e, x):
                 drop_id(e),
                 lv(e, "lat_m_id"),
                 e.lower(e.fld(e.v("values"), "under_id")),
+                *tm.thread_ids(e),
             ],
             # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked
             # of the level reference when its view answers it (one with provenance). An operator is the
@@ -2061,6 +2062,40 @@ def _lat(e, x):
     )
     # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
     x.append(e.impl_interface(e.v("lat"), e.fld(e.v("values"), "under_i"), p("under", under())))
+    # The thread aspects (values.atz): a level reference is a shared reference into a function's lifetime set, so it
+    # never detaches, and it moves to or is shared between threads when its under may be shared.
+    x.append(
+        e.impl_interface(
+            e.v("lat"),
+            values_t("detach_i"),
+            p(
+                "detach",
+                tm.thread_no(
+                    e,
+                    outer(e),
+                    e.cat(
+                        e.s("a level "),
+                        to_str(e, in_(e, "level")),
+                        e.s(" reference of a lifetime set of the function: it may not outlive the function"),
+                    ),
+                ),
+            ),
+        )
+    )
+    for name in ["send", "sync"]:
+        x.append(
+            e.impl_interface(
+                e.v("lat"),
+                values_t(name + "_i"),
+                p(
+                    name,
+                    e.call(
+                        e.lower(e.fld(e.v("values"), "sync_check")),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", under())),
+                    ),
+                ),
+            )
+        )
     # bound or a parameter: the view's binding (a borrow binding: the pointer, registered with the root the view
     # borrows), live at this level until the binding drops
     borrows.bind_wrapping(

@@ -7,10 +7,16 @@ event is owned by `main` and cloned for each task that uses it. All print throug
 status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
 coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending, ERR_BORROW
 spawns a coroutine handed a mutable borrow of a local of `main` (its frame by value, made by `new`, would hold the
-address of the local past it: refused there): each must fail to compile."""
+address of the local past it: refused there): each must fail to compile. ERR_LEVELED spawns a coroutine handed a
+leveled owned record (destructor.leveled: level 1 of a set of `main`, holding a level 0 reference to a block `main`
+owns), ERR_LOANED one handed the owned result of a lifetime function (lifetimes.call_of) holding a loan on such a
+block: a detached task may outlive `main`, so neither may reach it, and each must fail to compile (the escape probes
+of the threaded executor plan: executor-uv-core.atz's spawn checks `values.detach`)."""
 
+from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..eco_mb import p
+from ..llvm.app import lifetime_func_deps
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
@@ -18,6 +24,8 @@ ERR_RET = "err_ret"
 ERR_THROW = "err_throw"
 ERR_PENDING = "err_pending"
 ERR_BORROW = "err_borrow"
+ERR_LEVELED = "err_leveled"
+ERR_LOANED = "err_loaned"
 
 
 def module(e, mode=APP):
@@ -181,6 +189,112 @@ def module(e, mode=APP):
         top.append(e.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
         tasks.coro(e, k, top, "bad", ["m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))))
         spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("q"))])
+    if mode in (ERR_LEVELED, ERR_LOANED):
+        # a heap block owned by `main` (destructor-sys's `type`: the probes make an owned type over a raw pointer)
+        top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
+        top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
+        top.append(
+            e.let(
+                "blk_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(p("under", v("t_pv")), p("destroy", e.stage(k.lib("c", "free", v("self"))))),
+                ),
+            )
+        )
+        for f in ["own", "ref"]:
+            top.append(e.let("blk_" + f, e.fld(v("blk_r"), f)))
+        k.dep(top, "noop", ["x"], ["t_i32"], "t_void", k.ret())
+        spawns.append(let("a", e.mb.as_(k.lib("c", "malloc", k.num(16, "t_usize")), k.lo("blk_own"))))
+    if mode == ERR_LEVELED:
+        top.append(
+            e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2)))))
+        )
+        top.append(
+            e.let(
+                "L0",
+                e.call(
+                    e.fld(v("lifetimes"), "at"), e.rec(p("set", v("lt")), p("index", e.n(0)), p("under", v("t_pv")))
+                ),
+            )
+        )
+        top.append(e.let("rec_t", e.call(k.llvm("record"), e.rec(p("b", v("L0")), p("x", v("t_i32"))))))
+        top.append(
+            e.let(
+                "rec_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(p("under", v("rec_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+                ),
+            )
+        )
+        top.append(e.let("rec_own", e.fld(v("rec_r"), "own")))
+        top.append(
+            e.let(
+                "rec_l1",
+                e.fld(
+                    e.call(
+                        e.fld(v("destructor"), "leveled"),
+                        e.rec(p("type", e.fld(v("rec_r"), "type")), p("set", v("lt")), p("level", e.n(1))),
+                    ),
+                    "type",
+                ),
+            )
+        )
+        top.append(e.let("leveled_fn_t", k.fn_t(["rec_l1"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["r"], "leveled_fn_t", e.seq(k.call("noop", e.fld(v("r"), "x"))))
+        spawns.extend(
+            [
+                let(
+                    "r",
+                    e.mb.as_(
+                        e.mb.as_(e.rec(p("b", e.mb.as_(v("a"), k.lo("L0"))), p("x", i32(1))), k.lo("rec_own")),
+                        k.lo("rec_l1"),
+                    ),
+                ),
+                tasks.spawn(e, k, "bad", e.call_m0(v("r"), "move")),
+            ]
+        )
+    if mode == ERR_LOANED:
+        # the lifetime function `pend` yields an owned record holding the block's plain pointer: its loan on the
+        # block's binding
+        top.append(e.let("prec_t", e.call(k.llvm("record"), e.rec(p("b", v("t_pv")), p("x", v("t_i32"))))))
+        top.append(
+            e.let(
+                "prec_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(p("under", v("prec_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+                ),
+            )
+        )
+        for f in ["type", "own"]:
+            top.append(e.let("prec_" + f, e.fld(v("prec_r"), f)))
+        top.extend(
+            lifetime_func_deps(
+                e,
+                e.v("llvm"),
+                v("lifetimes"),
+                "pend",
+                ["b"],
+                ["blk_ref"],
+                "prec_type",
+                e.seq(
+                    e.ret(
+                        e.mb.as_(
+                            e.rec(
+                                p("b", tm.sys_raw(e, v("b"), e.lower(e.fld(v("destructor"), "raw_key")))),
+                                p("x", i32(1)),
+                            ),
+                            k.lo("prec_own"),
+                        )
+                    )
+                ),
+            )
+        )
+        top.append(e.let("loaned_fn_t", k.fn_t(["prec_type"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["r"], "loaned_fn_t", e.seq(k.call("noop", e.fld(v("r"), "x"))))
+        spawns.extend([let("q", k.call("pend", v("a"))), tasks.spawn(e, k, "bad", e.call_m0(v("q"), "move"))])
     body = tasks.main_body(
         e,
         k,
