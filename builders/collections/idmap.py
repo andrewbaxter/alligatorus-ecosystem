@@ -317,8 +317,10 @@ def _setup(e, out, tg):
         e.let(
             "owned_r",
             e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.lower(e.fld(e.v("destructor"), "h_owning_elems")),
                 e.rec(
+                    # the map moves (is shared) when its values do
+                    p("elems", e.list_new(ty(e), e.v("value"))),
                     p("under", e.v("raw")),
                     p(
                         "destroy",

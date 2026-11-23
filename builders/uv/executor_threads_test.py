@@ -12,7 +12,8 @@ anything), a shared (non-atomic) record (`shared`), a mutable borrow of a local 
 view of memory, refused like a pointer); a channel of a record holding a raw pointer (`chan_raw`); an atomic shared
 pointer over a mutex of a record holding a raw pointer (`arc_raw`: the mutex is no more sendable than its element) and
 over a channel sender (`arc_sender`: sendable, not shareable); `spawn_join` over a coroutine that throws
-(`join_throws`) and over one returning nothing (`join_void`)."""
+(`join_throws`) and over one returning nothing (`join_void`); a mutex guard held across an awaited sleep (`guard`:
+refused at the suspension)."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
@@ -21,7 +22,7 @@ from . import tasks
 
 LOOPS = 4
 BUMPS = 1000
-ERRS = ["raw", "shared", "borrow", "slice", "chan_raw", "arc_raw", "arc_sender", "join_throws", "join_void"]
+ERRS = ["raw", "shared", "borrow", "slice", "chan_raw", "arc_raw", "arc_sender", "join_throws", "join_void", "guard"]
 
 
 def expected():
@@ -205,6 +206,29 @@ def module(e, mode=APP):
             e, k, top, "bad", ["l", "n"], "throw_fn_t", e.seq(e.call(k.lof("llvm", "throw"), v("n"))), spawned=False
         )
         top.append(e.let("bad_sj", e.call(ex("spawn_join"), e.v("bad"))))
+    if err == "guard":
+        # a mutex guard live across a suspension (an awaited sleep): refused at the suspension
+        top.append(e.let("bad_fn_t", k.fn_t(["t_loop", "ar_t"], "t_void")))
+        tasks.coro(
+            e,
+            k,
+            top,
+            "bad",
+            ["l", "a"],
+            "bad_fn_t",
+            e.seq(
+                let("g", e.call(k.lof("mx", "lock"), get(v("a")))),
+                e.call(
+                    e.call(
+                        k.lof("llvm", "await_fn"),
+                        e.rec(p("resume", k.lof("ex", "op_ready")), p("result", k.lof("ex", "op_take"))),
+                    ),
+                    k.lib("ex", "sleep", v("l"), k.num(10, "t_u64")),
+                ),
+                k.set(get(v("g")), k.add(get(v("g")), e.n(1))),
+            ),
+        )
+        spawns.append(tasks.spawn(e, k, "bad", v("l1"), li(1), e.call(k.lof("ar", "clone"), v("a"))))
     if err == "join_void":
         top.append(e.let("void_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
         tasks.coro(e, k, top, "bad", ["l", "n"], "void_fn_t", e.seq(), spawned=False)

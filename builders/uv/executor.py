@@ -43,13 +43,14 @@ and are never shared), `send(ref sender, x)` moves `x` in (0; `uv.e_canceled` on
 loop handle and the receiver) awaited with `recv_ready`/`recv_take` yielding `received`, option-llvm.atz's option of
 `T`: `some(x)` the first element waiting, `none` once every sender is gone and nothing waits; dropping the receiver
 drops what still waits. Shared state between threads is a mutex (mutex-uv.atz) behind an atomic shared pointer
-(shared-atomic-llvm.atz).
+(shared-atomic-llvm.atz); a mutex guard live across a suspension is refused at compile time (values.atz's
+`suspend_i`, asked by the coroutine lowering at every suspension).
 Before a group's first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null
 opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no
 descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: a loop's own would trap the
 group's drop). Mutable plain globals (`llvm.global_def`) are checked by nothing here: they are the unsafe boundary,
-like the sys layer. The executor's own owned values (`stream`, `file`, `buf`, `op`, the pending values, `event`) are
-of one loop's thread: none is `send`. Every operation names its loop: the resource-free ones take `ref loop` first
+like the sys layer. The executor's own owned values (`stream`, `file`, `op`, the pending values, `event`) are of one
+loop's thread: none is `send`; a `buf` (a byte vec) is, as every container of `send` elements. Every operation names its loop: the resource-free ones take `ref loop` first
 (`sleep`, `signal`, `signal_watch_new`, `tcp_new`, `pipe_new`, `file_new`, `stdout_write`, `fs_open`, `resolve`,
 `now`; the pending `event_wait` and `fs_realpath` too), the others work on a resource that remembers the loop it was
 made on (a stream's, a file's: `stream_loop(ref stream)` is a handle of it, `stream_now(ref stream)` its time).

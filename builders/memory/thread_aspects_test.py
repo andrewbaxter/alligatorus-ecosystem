@@ -3,7 +3,8 @@ bools, the fail-closed walks over a type's own answer or its parts) over the typ
 numbers, structs and tuples of them, a struct holding a raw pointer, a function type, an owned type declared for
 threads (`destructor.type_thread`) and one that is not, their borrows (a shared borrow moves when its under is shared,
 a mutable one when it moves; neither detaches), a leveled owned record and a plain owned record holding a level
-reference (neither detaches), a shared block and a box (not declared), a mutex of an int (sendable and shareable:
+reference (neither detaches), a shared block (never: its count is one thread's), a box and a vec of ints (both: their
+elements are) and of a record holding a raw pointer (neither), a mutex of an int (sendable and shareable:
 one thread at a time reaches the element) and of a record holding a raw pointer (neither), an atomic shared pointer
 to the mutex of an int (both), and `void` (no answer, no parts: refused). It
 prints one line per case, `<n>:<send><sync><detach>` with 1 for yes; the expected output is the checked answer."""
@@ -31,7 +32,10 @@ CASES = [
     ("level_holder", "rec_t", 0, 0, 0),
     ("level_ref", "L0", 0, 0, 0),
     ("shared", "sh_t", 0, 0, 1),
-    ("box", "bx_t", 0, 0, 1),
+    ("box", "bx_t", 1, 1, 1),
+    ("box_ptr", "bxp_t", 0, 0, 1),
+    ("vec", "vc_t", 1, 1, 1),
+    ("vec_ptr", "vcp_t", 0, 0, 1),
     ("mutex_int", "mx_t", 1, 1, 1),
     ("mutex_ptr", "mxp_t", 0, 0, 1),
     ("arc_mutex", "arc_t", 1, 1, 1),
@@ -121,10 +125,14 @@ def module(e, mode=APP):
     )
     top.append(e.let("sh_t", e.fld(e.call(e.fld(v("shared"), "type"), v("t_i32")), "type")))
     top.append(e.let("bx_t", e.fld(e.call(e.fld(v("box"), "type"), v("t_i32")), "type")))
+    top.append(e.let("t_hrec", k.record_t([("p", "t_pv"), ("n", "t_i32")])))
+    top.append(e.let("bxp_t", e.fld(e.call(e.fld(v("box"), "type"), v("t_hrec")), "type")))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    top.append(e.let("vc_t", e.fld(e.call(e.fld(v("vec"), "type"), v("t_i32")), "type")))
+    top.append(e.let("vcp_t", e.fld(e.call(e.fld(v("vec"), "type"), v("t_hrec")), "type")))
     top.append(e.let("mutex", e.import_local("mutex", "mutex-uv.atz")))
     top.append(e.let("arc", e.import_local("shared_atomic", "shared-atomic-llvm.atz")))
     top.append(e.let("mx_t", e.fld(e.call(e.fld(v("mutex"), "type"), v("t_i32")), "type")))
-    top.append(e.let("t_hrec", k.record_t([("p", "t_pv"), ("n", "t_i32")])))
     top.append(e.let("mxp_t", e.fld(e.call(e.fld(v("mutex"), "type"), v("t_hrec")), "type")))
     top.append(e.let("arc_t", e.fld(e.call(e.fld(v("arc"), "type"), v("mx_t")), "type")))
     k.text(top, "s_case", "%d:")

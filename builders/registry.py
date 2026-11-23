@@ -510,6 +510,7 @@ LINUX = {
         ("executor-uv-threads-test-err-arc-sender.atz", "executor_threads_test", ("err_arc_sender",)),
         ("executor-uv-threads-test-err-join-throws.atz", "executor_threads_test", ("err_join_throws",)),
         ("executor-uv-threads-test-err-join-void.atz", "executor_threads_test", ("err_join_void",)),
+        ("executor-uv-threads-test-err-guard.atz", "executor_threads_test", ("err_guard",)),
         ("http-static-uv.atz", "http_static", (), PRODUCTION),
         ("http-echo-threads-uv.atz", "http_echo_threads", ()),
     ],

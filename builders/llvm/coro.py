@@ -543,9 +543,15 @@ def type_defs(e, x):
         return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
 
     def suspension(pre, glue):
-        """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
-        instruction, numbered, with `glue` (a code) its drop glue."""
+        """Host statements of a suspension's call: the live scope checked (values.atz's `suspend_check`: a binding
+        that may not stay live across a suspension, a mutex guard, is refused), then the instructions `pre` (a host
+        list) and the `suspend` instruction, numbered, with `glue` (a code) its drop glue."""
         return [
+            target_mb.unwrap_m(
+                e,
+                e.call(e.lower(e.fld(e.v("values"), "suspend_check")), e.rec(p("xx", xx(e)), p("loc", loc(e)))),
+                e.mb.types_cve(),
+            ),
             e.let("mod", li._xmod(e)),
             e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
             e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), glue)),

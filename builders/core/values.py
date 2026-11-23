@@ -73,6 +73,11 @@ Aspects on types (looked up through the type's aspect dispatch):
   `sync`, but `detach`); a composite answers through `parts_i` (the walks below); a safety library's types answer
   for what they track (lifetimes.atz's borrows and levels refuse `detach`; destructor.atz's owned types say what
   their constructor declared). A type with no answer and no parts is refused: the walks fail closed.
+- `suspend_i`: `suspend({xx, loc}) -> eresult(())`, answered by a type whose bindings may not stay live across a
+  coroutine suspension (a mutex guard: the thread's other tasks would wait on the lock); an error refuses. A target's
+  coroutine lowering asks `suspend_check` at every suspension. `held_i`: `held_type(()) -> type`, answered by a
+  binding (not a type) for the type of the value it holds (destructor.atz's owned bindings), what the walk over the
+  live scope reads.
 
 Host functions: `elem_use_fn({xx, loc, cv})`, `elem_put_fn({xx, loc, place, cv})` and `elem_take_fn({xx, loc,
 cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a plain place's operation for a
@@ -84,7 +89,9 @@ borrow);
 `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_i` (the value itself for a type without
 it). `send_check`, `sync_check` and `detach_check` (each `({xx, loc, type}) -> eresult(())`) walk a type for
 a thread aspect: the type's own answer when it has one, else every part (`parts_i`) checked, their errors gathered
-under one naming the whole; a type with neither is an error (never assumed safe). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
+under one naming the whole; a type with neither is an error (never assumed safe). `suspend_check({xx, loc}) ->
+eresult(())` walks the live scope's bindings (`eval.scope_bindings`, a composite's parts too) and refuses when one
+holds a value whose type refuses `suspend_i`. The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
 its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is every type's
 `merge` (the `eval.type` method, asked of the first valued arrival's type with the other arrivals' types in order;
 every arrival is then cast to the answer by the ordinary cast), which lifetimes.atz's borrow and level types answer
@@ -451,6 +458,76 @@ def _thread_check(e, top, name):
     )
 
 
+def _suspend_check(e, top):
+    """`suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
+    a composite binding too) whose held type (`held_i`) refuses `suspend_i` is an error."""
+    unit = e.tup()
+    suspend_i = e.lower(e.fld(e.v("suspend_i"), "type"))
+    held_i = e.lower(e.fld(e.v("held_i"), "type"))
+    parts_i = e.lower(e.fld(e.v("binding_parts"), "type"))
+    fn_def(e, top, "values", "suspend_check", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), unit)
+    tm.fn_fails(e, "suspend_check")
+    fn_impl(
+        e,
+        top,
+        "suspend_check",
+        body(
+            e,
+            e.let("__wl", e.list_new(e.mb.eval_binding())),
+            e.foreach(e.call(e.eval_builtin("scope_bindings"), xx(e)), "__sb", e.push(e.v("__wl"), e.v("__sb"))),
+            e.let("__wi", e.rec(p("v", e.int_of(0)))),
+            e.mb.labeled(
+                "__wk",
+                e.mb.loop(
+                    e.seq(
+                        e.if_only(
+                            e.not_(e.mb.operator_lt(e.fld(e.v("__wi"), "v"), e.fld(e.v("__wl"), "len"))),
+                            e.mb.return_label("__wk"),
+                        ),
+                        e.let("__sb", e.call_m(e.v("__wl"), "get", e.fld(e.v("__wi"), "v"))),
+                        e.incr(e.fld(e.v("__wi"), "v")),
+                        e.let("__pp", tm.reinterpret_opt(e, e.v("__sb"), parts_i, "__ppv")),
+                        e.if_only(
+                            e.fld(e.v("__pp"), "is_some"),
+                            e.foreach(
+                                bim(e, parts_i, "binding_parts", e.fld(e.v("__pp"), "value"), unit),
+                                "__pb",
+                                e.push(e.v("__wl"), e.v("__pb")),
+                            ),
+                        ),
+                        e.let("__h", tm.reinterpret_opt(e, e.v("__sb"), held_i, "__hv")),
+                        e.if_only(
+                            e.fld(e.v("__h"), "is_some"),
+                            e.seq(
+                                e.let("__ht", bim(e, held_i, "held_type", e.fld(e.v("__h"), "value"), unit)),
+                                e.if_only(
+                                    e.fld(lookup(e, xx(e), e.v("__ht"), suspend_i), "is_some"),
+                                    e.seq(
+                                        e.let(
+                                            "__sr",
+                                            tm.must_ok(
+                                                e,
+                                                bim(
+                                                    e,
+                                                    suspend_i,
+                                                    "suspend",
+                                                    e.fld(lookup(e, xx(e), e.v("__ht"), suspend_i), "value"),
+                                                    e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                                ),
+                                            ),
+                                        )
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                ),
+            ),
+            e.ret(unit),
+        ),
+    )
+
+
 def module(e):
     top = []
     top.append(e.let("d", e.define()))
@@ -671,7 +748,7 @@ def module(e):
         ("loans_end", e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc())), e.mb.types_int()),
         id_name="loans_id",
     )
-    for iface in THREAD_ASPECTS:
+    for iface in THREAD_ASPECTS + ["suspend"]:
         def_iface(
             e,
             top,
@@ -679,6 +756,7 @@ def module(e):
             (iface, e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), e.call(e.mb.types_eresult(), e.tup())),
             id_name=iface + "_id",
         )
+    def_iface(e, top, "held_i", ("held_type", e.tup(), e.mb.eval_type()), id_name="held_id")
     def_iface(
         e,
         top,
@@ -859,6 +937,7 @@ def module(e):
     )
     for iface in THREAD_ASPECTS:
         _thread_check(e, top, iface)
+    _suspend_check(e, top)
     # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
     # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, loc, type, id})` ends it.
     eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
@@ -1124,9 +1203,9 @@ def module(e):
         p("under_i", e.fld(e.v("under_i"), "type")),
         p("parts_i", e.fld(e.v("parts_i"), "type")),
         p("loans_i", e.fld(e.v("loans_i"), "type")),
-        *[p(n + "_i", e.fld(e.v(n + "_i"), "type")) for n in THREAD_ASPECTS],
-        *[p(n + "_id", e.v(n + "_id")) for n in THREAD_ASPECTS],
-        *[p(n + "_check", e.v(n + "_check")) for n in THREAD_ASPECTS],
+        *[p(n + "_i", e.fld(e.v(n + "_i"), "type")) for n in THREAD_ASPECTS + ["suspend", "held"]],
+        *[p(n + "_id", e.v(n + "_id")) for n in THREAD_ASPECTS + ["suspend", "held"]],
+        *[p(n + "_check", e.v(n + "_check")) for n in THREAD_ASPECTS + ["suspend"]],
         *[p("is_" + n, e.fld(e.v("is_" + n + "_b"), "func")) for n in THREAD_ASPECTS],
         p("bkind_t", e.fld(e.v("bkind_u"), "type")),
         p("bk_ref", e.v("bk_ref")),

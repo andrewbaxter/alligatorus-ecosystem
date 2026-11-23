@@ -33,8 +33,10 @@ holds the mutex before the element; `lock(c)`, a lifetime function over a shared
 the mutex is free and yields the owned `guard` holding it (a loan on the mutex): `guard.get()` is the element's
 in-place use through the guard (mutable through a mutable borrow of the guard or the guard itself), and dropping the
 guard unlocks. A mutex answers `send` and `sync` when its element passes the `send` walk (one thread at a time
-reaches the element), so a `shared_atomic` of a mutex of a sendable element is what threads share. Holding a guard
-across a coroutine suspension blocks the thread's other tasks until it drops (nothing here refuses it).
+reaches the element), so a `shared_atomic` of a mutex of a sendable element is what threads share. A guard live across a
+coroutine suspension is refused at compile time (values.atz's `suspend_i`: it would block the thread's other tasks on
+the lock). A box moves to another thread (is shared between threads) when its element does; the shared and cell
+blocks, with their single-threaded counts, never do.
 
 A type held through its own box (themodel-llvm's recursive types) is boxed before it is complete: the failing host
 functions `h_declare({xx, loc, elem})` and `h_define({xx, loc, decl, elem})` split `type(elem)` in two.
@@ -93,6 +95,7 @@ from ..target_mb import (
     staged_in,
     t,
     ty,
+    outer,
     ty_desc,
     unwrap_cve_m,
     unwrap_m,
@@ -301,9 +304,10 @@ def _release_body(e, kind):
     return e.seq(e.mb.set(state, e.mb.operator_sub(state, e.n(1)) if kind == "read" else e.n(0)))
 
 
-def _handle(e, x, obj, desc, kinds):
+def _handle(e, x, obj, desc, kinds, suspend_refused=None):
     """The unowned handle type `obj` (a box, shared or cell block's, or a cell guard's): a pointer to the block
-    carrying the element type and the element dependency; `get` when `kinds` has it."""
+    carrying the element type and the element dependency; `get` when `kinds` has it. `suspend_refused` (a text): the
+    handle refuses to stay live across a coroutine suspension (values.atz's `suspend_i`), with that reason."""
     fields = [
         p(
             f,
@@ -330,9 +334,18 @@ def _handle(e, x, obj, desc, kinds):
         identity="elem",
         ptr_cast=e.lower(e.v("ptr_cast")),
         kinds=kinds,
-        extra_dispatch=[levels_dispatch(e)],
+        extra_dispatch=[levels_dispatch(e)]
+        + ([(e.lower(e.fld(e.v("values"), "suspend_id")), outer(e))] if suspend_refused else []),
     )
     levels_impl(e, x, obj)
+    if suspend_refused:
+        x.append(
+            e.impl_interface(
+                e.v(obj),
+                e.fld(e.v("values"), "suspend_i"),
+                p("suspend", tm.thread_no(e, outer(e), e.s(suspend_refused))),
+            )
+        )
 
     def method_body(kind):
         # the element's place, used through its type's element aspect (host: the code value itself)
@@ -435,7 +448,14 @@ def _declare(e, variant, label):
             e.lower(e.fld(e.v("destructor"), "h_type_thread")),
             e.rec(p("under", e.v("raw")), destroy, p("send", e.v("elem_send")), p("sync", e.v("elem_send"))),
         )
+    elif variant == BOX:
+        # a box moves (is shared) when its element does
+        owned = e.call(
+            e.lower(e.fld(e.v("destructor"), "h_type_elems")),
+            e.rec(p("under", e.v("raw")), destroy, p("elems", e.list_new(ty(e), e.v("elem")))),
+        )
     else:
+        # a non-atomic count: of one thread
         owned = e.call(e.lower(e.fld(e.v("destructor"), "h_type")), e.rec(p("under", e.v("raw")), destroy))
     out.append(e.let("owned_r", owned))
     parts = [(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut", "own"]]
@@ -626,6 +646,7 @@ def _guards(e, label, fail, variant):
                         p("loc", loc(e)),
                         p("under", e.v(g + "_raw")),
                         p("destroy", e.stage(e.call(e.lower(e.v(g + "_rel")), e.v("self")))),
+                        p("elems", e.list_new(ty(e))),
                     ),
                 ),
             )
@@ -716,7 +737,19 @@ def module(e, variant=BOX):
     _handle(e, x, "bt", variant, KINDS[variant])
     if variant in GUARDED:
         for g, desc, kinds, _, _ in GUARDS_OF[variant]:
-            _handle(e, x, g, desc, kinds)
+            _handle(
+                e,
+                x,
+                g,
+                desc,
+                kinds,
+                suspend_refused=(
+                    "a mutex guard held across a suspension would block the loop's other tasks on the lock: drop it"
+                    " before awaiting"
+                    if variant == MUTEX
+                    else None
+                ),
+            )
     def_obj(e, x, "bdecl", label + " declaration", e.rec(*[p(f, ft) for f, ft in _decl_parts(e, variant)]))
     for f, ft in _decl_parts(e, variant):
         accessor(e, x, "bdecl", f, ft)
