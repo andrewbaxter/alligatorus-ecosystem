@@ -51,8 +51,8 @@ def _out_len(e, k):
 
 
 def _out_byte(e, k, i):
-    """The byte place `i` of the `out` buffer."""
-    return k.at(e.fld(e.v("out"), "data"), i)
+    """The byte place `i` of the `out` buffer (the vec's bounds-checked element use)."""
+    return e.call(e.fld(e.v("out"), "at"), i)
 
 
 def _push(e, k, c):
@@ -64,9 +64,9 @@ def _push(e, k, c):
 
 def _appended(e, k, start):
     """The `str` over the bytes of the `out` buffer from `start` (a usize expression) to its end."""
-    return e.mb.as_(
-        e.tup(k.add(e.fld(e.v("out"), "data"), start), k.sub(_out_len(e, k), start)),
-        k.lo("str_of"),
+    return e.call(
+        e.fld(e.call(e.fld(e.v("out"), "slice"), e.tup()), "sub"),
+        e.tup(start, _out_len(e, k)),
     )
 
 
@@ -316,7 +316,7 @@ def _f64_parse(e, k, x):
         e.let("z", k.call("bytes_new", e.tup())),
         k.for_("ci", k.num(0, "t_usize"), v("len"), "copy", k.m(v("z"), "push", k.m(v("s"), "at", v("ci")))),
         _push_to(e, k, "z", 0),
-        e.let("r", k.lib("libc", "strtod", e.fld(v("z"), "data"), k.null())),
+        e.let("r", k.lib("libc", "strtod", e.fld(e.call(e.fld(v("z"), "slice"), e.tup()), "data"), k.null())),
         k.if_(k.or_(k.gt(v("r"), k.num(F64_MAX, "t_f64")), k.lt(v("r"), k.num(-F64_MAX, "t_f64"))), none),
         k.ret(k.call("opt_f64_some", v("r"))),
     )

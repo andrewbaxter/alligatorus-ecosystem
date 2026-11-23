@@ -1144,7 +1144,7 @@ def _over_bytes(e, x):
                         e.call(
                             e.lower(e.v("src_new")),
                             e.rec(
-                                p("data", e.fld(e.v("text"), "data")),
+                                p("data", e.fld(e.call(e.fld(e.v("text"), "slice"), e.tup()), "data")),
                                 p("len", e.fld(e.v("text"), "len")),
                                 p("pos", e.mb.as_(e.n(0), e.lower(e.v("usize")))),
                             ),

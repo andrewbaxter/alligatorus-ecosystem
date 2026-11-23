@@ -51,6 +51,7 @@ event redraws; a component doing work over frames invalidates from the frame); t
 (the request is spent: the handler's own invalidation requests the next); `frame_clear()` cancels a pending frame and
 forgets the handler."""
 
+from ..collections import vec
 from ..collections import closure as closure_lib
 from ..eco_mb import p
 from . import component, editor_types
@@ -278,6 +279,9 @@ def shared_types(e, k, x):
     """The types every editor module shares, made here: the handles, the callables, the byte vec and the string."""
     k.bind(x)
     x.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
+    # the hooks' string copy fills vec storage from the host: the sys-only key (registry.py SYS_IMPORTERS)
+    x.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    x.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     x.append(e.let("textlib", e.import_local("textlib", text_llvm.FILE)))
     x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
@@ -391,8 +395,7 @@ def module(e):
             k.call(
                 "h_unlisten",
                 e.fld(v("r"), "target"),
-                e.fld(e.fld(v("r"), "ev"), "data"),
-                e.fld(e.fld(v("r"), "ev"), "len"),
+                *k.sargs(k.bytes_str(e.fld(v("r"), "ev"))),
                 k.call("any_some", e.fld(v("r"), "fn")),
                 k.call("any_none"),
             ),
@@ -557,7 +560,7 @@ def module(e):
             k.call(
                 "h_string_copy",
                 v(h),
-                k.add(e.fld(v(into), "data"), v("at")),
+                k.add(e.mb.field(v(into), k.lo("vec_data_key")), v("at")),
                 v("n"),
             ),
         ]
