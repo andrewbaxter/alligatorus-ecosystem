@@ -191,9 +191,9 @@ def _int_lets(e, port_var, panic):
 def _checked_len(e, n_expr):
     """Snippet statements assigning the length `n_expr` (a usize) to the port `p_len` (`_len_lets` bound): the one
     conversion of a length to a length field, a range error when it does not fit the port's integer (its `lvbits`;
-    usize to u64 is lossless on every triple)."""
+    the wrap of a usize to u64 widens on every triple, so it is exact)."""
     return [
-        e.let("__ln", e.mb.as_(n_expr, M(e, "t_u64"))),
+        e.let("__ln", wrap(e, n_expr, M(e, "t_u64"))),
         e.if_only(
             e.not_(RT(e, "iby_fits_u", e.v("__ln"), i32(e, lo(e, "lvbits")))),
             throw(e, "range", [("value", wrap(e, e.v("__ln"), M(e, "t_i64"))), ("bits", i32(e, lo(e, "lbits")))]),
