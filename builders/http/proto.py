@@ -38,6 +38,7 @@ them. The functions making text make it with the codec's byte vec constructor (i
 
 from ..core import values
 from ..eco_mb import p
+from ..llvm.kit import eq_any
 from ..model import inarybay, inarybay_llvm, themodel, themodel_llvm
 from ..model.inarybay_formats import uint
 from ..model.inarybay_network import header_lines
@@ -167,11 +168,7 @@ class Fns(LlvmFns):
 
     def any_of(self, x, cs):
         """Whether the byte `x` is one of `cs`."""
-        e = self.e
-        test = e.eq(x, self.u8(cs[0]))
-        for c in cs[1:]:
-            test = self.or_(test, e.eq(x, self.u8(c)))
-        return test
+        return eq_any(self.e, x, [self.u8(c) for c in cs], self.or_)
 
     def is_blank(self, x):
         return self.any_of(x, b" \t")

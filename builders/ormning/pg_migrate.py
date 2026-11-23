@@ -794,6 +794,8 @@ def declare(L):
             ("init", ("list", "str")),
             ("get_version", "str"),
             ("set_version", "str"),
+            ("lock", "str"),
+            ("unlock", "str"),
             ("versions", ("list", "migration_version")),
         ],
     )
@@ -925,6 +927,11 @@ def declare(L):
                         ),
                         p("get_version", L.s("select version from __good_version where rid = 0")),
                         p("set_version", L.s("update __good_version set version = $1")),
+                        p(
+                            "lock",
+                            L.s("update __good_version set lock = 1 where rid = 0 and lock = 0 returning version"),
+                        ),
+                        p("unlock", L.s("update __good_version set lock = 0")),
                         p("versions", e.v("versions")),
                     ),
                 )

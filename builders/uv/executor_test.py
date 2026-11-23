@@ -2,7 +2,8 @@
 tasks interleave: `ticker` prints `tick <i>` every 100 ms three times and sets an event after the first;
 `waiter` waits on the event, prints `woken`, then waits for SIGUSR1 (raised by itself) and prints `signal`;
 `files` sleeps 150 ms, prints `mid`, writes a file, stats it, reads it back and prints it, opens a directory (not a
-regular file) and a missing file (`fs_open` yields the owned file or the status; a file closes when dropped). The
+regular file) and a missing file (`fs_open` yields the owned file or the status; a file closes when dropped), and
+connects pipes to a missing socket file (`uv.e_noent`) and to an empty path (`uv.e_inval`). The
 event is owned by `main` and cloned for each task that uses it. All print through the executor's stdout. The exit
 status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
 coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending, ERR_BORROW
@@ -151,6 +152,13 @@ def module(e, mode=APP):
         must_open("df", "s_dot", k.lof("uv", "o_rdonly")),
         check(k.eq(io.fstat(v("df")), k.lof("uv", "e_isdir"))),
         check(k.eq(open_status("s_missing", k.lof("uv", "o_rdonly")), k.lof("uv", "e_noent"))),
+        # A Unix domain socket that is not there does not connect; an empty path is refused.
+        let("pipe", io.ex("pipe_new", e.tup())),
+        let("pipe_path", io.text_buf("s_missing")),
+        check(k.eq(io.pipe_connect(v("pipe"), v("pipe_path")), k.lof("uv", "e_noent"))),
+        let("pipe_empty", io.ex("pipe_new", e.tup())),
+        let("no_path", io.ex("buf_new", usize(0))),
+        check(k.eq(io.pipe_connect(v("pipe_empty"), v("no_path")), k.lof("uv", "e_inval"))),
     )
     tasks.coro(e, k, top, "files", ["n"], "files_fn_t", files)
 

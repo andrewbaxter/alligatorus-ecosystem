@@ -4,6 +4,8 @@ helpers use: `expr`, `source`, `select_value`, `write_value`, `frame_bound`, `fi
 `op_<kind>` for the version op kinds). The library module is bound as `S`; a table `t` as `t_<t>`, its field `f`
 as `f_<t>_<f>`, a custom type `c` as `c_<c>`."""
 
+from ..eco_mb import p
+
 
 def tvar(t):
     return "t_" + t
@@ -394,3 +396,51 @@ def module(e, c, lib_file, spec):
     for name, ops, q in spec.QUERIES:
         top.append(c.query_case(name, ops, q))
     return top
+
+
+def macro_expr(self, x, base):
+    """The query macro's forms the db cases (sqlite_db_spec.py, pg_db_spec.py) need beyond the dialect's `Case.expr`
+    (`base`, rendering every other form): `("null", "any_null")` (the macro's `null`, of type AnyNull) and `("agg",
+    call, cond or None, [(x, order)...])` (the function call `call` with the aggregate clauses `filter (where cond)`
+    and the in-argument `order by`)."""
+    if x == ("null", "any_null"):
+        e, mb = self.e, self.mb
+        simple = e.rec(
+            p("custom", e.opt_none(mb.types_string())), p("type", e.call(self.lib("prims", "any_null"), e.tup()))
+        )
+        no = mb.as_(e.b(False), mb.types_bool())
+        any_null = mb.as_(e.rec(p("arr", no), p("opt", no), p("type", simple)), self.lib("types", "type"))
+        return e.call(self.lib("expr", "lit_null"), any_null)
+    if x[0] == "agg":
+        e, mb = self.e, self.mb
+        _, call, filter_, order = x
+
+        def c(k):
+            return e.fld(e.v("call"), k)
+
+        et = self.lib("expr", "type")
+        order_by = e.list_new(
+            self.lib("expr", "order_by_type"),
+            *[
+                mb.as_(
+                    e.rec(p("expr", self.expr(o)), p("order", e.call(self.lib("order", od), e.tup()))),
+                    self.lib("expr", "order_by_type"),
+                )
+                for o, od in order
+            ],
+        )
+        changed = mb.as_(
+            e.rec(
+                *[p(k, c(k)) for k in ["func", "args", "compute_type", "distinct"]],
+                p("filter", e.opt_none(et) if filter_ is None else e.opt_some(et, self.expr(filter_))),
+                p("order_by", order_by),
+            ),
+            self.lib("expr", "call_type"),
+        )
+        return e.match_of(
+            e.call_m0(self.expr(call), "view"),
+            "call",
+            e.mb.panic(e.dstr("aggregate clauses on a non-call")),
+            ("call", e.call(self.lib("expr", "call"), changed)),
+        )
+    return base(self, x)

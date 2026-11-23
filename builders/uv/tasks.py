@@ -36,6 +36,11 @@ def bind_text(e, top):
 def coro(e, k, top, name, params, fn_t, body, spawned=True):
     """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
     `spawned`, its checked spawn (`ex.task`) as `<name>_spawn`."""
+    coro_expr(e, k, top, name, params, fn_t, e.stage(body), spawned)
+
+
+def coro_expr(e, k, top, name, params, fn_t, body, spawned=True):
+    """`coro` over a body that is a host `types.expr` value (a stage, or one composed in host code)."""
     top.append(
         e.let(
             name,
@@ -46,7 +51,7 @@ def coro(e, k, top, name, params, fn_t, body, spawned=True):
                     p("name", e.s(name)),
                     p("params", e.tup(*[e.s(pn) for pn in params])),
                     p("ty", e.v(fn_t)),
-                    p("body", e.stage(body)),
+                    p("body", body),
                 ),
             ),
         )
@@ -94,7 +99,8 @@ class Io:
 
     def await_pending(self, name, pending):
         """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
-        `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
+        `event_wait`, `fs_read`, `fs_realpath`, `tcp_connect`, `pipe_connect`; a temporary, or a binding's
+        `.move()`): its i64 result."""
         k = self.k
         return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
@@ -157,6 +163,11 @@ class Io:
         """Connects the fresh TCP `stream` to address `i` of `addrs` (an `ex.addrs`) within `ms` milliseconds: 0,
         `uv.e_timedout` or an error."""
         return self.await_pending("tcp_connect", self.ex("tcp_connect", stream, addrs, i, ms))
+
+    def pipe_connect(self, stream, path):
+        """Connects the fresh pipe `stream` to the Unix domain socket file at `path` (a text: a byte vec, borrowed; a
+        NUL byte in it `uv.e_inval`): 0 or an error."""
+        return self.await_pending("pipe_connect", self.ex("pipe_connect", stream, path))
 
     def read(self, stream, buf, at, len_):
         """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at` (both usize): the byte count,

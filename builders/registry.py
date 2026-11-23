@@ -34,7 +34,7 @@ from .jiff import table as jiff_table
 from .matrix import kits as matrix_kits
 from .matrix import table as matrix_table
 from .model import iby_llvm_cases
-from .ormning import sqlite_db_spec
+from .ormning import pg_db_spec, sqlite_db_spec
 
 # How an llvm app module ends (root_mode.py `root_mode_finish`, the mode argument of the builders taking one): build an
 # app, or log the rendered IR (the `-ir` modules, checked by tests/tools/ir-lines.sh).
@@ -431,7 +431,12 @@ JIFF_LLVM_TESTS = [
 
 # The modules of each triple, by project: (name, builder module, args), a production app's with `PRODUCTION` fourth.
 LINUX = {
-    "ormning": sqlite_db_spec.registry_entries(),
+    "ormning": [
+        *sqlite_db_spec.registry_entries(),
+        *pg_db_spec.registry_entries(),
+        ("good-ormning-pg-uv.atz", "pg_uv", ()),
+        ("good-ormning-pg-uv-test.atz", "pg_uv_test", ()),
+    ],
     "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
     "numeric": NUMERIC_TESTS,
     "llvm": [
@@ -452,6 +457,8 @@ LINUX = {
         ("postgres-proto.atz", "proto", ()),
         ("postgres.atz", "client", ()),
         ("postgres-test.atz", "client_test", ()),
+        ("postgres-uv.atz", "client_uv", ()),
+        ("postgres-uv-test.atz", "client_uv_test", ()),
     ],
     "http": [
         ("http-proto.atz", "proto", ()),

@@ -1190,7 +1190,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                                                 label + ": the keys of " + shown + " must be strings",
                                             )
                                         ),
-                                        (wrapper_data(e, e.v(bind + "_x")) if vspec == "wrapper" else e.v(bind + "_x")),
+                                        bound_value(e, vspec, e.v(bind + "_x")),
                                     ),
                                 ),
                             ),
@@ -1406,14 +1406,26 @@ def const_result(e, *fields):
     return e.ret(ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(rec(fields))))))
 
 
+def bound_walk(e, spec, wrapper, other, field, at):
+    """`wrapper(at)` for a wrapper spec, `other(spec, at)` for another one but a record, whose fields are walked
+    with `field(name, at)` as their `at`, into a record (`bound_type`, `bound_value`)."""
+    if spec == "wrapper":
+        return wrapper(at)
+    if not isinstance(spec, str) and spec[0] == "rec":
+        return e.rec(*[p(f, bound_walk(e, fspec, wrapper, other, field, field(f, at))) for f, fspec in spec[1]])
+    return other(spec, at)
+
+
+def bound_value(e, spec, value):
+    """The value of `spec_type(spec)` for `value`, a local `const_arg` bound (`bound_type`): a wrapper as its data
+    (`wrapper_data`), a record field by field; every other spec binds its value as that type already."""
+    return bound_walk(e, spec, lambda x: wrapper_data(e, x), lambda _, x: x, lambda f, x: e.fld(x, f), value)
+
+
 def bound_type(e, spec):
     """The host type of the local `const_arg` binds for `spec`: `spec_type`, but a wrapper is bound as the value it
     is (a map of wrappers holds their data, `wrapper_data`)."""
-    if spec == "wrapper":
-        return e.mb.eval_value()
-    if not isinstance(spec, str) and spec[0] == "rec":
-        return e.rec(*[p(f, bound_type(e, fspec)) for f, fspec in spec[1]])
-    return spec_type(e, spec)
+    return bound_walk(e, spec, lambda _: e.mb.eval_value(), lambda s, _: spec_type(e, s), lambda _, x: x, None)
 
 
 def spec_type(e, spec):

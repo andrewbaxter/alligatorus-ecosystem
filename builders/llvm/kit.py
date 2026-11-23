@@ -423,3 +423,20 @@ def library(e, x, type_exports, exports):
         e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()),
         e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports])),
     ]
+
+
+def eq_any(e, x, consts, or_):
+    """Whether `x` equals one of the expressions `consts` (at least one), the comparisons joined by `or_(a, b)`."""
+    cond = e.eq(x, consts[0])
+    for c in consts[1:]:
+        cond = or_(cond, e.eq(x, c))
+    return cond
+
+
+def bytes_same(e, lo, v, data):
+    """Whether the byte vec expression `v` holds `data` (bytes or text); `lo(name)` a module binding."""
+    data = data.encode() if isinstance(data, str) else data
+    cond = e.eq(e.fld(v, "len"), e.n(len(data)))
+    for i, b in enumerate(data):
+        cond = e.if_else(cond, e.eq(e.call(e.fld(v, "at"), e.n(i)), e.n(b)), e.mb.as_(e.b(False), lo("t_i1")))
+    return cond

@@ -69,7 +69,12 @@ must hold it with its NUL: its length, or the error),
 `tcp_connect(stream, addrs, i, ms)` (the fresh TCP `stream` connected to address `i` of `addrs`, an index past the
 list being a bug, within `ms` milliseconds: 0 once connected, or the error, `uv.e_connrefused` and `uv.e_timedout`
 among them; a failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new()`; the request
-runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`).
+runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`),
+`pipe_connect(stream, path)` (the fresh `pipe_new()` stream connected to the Unix domain socket file at the text
+`path` (a NUL byte in it, an empty path or one too long for `sockaddr_un` `uv.e_inval`, never cut): 0 once
+connected, or the error, `uv.e_noent` and `uv.e_connrefused` among them; no deadline (a local connect completes or
+fails at once); a failed connect leaves the handle unusable, and the request runs on when released, as a TCP
+connect's).
 Each is awaited with its `<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills
 an operation-owned buffer and copies into `buf` on completion, so a cancelled one that the thread pool had started
 never writes into released memory. A range `at`/`len` past a buffer's end traps (a bug, not an outcome), as does a
@@ -236,6 +241,12 @@ PENDING_FNS = [
         lambda k, v: k.call(
             "ex_op_arm", k.call("ex_connect_start", v("s"), k.call("ex_addr_at", v("a"), v("i"))), v("ms")
         ),
+    ),
+    (
+        "pipe_connect",
+        [("s", "stream"), ("path", "text")],
+        [("s", "s")],
+        lambda k, v: k.call("ex_pipe_connect_start", v("s"), v("path_in")),
     ),
 ]
 
@@ -2056,6 +2067,36 @@ def module(e):
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_connect")))),
         uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
         started(uv("uv_tcp_connect", op(v("o"), "req"), stream(v("s"), "handle"), v("addr"), k.fn_ptr("ex_on_write"))),
+        k.ret(v("o")),
+    )
+    # A Unix domain socket connect: the path (copied NUL-terminated: a NUL byte inside it is `uv.e_inval`, the
+    # operation completing at once; one too long for `sockaddr_un` libuv's `uv.e_inval`, never cut) is copied by
+    # libuv into the socket address before `uv_pipe_connect2` returns. Like a TCP connect it completes with a status
+    # (`ex_on_write`) and is never cancelled.
+    k.dep(
+        top,
+        "ex_pipe_connect_start",
+        ["s", "path"],
+        ["t_p_stream", "buf_ref"],
+        "t_p_op",
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_connect")))),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        let("pz", call("ex_text_z", v("path"))),
+        started(
+            e.if_else(
+                call("ex_text_whole", v("pz")),
+                uv(
+                    "uv_pipe_connect2",
+                    op(v("o"), "req"),
+                    stream(v("s"), "handle"),
+                    _buf_data(k, v("pz")),
+                    k.sub(_buf_n(k, v("pz")), e.n(1)),
+                    k.num(kon("pipe_no_truncate"), "t_u32"),
+                    k.fn_ptr("ex_on_write"),
+                ),
+                k.num(kon("e_inval"), "t_i32"),
+            )
+        ),
         k.ret(v("o")),
     )
     # The port of a TCP stream's own address (big endian in the sockaddr, at the same place for IPv4 and IPv6).
