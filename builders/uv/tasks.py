@@ -469,7 +469,8 @@ class Http:
                 ),
                 k.if_(
                     e.not_(v(name + "_ok")),
-                    k.lib("c", "printf", k.cstr(message)),
+                    # (printf is variadic: its arguments are always a tuple)
+                    e.call(k.lof("c", "printf"), e.tup(k.cstr(message))),
                     e.mb.return_to("main", k.num(1, "t_i32")),
                 ),
             ),
