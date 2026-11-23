@@ -273,6 +273,7 @@ def _objs(e, x):
                 p("floor", e.fld(e.v("destructor"), "floor_t")),
             ),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(
                 e.seq(
                     e.if_only(

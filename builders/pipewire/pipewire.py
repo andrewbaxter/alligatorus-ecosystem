@@ -376,6 +376,7 @@ def module(e):
                 m,
                 e.tup(),
                 e.option_type_some(e.v(m + "_t")),
+                e.mb.opt_none_type(),
                 e.stage(e.fld(e.v("inner"), m)),
             )
         )
@@ -391,6 +392,7 @@ def module(e):
                 name,
                 e.tup(),
                 e.option_type_some(e.mb.eval_type()),
+                e.mb.opt_none_type(),
                 e.stage(e.lower_v("t_" + name)),
             )
         )
@@ -425,6 +427,7 @@ def module(e):
             "buffer_t",
             e.rec(e.p("name", e.mb.types_string()), e.p("payload", e.mb.eval_type())),
             e.option_type_some(e.mb.eval_type()),
+            e.mb.opt_none_type(),
             e.stage(
                 e.seq(
                     e.let(
@@ -463,6 +466,7 @@ def module(e):
             "dequeue_buffer_t",
             e.mb.eval_type(),
             e.option_type_some(e.mb.eval_type()),
+            e.mb.opt_none_type(),
             e.stage(
                 e.call(
                     llvm_lowered("h_fn"),
@@ -480,6 +484,7 @@ def module(e):
             "queue_buffer_t",
             e.mb.eval_type(),
             e.option_type_some(e.mb.eval_type()),
+            e.mb.opt_none_type(),
             e.stage(
                 e.call(
                     llvm_lowered("h_fn"),

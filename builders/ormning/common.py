@@ -110,7 +110,12 @@ class Lib:
                     e.call_m(
                         e.v("I_" + name),
                         "func",
-                        e.rec(p("name", e.s(m)), p("arg", self.T(arg)), p("ret", self._ret_t(ret))),
+                        e.rec(
+                            p("name", e.s(m)),
+                            p("arg", self.T(arg)),
+                            p("ret", self._ret_t(ret)),
+                            p("exception_type", e.mb.opt_none_type()),
+                        ),
                     )
                 )
             return out
@@ -133,7 +138,9 @@ class Lib:
     def method(self, obj, name, arg, ret, body):
         e = self.e
         self.bodies.append(
-            lambda: e.method_impl(e.v("O_" + obj), name, self.T(arg), self._ret_t(ret), e.stage(self.body(*body())))
+            lambda: e.method_impl(
+                e.v("O_" + obj), name, self.T(arg), self._ret_t(ret), e.mb.opt_none_type(), e.stage(self.body(*body()))
+            )
         )
 
     def impl_iface(self, obj, iface, methods):

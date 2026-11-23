@@ -196,7 +196,9 @@ def codec_object(e, top):
     inner = lambda *xs: e.fld(e.v("inner"), *xs)  # noqa: E731
 
     def method(name, arg_t, ret, body_):
-        top.append(e.method_impl(e.v("codec"), name, arg_t, e.option_type_some(ret), e.stage(body_)))
+        top.append(
+            e.method_impl(e.v("codec"), name, arg_t, e.option_type_some(ret), e.mb.opt_none_type(), e.stage(body_))
+        )
 
     for n, t_ in fields:
         method(n, e.tup(), t_, e.seq(e.ret(inner(n))))
@@ -262,7 +264,12 @@ def slots_object(e, top):
     for n, t_ in parts:
         top.append(
             e.method_impl(
-                e.v("slots"), n, e.tup(), e.option_type_some(t_), e.stage(e.seq(e.ret(e.fld(e.v("inner"), n))))
+                e.v("slots"),
+                n,
+                e.tup(),
+                e.option_type_some(t_),
+                e.mb.opt_none_type(),
+                e.stage(e.seq(e.ret(e.fld(e.v("inner"), n)))),
             )
         )
 

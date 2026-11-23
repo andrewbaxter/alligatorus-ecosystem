@@ -776,6 +776,7 @@ def module(e):
             "adv",
             e.tup(),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.incr(in_(e, "i"))),
         )
     )

@@ -57,6 +57,7 @@ def parts_object(e, top, obj, desc, parts):
                 n,
                 e.tup(),
                 e.option_type_some(getattr(e.mb, t_)()),
+                e.mb.opt_none_type(),
                 e.stage(e.seq(e.ret(e.fld(e.v("inner"), n)))),
             )
         )

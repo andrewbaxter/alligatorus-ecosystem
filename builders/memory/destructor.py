@@ -3250,7 +3250,9 @@ def module(e, variant="public"):
         ("lvl", e.v("lvl_t")),
         ("owned", ty(e)),
     ]:
-        x.append(e.method_impl(e.v("obinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+        x.append(
+            e.method_impl(e.v("obinding"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+        )
     _host_fns(e, x)
     _floor_join_fn(e, x)
     _loans_fns(e, x)

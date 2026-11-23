@@ -4422,7 +4422,9 @@ def defs(e, x):
         ("st", rstate_t(e, module=True)),
         ("lloans", e.list_type(loan_t(e, module=True))),
     ]:
-        x.append(e.method_impl(e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+        x.append(
+            e.method_impl(e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+        )
     # The binding of a value whose payload is a borrow (an option of one, a union with one as a payload: a borrow
     # cast's result): `ty` the value's type, `elem` the payload's borrow type (its origin the borrowed root), `ids`
     # the borrows the binding registered on that root (`payload_borrow_bind`).
@@ -4430,7 +4432,9 @@ def defs(e, x):
     def_obj(e, x, "lpb", "payload borrow binding", e.rec(p("inner", binding_t(e)), *root_id[:1], *pb_fields))
     def_obj(e, x, "lps", "payload borrow binding setter", e.rec(p("setter", setter_t(e)), *pb_fields))
     for f, ft in [("inner", binding_t(e)), ("st", rstate_t(e, module=True))]:
-        x.append(e.method_impl(e.v("lpb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+        x.append(
+            e.method_impl(e.v("lpb"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+        )
     provenance = [
         p("cap", bkind_t(e)),
         p("origin", opt_origin_t(e)),

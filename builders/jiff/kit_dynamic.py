@@ -180,7 +180,7 @@ def _sink(e, x):
 
     def method(name, arg, ret, body):
         ret_t = e.option_type_some(ret) if ret is not None else e.option_type_none()
-        x.append(e.method_impl(e.v("ob_sink"), name, arg, ret_t, e.stage(body)))
+        x.append(e.method_impl(e.v("ob_sink"), name, arg, ret_t, e.mb.opt_none_type(), e.stage(body)))
 
     method("push", mb.types_int(), None, e.push(items(), e.call_m(e.v("arg"), "wrap", mb.types_byte())))
     method("len", e.tup(), mb.types_long(), e.seq(e.ret(e.call_m(e.fld(items(), "len"), "wrap", mb.types_long()))))

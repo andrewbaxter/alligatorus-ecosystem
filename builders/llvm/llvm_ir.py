@@ -4187,6 +4187,7 @@ def _lmod_meta_method(e):
         "meta",
         t(e, "lmeta"),
         e.option_type_none(),
+        e.mb.opt_none_type(),
         e.stage(
             e.match_of(
                 e.call_m(e.v("arg"), "k", e.tup()),
@@ -6045,6 +6046,7 @@ def module(e):
                 e.p("name", e.s("ir")),
                 e.p("arg", t(e, "lirctx")),
                 e.p("ret", e.option_type_some(str_(e))),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
@@ -6056,6 +6058,7 @@ def module(e):
                 e.p("name", e.s("ssa")),
                 e.p("arg", e.tup()),
                 e.p("ret", e.option_type_some(ty(e))),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
@@ -8939,6 +8942,7 @@ def module(e):
             "set_xx",
             e.types_expr_context(),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
         )
     )
@@ -12705,9 +12709,10 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.tup(),
-            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
-            # may throw, unwraps it (`target_mb.module_must`)
+            # the assembly's eresult as the builder's; module-level code, which may throw, unwraps it
+            # (`target_mb.module_must`)
             e.option_type_some(e.call(e.mb.types_eresult(), render_t(e, e.fld(e.v("k"), "meta_t")))),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )
@@ -12717,6 +12722,7 @@ def module(e):
             "m",
             e.tup(),
             e.option_type_some(e.fld(e.v("k"), "mod_t")),
+            e.mb.opt_none_type(),
             e.stage(in_(e, "m")),
         )
     )
@@ -12726,6 +12732,7 @@ def module(e):
             "meta",
             e.fld(e.v("k"), "meta_t"),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "meta", e.v("arg"))),
         )
     )
@@ -12735,6 +12742,7 @@ def module(e):
             "null",
             e.tup(),
             e.option_type_some(e.mb.eval_value()),
+            e.mb.opt_none_type(),
             e.stage(_kglobal(e, e.s("null"), _kptr(e, e.lower_v("void")), False)),
         )
     )
@@ -12744,6 +12752,7 @@ def module(e):
             "cstr",
             str_(e),
             e.option_type_some(e.mb.eval_value()),
+            e.mb.opt_none_type(),
             e.stage(
                 _kglobal(
                     e,
@@ -12762,6 +12771,7 @@ def module(e):
             "siphash_key",
             e.tup(),
             e.option_type_some(e.mb.eval_value()),
+            e.mb.opt_none_type(),
             e.stage(
                 target_mb.lower_wrap(
                     e,

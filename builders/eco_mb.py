@@ -175,11 +175,11 @@ class EcoMb:
             ),
         )
 
-    def method_impl(self, object_builder, name, arg, ret, staged_body):
+    def method_impl(self, object_builder, name, arg, ret, exception_type, staged_body):
         return self.call_m(
             self.call_m(object_builder, "func", self.mb.str(name)),
             "impl",
-            self.rec(p("arg", arg), p("ret", ret), p("impl_body", staged_body)),
+            self.rec(p("arg", arg), p("ret", ret), p("impl_body", staged_body), p("exception_type", exception_type)),
         )
 
     def object_impl(self, object_builder, inner):
