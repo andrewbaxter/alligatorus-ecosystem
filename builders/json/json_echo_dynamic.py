@@ -57,11 +57,13 @@ def _host(builder):
     out.append(builder.let("status", builder.int_of(0)))
     out.append(builder.let("err", builder.int_of(0)))
 
-    def method(v, name, *args):
-        return builder.call_method(builder.use(v), name, args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(value, name, *arguments):
+        return builder.call_method(
+            builder.use(value), name, arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
-    def piece(name, *args):
-        return builder.entry(name, method("w", name, *args) if args else method("w", name, builder.tuple()))
+    def piece(name, *arguments):
+        return builder.entry(name, method("w", name, *arguments) if arguments else method("w", name, builder.tuple()))
 
     out.append(
         builder.module_builder.labeled(

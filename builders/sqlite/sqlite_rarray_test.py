@@ -63,70 +63,77 @@ def module(builder, mode=APP):
             )
         )
 
-    def lo(name):
+    def lowered(name):
         return builder.lower(builder.use(name))
 
-    def sq(name):
+    def sqlite_field(name):
         return builder.lower(builder.field(builder.use("sq"), name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lowered("t_i32"))
 
-    def i64(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i64"))
+    def i64(value):
+        return builder.module_builder.as_(builder.number(value), lowered("t_i64"))
 
     def text(name):
-        return builder.module_builder.as_(builder.call(lo(name), builder.tuple()), sq("bytes_of"))
+        return builder.module_builder.as_(builder.call(lowered(name), builder.tuple()), sqlite_field("bytes_of"))
 
-    def call(name, *args):
-        return builder.call(sq(name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def call(name, *arguments):
+        return builder.call(sqlite_field(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
-    def ra(name, *args):
+    def array_table_call(name, *arguments):
         return builder.call(
             builder.lower(builder.field(builder.use("rarray"), name)),
-            args[0] if len(args) == 1 else builder.tuple(*args),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
-    def rm(name, *args):
+    def array_module_call(name, *arguments):
         return builder.call(
-            builder.lower(builder.field(builder.use("ra"), name)), args[0] if len(args) == 1 else builder.tuple(*args)
+            builder.lower(builder.field(builder.use("ra"), name)),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
     check = fails_check(builder)
 
-    def typed(st, type_name):
+    def typed(statement, type_name):
         """Checks `typeof` of the row's value is `type_name`: column 1 of `s_typed` is its datatype code."""
-        return check(builder.equal(call("column_int64", builder.use(st), i32(1)), sq("type_" + type_name)))
+        return check(
+            builder.equal(call("column_int64", builder.use(statement), i32(1)), sqlite_field("type_" + type_name))
+        )
 
-    def bytes_are(got, value):
+    def bytes_are(received, value):
         """Checks, one per byte and the length, that the bytes `got` (bound) are the text `value`."""
         raw = value.encode()
-        lens = [check(builder.equal(builder.field(builder.use(got), "len"), builder.number(len(raw))))]
+        lens = [check(builder.equal(builder.field(builder.use(received), "len"), builder.number(len(raw))))]
         return lens + [
             check(
-                builder.equal(builder.call(builder.field(builder.use(got), "at"), builder.number(i)), builder.number(b))
+                builder.equal(
+                    builder.call(builder.field(builder.use(received), "at"), builder.number(i)), builder.number(byte)
+                )
             )
-            for i, b in enumerate(raw)
+            for i, byte in enumerate(raw)
         ]
 
-    db = builder.use("db")
+    database = builder.use("db")
     checks = [
-        builder.let("db", call("open", text("s_mem"), sq("open_readwrite"))),
-        rm("register", db),
+        builder.let("db", call("open", text("s_mem"), sqlite_field("open_readwrite"))),
+        array_module_call("register", database),
         # rusqlite's test_array_module
-        builder.let("ints_v", ra("values_new", builder.tuple())),
-        *[ra("push_int64", builder.use("ints_v"), i64(n)) for n in [1, 2, 3, 4]],
-        builder.let("ints", ra("new", builder.call(builder.field(builder.use("ints_v"), "move"), builder.tuple()))),
-        check(builder.equal(ra("len", builder.use("ints")), builder.number(4))),
-        check(builder.equal(ra("refs", builder.use("ints")), builder.number(1))),
-        builder.let("st", call("prepare", db, text("s_value"))),
-        rm("bind_array", builder.use("st"), i32(1), builder.use("ints")),
-        check(builder.equal(ra("refs", builder.use("ints")), builder.number(2))),
+        builder.let("ints_v", array_table_call("values_new", builder.tuple())),
+        *[array_table_call("push_int64", builder.use("ints_v"), i64(value)) for value in [1, 2, 3, 4]],
+        builder.let(
+            "ints", array_table_call("new", builder.call(builder.field(builder.use("ints_v"), "move"), builder.tuple()))
+        ),
+        check(builder.equal(array_table_call("len", builder.use("ints")), builder.number(4))),
+        check(builder.equal(array_table_call("refs", builder.use("ints")), builder.number(1))),
+        builder.let("st", call("prepare", database, text("s_value"))),
+        array_module_call("bind_array", builder.use("st"), i32(1), builder.use("ints")),
+        check(builder.equal(array_table_call("refs", builder.use("ints")), builder.number(2))),
     ]
-    for n in [1, 2, 3, 4]:
+    for value in [1, 2, 3, 4]:
         checks += [
             check(call("step", builder.use("st"))),
-            check(builder.equal(call("column_int64", builder.use("st"), i32(0)), builder.number(n))),
+            check(builder.equal(call("column_int64", builder.use("st"), i32(0)), builder.number(value))),
         ]
     checks += [
         check(builder.not_(call("step", builder.use("st")))),
@@ -136,96 +143,111 @@ def module(builder, mode=APP):
         check(builder.equal(call("column_int64", builder.use("st"), i32(0)), builder.number(1))),
         call("reset", builder.use("st")),
         call("clear_bindings", builder.use("st")),
-        check(builder.equal(ra("refs", builder.use("ints")), builder.number(1))),
+        check(builder.equal(array_table_call("refs", builder.use("ints")), builder.number(1))),
         # with no array bound (NULL), and with a parameter holding an integer: no rows
         check(builder.not_(call("step", builder.use("st")))),
         call("reset", builder.use("st")),
         call("bind_int64", builder.use("st"), i32(1), i64(7)),
         check(builder.not_(call("step", builder.use("st")))),
         # no array argument: no rows
-        builder.let("bare", call("prepare", db, text("s_bare"))),
+        builder.let("bare", call("prepare", database, text("s_bare"))),
         check(builder.not_(call("step", builder.use("bare")))),
         # reals
-        builder.let("reals_v", ra("values_new", builder.tuple())),
-        ra(
+        builder.let("reals_v", array_table_call("values_new", builder.tuple())),
+        array_table_call(
             "push_double",
             builder.use("reals_v"),
             builder.module_builder.as_(builder.number(1.5), builder.field(builder.lower(builder.use("llvm")), "f64")),
         ),
-        ra(
+        array_table_call(
             "push_double",
             builder.use("reals_v"),
             builder.module_builder.as_(builder.number(-2.25), builder.field(builder.lower(builder.use("llvm")), "f64")),
         ),
-        builder.let("reals", ra("new", builder.call(builder.field(builder.use("reals_v"), "move"), builder.tuple()))),
-        builder.let("sr", call("prepare", db, text("s_typed"))),
-        rm("bind_array", builder.use("sr"), i32(1), builder.use("reals")),
+        builder.let(
+            "reals",
+            array_table_call("new", builder.call(builder.field(builder.use("reals_v"), "move"), builder.tuple())),
+        ),
+        builder.let("sr", call("prepare", database, text("s_typed"))),
+        array_module_call("bind_array", builder.use("sr"), i32(1), builder.use("reals")),
         check(call("step", builder.use("sr"))),
-        check(builder.equal(call("column_type", builder.use("sr"), i32(0)), sq("type_float"))),
+        check(builder.equal(call("column_type", builder.use("sr"), i32(0)), sqlite_field("type_float"))),
         check(builder.equal(call("column_double", builder.use("sr"), i32(0)), builder.number(1.5))),
         typed("sr", "float"),
         check(call("step", builder.use("sr"))),
         check(builder.equal(call("column_double", builder.use("sr"), i32(0)), builder.number(-2.25))),
         check(builder.not_(call("step", builder.use("sr")))),
         # texts, the empty one included
-        builder.let("texts_v", ra("values_new", builder.tuple())),
-        ra("push_text", builder.use("texts_v"), text("s_ab")),
-        ra("push_text", builder.use("texts_v"), text("s_empty")),
-        builder.let("texts", ra("new", builder.call(builder.field(builder.use("texts_v"), "move"), builder.tuple()))),
-        builder.let("stx", call("prepare", db, text("s_typed"))),
-        rm("bind_array", builder.use("stx"), i32(1), builder.use("texts")),
+        builder.let("texts_v", array_table_call("values_new", builder.tuple())),
+        array_table_call("push_text", builder.use("texts_v"), text("s_ab")),
+        array_table_call("push_text", builder.use("texts_v"), text("s_empty")),
+        builder.let(
+            "texts",
+            array_table_call("new", builder.call(builder.field(builder.use("texts_v"), "move"), builder.tuple())),
+        ),
+        builder.let("stx", call("prepare", database, text("s_typed"))),
+        array_module_call("bind_array", builder.use("stx"), i32(1), builder.use("texts")),
         check(call("step", builder.use("stx"))),
         builder.let("t0", call("column_text", builder.use("stx"), i32(0))),
         *bytes_are("t0", "ab"),
         typed("stx", "text"),
         check(call("step", builder.use("stx"))),
-        check(builder.equal(call("column_type", builder.use("stx"), i32(0)), sq("type_text"))),
+        check(builder.equal(call("column_type", builder.use("stx"), i32(0)), sqlite_field("type_text"))),
         check(builder.equal(builder.field(call("column_text", builder.use("stx"), i32(0)), "len"), builder.number(0))),
         check(builder.not_(call("step", builder.use("stx")))),
         # NULLs
-        builder.let("nulls_v", ra("values_new", builder.tuple())),
-        ra("push_null", builder.use("nulls_v")),
-        ra("push_null", builder.use("nulls_v")),
-        builder.let("nulls", ra("new", builder.call(builder.field(builder.use("nulls_v"), "move"), builder.tuple()))),
-        builder.let("sn", call("prepare", db, text("s_typed"))),
-        rm("bind_array", builder.use("sn"), i32(1), builder.use("nulls")),
+        builder.let("nulls_v", array_table_call("values_new", builder.tuple())),
+        array_table_call("push_null", builder.use("nulls_v")),
+        array_table_call("push_null", builder.use("nulls_v")),
+        builder.let(
+            "nulls",
+            array_table_call("new", builder.call(builder.field(builder.use("nulls_v"), "move"), builder.tuple())),
+        ),
+        builder.let("sn", call("prepare", database, text("s_typed"))),
+        array_module_call("bind_array", builder.use("sn"), i32(1), builder.use("nulls")),
         check(call("step", builder.use("sn"))),
-        check(builder.equal(call("column_type", builder.use("sn"), i32(0)), sq("type_null"))),
+        check(builder.equal(call("column_type", builder.use("sn"), i32(0)), sqlite_field("type_null"))),
         typed("sn", "null"),
         check(call("step", builder.use("sn"))),
-        check(builder.equal(call("column_type", builder.use("sn"), i32(0)), sq("type_null"))),
+        check(builder.equal(call("column_type", builder.use("sn"), i32(0)), sqlite_field("type_null"))),
         check(builder.not_(call("step", builder.use("sn")))),
         # blobs, the empty one included
-        builder.let("blobs_v", ra("values_new", builder.tuple())),
-        ra("push_blob", builder.use("blobs_v"), text("s_xyz")),
-        ra("push_blob", builder.use("blobs_v"), text("s_empty")),
-        builder.let("blobs", ra("new", builder.call(builder.field(builder.use("blobs_v"), "move"), builder.tuple()))),
-        builder.let("sb", call("prepare", db, text("s_typed"))),
-        rm("bind_array", builder.use("sb"), i32(1), builder.use("blobs")),
+        builder.let("blobs_v", array_table_call("values_new", builder.tuple())),
+        array_table_call("push_blob", builder.use("blobs_v"), text("s_xyz")),
+        array_table_call("push_blob", builder.use("blobs_v"), text("s_empty")),
+        builder.let(
+            "blobs",
+            array_table_call("new", builder.call(builder.field(builder.use("blobs_v"), "move"), builder.tuple())),
+        ),
+        builder.let("sb", call("prepare", database, text("s_typed"))),
+        array_module_call("bind_array", builder.use("sb"), i32(1), builder.use("blobs")),
         check(call("step", builder.use("sb"))),
-        check(builder.equal(call("column_type", builder.use("sb"), i32(0)), sq("type_blob"))),
+        check(builder.equal(call("column_type", builder.use("sb"), i32(0)), sqlite_field("type_blob"))),
         builder.let("b0", call("column_blob", builder.use("sb"), i32(0))),
         *bytes_are("b0", "xyz"),
         typed("sb", "blob"),
         check(call("step", builder.use("sb"))),
-        check(builder.equal(call("column_type", builder.use("sb"), i32(0)), sq("type_blob"))),
+        check(builder.equal(call("column_type", builder.use("sb"), i32(0)), sqlite_field("type_blob"))),
         check(builder.equal(builder.field(call("column_blob", builder.use("sb"), i32(0)), "len"), builder.number(0))),
         check(builder.not_(call("step", builder.use("sb")))),
         # mixed elements, in order
-        builder.let("mixed_v", ra("values_new", builder.tuple())),
-        ra("push_int64", builder.use("mixed_v"), i64(-9)),
-        ra("push_text", builder.use("mixed_v"), text("s_xyz")),
-        ra("push_null", builder.use("mixed_v")),
-        ra(
+        builder.let("mixed_v", array_table_call("values_new", builder.tuple())),
+        array_table_call("push_int64", builder.use("mixed_v"), i64(-9)),
+        array_table_call("push_text", builder.use("mixed_v"), text("s_xyz")),
+        array_table_call("push_null", builder.use("mixed_v")),
+        array_table_call(
             "push_double",
             builder.use("mixed_v"),
             builder.module_builder.as_(builder.number(0.5), builder.field(builder.lower(builder.use("llvm")), "f64")),
         ),
-        ra("push_blob", builder.use("mixed_v"), text("s_ab")),
-        builder.let("mixed", ra("new", builder.call(builder.field(builder.use("mixed_v"), "move"), builder.tuple()))),
-        check(builder.equal(ra("len", builder.use("mixed")), builder.number(5))),
-        builder.let("sm", call("prepare", db, text("s_typed"))),
-        rm("bind_array", builder.use("sm"), i32(1), builder.use("mixed")),
+        array_table_call("push_blob", builder.use("mixed_v"), text("s_ab")),
+        builder.let(
+            "mixed",
+            array_table_call("new", builder.call(builder.field(builder.use("mixed_v"), "move"), builder.tuple())),
+        ),
+        check(builder.equal(array_table_call("len", builder.use("mixed")), builder.number(5))),
+        builder.let("sm", call("prepare", database, text("s_typed"))),
+        array_module_call("bind_array", builder.use("sm"), i32(1), builder.use("mixed")),
         check(call("step", builder.use("sm"))),
         check(builder.equal(call("column_int64", builder.use("sm"), i32(0)), builder.number(-9))),
         typed("sm", "integer"),
@@ -239,15 +261,17 @@ def module(builder, mode=APP):
         typed("sm", "blob"),
         check(builder.not_(call("step", builder.use("sm")))),
         # the empty array
-        builder.let("none_v", ra("values_new", builder.tuple())),
-        builder.let("none", ra("new", builder.call(builder.field(builder.use("none_v"), "move"), builder.tuple()))),
-        check(builder.equal(ra("len", builder.use("none")), builder.number(0))),
-        builder.let("se", call("prepare", db, text("s_value"))),
-        rm("bind_array", builder.use("se"), i32(1), builder.use("none")),
+        builder.let("none_v", array_table_call("values_new", builder.tuple())),
+        builder.let(
+            "none", array_table_call("new", builder.call(builder.field(builder.use("none_v"), "move"), builder.tuple()))
+        ),
+        check(builder.equal(array_table_call("len", builder.use("none")), builder.number(0))),
+        builder.let("se", call("prepare", database, text("s_value"))),
+        array_module_call("bind_array", builder.use("se"), i32(1), builder.use("none")),
         check(builder.not_(call("step", builder.use("se")))),
         # rowid counts from 1
-        builder.let("sid", call("prepare", db, text("s_rowid"))),
-        rm("bind_array", builder.use("sid"), i32(1), builder.use("reals")),
+        builder.let("sid", call("prepare", database, text("s_rowid"))),
+        array_module_call("bind_array", builder.use("sid"), i32(1), builder.use("reals")),
         check(call("step", builder.use("sid"))),
         check(builder.equal(call("column_int64", builder.use("sid"), i32(0)), builder.number(1))),
         check(call("step", builder.use("sid"))),
@@ -255,16 +279,18 @@ def module(builder, mode=APP):
         check(builder.equal(call("column_double", builder.use("sid"), i32(1)), builder.number(-2.25))),
         check(builder.not_(call("step", builder.use("sid")))),
         # one array bound to two statements: two more references
-        check(builder.equal(ra("refs", builder.use("reals")), builder.number(3))),
+        check(builder.equal(array_table_call("refs", builder.use("reals")), builder.number(3))),
         # in a where clause
-        call("exec", db, text("s_schema")),
-        builder.let("keys_v", ra("values_new", builder.tuple())),
-        ra("push_int64", builder.use("keys_v"), i64(4)),
-        ra("push_int64", builder.use("keys_v"), i64(2)),
-        ra("push_int64", builder.use("keys_v"), i64(9)),
-        builder.let("keys", ra("new", builder.call(builder.field(builder.use("keys_v"), "move"), builder.tuple()))),
-        builder.let("sin", call("prepare", db, text("s_in"))),
-        rm("bind_array", builder.use("sin"), i32(1), builder.use("keys")),
+        call("exec", database, text("s_schema")),
+        builder.let("keys_v", array_table_call("values_new", builder.tuple())),
+        array_table_call("push_int64", builder.use("keys_v"), i64(4)),
+        array_table_call("push_int64", builder.use("keys_v"), i64(2)),
+        array_table_call("push_int64", builder.use("keys_v"), i64(9)),
+        builder.let(
+            "keys", array_table_call("new", builder.call(builder.field(builder.use("keys_v"), "move"), builder.tuple()))
+        ),
+        builder.let("sin", call("prepare", database, text("s_in"))),
+        array_module_call("bind_array", builder.use("sin"), i32(1), builder.use("keys")),
         check(call("step", builder.use("sin"))),
         builder.let("n0", call("column_text", builder.use("sin"), i32(0))),
         check(
@@ -283,7 +309,7 @@ def module(builder, mode=APP):
             builder.sequence(*checks),
             (
                 "err",
-                lo("t_i32"),
+                lowered("t_i32"),
                 builder.module_builder.set(
                     builder.use("fails"), builder.module_builder.operator_add(builder.use("err"), builder.number(100))
                 ),

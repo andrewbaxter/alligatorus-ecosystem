@@ -107,7 +107,7 @@ from ..target_mb import errors_type, loc_type, module_fail
 
 FILE = "executor-uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
-SERVICE_LEN = 6
+SERVICE_LENGTH = 6
 # fcntl's F_GETFD and open's flags (Linux)
 F_GETFD = 1
 O_RDONLY = 0
@@ -138,7 +138,7 @@ _STATE = [
     ("detached", "t_i32"),
     ("stdio_held", "t_i32"),
 ]
-_OP = [
+_OPERATION = [
     ("task", "t_pv"),
     ("req", "t_pv"),
     ("aux", "t_pv"),
@@ -170,71 +170,75 @@ _FILE = [("fd", "t_i32"), ("ops", "t_i32"), ("closing", "t_i32")]
 _WATCH = [("handle", "t_pv"), ("op", "t_pv"), ("count", "t_i32"), ("signum", "t_i32"), ("status", "t_i32")]
 
 
-def _buf_data(k, b):
+def _buffer_data(kit, buffer):
     """The bytes of the buffer handle `b` (a vec's: a borrow's under value), a `ptr(u8)`."""
-    return k.cast(k.builder.module_builder.field(b, k.lo("vec_data_key")), "t_pu8")
+    return kit.cast(kit.builder.module_builder.field(buffer, kit.lo("vec_data_key")), "t_pu8")
 
 
-def _buf_n(k, b):
+def _buffer_length(kit, buffer):
     """The byte count of the buffer handle `b`, a usize."""
-    return k.num(k.builder.field(b, "len"), "t_usize")
+    return kit.num(kit.builder.field(buffer, "len"), "t_usize")
 
 
-def _span(k, b, at, len_):
+def _span(kit, buffer, at, length):
     """The bytes of the buffer handle `b` from `at`, `len_` of them: a range past its end traps."""
-    return k.call("ex_buf_span", _buf_data(k, b), _buf_n(k, b), at, len_)
+    return kit.call("ex_buf_span", _buffer_data(kit, buffer), _buffer_length(kit, buffer), at, length)
 
 
 # (name, parameters (name, a resource kind: stream, buf, event, addrs; `text`, a borrowed byte vec the operation copies
 # at once, so it holds no loan on it; or a type binding), the pending value's fields (field, parameter), its operation
 # from the parameters): the pending constructors. Every pending value also holds its operation, `o`.
-PENDING_FNS = [
+PENDING_FUNCTIONS = [
     (
         "read",
         [("s", "stream"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize")],
         [("s", "s"), ("b", "b")],
-        lambda k, v: k.call("ex_read_start", v("s"), _span(k, v("b"), v("at"), v("len")), v("len")),
+        lambda kit, use: kit.call("ex_read_start", use("s"), _span(kit, use("b"), use("at"), use("len")), use("len")),
     ),
     (
         "read_within",
         [("s", "stream"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize"), ("ms", "t_u64")],
         [("s", "s"), ("b", "b")],
-        lambda k, v: k.call(
+        lambda kit, use: kit.call(
             "ex_op_arm",
-            k.call("ex_read_start", v("s"), _span(k, v("b"), v("at"), v("len")), v("len")),
-            v("ms"),
+            kit.call("ex_read_start", use("s"), _span(kit, use("b"), use("at"), use("len")), use("len")),
+            use("ms"),
         ),
     ),
     (
         "event_wait",
         [("ev", "event")],
         [("ev", "ev")],
-        lambda k, v: k.call("ex_event_wait_start", v("ev")),
+        lambda kit, use: kit.call("ex_event_wait_start", use("ev")),
     ),
     (
         "accept",
         [("l", "stream"), ("c", "stream")],
         [("s", "l"), ("c", "c")],
-        lambda k, v: k.call("ex_accept_start", v("l"), v("c")),
+        lambda kit, use: kit.call("ex_accept_start", use("l"), use("c")),
     ),
     (
         "fs_read",
         [("file", "file_ref"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize"), ("offset", "t_i64")],
         [("b", "b")],
-        lambda k, v: k.call("ex_fs_read_start", v("file"), _span(k, v("b"), v("at"), v("len")), v("len"), v("offset")),
+        lambda kit, use: kit.call(
+            "ex_fs_read_start", use("file"), _span(kit, use("b"), use("at"), use("len")), use("len"), use("offset")
+        ),
     ),
     (
         "fs_realpath",
         [("path", "text"), ("b", "buf")],
         [("b", "b")],
-        lambda k, v: k.call("ex_fs_realpath_start", v("path_in"), _buf_data(k, v("b")), _buf_n(k, v("b"))),
+        lambda kit, use: kit.call(
+            "ex_fs_realpath_start", use("path_in"), _buffer_data(kit, use("b")), _buffer_length(kit, use("b"))
+        ),
     ),
     (
         "tcp_connect",
         [("s", "stream"), ("a", "addrs"), ("i", "t_usize"), ("ms", "t_u64")],
         [("s", "s"), ("a", "a")],
-        lambda k, v: k.call(
-            "ex_op_arm", k.call("ex_connect_start", v("s"), k.call("ex_addr_at", v("a"), v("i"))), v("ms")
+        lambda kit, use: kit.call(
+            "ex_op_arm", kit.call("ex_connect_start", use("s"), kit.call("ex_addr_at", use("a"), use("i"))), use("ms")
         ),
     ),
 ]
@@ -302,9 +306,9 @@ EXPORTS = [
 
 
 def module(builder):
-    k = Kit(builder)
+    kit = Kit(builder)
     top = []
-    k.bind(top)
+    kit.bind(top)
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
@@ -329,17 +333,17 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("t_sockname", k.struct_t("ex.sockname", [("len", "t_i32"), ("sa", "t_sa_block")])))
+    top.append(builder.let("t_sockname", kit.struct_t("ex.sockname", [("len", "t_i32"), ("sa", "t_sa_block")])))
     for name, fields in [
         ("task", _TASK),
         ("exec", _STATE),
-        ("op", _OP),
+        ("op", _OPERATION),
         ("stream", _STREAM),
         ("file", _FILE),
         ("watch", _WATCH),
     ]:
-        top.append(builder.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
-        top.append(builder.let("t_p_" + name, k.ptr_t("t_" + name)))
+        top.append(builder.let("t_" + name, kit.struct_t("uv_exec." + name, fields)))
+        top.append(builder.let("t_p_" + name, kit.ptr_t("t_" + name)))
     # buffers: byte vecs (their handle and adopting types for the operations holding one)
     top.append(builder.let("buf_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
     for name, part in [("buf_t", "type"), ("buf_ref", "ref"), ("buf_mut", "mut"), ("buf_new_empty", "new")]:
@@ -359,7 +363,7 @@ def module(builder):
     top.append(builder.let("buf_raw", builder.field(builder.use("buf_parts"), "raw")))
     top.append(builder.let("buf_own", builder.field(builder.use("buf_parts"), "own")))
     # events: shared records (shared-llvm.atz's element: values.atz's size and alignment)
-    top.append(builder.let("t_event", k.record_t(_EVENT)))
+    top.append(builder.let("t_event", kit.record_t(_EVENT)))
     top.append(
         builder.let("event_r", builder.call(builder.field(builder.use("shared"), "type"), builder.use("t_event")))
     )
@@ -378,105 +382,108 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
-    top.append(builder.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
-    top.append(builder.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
-    top.append(builder.let("ddrop_fn_t", k.fn_t(["t_pv"], "t_void")))
-    k.global_(top, "ex_state", "t_exec")
-    top.append(builder.let("t_pi32", k.ptr_t("t_i32")))
-    k.text(top, "s_port_fmt", "%d")
+    top.append(builder.let("resume_fn_t", kit.fn_t(["t_pv"], "t_i1")))
+    top.append(builder.let("destroy_fn_t", kit.fn_t(["t_pv"], "t_void")))
+    top.append(builder.let("cancel_fn_t", kit.fn_t(["t_p_op"], "t_void")))
+    top.append(builder.let("ddrop_fn_t", kit.fn_t(["t_pv"], "t_void")))
+    kit.global_(top, "ex_state", "t_exec")
+    top.append(builder.let("t_pi32", kit.ptr_t("t_i32")))
+    kit.text(top, "s_port_fmt", "%d")
 
-    v = builder.use
-    seq = builder.sequence
+    use = builder.use
+    sequence = builder.sequence
     let = builder.let
 
-    def uv(name, *args):
-        return k.lib("uv", name, *args)
+    def uv_call(name, *arguments):
+        return kit.lib("uv", name, *arguments)
 
-    def c(name, *args):
-        return k.lib("c", name, *args)
+    def libc_call(name, *arguments):
+        return kit.lib("c", name, *arguments)
 
-    def kon(name):
-        return k.lof("uv", name)
+    def uv_constant(name):
+        return kit.lof("uv", name)
 
     def state(name):
-        return k.fld(k.gptr("ex_state"), name)
+        return kit.fld(kit.gptr("ex_state"), name)
 
-    def task(t, name):
-        return k.fld(k.cast(t, "t_p_task"), name)
+    def task(task_pointer, name):
+        return kit.fld(kit.cast(task_pointer, "t_p_task"), name)
 
-    op = k.fld
-    stream = k.fld
-    watch = k.fld
+    operation_field = kit.fld
+    stream = kit.fld
+    watch = kit.fld
 
-    def as_op(ptr):
-        return k.cast(ptr, "t_p_op")
+    def as_op(pointer):
+        return kit.cast(pointer, "t_p_op")
 
-    def as_stream(ptr):
-        return k.cast(ptr, "t_p_stream")
+    def as_stream(pointer):
+        return kit.cast(pointer, "t_p_stream")
 
     def raw(owned):
         """The under value of a borrow of an owned value."""
-        return tm.sys_raw(builder, owned, k.lof("destructor", "raw_key"))
+        return tm.sys_raw(builder, owned, kit.lof("destructor", "raw_key"))
 
-    def sizeof(ptr_ty):
-        return k.sizeof(k.lo(ptr_ty))
+    def size_of(pointer_type):
+        return kit.sizeof(kit.lo(pointer_type))
 
     def trap():
-        return builder.call(k.lof("llvm", "trap"), builder.tuple())
+        return builder.call(kit.lof("llvm", "trap"), builder.tuple())
 
     def checked(status):
         """A libuv status the executor has nowhere to report: a failure is a bug (a handle on a live loop
         initializes), so it traps."""
-        return k.if_(k.lt(status, builder.number(0)), trap())
+        return kit.if_(kit.lt(status, builder.number(0)), trap())
 
-    def malloc(size):
+    def allocate(size):
         """`size` bytes from libc, or a trap when the allocation fails (target_mb's one allocate-or-trap)."""
-        return tm.allocate_or_trap(builder, c("malloc", size), k.lof("llvm", "ptr_to_int"), k.lo("t_isize"), trap())
+        return tm.allocate_or_trap(
+            builder, libc_call("malloc", size), kit.lof("llvm", "ptr_to_int"), kit.lo("t_isize"), trap()
+        )
 
-    def free(ptr):
-        return c("free", ptr)
+    def free(pointer):
+        return libc_call("free", pointer)
 
     def loop():
         return call("ex_loop")
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(value):
+        return kit.num(value, "t_i32")
 
     def true():
-        return builder.module_builder.as_(builder.boolean(True), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(True), kit.lo("t_i1"))
 
     def false():
-        return builder.module_builder.as_(builder.boolean(False), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(False), kit.lo("t_i1"))
 
-    def call(f, *args):
-        return k.call(f, *args) if args else k.call(f, builder.tuple())
+    def call(function, *arguments):
+        return kit.call(function, *arguments) if arguments else kit.call(function, builder.tuple())
 
-    def incr(place, by):
-        return k.set(place, k.add(place, builder.number(by)))
+    def increment(place, by):
+        return kit.set(place, kit.add(place, builder.number(by)))
 
-    def not_null(ptr):
-        return builder.not_(k.is_null(ptr))
+    def not_null(pointer):
+        return builder.not_(kit.is_null(pointer))
 
     # libuv's loop on first use, the standard descriptors held first: one the process was started without is
     # /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only), so its use still fails with EBADF as a
     # closed one's does, and no descriptor libuv or the app opens takes its number (libuv refuses to close one)
-    k.text(top, "s_dev_null", "/dev/null")
-    k.dep(
+    kit.text(top, "s_dev_null", "/dev/null")
+    kit.dep(
         top,
         "ex_loop",
         [],
         [],
         "t_pv",
-        k.if_(
-            k.eq(state("stdio_held"), builder.number(0)),
-            k.set(state("stdio_held"), i32(1)),
+        kit.if_(
+            kit.eq(state("stdio_held"), builder.number(0)),
+            kit.set(state("stdio_held"), i32(1)),
             *[
-                k.if_(
-                    k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), builder.number(0)),
-                    k.if_(
-                        k.ne(
-                            c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), builder.number(fd)
+                kit.if_(
+                    kit.lt(kit.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), builder.number(0)),
+                    kit.if_(
+                        kit.ne(
+                            libc_call("open", kit.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)),
+                            builder.number(fd),
                         ),
                         trap(),
                     ),
@@ -484,9 +491,9 @@ def module(builder):
                 for fd in range(3)
             ],
         ),
-        k.ret(uv("uv_default_loop", builder.tuple())),
+        kit.ret(uv_call("uv_default_loop", builder.tuple())),
     )
-    k.dep(top, "ex_now", [], [], "t_u64", k.ret(uv("uv_now", loop())))
+    kit.dep(top, "ex_now", [], [], "t_u64", kit.ret(uv_call("uv_now", loop())))
 
     # --- owned types ---
     def owned(name, under, destroy):
@@ -504,376 +511,392 @@ def module(builder):
         top.append(builder.let(name + "_ref", builder.field(builder.use(name + "_r"), "ref")))
 
     # --- tasks ---
-    k.dep(
+    kit.dep(
         top,
         "ex_wake",
         ["t"],
         ["t_pv"],
         "t_void",
-        k.if_(k.is_null(v("t")), k.ret()),
+        kit.if_(kit.is_null(use("t")), kit.ret()),
         # Tasks being destroyed are not run again.
-        k.if_(k.ne(state("stopping"), builder.number(0)), k.ret()),
-        k.if_(k.ne(task(v("t"), "queued"), builder.number(0)), k.ret()),
-        k.set(task(v("t"), "queued"), i32(1)),
-        k.set(task(v("t"), "next"), k.null()),
-        k.if_else(
-            k.is_null(state("tail")),
-            k.set(state("head"), v("t")),
-            k.set(task(state("tail"), "next"), v("t")),
+        kit.if_(kit.ne(state("stopping"), builder.number(0)), kit.ret()),
+        kit.if_(kit.ne(task(use("t"), "queued"), builder.number(0)), kit.ret()),
+        kit.set(task(use("t"), "queued"), i32(1)),
+        kit.set(task(use("t"), "next"), kit.null()),
+        kit.if_else(
+            kit.is_null(state("tail")),
+            kit.set(state("head"), use("t")),
+            kit.set(task(state("tail"), "next"), use("t")),
         ),
-        k.set(state("tail"), v("t")),
+        kit.set(state("tail"), use("t")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_spawn",
         ["frame", "resume", "destroy"],
         ["t_pv", "t_pv", "t_pv"],
         "t_void",
-        let("t", malloc(sizeof("t_p_task"))),
-        k.set(task(v("t"), "resume"), v("resume")),
-        k.set(task(v("t"), "destroy"), v("destroy")),
-        k.set(task(v("t"), "frame"), v("frame")),
-        k.set(task(v("t"), "next"), k.null()),
-        k.set(task(v("t"), "queued"), i32(0)),
-        k.set(task(v("t"), "all_prev"), k.null()),
-        k.set(task(v("t"), "all_next"), state("all")),
-        k.if_(not_null(state("all")), k.set(task(state("all"), "all_prev"), v("t"))),
-        k.set(state("all"), v("t")),
-        incr(state("live"), 1),
-        call("ex_wake", v("t")),
+        let("t", allocate(size_of("t_p_task"))),
+        kit.set(task(use("t"), "resume"), use("resume")),
+        kit.set(task(use("t"), "destroy"), use("destroy")),
+        kit.set(task(use("t"), "frame"), use("frame")),
+        kit.set(task(use("t"), "next"), kit.null()),
+        kit.set(task(use("t"), "queued"), i32(0)),
+        kit.set(task(use("t"), "all_prev"), kit.null()),
+        kit.set(task(use("t"), "all_next"), state("all")),
+        kit.if_(not_null(state("all")), kit.set(task(state("all"), "all_prev"), use("t"))),
+        kit.set(state("all"), use("t")),
+        increment(state("live"), 1),
+        call("ex_wake", use("t")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_task_end",
         ["t"],
         ["t_pv"],
         "t_void",
-        let("n", task(v("t"), "all_next")),
-        let("p", task(v("t"), "all_prev")),
-        k.if_(not_null(v("n")), k.set(task(v("n"), "all_prev"), v("p"))),
-        k.if_else(not_null(v("p")), k.set(task(v("p"), "all_next"), v("n")), k.set(state("all"), v("n"))),
-        free(task(v("t"), "frame")),
-        free(v("t")),
-        incr(state("live"), -1),
+        let("n", task(use("t"), "all_next")),
+        let("p", task(use("t"), "all_prev")),
+        kit.if_(not_null(use("n")), kit.set(task(use("n"), "all_prev"), use("p"))),
+        kit.if_else(not_null(use("p")), kit.set(task(use("p"), "all_next"), use("n")), kit.set(state("all"), use("n"))),
+        free(task(use("t"), "frame")),
+        free(use("t")),
+        increment(state("live"), -1),
     )
-    k.dep(top, "ex_stop", [], [], "t_void", k.set(state("stop"), i32(1)))
+    kit.dep(top, "ex_stop", [], [], "t_void", kit.set(state("stop"), i32(1)))
 
     # --- operations ---
-    k.dep(
+    kit.dep(
         top,
         "ex_op_new",
         ["req_size"],
         ["t_usize"],
         "t_p_op",
-        let("o", as_op(malloc(sizeof("t_p_op")))),
-        k.set(op(v("o"), "task"), k.null()),
-        k.set(op(v("o"), "req"), malloc(v("req_size"))),
-        k.set(op(v("o"), "aux"), k.null()),
-        k.set(op(v("o"), "data"), k.null()),
-        k.set(op(v("o"), "target"), k.null()),
-        k.set(op(v("o"), "cancel"), k.null()),
-        k.set(op(v("o"), "ctx"), k.null()),
-        k.set(op(v("o"), "timer"), k.null()),
-        k.set(op(v("o"), "next"), k.null()),
-        k.set(op(v("o"), "ddrop"), k.null()),
-        k.set(op(v("o"), "cap"), k.num(0, "t_usize")),
-        k.set(op(v("o"), "off"), k.num(0, "t_usize")),
-        k.set(op(v("o"), "done"), i32(0)),
-        k.set(op(v("o"), "abandoned"), i32(0)),
-        k.set(op(v("o"), "timed"), i32(0)),
-        k.set(op(v("o"), "result"), k.num(0, "t_i64")),
-        k.ret(v("o")),
+        let("o", as_op(allocate(size_of("t_p_op")))),
+        kit.set(operation_field(use("o"), "task"), kit.null()),
+        kit.set(operation_field(use("o"), "req"), allocate(use("req_size"))),
+        kit.set(operation_field(use("o"), "aux"), kit.null()),
+        kit.set(operation_field(use("o"), "data"), kit.null()),
+        kit.set(operation_field(use("o"), "target"), kit.null()),
+        kit.set(operation_field(use("o"), "cancel"), kit.null()),
+        kit.set(operation_field(use("o"), "ctx"), kit.null()),
+        kit.set(operation_field(use("o"), "timer"), kit.null()),
+        kit.set(operation_field(use("o"), "next"), kit.null()),
+        kit.set(operation_field(use("o"), "ddrop"), kit.null()),
+        kit.set(operation_field(use("o"), "cap"), kit.num(0, "t_usize")),
+        kit.set(operation_field(use("o"), "off"), kit.num(0, "t_usize")),
+        kit.set(operation_field(use("o"), "done"), i32(0)),
+        kit.set(operation_field(use("o"), "abandoned"), i32(0)),
+        kit.set(operation_field(use("o"), "timed"), i32(0)),
+        kit.set(operation_field(use("o"), "result"), kit.num(0, "t_i64")),
+        kit.ret(use("o")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_free",
         ["o"],
         ["t_p_op"],
         "t_void",
-        free(op(v("o"), "req")),
-        k.if_(not_null(op(v("o"), "aux")), free(op(v("o"), "aux"))),
+        free(operation_field(use("o"), "req")),
+        kit.if_(not_null(operation_field(use("o"), "aux")), free(operation_field(use("o"), "aux"))),
         # `data` is the operation's: plain bytes, or an owned value it drops through `ddrop`
-        k.if_else(
-            k.is_null(op(v("o"), "ddrop")),
-            k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
-            builder.call(k.fn_of(op(v("o"), "ddrop"), "ddrop_fn_t"), op(v("o"), "data")),
+        kit.if_else(
+            kit.is_null(operation_field(use("o"), "ddrop")),
+            kit.if_(not_null(operation_field(use("o"), "data")), free(operation_field(use("o"), "data"))),
+            builder.call(
+                kit.fn_of(operation_field(use("o"), "ddrop"), "ddrop_fn_t"), operation_field(use("o"), "data")
+            ),
         ),
-        free(k.cast(v("o"), "t_pv")),
+        free(kit.cast(use("o"), "t_pv")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_timer_closed",
         ["h"],
         ["t_pv"],
         "t_void",
-        free(v("h")),
-        incr(state("detached"), -1),
+        free(use("h")),
+        increment(state("detached"), -1),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_disarm",
         ["o"],
         ["t_p_op"],
         "t_void",
-        let("t", op(v("o"), "timer")),
-        k.if_(k.is_null(v("t")), k.ret()),
-        k.set(op(v("o"), "timer"), k.null()),
-        incr(state("detached"), 1),
-        uv("uv_close", v("t"), k.fn_ptr("ex_timer_closed")),
+        let("t", operation_field(use("o"), "timer")),
+        kit.if_(kit.is_null(use("t")), kit.ret()),
+        kit.set(operation_field(use("o"), "timer"), kit.null()),
+        increment(state("detached"), 1),
+        uv_call("uv_close", use("t"), kit.fn_ptr("ex_timer_closed")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_finish",
         ["o", "result"],
         ["t_p_op", "t_i64"],
         "t_void",
-        call("ex_op_disarm", v("o")),
+        call("ex_op_disarm", use("o")),
         # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
-        k.if_(
-            k.ne(op(v("o"), "abandoned"), builder.number(0)),
-            incr(state("detached"), -1),
-            call("ex_op_free", v("o")),
-            k.ret(),
+        kit.if_(
+            kit.ne(operation_field(use("o"), "abandoned"), builder.number(0)),
+            increment(state("detached"), -1),
+            call("ex_op_free", use("o")),
+            kit.ret(),
         ),
-        k.set(op(v("o"), "result"), v("result")),
-        k.set(op(v("o"), "done"), i32(1)),
-        call("ex_wake", op(v("o"), "task")),
+        kit.set(operation_field(use("o"), "result"), use("result")),
+        kit.set(operation_field(use("o"), "done"), i32(1)),
+        call("ex_wake", operation_field(use("o"), "task")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_done",
         ["o"],
         ["t_p_op"],
         "t_i1",
-        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), k.ret(true())),
-        k.if_(k.ne(op(v("o"), "timed"), builder.number(0)), k.ret(true())),
-        k.set(op(v("o"), "task"), state("current")),
-        k.ret(false()),
+        kit.if_(kit.ne(operation_field(use("o"), "done"), builder.number(0)), kit.ret(true())),
+        kit.if_(kit.ne(operation_field(use("o"), "timed"), builder.number(0)), kit.ret(true())),
+        kit.set(operation_field(use("o"), "task"), state("current")),
+        kit.ret(false()),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_take",
         ["o"],
         ["t_p_op"],
         "t_i64",
-        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), k.ret(op(v("o"), "result"))),
-        k.ret(k.numc(kon("e_timedout"), "t_i64")),
+        kit.if_(
+            kit.ne(operation_field(use("o"), "done"), builder.number(0)), kit.ret(operation_field(use("o"), "result"))
+        ),
+        kit.ret(kit.numc(uv_constant("e_timedout"), "t_i64")),
     )
     # The deadline of an operation: past `ms` it is ready, its outcome `uv.e_timedout`, and releasing it (as awaiting
     # does) cancels what is still running.
-    k.dep(
+    kit.dep(
         top,
         "ex_on_op_timer",
         ["h"],
         ["t_pv"],
         "t_void",
-        let("o", as_op(uv("uv_handle_get_data", v("h")))),
-        call("ex_op_disarm", v("o")),
-        k.set(op(v("o"), "timed"), i32(1)),
-        call("ex_wake", op(v("o"), "task")),
+        let("o", as_op(uv_call("uv_handle_get_data", use("h")))),
+        call("ex_op_disarm", use("o")),
+        kit.set(operation_field(use("o"), "timed"), i32(1)),
+        call("ex_wake", operation_field(use("o"), "task")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_arm",
         ["o", "ms"],
         ["t_p_op", "t_u64"],
         "t_p_op",
-        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), k.ret(v("o"))),
+        kit.if_(kit.ne(operation_field(use("o"), "done"), builder.number(0)), kit.ret(use("o"))),
         # a deadline already set is replaced
-        call("ex_op_disarm", v("o")),
-        let("h", malloc(uv("uv_handle_size", kon("handle_timer")))),
-        checked(uv("uv_timer_init", loop(), v("h"))),
-        uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "timer"), v("h")),
-        checked(uv("uv_timer_start", v("h"), k.fn_ptr("ex_on_op_timer"), v("ms"), k.num(0, "t_u64"))),
-        k.ret(v("o")),
+        call("ex_op_disarm", use("o")),
+        let("h", allocate(uv_call("uv_handle_size", uv_constant("handle_timer")))),
+        checked(uv_call("uv_timer_init", loop(), use("h"))),
+        uv_call("uv_handle_set_data", use("h"), kit.cast(use("o"), "t_pv")),
+        kit.set(operation_field(use("o"), "timer"), use("h")),
+        checked(uv_call("uv_timer_start", use("h"), kit.fn_ptr("ex_on_op_timer"), use("ms"), kit.num(0, "t_u64"))),
+        kit.ret(use("o")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_op_release",
         ["o"],
         ["t_p_op"],
         "t_void",
-        call("ex_op_disarm", v("o")),
-        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), call("ex_op_free", v("o")), k.ret()),
-        k.set(op(v("o"), "abandoned"), i32(1)),
-        incr(state("detached"), 1),
-        let("c", op(v("o"), "cancel")),
-        k.if_(
-            not_null(v("c")),
-            k.set(op(v("o"), "cancel"), k.null()),
-            builder.call(k.fn_of(v("c"), "cancel_fn_t"), v("o")),
+        call("ex_op_disarm", use("o")),
+        kit.if_(kit.ne(operation_field(use("o"), "done"), builder.number(0)), call("ex_op_free", use("o")), kit.ret()),
+        kit.set(operation_field(use("o"), "abandoned"), i32(1)),
+        increment(state("detached"), 1),
+        let("c", operation_field(use("o"), "cancel")),
+        kit.if_(
+            not_null(use("c")),
+            kit.set(operation_field(use("o"), "cancel"), kit.null()),
+            builder.call(kit.fn_of(use("c"), "cancel_fn_t"), use("o")),
         ),
     )
-    owned("op", "t_p_op", call("ex_op_release", v("self")))
-    k.dep(
+    owned("op", "t_p_op", call("ex_op_release", use("self")))
+    kit.dep(
         top,
         "ex_timeout",
         ["o", "ms"],
         ["op_t", "t_u64"],
         "op_t",
-        call("ex_op_arm", raw(v("o")), v("ms")),
-        k.ret(builder.call(builder.field(v("o"), "move"), builder.tuple())),
+        call("ex_op_arm", raw(use("o")), use("ms")),
+        kit.ret(builder.call(builder.field(use("o"), "move"), builder.tuple())),
     )
-    k.dep(top, "ex_op_ready", ["or"], ["op_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
-    k.dep(top, "ex_op_take_ref", ["or"], ["op_ref"], "t_i64", k.ret(call("ex_op_take", raw(v("or")))))
+    kit.dep(top, "ex_op_ready", ["or"], ["op_ref"], "t_i1", kit.ret(call("ex_op_done", raw(use("or")))))
+    kit.dep(top, "ex_op_take_ref", ["or"], ["op_ref"], "t_i64", kit.ret(call("ex_op_take", raw(use("or")))))
     # An operation's outcome that is a byte count (a read's, a write's: a libuv `ssize_t` result or the length
     # written) as a length: the one conversion from the signed outcome, lossless once the errors (negative) are
     # excluded; a negative one is a bug (the caller checks the outcome first), so it traps.
-    k.dep(
+    kit.dep(
         top,
         "ex_count",
         ["n"],
         ["t_i64"],
         "t_usize",
-        k.if_(k.lt(v("n"), builder.number(0)), trap()),
-        k.ret(k.wrap(v("n"), "t_usize")),
+        kit.if_(kit.lt(use("n"), builder.number(0)), trap()),
+        kit.ret(kit.wrap(use("n"), "t_usize")),
     )
 
-    def own_op(o):
-        return builder.module_builder.as_(o, k.lo("own_op"))
+    def own_op(operation):
+        return builder.module_builder.as_(operation, kit.lo("own_op"))
 
     # A buffer is vec-llvm.atz's byte vec: every range into it is checked against its length. The executor reaches
     # its bytes through the vec's handle (a borrow's under value, `raw`), never past the call that borrows it but for
     # a pending value, whose loan keeps the buffer in place.
-    k.dep(
+    kit.dep(
         top,
         "ex_buf_new",
         ["len"],
         ["t_usize"],
         "buf_t",
-        let("b", builder.call(k.lo("buf_new_empty"), builder.tuple())),
-        k.m(v("b"), "zeroed", v("len")),
-        k.ret(builder.call(builder.field(v("b"), "move"), builder.tuple())),
+        let("b", builder.call(kit.lo("buf_new_empty"), builder.tuple())),
+        kit.m(use("b"), "zeroed", use("len")),
+        kit.ret(builder.call(builder.field(use("b"), "move"), builder.tuple())),
     )
     # A text (a borrowed byte vec) copied NUL-terminated for a libuv call, an owned buffer the call's body holds while
     # libuv copies it (every libuv call taking a text copies it before returning); `ex_text_whole(z)` says whether the
     # copy reads as all of the text: a NUL byte inside it is refused (`uv.e_inval`) rather than cutting the text.
-    k.dep(
+    kit.dep(
         top,
         "ex_text_z",
         ["br"],
         ["buf_ref"],
         "buf_t",
-        let("src", raw(v("br"))),
-        let("n", _buf_n(k, v("src"))),
-        let("z", builder.call(k.lo("buf_new_empty"), builder.tuple())),
-        k.m(v("z"), "zeroed", k.add(v("n"), builder.number(1))),
+        let("src", raw(use("br"))),
+        let("n", _buffer_length(kit, use("src"))),
+        let("z", builder.call(kit.lo("buf_new_empty"), builder.tuple())),
+        kit.m(use("z"), "zeroed", kit.add(use("n"), builder.number(1))),
         # an empty vec may have no data pointer, which memcpy must not be given
-        k.if_(
-            k.gt(v("n"), builder.number(0)),
-            c("memcpy", k.cast(_buf_data(k, v("z")), "t_pv"), k.cast(_buf_data(k, v("src")), "t_pv"), v("n")),
+        kit.if_(
+            kit.gt(use("n"), builder.number(0)),
+            libc_call(
+                "memcpy",
+                kit.cast(_buffer_data(kit, use("z")), "t_pv"),
+                kit.cast(_buffer_data(kit, use("src")), "t_pv"),
+                use("n"),
+            ),
         ),
-        k.ret(builder.call(builder.field(v("z"), "move"), builder.tuple())),
+        kit.ret(builder.call(builder.field(use("z"), "move"), builder.tuple())),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_text_whole",
         ["z"],
         ["buf_ref"],
         "t_i1",
-        let("zr", raw(v("z"))),
-        k.ret(k.eq(c("strlen", _buf_data(k, v("zr"))), k.sub(_buf_n(k, v("zr")), builder.number(1)))),
+        let("zr", raw(use("z"))),
+        kit.ret(
+            kit.eq(
+                libc_call("strlen", _buffer_data(kit, use("zr"))),
+                kit.sub(_buffer_length(kit, use("zr")), builder.number(1)),
+            )
+        ),
     )
     # The bytes `data` (the `n` of a buffer) from `at`, `len` of them: a range past the end is a bug.
-    k.dep(
+    kit.dep(
         top,
         "ex_buf_span",
         ["data", "n", "at", "len"],
         ["t_pu8", "t_usize", "t_usize", "t_usize"],
         "t_pu8",
-        k.if_(k.gt(v("at"), v("n")), trap()),
-        k.if_(k.gt(v("len"), k.sub(v("n"), v("at"))), trap()),
-        k.ret(k.add(v("data"), v("at"))),
+        kit.if_(kit.gt(use("at"), use("n")), trap()),
+        kit.if_(kit.gt(use("len"), kit.sub(use("n"), use("at"))), trap()),
+        kit.ret(kit.add(use("data"), use("at"))),
     )
 
-    def span(b, at, len_):
-        return _span(k, b, at, len_)
+    def span(buffer, at, length):
+        return _span(kit, buffer, at, length)
 
-    def finish(o, result):
-        return call("ex_op_finish", o, k.numc(result, "t_i64"))
+    def finish(operation, result):
+        return call("ex_op_finish", operation, kit.numc(result, "t_i64"))
 
     def started(status, *undo):
         """After a libuv call starting the operation `o`: a failure to start runs `undo` and completes it at once."""
-        return seq(let("st", status), k.if_(k.lt(v("st"), builder.number(0)), *undo, finish(v("o"), v("st"))))
+        return sequence(
+            let("st", status), kit.if_(kit.lt(use("st"), builder.number(0)), *undo, finish(use("o"), use("st")))
+        )
 
-    def buf_aux(base, len_):
+    def buffer_auxiliary(base, length):
         """Statements: `o`'s one-element uv_buf array over `base` (a `ptr(u8)`) and `len_`, bound as `b`."""
         return [
-            let("b", k.cast(malloc(sizeof("t_p_uv_buf")), "t_p_uv_buf")),
-            k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
-            k.set(k.fld(v("b"), "base"), base),
-            k.set(k.fld(v("b"), "len"), len_),
+            let("b", kit.cast(allocate(size_of("t_p_uv_buf")), "t_p_uv_buf")),
+            kit.set(operation_field(use("o"), "aux"), kit.cast(use("b"), "t_pv")),
+            kit.set(kit.fld(use("b"), "base"), base),
+            kit.set(kit.fld(use("b"), "len"), length),
         ]
 
-    def copied_space(len_):
+    def copied_space(length):
         """Statements: `len_` heap bytes the operation `o` owns, bound as `copy`."""
-        return [let("copy", malloc(len_)), k.set(op(v("o"), "data"), v("copy"))]
+        return [let("copy", allocate(length)), kit.set(operation_field(use("o"), "data"), use("copy"))]
 
-    def copied(data, len_):
+    def copied(data, length):
         """Statements: a heap copy of `len_` bytes at `data` the operation `o` owns, bound as `copy`."""
         return [
-            let("copy", malloc(len_)),
-            c("memcpy", v("copy"), k.cast(data, "t_pv"), len_),
-            k.set(op(v("o"), "data"), v("copy")),
+            let("copy", allocate(length)),
+            libc_call("memcpy", use("copy"), kit.cast(data, "t_pv"), length),
+            kit.set(operation_field(use("o"), "data"), use("copy")),
         ]
 
-    def handle_op(name, params, param_types, kind, init, start, cb):
+    def handle_op(name, parameters, parameter_types, kind, initialize, start, callback):
         """An operation over a one-shot handle of `kind` (`o.req`, its data the operation): `init(h)` initializes it,
         `start(h)` starts it (a libuv status), `cb` (the handle's callback: its parameters after the handle, their
         types, its statements) closes it, and the operation completes once libuv has closed it, with the stored
         result; releasing it pending closes it at once."""
-        k.dep(
+        kit.dep(
             top,
             name + "_closed",
             ["h"],
             ["t_pv"],
             "t_void",
-            let("o", as_op(uv("uv_handle_get_data", v("h")))),
-            finish(v("o"), op(v("o"), "result")),
+            let("o", as_op(uv_call("uv_handle_get_data", use("h")))),
+            finish(use("o"), operation_field(use("o"), "result")),
         )
-        cb_params, cb_types, cb_body = cb
-        k.dep(
+        callback_parameters, callback_types, callback_body = callback
+        kit.dep(
             top,
             "ex_on_" + name[3:],
-            ["h"] + cb_params,
-            ["t_pv"] + cb_types,
+            ["h"] + callback_parameters,
+            ["t_pv"] + callback_types,
             "t_void",
-            *cb_body,
-            k.set(op(as_op(uv("uv_handle_get_data", v("h"))), "cancel"), k.null()),
-            uv("uv_close", v("h"), k.fn_ptr(name + "_closed")),
+            *callback_body,
+            kit.set(operation_field(as_op(uv_call("uv_handle_get_data", use("h"))), "cancel"), kit.null()),
+            uv_call("uv_close", use("h"), kit.fn_ptr(name + "_closed")),
         )
-        k.dep(
+        kit.dep(
             top,
             name + "_cancel",
             ["o"],
             ["t_p_op"],
             "t_void",
-            uv("uv_close", op(v("o"), "req"), k.fn_ptr(name + "_closed")),
+            uv_call("uv_close", operation_field(use("o"), "req"), kit.fn_ptr(name + "_closed")),
         )
-        k.dep(
+        kit.dep(
             top,
             name,
-            params,
-            param_types,
+            parameters,
+            parameter_types,
             "op_t",
-            let("o", call("ex_op_new", uv("uv_handle_size", kon(kind)))),
-            let("h", op(v("o"), "req")),
+            let("o", call("ex_op_new", uv_call("uv_handle_size", uv_constant(kind)))),
+            let("h", operation_field(use("o"), "req")),
             # a handle that does not initialize (a signal's pipe: no descriptor) never starts: the operation fails
             # at once, its memory the operation's
-            let("ist", init(v("h"))),
-            k.if_(k.lt(v("ist"), builder.number(0)), finish(v("o"), v("ist")), k.ret(own_op(v("o")))),
-            uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
-            let("st", start(v("h"))),
-            k.if_else(
-                k.lt(v("st"), builder.number(0)),
-                seq(
-                    k.set(op(v("o"), "result"), k.numc(v("st"), "t_i64")),
-                    uv("uv_close", v("h"), k.fn_ptr(name + "_closed")),
+            let("ist", initialize(use("h"))),
+            kit.if_(kit.lt(use("ist"), builder.number(0)), finish(use("o"), use("ist")), kit.ret(own_op(use("o")))),
+            uv_call("uv_handle_set_data", use("h"), kit.cast(use("o"), "t_pv")),
+            let("st", start(use("h"))),
+            kit.if_else(
+                kit.lt(use("st"), builder.number(0)),
+                sequence(
+                    kit.set(operation_field(use("o"), "result"), kit.numc(use("st"), "t_i64")),
+                    uv_call("uv_close", use("h"), kit.fn_ptr(name + "_closed")),
                 ),
-                k.set(op(v("o"), "cancel"), k.fn_ptr(name + "_cancel")),
+                kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr(name + "_cancel")),
             ),
-            k.ret(own_op(v("o"))),
+            kit.ret(own_op(use("o"))),
         )
 
     handle_op(
@@ -881,8 +904,8 @@ def module(builder):
         ["ms"],
         ["t_u64"],
         "handle_timer",
-        lambda h: uv("uv_timer_init", loop(), h),
-        lambda h: uv("uv_timer_start", h, k.fn_ptr("ex_on_sleep"), v("ms"), k.num(0, "t_u64")),
+        lambda handle: uv_call("uv_timer_init", loop(), handle),
+        lambda handle: uv_call("uv_timer_start", handle, kit.fn_ptr("ex_on_sleep"), use("ms"), kit.num(0, "t_u64")),
         ([], [], []),
     )
     handle_op(
@@ -890,828 +913,895 @@ def module(builder):
         ["signum"],
         ["t_i32"],
         "handle_signal",
-        lambda h: uv("uv_signal_init", loop(), h),
-        lambda h: uv("uv_signal_start_oneshot", h, k.fn_ptr("ex_on_signal"), v("signum")),
+        lambda handle: uv_call("uv_signal_init", loop(), handle),
+        lambda handle: uv_call("uv_signal_start_oneshot", handle, kit.fn_ptr("ex_on_signal"), use("signum")),
         (
             ["signum"],
             ["t_i32"],
-            [k.set(op(as_op(uv("uv_handle_get_data", v("h"))), "result"), k.numc(v("signum"), "t_i64"))],
+            [
+                kit.set(
+                    operation_field(as_op(uv_call("uv_handle_get_data", use("h"))), "result"),
+                    kit.numc(use("signum"), "t_i64"),
+                )
+            ],
         ),
     )
 
     # --- events: one flag, as many owners as tasks share it (shared-llvm.atz: the last owner frees it); a pending
     # wait holds its waiter's owner at level 0, so the last owner never drops under a wait. The flag and the waiting
     # operation change through any owner: the executor writes the shared element in place (single-threaded). ---
-    def ev(h, name):
+    def event_field(handle, name):
         """The place of the field `name` of the event the handle `h` (a shared block's) holds."""
-        return builder.field(builder.call(builder.field(h, "get"), builder.tuple()), name)
+        return builder.field(builder.call(builder.field(handle, "get"), builder.tuple()), name)
 
-    k.dep(
+    kit.dep(
         top,
         "ex_event_new",
         [],
         [],
         "event_t",
-        k.ret(builder.call(k.lo("event_new_shared"), k.make("t_event", flag=i32(0), op=k.null()))),
+        kit.ret(builder.call(kit.lo("event_new_shared"), kit.make("t_event", flag=i32(0), op=kit.null()))),
     )
     # A pending wait's operation holds the event's handle (`o.ctx`): the waiter's loan keeps the event alive.
-    k.dep(
+    kit.dep(
         top,
         "ex_event_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.set(ev(builder.module_builder.as_(op(v("o"), "ctx"), k.lo("event_raw")), "op"), k.null()),
-        finish(v("o"), kon("e_canceled")),
+        kit.set(
+            event_field(builder.module_builder.as_(operation_field(use("o"), "ctx"), kit.lo("event_raw")), "op"),
+            kit.null(),
+        ),
+        finish(use("o"), uv_constant("e_canceled")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_event_set",
         ["er"],
         ["event_ref"],
         "t_void",
-        let("h", raw(v("er"))),
-        let("o", ev(v("h"), "op")),
-        k.if_(k.is_null(v("o")), k.set(ev(v("h"), "flag"), i32(1)), k.ret()),
-        k.set(ev(v("h"), "op"), k.null()),
-        finish(as_op(v("o")), k.num(0, "t_i64")),
+        let("h", raw(use("er"))),
+        let("o", event_field(use("h"), "op")),
+        kit.if_(kit.is_null(use("o")), kit.set(event_field(use("h"), "flag"), i32(1)), kit.ret()),
+        kit.set(event_field(use("h"), "op"), kit.null()),
+        finish(as_op(use("o")), kit.num(0, "t_i64")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_event_wait_start",
         ["h"],
         ["event_raw"],
         "t_p_op",
-        let("o", call("ex_op_new", k.num(0, "t_usize"))),
-        k.if_(not_null(ev(v("h"), "op")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
-        k.if_(
-            k.ne(ev(v("h"), "flag"), builder.number(0)),
-            k.set(ev(v("h"), "flag"), i32(0)),
-            finish(v("o"), k.num(0, "t_i64")),
-            k.ret(v("o")),
+        let("o", call("ex_op_new", kit.num(0, "t_usize"))),
+        kit.if_(not_null(event_field(use("h"), "op")), finish(use("o"), uv_constant("e_busy")), kit.ret(use("o"))),
+        kit.if_(
+            kit.ne(event_field(use("h"), "flag"), builder.number(0)),
+            kit.set(event_field(use("h"), "flag"), i32(0)),
+            finish(use("o"), kit.num(0, "t_i64")),
+            kit.ret(use("o")),
         ),
-        k.set(ev(v("h"), "op"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "ctx"), v("h")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_event_cancel")),
-        k.ret(v("o")),
+        kit.set(event_field(use("h"), "op"), kit.cast(use("o"), "t_pv")),
+        kit.set(operation_field(use("o"), "ctx"), use("h")),
+        kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_event_cancel")),
+        kit.ret(use("o")),
     )
 
     # --- signal watches ---
-    def as_watch(ptr):
-        return k.cast(ptr, "t_p_watch")
+    def as_watch(pointer):
+        return kit.cast(pointer, "t_p_watch")
 
-    k.dep(
+    kit.dep(
         top,
         "ex_watch_closed",
         ["h"],
         ["t_pv"],
         "t_void",
-        free(uv("uv_handle_get_data", v("h"))),
-        free(v("h")),
-        incr(state("detached"), -1),
+        free(uv_call("uv_handle_get_data", use("h"))),
+        free(use("h")),
+        increment(state("detached"), -1),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_watch_drop",
         ["w"],
         ["t_p_watch"],
         "t_void",
-        let("o", watch(v("w"), "op")),
-        k.if_(not_null(v("o")), k.set(watch(v("w"), "op"), k.null()), finish(as_op(v("o")), kon("e_canceled"))),
-        k.if_(
-            k.lt(watch(v("w"), "status"), builder.number(0)),
-            free(watch(v("w"), "handle")),
-            free(k.cast(v("w"), "t_pv")),
-            k.ret(),
+        let("o", watch(use("w"), "op")),
+        kit.if_(
+            not_null(use("o")),
+            kit.set(watch(use("w"), "op"), kit.null()),
+            finish(as_op(use("o")), uv_constant("e_canceled")),
         ),
-        incr(state("detached"), 1),
-        uv("uv_close", watch(v("w"), "handle"), k.fn_ptr("ex_watch_closed")),
+        kit.if_(
+            kit.lt(watch(use("w"), "status"), builder.number(0)),
+            free(watch(use("w"), "handle")),
+            free(kit.cast(use("w"), "t_pv")),
+            kit.ret(),
+        ),
+        increment(state("detached"), 1),
+        uv_call("uv_close", watch(use("w"), "handle"), kit.fn_ptr("ex_watch_closed")),
     )
-    owned("signal_watch", "t_p_watch", call("ex_watch_drop", v("self")))
-    k.dep(
+    owned("signal_watch", "t_p_watch", call("ex_watch_drop", use("self")))
+    kit.dep(
         top,
         "ex_on_watch",
         ["h", "signum"],
         ["t_pv", "t_i32"],
         "t_void",
-        let("w", as_watch(uv("uv_handle_get_data", v("h")))),
-        let("o", watch(v("w"), "op")),
-        k.if_(k.is_null(v("o")), incr(watch(v("w"), "count"), 1), k.ret()),
-        k.set(watch(v("w"), "op"), k.null()),
-        finish(as_op(v("o")), v("signum")),
+        let("w", as_watch(uv_call("uv_handle_get_data", use("h")))),
+        let("o", watch(use("w"), "op")),
+        kit.if_(kit.is_null(use("o")), increment(watch(use("w"), "count"), 1), kit.ret()),
+        kit.set(watch(use("w"), "op"), kit.null()),
+        finish(as_op(use("o")), use("signum")),
     )
     # A watch whose handle does not initialize (a signal's pipe: no descriptor) reports that status on every
     # `signal_next`; its handle memory goes with the watch (nothing to close).
-    k.dep(
+    kit.dep(
         top,
         "ex_signal_watch_new",
         ["signum"],
         ["t_i32"],
         "signal_watch_t",
-        let("w", as_watch(malloc(sizeof("t_p_watch")))),
-        let("h", malloc(uv("uv_handle_size", kon("handle_signal")))),
-        k.set(watch(v("w"), "handle"), v("h")),
-        k.set(watch(v("w"), "op"), k.null()),
-        k.set(watch(v("w"), "count"), i32(0)),
-        k.set(watch(v("w"), "signum"), v("signum")),
-        k.set(watch(v("w"), "status"), uv("uv_signal_init", loop(), v("h"))),
-        k.if_(
-            k.ge(watch(v("w"), "status"), builder.number(0)),
-            uv("uv_handle_set_data", v("h"), k.cast(v("w"), "t_pv")),
-            k.set(watch(v("w"), "status"), uv("uv_signal_start", v("h"), k.fn_ptr("ex_on_watch"), v("signum"))),
+        let("w", as_watch(allocate(size_of("t_p_watch")))),
+        let("h", allocate(uv_call("uv_handle_size", uv_constant("handle_signal")))),
+        kit.set(watch(use("w"), "handle"), use("h")),
+        kit.set(watch(use("w"), "op"), kit.null()),
+        kit.set(watch(use("w"), "count"), i32(0)),
+        kit.set(watch(use("w"), "signum"), use("signum")),
+        kit.set(watch(use("w"), "status"), uv_call("uv_signal_init", loop(), use("h"))),
+        kit.if_(
+            kit.ge(watch(use("w"), "status"), builder.number(0)),
+            uv_call("uv_handle_set_data", use("h"), kit.cast(use("w"), "t_pv")),
+            kit.set(
+                watch(use("w"), "status"),
+                uv_call("uv_signal_start", use("h"), kit.fn_ptr("ex_on_watch"), use("signum")),
+            ),
         ),
-        k.ret(builder.module_builder.as_(v("w"), k.lo("own_signal_watch"))),
+        kit.ret(builder.module_builder.as_(use("w"), kit.lo("own_signal_watch"))),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_watch_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.set(watch(as_watch(op(v("o"), "ctx")), "op"), k.null()),
-        finish(v("o"), kon("e_canceled")),
+        kit.set(watch(as_watch(operation_field(use("o"), "ctx")), "op"), kit.null()),
+        finish(use("o"), uv_constant("e_canceled")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_signal_next",
         ["wr"],
         ["signal_watch_ref"],
         "op_t",
-        let("w", raw(v("wr"))),
-        let("o", call("ex_op_new", k.num(0, "t_usize"))),
-        k.if_(
-            k.lt(watch(v("w"), "status"), builder.number(0)),
-            finish(v("o"), watch(v("w"), "status")),
-            k.ret(own_op(v("o"))),
+        let("w", raw(use("wr"))),
+        let("o", call("ex_op_new", kit.num(0, "t_usize"))),
+        kit.if_(
+            kit.lt(watch(use("w"), "status"), builder.number(0)),
+            finish(use("o"), watch(use("w"), "status")),
+            kit.ret(own_op(use("o"))),
         ),
-        k.if_(not_null(watch(v("w"), "op")), finish(v("o"), kon("e_busy")), k.ret(own_op(v("o")))),
-        k.if_(
-            k.gt(watch(v("w"), "count"), builder.number(0)),
-            incr(watch(v("w"), "count"), -1),
-            finish(v("o"), watch(v("w"), "signum")),
-            k.ret(own_op(v("o"))),
+        kit.if_(not_null(watch(use("w"), "op")), finish(use("o"), uv_constant("e_busy")), kit.ret(own_op(use("o")))),
+        kit.if_(
+            kit.gt(watch(use("w"), "count"), builder.number(0)),
+            increment(watch(use("w"), "count"), -1),
+            finish(use("o"), watch(use("w"), "signum")),
+            kit.ret(own_op(use("o"))),
         ),
-        k.set(watch(v("w"), "op"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "ctx"), k.cast(v("w"), "t_pv")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_watch_cancel")),
-        k.ret(own_op(v("o"))),
+        kit.set(watch(use("w"), "op"), kit.cast(use("o"), "t_pv")),
+        kit.set(operation_field(use("o"), "ctx"), kit.cast(use("w"), "t_pv")),
+        kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_watch_cancel")),
+        kit.ret(own_op(use("o"))),
     )
 
     # --- streams ---
-    k.dep(
+    kit.dep(
         top,
         "ex_stream_closed",
         ["h"],
         ["t_pv"],
         "t_void",
-        let("s", uv("uv_handle_get_data", v("h"))),
-        free(v("h")),
-        free(v("s")),
-        incr(state("detached"), -1),
+        let("s", uv_call("uv_handle_get_data", use("h"))),
+        free(use("h")),
+        free(use("s")),
+        increment(state("detached"), -1),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_stream_close",
         ["s"],
         ["t_p_stream"],
         "t_void",
         # libuv never calls back a read or an accept once the handle closes: they complete here.
-        let("r", stream(v("s"), "rop")),
-        k.if_(not_null(v("r")), k.set(stream(v("s"), "rop"), k.null()), finish(as_op(v("r")), kon("e_canceled"))),
-        let("a", stream(v("s"), "aop")),
-        k.if_(not_null(v("a")), k.set(stream(v("s"), "aop"), k.null()), finish(as_op(v("a")), kon("e_canceled"))),
-        incr(state("detached"), 1),
-        uv("uv_close", stream(v("s"), "handle"), k.fn_ptr("ex_stream_closed")),
+        let("r", stream(use("s"), "rop")),
+        kit.if_(
+            not_null(use("r")),
+            kit.set(stream(use("s"), "rop"), kit.null()),
+            finish(as_op(use("r")), uv_constant("e_canceled")),
+        ),
+        let("a", stream(use("s"), "aop")),
+        kit.if_(
+            not_null(use("a")),
+            kit.set(stream(use("s"), "aop"), kit.null()),
+            finish(as_op(use("a")), uv_constant("e_canceled")),
+        ),
+        increment(state("detached"), 1),
+        uv_call("uv_close", stream(use("s"), "handle"), kit.fn_ptr("ex_stream_closed")),
     )
-    owned("stream", "t_p_stream", call("ex_stream_close", v("self")))
-    k.dep(
+    owned("stream", "t_p_stream", call("ex_stream_close", use("self")))
+    kit.dep(
         top,
         "ex_stream_alloc",
         ["handle_size"],
         ["t_usize"],
         "t_p_stream",
-        let("s", as_stream(malloc(sizeof("t_p_stream")))),
-        k.set(stream(v("s"), "handle"), malloc(v("handle_size"))),
-        k.set(stream(v("s"), "rop"), k.null()),
-        k.set(stream(v("s"), "rbuf"), k.null("t_pu8")),
-        k.set(stream(v("s"), "rlen"), k.num(0, "t_usize")),
-        k.set(stream(v("s"), "aop"), k.null()),
-        k.set(stream(v("s"), "conns"), i32(0)),
-        k.set(stream(v("s"), "lstatus"), i32(0)),
-        uv("uv_handle_set_data", stream(v("s"), "handle"), k.cast(v("s"), "t_pv")),
-        k.ret(v("s")),
+        let("s", as_stream(allocate(size_of("t_p_stream")))),
+        kit.set(stream(use("s"), "handle"), allocate(use("handle_size"))),
+        kit.set(stream(use("s"), "rop"), kit.null()),
+        kit.set(stream(use("s"), "rbuf"), kit.null("t_pu8")),
+        kit.set(stream(use("s"), "rlen"), kit.num(0, "t_usize")),
+        kit.set(stream(use("s"), "aop"), kit.null()),
+        kit.set(stream(use("s"), "conns"), i32(0)),
+        kit.set(stream(use("s"), "lstatus"), i32(0)),
+        uv_call("uv_handle_set_data", stream(use("s"), "handle"), kit.cast(use("s"), "t_pv")),
+        kit.ret(use("s")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_tcp_new",
         [],
         [],
         "stream_t",
-        let("s", call("ex_stream_alloc", uv("uv_handle_size", kon("handle_tcp")))),
-        checked(uv("uv_tcp_init", loop(), stream(v("s"), "handle"))),
-        k.ret(builder.module_builder.as_(v("s"), k.lo("own_stream"))),
+        let("s", call("ex_stream_alloc", uv_call("uv_handle_size", uv_constant("handle_tcp")))),
+        checked(uv_call("uv_tcp_init", loop(), stream(use("s"), "handle"))),
+        kit.ret(builder.module_builder.as_(use("s"), kit.lo("own_stream"))),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_pipe_new",
         [],
         [],
         "stream_t",
-        let("s", call("ex_stream_alloc", uv("uv_handle_size", kon("handle_named_pipe")))),
-        checked(uv("uv_pipe_init", loop(), stream(v("s"), "handle"), i32(0))),
-        k.ret(builder.module_builder.as_(v("s"), k.lo("own_stream"))),
+        let("s", call("ex_stream_alloc", uv_call("uv_handle_size", uv_constant("handle_named_pipe")))),
+        checked(uv_call("uv_pipe_init", loop(), stream(use("s"), "handle"), i32(0))),
+        kit.ret(builder.module_builder.as_(use("s"), kit.lo("own_stream"))),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_pipe_open",
         ["sr", "fd"],
         ["stream_ref", "t_i32"],
         "t_i32",
-        k.ret(uv("uv_pipe_open", stream(raw(v("sr")), "handle"), v("fd"))),
+        kit.ret(uv_call("uv_pipe_open", stream(raw(use("sr")), "handle"), use("fd"))),
     )
 
     # writes
-    k.dep(
+    kit.dep(
         top,
         "ex_on_write",
         ["req", "status"],
         ["t_pv", "t_i32"],
         "t_void",
-        finish(as_op(uv("uv_req_get_data", v("req"))), v("status")),
+        finish(as_op(uv_call("uv_req_get_data", use("req"))), use("status")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_write_raw",
         ["s", "data", "len"],
         ["t_p_stream", "t_pu8", "t_usize"],
         "t_p_op",
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
-        *copied(v("data"), v("len")),
-        *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_write")))),
+        *copied(use("data"), use("len")),
+        *buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("len")),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
         started(
-            uv(
+            uv_call(
                 "uv_write",
-                op(v("o"), "req"),
-                stream(v("s"), "handle"),
-                v("b"),
-                k.num(1, "t_u32"),
-                k.fn_ptr("ex_on_write"),
+                operation_field(use("o"), "req"),
+                stream(use("s"), "handle"),
+                use("b"),
+                kit.num(1, "t_u32"),
+                kit.fn_ptr("ex_on_write"),
             )
         ),
-        k.ret(v("o")),
+        kit.ret(use("o")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_write",
         ["sr", "br", "at", "len"],
         ["stream_ref", "buf_ref", "t_usize", "t_usize"],
         "op_t",
-        k.ret(own_op(call("ex_write_raw", raw(v("sr")), span(raw(v("br")), v("at"), v("len")), v("len")))),
+        kit.ret(own_op(call("ex_write_raw", raw(use("sr")), span(raw(use("br")), use("at"), use("len")), use("len")))),
     )
     # A gather write: the ranges' descriptors in `o.aux` (an array of uv_bufs), as much as the stream takes at once
     # written straight from the caller's bytes (`uv_try_write`: nothing of theirs is kept), the rest (all of it while
     # earlier writes are queued, `uv.e_again`) copied into `o.data` and written from there, so the ranges are free
     # once the call returns, as `write`'s buffer is. The outcome is 0 or the error, as a write's.
-    k.dep(
+    kit.dep(
         top,
         "ex_write_gather",
         ["sr", "sp"],
         ["stream_ref", "spans_t"],
         "op_t",
-        let("h", stream(raw(v("sr")), "handle")),
-        let("n", k.num(builder.field(v("sp"), "len"), "t_usize")),
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
-        k.if_(k.eq(v("n"), builder.number(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
-        let("b", k.cast(malloc(k.mul(sizeof("t_p_uv_buf"), v("n"))), "t_p_uv_buf")),
-        k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
-        let("total", k.num(0, "t_usize")),
-        k.for_(
+        let("h", stream(raw(use("sr")), "handle")),
+        let("n", kit.num(builder.field(use("sp"), "len"), "t_usize")),
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_write")))),
+        kit.if_(kit.eq(use("n"), builder.number(0)), finish(use("o"), i32(0)), kit.ret(own_op(use("o")))),
+        let("b", kit.cast(allocate(kit.mul(size_of("t_p_uv_buf"), use("n"))), "t_p_uv_buf")),
+        kit.set(operation_field(use("o"), "aux"), kit.cast(use("b"), "t_pv")),
+        let("total", kit.num(0, "t_usize")),
+        kit.for_(
             "i",
-            k.num(0, "t_usize"),
-            v("n"),
+            kit.num(0, "t_usize"),
+            use("n"),
             "spans",
-            let("pt", builder.call(builder.field(v("sp"), "at"), v("i"))),
-            k.set(k.fld(k.add(v("b"), v("i")), "base"), builder.field(v("pt"), "data")),
-            k.set(k.fld(k.add(v("b"), v("i")), "len"), k.num(builder.field(v("pt"), "len"), "t_usize")),
-            k.set(v("total"), k.add(v("total"), k.num(builder.field(v("pt"), "len"), "t_usize"))),
+            let("pt", builder.call(builder.field(use("sp"), "at"), use("i"))),
+            kit.set(kit.fld(kit.add(use("b"), use("i")), "base"), builder.field(use("pt"), "data")),
+            kit.set(kit.fld(kit.add(use("b"), use("i")), "len"), kit.num(builder.field(use("pt"), "len"), "t_usize")),
+            kit.set(use("total"), kit.add(use("total"), kit.num(builder.field(use("pt"), "len"), "t_usize"))),
         ),
-        k.if_(k.eq(v("total"), builder.number(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
-        let("w", uv("uv_try_write", v("h"), v("b"), k.wrap(v("n"), "t_u32"))),
-        k.if_(k.eq(v("w"), kon("e_again")), k.set(v("w"), i32(0))),
-        k.if_(k.lt(v("w"), builder.number(0)), finish(v("o"), v("w")), k.ret(own_op(v("o")))),
-        let("skip", k.wrap(v("w"), "t_usize")),
-        k.if_(k.eq(v("skip"), v("total")), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        kit.if_(kit.eq(use("total"), builder.number(0)), finish(use("o"), i32(0)), kit.ret(own_op(use("o")))),
+        let("w", uv_call("uv_try_write", use("h"), use("b"), kit.wrap(use("n"), "t_u32"))),
+        kit.if_(kit.eq(use("w"), uv_constant("e_again")), kit.set(use("w"), i32(0))),
+        kit.if_(kit.lt(use("w"), builder.number(0)), finish(use("o"), use("w")), kit.ret(own_op(use("o")))),
+        let("skip", kit.wrap(use("w"), "t_usize")),
+        kit.if_(kit.eq(use("skip"), use("total")), finish(use("o"), i32(0)), kit.ret(own_op(use("o")))),
         # the rest: each range past what was written, in order
-        *copied_space(k.sub(v("total"), v("skip"))),
-        let("off", k.num(0, "t_usize")),
-        k.for_(
+        *copied_space(kit.sub(use("total"), use("skip"))),
+        let("off", kit.num(0, "t_usize")),
+        kit.for_(
             "j",
-            k.num(0, "t_usize"),
-            v("n"),
+            kit.num(0, "t_usize"),
+            use("n"),
             "rest",
-            let("bl", k.fld(k.add(v("b"), v("j")), "len")),
-            k.if_(k.ge(v("skip"), v("bl")), k.set(v("skip"), k.sub(v("skip"), v("bl"))), k.cont("rest")),
-            c(
-                "memcpy",
-                k.cast(k.add(k.cast(v("copy"), "t_pu8"), v("off")), "t_pv"),
-                k.cast(k.add(k.fld(k.add(v("b"), v("j")), "base"), v("skip")), "t_pv"),
-                k.sub(v("bl"), v("skip")),
+            let("bl", kit.fld(kit.add(use("b"), use("j")), "len")),
+            kit.if_(
+                kit.ge(use("skip"), use("bl")), kit.set(use("skip"), kit.sub(use("skip"), use("bl"))), kit.cont("rest")
             ),
-            k.set(v("off"), k.add(v("off"), k.sub(v("bl"), v("skip")))),
-            k.set(v("skip"), k.num(0, "t_usize")),
+            libc_call(
+                "memcpy",
+                kit.cast(kit.add(kit.cast(use("copy"), "t_pu8"), use("off")), "t_pv"),
+                kit.cast(kit.add(kit.fld(kit.add(use("b"), use("j")), "base"), use("skip")), "t_pv"),
+                kit.sub(use("bl"), use("skip")),
+            ),
+            kit.set(use("off"), kit.add(use("off"), kit.sub(use("bl"), use("skip")))),
+            kit.set(use("skip"), kit.num(0, "t_usize")),
         ),
-        k.set(k.fld(v("b"), "base"), k.cast(v("copy"), "t_pu8")),
-        k.set(k.fld(v("b"), "len"), v("off")),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        started(uv("uv_write", op(v("o"), "req"), v("h"), v("b"), k.num(1, "t_u32"), k.fn_ptr("ex_on_write"))),
-        k.ret(own_op(v("o"))),
+        kit.set(kit.fld(use("b"), "base"), kit.cast(use("copy"), "t_pu8")),
+        kit.set(kit.fld(use("b"), "len"), use("off")),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
+        started(
+            uv_call(
+                "uv_write",
+                operation_field(use("o"), "req"),
+                use("h"),
+                use("b"),
+                kit.num(1, "t_u32"),
+                kit.fn_ptr("ex_on_write"),
+            )
+        ),
+        kit.ret(own_op(use("o"))),
     )
     # stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time (`out_cur`), the
     # rest queued in order (`out_head`/`out_tail`, `o.next`); a short write continues from where it stopped (`o.off`
     # of `o.cap`). The completion callback resubmits, so the write stores its address (`out_cb`) for the submit.
-    k.dep(
+    kit.dep(
         top,
         "ex_stdout_submit",
         ["o"],
         ["t_p_op"],
         "t_i32",
-        k.set(state("out_cur"), k.cast(v("o"), "t_pv")),
-        let("b", k.cast(op(v("o"), "aux"), "t_p_uv_buf")),
-        k.set(k.fld(v("b"), "base"), k.add(k.cast(op(v("o"), "data"), "t_pu8"), op(v("o"), "off"))),
-        k.set(k.fld(v("b"), "len"), k.sub(op(v("o"), "cap"), op(v("o"), "off"))),
+        kit.set(state("out_cur"), kit.cast(use("o"), "t_pv")),
+        let("b", kit.cast(operation_field(use("o"), "aux"), "t_p_uv_buf")),
+        kit.set(
+            kit.fld(use("b"), "base"),
+            kit.add(kit.cast(operation_field(use("o"), "data"), "t_pu8"), operation_field(use("o"), "off")),
+        ),
+        kit.set(kit.fld(use("b"), "len"), kit.sub(operation_field(use("o"), "cap"), operation_field(use("o"), "off"))),
         let(
             "st",
-            uv(
+            uv_call(
                 "uv_fs_write",
                 loop(),
-                op(v("o"), "req"),
+                operation_field(use("o"), "req"),
                 i32(1),
-                v("b"),
-                k.num(1, "t_u32"),
-                k.num(-1, "t_i64"),
+                use("b"),
+                kit.num(1, "t_u32"),
+                kit.num(-1, "t_i64"),
                 state("out_cb"),
             ),
         ),
-        k.if_(
-            k.lt(v("st"), builder.number(0)),
-            uv("uv_fs_req_cleanup", op(v("o"), "req")),
-            k.set(state("out_cur"), k.null()),
+        kit.if_(
+            kit.lt(use("st"), builder.number(0)),
+            uv_call("uv_fs_req_cleanup", operation_field(use("o"), "req")),
+            kit.set(state("out_cur"), kit.null()),
         ),
-        k.ret(v("st")),
+        kit.ret(use("st")),
     )
     # The queue runs on until a write is in flight or it is empty.
-    k.dep(
+    kit.dep(
         top,
         "ex_stdout_pump",
         [],
         [],
         "t_void",
-        k.loop(
+        kit.loop(
             "pump",
-            k.if_(not_null(state("out_cur")), k.brk("pump")),
+            kit.if_(not_null(state("out_cur")), kit.brk("pump")),
             let("n", state("out_head")),
-            k.if_(k.is_null(v("n")), k.brk("pump")),
-            k.set(state("out_head"), op(as_op(v("n")), "next")),
-            k.if_(k.is_null(state("out_head")), k.set(state("out_tail"), k.null())),
-            let("st", call("ex_stdout_submit", as_op(v("n")))),
-            k.if_(k.lt(v("st"), builder.number(0)), finish(as_op(v("n")), v("st"))),
+            kit.if_(kit.is_null(use("n")), kit.brk("pump")),
+            kit.set(state("out_head"), operation_field(as_op(use("n")), "next")),
+            kit.if_(kit.is_null(state("out_head")), kit.set(state("out_tail"), kit.null())),
+            let("st", call("ex_stdout_submit", as_op(use("n")))),
+            kit.if_(kit.lt(use("st"), builder.number(0)), finish(as_op(use("n")), use("st"))),
         ),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_stdout",
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", k.numc(uv("uv_fs_get_result", v("req")), "t_i64")),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        k.set(state("out_cur"), k.null()),
-        k.if_else(
-            k.lt(v("r"), builder.number(0)),
-            finish(v("o"), v("r")),
-            seq(
-                k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), call("ex_count", v("r")))),
-                k.if_else(
-                    k.lt(op(v("o"), "off"), op(v("o"), "cap")),
-                    seq(
-                        let("st", call("ex_stdout_submit", v("o"))),
-                        k.if_(k.lt(v("st"), builder.number(0)), finish(v("o"), v("st"))),
+        let("r", kit.numc(uv_call("uv_fs_get_result", use("req")), "t_i64")),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
+        kit.set(state("out_cur"), kit.null()),
+        kit.if_else(
+            kit.lt(use("r"), builder.number(0)),
+            finish(use("o"), use("r")),
+            sequence(
+                kit.set(
+                    operation_field(use("o"), "off"),
+                    kit.add(operation_field(use("o"), "off"), call("ex_count", use("r"))),
+                ),
+                kit.if_else(
+                    kit.lt(operation_field(use("o"), "off"), operation_field(use("o"), "cap")),
+                    sequence(
+                        let("st", call("ex_stdout_submit", use("o"))),
+                        kit.if_(kit.lt(use("st"), builder.number(0)), finish(use("o"), use("st"))),
                     ),
-                    finish(v("o"), k.numc(op(v("o"), "cap"), "t_i64")),
+                    finish(use("o"), kit.numc(operation_field(use("o"), "cap"), "t_i64")),
                 ),
             ),
         ),
         call("ex_stdout_pump"),
     )
     # Released while queued: it leaves the queue; in flight, the write runs on and frees it.
-    k.dep(
+    kit.dep(
         top,
         "ex_stdout_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.if_(k.eq(k.to_int(state("out_cur")), k.to_int(v("o"))), k.ret()),
-        let("prev", k.null()),
+        kit.if_(kit.eq(kit.to_int(state("out_cur")), kit.to_int(use("o"))), kit.ret()),
+        let("prev", kit.null()),
         let("cur", state("out_head")),
-        k.loop(
+        kit.loop(
             "unlink",
-            k.if_(k.is_null(v("cur")), k.brk("unlink")),
-            k.if_(
-                k.eq(k.to_int(v("cur")), k.to_int(v("o"))),
-                k.if_else(
-                    k.is_null(v("prev")),
-                    k.set(state("out_head"), op(v("o"), "next")),
-                    k.set(op(as_op(v("prev")), "next"), op(v("o"), "next")),
+            kit.if_(kit.is_null(use("cur")), kit.brk("unlink")),
+            kit.if_(
+                kit.eq(kit.to_int(use("cur")), kit.to_int(use("o"))),
+                kit.if_else(
+                    kit.is_null(use("prev")),
+                    kit.set(state("out_head"), operation_field(use("o"), "next")),
+                    kit.set(operation_field(as_op(use("prev")), "next"), operation_field(use("o"), "next")),
                 ),
-                k.if_(k.eq(k.to_int(state("out_tail")), k.to_int(v("o"))), k.set(state("out_tail"), v("prev"))),
-                k.brk("unlink"),
+                kit.if_(
+                    kit.eq(kit.to_int(state("out_tail")), kit.to_int(use("o"))), kit.set(state("out_tail"), use("prev"))
+                ),
+                kit.brk("unlink"),
             ),
-            k.set(v("prev"), v("cur")),
-            k.set(v("cur"), op(as_op(v("cur")), "next")),
+            kit.set(use("prev"), use("cur")),
+            kit.set(use("cur"), operation_field(as_op(use("cur")), "next")),
         ),
-        finish(v("o"), kon("e_canceled")),
+        finish(use("o"), uv_constant("e_canceled")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_stdout_raw",
         ["data", "len"],
         ["t_pu8", "t_usize"],
         "op_t",
-        k.set(state("out_cb"), k.fn_ptr("ex_on_stdout")),
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
-        *copied(v("data"), v("len")),
-        *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
-        k.set(op(v("o"), "cap"), v("len")),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_stdout_cancel")),
-        k.if_else(
-            k.is_null(state("out_tail")),
-            k.set(state("out_head"), k.cast(v("o"), "t_pv")),
-            k.set(op(as_op(state("out_tail")), "next"), k.cast(v("o"), "t_pv")),
+        kit.set(state("out_cb"), kit.fn_ptr("ex_on_stdout")),
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_fs")))),
+        *copied(use("data"), use("len")),
+        *buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("len")),
+        kit.set(operation_field(use("o"), "cap"), use("len")),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
+        kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_stdout_cancel")),
+        kit.if_else(
+            kit.is_null(state("out_tail")),
+            kit.set(state("out_head"), kit.cast(use("o"), "t_pv")),
+            kit.set(operation_field(as_op(state("out_tail")), "next"), kit.cast(use("o"), "t_pv")),
         ),
-        k.set(state("out_tail"), k.cast(v("o"), "t_pv")),
+        kit.set(state("out_tail"), kit.cast(use("o"), "t_pv")),
         call("ex_stdout_pump"),
-        k.ret(own_op(v("o"))),
+        kit.ret(own_op(use("o"))),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_stdout_write",
         ["br", "at", "len"],
         ["buf_ref", "t_usize", "t_usize"],
         "op_t",
-        k.ret(call("ex_stdout_raw", span(raw(v("br")), v("at"), v("len")), v("len"))),
+        kit.ret(call("ex_stdout_raw", span(raw(use("br")), use("at"), use("len")), use("len"))),
     )
     # The drop of an owned buffer an operation holds (`o.data`, its `ddrop`): adopted back, dropped.
-    k.dep(
+    kit.dep(
         top,
         "ex_buf_drop",
         ["pb"],
         ["t_pv"],
         "t_void",
-        let("__b", builder.module_builder.as_(builder.module_builder.as_(v("pb"), k.lo("buf_raw")), k.lo("buf_own"))),
+        let(
+            "__b",
+            builder.module_builder.as_(builder.module_builder.as_(use("pb"), kit.lo("buf_raw")), kit.lo("buf_own")),
+        ),
     )
     # A write of an owned buffer: the operation takes it (dropped once libuv is done), so nothing is copied.
-    k.dep(
+    kit.dep(
         top,
         "ex_write_own",
         ["sr", "b", "len"],
         ["stream_ref", "buf_t", "t_usize"],
         "op_t",
-        let("hb", tm.sys_forget(builder, v("b"), k.lof("destructor", "forget_key"))),
-        let("base", span(v("hb"), k.num(0, "t_usize"), v("len"))),
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
-        k.set(op(v("o"), "data"), v("hb")),
-        k.set(op(v("o"), "ddrop"), k.fn_ptr("ex_buf_drop")),
-        *buf_aux(v("base"), v("len")),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        let("hb", tm.sys_forget(builder, use("b"), kit.lof("destructor", "forget_key"))),
+        let("base", span(use("hb"), kit.num(0, "t_usize"), use("len"))),
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_write")))),
+        kit.set(operation_field(use("o"), "data"), use("hb")),
+        kit.set(operation_field(use("o"), "ddrop"), kit.fn_ptr("ex_buf_drop")),
+        *buffer_auxiliary(use("base"), use("len")),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
         started(
-            uv(
+            uv_call(
                 "uv_write",
-                op(v("o"), "req"),
-                stream(raw(v("sr")), "handle"),
-                v("b"),
-                k.num(1, "t_u32"),
-                k.fn_ptr("ex_on_write"),
+                operation_field(use("o"), "req"),
+                stream(raw(use("sr")), "handle"),
+                use("b"),
+                kit.num(1, "t_u32"),
+                kit.fn_ptr("ex_on_write"),
             )
         ),
-        k.ret(own_op(v("o"))),
+        kit.ret(own_op(use("o"))),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_shutdown",
         ["sr"],
         ["stream_ref"],
         "op_t",
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_shutdown")))),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        started(uv("uv_shutdown", op(v("o"), "req"), stream(raw(v("sr")), "handle"), k.fn_ptr("ex_on_write"))),
-        k.ret(own_op(v("o"))),
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_shutdown")))),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
+        started(
+            uv_call(
+                "uv_shutdown",
+                operation_field(use("o"), "req"),
+                stream(raw(use("sr")), "handle"),
+                kit.fn_ptr("ex_on_write"),
+            )
+        ),
+        kit.ret(own_op(use("o"))),
     )
 
-    k.dep(
+    kit.dep(
         top,
         "ex_settle",
         [],
         [],
         "t_void",
-        k.loop(
+        kit.loop(
             "settle",
-            k.if_(
+            kit.if_(
                 builder.module_builder.operator_and(
-                    k.eq(state("detached"), builder.number(0)), k.is_null(state("out_cur"))
+                    kit.eq(state("detached"), builder.number(0)), kit.is_null(state("out_cur"))
                 ),
-                k.brk("settle"),
+                kit.brk("settle"),
             ),
-            k.if_(k.eq(uv("uv_run", loop(), kon("run_once")), builder.number(0)), k.brk("settle")),
+            kit.if_(kit.eq(uv_call("uv_run", loop(), uv_constant("run_once")), builder.number(0)), kit.brk("settle")),
         ),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_run",
         [],
         [],
         "t_i32",
         # from inside a task: a bug
-        k.if_(k.ne(state("running"), builder.number(0)), trap()),
-        k.set(state("running"), i32(1)),
-        k.loop(
+        kit.if_(kit.ne(state("running"), builder.number(0)), trap()),
+        kit.set(state("running"), i32(1)),
+        kit.loop(
             "run",
-            k.loop(
+            kit.loop(
                 "drain",
                 let("t", state("head")),
-                k.if_(k.is_null(v("t")), k.brk("drain")),
-                k.set(state("head"), task(v("t"), "next")),
-                k.if_(k.is_null(state("head")), k.set(state("tail"), k.null())),
-                k.set(task(v("t"), "queued"), i32(0)),
-                k.set(state("current"), v("t")),
-                let("done", builder.call(k.fn_of(task(v("t"), "resume"), "resume_fn_t"), task(v("t"), "frame"))),
-                k.set(state("current"), k.null()),
-                k.if_(v("done"), call("ex_task_end", v("t"))),
+                kit.if_(kit.is_null(use("t")), kit.brk("drain")),
+                kit.set(state("head"), task(use("t"), "next")),
+                kit.if_(kit.is_null(state("head")), kit.set(state("tail"), kit.null())),
+                kit.set(task(use("t"), "queued"), i32(0)),
+                kit.set(state("current"), use("t")),
+                let("done", builder.call(kit.fn_of(task(use("t"), "resume"), "resume_fn_t"), task(use("t"), "frame"))),
+                kit.set(state("current"), kit.null()),
+                kit.if_(use("done"), call("ex_task_end", use("t"))),
             ),
-            k.if_(k.ne(state("stop"), builder.number(0)), k.brk("run")),
-            k.if_(k.eq(state("live"), builder.number(0)), k.brk("run")),
-            let("active", uv("uv_run", loop(), kon("run_once"))),
+            kit.if_(kit.ne(state("stop"), builder.number(0)), kit.brk("run")),
+            kit.if_(kit.eq(state("live"), builder.number(0)), kit.brk("run")),
+            let("active", uv_call("uv_run", loop(), uv_constant("run_once"))),
             # Nothing pending in libuv and nothing woken: the remaining tasks wait for what never comes.
-            k.if_(
-                builder.module_builder.operator_and(k.eq(v("active"), builder.number(0)), k.is_null(state("head"))),
-                k.brk("run"),
+            kit.if_(
+                builder.module_builder.operator_and(
+                    kit.eq(use("active"), builder.number(0)), kit.is_null(state("head"))
+                ),
+                kit.brk("run"),
             ),
         ),
         let("stuck", state("live")),
-        k.if_(k.ne(state("stop"), builder.number(0)), k.set(v("stuck"), i32(0))),
-        k.if_(
-            k.gt(state("live"), builder.number(0)),
-            k.set(state("stopping"), i32(1)),
-            k.loop(
+        kit.if_(kit.ne(state("stop"), builder.number(0)), kit.set(use("stuck"), i32(0))),
+        kit.if_(
+            kit.gt(state("live"), builder.number(0)),
+            kit.set(state("stopping"), i32(1)),
+            kit.loop(
                 "teardown",
                 let("t", state("all")),
-                k.if_(k.is_null(v("t")), k.brk("teardown")),
-                builder.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
-                call("ex_task_end", v("t")),
+                kit.if_(kit.is_null(use("t")), kit.brk("teardown")),
+                builder.call(kit.fn_of(task(use("t"), "destroy"), "destroy_fn_t"), task(use("t"), "frame")),
+                call("ex_task_end", use("t")),
             ),
-            k.set(state("stopping"), i32(0)),
-            k.set(state("head"), k.null()),
-            k.set(state("tail"), k.null()),
+            kit.set(state("stopping"), i32(0)),
+            kit.set(state("head"), kit.null()),
+            kit.set(state("tail"), kit.null()),
         ),
         call("ex_settle"),
-        k.set(state("stop"), i32(0)),
-        k.set(state("running"), i32(0)),
-        k.ret(v("stuck")),
+        kit.set(state("stop"), i32(0)),
+        kit.set(state("running"), i32(0)),
+        kit.ret(use("stuck")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_teardown",
         [],
         [],
         "t_void",
         # from inside a task, or with tasks spawned and not run: a bug
-        k.if_(k.ne(state("running"), builder.number(0)), trap()),
-        k.if_(k.ne(state("live"), builder.number(0)), trap()),
+        kit.if_(kit.ne(state("running"), builder.number(0)), trap()),
+        kit.if_(kit.ne(state("live"), builder.number(0)), trap()),
         # a handle still open (a stream, a signal watch) fails the close: a bug
-        checked(uv("uv_loop_close", loop())),
-        uv("uv_library_shutdown", builder.tuple()),
+        checked(uv_call("uv_loop_close", loop())),
+        uv_call("uv_library_shutdown", builder.tuple()),
     )
 
     # reads
-    k.dep(
+    kit.dep(
         top,
         "ex_on_alloc",
         ["h", "suggested", "buf"],
         ["t_pv", "t_usize", "t_p_uv_buf"],
         "t_void",
-        let("s", as_stream(uv("uv_handle_get_data", v("h")))),
-        k.set(k.fld(v("buf"), "base"), stream(v("s"), "rbuf")),
-        k.set(k.fld(v("buf"), "len"), stream(v("s"), "rlen")),
+        let("s", as_stream(uv_call("uv_handle_get_data", use("h")))),
+        kit.set(kit.fld(use("buf"), "base"), stream(use("s"), "rbuf")),
+        kit.set(kit.fld(use("buf"), "len"), stream(use("s"), "rlen")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_read",
         ["h", "nread", "buf"],
         ["t_pv", "t_isize", "t_p_uv_buf"],
         "t_void",
         # Nothing read (EAGAIN): libuv calls again when there is.
-        k.if_(k.eq(v("nread"), builder.number(0)), k.ret()),
-        let("s", as_stream(uv("uv_handle_get_data", v("h")))),
-        checked(uv("uv_read_stop", v("h"))),
-        let("o", stream(v("s"), "rop")),
-        k.set(stream(v("s"), "rop"), k.null()),
-        finish(as_op(v("o")), v("nread")),
+        kit.if_(kit.eq(use("nread"), builder.number(0)), kit.ret()),
+        let("s", as_stream(uv_call("uv_handle_get_data", use("h")))),
+        checked(uv_call("uv_read_stop", use("h"))),
+        let("o", stream(use("s"), "rop")),
+        kit.set(stream(use("s"), "rop"), kit.null()),
+        finish(as_op(use("o")), use("nread")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_read_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
-        let("s", as_stream(op(v("o"), "ctx"))),
-        checked(uv("uv_read_stop", stream(v("s"), "handle"))),
-        k.set(stream(v("s"), "rop"), k.null()),
-        finish(v("o"), kon("e_canceled")),
+        let("s", as_stream(operation_field(use("o"), "ctx"))),
+        checked(uv_call("uv_read_stop", stream(use("s"), "handle"))),
+        kit.set(stream(use("s"), "rop"), kit.null()),
+        finish(use("o"), uv_constant("e_canceled")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_read_start",
         ["s", "base", "len"],
         ["t_p_stream", "t_pu8", "t_usize"],
         "t_p_op",
-        let("o", call("ex_op_new", k.num(0, "t_usize"))),
-        k.if_(not_null(stream(v("s"), "rop")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
-        k.set(stream(v("s"), "rbuf"), v("base")),
-        k.set(stream(v("s"), "rlen"), v("len")),
-        k.set(stream(v("s"), "rop"), k.cast(v("o"), "t_pv")),
-        let("st", uv("uv_read_start", stream(v("s"), "handle"), k.fn_ptr("ex_on_alloc"), k.fn_ptr("ex_on_read"))),
-        k.if_(
-            k.lt(v("st"), builder.number(0)),
-            k.set(stream(v("s"), "rop"), k.null()),
-            finish(v("o"), v("st")),
-            k.ret(v("o")),
+        let("o", call("ex_op_new", kit.num(0, "t_usize"))),
+        kit.if_(not_null(stream(use("s"), "rop")), finish(use("o"), uv_constant("e_busy")), kit.ret(use("o"))),
+        kit.set(stream(use("s"), "rbuf"), use("base")),
+        kit.set(stream(use("s"), "rlen"), use("len")),
+        kit.set(stream(use("s"), "rop"), kit.cast(use("o"), "t_pv")),
+        let(
+            "st",
+            uv_call("uv_read_start", stream(use("s"), "handle"), kit.fn_ptr("ex_on_alloc"), kit.fn_ptr("ex_on_read")),
         ),
-        k.set(op(v("o"), "ctx"), k.cast(v("s"), "t_pv")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_read_cancel")),
-        k.ret(v("o")),
+        kit.if_(
+            kit.lt(use("st"), builder.number(0)),
+            kit.set(stream(use("s"), "rop"), kit.null()),
+            finish(use("o"), use("st")),
+            kit.ret(use("o")),
+        ),
+        kit.set(operation_field(use("o"), "ctx"), kit.cast(use("s"), "t_pv")),
+        kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_read_cancel")),
+        kit.ret(use("o")),
     )
 
     # connections
-    k.dep(
+    kit.dep(
         top,
         "ex_accept_into",
         ["s", "o"],
         ["t_p_stream", "t_p_op"],
         "t_void",
-        finish(v("o"), uv("uv_accept", stream(v("s"), "handle"), stream(as_stream(op(v("o"), "target")), "handle"))),
+        finish(
+            use("o"),
+            uv_call(
+                "uv_accept",
+                stream(use("s"), "handle"),
+                stream(as_stream(operation_field(use("o"), "target")), "handle"),
+            ),
+        ),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_connection",
         ["server", "status"],
         ["t_pv", "t_i32"],
         "t_void",
-        let("s", as_stream(uv("uv_handle_get_data", v("server")))),
-        let("o", stream(v("s"), "aop")),
+        let("s", as_stream(uv_call("uv_handle_get_data", use("server")))),
+        let("o", stream(use("s"), "aop")),
         # Nobody accepting: the connection, or the error, waits for the next accept.
-        k.if_(
-            k.is_null(v("o")),
-            k.if_else(
-                k.lt(v("status"), builder.number(0)),
-                k.set(stream(v("s"), "lstatus"), v("status")),
-                incr(stream(v("s"), "conns"), 1),
+        kit.if_(
+            kit.is_null(use("o")),
+            kit.if_else(
+                kit.lt(use("status"), builder.number(0)),
+                kit.set(stream(use("s"), "lstatus"), use("status")),
+                increment(stream(use("s"), "conns"), 1),
             ),
-            k.ret(),
+            kit.ret(),
         ),
-        k.set(stream(v("s"), "aop"), k.null()),
-        k.if_else(
-            k.lt(v("status"), builder.number(0)),
-            finish(as_op(v("o")), v("status")),
-            call("ex_accept_into", v("s"), as_op(v("o"))),
+        kit.set(stream(use("s"), "aop"), kit.null()),
+        kit.if_else(
+            kit.lt(use("status"), builder.number(0)),
+            finish(as_op(use("o")), use("status")),
+            call("ex_accept_into", use("s"), as_op(use("o"))),
         ),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_tcp_listen",
         ["sr", "host", "port", "backlog"],
         ["stream_ref", "buf_ref", "t_u16", "t_i32"],
         "t_i32",
-        let("hz", call("ex_text_z", v("host"))),
-        k.if_(builder.not_(call("ex_text_whole", v("hz"))), k.ret(k.num(kon("e_inval"), "t_i32"))),
-        let("h", stream(raw(v("sr")), "handle")),
+        let("hz", call("ex_text_z", use("host"))),
+        kit.if_(builder.not_(call("ex_text_whole", use("hz"))), kit.ret(kit.num(uv_constant("e_inval"), "t_i32"))),
+        let("h", stream(raw(use("sr")), "handle")),
         # the address, a stack local (as `ex_tcp_port`'s): filled by `uv_ip4_addr`, read by the bind
-        let("sn", builder.call(k.lof("values", "zero"), k.lo("t_sockname"))),
+        let("sn", builder.call(kit.lof("values", "zero"), kit.lo("t_sockname"))),
         let(
             "addr",
-            k.cast(
+            kit.cast(
                 builder.call(
-                    k.lof("llvm", "addr_of"),
-                    builder.record(entry("value", builder.field(v("sn"), "sa")), entry("to", k.lo("t_pv"))),
+                    kit.lof("llvm", "addr_of"),
+                    builder.record(entry("value", builder.field(use("sn"), "sa")), entry("to", kit.lo("t_pv"))),
                 ),
                 "t_p_sockaddr_in",
             ),
         ),
-        let("r", uv("uv_ip4_addr", _buf_data(k, v("hz")), k.numc(v("port"), "t_i32"), v("addr"))),
-        k.if_(k.eq(v("r"), builder.number(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
-        k.if_(
-            k.eq(v("r"), builder.number(0)),
-            k.set(v("r"), uv("uv_listen", v("h"), v("backlog"), k.fn_ptr("ex_on_connection"))),
+        let("r", uv_call("uv_ip4_addr", _buffer_data(kit, use("hz")), kit.numc(use("port"), "t_i32"), use("addr"))),
+        kit.if_(
+            kit.eq(use("r"), builder.number(0)),
+            kit.set(use("r"), uv_call("uv_tcp_bind", use("h"), use("addr"), kit.num(0, "t_u32"))),
         ),
-        k.ret(v("r")),
+        kit.if_(
+            kit.eq(use("r"), builder.number(0)),
+            kit.set(use("r"), uv_call("uv_listen", use("h"), use("backlog"), kit.fn_ptr("ex_on_connection"))),
+        ),
+        kit.ret(use("r")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_accept_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.set(stream(as_stream(op(v("o"), "ctx")), "aop"), k.null()),
-        finish(v("o"), kon("e_canceled")),
+        kit.set(stream(as_stream(operation_field(use("o"), "ctx")), "aop"), kit.null()),
+        finish(use("o"), uv_constant("e_canceled")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_accept_start",
         ["s", "c"],
         ["t_p_stream", "t_p_stream"],
         "t_p_op",
-        let("o", call("ex_op_new", k.num(0, "t_usize"))),
-        k.set(op(v("o"), "target"), k.cast(v("c"), "t_pv")),
-        let("lerr", stream(v("s"), "lstatus")),
+        let("o", call("ex_op_new", kit.num(0, "t_usize"))),
+        kit.set(operation_field(use("o"), "target"), kit.cast(use("c"), "t_pv")),
+        let("lerr", stream(use("s"), "lstatus")),
         # An error is reported once: the next accept tries again.
-        k.if_(
-            k.lt(v("lerr"), builder.number(0)),
-            k.set(stream(v("s"), "lstatus"), i32(0)),
-            finish(v("o"), v("lerr")),
-            k.ret(v("o")),
+        kit.if_(
+            kit.lt(use("lerr"), builder.number(0)),
+            kit.set(stream(use("s"), "lstatus"), i32(0)),
+            finish(use("o"), use("lerr")),
+            kit.ret(use("o")),
         ),
-        k.if_(not_null(stream(v("s"), "aop")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
-        k.if_(
-            k.gt(stream(v("s"), "conns"), builder.number(0)),
-            incr(stream(v("s"), "conns"), -1),
-            call("ex_accept_into", v("s"), v("o")),
-            k.ret(v("o")),
+        kit.if_(not_null(stream(use("s"), "aop")), finish(use("o"), uv_constant("e_busy")), kit.ret(use("o"))),
+        kit.if_(
+            kit.gt(stream(use("s"), "conns"), builder.number(0)),
+            increment(stream(use("s"), "conns"), -1),
+            call("ex_accept_into", use("s"), use("o")),
+            kit.ret(use("o")),
         ),
-        k.set(stream(v("s"), "aop"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "ctx"), k.cast(v("s"), "t_pv")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_accept_cancel")),
-        k.ret(v("o")),
+        kit.set(stream(use("s"), "aop"), kit.cast(use("o"), "t_pv")),
+        kit.set(operation_field(use("o"), "ctx"), kit.cast(use("s"), "t_pv")),
+        kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_accept_cancel")),
+        kit.ret(use("o")),
     )
 
     # --- files ---
     # A file is `{fd, ops, closing}`: an operation libuv's thread pool may still be running holds it (`o.ctx`,
     # `ops`), so the descriptor closes after the last of them and is never reused under one.
-    k.dep(
+    kit.dep(
         top,
         "ex_fd_close",
         ["fd"],
         ["t_i32"],
         "t_void",
         # Synchronously (no callback): a drop cannot wait.
-        let("req", malloc(uv("uv_req_size", kon("req_fs")))),
-        uv("uv_fs_close", loop(), v("req"), v("fd"), k.null()),
-        uv("uv_fs_req_cleanup", v("req")),
-        free(v("req")),
+        let("req", allocate(uv_call("uv_req_size", uv_constant("req_fs")))),
+        uv_call("uv_fs_close", loop(), use("req"), use("fd"), kit.null()),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        free(use("req")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_file_close",
         ["f"],
         ["t_p_file"],
         "t_void",
-        call("ex_fd_close", k.fld(v("f"), "fd")),
-        free(k.cast(v("f"), "t_pv")),
+        call("ex_fd_close", kit.fld(use("f"), "fd")),
+        free(kit.cast(use("f"), "t_pv")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_file_drop",
         ["f"],
         ["t_p_file"],
         "t_void",
-        k.set(k.fld(v("f"), "closing"), i32(1)),
-        k.if_(k.eq(k.fld(v("f"), "ops"), builder.number(0)), call("ex_file_close", v("f"))),
+        kit.set(kit.fld(use("f"), "closing"), i32(1)),
+        kit.if_(kit.eq(kit.fld(use("f"), "ops"), builder.number(0)), call("ex_file_close", use("f"))),
     )
-    owned("file", "t_p_file", call("ex_file_drop", v("self")))
-    k.dep(
+    owned("file", "t_p_file", call("ex_file_drop", use("self")))
+    kit.dep(
         top,
         "ex_file_raw",
         ["fd"],
         ["t_i32"],
         "t_p_file",
-        let("f", k.cast(malloc(sizeof("t_p_file")), "t_p_file")),
-        k.set(k.fld(v("f"), "fd"), v("fd")),
-        k.set(k.fld(v("f"), "ops"), i32(0)),
-        k.set(k.fld(v("f"), "closing"), i32(0)),
-        k.ret(v("f")),
+        let("f", kit.cast(allocate(size_of("t_p_file")), "t_p_file")),
+        kit.set(kit.fld(use("f"), "fd"), use("fd")),
+        kit.set(kit.fld(use("f"), "ops"), i32(0)),
+        kit.set(kit.fld(use("f"), "closing"), i32(0)),
+        kit.ret(use("f")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_file_new",
         ["fd"],
         ["t_i32"],
         "file_t",
-        k.ret(builder.module_builder.as_(call("ex_file_raw", v("fd")), k.lo("own_file"))),
+        kit.ret(builder.module_builder.as_(call("ex_file_raw", use("fd")), kit.lo("own_file"))),
     )
-    k.dep(top, "ex_file_fd", ["fr"], ["file_ref"], "t_i32", k.ret(k.fld(raw(v("fr")), "fd")))
+    kit.dep(top, "ex_file_fd", ["fr"], ["file_ref"], "t_i32", kit.ret(kit.fld(raw(use("fr")), "fd")))
     top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
 
-    def taken(name, union_name, variant, payload, ptr_t, adopt, release_untaken):
+    def taken(name, union_name, variant, payload, pointer_type, adopt, release_untaken):
         """The operation `name` whose result waits in the operation (`o.ctx`, a pointer) until taken: the union
         `union_name` (`variant` holding the owned result, `payload` its type; `err` the status), the owned
         operation type `<name>_t` (released untaken, `release_untaken(ptr)` lets the result go), `ex_<name>_ready`
@@ -1741,424 +1831,499 @@ def module(builder):
             )
         )
         top.append(builder.let(union_name + "_t", builder.field(builder.use(union_name), "type")))
-        for vn in [variant, "err"]:
+        for variant_name in [variant, "err"]:
             top.append(
                 builder.let(
-                    f"{union_name}_{vn}",
-                    builder.call_method(builder.field(builder.use(union_name), "make"), "get", builder.string(vn)),
+                    f"{union_name}_{variant_name}",
+                    builder.call_method(
+                        builder.field(builder.use(union_name), "make"), "get", builder.string(variant_name)
+                    ),
                 )
             )
-        k.dep(
+        kit.dep(
             top,
             f"ex_{name}_release",
             ["o"],
             ["t_p_op"],
             "t_void",
-            let("r", op(v("o"), "ctx")),
-            k.if_(not_null(v("r")), k.set(op(v("o"), "ctx"), k.null()), release_untaken(k.cast(v("r"), ptr_t))),
-            call("ex_op_release", v("o")),
+            let("r", operation_field(use("o"), "ctx")),
+            kit.if_(
+                not_null(use("r")),
+                kit.set(operation_field(use("o"), "ctx"), kit.null()),
+                release_untaken(kit.cast(use("r"), pointer_type)),
+            ),
+            call("ex_op_release", use("o")),
         )
-        owned(name, "t_p_op", call(f"ex_{name}_release", v("self")))
-        k.dep(top, f"ex_{name}_ready", ["or"], [name + "_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
-        k.dep(
+        owned(name, "t_p_op", call(f"ex_{name}_release", use("self")))
+        kit.dep(top, f"ex_{name}_ready", ["or"], [name + "_ref"], "t_i1", kit.ret(call("ex_op_done", raw(use("or")))))
+        kit.dep(
             top,
             f"ex_{name}_take",
             ["or"],
             [name + "_ref"],
             union_name + "_t",
-            let("o", raw(v("or"))),
-            let("r", op(v("o"), "ctx")),
-            k.if_(
-                not_null(v("r")),
-                k.set(op(v("o"), "ctx"), k.null()),
-                k.ret(
+            let("o", raw(use("or"))),
+            let("r", operation_field(use("o"), "ctx")),
+            kit.if_(
+                not_null(use("r")),
+                kit.set(operation_field(use("o"), "ctx"), kit.null()),
+                kit.ret(
                     builder.call(
-                        k.lo(f"{union_name}_{variant}"), builder.module_builder.as_(k.cast(v("r"), ptr_t), k.lo(adopt))
+                        kit.lo(f"{union_name}_{variant}"),
+                        builder.module_builder.as_(kit.cast(use("r"), pointer_type), kit.lo(adopt)),
                     )
                 ),
             ),
-            k.ret(builder.call(k.lo(union_name + "_err"), k.wrap(call("ex_op_take", v("o")), "t_i32"))),
+            kit.ret(builder.call(kit.lo(union_name + "_err"), kit.wrap(call("ex_op_take", use("o")), "t_i32"))),
         )
 
     # `opened`: what `fs_open` yields, the owned file or the status; released untaken, the descriptor closes.
-    taken("fs_open", "opened", "file", "file_t", "t_p_file", "own_file", lambda f: call("ex_file_drop", f))
-    k.dep(
+    taken("fs_open", "opened", "file", "file_t", "t_p_file", "own_file", lambda file: call("ex_file_drop", file))
+    kit.dep(
         top,
         "ex_file_op_done",
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.if_(k.is_null(op(v("o"), "ctx")), k.ret()),
-        let("f", k.cast(op(v("o"), "ctx"), "t_p_file")),
-        k.set(op(v("o"), "ctx"), k.null()),
-        incr(k.fld(v("f"), "ops"), -1),
-        k.if_(
+        kit.if_(kit.is_null(operation_field(use("o"), "ctx")), kit.ret()),
+        let("f", kit.cast(operation_field(use("o"), "ctx"), "t_p_file")),
+        kit.set(operation_field(use("o"), "ctx"), kit.null()),
+        increment(kit.fld(use("f"), "ops"), -1),
+        kit.if_(
             builder.module_builder.operator_and(
-                k.ne(k.fld(v("f"), "closing"), builder.number(0)), k.eq(k.fld(v("f"), "ops"), builder.number(0))
+                kit.ne(kit.fld(use("f"), "closing"), builder.number(0)),
+                kit.eq(kit.fld(use("f"), "ops"), builder.number(0)),
             ),
-            call("ex_file_close", v("f")),
+            call("ex_file_close", use("f")),
         ),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_fs_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
         # The callback still comes (`uv.e_canceled`, or the result if the thread pool had started): that frees it.
-        uv("uv_cancel", op(v("o"), "req")),
+        uv_call("uv_cancel", operation_field(use("o"), "req")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_fs",
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", uv("uv_fs_get_result", v("req"))),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        call("ex_file_op_done", v("o")),
-        finish(v("o"), v("r")),
+        let("r", uv_call("uv_fs_get_result", use("req"))),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
+        call("ex_file_op_done", use("o")),
+        finish(use("o"), use("r")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_fs_open",
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", uv("uv_fs_get_result", v("req"))),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        k.if_(
-            k.ge(v("r"), builder.number(0)),
+        let("r", uv_call("uv_fs_get_result", use("req"))),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
+        kit.if_(
+            kit.ge(use("r"), builder.number(0)),
             # Released while opening: nobody will own the descriptor.
-            k.if_else(
-                k.ne(op(v("o"), "abandoned"), builder.number(0)),
-                call("ex_fd_close", k.wrap(v("r"), "t_i32")),
-                k.set(op(v("o"), "ctx"), k.cast(call("ex_file_raw", k.wrap(v("r"), "t_i32")), "t_pv")),
+            kit.if_else(
+                kit.ne(operation_field(use("o"), "abandoned"), builder.number(0)),
+                call("ex_fd_close", kit.wrap(use("r"), "t_i32")),
+                kit.set(
+                    operation_field(use("o"), "ctx"), kit.cast(call("ex_file_raw", kit.wrap(use("r"), "t_i32")), "t_pv")
+                ),
             ),
         ),
-        finish(v("o"), v("r")),
+        finish(use("o"), use("r")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_fs_stat",
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", uv("uv_fs_get_result", v("req"))),
-        k.if_(
-            k.ge(v("r"), builder.number(0)),
-            let("st", uv("uv_fs_get_statbuf", v("req"))),
-            k.if_else(
-                k.eq(builder.module_builder.operator_and(k.fld(v("st"), "mode"), kon("s_ifmt")), kon("s_ifreg")),
-                k.set(v("r"), k.numc(k.fld(v("st"), "size"), "t_i64")),
-                k.set(v("r"), kon("e_isdir")),
+        let("r", uv_call("uv_fs_get_result", use("req"))),
+        kit.if_(
+            kit.ge(use("r"), builder.number(0)),
+            let("st", uv_call("uv_fs_get_statbuf", use("req"))),
+            kit.if_else(
+                kit.eq(
+                    builder.module_builder.operator_and(kit.fld(use("st"), "mode"), uv_constant("s_ifmt")),
+                    uv_constant("s_ifreg"),
+                ),
+                kit.set(use("r"), kit.numc(kit.fld(use("st"), "size"), "t_i64")),
+                kit.set(use("r"), uv_constant("e_isdir")),
             ),
         ),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        call("ex_file_op_done", v("o")),
-        finish(v("o"), v("r")),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
+        call("ex_file_op_done", use("o")),
+        finish(use("o"), use("r")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_fs_read",
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", k.numc(uv("uv_fs_get_result", v("req")), "t_i64")),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        let("r", kit.numc(uv_call("uv_fs_get_result", use("req")), "t_i64")),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
         # The bytes reach the caller's buffer only while the caller still holds the operation.
-        k.if_(
+        kit.if_(
             builder.module_builder.operator_and(
-                k.eq(op(v("o"), "abandoned"), builder.number(0)), k.gt(v("r"), builder.number(0))
+                kit.eq(operation_field(use("o"), "abandoned"), builder.number(0)), kit.gt(use("r"), builder.number(0))
             ),
-            c("memcpy", op(v("o"), "target"), op(v("o"), "data"), call("ex_count", v("r"))),
+            libc_call(
+                "memcpy",
+                operation_field(use("o"), "target"),
+                operation_field(use("o"), "data"),
+                call("ex_count", use("r")),
+            ),
         ),
-        call("ex_file_op_done", v("o")),
-        finish(v("o"), v("r")),
+        call("ex_file_op_done", use("o")),
+        finish(use("o"), use("r")),
     )
-    k.dep(
+    kit.dep(
         top,
         "ex_on_fs_realpath",
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", uv("uv_fs_get_result", v("req"))),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        k.if_(
-            k.ge(v("r"), builder.number(0)),
-            let("p", uv("uv_fs_get_ptr", v("req"))),
-            let("n", c("strlen", k.cast(v("p"), "t_pu8"))),
-            k.set(v("r"), k.numc(v("n"), "t_i64")),
-            k.if_else(
-                k.ge(v("n"), op(v("o"), "cap")),
-                k.set(v("r"), kon("e_nametoolong")),
-                k.if_(
-                    k.eq(op(v("o"), "abandoned"), builder.number(0)),
-                    c("memcpy", op(v("o"), "target"), v("p"), k.add(v("n"), builder.number(1))),
+        let("r", uv_call("uv_fs_get_result", use("req"))),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
+        kit.if_(
+            kit.ge(use("r"), builder.number(0)),
+            let("p", uv_call("uv_fs_get_ptr", use("req"))),
+            let("n", libc_call("strlen", kit.cast(use("p"), "t_pu8"))),
+            kit.set(use("r"), kit.numc(use("n"), "t_i64")),
+            kit.if_else(
+                kit.ge(use("n"), operation_field(use("o"), "cap")),
+                kit.set(use("r"), uv_constant("e_nametoolong")),
+                kit.if_(
+                    kit.eq(operation_field(use("o"), "abandoned"), builder.number(0)),
+                    libc_call(
+                        "memcpy", operation_field(use("o"), "target"), use("p"), kit.add(use("n"), builder.number(1))
+                    ),
                 ),
             ),
         ),
-        uv("uv_fs_req_cleanup", v("req")),
-        finish(v("o"), v("r")),
+        uv_call("uv_fs_req_cleanup", use("req")),
+        finish(use("o"), use("r")),
     )
 
-    def fs_dep(name, params, param_types, start, cb="ex_on_fs", pre=(), owns=None, file=None, text=None):
+    def file_system_dependency(
+        name, parameters, parameter_types, start, callback="ex_on_fs", before=(), owns=None, file=None, text=None
+    ):
         """An fs operation: a request (data: the operation), `pre` statements, then `start(cb)`; owned as the
         adopting type `owns` when given (it refers to nothing the caller holds), else the raw operation a pending
         value holds. `file`: the parameter of the file it holds until libuv is done. `text`: the parameter that is a
         text (`buf_ref`), copied NUL-terminated as `<text>_z` for `start` (libuv copies it again before returning);
         one holding a NUL byte completes the operation with `uv.e_inval` without starting it (the request was never
         initialized, so nothing of it is cleaned up)."""
-        copy = [let(text + "_z", call("ex_text_z", v(text)))] if text else []
+        copy = [let(text + "_z", call("ex_text_z", use(text)))] if text else []
         if text:
-            undo = [k.set(op(v("o"), "cancel"), k.null()), call("ex_file_op_done", v("o"))]
+            undo = [kit.set(operation_field(use("o"), "cancel"), kit.null()), call("ex_file_op_done", use("o"))]
 
-            def run(cb_):
-                return k.if_else(
-                    call("ex_text_whole", v(text + "_z")),
-                    started(start(cb_), *undo, uv("uv_fs_req_cleanup", op(v("o"), "req"))),
-                    seq(*undo, finish(v("o"), k.num(kon("e_inval"), "t_i32"))),
+            def run(callback_name):
+                return kit.if_else(
+                    call("ex_text_whole", use(text + "_z")),
+                    started(
+                        start(callback_name), *undo, uv_call("uv_fs_req_cleanup", operation_field(use("o"), "req"))
+                    ),
+                    sequence(*undo, finish(use("o"), kit.num(uv_constant("e_inval"), "t_i32"))),
                 )
 
         else:
 
-            def run(cb_):
+            def run(callback_name):
                 return started(
-                    start(cb_),
-                    k.set(op(v("o"), "cancel"), k.null()),
-                    uv("uv_fs_req_cleanup", op(v("o"), "req")),
-                    call("ex_file_op_done", v("o")),
+                    start(callback_name),
+                    kit.set(operation_field(use("o"), "cancel"), kit.null()),
+                    uv_call("uv_fs_req_cleanup", operation_field(use("o"), "req")),
+                    call("ex_file_op_done", use("o")),
                 )
 
         holds = (
             [
-                let("f", raw(v(file))),
-                k.set(op(v("o"), "ctx"), k.cast(v("f"), "t_pv")),
-                incr(k.fld(v("f"), "ops"), 1),
+                let("f", raw(use(file))),
+                kit.set(operation_field(use("o"), "ctx"), kit.cast(use("f"), "t_pv")),
+                increment(kit.fld(use("f"), "ops"), 1),
             ]
             if file
             else []
         )
-        k.dep(
+        kit.dep(
             top,
             name,
-            params,
-            param_types,
+            parameters,
+            parameter_types,
             owns + "_t" if owns else "t_p_op",
-            let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
-            uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+            let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_fs")))),
+            uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
             *copy,
-            *pre,
+            *before,
             *holds,
-            k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
-            run(k.fn_ptr(cb)),
-            k.ret(builder.module_builder.as_(v("o"), k.lo("own_" + owns)) if owns else v("o")),
+            kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_fs_cancel")),
+            run(kit.fn_ptr(callback)),
+            kit.ret(builder.module_builder.as_(use("o"), kit.lo("own_" + owns)) if owns else use("o")),
         )
 
-    def fd():
-        return k.fld(v("f"), "fd")
+    def descriptor():
+        return kit.fld(use("f"), "fd")
 
-    fs_dep(
+    file_system_dependency(
         "ex_fs_open",
         ["path", "flags", "mode"],
         ["buf_ref", "t_i32", "t_i32"],
-        lambda cb: uv("uv_fs_open", loop(), op(v("o"), "req"), _buf_data(k, v("path_z")), v("flags"), v("mode"), cb),
-        cb="ex_on_fs_open",
+        lambda callback: uv_call(
+            "uv_fs_open",
+            loop(),
+            operation_field(use("o"), "req"),
+            _buffer_data(kit, use("path_z")),
+            use("flags"),
+            use("mode"),
+            callback,
+        ),
+        callback="ex_on_fs_open",
         owns="fs_open",
         text="path",
     )
-    fs_dep(
+    file_system_dependency(
         "ex_fs_fstat",
         ["file"],
         ["file_ref"],
-        lambda cb: uv("uv_fs_fstat", loop(), op(v("o"), "req"), fd(), cb),
-        cb="ex_on_fs_stat",
+        lambda callback: uv_call("uv_fs_fstat", loop(), operation_field(use("o"), "req"), descriptor(), callback),
+        callback="ex_on_fs_stat",
         owns="op",
         file="file",
     )
-    fs_dep(
+    file_system_dependency(
         "ex_fs_read_start",
         ["file", "base", "len", "offset"],
         ["file_ref", "t_pu8", "t_usize", "t_i64"],
-        lambda cb: uv("uv_fs_read", loop(), op(v("o"), "req"), fd(), v("b"), k.num(1, "t_u32"), v("offset"), cb),
-        cb="ex_on_fs_read",
-        pre=[
-            k.set(op(v("o"), "target"), k.cast(v("base"), "t_pv")),
-            *copied_space(v("len")),
-            *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        lambda callback: uv_call(
+            "uv_fs_read",
+            loop(),
+            operation_field(use("o"), "req"),
+            descriptor(),
+            use("b"),
+            kit.num(1, "t_u32"),
+            use("offset"),
+            callback,
+        ),
+        callback="ex_on_fs_read",
+        before=[
+            kit.set(operation_field(use("o"), "target"), kit.cast(use("base"), "t_pv")),
+            *copied_space(use("len")),
+            *buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("len")),
         ],
         file="file",
     )
-    fs_dep(
+    file_system_dependency(
         "ex_fs_write",
         ["file", "br", "at", "len", "offset"],
         ["file_ref", "buf_ref", "t_usize", "t_usize", "t_i64"],
-        lambda cb: uv("uv_fs_write", loop(), op(v("o"), "req"), fd(), v("b"), k.num(1, "t_u32"), v("offset"), cb),
-        pre=copied(span(raw(v("br")), v("at"), v("len")), v("len")) + buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        lambda callback: uv_call(
+            "uv_fs_write",
+            loop(),
+            operation_field(use("o"), "req"),
+            descriptor(),
+            use("b"),
+            kit.num(1, "t_u32"),
+            use("offset"),
+            callback,
+        ),
+        before=copied(span(raw(use("br")), use("at"), use("len")), use("len"))
+        + buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("len")),
         owns="op",
         file="file",
     )
-    fs_dep(
+    file_system_dependency(
         "ex_fs_realpath_start",
         ["path", "base", "cap"],
         ["buf_ref", "t_pu8", "t_usize"],
-        lambda cb: uv("uv_fs_realpath", loop(), op(v("o"), "req"), _buf_data(k, v("path_z")), cb),
-        cb="ex_on_fs_realpath",
-        pre=[k.set(op(v("o"), "target"), k.cast(v("base"), "t_pv")), k.set(op(v("o"), "cap"), v("cap"))],
+        lambda callback: uv_call(
+            "uv_fs_realpath", loop(), operation_field(use("o"), "req"), _buffer_data(kit, use("path_z")), callback
+        ),
+        callback="ex_on_fs_realpath",
+        before=[
+            kit.set(operation_field(use("o"), "target"), kit.cast(use("base"), "t_pv")),
+            kit.set(operation_field(use("o"), "cap"), use("cap")),
+        ],
         text="path",
     )
 
     # --- addresses: `resolve` yields an owned addrinfo list, `tcp_connect` connects a stream to one of its entries ---
-    owned("addrs", "t_pv", uv("uv_freeaddrinfo", v("self")))
-    k.dep(
+    owned("addrs", "t_pv", uv_call("uv_freeaddrinfo", use("self")))
+    kit.dep(
         top,
         "ex_addrs_len",
         ["ar"],
         ["addrs_ref"],
         "t_usize",
-        let("n", k.num(0, "t_usize")),
-        let("a", raw(v("ar"))),
-        k.loop(
+        let("n", kit.num(0, "t_usize")),
+        let("a", raw(use("ar"))),
+        kit.loop(
             "count",
-            k.if_(k.is_null(v("a")), k.brk("count")),
-            incr(v("n"), 1),
-            k.set(v("a"), k.fld(k.cast(v("a"), "t_p_addrinfo"), "next")),
+            kit.if_(kit.is_null(use("a")), kit.brk("count")),
+            increment(use("n"), 1),
+            kit.set(use("a"), kit.fld(kit.cast(use("a"), "t_p_addrinfo"), "next")),
         ),
-        k.ret(v("n")),
+        kit.ret(use("n")),
     )
     # The socket address of entry `i` of the list `a`: an index past its end is a bug.
-    k.dep(
+    kit.dep(
         top,
         "ex_addr_at",
         ["a", "i"],
         ["t_pv", "t_usize"],
         "t_pv",
-        let("cur", v("a")),
-        let("n", v("i")),
-        k.loop(
+        let("cur", use("a")),
+        let("n", use("i")),
+        kit.loop(
             "walk",
-            k.if_(k.is_null(v("cur")), trap()),
-            k.if_(k.eq(v("n"), builder.number(0)), k.brk("walk")),
-            k.set(v("cur"), k.fld(k.cast(v("cur"), "t_p_addrinfo"), "next")),
-            k.set(v("n"), k.sub(v("n"), builder.number(1))),
+            kit.if_(kit.is_null(use("cur")), trap()),
+            kit.if_(kit.eq(use("n"), builder.number(0)), kit.brk("walk")),
+            kit.set(use("cur"), kit.fld(kit.cast(use("cur"), "t_p_addrinfo"), "next")),
+            kit.set(use("n"), kit.sub(use("n"), builder.number(1))),
         ),
-        k.ret(k.fld(k.cast(v("cur"), "t_p_addrinfo"), "addr")),
+        kit.ret(kit.fld(kit.cast(use("cur"), "t_p_addrinfo"), "addr")),
     )
     # The list reaches the caller only while the caller still holds the operation.
-    k.dep(
+    kit.dep(
         top,
         "ex_on_resolve",
         ["req", "status", "res"],
         ["t_pv", "t_i32", "t_pv"],
         "t_void",
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        k.if_(
-            not_null(v("res")),
-            k.if_else(
-                k.ne(op(v("o"), "abandoned"), builder.number(0)),
-                uv("uv_freeaddrinfo", v("res")),
-                k.set(op(v("o"), "ctx"), v("res")),
+        let("o", as_op(uv_call("uv_req_get_data", use("req")))),
+        kit.if_(
+            not_null(use("res")),
+            kit.if_else(
+                kit.ne(operation_field(use("o"), "abandoned"), builder.number(0)),
+                uv_call("uv_freeaddrinfo", use("res")),
+                kit.set(operation_field(use("o"), "ctx"), use("res")),
             ),
         ),
-        finish(v("o"), v("status")),
+        finish(use("o"), use("status")),
     )
     # `resolved`: what `resolve` yields, the owned list or the status; released untaken, the list is freed.
-    taken("resolve", "resolved", "addrs", "addrs_t", "t_pv", "own_addrs", lambda a: uv("uv_freeaddrinfo", a))
+    taken(
+        "resolve",
+        "resolved",
+        "addrs",
+        "addrs_t",
+        "t_pv",
+        "own_addrs",
+        lambda addresses: uv_call("uv_freeaddrinfo", addresses),
+    )
     # The hints (`o.aux`: stream sockets, any family) are the operation's; the host (copied NUL-terminated: a NUL
     # byte inside it is `uv.e_inval`, the operation completing at once) and the service text (the port, decimal, in a
     # call-local buffer) are copied by libuv before `uv_getaddrinfo` returns, so nothing of the caller's is kept.
-    k.dep(
+    kit.dep(
         top,
         "ex_resolve",
         ["host", "port", "ms"],
         ["buf_ref", "t_u16", "t_u64"],
         "resolve_t",
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_getaddrinfo")))),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        let("hints", k.cast(malloc(sizeof("t_p_addrinfo")), "t_p_addrinfo")),
-        c("memset", k.cast(v("hints"), "t_pv"), i32(0), sizeof("t_p_addrinfo")),
-        k.set(k.fld(v("hints"), "family"), k.num(kon("af_unspec"), "t_i32")),
-        k.set(k.fld(v("hints"), "socktype"), k.num(kon("sock_stream"), "t_i32")),
-        k.set(op(v("o"), "aux"), k.cast(v("hints"), "t_pv")),
-        let("hz", call("ex_text_z", v("host"))),
-        let("service", builder.call(k.lo("buf_new_empty"), builder.tuple())),
-        k.m(v("service"), "zeroed", k.num(SERVICE_LEN, "t_usize")),
-        c(
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_getaddrinfo")))),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
+        let("hints", kit.cast(allocate(size_of("t_p_addrinfo")), "t_p_addrinfo")),
+        libc_call("memset", kit.cast(use("hints"), "t_pv"), i32(0), size_of("t_p_addrinfo")),
+        kit.set(kit.fld(use("hints"), "family"), kit.num(uv_constant("af_unspec"), "t_i32")),
+        kit.set(kit.fld(use("hints"), "socktype"), kit.num(uv_constant("sock_stream"), "t_i32")),
+        kit.set(operation_field(use("o"), "aux"), kit.cast(use("hints"), "t_pv")),
+        let("hz", call("ex_text_z", use("host"))),
+        let("service", builder.call(kit.lo("buf_new_empty"), builder.tuple())),
+        kit.m(use("service"), "zeroed", kit.num(SERVICE_LENGTH, "t_usize")),
+        libc_call(
             "snprintf",
-            _buf_data(k, v("service")),
-            k.num(SERVICE_LEN, "t_usize"),
-            k.cstr("s_port_fmt"),
-            k.numc(v("port"), "t_i32"),
+            _buffer_data(kit, use("service")),
+            kit.num(SERVICE_LENGTH, "t_usize"),
+            kit.cstr("s_port_fmt"),
+            kit.numc(use("port"), "t_i32"),
         ),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
+        kit.set(operation_field(use("o"), "cancel"), kit.fn_ptr("ex_fs_cancel")),
         started(
             builder.if_else(
-                call("ex_text_whole", v("hz")),
-                uv(
+                call("ex_text_whole", use("hz")),
+                uv_call(
                     "uv_getaddrinfo",
                     loop(),
-                    op(v("o"), "req"),
-                    k.fn_ptr("ex_on_resolve"),
-                    _buf_data(k, v("hz")),
-                    _buf_data(k, v("service")),
-                    k.cast(v("hints"), "t_pv"),
+                    operation_field(use("o"), "req"),
+                    kit.fn_ptr("ex_on_resolve"),
+                    _buffer_data(kit, use("hz")),
+                    _buffer_data(kit, use("service")),
+                    kit.cast(use("hints"), "t_pv"),
                 ),
-                k.num(kon("e_inval"), "t_i32"),
+                kit.num(uv_constant("e_inval"), "t_i32"),
             ),
-            k.set(op(v("o"), "cancel"), k.null()),
+            kit.set(operation_field(use("o"), "cancel"), kit.null()),
         ),
         # past the deadline the resolve is ready with `uv.e_timedout`; releasing it cancels it while still queued
-        k.ret(builder.module_builder.as_(call("ex_op_arm", v("o"), v("ms")), k.lo("own_resolve"))),
+        kit.ret(builder.module_builder.as_(call("ex_op_arm", use("o"), use("ms")), kit.lo("own_resolve"))),
     )
     # A connect request completes with a status, as a write does (`ex_on_write`); it is never cancelled: released,
     # it runs on, and closing the stream completes it.
-    k.dep(
+    kit.dep(
         top,
         "ex_connect_start",
         ["s", "addr"],
         ["t_p_stream", "t_pv"],
         "t_p_op",
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_connect")))),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        started(uv("uv_tcp_connect", op(v("o"), "req"), stream(v("s"), "handle"), v("addr"), k.fn_ptr("ex_on_write"))),
-        k.ret(v("o")),
+        let("o", call("ex_op_new", uv_call("uv_req_size", uv_constant("req_connect")))),
+        uv_call("uv_req_set_data", operation_field(use("o"), "req"), kit.cast(use("o"), "t_pv")),
+        started(
+            uv_call(
+                "uv_tcp_connect",
+                operation_field(use("o"), "req"),
+                stream(use("s"), "handle"),
+                use("addr"),
+                kit.fn_ptr("ex_on_write"),
+            )
+        ),
+        kit.ret(use("o")),
     )
     # The port of a TCP stream's own address (big endian in the sockaddr, at the same place for IPv4 and IPv6).
-    k.dep(
+    kit.dep(
         top,
         "ex_tcp_port",
         ["sr"],
         ["stream_ref"],
         "t_i32",
-        let("sn", builder.call(k.lof("values", "zero"), k.lo("t_sockname"))),
-        k.set(builder.field(v("sn"), "len"), k.num(SOCKADDR_STORAGE, "t_i32")),
+        let("sn", builder.call(kit.lof("values", "zero"), kit.lo("t_sockname"))),
+        kit.set(builder.field(use("sn"), "len"), kit.num(SOCKADDR_STORAGE, "t_i32")),
         let(
             "sa",
             builder.call(
-                k.lof("llvm", "addr_of"),
-                builder.record(entry("value", builder.field(v("sn"), "sa")), entry("to", k.lo("t_pv"))),
+                kit.lof("llvm", "addr_of"),
+                builder.record(entry("value", builder.field(use("sn"), "sa")), entry("to", kit.lo("t_pv"))),
             ),
         ),
         let(
             "lenp",
-            builder.call(k.lof("llvm", "addr_of"), builder.record(entry("value", v("sn")), entry("to", k.lo("t_pv")))),
+            builder.call(
+                kit.lof("llvm", "addr_of"), builder.record(entry("value", use("sn")), entry("to", kit.lo("t_pv")))
+            ),
         ),
-        let("r", uv("uv_tcp_getsockname", stream(raw(v("sr")), "handle"), v("sa"), v("lenp"))),
-        k.if_(
-            k.eq(v("r"), builder.number(0)),
-            let("be", k.numc(k.fld(k.cast(v("sa"), "t_p_sockaddr_in"), "port"), "t_i32")),
-            k.set(
-                v("r"),
-                k.add(
-                    k.div(v("be"), builder.number(256)), k.mul(k.rem(v("be"), builder.number(256)), builder.number(256))
+        let("r", uv_call("uv_tcp_getsockname", stream(raw(use("sr")), "handle"), use("sa"), use("lenp"))),
+        kit.if_(
+            kit.eq(use("r"), builder.number(0)),
+            let("be", kit.numc(kit.fld(kit.cast(use("sa"), "t_p_sockaddr_in"), "port"), "t_i32")),
+            kit.set(
+                use("r"),
+                kit.add(
+                    kit.div(use("be"), builder.number(256)),
+                    kit.mul(kit.rem(use("be"), builder.number(256)), builder.number(256)),
                 ),
             ),
         ),
-        k.ret(v("r")),
+        kit.ret(use("r")),
     )
 
     # --- pending values: an operation next to raw pointers to the resources it uses, which it borrows ---
@@ -2166,66 +2331,86 @@ def module(builder):
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    unders = {"stream": "t_p_stream", "buf": "buf_raw", "event": "event_raw", "addrs": "t_pv"}
+    underlying = {"stream": "t_p_stream", "buf": "buf_raw", "event": "event_raw", "addrs": "t_pv"}
     borrowed = {"stream": "stream_ref", "buf": "buf_mut", "event": "event_ref", "addrs": "addrs_ref", "text": "buf_ref"}
-    for name, params, fields, start in PENDING_FNS:
-        pre = "pd_" + name
-        kinds = dict(params)
+    for name, parameters, fields, start in PENDING_FUNCTIONS:
+        prefix = "pd_" + name
+        kinds = dict(parameters)
 
-        def ptype(pn, kind, pre=pre):
-            return pre + "_in_" + pn if kind in borrowed else kind
+        def parameter_type(parameter_name, kind, prefix=prefix):
+            return prefix + "_in_" + parameter_name if kind in borrowed else kind
 
-        for level, (pn, kind) in enumerate(params):
+        for level, (parameter_name, kind) in enumerate(parameters):
             if kind in borrowed:
                 top.append(
                     builder.let(
-                        ptype(pn, kind),
+                        parameter_type(parameter_name, kind),
                         builder.call(
-                            builder.field(v("lifetimes"), "input"),
-                            builder.record(entry("level", builder.number(level)), entry("type", v(borrowed[kind]))),
+                            builder.field(use("lifetimes"), "input"),
+                            builder.record(entry("level", builder.number(level)), entry("type", use(borrowed[kind]))),
                         ),
                     )
                 )
-        rec_fields = [entry(f, v(unders[kinds[pn]])) for f, pn in fields] + [entry("o", v("t_p_op"))]
-        top.append(builder.let(pre + "_rec", builder.call(k.llvm("record"), builder.record(*rec_fields))))
+        record_fields = [entry(field, use(underlying[kinds[parameter_name]])) for field, parameter_name in fields] + [
+            entry("o", use("t_p_op"))
+        ]
+        top.append(builder.let(prefix + "_rec", builder.call(kit.llvm("record"), builder.record(*record_fields))))
         top.append(
             builder.let(
-                pre + "_r",
+                prefix + "_r",
                 builder.call(
-                    builder.field(v("destructor"), "type"),
+                    builder.field(use("destructor"), "type"),
                     builder.record(
-                        entry("under", v(pre + "_rec")),
-                        entry("destroy", builder.stage(call("ex_op_release", builder.field(v("self"), "o")))),
+                        entry("under", use(prefix + "_rec")),
+                        entry("destroy", builder.stage(call("ex_op_release", builder.field(use("self"), "o")))),
                     ),
                 ),
             )
         )
-        top.append(builder.let(pre, builder.field(v(pre + "_r"), "type")))
-        top.append(builder.let(pre + "_own", builder.field(v(pre + "_r"), "own")))
-        top.append(builder.let(pre + "_ref", builder.field(v(pre + "_r"), "ref")))
-        for fn, target, ret in [("ready", "ex_op_done", "t_i1"), ("take", "ex_op_take", "t_i64")]:
-            k.dep(top, pre + "_" + fn, ["q"], [pre + "_ref"], ret, k.ret(call(target, builder.field(v("q"), "o"))))
+        top.append(builder.let(prefix, builder.field(use(prefix + "_r"), "type")))
+        top.append(builder.let(prefix + "_own", builder.field(use(prefix + "_r"), "own")))
+        top.append(builder.let(prefix + "_ref", builder.field(use(prefix + "_r"), "ref")))
+        for suffix, target, return_type in [("ready", "ex_op_done", "t_i1"), ("take", "ex_op_take", "t_i64")]:
+            kit.dep(
+                top,
+                prefix + "_" + suffix,
+                ["q"],
+                [prefix + "_ref"],
+                return_type,
+                kit.ret(call(target, builder.field(use("q"), "o"))),
+            )
         # the body: each borrowed resource as its plain pointer under its parameter's name
-        plain = [let(pn, raw(v(pn + "_in"))) for pn, kind in params if kind in unders]
-        value = builder.record(*[entry(f, v(pn)) for f, pn in fields], entry("o", start(k, v)))
-        k.dep(
+        plain = [
+            let(parameter_name, raw(use(parameter_name + "_in")))
+            for parameter_name, kind in parameters
+            if kind in underlying
+        ]
+        value = builder.record(
+            *[entry(field, use(parameter_name)) for field, parameter_name in fields], entry("o", start(kit, use))
+        )
+        kit.dep(
             top,
             "ex_" + name,
-            [pn + "_in" if kind in borrowed else pn for pn, kind in params],
-            [ptype(pn, kind) for pn, kind in params],
-            pre,
+            [parameter_name + "_in" if kind in borrowed else parameter_name for parameter_name, kind in parameters],
+            [parameter_type(parameter_name, kind) for parameter_name, kind in parameters],
+            prefix,
             *plain,
-            k.ret(builder.module_builder.as_(value, k.lo(pre + "_own"))),
+            kit.ret(builder.module_builder.as_(value, kit.lo(prefix + "_own"))),
         )
         top.append(
             builder.let(
                 name + "_fn",
                 builder.call(
-                    builder.field(v("lifetimes"), "call_of"),
+                    builder.field(use("lifetimes"), "call_of"),
                     builder.record(
-                        entry("dep", v("ex_" + name)),
-                        entry("params", builder.tuple(*[v(ptype(pn, kind)) for pn, kind in params])),
-                        entry("ret", v(pre)),
+                        entry("dep", use("ex_" + name)),
+                        entry(
+                            "params",
+                            builder.tuple(
+                                *[use(parameter_type(parameter_name, kind)) for parameter_name, kind in parameters]
+                            ),
+                        ),
+                        entry("ret", use(prefix)),
                     ),
                 ),
             )
@@ -2235,7 +2420,7 @@ def module(builder):
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     top.append(builder.let("task_b", builder.define_function(builder.use("d"), "task")))
-    co_t = builder.record(
+    coroutine_type = builder.record(
         entry("frame_t", builder.module_builder.eval_type()),
         entry("init", builder.module_builder.eval_value()),
         entry("resume", builder.module_builder.eval_value()),
@@ -2249,63 +2434,65 @@ def module(builder):
         entry("loc", loc_type(builder)),
     )
     # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
-    k2 = Kit(builder, depth=2)
-    fr_ptr_t = k2.host("fr_ptr_t")
+    host_kit = Kit(builder, depth=2)
+    frame_pointer_type = host_kit.host("fr_ptr_t")
     spawn_body = builder.sequence(
         let(
             "p",
             tm.allocate_or_trap(
                 builder,
-                k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
-                k2.lof("llvm", "ptr_to_int"),
-                k2.lo("t_isize"),
-                builder.call(k2.lof("llvm", "trap"), builder.tuple()),
+                host_kit.lib("c", "malloc", host_kit.sizeof(frame_pointer_type)),
+                host_kit.lof("llvm", "ptr_to_int"),
+                host_kit.lo("t_isize"),
+                builder.call(host_kit.lof("llvm", "trap"), builder.tuple()),
             ),
         ),
-        k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
-        k2.call(
+        host_kit.set(host_kit.at(host_kit.cast_to(use("p"), frame_pointer_type)), use("fr")),
+        host_kit.call(
             "ex_spawn",
-            v("p"),
+            use("p"),
             builder.call(
-                k2.lof("llvm", "fn_to_ptr"),
-                builder.record(entry("value", k2.host("resume")), entry("to", k2.lo("t_pv"))),
+                host_kit.lof("llvm", "fn_to_ptr"),
+                builder.record(entry("value", host_kit.host("resume")), entry("to", host_kit.lo("t_pv"))),
             ),
             builder.call(
-                k2.lof("llvm", "fn_to_ptr"),
-                builder.record(entry("value", k2.host("destroy")), entry("to", k2.lo("t_pv"))),
+                host_kit.lof("llvm", "fn_to_ptr"),
+                builder.record(entry("value", host_kit.host("destroy")), entry("to", host_kit.lo("t_pv"))),
             ),
         ),
     )
 
-    def arg(name):
+    def argument_field(name):
         return builder.field(builder.use("arg"), name)
 
-    def lo_llvm(name):
+    def lowered_llvm(name):
         return builder.lower(builder.field(builder.use("llvm"), name))
 
     top.append(
         builder.function_implementation(
             builder.use("task_b"),
-            co_t,
+            coroutine_type,
             builder.option_type_some(builder.module_builder.eval_value()),
             # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
             builder.option_type_some(errors_type(builder)),
             builder.stage(
                 builder.sequence(
                     builder.if_only(
-                        arg("throws"),
-                        module_fail(builder, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                        argument_field("throws"),
+                        module_fail(builder, argument_field("loc"), "executor-uv: a spawned coroutine must not throw"),
                     ),
                     builder.if_only(
-                        arg("returns"),
-                        module_fail(builder, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
+                        argument_field("returns"),
+                        module_fail(
+                            builder, argument_field("loc"), "executor-uv: a spawned coroutine must not return a value"
+                        ),
                     ),
-                    builder.let("resume", arg("resume")),
-                    builder.let("destroy", arg("destroy")),
-                    builder.let("fr_ptr_t", builder.call(lo_llvm("h_ptr"), arg("frame_t"))),
+                    builder.let("resume", argument_field("resume")),
+                    builder.let("destroy", argument_field("destroy")),
+                    builder.let("fr_ptr_t", builder.call(lowered_llvm("h_ptr"), argument_field("frame_t"))),
                     builder.return_(
                         builder.call(
-                            lo_llvm("func_dep"),
+                            lowered_llvm("func_dep"),
                             builder.record(
                                 entry("name", builder.string("spawn")),
                                 entry(
@@ -2315,11 +2502,13 @@ def module(builder):
                                 entry(
                                     "ty",
                                     builder.call(
-                                        lo_llvm("h_fn"),
+                                        lowered_llvm("h_fn"),
                                         builder.record(
                                             entry(
                                                 "params",
-                                                builder.list_new(builder.module_builder.eval_type(), arg("frame_t")),
+                                                builder.list_new(
+                                                    builder.module_builder.eval_type(), argument_field("frame_t")
+                                                ),
                                             ),
                                             entry("ret", builder.lower(builder.use("t_void"))),
                                         ),
@@ -2337,14 +2526,14 @@ def module(builder):
     top.append(builder.finish(builder.use("d")))
 
     fields = [entry("task", builder.field(builder.use("task_b"), "func"))]
-    for name, _, _, _ in PENDING_FNS:
+    for name, _, _, _ in PENDING_FUNCTIONS:
         fields += [
-            entry(name, v(name + "_fn")),
-            entry(name + "_ready", v("pd_" + name + "_ready")),
-            entry(name + "_take", v("pd_" + name + "_take")),
-            entry("pending_" + name, v("pd_" + name)),
+            entry(name, use(name + "_fn")),
+            entry(name + "_ready", use("pd_" + name + "_ready")),
+            entry(name + "_take", use("pd_" + name + "_take")),
+            entry("pending_" + name, use("pd_" + name)),
         ]
-    fields += [entry(name, v(binding)) for name, binding in EXPORTS]
+    fields += [entry(name, use(binding)) for name, binding in EXPORTS]
     # every dependency the module made compiles, used here or not (llvm.atz's `deps_check`)
     top.append(builder.call(builder.field(builder.use("llvm"), "deps_check"), builder.tuple()))
     top.append(builder.return_(builder.record(*fields)))

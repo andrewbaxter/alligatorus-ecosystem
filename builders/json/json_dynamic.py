@@ -41,11 +41,11 @@ WRITER_PIECES = {
 }
 
 
-def _in(builder, field):
+def _inner_field(builder, field):
     return builder.field(builder.use("inner"), field)
 
 
-def _arg(builder):
+def _argument(builder):
     return builder.use("arg")
 
 
@@ -53,36 +53,43 @@ def _ubyte(builder):
     return builder.module_builder.builtin("types", "ubyte")
 
 
-def _bytes_t(builder):
+def _bytes_type(builder):
     return builder.list_type(_ubyte(builder))
 
 
-def _method(builder, out, obj, name, arg_type, ret, body):
+def _method(builder, out, object_, name, argument_type, return_type, body):
     """A method of `obj`; `ret` is None for one yielding nothing."""
-    ret_type = builder.option_type_some(ret) if ret is not None else builder.option_type_none()
+    return_option_type = (
+        builder.option_type_some(return_type) if return_type is not None else builder.option_type_none()
+    )
     out.append(
         builder.method_implementation(
-            builder.use(obj), name, arg_type, ret_type, builder.module_builder.option_none_type(), builder.stage(body)
+            builder.use(object_),
+            name,
+            argument_type,
+            return_option_type,
+            builder.module_builder.option_none_type(),
+            builder.stage(body),
         )
     )
 
 
-def _func(builder, out, name, arg_type, ret, body_):
+def _function(builder, out, name, argument_type, return_type, body_):
     """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
-    set_function(builder, out, "json_dynamic", name, arg_type, ret, body_)
+    set_function(builder, out, "json_dynamic", name, argument_type, return_type, body_)
 
 
-def _bytebuf(builder, top):
+def _byte_buffer(builder, top):
     top.append(builder.let("bytebuf", builder.define_object(builder.use("d"), "json byte buffer")))
     top.append(
         builder.object_implementation(
             builder.use("bytebuf"),
             builder.record(
-                builder.entry("items", _bytes_t(builder)), builder.entry("n", builder.module_builder.types_int())
+                builder.entry("items", _bytes_type(builder)), builder.entry("n", builder.module_builder.types_int())
             ),
         )
     )
-    byte = builder.call_method(_arg(builder), "wrap", _ubyte(builder))
+    byte = builder.call_method(_argument(builder), "wrap", _ubyte(builder))
     _method(
         builder,
         top,
@@ -92,12 +99,17 @@ def _bytebuf(builder, top):
         None,
         builder.sequence(
             builder.if_else(
-                builder.module_builder.operator_lt(_in(builder, "n"), builder.field(_in(builder, "items"), "len")),
-                builder.call_method(_in(builder, "items"), "set", builder.tuple(_in(builder, "n"), byte)),
-                builder.push(_in(builder, "items"), byte),
+                builder.module_builder.operator_lt(
+                    _inner_field(builder, "n"), builder.field(_inner_field(builder, "items"), "len")
+                ),
+                builder.call_method(
+                    _inner_field(builder, "items"), "set", builder.tuple(_inner_field(builder, "n"), byte)
+                ),
+                builder.push(_inner_field(builder, "items"), byte),
             ),
             builder.module_builder.set(
-                _in(builder, "n"), builder.module_builder.operator_add(_in(builder, "n"), builder.int_of(1))
+                _inner_field(builder, "n"),
+                builder.module_builder.operator_add(_inner_field(builder, "n"), builder.int_of(1)),
             ),
         ),
     )
@@ -108,7 +120,7 @@ def _bytebuf(builder, top):
         "clear",
         builder.tuple(),
         None,
-        builder.module_builder.set(_in(builder, "n"), builder.int_of(0)),
+        builder.module_builder.set(_inner_field(builder, "n"), builder.int_of(0)),
     )
     _method(
         builder,
@@ -118,7 +130,8 @@ def _bytebuf(builder, top):
         builder.tuple(),
         None,
         builder.module_builder.set(
-            _in(builder, "n"), builder.module_builder.operator_sub(_in(builder, "n"), builder.int_of(1))
+            _inner_field(builder, "n"),
+            builder.module_builder.operator_sub(_inner_field(builder, "n"), builder.int_of(1)),
         ),
     )
     _method(
@@ -128,7 +141,7 @@ def _bytebuf(builder, top):
         "len",
         builder.tuple(),
         builder.module_builder.types_int(),
-        builder.sequence(builder.return_(_in(builder, "n"))),
+        builder.sequence(builder.return_(_inner_field(builder, "n"))),
     )
     _method(
         builder,
@@ -140,7 +153,8 @@ def _bytebuf(builder, top):
         builder.sequence(
             builder.return_(
                 builder.module_builder.as_(
-                    builder.call_method(_in(builder, "items"), "get", _arg(builder)), builder.module_builder.types_int()
+                    builder.call_method(_inner_field(builder, "items"), "get", _argument(builder)),
+                    builder.module_builder.types_int(),
                 )
             )
         ),
@@ -151,16 +165,16 @@ def _bytebuf(builder, top):
         "bytebuf",
         "slice",
         builder.tuple(),
-        _bytes_t(builder),
+        _bytes_type(builder),
         builder.sequence(
             builder.let("out", builder.list_new(_ubyte(builder))),
             builder.let("i", builder.int_of(0)),
             builder.foreach(
-                _in(builder, "items"),
+                _inner_field(builder, "items"),
                 "b",
                 builder.sequence(
                     builder.if_only(
-                        builder.module_builder.operator_lt(builder.use("i"), _in(builder, "n")),
+                        builder.module_builder.operator_lt(builder.use("i"), _inner_field(builder, "n")),
                         builder.push(builder.use("out"), builder.use("b")),
                     ),
                     builder.module_builder.set(
@@ -173,10 +187,10 @@ def _bytebuf(builder, top):
     )
 
 
-def _bytebuf_new(builder, items, n):
+def _byte_buffer_new(builder, items, count):
     return builder.call(
         builder.lower(builder.field(builder.use("bytebuf"), "new")),
-        builder.record(builder.entry("items", items), builder.entry("n", n)),
+        builder.record(builder.entry("items", items), builder.entry("n", count)),
     )
 
 
@@ -186,7 +200,7 @@ def _reader(builder, top):
         builder.object_implementation(
             builder.use("reader"),
             builder.record(
-                builder.entry("bytes", _bytes_t(builder)), builder.entry("pos", builder.module_builder.types_int())
+                builder.entry("bytes", _bytes_type(builder)), builder.entry("pos", builder.module_builder.types_int())
             ),
         )
     )
@@ -201,17 +215,20 @@ def _reader(builder, top):
         builder.sequence(
             builder.let("r", builder.int_of(-1)),
             builder.if_only(
-                builder.module_builder.operator_lt(_in(builder, "pos"), builder.field(_in(builder, "bytes"), "len")),
+                builder.module_builder.operator_lt(
+                    _inner_field(builder, "pos"), builder.field(_inner_field(builder, "bytes"), "len")
+                ),
                 builder.sequence(
                     builder.module_builder.set(
                         builder.use("r"),
                         builder.module_builder.as_(
-                            builder.call_method(_in(builder, "bytes"), "get", _in(builder, "pos")),
+                            builder.call_method(_inner_field(builder, "bytes"), "get", _inner_field(builder, "pos")),
                             builder.module_builder.types_int(),
                         ),
                     ),
                     builder.module_builder.set(
-                        _in(builder, "pos"), builder.module_builder.operator_add(_in(builder, "pos"), builder.int_of(1))
+                        _inner_field(builder, "pos"),
+                        builder.module_builder.operator_add(_inner_field(builder, "pos"), builder.int_of(1)),
                     ),
                 ),
             ),
@@ -219,13 +236,13 @@ def _reader(builder, top):
         ),
     )
     # The parser's read op: a function of the reader (json.atz calls `read(p.ctx)`).
-    _func(
+    _function(
         builder,
         top,
         "read",
         object_type(builder, "reader"),
         builder.module_builder.types_int(),
-        builder.sequence(builder.return_(builder.call_method(_arg(builder), "read", builder.tuple()))),
+        builder.sequence(builder.return_(builder.call_method(_argument(builder), "read", builder.tuple()))),
     )
 
 
@@ -233,7 +250,7 @@ def _events(builder, top):
     top.append(builder.let("event_u", builder.call_method_no_argument(builder.use("d"), "union")))
     for kind in EVENTS:
         if kind in LIST_EVENTS:
-            type_ref = _bytes_t(builder)
+            type_ref = _bytes_type(builder)
         elif kind in INT_EVENTS:
             type_ref = builder.module_builder.types_int()
         elif kind == "bool":
@@ -287,12 +304,14 @@ def _parser(builder, top):
             )
         ),
     )
-    init = [builder.entry("ctx", _arg(builder))]
+    initial = [builder.entry("ctx", _argument(builder))]
     for name in json.REGISTERS:
-        init.append(builder.entry(name, builder.int_of(json.UNREAD if name == "c" else 0)))
+        initial.append(builder.entry(name, builder.int_of(json.UNREAD if name == "c" else 0)))
     for name in ["data", "stack"]:
-        init.append(builder.entry(name, _bytebuf_new(builder, builder.list_new(_ubyte(builder)), builder.int_of(0))))
-    _func(
+        initial.append(
+            builder.entry(name, _byte_buffer_new(builder, builder.list_new(_ubyte(builder)), builder.int_of(0)))
+        )
+    _function(
         builder,
         top,
         "parser_new",
@@ -300,7 +319,7 @@ def _parser(builder, top):
         object_type(builder, "parser"),
         builder.sequence(
             builder.return_(
-                builder.call(builder.lower(builder.field(builder.use("parser"), "new")), builder.record(*init))
+                builder.call(builder.lower(builder.field(builder.use("parser"), "new")), builder.record(*initial))
             )
         ),
     )
@@ -318,16 +337,16 @@ def _writer(builder, top):
             ),
         )
     )
-    _func(
+    _function(
         builder,
         top,
         "write",
         builder.tuple(object_type(builder, "bytebuf"), builder.module_builder.types_int()),
         None,
         builder.call_method(
-            builder.module_builder.field(_arg(builder), builder.number(0)),
+            builder.module_builder.field(_argument(builder), builder.number(0)),
             "push",
-            builder.module_builder.field(_arg(builder), builder.number(1)),
+            builder.module_builder.field(_argument(builder), builder.number(1)),
         ),
     )
 
@@ -341,10 +360,10 @@ def _writer(builder, top):
             ),
         )
 
-    for kind, arg in WRITER_PIECES.items():
-        if arg is None:
+    for kind, argument in WRITER_PIECES.items():
+        if argument is None:
             _method(builder, top, "writer", kind, builder.tuple(), None, piece(kind, []))
-        elif arg == "bool":
+        elif argument == "bool":
             _method(
                 builder,
                 top,
@@ -352,10 +371,13 @@ def _writer(builder, top):
                 kind,
                 builder.module_builder.types_bool(),
                 None,
-                piece(kind, [builder.entry("value", _arg(builder))]),
+                piece(kind, [builder.entry("value", _argument(builder))]),
             )
-        elif arg == "int":
-            extra = [builder.entry("value", _arg(builder)), builder.entry("int", builder.module_builder.types_int())]
+        elif argument == "int":
+            extra = [
+                builder.entry("value", _argument(builder)),
+                builder.entry("int", builder.module_builder.types_int()),
+            ]
             _method(builder, top, "writer", kind, builder.module_builder.types_int(), None, piece(kind, extra))
         else:
             # The bytes as a buffer value, bound first: json.atz splices `s` wherever it touches them.
@@ -364,10 +386,12 @@ def _writer(builder, top):
                 top,
                 "writer",
                 kind,
-                _bytes_t(builder),
+                _bytes_type(builder),
                 None,
                 builder.sequence(
-                    builder.let("sb", _bytebuf_new(builder, _arg(builder), builder.field(_arg(builder), "len"))),
+                    builder.let(
+                        "sb", _byte_buffer_new(builder, _argument(builder), builder.field(_argument(builder), "len"))
+                    ),
                     piece(
                         kind,
                         [
@@ -386,8 +410,8 @@ def _writer(builder, top):
         builder.tuple(),
         None,
         builder.sequence(
-            builder.call_method(_in(builder, "ctx"), "clear", builder.tuple()),
-            builder.module_builder.set(_in(builder, "pending"), builder.int_of(0)),
+            builder.call_method(_inner_field(builder, "ctx"), "clear", builder.tuple()),
+            builder.module_builder.set(_inner_field(builder, "pending"), builder.int_of(0)),
         ),
     )
     _method(
@@ -400,7 +424,7 @@ def _writer(builder, top):
         builder.sequence(
             builder.let("signed", builder.list_new(builder.module_builder.types_byte())),
             builder.foreach(
-                builder.call_method(_in(builder, "ctx"), "slice", builder.tuple()),
+                builder.call_method(_inner_field(builder, "ctx"), "slice", builder.tuple()),
                 "b",
                 builder.push(
                     builder.use("signed"),
@@ -420,7 +444,7 @@ def _writer(builder, top):
             ),
         ),
     )
-    _func(
+    _function(
         builder,
         top,
         "writer_new",
@@ -432,7 +456,7 @@ def _writer(builder, top):
                     builder.lower(builder.field(builder.use("writer"), "new")),
                     builder.record(
                         builder.entry(
-                            "ctx", _bytebuf_new(builder, builder.list_new(_ubyte(builder)), builder.int_of(0))
+                            "ctx", _byte_buffer_new(builder, builder.list_new(_ubyte(builder)), builder.int_of(0))
                         ),
                         builder.entry("pending", builder.int_of(0)),
                     ),
@@ -447,7 +471,7 @@ def module(builder):
     top.append(builder.let("json", builder.import_local("json", json.FILE)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    _bytebuf(builder, top)
+    _byte_buffer(builder, top)
     _reader(builder, top)
     _events(builder, top)
     _parser(builder, top)

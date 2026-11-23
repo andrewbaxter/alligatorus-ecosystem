@@ -9,18 +9,18 @@ from ..root_mode import platform_let, root_mode_finish
 from ..target_mb import int_as
 
 TWO_PI = 2.0 * math.pi
-AMP = 0.2
+AMPLITUDE = 0.2
 RATE = 48000.0
 
 
-def _pf(builder, ptr, *names):
+def _pointer_field(builder, pointer, *names):
     """Field `names[0]` of the C struct `ptr` points at, then on through each further pointer field."""
     for name in names:
-        ptr = builder.field(tm.pointer_at(builder, ptr, builder.number(0)), name)
-    return ptr
+        pointer = builder.field(tm.pointer_at(builder, pointer, builder.number(0)), name)
+    return pointer
 
 
-def _lo(builder, name):
+def _lowered_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -31,88 +31,90 @@ def _refs_top(builder):
     return builder.use
 
 
-def _ty(builder, refs, name):
+def _type(builder, refs, name):
     base = name[len("t_") :]
     if base in _LLVM_TYPES:
         return builder.field(refs("llvm"), base)
     return refs(name)
 
 
-class _Cx:
+class _Context:
     def __init__(self):
         self.setup = []
         self.top = []
 
 
-def _def_type(builder, cx, name, type_expr):
-    cx.setup.append(builder.let(name, type_expr))
+def _def_type(builder, context, name, type_expression):
+    context.setup.append(builder.let(name, type_expression))
 
 
-def _def_value(builder, cx, name, value):
-    cx.top.append(builder.let(name, value))
+def _def_value(builder, context, name, value):
+    context.top.append(builder.let(name, value))
 
 
-def _call_fn(builder, fn, arg):
-    return builder.call(_lo(builder, fn), arg)
+def _call_function(builder, function, argument):
+    return builder.call(_lowered_use(builder, function), argument)
 
 
-def _call_fn_tup(builder, fn, *args):
-    return builder.call(_lo(builder, fn), builder.tuple(*args))
+def _call_function_tuple(builder, function, *arguments):
+    return builder.call(_lowered_use(builder, function), builder.tuple(*arguments))
 
 
-def _conv(builder, type_, value):
-    return builder.module_builder.as_(value, builder.lower(_ty(builder, _refs_top(builder), type_)))
+def _convert(builder, type_, value):
+    return builder.module_builder.as_(value, builder.lower(_type(builder, _refs_top(builder), type_)))
 
 
 def _set(builder, base, value):
     return builder.module_builder.set(base, value)
 
 
-def _cstr(builder, cx, bind, content):
-    _def_value(builder, cx, bind, builder.call_method(_refs_top(builder)("ll"), "cstr", builder.string(content)))
+def _c_string(builder, context, bind, content):
+    _def_value(builder, context, bind, builder.call_method(_refs_top(builder)("ll"), "cstr", builder.string(content)))
 
 
-def _init(builder, form, *args):
+def _initializer(builder, form, *arguments):
     """The llvm data initializer form `form` (`llvm.init_<form>`) of the payload `args` (none: the unit forms)."""
-    return builder.call(builder.field(_refs_top(builder)("llvm"), "init_" + form), args[0] if args else builder.tuple())
+    return builder.call(
+        builder.field(_refs_top(builder)("llvm"), "init_" + form), arguments[0] if arguments else builder.tuple()
+    )
 
 
-def _global(builder, cx, bind, name, type_, init):
+def _global(builder, context, bind, name, type_, initializer):
     """A global of the llvm type `type_` initialized by the llvm initializer form `init` (None: zero)."""
     top = _refs_top(builder)
     _def_value(
         builder,
-        cx,
+        context,
         bind,
         builder.call(
             builder.field(top("llvm"), "global_def"),
             builder.record(
                 builder.entry("mod", top("ll")),
                 builder.entry("name", builder.string(name)),
-                builder.entry("ty", _ty(builder, top, type_)),
-                builder.entry("init", _init(builder, "zero") if init is None else init),
+                builder.entry("ty", _type(builder, top, type_)),
+                builder.entry("init", _initializer(builder, "zero") if initializer is None else initializer),
             ),
         ),
     )
 
 
-def _func(builder, cx, name, param_names, param_types, ret, body):
+def _function(builder, context, name, parameter_names, parameter_types, return_type, body):
     top = _refs_top(builder)
     setup = _refs_top(builder)
     names = []
     types = []
-    for param_name, param_type in zip(param_names, param_types):
-        names.append(builder.string(param_name))
-        types.append(_ty(builder, setup, param_type))
+    for parameter_name, parameter_type in zip(parameter_names, parameter_types):
+        names.append(builder.string(parameter_name))
+        types.append(_type(builder, setup, parameter_type))
     _def_type(
         builder,
-        cx,
+        context,
         name + "_fn_t",
         builder.call_method(
             builder.use("llvm"),
             "fn",
             builder.record(
-                builder.entry("params", builder.tuple(*types)), builder.entry("ret", _ty(builder, setup, ret))
+                builder.entry("params", builder.tuple(*types)), builder.entry("ret", _type(builder, setup, return_type))
             ),
         ),
     )
@@ -132,14 +134,14 @@ def _func(builder, cx, name, param_names, param_types, ret, body):
             builder.record(builder.entry("mod", top("ll")), builder.entry("name", builder.string(name)), *fields),
         )
     )
-    _def_value(builder, cx, name, defined)
+    _def_value(builder, context, name, defined)
 
 
-def _events(builder, cx, bind, name, process):
+def _events(builder, context, bind, name, process):
     """The constant `pw_stream_events` struct `name`: version 2, the `process` callback, the other hooks null."""
     top = _refs_top(builder)
-    fields = [_init(builder, "int", builder.number(2))]
-    for f in [
+    fields = [_initializer(builder, "int", builder.number(2))]
+    for callback in [
         "destroy",
         "state_changed",
         "control_info",
@@ -152,10 +154,14 @@ def _events(builder, cx, bind, name, process):
         "command",
         "trigger_done",
     ]:
-        fields.append(_init(builder, "ptr", builder.use(process)) if f == "process" else _init(builder, "null"))
+        fields.append(
+            _initializer(builder, "ptr", builder.use(process))
+            if callback == "process"
+            else _initializer(builder, "null")
+        )
     _def_value(
         builder,
-        cx,
+        context,
         bind,
         builder.call(
             builder.field(top("llvm"), "const_def"),
@@ -165,7 +171,7 @@ def _events(builder, cx, bind, name, process):
                 builder.entry("ty", top("t_events")),
                 builder.entry(
                     "init",
-                    _init(builder, "agg", builder.list_new(builder.field(top("llvm"), "init_t"), *fields)),
+                    _initializer(builder, "agg", builder.list_new(builder.field(top("llvm"), "init_t"), *fields)),
                 ),
             ),
         ),
@@ -183,7 +189,9 @@ def _with_streams(builder, body):
 def _streams_cell(builder):
     """The global's place: the option of the streams record."""
     return builder.field(
-        builder.module_builder.as_(builder.call(_lo(builder, "g_streams"), builder.tuple()), _lo(builder, "cell_raw")),
+        builder.module_builder.as_(
+            builder.call(_lowered_use(builder, "g_streams"), builder.tuple()), _lowered_use(builder, "cell_raw")
+        ),
         "st",
     )
 
@@ -194,41 +202,41 @@ def _stream_new(builder, stream, props, media, category, role, name, events):
     return [
         builder.let(
             props,
-            _call_fn_tup(
+            _call_function_tuple(
                 builder,
                 "properties_new",
-                _lo(builder, "s_media_type"),
-                _lo(builder, media),
-                _lo(builder, "s_media_category"),
-                _lo(builder, category),
-                _lo(builder, "s_media_role"),
-                _lo(builder, role),
-                _lo(builder, "nullp"),
+                _lowered_use(builder, "s_media_type"),
+                _lowered_use(builder, media),
+                _lowered_use(builder, "s_media_category"),
+                _lowered_use(builder, category),
+                _lowered_use(builder, "s_media_role"),
+                _lowered_use(builder, role),
+                _lowered_use(builder, "nullp"),
             ),
         ),
         builder.let(
             stream,
-            _call_fn_tup(
+            _call_function_tuple(
                 builder,
                 "stream_new",
                 builder.use("l"),
-                _lo(builder, name),
+                _lowered_use(builder, name),
                 builder.call(builder.field(builder.use(props), "move"), builder.tuple()),
-                _lo(builder, events),
-                _lo(builder, "nullp"),
+                _lowered_use(builder, events),
+                _lowered_use(builder, "nullp"),
             ),
         ),
     ]
 
 
-def _pw_t(builder, refs, name):
+def _pipewire_type(builder, refs, name):
     return builder.call_method(refs("pw"), name, builder.tuple())
 
 
 def module(builder, mode):
-    cx = _Cx()
-    setup = cx.setup
-    top = cx.top
+    context = _Context()
+    setup = context.setup
+    top = context.top
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(builder))
     setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
@@ -239,7 +247,7 @@ def module(builder, mode):
     setup.append(
         builder.let("t_pv", builder.call_method(builder.use("llvm"), "ptr", builder.field(builder.use("llvm"), "void")))
     )
-    setup.append(builder.let("t_events", _pw_t(builder, _refs_top(builder), "pw_stream_events")))
+    setup.append(builder.let("t_events", _pipewire_type(builder, _refs_top(builder), "pw_stream_events")))
     setup.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
     setup.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     setup.append(
@@ -251,8 +259,8 @@ def module(builder, mode):
                     builder.entry(
                         "fields",
                         builder.record(
-                            builder.entry("audio", _pw_t(builder, _refs_top(builder), "stream")),
-                            builder.entry("midi", _pw_t(builder, _refs_top(builder), "stream")),
+                            builder.entry("audio", _pipewire_type(builder, _refs_top(builder), "stream")),
+                            builder.entry("midi", _pipewire_type(builder, _refs_top(builder), "stream")),
                         ),
                     )
                 ),
@@ -287,14 +295,16 @@ def module(builder, mode):
     setup.append(
         builder.let(
             "t_pctrl",
-            builder.call_method(builder.use("llvm"), "ptr", _pw_t(builder, _refs_top(builder), "spa_pod_control")),
+            builder.call_method(
+                builder.use("llvm"), "ptr", _pipewire_type(builder, _refs_top(builder), "spa_pod_control")
+            ),
         )
     )
     for stream in ["audio", "midi"]:
         payload = (
             builder.field(builder.use("llvm"), "f32")
             if stream == "audio"
-            else _pw_t(builder, _refs_top(builder), "spa_pod_sequence")
+            else _pipewire_type(builder, _refs_top(builder), "spa_pod_sequence")
         )
         setup.append(
             builder.let(
@@ -317,18 +327,18 @@ def module(builder, mode):
         for op in ["dequeue", "queue"]:
             _def_type(
                 builder,
-                cx,
+                context,
                 op + "_" + stream + "_fn_t",
                 builder.call_method(builder.use("pw"), op + "_buffer_t", builder.use("t_buf_" + stream)),
             )
             _def_value(
                 builder,
-                cx,
+                context,
                 op + "_" + stream,
                 builder.call(
                     builder.field(_refs_top(builder)("llvm"), "extern_fn"),
                     builder.record(
-                        builder.entry("libs", builder.tuple(builder.string(pipewire.LIB))),
+                        builder.entry("libs", builder.tuple(builder.string(pipewire.LIBRARY))),
                         builder.entry("name", builder.string("pw_stream_" + op + "_buffer")),
                         builder.entry("ty", _refs_top(builder)(op + "_" + stream + "_fn_t")),
                     ),
@@ -336,19 +346,19 @@ def module(builder, mode):
             )
     _def_type(
         builder,
-        cx,
+        context,
         "t_range_u32",
         builder.call_method(builder.use("llvm"), "range", builder.field(builder.use("llvm"), "u32")),
     )
-    _def_value(builder, cx, "nullp", builder.call_method(_refs_top(builder)("ll"), "null", builder.tuple()))
-    _def_value(builder, cx, "ptr_cast", builder.field(_refs_top(builder)("llvm"), "ptr_cast"))
-    _def_value(builder, cx, "t_pctrl", _refs_top(builder)("t_pctrl"))
+    _def_value(builder, context, "nullp", builder.call_method(_refs_top(builder)("ll"), "null", builder.tuple()))
+    _def_value(builder, context, "ptr_cast", builder.field(_refs_top(builder)("llvm"), "ptr_cast"))
+    _def_value(builder, context, "t_pctrl", _refs_top(builder)("t_pctrl"))
     # The null reference under each pointer type it is compared against (pointers never convert implicitly).
     for stream in ["audio", "midi"]:
         for kind in ["pbuf", "ppayload"]:
             _def_value(
                 builder,
-                cx,
+                context,
                 "null_" + kind + "_" + stream,
                 builder.call(
                     builder.field(_refs_top(builder)("llvm"), "ref_fn"),
@@ -358,17 +368,17 @@ def module(builder, mode):
                     ),
                 ),
             )
-    _def_value(builder, cx, "range_u32", _refs_top(builder)("t_range_u32"))
+    _def_value(builder, context, "range_u32", _refs_top(builder)("t_range_u32"))
     _def_value(
         builder,
-        cx,
+        context,
         "loop",
         builder.field(_refs_top(builder)("llvm"), "loop"),
     )
 
-    for fn in ["sin", "exp2"]:
-        _def_value(builder, cx, fn, builder.field(_refs_top(builder)("c"), fn))
-    for fn in [
+    for function in ["sin", "exp2"]:
+        _def_value(builder, context, function, builder.field(_refs_top(builder)("c"), function))
+    for function in [
         "pw_init",
         "pw_deinit",
         "pw_main_loop_get_loop",
@@ -387,16 +397,16 @@ def module(builder, mode):
         "params_audio",
         "params_midi",
     ]:
-        _def_value(builder, cx, fn, _pw_t(builder, _refs_top(builder), fn))
+        _def_value(builder, context, function, _pipewire_type(builder, _refs_top(builder), function))
 
-    for g in ["g_phase", "g_inc", "g_gate"]:
-        _global(builder, cx, g, g, "t_f64", _init(builder, "float", builder.number(0)))
-    _global(builder, cx, "g_note", "g_note", "t_u32", _init(builder, "int", builder.number(0)))
+    for global_name in ["g_phase", "g_inc", "g_gate"]:
+        _global(builder, context, global_name, global_name, "t_f64", _initializer(builder, "float", builder.number(0)))
+    _global(builder, context, "g_note", "g_note", "t_u32", _initializer(builder, "int", builder.number(0)))
     # The one global holding the streams: a static block of an option of the owned record of both (set once they
     # are connected, before the loop runs; none again after it ends, which destroys them)
     _def_value(
         builder,
-        cx,
+        context,
         "g_streams",
         builder.call(
             builder.field(_refs_top(builder)("llvm"), "alloc_dep"),
@@ -406,21 +416,21 @@ def module(builder, mode):
         ),
     )
 
-    _cstr(builder, cx, "s_media_type", "media.type")
-    _cstr(builder, cx, "s_audio", "Audio")
-    _cstr(builder, cx, "s_media_category", "media.category")
-    _cstr(builder, cx, "s_playback", "Playback")
-    _cstr(builder, cx, "s_media_role", "media.role")
-    _cstr(builder, cx, "s_music", "Music")
-    _cstr(builder, cx, "s_midi", "Midi")
-    _cstr(builder, cx, "s_capture", "Capture")
-    _cstr(builder, cx, "s_dsp", "DSP")
-    _cstr(builder, cx, "s_aname", "atsynth-out")
-    _cstr(builder, cx, "s_mname", "atsynth-midi-in")
+    _c_string(builder, context, "s_media_type", "media.type")
+    _c_string(builder, context, "s_audio", "Audio")
+    _c_string(builder, context, "s_media_category", "media.category")
+    _c_string(builder, context, "s_playback", "Playback")
+    _c_string(builder, context, "s_media_role", "media.role")
+    _c_string(builder, context, "s_music", "Music")
+    _c_string(builder, context, "s_midi", "Midi")
+    _c_string(builder, context, "s_capture", "Capture")
+    _c_string(builder, context, "s_dsp", "DSP")
+    _c_string(builder, context, "s_aname", "atsynth-out")
+    _c_string(builder, context, "s_mname", "atsynth-midi-in")
 
-    _func(
+    _function(
         builder,
-        cx,
+        context,
         "on_process",
         ["data"],
         ["t_pv"],
@@ -428,22 +438,24 @@ def module(builder, mode):
         _with_streams(
             builder,
             builder.sequence(
-                builder.let("buf", _call_fn(builder, "dequeue_audio", builder.field(builder.use("ss"), "audio"))),
+                builder.let("buf", _call_function(builder, "dequeue_audio", builder.field(builder.use("ss"), "audio"))),
                 builder.if_only(
-                    builder.module_builder.operator_ne(builder.use("buf"), _lo(builder, "null_pbuf_audio")),
+                    builder.module_builder.operator_ne(builder.use("buf"), _lowered_use(builder, "null_pbuf_audio")),
                     builder.sequence(
-                        builder.let("datas", _pf(builder, builder.use("buf"), "buffer", "datas")),
-                        builder.let("out", _pf(builder, builder.use("datas"), "data")),
+                        builder.let("datas", _pointer_field(builder, builder.use("buf"), "buffer", "datas")),
+                        builder.let("out", _pointer_field(builder, builder.use("datas"), "data")),
                         builder.if_only(
-                            builder.module_builder.operator_ne(builder.use("out"), _lo(builder, "null_ppayload_audio")),
+                            builder.module_builder.operator_ne(
+                                builder.use("out"), _lowered_use(builder, "null_ppayload_audio")
+                            ),
                             builder.sequence(
                                 builder.let(
                                     "maxframes",
                                     builder.module_builder.operator_div(
-                                        _pf(builder, builder.use("datas"), "maxsize"), builder.number(4)
+                                        _pointer_field(builder, builder.use("datas"), "maxsize"), builder.number(4)
                                     ),
                                 ),
-                                builder.let("req", _pf(builder, builder.use("buf"), "requested")),
+                                builder.let("req", _pointer_field(builder, builder.use("buf"), "requested")),
                                 builder.let(
                                     "n0",
                                     builder.if_else(
@@ -452,7 +464,7 @@ def module(builder, mode):
                                         int_as(
                                             builder,
                                             builder.use("req"),
-                                            builder.lower(_ty(builder, _refs_top(builder), "t_u32")),
+                                            builder.lower(_type(builder, _refs_top(builder), "t_u32")),
                                         ),
                                     ),
                                 ),
@@ -466,10 +478,10 @@ def module(builder, mode):
                                 ),
                                 builder.foreach(
                                     builder.call(
-                                        _lo(builder, "range_u32"),
+                                        _lowered_use(builder, "range_u32"),
                                         builder.call(
                                             builder.field(builder.use("n"), "wrap"),
-                                            builder.lower(_ty(builder, _refs_top(builder), "t_u32")),
+                                            builder.lower(_type(builder, _refs_top(builder), "t_u32")),
                                         ),
                                     ),
                                     "i",
@@ -477,8 +489,8 @@ def module(builder, mode):
                                         builder.let(
                                             "sv",
                                             builder.module_builder.operator_mul(
-                                                _call_fn(builder, "sin", _lo(builder, "g_phase")),
-                                                _lo(builder, "g_gate"),
+                                                _call_function(builder, "sin", _lowered_use(builder, "g_phase")),
+                                                _lowered_use(builder, "g_gate"),
                                             ),
                                         ),
                                         _set(
@@ -486,41 +498,45 @@ def module(builder, mode):
                                             tm.pointer_at(builder, builder.use("out"), builder.use("i")),
                                             builder.call(
                                                 builder.field(builder.use("sv"), "to_float"),
-                                                builder.lower(_ty(builder, _refs_top(builder), "t_f32")),
+                                                builder.lower(_type(builder, _refs_top(builder), "t_f32")),
                                             ),
                                         ),
                                         _set(
                                             builder,
-                                            _lo(builder, "g_phase"),
+                                            _lowered_use(builder, "g_phase"),
                                             builder.module_builder.operator_add(
-                                                _lo(builder, "g_phase"), _lo(builder, "g_inc")
+                                                _lowered_use(builder, "g_phase"), _lowered_use(builder, "g_inc")
                                             ),
                                         ),
                                         builder.if_only(
                                             builder.module_builder.operator_gt(
-                                                _lo(builder, "g_phase"), builder.number(TWO_PI)
+                                                _lowered_use(builder, "g_phase"), builder.number(TWO_PI)
                                             ),
                                             _set(
                                                 builder,
-                                                _lo(builder, "g_phase"),
+                                                _lowered_use(builder, "g_phase"),
                                                 builder.module_builder.operator_sub(
-                                                    _lo(builder, "g_phase"), builder.number(TWO_PI)
+                                                    _lowered_use(builder, "g_phase"), builder.number(TWO_PI)
                                                 ),
                                             ),
                                         ),
                                     ),
                                 ),
-                                builder.let("chunk", _pf(builder, builder.use("datas"), "chunk")),
-                                _set(builder, _pf(builder, builder.use("chunk"), "offset"), builder.number(0)),
+                                builder.let("chunk", _pointer_field(builder, builder.use("datas"), "chunk")),
+                                _set(
+                                    builder, _pointer_field(builder, builder.use("chunk"), "offset"), builder.number(0)
+                                ),
                                 _set(
                                     builder,
-                                    _pf(builder, builder.use("chunk"), "size"),
+                                    _pointer_field(builder, builder.use("chunk"), "size"),
                                     builder.module_builder.operator_mul(builder.use("n"), builder.number(4)),
                                 ),
-                                _set(builder, _pf(builder, builder.use("chunk"), "stride"), builder.number(4)),
+                                _set(
+                                    builder, _pointer_field(builder, builder.use("chunk"), "stride"), builder.number(4)
+                                ),
                             ),
                         ),
-                        _call_fn_tup(
+                        _call_function_tuple(
                             builder, "queue_audio", builder.field(builder.use("ss"), "audio"), builder.use("buf")
                         ),
                     ),
@@ -530,33 +546,35 @@ def module(builder, mode):
     )
 
     midi_event = builder.if_else(
-        builder.equal(builder.use("ctype"), _lo(builder, "control_midi")),
+        builder.equal(builder.use("ctype"), _lowered_use(builder, "control_midi")),
         builder.sequence(
-            builder.let("d", _pf(builder, builder.use("c"), "body")),
+            builder.let("d", _pointer_field(builder, builder.use("c"), "body")),
             _set(
                 builder,
                 builder.use("st"),
                 builder.module_builder.operator_and(
-                    _conv(builder, "t_u32", tm.pointer_at(builder, builder.use("d"), builder.number(0))),
+                    _convert(builder, "t_u32", tm.pointer_at(builder, builder.use("d"), builder.number(0))),
                     builder.number(240),
                 ),
             ),
             _set(
                 builder,
                 builder.use("note"),
-                _conv(builder, "t_u32", tm.pointer_at(builder, builder.use("d"), builder.number(1))),
+                _convert(builder, "t_u32", tm.pointer_at(builder, builder.use("d"), builder.number(1))),
             ),
             _set(
                 builder,
                 builder.use("vel"),
-                _conv(builder, "t_u32", tm.pointer_at(builder, builder.use("d"), builder.number(2))),
+                _convert(builder, "t_u32", tm.pointer_at(builder, builder.use("d"), builder.number(2))),
             ),
             _set(builder, builder.use("have"), builder.number(1)),
         ),
         builder.if_only(
-            builder.equal(builder.use("ctype"), _lo(builder, "control_ump")),
+            builder.equal(builder.use("ctype"), _lowered_use(builder, "control_ump")),
             builder.sequence(
-                builder.let("w", tm.pointer_at(builder, _pf(builder, builder.use("c"), "words"), builder.number(0))),
+                builder.let(
+                    "w", tm.pointer_at(builder, _pointer_field(builder, builder.use("c"), "words"), builder.number(0))
+                ),
                 builder.if_only(
                     builder.equal(
                         builder.module_builder.operator_shr(builder.use("w"), builder.number(28)), builder.number(2)
@@ -599,14 +617,14 @@ def module(builder, mode):
             builder.sequence(
                 _set(
                     builder,
-                    _lo(builder, "g_inc"),
+                    _lowered_use(builder, "g_inc"),
                     builder.module_builder.operator_mul(
-                        _call_fn(
+                        _call_function(
                             builder,
                             "exp2",
                             builder.module_builder.operator_div(
                                 builder.module_builder.operator_sub(
-                                    _conv(builder, "t_f64", builder.use("note")), builder.number(69)
+                                    _convert(builder, "t_f64", builder.use("note")), builder.number(69)
                                 ),
                                 builder.number(12),
                             ),
@@ -614,8 +632,8 @@ def module(builder, mode):
                         builder.number(TWO_PI * 440.0 / RATE),
                     ),
                 ),
-                _set(builder, _lo(builder, "g_note"), builder.use("note")),
-                _set(builder, _lo(builder, "g_gate"), builder.number(AMP)),
+                _set(builder, _lowered_use(builder, "g_note"), builder.use("note")),
+                _set(builder, _lowered_use(builder, "g_gate"), builder.number(AMPLITUDE)),
             ),
             builder.if_only(
                 builder.module_builder.operator_or(
@@ -626,15 +644,15 @@ def module(builder, mode):
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("note"), _lo(builder, "g_note")),
-                    _set(builder, _lo(builder, "g_gate"), builder.number(0)),
+                    builder.equal(builder.use("note"), _lowered_use(builder, "g_note")),
+                    _set(builder, _lowered_use(builder, "g_gate"), builder.number(0)),
                 ),
             ),
         ),
     )
-    _func(
+    _function(
         builder,
-        cx,
+        context,
         "on_midi",
         ["data"],
         ["t_pv"],
@@ -642,33 +660,35 @@ def module(builder, mode):
         _with_streams(
             builder,
             builder.sequence(
-                builder.let("buf", _call_fn(builder, "dequeue_midi", builder.field(builder.use("ss"), "midi"))),
+                builder.let("buf", _call_function(builder, "dequeue_midi", builder.field(builder.use("ss"), "midi"))),
                 builder.if_only(
-                    builder.module_builder.operator_ne(builder.use("buf"), _lo(builder, "null_pbuf_midi")),
+                    builder.module_builder.operator_ne(builder.use("buf"), _lowered_use(builder, "null_pbuf_midi")),
                     builder.sequence(
-                        builder.let("seqp", _pf(builder, builder.use("buf"), "buffer", "datas", "data")),
+                        builder.let("seqp", _pointer_field(builder, builder.use("buf"), "buffer", "datas", "data")),
                         builder.if_only(
-                            builder.module_builder.operator_ne(builder.use("seqp"), _lo(builder, "null_ppayload_midi")),
+                            builder.module_builder.operator_ne(
+                                builder.use("seqp"), _lowered_use(builder, "null_ppayload_midi")
+                            ),
                             builder.if_only(
                                 builder.equal(
-                                    builder.field(_pf(builder, builder.use("seqp"), "pod"), "type"),
-                                    _lo(builder, "pod_type_sequence"),
+                                    builder.field(_pointer_field(builder, builder.use("seqp"), "pod"), "type"),
+                                    _lowered_use(builder, "pod_type_sequence"),
                                 ),
                                 builder.sequence(
                                     builder.let(
                                         "end",
                                         tm.convert(
                                             builder,
-                                            _lo(builder, "ptr_cast"),
-                                            _pf(builder, builder.use("seqp"), "next"),
-                                            _lo(builder, "t_pctrl"),
+                                            _lowered_use(builder, "ptr_cast"),
+                                            _pointer_field(builder, builder.use("seqp"), "next"),
+                                            _lowered_use(builder, "t_pctrl"),
                                         ),
                                     ),
-                                    builder.let("c", _pf(builder, builder.use("seqp"), "controls")),
+                                    builder.let("c", _pointer_field(builder, builder.use("seqp"), "controls")),
                                     builder.module_builder.labeled(
                                         "scan",
                                         builder.foreach(
-                                            _lo(builder, "loop"),
+                                            _lowered_use(builder, "loop"),
                                             "_",
                                             builder.sequence(
                                                 builder.if_only(
@@ -680,21 +700,25 @@ def module(builder, mode):
                                                     ),
                                                     builder.module_builder.return_label("scan"),
                                                 ),
-                                                builder.let("st", _conv(builder, "t_u32", builder.number(0))),
-                                                builder.let("note", _conv(builder, "t_u32", builder.number(0))),
-                                                builder.let("vel", _conv(builder, "t_u32", builder.number(0))),
-                                                builder.let("have", _conv(builder, "t_u32", builder.number(0))),
-                                                builder.let("ctype", _pf(builder, builder.use("c"), "type")),
+                                                builder.let("st", _convert(builder, "t_u32", builder.number(0))),
+                                                builder.let("note", _convert(builder, "t_u32", builder.number(0))),
+                                                builder.let("vel", _convert(builder, "t_u32", builder.number(0))),
+                                                builder.let("have", _convert(builder, "t_u32", builder.number(0))),
+                                                builder.let("ctype", _pointer_field(builder, builder.use("c"), "type")),
                                                 midi_event,
                                                 note_event,
-                                                _set(builder, builder.use("c"), _pf(builder, builder.use("c"), "next")),
+                                                _set(
+                                                    builder,
+                                                    builder.use("c"),
+                                                    _pointer_field(builder, builder.use("c"), "next"),
+                                                ),
                                             ),
                                         ),
                                     ),
                                 ),
                             ),
                         ),
-                        _call_fn_tup(
+                        _call_function_tuple(
                             builder, "queue_midi", builder.field(builder.use("ss"), "midi"), builder.use("buf")
                         ),
                     ),
@@ -703,46 +727,46 @@ def module(builder, mode):
         ),
     )
 
-    _events(builder, cx, "g_audio_events", "pw.events.audio", "on_process")
-    _events(builder, cx, "g_midi_events", "pw.events.midi", "on_midi")
+    _events(builder, context, "g_audio_events", "pw.events.audio", "on_process")
+    _events(builder, context, "g_midi_events", "pw.events.midi", "on_midi")
 
-    _func(
+    _function(
         builder,
-        cx,
+        context,
         "main",
         [],
         [],
         "t_i32",
         builder.sequence(
-            _call_fn_tup(builder, "pw_init", _lo(builder, "nullp"), _lo(builder, "nullp")),
+            _call_function_tuple(builder, "pw_init", _lowered_use(builder, "nullp"), _lowered_use(builder, "nullp")),
             # The PipeWire objects live in this block: the streams in the global from before the loop runs until it
             # ends (none again then: destroyed), then the loop at the block's end, before pw_deinit. The streams take
             # their properties by move.
             builder.sequence(
-                builder.let("mloop", _call_fn(builder, "main_loop_new", _lo(builder, "nullp"))),
-                builder.let("l", _call_fn(builder, "pw_main_loop_get_loop", builder.use("mloop"))),
+                builder.let("mloop", _call_function(builder, "main_loop_new", _lowered_use(builder, "nullp"))),
+                builder.let("l", _call_function(builder, "pw_main_loop_get_loop", builder.use("mloop"))),
                 *_stream_new(
                     builder, "astream", "aprops", "s_audio", "s_playback", "s_music", "s_aname", "g_audio_events"
                 ),
                 *_stream_new(builder, "mstream", "mprops", "s_midi", "s_capture", "s_dsp", "s_mname", "g_midi_events"),
-                _call_fn_tup(
+                _call_function_tuple(
                     builder,
                     "pw_stream_connect",
                     builder.use("astream"),
-                    _lo(builder, "direction_output"),
-                    _lo(builder, "id_any"),
-                    _lo(builder, "flags_autoconnect_map_rt"),
-                    _lo(builder, "params_audio"),
+                    _lowered_use(builder, "direction_output"),
+                    _lowered_use(builder, "id_any"),
+                    _lowered_use(builder, "flags_autoconnect_map_rt"),
+                    _lowered_use(builder, "params_audio"),
                     builder.number(1),
                 ),
-                _call_fn_tup(
+                _call_function_tuple(
                     builder,
                     "pw_stream_connect",
                     builder.use("mstream"),
-                    _lo(builder, "direction_input"),
-                    _lo(builder, "id_any"),
-                    _lo(builder, "flags_autoconnect_map_rt"),
-                    _lo(builder, "params_midi"),
+                    _lowered_use(builder, "direction_input"),
+                    _lowered_use(builder, "id_any"),
+                    _lowered_use(builder, "flags_autoconnect_map_rt"),
+                    _lowered_use(builder, "params_midi"),
                     builder.number(1),
                 ),
                 # the callbacks reach the streams through the global
@@ -750,9 +774,9 @@ def module(builder, mode):
                     builder,
                     _streams_cell(builder),
                     builder.call(
-                        _lo(builder, "streams_some"),
+                        _lowered_use(builder, "streams_some"),
                         builder.call(
-                            _lo(builder, "streams_new"),
+                            _lowered_use(builder, "streams_new"),
                             builder.record(
                                 builder.entry(
                                     "audio",
@@ -765,10 +789,14 @@ def module(builder, mode):
                         ),
                     ),
                 ),
-                _call_fn(builder, "pw_main_loop_run", builder.use("mloop")),
-                _set(builder, _streams_cell(builder), builder.call(_lo(builder, "streams_none"), builder.tuple())),
+                _call_function(builder, "pw_main_loop_run", builder.use("mloop")),
+                _set(
+                    builder,
+                    _streams_cell(builder),
+                    builder.call(_lowered_use(builder, "streams_none"), builder.tuple()),
+                ),
             ),
-            _call_fn(builder, "pw_deinit", builder.tuple()),
+            _call_function(builder, "pw_deinit", builder.tuple()),
             builder.return_(builder.number(0)),
         ),
     )

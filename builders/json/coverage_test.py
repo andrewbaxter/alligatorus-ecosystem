@@ -17,7 +17,7 @@ def module(builder):
             ("write_t", builder.field(builder.use("json"), "write_t")),
             (
                 "cov_read",
-                _dep(
+                _dependency(
                     builder,
                     lib,
                     "cov_read",
@@ -30,7 +30,7 @@ def module(builder):
                     ),
                 ),
             ),
-            ("cov_write", _dep(builder, lib, "cov_write", ["x", "b"], "write_t", builder.sequence())),
+            ("cov_write", _dependency(builder, lib, "cov_write", ["x", "b"], "write_t", builder.sequence())),
             (
                 "parser",
                 builder.call(
@@ -57,14 +57,14 @@ def module(builder):
     )
 
 
-def _dep(builder, lib, name, params, fn_t, body_):
+def _dependency(builder, lib, name, parameters, function_type, body_):
     """A function dependency `name` of the type binding `fn_t` (a reader's or a sink's)."""
     return builder.call(
         builder.field(lib, "func_dep"),
         builder.record(
             entry("name", builder.string(name)),
-            entry("params", builder.tuple(*[builder.string(n) for n in params])),
-            entry("ty", builder.use(fn_t)),
+            entry("params", builder.tuple(*[builder.string(name) for name in parameters])),
+            entry("ty", builder.use(function_type)),
             entry("body", builder.stage(body_)),
         ),
     )

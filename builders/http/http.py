@@ -38,7 +38,8 @@ Types:
   where in it; `version` a request line whose version is well-formed, `HTTP/<digit>.<digit>`, with a major version
   other than 1 (what a server answers 505 to, RFC 9110 15.6.6: the codec refuses it as syntax, and the library then
   classifies the request line itself: the bytes after its second space up to CR); a version token that is not
-  well-formed (`HTTP/1.`, `HTTP/11`, `HTTP/1.1x`, `http/1.1`) stays `syntax`; `host` a request's `Host` value that is not a
+  well-formed (`HTTP/1.`, `HTTP/11`, `HTTP/1.1x`, `http/1.1`) stays `syntax`; `host` a request's `Host` value that is
+  not a
   `uri-host [":" port]` (RFC 9112 3.2, RFC 3986 3.2.2: an IP-literal of hex digits, `:` and `.` in brackets, or a
   reg-name of unreserved, sub-delims and pct-encoded bytes, then an optional `:` and digits); `framing` the framing
   the library refuses: a `Content-Length` that is not a decimal number fitting a u64 or a list of differing ones, a
@@ -81,13 +82,15 @@ borrowed connection for the await):
 - `body_read(conn, buf, at, deadline)` -> an option of a usize: the next bytes of the current body copied into `buf`
   (an `ex.buf`, borrowed mutably) from `at` (usize) to its end: `some` of their count (never 0), `none` once the body
   is over (a chunked body's last chunk read and its trailers parsed and dropped), so a body is read in a loop until
-  `none`; `at` not below the buffer's length is `invalid`. A peer closing inside a declared body is `io {code: uv.e_eof}`; a body running until close ends at
+  `none`; `at` not below the buffer's length is `invalid`. A peer closing inside a declared body is `io {code:
+  uv.e_eof}`; a body running until close ends at
   the close.
 - `body_discard(conn, deadline)`: the rest of the current body read and dropped (what an application not wanting a
   body, or the rest of one past its buffer, does before reading the next head).
 - `request_write(conn, message, deadline)` and `response_write(conn, message, head_only, deadline)`: the head
   (`request_ref`/`response_ref`: borrowed, the application keeps it) serialized from the borrowed message by the
-  codec's writer, the bytes it makes moving into the write (`ex.write_own`); the body framing for `body_write` is what the head's headers declare: a `Transfer-Encoding` ending in `chunked` (each
+  codec's writer, the bytes it makes moving into the write (`ex.write_own`); the body framing for `body_write` is what
+  the head's headers declare: a `Transfer-Encoding` ending in `chunked` (each
   `body_write` one chunk, `body_end` the last; the codings before it are the application's), else `Content-Length: n`
   (the writes must add up to `n` before `body_end`), else nothing (`head_only`, a 1xx, 204 or 304 status say so for
   a response whatever its headers). A body running until close is not framed here: write it with `ex.write` on the
@@ -113,7 +116,8 @@ Dependencies (indices are usize, texts byte vec borrows, comparisons ASCII case-
 `some` index of the first header with that name, `none` when none has it), `header_value_is(lines, i, text)`
 (whether header `i`'s value is `text`), `header_value_u64(lines, i)` (header `i`'s value as a decimal number: an
 option of a u64, `none` for a value that is not decimal digits fitting a u64; `i` an index `header_find` yielded: one
-past the headers is a bug, it traps as the vec's `at` does), `header_has_token(lines, name, token)` (whether a header `name`'s
+past the headers is a bug, it traps as the vec's `at` does), `header_has_token(lines, name, token)` (whether a header
+`name`'s
 value, read as a comma list, holds the token), `text_eq(a, b)` (-> i1), `text_u64(a)` (the decimal number, an option
 of a u64 as `header_value_u64`'s), `header(name, value)` (two owned `bytes`, taken -> a new `t_Header`); in the
 instrumented build `conn_stats(conn)` (conn_ref -> `t_stats` `{parses, scanned}`, u64s: the codec's runs on the
@@ -139,7 +143,7 @@ from . import proto
 
 FILE = "http.atz"
 
-_TG = TargetLlvm()
+_TARGET = TargetLlvm()
 # the module-level imports the constant function's body lowers in
 IMPORTS = ["lib", "box", "union", "option", "enum", "vec", "lt", "tm", "tml", "ibl", "uv", "ex", "c", "values"]
 
@@ -210,15 +214,15 @@ TEXTS = [
     ("s_last_chunk", "0\r\n\r\n"),
     ("s_crlf", "\r\n"),
 ]
-CRLF_LEN = 2
+CRLF_LENGTH = 2
 # a decimal number fits a u64 while it is below this before its last digit, or equal to it with that digit at most
 # U64_MAX_LAST_DIGIT (18446744073709551615 = U64_MAX_DIV_10 * 10 + 5)
-U64_MAX_DIV_10 = 1844674407370955161
+U64_MAX_DIVIDED_BY_10 = 1844674407370955161
 U64_MAX_LAST_DIGIT = 5
 # a version as the codec reads it: `HTTP/1.<digit>`; a well-formed one is `HTTP/<digit>.<digit>`, its major digit at
 # VERSION_MAJOR_AT and its minor at VERSION_MINOR_AT
 VERSION_PREFIX = "HTTP/"
-VERSION_LEN = 8
+VERSION_LENGTH = 8
 VERSION_MAJOR_AT = 5
 VERSION_MINOR_AT = 7
 # the heads the application reads and writes (the codec's chunk lines and trailers are the library's own)
@@ -243,133 +247,155 @@ FILE_INSTRUMENTED = "http-instrumented.atz"
 def lib_body(builder, instrumented):
     """The statements of `lib`'s body and the names of the record it yields; `instrumented`, the parsing cost counted
     (`STATS`) and yielded (`conn_stats`)."""
-    k = Kit(builder, 1)
-    io = tasks.Io(builder, k)
-    v = builder.use
+    kit = Kit(builder, 1)
+    io = tasks.Io(builder, kit)
+    use = builder.use
     let = builder.let
-    x = [let(n, builder.lower(v(n))) for n in IMPORTS]
-    x.append(let("llvm", v("lib")))
-    obj = lambda *path: ("obj", builder.lower(builder.field(v(path[0]), *path[1:], "type")))  # noqa: E731
+    library_statements = [let(name, builder.lower(use(name))) for name in IMPORTS]
+    library_statements.append(let("llvm", use("lib")))
+
+    def object_type(*path):
+        return ("obj", builder.lower(builder.field(use(path[0]), *path[1:], "type")))
+
     spec = [
-        ("graph", obj("tml", "graph")),
-        ("codec", obj("ibl", "codec")),
-        ("lists", ("map", obj("tml", "vecinfo"))),
+        ("graph", object_type("tml", "graph")),
+        ("codec", object_type("ibl", "codec")),
+        ("lists", ("map", object_type("tml", "vecinfo"))),
         ("types", ("map", "type")),
-        ("handles", ("map", obj("tm", "handle"))),
+        ("handles", ("map", object_type("tm", "handle"))),
     ]
-    x += const_argument(builder, "http.lib", builder.field(v("arg"), "argument"), ("rec", spec), "st", "setup")
-    st = v("st")
+    library_statements += const_argument(
+        builder, "http.lib", builder.field(use("arg"), "argument"), ("rec", spec), "st", "setup"
+    )
+    setup = use("st")
     for name in ["i1", "u8", "u16", "i32", "i64", "u64", "usize", "void", "unit"]:
-        x.append(let("t_" + name, builder.field(v("lib"), name)))
-    x.append(let("t_pv", k.ptr_t("t_void")))
-    x.append(let("t_pu8", k.ptr_t("t_u8")))
+        library_statements.append(let("t_" + name, builder.field(use("lib"), name)))
+    library_statements.append(let("t_pv", kit.ptr_t("t_void")))
+    library_statements.append(let("t_pu8", kit.ptr_t("t_u8")))
     # a byte slice (a view: what the codec reads, a gather write's range, the library's own texts compared)
-    x.append(let("t_span", builder.field(v("ex"), "span")))
-    x.append(let("span_of", builder.field(v("ex"), "span_of")))
+    library_statements.append(let("t_span", builder.field(use("ex"), "span")))
+    library_statements.append(let("span_of", builder.field(use("ex"), "span_of")))
     # a position that may be absent (a header's index, an error's offset), a number that may be (a decimal header)
     for name in ["usize", "u64"]:
-        x.append(let("option_" + name, builder.call(builder.field(v("option"), "type"), v("t_" + name))))
-        x.append(let("t_option_" + name, builder.field(v("option_" + name), "type")))
+        library_statements.append(
+            let("option_" + name, builder.call(builder.field(use("option"), "type"), use("t_" + name)))
+        )
+        library_statements.append(let("t_option_" + name, builder.field(use("option_" + name), "type")))
     # a gather write's ranges: a vec of spans the connection keeps (cleared and filled per write, its slice given to
     # `ex.write_gather`: no allocation after `conn_new`)
-    x.append(let("spans_r", builder.call(builder.field(v("vec"), "type"), v("t_span"))))
-    x.append(let("spans_vec", builder.field(v("spans_r"), "type")))
-    x.append(let("spans_new", builder.field(v("spans_r"), "new")))
-    x.append(let("err_t", builder.field(v("ibl"), "error", "type")))
-    x.append(let("graph", builder.field(st, "graph")))
-    x.append(let("codec", builder.field(st, "codec")))
+    library_statements.append(let("spans_r", builder.call(builder.field(use("vec"), "type"), use("t_span"))))
+    library_statements.append(let("spans_vec", builder.field(use("spans_r"), "type")))
+    library_statements.append(let("spans_new", builder.field(use("spans_r"), "new")))
+    library_statements.append(let("err_t", builder.field(use("ibl"), "error", "type")))
+    library_statements.append(let("graph", builder.field(setup, "graph")))
+    library_statements.append(let("codec", builder.field(setup, "codec")))
     for name in proto.MODEL_TYPES:
-        x.append(let("t_" + name, builder.call_method(builder.field(st, "types"), "get", builder.string(name))))
+        library_statements.append(
+            let("t_" + name, builder.call_method(builder.field(setup, "types"), "get", builder.string(name)))
+        )
     # the heads' borrows: the codec's lent root types (what its `write` takes: the message is serialized from them)
     for name in ["request", "response"]:
-        x.append(let(name + "_ref", builder.call_method(v("codec"), "wval", builder.string(name))))
+        library_statements.append(let(name + "_ref", builder.call_method(use("codec"), "wval", builder.string(name))))
     for name, info in [
-        ("bytes", builder.call_method_no_argument(v("graph"), "bytes")),
-        ("headers", builder.call_method(builder.field(st, "lists"), "get", builder.string("headers"))),
+        ("bytes", builder.call_method_no_argument(use("graph"), "bytes")),
+        ("headers", builder.call_method(builder.field(setup, "lists"), "get", builder.string("headers"))),
     ]:
-        x.append(let(name + "_r", info))
+        library_statements.append(let(name + "_r", info))
         for part in ["type", "ref", "mut", "new"]:
-            x.append(let(f"{name}_{part}", builder.call_method_no_argument(v(name + "_r"), part)))
-        x.append(let(name, v(name + "_type")))
+            library_statements.append(let(f"{name}_{part}", builder.call_method_no_argument(use(name + "_r"), part)))
+        library_statements.append(let(name, use(name + "_type")))
     for name in ["stream", "stream_ref", "buf", "buf_mut", "addrs", "addrs_ref"]:
-        x.append(let(name, builder.field(v("ex"), name)))
+        library_statements.append(let(name, builder.field(use("ex"), name)))
     for name, text in TEXTS:
-        k.text(x, name, text)
+        kit.text(library_statements, name, text)
     # the enumerations: `<name>_t` the type, `<name>_<variant>` each constant's constructor
     for name, variants in ENUMS:
-        x.append(
+        library_statements.append(
             let(
                 name,
-                builder.call(builder.field(v("enum"), "type"), builder.tuple(*[builder.string(n) for n in variants])),
+                builder.call(
+                    builder.field(use("enum"), "type"), builder.tuple(*[builder.string(name) for name in variants])
+                ),
             )
         )
-        x.append(let(name + "_t", builder.field(v(name), "type")))
+        library_statements.append(let(name + "_t", builder.field(use(name), "type")))
         for variant in variants:
-            x.append(
+            library_statements.append(
                 let(
                     f"{name}_{variant}",
-                    builder.call_method(builder.field(v(name), "make"), "get", builder.string(variant)),
+                    builder.call_method(builder.field(use(name), "make"), "get", builder.string(variant)),
                 )
             )
 
     def union_lets(name, payloads):
         """Statements: the union `name` of the (variant, payload type binding) `payloads` (the unit for a variant
         without one): `name` its type, `<name>_<variant>` each constructor."""
-        x.append(
+        library_statements.append(
             let(
                 name + "_decl",
                 builder.call(
-                    builder.field(v("union"), "declare"), builder.tuple(*[builder.string(kd) for kd, _ in payloads])
+                    builder.field(use("union"), "declare"),
+                    builder.tuple(*[builder.string(kind) for kind, _ in payloads]),
                 ),
             )
         )
-        x.append(
+        library_statements.append(
             let(
                 name + "_union",
                 builder.call(
-                    builder.field(v("union"), "impl"),
+                    builder.field(use("union"), "impl"),
                     builder.record(
-                        entry("union", builder.field(v(name + "_decl"), "raw")),
-                        entry("payloads", builder.record(*[entry(kd, v(t_ or "t_unit")) for kd, t_ in payloads])),
+                        entry("union", builder.field(use(name + "_decl"), "raw")),
+                        entry(
+                            "payloads",
+                            builder.record(*[entry(kind, use(type_name or "t_unit")) for kind, type_name in payloads]),
+                        ),
                     ),
                 ),
             )
         )
-        x.append(let(name, builder.field(v(name + "_union"), "type")))
-        for kd, _ in payloads:
-            x.append(
+        library_statements.append(let(name, builder.field(use(name + "_union"), "type")))
+        for kind, _ in payloads:
+            library_statements.append(
                 let(
-                    f"{name}_{kd}",
-                    builder.call(builder.field(builder.field(v(name + "_union"), "make"), "get"), builder.string(kd)),
+                    f"{name}_{kind}",
+                    builder.call(
+                        builder.field(builder.field(use(name + "_union"), "make"), "get"), builder.string(kind)
+                    ),
                 )
             )
 
     # the error: `malformed`'s reason first (its `syntax` payload a record of the offset)
-    x.append(
+    library_statements.append(
         let(
             "malformed_syntax_t",
-            builder.call(builder.field(v("lib"), "record"), builder.record(entry("offset", v("t_usize")))),
+            builder.call(builder.field(use("lib"), "record"), builder.record(entry("offset", use("t_usize")))),
         )
     )
-    union_lets("malformed_reason", [(r, "malformed_syntax_t" if r == "syntax" else None) for r in MALFORMED_REASONS])
+    union_lets(
+        "malformed_reason",
+        [(reason, "malformed_syntax_t" if reason == "syntax" else None) for reason in MALFORMED_REASONS],
+    )
     for kind, fields in ERROR_KINDS.items():
         if fields:
-            x.append(
+            library_statements.append(
                 let(
                     "error_payload_" + kind,
                     builder.call(
-                        builder.field(v("lib"), "record"), builder.record(*[entry(n, v(t_)) for n, t_ in fields])
+                        builder.field(use("lib"), "record"),
+                        builder.record(*[entry(name, use(type_name)) for name, type_name in fields]),
                     ),
                 )
             )
     union_lets("error", [(kind, "error_payload_" + kind if fields else None) for kind, fields in ERROR_KINDS.items()])
     # what `content_length` yields
-    x.append(
+    library_statements.append(
         let(
-            "length_declared_t", builder.call(builder.field(v("lib"), "record"), builder.record(entry("n", v("t_u64"))))
+            "length_declared_t",
+            builder.call(builder.field(use("lib"), "record"), builder.record(entry("n", use("t_u64")))),
         )
     )
-    union_lets("t_length", [(kd, "length_declared_t" if kd == "declared" else None) for kd in LENGTH_KINDS])
+    union_lets("t_length", [(kind, "length_declared_t" if kind == "declared" else None) for kind in LENGTH_KINDS])
     # the framing state (boxed: owned by the connection, freed with it), what a head's framing says, what a comma
     # list holds, the connection
     records = [
@@ -381,202 +407,210 @@ def lib_body(builder, instrumented):
     if instrumented:
         records.append(("t_stats", STATS))
     for name, fields in records:
-        x.append(
+        library_statements.append(
             let(
                 name,
-                builder.call(builder.field(v("lib"), "record"), builder.record(*[entry(n, v(t_)) for n, t_ in fields])),
+                builder.call(
+                    builder.field(use("lib"), "record"),
+                    builder.record(*[entry(name, use(type_name)) for name, type_name in fields]),
+                ),
             )
         )
-    x.append(let("state_box", builder.call(builder.field(v("box"), "type"), v("t_state"))))
-    x.append(let("state_t", builder.field(v("state_box"), "type")))
-    x.append(let("state_new", builder.field(v("state_box"), "new")))
-    x.append(
+    library_statements.append(let("state_box", builder.call(builder.field(use("box"), "type"), use("t_state"))))
+    library_statements.append(let("state_t", builder.field(use("state_box"), "type")))
+    library_statements.append(let("state_new", builder.field(use("state_box"), "new")))
+    library_statements.append(
         let(
             "conn",
             builder.call(
-                builder.field(v("lib"), "record"),
+                builder.field(use("lib"), "record"),
                 builder.record(
-                    entry("stream", v("stream")),
-                    entry("buf", v("buf")),
-                    entry("state", v("state_t")),
-                    entry("spans", v("spans_vec")),
+                    entry("stream", use("stream")),
+                    entry("buf", use("buf")),
+                    entry("state", use("state_t")),
+                    entry("spans", use("spans_vec")),
                 ),
             ),
         )
     )
-    for part, fn in [("conn_ref", "ref"), ("conn_mut", "mut")]:
-        x.append(
+    for part, borrow_kind in [("conn_ref", "ref"), ("conn_mut", "mut")]:
+        library_statements.append(
             let(
                 part,
                 builder.call(
-                    builder.lower(builder.field(v("lt"), fn)),
-                    builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", v("conn"))),
+                    builder.lower(builder.field(use("lt"), borrow_kind)),
+                    builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", use("conn"))),
                 ),
             )
         )
 
     # --- in bodies ---
-    def u64(n):
-        return k.num(n, "t_u64")
+    def u64(value):
+        return kit.num(value, "t_u64")
 
-    def usize(n):
-        return k.num(n, "t_usize")
+    def usize(value):
+        return kit.num(value, "t_usize")
 
-    def i64(n):
-        return k.num(n, "t_i64")
+    def i64(value):
+        return kit.num(value, "t_i64")
 
     def true():
-        return builder.module_builder.as_(builder.boolean(True), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(True), kit.lo("t_i1"))
 
     def false():
-        return builder.module_builder.as_(builder.boolean(False), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(False), kit.lo("t_i1"))
 
-    def and_(a, b):
+    def and_(first, second):
         """`a` and `b`, `b` evaluated only when `a` holds."""
-        return builder.if_else(a, b, false())
+        return builder.if_else(first, second, false())
 
-    def or_(a, b):
+    def or_(first, second):
         """`a` or `b`, `b` evaluated only when `a` does not hold."""
-        return builder.if_else(a, true(), b)
+        return builder.if_else(first, true(), second)
 
-    def both(a, b):
+    def both(first, second):
         """`a` and `b`, both evaluated (comparisons that are safe either way: smaller code than `and_`)."""
-        return builder.module_builder.operator_and(a, b)
+        return builder.module_builder.operator_and(first, second)
 
-    def either(a, b):
+    def either(first, second):
         """`a` or `b`, both evaluated."""
-        return builder.module_builder.operator_or(a, b)
+        return builder.module_builder.operator_or(first, second)
 
-    def enum_const(name, variant):
+    def enum_constant(name, variant):
         """The constant `variant` of the enumeration `name` (`ENUMS`)."""
-        return builder.call(k.lo(f"{name}_{variant}"), builder.tuple())
+        return builder.call(kit.lo(f"{name}_{variant}"), builder.tuple())
 
-    def rm(variant):
-        return enum_const("read_mode", variant)
+    def read_mode(variant):
+        return enum_constant("read_mode", variant)
 
-    def cs(variant):
-        return enum_const("chunk_step", variant)
+    def chunk_step(variant):
+        return enum_constant("chunk_step", variant)
 
-    def wm(variant):
-        return enum_const("write_mode", variant)
+    def write_mode(variant):
+        return enum_constant("write_mode", variant)
 
     def more(variant):
-        return enum_const("more", variant)
+        return enum_constant("more", variant)
 
-    def tlw(variant):
-        return enum_const("too_large_what", variant)
+    def too_large_what(variant):
+        return enum_constant("too_large_what", variant)
 
-    def some_of(prim, x):
+    def some_of(prim, byte):
         """`some` of `x` (`t_option_<prim>`)."""
-        return builder.call(builder.field(k.lo("option_" + prim), "some"), x)
+        return builder.call(builder.field(kit.lo("option_" + prim), "some"), byte)
 
     def none_of(prim):
-        return builder.call(builder.field(k.lo("option_" + prim), "none"), builder.tuple())
+        return builder.call(builder.field(kit.lo("option_" + prim), "none"), builder.tuple())
 
-    def some_u(x):
-        return some_of("usize", x)
+    def some_usize(byte):
+        return some_of("usize", byte)
 
-    def none_u():
+    def none_usize():
         return none_of("usize")
 
-    def found(opt):
+    def found(option):
         """Whether the option `opt` holds a value (i1)."""
-        return builder.match_of(opt, "__found", None, entry("some", true()), entry("none", false()))
+        return builder.match_of(option, "__found", None, entry("some", true()), entry("none", false()))
 
     def payload(fields):
         """A variant's payload: the record of `fields` (name to expression), the empty tuple for none."""
-        return builder.record(*[entry(n, val) for n, val in fields.items()]) if fields else builder.tuple()
+        return builder.record(*[entry(name, value) for name, value in fields.items()]) if fields else builder.tuple()
 
     def throw(kind, **fields):
-        return builder.call(k.lof("lib", "throw"), builder.call(k.lo("error_" + kind), payload(fields)))
+        return builder.call(kit.lof("lib", "throw"), builder.call(kit.lo("error_" + kind), payload(fields)))
 
     def malformed(reason, **fields):
         """Statement: what the peer sent is refused for `reason` (`MALFORMED_REASONS`; `syntax` over `offset`)."""
-        return throw("malformed", reason=builder.call(k.lo("malformed_reason_" + reason), payload(fields)))
+        return throw("malformed", reason=builder.call(kit.lo("malformed_reason_" + reason), payload(fields)))
 
     def misuse():
         """Statement: what the application asked is refused (`invalid`, no input position)."""
-        return throw("invalid", offset=none_u())
+        return throw("invalid", offset=none_usize())
 
-    def kon(name):
-        return k.lof("uv", name)
+    def uv_constant(name):
+        return kit.lof("uv", name)
 
     def stream():
-        return builder.field(v("conn"), "stream")
+        return builder.field(use("conn"), "stream")
 
     def buffer():
-        return builder.field(v("conn"), "buf")
+        return builder.field(use("conn"), "buf")
 
-    def st(name):
+    def state_field(name):
         """The place of the field `name` of the connection `conn`'s framing state (in its box)."""
         return builder.field(
-            builder.call(builder.field(builder.field(v("conn"), "state"), "get"), builder.tuple()), name
+            builder.call(builder.field(builder.field(use("conn"), "state"), "get"), builder.tuple()), name
         )
 
-    def blen(b):
+    def byte_length(bytes_):
         """The byte count of the byte vec `b`, a usize."""
-        return k.num(builder.field(b, "len"), "t_usize")
+        return kit.num(builder.field(bytes_, "len"), "t_usize")
 
-    def slen(s):
+    def slice_length(slice):
         """The byte count of the byte slice `s`, a usize."""
-        return k.num(builder.field(s, "len"), "t_usize")
+        return kit.num(builder.field(slice, "len"), "t_usize")
 
-    def span_bytes(b):
+    def span_bytes(bytes_):
         """The bytes of the byte vec `b` as a byte slice (the vec's slice: the span type)."""
-        return builder.call(builder.field(b, "slice"), builder.tuple())
+        return builder.call(builder.field(bytes_, "slice"), builder.tuple())
 
-    def sub(s, from_, to):
+    def sub_slice(slice, from_, to):
         """The byte slice `s` from `from_` up to `to` (usizes; out of its range traps)."""
-        return builder.call(builder.field(s, "sub"), builder.tuple(from_, to))
+        return builder.call(builder.field(slice, "sub"), builder.tuple(from_, to))
 
     def buffered(from_, to):
         """The connection's read buffer from `from_` up to `to` (positions in it) as a byte slice."""
-        return sub(span_bytes(buffer()), from_, to)
+        return sub_slice(span_bytes(buffer()), from_, to)
 
     def unread():
-        return k.sub(st("end"), st("start"))
+        return kit.sub(state_field("end"), state_field("start"))
 
     def remaining():
         """What is left until the deadline `deadline` (an absolute executor time, `ex.now()`'s u64 milliseconds): 0
         past it, so a wait given it times out at once."""
         now = io.ex("now", builder.tuple())
-        return builder.if_else(k.ge(now, v("deadline")), u64(0), k.sub(v("deadline"), now))
+        return builder.if_else(kit.ge(now, use("deadline")), u64(0), kit.sub(use("deadline"), now))
 
-    def timed(op):
-        return io.ex("timeout", op, remaining())
+    def timed(operation):
+        return io.ex("timeout", operation, remaining())
 
-    def min_(a, b):
-        return builder.if_else(k.lt(a, b), a, b)
+    def min_(first, second):
+        return builder.if_else(kit.lt(first, second), first, second)
 
-    def wire(n):
+    def wire(count):
         """The byte count `n` (a usize) as a count on the wire (u64, what is left of a declared body): lossless, a
         usize being at most 64 bits."""
-        return k.numc(n, "t_u64")
+        return kit.numc(count, "t_u64")
 
-    def at(s, i):
+    def at(bytes_, i):
         """The byte `i` of the byte vec or slice `s` (its `at`: out of range traps)."""
-        return builder.call(builder.field(s, "at"), i)
+        return builder.call(builder.field(bytes_, "at"), i)
 
-    def lower(x):
+    def ascii_lowercase(byte):
         """The byte `x` (u8) with an ASCII capital made small."""
         return builder.if_else(
-            both(k.ge(x, builder.number(ord("A"))), k.le(x, builder.number(ord("Z")))), k.add(x, k.num(32, "t_u8")), x
+            both(kit.ge(byte, builder.number(ord("A"))), kit.le(byte, builder.number(ord("Z")))),
+            kit.add(byte, kit.num(32, "t_u8")),
+            byte,
         )
 
-    def blank(x):
-        return either(k.eq(x, builder.number(ord(" "))), k.eq(x, builder.number(ord("\t"))))
+    def blank(byte):
+        return either(kit.eq(byte, builder.number(ord(" "))), kit.eq(byte, builder.number(ord("\t"))))
 
-    def incr(name):
-        return k.set(v(name), k.add(v(name), builder.number(1)))
+    def increment(name):
+        return kit.set(use(name), kit.add(use(name), builder.number(1)))
 
     def span_text(name):
         """The text dependency `name`'s bytes (no NUL) as a byte slice (the slice's constructing cast over the
         constant's pointer and length)."""
-        return builder.module_builder.as_(builder.tuple(k.cstr(name), k.num(k.clen(name), "t_usize")), k.lo("span_of"))
+        return builder.module_builder.as_(
+            builder.tuple(kit.cstr(name), kit.num(kit.clen(name), "t_usize")), kit.lo("span_of")
+        )
 
-    def codec_read(prefix, src):
+    def codec_read(prefix, source):
         return builder.call(
-            builder.lower(builder.field(v("ibl"), "read")), builder.tuple(k.lo("codec"), builder.string(prefix), src)
+            builder.lower(builder.field(use("ibl"), "read")),
+            builder.tuple(kit.lo("codec"), builder.string(prefix), source),
         )
 
     def codec_write(prefix, value):
@@ -584,11 +618,11 @@ def lib_body(builder, instrumented):
         owned byte vec; the codec's refusal is `invalid`."""
         return builder.module_builder.try_catch_finally(
             builder.call(
-                builder.lower(builder.field(v("ibl"), "write")),
-                builder.tuple(k.lo("codec"), builder.string(prefix), value),
+                builder.lower(builder.field(use("ibl"), "write")),
+                builder.tuple(kit.lo("codec"), builder.string(prefix), value),
             ),
             # a write error has no input position
-            ("__we", k.lo("err_t"), misuse()),
+            ("__we", kit.lo("err_t"), misuse()),
             None,
         )
 
@@ -596,12 +630,12 @@ def lib_body(builder, instrumented):
         """Statements: the byte slices `spans` written to the connection's stream as one write (`ex.write_gather`
         over the connection's span vec, filled anew: what the stream does not take at once is copied, so nothing is
         held past the call), a failure thrown."""
-        spans_vec = builder.field(v("conn"), "spans")
+        spans_vec = builder.field(use("conn"), "spans")
         return [
-            k.m(spans_vec, "clear"),
-            *[k.m(spans_vec, "push", span) for span in spans],
-            let("__ws", io.await_op(timed(io.ex("write_gather", stream(), k.m(spans_vec, "slice"))))),
-            k.if_(k.lt(v("__ws"), builder.number(0)), throw("io", code=v("__ws"))),
+            kit.m(spans_vec, "clear"),
+            *[kit.m(spans_vec, "push", span) for span in spans],
+            let("__ws", io.await_op(timed(io.ex("write_gather", stream(), kit.m(spans_vec, "slice"))))),
+            kit.if_(kit.lt(use("__ws"), builder.number(0)), throw("io", code=use("__ws"))),
         ]
 
     def text_write(name):
@@ -609,102 +643,116 @@ def lib_body(builder, instrumented):
         return gather_write(span_text(name))
 
     # --- dependencies ---
-    def dep(name, params, types, ret, *stmts):
+    def dependency(name, parameters, types, return_type, *statements):
         """A function dependency, throwing `error` when it is one that can fail (`THROWING`)."""
-        sig = [entry("params", builder.tuple(*[v(t_) for t_ in types])), entry("ret", v(ret))]
+        signature = [
+            entry("params", builder.tuple(*[use(type_name) for type_name in types])),
+            entry("ret", use(return_type)),
+        ]
         if name in THROWING:
-            fn_t = builder.call(builder.field(v("lib"), "fn_throws"), builder.record(*sig, entry("throws", v("error"))))
+            function_type = builder.call(
+                builder.field(use("lib"), "fn_throws"), builder.record(*signature, entry("throws", use("error")))
+            )
         else:
-            fn_t = builder.call(builder.field(v("lib"), "fn"), builder.record(*sig))
-        x.append(let(name + "_fn_t", fn_t))
+            function_type = builder.call(builder.field(use("lib"), "fn"), builder.record(*signature))
+        library_statements.append(let(name + "_fn_t", function_type))
         library_function_dependency(
             builder,
-            x,
+            library_statements,
             "lib",
             name,
-            params,
-            v(name + "_fn_t"),
-            builder.module_builder.labeled("fn", builder.sequence(*stmts)),
+            parameters,
+            use(name + "_fn_t"),
+            builder.module_builder.labeled("fn", builder.sequence(*statements)),
         )
 
-    def loop_over(label, var, start, limit, *stmts):
+    def loop_over(label, variable, start, limit, *statements):
         """`var` from `start` while below `limit`, `stmts` each round."""
         return builder.sequence(
-            let(var, start),
-            k.loop(label, k.if_(k.ge(v(var), limit), k.brk(label)), *stmts, incr(var)),
+            let(variable, start),
+            kit.loop(label, kit.if_(kit.ge(use(variable), limit), kit.brk(label)), *statements, increment(variable)),
         )
 
-    def loop_i(label, limit, *stmts):
+    def loop_index(label, limit, *statements):
         """`i` from 0 (usize) while below `limit`, `stmts` each round."""
-        return loop_over(label, "i", usize(0), limit, *stmts)
+        return loop_over(label, "i", usize(0), limit, *statements)
 
-    def text_is(a, b):
+    def text_is(first, second):
         """Whether the byte vec `a` (a place: a text, a header's name or value) is the byte slice `b`, ASCII
         case-insensitive."""
-        return k.call("range_eq", span_bytes(a), b)
+        return kit.call("range_eq", span_bytes(first), second)
 
     # range_eq(a, b): whether the byte slices `a` and `b` hold the same bytes, case-insensitive
-    dep(
+    dependency(
         "range_eq",
         ["a", "b"],
         ["t_span", "t_span"],
         "t_i1",
-        let("count", slen(v("b"))),
-        k.if_(k.ne(slen(v("a")), v("count")), k.ret(false())),
-        loop_i("cmp", v("count"), k.if_(k.ne(lower(at(v("a"), v("i"))), lower(at(v("b"), v("i")))), k.ret(false()))),
-        k.ret(true()),
+        let("count", slice_length(use("b"))),
+        kit.if_(kit.ne(slice_length(use("a")), use("count")), kit.ret(false())),
+        loop_index(
+            "cmp",
+            use("count"),
+            kit.if_(
+                kit.ne(ascii_lowercase(at(use("a"), use("i"))), ascii_lowercase(at(use("b"), use("i")))),
+                kit.ret(false()),
+            ),
+        ),
+        kit.ret(true()),
     )
-    dep("text_eq", ["a", "b"], ["bytes_ref", "bytes_ref"], "t_i1", k.ret(text_is(v("a"), span_bytes(v("b")))))
+    dependency(
+        "text_eq", ["a", "b"], ["bytes_ref", "bytes_ref"], "t_i1", kit.ret(text_is(use("a"), span_bytes(use("b"))))
+    )
 
     def header_at(i):
         """The header `i` of the headers `lines`, in place."""
-        return at(v("lines"), i)
+        return at(use("lines"), i)
 
     # header_index(lines, name): the first header named the byte slice `name`
-    dep(
+    dependency(
         "header_index",
         ["lines", "name"],
         ["headers_ref", "t_span"],
         "t_option_usize",
-        loop_i(
+        loop_index(
             "find",
-            builder.field(v("lines"), "len"),
-            k.if_(text_is(builder.field(header_at(v("i")), "name"), v("name")), k.ret(some_u(v("i")))),
+            builder.field(use("lines"), "len"),
+            kit.if_(text_is(builder.field(header_at(use("i")), "name"), use("name")), kit.ret(some_usize(use("i")))),
         ),
-        k.ret(none_u()),
+        kit.ret(none_usize()),
     )
-    dep(
+    dependency(
         "header_find",
         ["lines", "name"],
         ["headers_ref", "bytes_ref"],
         "t_option_usize",
-        k.ret(k.call("header_index", v("lines"), span_bytes(v("name")))),
+        kit.ret(kit.call("header_index", use("lines"), span_bytes(use("name")))),
     )
 
-    def header_values(name, *stmts):
+    def header_values(name, *statements):
         """A loop over the headers `lines` named by the byte slice `name`: `stmts` over `value` (the value's bytes, a
         byte slice) and `count` (their number, usize)."""
         return loop_over(
             "fields",
             "field_i",
             usize(0),
-            builder.field(v("lines"), "len"),
-            k.if_(
-                text_is(builder.field(header_at(v("field_i")), "name"), name),
-                let("value", span_bytes(builder.field(header_at(v("field_i")), "value"))),
-                let("count", slen(v("value"))),
-                *stmts,
+            builder.field(use("lines"), "len"),
+            kit.if_(
+                text_is(builder.field(header_at(use("field_i")), "name"), name),
+                let("value", span_bytes(builder.field(header_at(use("field_i")), "value"))),
+                let("count", slice_length(use("value"))),
+                *statements,
             ),
         )
 
     def val_at(j):
         """The byte `j` of the value `header_values` is at."""
-        return at(v("value"), j)
+        return at(use("value"), j)
 
     # list_count(lines, name, token): the elements of the comma lists the headers `name` hold (RFC 9110 5.6.1: empty
     # ones dropped, each trimmed of spaces and tabs), how many of them are `token` (case-insensitive) and whether the
     # last one is; both byte slices
-    dep(
+    dependency(
         "list_count",
         ["lines", "name", "token"],
         ["headers_ref", "t_span", "t_span"],
@@ -713,101 +761,112 @@ def lib_body(builder, instrumented):
         let("matched", usize(0)),
         let("last", false()),
         header_values(
-            v("name"),
+            use("name"),
             let("from", usize(0)),
             loop_over(
                 "elems",
                 "j",
                 usize(0),
-                k.add(v("count"), builder.number(1)),
-                k.if_(
-                    or_(k.eq(v("j"), v("count")), k.eq(val_at(v("j")), builder.number(ord(",")))),
-                    let("first", v("from")),
-                    let("past", v("j")),
-                    k.loop(
+                kit.add(use("count"), builder.number(1)),
+                kit.if_(
+                    or_(kit.eq(use("j"), use("count")), kit.eq(val_at(use("j")), builder.number(ord(",")))),
+                    let("first", use("from")),
+                    let("past", use("j")),
+                    kit.loop(
                         "lead",
-                        k.if_(or_(k.ge(v("first"), v("past")), builder.not_(blank(val_at(v("first"))))), k.brk("lead")),
-                        incr("first"),
-                    ),
-                    k.loop(
-                        "trail",
-                        k.if_(
-                            or_(
-                                k.ge(v("first"), v("past")),
-                                builder.not_(blank(val_at(k.sub(v("past"), builder.number(1))))),
-                            ),
-                            k.brk("trail"),
+                        kit.if_(
+                            or_(kit.ge(use("first"), use("past")), builder.not_(blank(val_at(use("first"))))),
+                            kit.brk("lead"),
                         ),
-                        k.set(v("past"), k.sub(v("past"), builder.number(1))),
+                        increment("first"),
                     ),
-                    k.if_(
-                        k.gt(v("past"), v("first")),
-                        incr("total"),
-                        k.set(v("last"), k.call("range_eq", sub(v("value"), v("first"), v("past")), v("token"))),
-                        k.if_(v("last"), incr("matched")),
+                    kit.loop(
+                        "trail",
+                        kit.if_(
+                            or_(
+                                kit.ge(use("first"), use("past")),
+                                builder.not_(blank(val_at(kit.sub(use("past"), builder.number(1))))),
+                            ),
+                            kit.brk("trail"),
+                        ),
+                        kit.set(use("past"), kit.sub(use("past"), builder.number(1))),
                     ),
-                    k.set(v("from"), k.add(v("j"), builder.number(1))),
+                    kit.if_(
+                        kit.gt(use("past"), use("first")),
+                        increment("total"),
+                        kit.set(
+                            use("last"),
+                            kit.call("range_eq", sub_slice(use("value"), use("first"), use("past")), use("token")),
+                        ),
+                        kit.if_(use("last"), increment("matched")),
+                    ),
+                    kit.set(use("from"), kit.add(use("j"), builder.number(1))),
                 ),
             ),
         ),
-        k.ret(
+        kit.ret(
             builder.module_builder.as_(
-                builder.record(entry("total", v("total")), entry("matched", v("matched")), entry("last", v("last"))),
-                k.lo("t_counts"),
+                builder.record(
+                    entry("total", use("total")), entry("matched", use("matched")), entry("last", use("last"))
+                ),
+                kit.lo("t_counts"),
             )
         ),
     )
 
     def listed(name, token):
         """Whether a header named by the byte slice `name` lists the byte slice `token` (`list_count`)."""
-        return k.gt(builder.field(k.call("list_count", v("lines"), name, token), "matched"), builder.number(0))
+        return kit.gt(builder.field(kit.call("list_count", use("lines"), name, token), "matched"), builder.number(0))
 
-    dep(
+    dependency(
         "header_has_token",
         ["lines", "name", "token"],
         ["headers_ref", "bytes_ref", "bytes_ref"],
         "t_i1",
-        k.ret(listed(span_bytes(v("name")), span_bytes(v("token")))),
+        kit.ret(listed(span_bytes(use("name")), span_bytes(use("token")))),
     )
 
-    def between(x, lo, hi):
+    def between(byte, low, high):
         """Whether the byte `x` is from the character `lo` to `hi`, both included."""
-        return both(k.ge(x, builder.number(ord(lo))), k.le(x, builder.number(ord(hi))))
+        return both(kit.ge(byte, builder.number(ord(low))), kit.le(byte, builder.number(ord(high))))
 
-    def digit(d):
-        return between(d, "0", "9")
+    def digit(byte):
+        return between(byte, "0", "9")
 
     def length(kind, *fields):
         """A `t_length` of `kind` (`LENGTH_KINDS`) over `fields`."""
         payload = (
-            builder.module_builder.as_(builder.record(*fields), k.lo("length_declared_t"))
+            builder.module_builder.as_(builder.record(*fields), kit.lo("length_declared_t"))
             if fields
             else builder.tuple()
         )
-        return builder.call(k.lo("t_length_" + kind), payload)
+        return builder.call(kit.lo("t_length_" + kind), payload)
 
     def invalid_length():
-        return k.ret(length("invalid"))
+        return kit.ret(length("invalid"))
 
-    def digit_pushed(d, refuse):
+    def digit_pushed(byte, refuse):
         """Statements: the decimal number `num` (u64) grown by the digit byte `d` (u8), the statement `refuse` (it
         leaves) when the result would not fit a u64."""
         return [
-            let("dv", k.sub(k.numc(d, "t_u64"), builder.number(ord("0")))),
-            k.if_(
+            let("dv", kit.sub(kit.numc(byte, "t_u64"), builder.number(ord("0")))),
+            kit.if_(
                 either(
-                    k.gt(v("num"), u64(U64_MAX_DIV_10)),
-                    both(k.eq(v("num"), u64(U64_MAX_DIV_10)), k.gt(v("dv"), builder.number(U64_MAX_LAST_DIGIT))),
+                    kit.gt(use("num"), u64(U64_MAX_DIVIDED_BY_10)),
+                    both(
+                        kit.eq(use("num"), u64(U64_MAX_DIVIDED_BY_10)),
+                        kit.gt(use("dv"), builder.number(U64_MAX_LAST_DIGIT)),
+                    ),
                 ),
                 refuse,
             ),
-            k.set(v("num"), k.add(k.mul(v("num"), builder.number(10)), v("dv"))),
+            kit.set(use("num"), kit.add(kit.mul(use("num"), builder.number(10)), use("dv"))),
         ]
 
     # content_length(lines): the length the `Content-Length` headers declare: each a comma list of decimal numbers
     # (RFC 9110 8.6), all the same; `absent` without one, `invalid` for anything else (an empty or non-decimal
     # element, differing numbers, one not fitting a u64)
-    dep(
+    dependency(
         "content_length",
         ["lines"],
         ["headers_ref"],
@@ -822,64 +881,67 @@ def lib_body(builder, instrumented):
                 "elems",
                 "j",
                 usize(0),
-                k.add(v("count"), builder.number(1)),
-                k.if_else(
-                    or_(k.eq(v("j"), v("count")), k.eq(val_at(v("j")), builder.number(ord(",")))),
+                kit.add(use("count"), builder.number(1)),
+                kit.if_else(
+                    or_(kit.eq(use("j"), use("count")), kit.eq(val_at(use("j")), builder.number(ord(",")))),
                     builder.sequence(
-                        k.if_(k.eq(v("digits"), builder.number(0)), invalid_length()),
+                        kit.if_(kit.eq(use("digits"), builder.number(0)), invalid_length()),
                         builder.match_of(
-                            v("found"),
+                            use("found"),
                             "__len",
                             builder.sequence(),
-                            entry("declared", k.if_(k.ne(builder.field(v("__len"), "n"), v("num")), invalid_length())),
+                            entry(
+                                "declared",
+                                kit.if_(kit.ne(builder.field(use("__len"), "n"), use("num")), invalid_length()),
+                            ),
                         ),
-                        k.set(v("found"), length("declared", entry("n", v("num")))),
-                        k.set(v("num"), u64(0)),
-                        k.set(v("digits"), usize(0)),
-                        k.set(v("after"), false()),
+                        kit.set(use("found"), length("declared", entry("n", use("num")))),
+                        kit.set(use("num"), u64(0)),
+                        kit.set(use("digits"), usize(0)),
+                        kit.set(use("after"), false()),
                     ),
                     builder.sequence(
-                        let("d", val_at(v("j"))),
-                        k.if_else(
-                            blank(v("d")),
-                            k.if_(k.gt(v("digits"), builder.number(0)), k.set(v("after"), true())),
+                        let("d", val_at(use("j"))),
+                        kit.if_else(
+                            blank(use("d")),
+                            kit.if_(kit.gt(use("digits"), builder.number(0)), kit.set(use("after"), true())),
                             builder.sequence(
-                                k.if_(either(builder.not_(digit(v("d"))), v("after")), invalid_length()),
-                                *digit_pushed(v("d"), invalid_length()),
-                                incr("digits"),
+                                kit.if_(either(builder.not_(digit(use("d"))), use("after")), invalid_length()),
+                                *digit_pushed(use("d"), invalid_length()),
+                                increment("digits"),
                             ),
                         ),
                     ),
                 ),
             ),
         ),
-        k.ret(v("found")),
+        kit.ret(use("found")),
     )
     # digits_u64(s): the byte slice `s` as a decimal number: `some`, `none` for no digits, anything but digits or a
     # number not fitting a u64
-    dep(
+    dependency(
         "digits_u64",
         ["s"],
         ["t_span"],
         "t_option_u64",
         let("num", u64(0)),
-        let("count", slen(v("s"))),
-        k.if_(k.eq(v("count"), builder.number(0)), k.ret(none_of("u64"))),
-        loop_i(
+        let("count", slice_length(use("s"))),
+        kit.if_(kit.eq(use("count"), builder.number(0)), kit.ret(none_of("u64"))),
+        loop_index(
             "digits",
-            v("count"),
-            let("d", at(v("s"), v("i"))),
-            k.if_(builder.not_(digit(v("d"))), k.ret(none_of("u64"))),
-            *digit_pushed(v("d"), k.ret(none_of("u64"))),
+            use("count"),
+            let("d", at(use("s"), use("i"))),
+            kit.if_(builder.not_(digit(use("d"))), kit.ret(none_of("u64"))),
+            *digit_pushed(use("d"), kit.ret(none_of("u64"))),
         ),
-        k.ret(some_of("u64", v("num"))),
+        kit.ret(some_of("u64", use("num"))),
     )
-    dep("text_u64", ["a"], ["bytes_ref"], "t_option_u64", k.ret(k.call("digits_u64", span_bytes(v("a")))))
+    dependency("text_u64", ["a"], ["bytes_ref"], "t_option_u64", kit.ret(kit.call("digits_u64", span_bytes(use("a")))))
 
-    def crlf_at(i):
+    def crlf_found_at(i):
         return both(
-            k.eq(at(v("s"), i), builder.number(ord("\r"))),
-            k.eq(at(v("s"), k.add(i, builder.number(1))), builder.number(ord("\n"))),
+            kit.eq(at(use("s"), i), builder.number(ord("\r"))),
+            kit.eq(at(use("s"), kit.add(i, builder.number(1))), builder.number(ord("\n"))),
         )
 
     # terminator_find(s, from, empty): the end of the first terminator starting at or past `from` within the byte
@@ -887,100 +949,109 @@ def lib_body(builder, instrumented):
     # the CRLF of an empty line (one at the start, or one right after another CRLF): a head's or a trailer section's
     # end. Each position from `from` is looked at once (a caller searches from where the last search stopped, the
     # length less one, as the bytes arrive).
-    dep(
+    dependency(
         "terminator_find",
         ["s", "from", "empty"],
         ["t_span", "t_usize", "t_i1"],
         "t_option_usize",
-        let("len", slen(v("s"))),
-        let("i", v("from")),
-        k.loop(
+        let("len", slice_length(use("s"))),
+        let("i", use("from")),
+        kit.loop(
             "scan",
-            k.if_(k.gt(k.add(v("i"), builder.number(CRLF_LEN)), v("len")), k.ret(none_u())),
-            k.if_(
-                crlf_at(v("i")),
-                k.if_(builder.not_(v("empty")), k.ret(some_u(k.add(v("i"), builder.number(CRLF_LEN))))),
-                k.if_(k.eq(v("i"), builder.number(0)), k.ret(some_u(usize(CRLF_LEN)))),
-                k.if_(
-                    k.ge(v("i"), builder.number(CRLF_LEN)),
-                    k.if_(
-                        crlf_at(k.sub(v("i"), builder.number(CRLF_LEN))),
-                        k.ret(some_u(k.add(v("i"), builder.number(CRLF_LEN)))),
+            kit.if_(kit.gt(kit.add(use("i"), builder.number(CRLF_LENGTH)), use("len")), kit.ret(none_usize())),
+            kit.if_(
+                crlf_found_at(use("i")),
+                kit.if_(
+                    builder.not_(use("empty")), kit.ret(some_usize(kit.add(use("i"), builder.number(CRLF_LENGTH))))
+                ),
+                kit.if_(kit.eq(use("i"), builder.number(0)), kit.ret(some_usize(usize(CRLF_LENGTH)))),
+                kit.if_(
+                    kit.ge(use("i"), builder.number(CRLF_LENGTH)),
+                    kit.if_(
+                        crlf_found_at(kit.sub(use("i"), builder.number(CRLF_LENGTH))),
+                        kit.ret(some_usize(kit.add(use("i"), builder.number(CRLF_LENGTH)))),
                     ),
                 ),
             ),
-            incr("i"),
+            increment("i"),
         ),
     )
 
     # header(name, value): a new header of two owned byte vecs (taken)
-    dep(
+    dependency(
         "header",
         ["name", "value"],
         ["bytes", "bytes"],
         "t_Header",
-        k.ret(
+        kit.ret(
             builder.module_builder.as_(
                 builder.record(
-                    entry("name", builder.call_method_no_argument(v("name"), "move")),
-                    entry("value", builder.call_method_no_argument(v("value"), "move")),
+                    entry("name", builder.call_method_no_argument(use("name"), "move")),
+                    entry("value", builder.call_method_no_argument(use("value"), "move")),
                 ),
-                k.lo("t_Header"),
+                kit.lo("t_Header"),
             )
         ),
     )
-    dep(
+    dependency(
         "header_value_is",
         ["lines", "i", "text"],
         ["headers_ref", "t_usize", "bytes_ref"],
         "t_i1",
-        k.ret(text_is(builder.field(header_at(v("i")), "value"), span_bytes(v("text")))),
+        kit.ret(text_is(builder.field(header_at(use("i")), "value"), span_bytes(use("text")))),
     )
-    dep(
+    dependency(
         "header_value_u64",
         ["lines", "i"],
         ["headers_ref", "t_usize"],
         "t_option_u64",
-        k.ret(k.call("digits_u64", span_bytes(builder.field(header_at(v("i")), "value")))),
+        kit.ret(kit.call("digits_u64", span_bytes(builder.field(header_at(use("i")), "value")))),
     )
-    dep(
+    dependency(
         "conn_new",
         ["tcp", "cap"],
         ["stream", "t_usize"],
         "conn",
         # a buffer of no bytes could hold no head
-        k.if_(k.eq(v("cap"), builder.number(0)), misuse()),
-        k.ret(
+        kit.if_(kit.eq(use("cap"), builder.number(0)), misuse()),
+        kit.ret(
             builder.module_builder.as_(
                 builder.record(
-                    entry("stream", v("tcp")),
-                    entry("buf", io.ex("buf_new", v("cap"))),
+                    entry("stream", use("tcp")),
+                    entry("buf", io.ex("buf_new", use("cap"))),
                     entry(
-                        "state", builder.call(k.lo("state_new"), builder.call(k.lof("values", "zero"), k.lo("t_state")))
+                        "state",
+                        builder.call(kit.lo("state_new"), builder.call(kit.lof("values", "zero"), kit.lo("t_state"))),
                     ),
-                    entry("spans", builder.call(k.lo("spans_new"), builder.tuple())),
+                    entry("spans", builder.call(kit.lo("spans_new"), builder.tuple())),
                 ),
-                k.lo("conn"),
+                kit.lo("conn"),
             )
         ),
     )
     # (the field's place read as a value: a dependency's result is its own)
-    dep(
+    dependency(
         "conn_keep_alive",
         ["conn"],
         ["conn_ref"],
         "t_i1",
-        k.ret(builder.module_builder.as_(st("keep_alive"), k.lo("t_i1"))),
+        kit.ret(builder.module_builder.as_(state_field("keep_alive"), kit.lo("t_i1"))),
     )
     if instrumented:
-        dep(
+        dependency(
             "conn_stats",
             ["conn"],
             ["conn_ref"],
             "t_stats",
-            k.ret(builder.module_builder.as_(builder.record(*[entry(n, st(n)) for n, _ in STATS]), k.lo("t_stats"))),
+            kit.ret(
+                builder.module_builder.as_(
+                    builder.record(*[entry(name, state_field(name)) for name, _ in STATS]), kit.lo("t_stats")
+                )
+            ),
         )
-    dep("body_done", ["conn"], ["conn_ref"], "t_i1", k.ret(k.eq(st("read_mode"), rm("none"))))
+    dependency(
+        "body_done", ["conn"], ["conn_ref"], "t_i1", kit.ret(kit.eq(state_field("read_mode"), read_mode("none")))
+    )
 
     def length_let(refuse):
         """Statements over the headers `lines`: `length` (an option of a u64) the `Content-Length` they declare, `none`
@@ -990,37 +1061,40 @@ def lib_body(builder, instrumented):
             let(
                 "length",
                 builder.match_of(
-                    k.call("content_length", v("lines")),
+                    kit.call("content_length", use("lines")),
                     "__cl",
                     None,
                     entry("absent", none_of("u64")),
-                    entry("declared", some_of("u64", builder.field(v("__cl"), "n"))),
+                    entry("declared", some_of("u64", builder.field(use("__cl"), "n"))),
                     entry("invalid", refuse),
                 ),
             )
         ]
 
-    def transfer_coded(refuse, *stmts):
+    def transfer_coded(refuse, *statements):
         """Statement: when the headers `lines` hold a `Transfer-Encoding`, `stmts` over `codings` (`list_count` of
         `chunked` in it), a `Content-Length` beside it `refuse`d first (RFC 9112 6.3: a message with both is refused,
         never one of them believed)."""
-        return k.if_(
-            found(k.call("header_index", v("lines"), span_text("s_transfer_encoding"))),
-            k.if_(found(v("length")), refuse),
-            let("codings", k.call("list_count", v("lines"), span_text("s_transfer_encoding"), span_text("s_chunked"))),
-            *stmts,
+        return kit.if_(
+            found(kit.call("header_index", use("lines"), span_text("s_transfer_encoding"))),
+            kit.if_(found(use("length")), refuse),
+            let(
+                "codings",
+                kit.call("list_count", use("lines"), span_text("s_transfer_encoding"), span_text("s_chunked")),
+            ),
+            *statements,
         )
 
     def chunked_final():
         """Whether `codings` has `chunked` once, as its final coding (RFC 9112 6.3: what makes a message chunked)."""
         return both(
-            builder.field(v("codings"), "last"), k.eq(builder.field(v("codings"), "matched"), builder.number(1))
+            builder.field(use("codings"), "last"), kit.eq(builder.field(use("codings"), "matched"), builder.number(1))
         )
 
-    def declared(*stmts):
+    def declared(*statements):
         """Statement: `stmts` over `n` (u64) when `length` (`length_let`) holds a `Content-Length`."""
         return builder.match_of(
-            v("length"), "n", None, entry("some", builder.sequence(*stmts)), entry("none", builder.sequence())
+            use("length"), "n", None, entry("some", builder.sequence(*statements)), entry("none", builder.sequence())
         )
 
     def connection_has(token):
@@ -1028,7 +1102,7 @@ def lib_body(builder, instrumented):
 
     def version_let():
         """Statement: `version_1_0`, whether the message's `version` (`HTTP/1.<digit>`: the codec checks) is 1.0."""
-        return let("version_1_0", k.eq(at(v("version"), usize(VERSION_MINOR_AT)), builder.number(ord("0"))))
+        return let("version_1_0", kit.eq(at(use("version"), usize(VERSION_MINOR_AT)), builder.number(ord("0"))))
 
     def keep_alive_let():
         """Statements: `keep_alive`, whether the connection stays open after the message whose read `mode` and
@@ -1041,113 +1115,119 @@ def lib_body(builder, instrumented):
                 builder.if_else(
                     connection_has("s_close"),
                     false(),
-                    builder.if_else(v("version_1_0"), connection_has("s_keep_alive"), true()),
+                    builder.if_else(use("version_1_0"), connection_has("s_keep_alive"), true()),
                 ),
             ),
-            k.if_(
-                either(k.eq(v("mode"), rm("until_close")), both(v("version_1_0"), k.eq(v("mode"), rm("chunked")))),
-                k.set(v("keep_alive"), false()),
+            kit.if_(
+                either(
+                    kit.eq(use("mode"), read_mode("until_close")),
+                    both(use("version_1_0"), kit.eq(use("mode"), read_mode("chunked"))),
+                ),
+                kit.set(use("keep_alive"), false()),
             ),
         ]
 
     def framed_read():
         """The `t_framing_read` of the locals `mode`, `left`, `keep_alive` and `expect`, returned."""
-        return k.ret(
+        return kit.ret(
             builder.module_builder.as_(
-                builder.record(*[entry(n, v(n)) for n, _ in FRAMING_READ]),
-                k.lo("t_framing_read"),
+                builder.record(*[entry(name, use(name)) for name, _ in FRAMING_READ]),
+                kit.lo("t_framing_read"),
             )
         )
 
-    def length_read(n):
+    def length_read(declared_length):
         """Statements: a declared body of `n` (u64) bytes to read: none when 0."""
         return [
-            k.set(v("left"), n),
-            k.set(v("mode"), builder.if_else(k.eq(n, builder.number(0)), rm("none"), rm("length"))),
+            kit.set(use("left"), declared_length),
+            kit.set(
+                use("mode"),
+                builder.if_else(kit.eq(declared_length, builder.number(0)), read_mode("none"), read_mode("length")),
+            ),
         ]
 
-    def byte_in(x, chars):
+    def byte_in(byte, chars):
         """Whether the byte `x` is one of the Python string `chars`."""
-        cond = k.eq(x, builder.number(ord(chars[0])))
-        for ch in chars[1:]:
-            cond = either(cond, k.eq(x, builder.number(ord(ch))))
-        return cond
+        condition = kit.eq(byte, builder.number(ord(chars[0])))
+        for character in chars[1:]:
+            condition = either(condition, kit.eq(byte, builder.number(ord(character))))
+        return condition
 
-    def alpha(x):
-        return either(between(x, "a", "z"), between(x, "A", "Z"))
+    def alpha(byte):
+        return either(between(byte, "a", "z"), between(byte, "A", "Z"))
 
-    def hex_digit(x):
-        return either(digit(x), either(between(x, "a", "f"), between(x, "A", "F")))
+    def hex_digit(byte):
+        return either(digit(byte), either(between(byte, "a", "f"), between(byte, "A", "F")))
 
     # host_valid(s): whether the byte slice `s` is a `uri-host [":" port]` (RFC 9112 3.2; RFC 3986 3.2.2-3.2.3): an
     # IP-literal (`[`, hex digits, `:` and `.`, `]`) or a reg-name (unreserved, sub-delims and pct-encoded bytes, as
     # many as there are: empty included), then nothing or `:` and digits (as many as there are)
-    dep(
+    dependency(
         "host_valid",
         ["s"],
         ["t_span"],
         "t_i1",
-        let("n", slen(v("s"))),
+        let("n", slice_length(use("s"))),
         let("i", usize(0)),
-        k.if_else(
-            both(k.gt(v("n"), builder.number(0)), k.eq(at(v("s"), usize(0)), builder.number(ord("[")))),
+        kit.if_else(
+            both(kit.gt(use("n"), builder.number(0)), kit.eq(at(use("s"), usize(0)), builder.number(ord("[")))),
             builder.sequence(
-                k.set(v("i"), usize(1)),
-                k.loop(
+                kit.set(use("i"), usize(1)),
+                kit.loop(
                     "literal",
-                    k.if_(k.ge(v("i"), v("n")), k.ret(false())),
-                    k.if_(k.eq(at(v("s"), v("i")), builder.number(ord("]"))), k.brk("literal")),
-                    k.if_(
-                        builder.not_(either(hex_digit(at(v("s"), v("i"))), byte_in(at(v("s"), v("i")), ":."))),
-                        k.ret(false()),
+                    kit.if_(kit.ge(use("i"), use("n")), kit.ret(false())),
+                    kit.if_(kit.eq(at(use("s"), use("i")), builder.number(ord("]"))), kit.brk("literal")),
+                    kit.if_(
+                        builder.not_(either(hex_digit(at(use("s"), use("i"))), byte_in(at(use("s"), use("i")), ":."))),
+                        kit.ret(false()),
                     ),
-                    incr("i"),
+                    increment("i"),
                 ),
                 # the literal has at least one byte between the brackets, and the closing one is passed
-                k.if_(k.eq(v("i"), builder.number(1)), k.ret(false())),
-                incr("i"),
+                kit.if_(kit.eq(use("i"), builder.number(1)), kit.ret(false())),
+                increment("i"),
             ),
-            k.loop(
+            kit.loop(
                 "name",
-                k.if_(k.ge(v("i"), v("n")), k.brk("name")),
-                let("b", at(v("s"), v("i"))),
-                k.if_(k.eq(v("b"), builder.number(ord(":"))), k.brk("name")),
-                k.if_else(
-                    k.eq(v("b"), builder.number(ord("%"))),
+                kit.if_(kit.ge(use("i"), use("n")), kit.brk("name")),
+                let("b", at(use("s"), use("i"))),
+                kit.if_(kit.eq(use("b"), builder.number(ord(":"))), kit.brk("name")),
+                kit.if_else(
+                    kit.eq(use("b"), builder.number(ord("%"))),
                     builder.sequence(
-                        k.if_(k.gt(k.add(v("i"), builder.number(3)), v("n")), k.ret(false())),
-                        k.if_(
+                        kit.if_(kit.gt(kit.add(use("i"), builder.number(3)), use("n")), kit.ret(false())),
+                        kit.if_(
                             builder.not_(
                                 both(
-                                    hex_digit(at(v("s"), k.add(v("i"), builder.number(1)))),
-                                    hex_digit(at(v("s"), k.add(v("i"), builder.number(2)))),
+                                    hex_digit(at(use("s"), kit.add(use("i"), builder.number(1)))),
+                                    hex_digit(at(use("s"), kit.add(use("i"), builder.number(2)))),
                                 )
                             ),
-                            k.ret(false()),
+                            kit.ret(false()),
                         ),
-                        k.set(v("i"), k.add(v("i"), builder.number(3))),
+                        kit.set(use("i"), kit.add(use("i"), builder.number(3))),
                     ),
                     builder.sequence(
-                        k.if_(
+                        kit.if_(
                             builder.not_(
-                                either(either(alpha(v("b")), digit(v("b"))), byte_in(v("b"), "-._~!$&'()*+,;="))
+                                either(either(alpha(use("b")), digit(use("b"))), byte_in(use("b"), "-._~!$&'()*+,;="))
                             ),
-                            k.ret(false()),
+                            kit.ret(false()),
                         ),
-                        incr("i"),
+                        increment("i"),
                     ),
                 ),
             ),
         ),
         # what follows the host is nothing, or a port: `:` and digits
-        k.if_(k.ge(v("i"), v("n")), k.ret(true())),
-        k.if_(k.ne(at(v("s"), v("i")), builder.number(ord(":"))), k.ret(false())),
-        incr("i"),
-        k.loop(
+        kit.if_(kit.ge(use("i"), use("n")), kit.ret(true())),
+        kit.if_(kit.ne(at(use("s"), use("i")), builder.number(ord(":"))), kit.ret(false())),
+        increment("i"),
+        kit.loop(
             "port",
-            k.if_(k.ge(v("i"), v("n")), k.ret(true())),
-            k.if_(builder.not_(digit(at(v("s"), v("i")))), k.ret(false())),
-            incr("i"),
+            kit.if_(kit.ge(use("i"), use("n")), kit.ret(true())),
+            kit.if_(builder.not_(digit(at(use("s"), use("i")))), kit.ret(false())),
+            increment("i"),
         ),
     )
 
@@ -1159,7 +1239,7 @@ def lib_body(builder, instrumented):
     # `Expect` lists `100-continue` and it has a body, in HTTP/1.1 (RFC 9110 10.1.1: an HTTP/1.0 request's
     # expectation is ignored)
     refuse_malformed = malformed("framing")
-    dep(
+    dependency(
         "framing_request",
         ["lines", "version"],
         ["headers_ref", "bytes_ref"],
@@ -1167,36 +1247,39 @@ def lib_body(builder, instrumented):
         version_let(),
         let("hosts", usize(0)),
         header_values(
-            span_text("s_host"), incr("hosts"), k.if_(builder.not_(k.call("host_valid", v("value"))), malformed("host"))
+            span_text("s_host"),
+            increment("hosts"),
+            kit.if_(builder.not_(kit.call("host_valid", use("value"))), malformed("host")),
         ),
-        k.if_(
+        kit.if_(
             either(
-                k.gt(v("hosts"), builder.number(1)),
-                both(k.eq(v("hosts"), builder.number(0)), builder.not_(v("version_1_0"))),
+                kit.gt(use("hosts"), builder.number(1)),
+                both(kit.eq(use("hosts"), builder.number(0)), builder.not_(use("version_1_0"))),
             ),
             refuse_malformed,
         ),
-        k.if_(
-            both(v("version_1_0"), found(k.call("header_index", v("lines"), span_text("s_transfer_encoding")))),
+        kit.if_(
+            both(use("version_1_0"), found(kit.call("header_index", use("lines"), span_text("s_transfer_encoding")))),
             refuse_malformed,
         ),
-        let("mode", rm("none")),
+        let("mode", read_mode("none")),
         let("left", u64(0)),
         *length_let(refuse_malformed),
         transfer_coded(
             refuse_malformed,
-            k.if_(builder.not_(chunked_final()), refuse_malformed),
-            k.if_(
-                k.ne(builder.field(v("codings"), "total"), builder.field(v("codings"), "matched")), throw("unsupported")
+            kit.if_(builder.not_(chunked_final()), refuse_malformed),
+            kit.if_(
+                kit.ne(builder.field(use("codings"), "total"), builder.field(use("codings"), "matched")),
+                throw("unsupported"),
             ),
-            k.set(v("mode"), rm("chunked")),
+            kit.set(use("mode"), read_mode("chunked")),
         ),
-        k.if_(k.eq(v("mode"), rm("none")), declared(*length_read(v("n")))),
+        kit.if_(kit.eq(use("mode"), read_mode("none")), declared(*length_read(use("n")))),
         *keep_alive_let(),
         let(
             "expect",
             and_(
-                both(builder.not_(v("version_1_0")), k.ne(v("mode"), rm("none"))),
+                both(builder.not_(use("version_1_0")), kit.ne(use("mode"), read_mode("none"))),
                 listed(span_text("s_expect"), span_text("s_100_continue")),
             ),
         ),
@@ -1206,34 +1289,34 @@ def lib_body(builder, instrumented):
     def bodiless(status):
         """Whether a response's `status` (u16) says it has no body: 1xx, 204, 304."""
         return either(
-            k.lt(status, builder.number(200)),
-            either(k.eq(status, builder.number(204)), k.eq(status, builder.number(304))),
+            kit.lt(status, builder.number(200)),
+            either(kit.eq(status, builder.number(204)), kit.eq(status, builder.number(304))),
         )
 
     # a response has no body when `head_only` or its status says so; else it is chunked when `Transfer-Encoding` ends
     # in `chunked` (once: the codings before it are the application's to decode), runs until the peer closes when
     # that header names other codings (RFC 9112 6.3), else is of its `Content-Length`, else runs until close
-    dep(
+    dependency(
         "framing_response",
         ["lines", "version", "status", "head_only"],
         ["headers_ref", "bytes_ref", "t_u16", "t_i1"],
         "t_framing_read",
         version_let(),
-        let("mode", rm("until_close")),
+        let("mode", read_mode("until_close")),
         let("left", u64(0)),
-        k.if_else(
-            either(v("head_only"), bodiless(v("status"))),
-            k.set(v("mode"), rm("none")),
+        kit.if_else(
+            either(use("head_only"), bodiless(use("status"))),
+            kit.set(use("mode"), read_mode("none")),
             builder.sequence(
                 *length_let(refuse_malformed),
-                k.if_else(
-                    found(k.call("header_index", v("lines"), span_text("s_transfer_encoding"))),
+                kit.if_else(
+                    found(kit.call("header_index", use("lines"), span_text("s_transfer_encoding"))),
                     transfer_coded(
                         refuse_malformed,
-                        k.if_(k.gt(builder.field(v("codings"), "matched"), builder.number(1)), refuse_malformed),
-                        k.if_(chunked_final(), k.set(v("mode"), rm("chunked"))),
+                        kit.if_(kit.gt(builder.field(use("codings"), "matched"), builder.number(1)), refuse_malformed),
+                        kit.if_(chunked_final(), kit.set(use("mode"), read_mode("chunked"))),
                     ),
-                    declared(*length_read(v("n"))),
+                    declared(*length_read(use("n"))),
                 ),
             ),
         ),
@@ -1244,121 +1327,138 @@ def lib_body(builder, instrumented):
     # the application's head: the body to write is chunked when `Transfer-Encoding` ends in `chunked` (once; the
     # codings before it are the application's), else of its `Content-Length`, else none; the framing refusals are
     # `invalid`; `none` says the message has no body whatever the headers declare
-    dep(
+    dependency(
         "framing_write",
         ["lines", "none"],
         ["headers_ref", "t_i1"],
         "t_framing_write",
-        let("mode", wm("none")),
+        let("mode", write_mode("none")),
         let("left", u64(0)),
         *length_let(misuse()),
         transfer_coded(
             misuse(),
-            k.if_(builder.not_(chunked_final()), misuse()),
-            k.set(v("mode"), wm("chunked")),
+            kit.if_(builder.not_(chunked_final()), misuse()),
+            kit.set(use("mode"), write_mode("chunked")),
         ),
-        k.if_(k.eq(v("mode"), wm("none")), declared(k.set(v("left"), v("n")), k.set(v("mode"), wm("length")))),
-        k.if_(v("none"), k.set(v("mode"), wm("none")), k.set(v("left"), u64(0))),
-        k.ret(
+        kit.if_(
+            kit.eq(use("mode"), write_mode("none")),
+            declared(kit.set(use("left"), use("n")), kit.set(use("mode"), write_mode("length"))),
+        ),
+        kit.if_(use("none"), kit.set(use("mode"), write_mode("none")), kit.set(use("left"), u64(0))),
+        kit.ret(
             builder.module_builder.as_(
-                builder.record(entry("mode", v("mode")), entry("left", v("left"))), k.lo("t_framing_write")
+                builder.record(entry("mode", use("mode")), entry("left", use("left"))), kit.lo("t_framing_write")
             )
         ),
     )
 
     # --- coroutines ---
-    def coro(name, params, types, ret, *stmts):
+    def coroutine(name, parameters, types, return_type, *statements):
         """A coroutine dependency throwing `error`, labeled `fn` (`k.ret` leaves it)."""
-        x.append(
+        library_statements.append(
             let(
                 name + "_fn_t",
                 builder.call(
-                    builder.field(v("lib"), "fn_throws"),
+                    builder.field(use("lib"), "fn_throws"),
                     builder.record(
-                        entry("params", builder.tuple(*[v(t_) for t_ in types])),
-                        entry("ret", v(ret)),
-                        entry("throws", v("error")),
+                        entry("params", builder.tuple(*[use(type_name) for type_name in types])),
+                        entry("ret", use(return_type)),
+                        entry("throws", use("error")),
                     ),
                 ),
             )
         )
         library_coroutine_dependency(
             builder,
-            x,
+            library_statements,
             "lib",
             name,
-            params,
-            v(name + "_fn_t"),
-            builder.module_builder.labeled("fn", builder.sequence(*stmts)),
+            parameters,
+            use(name + "_fn_t"),
+            builder.module_builder.labeled("fn", builder.sequence(*statements)),
         )
 
     # fill(conn, what, deadline) -> i64: more bytes from the peer into the buffer (what is unread moved to its start
     # when the end is reached): their count, 0 at the end of the stream; a full buffer holding one unfinished message
     # (`what`, a `too_large_what`) is `too_large`
-    coro(
+    coroutine(
         "fill",
         ["conn", "what", "deadline"],
         ["conn_mut", "too_large_what_t", "t_u64"],
         "t_i64",
-        let("cap", blen(buffer())),
-        k.if_(k.eq(st("start"), st("end")), k.set(st("start"), usize(0)), k.set(st("end"), usize(0))),
-        k.if_(
-            k.eq(st("end"), v("cap")),
-            k.if_(k.eq(st("start"), builder.number(0)), throw("too_large", what=v("what"))),
-            k.m(buffer(), "copy_within", builder.tuple(usize(0), st("start"), unread())),
-            k.set(st("end"), unread()),
-            k.set(st("start"), usize(0)),
+        let("cap", byte_length(buffer())),
+        kit.if_(
+            kit.eq(state_field("start"), state_field("end")),
+            kit.set(state_field("start"), usize(0)),
+            kit.set(state_field("end"), usize(0)),
         ),
-        let("got", io.read_within(stream(), buffer(), st("end"), k.sub(v("cap"), st("end")), remaining())),
-        k.if_(k.eq(v("got"), kon("e_eof")), k.ret(i64(0))),
-        k.if_(k.lt(v("got"), builder.number(0)), throw("io", code=v("got"))),
-        k.set(st("end"), k.add(st("end"), io.count(v("got")))),
-        k.ret(v("got")),
+        kit.if_(
+            kit.eq(state_field("end"), use("cap")),
+            kit.if_(kit.eq(state_field("start"), builder.number(0)), throw("too_large", what=use("what"))),
+            kit.m(buffer(), "copy_within", builder.tuple(usize(0), state_field("start"), unread())),
+            kit.set(state_field("end"), unread()),
+            kit.set(state_field("start"), usize(0)),
+        ),
+        let(
+            "got",
+            io.read_within(
+                stream(), buffer(), state_field("end"), kit.sub(use("cap"), state_field("end")), remaining()
+            ),
+        ),
+        kit.if_(kit.eq(use("got"), uv_constant("e_eof")), kit.ret(i64(0))),
+        kit.if_(kit.lt(use("got"), builder.number(0)), throw("io", code=use("got"))),
+        kit.set(state_field("end"), kit.add(state_field("end"), io.count(use("got")))),
+        kit.ret(use("got")),
     )
 
     def fill():
         """In a coroutine taking `conn` and `deadline`, over the local `what` (what is being read, a
         `too_large_what`): `fill` awaited on them (its `call`: the connection's borrow reborrowed for the await)."""
-        return builder.call(k.lof("fill", "call"), builder.tuple(v("conn"), v("what"), v("deadline")))
+        return builder.call(kit.lof("fill", "call"), builder.tuple(use("conn"), use("what"), use("deadline")))
 
     def more_read():
         """Statement: when the local `more` says so (a loop round found too few bytes: `needed`, the stream ending
         first `io {uv.e_eof}`; or a body running until close: `until_close`, the stream ending the body), the
         buffer filled first. The one place a loop fills (inline code: each copy of it is big)."""
-        return k.if_(
-            k.ne(v("more"), more("none")),
-            k.if_(
-                k.eq(fill(), builder.number(0)),
-                k.if_(k.ne(v("more"), more("until_close")), throw("io", code=k.numc(kon("e_eof"), "t_i64"))),
-                k.set(st("read_mode"), rm("none")),
+        return kit.if_(
+            kit.ne(use("more"), more("none")),
+            kit.if_(
+                kit.eq(fill(), builder.number(0)),
+                kit.if_(
+                    kit.ne(use("more"), more("until_close")), throw("io", code=kit.numc(uv_constant("e_eof"), "t_i64"))
+                ),
+                kit.set(state_field("read_mode"), read_mode("none")),
             ),
-            k.set(v("more"), more("none")),
+            kit.set(use("more"), more("none")),
         )
 
     def counted(name, amount):
         """Statements: the instrumented build's parsing cost `name` (`STATS`) grown by `amount` (u64); nothing in the
         library."""
-        return [k.set(st(name), k.add(st(name), amount))] if instrumented else []
+        return [kit.set(state_field(name), kit.add(state_field(name), amount))] if instrumented else []
 
     def crlf_skipped():
         """Statement: empty lines buffered before a request line dropped (RFC 9112 2.2: a server ignores at least one
         CRLF before a request-line; every one here); the terminator search starts over after them."""
-        return k.loop(
+        return kit.loop(
             "crlf",
-            k.if_(
+            kit.if_(
                 or_(
-                    k.lt(unread(), builder.number(CRLF_LEN)),
+                    kit.lt(unread(), builder.number(CRLF_LENGTH)),
                     builder.not_(
                         both(
-                            k.eq(at(buffer(), st("start")), builder.number(ord("\r"))),
-                            k.eq(at(buffer(), k.add(st("start"), builder.number(1))), builder.number(ord("\n"))),
+                            kit.eq(at(buffer(), state_field("start")), builder.number(ord("\r"))),
+                            kit.eq(
+                                at(buffer(), kit.add(state_field("start"), builder.number(1))),
+                                builder.number(ord("\n")),
+                            ),
                         )
                     ),
                 ),
-                k.brk("crlf"),
+                kit.brk("crlf"),
             ),
-            k.set(st("start"), k.add(st("start"), builder.number(CRLF_LEN))),
-            k.set(st("scan"), usize(0)),
+            kit.set(state_field("start"), kit.add(state_field("start"), builder.number(CRLF_LENGTH))),
+            kit.set(state_field("scan"), usize(0)),
         )
 
     def parse(label, prefix, again, *on_value):
@@ -1371,7 +1471,7 @@ def lib_body(builder, instrumented):
         `malformed` (`syntax`, its offset where in the head; a request line whose well-formed version is not 1.x
         `version`: `version_bad`). A request's empty lines before it are dropped first. The local `what` names the
         message to `too_large`."""
-        return k.loop(
+        return kit.loop(
             label,
             *([more_read()] if again == label else []),
             *([crlf_skipped()] if prefix == "request" else []),
@@ -1379,15 +1479,15 @@ def lib_body(builder, instrumented):
             let(
                 "head_len",
                 builder.match_of(
-                    k.call(
+                    kit.call(
                         "terminator_find",
-                        buffered(st("start"), st("end")),
-                        st("scan"),
+                        buffered(state_field("start"), state_field("end")),
+                        state_field("scan"),
                         false() if prefix == "chunk" else true(),
                     ),
                     "__found",
                     None,
-                    entry("some", v("__found")),
+                    entry("some", use("__found")),
                     entry(
                         "none",
                         builder.sequence(
@@ -1396,32 +1496,36 @@ def lib_body(builder, instrumented):
                             let(
                                 "__next",
                                 builder.if_else(
-                                    k.gt(v("count"), builder.number(0)), k.sub(v("count"), builder.number(1)), usize(0)
+                                    kit.gt(use("count"), builder.number(0)),
+                                    kit.sub(use("count"), builder.number(1)),
+                                    usize(0),
                                 ),
                             ),
-                            k.if_(
-                                k.gt(v("__next"), st("scan")),
-                                *counted("scanned", wire(k.sub(v("__next"), st("scan")))),
-                                k.set(st("scan"), v("__next")),
+                            kit.if_(
+                                kit.gt(use("__next"), state_field("scan")),
+                                *counted("scanned", wire(kit.sub(use("__next"), state_field("scan")))),
+                                kit.set(state_field("scan"), use("__next")),
                             ),
-                            k.set(v("more"), more("needed")),
-                            k.set(v("what"), tlw(TOO_LARGE_WHAT[prefix])),
-                            k.cont(again),
+                            kit.set(use("more"), more("needed")),
+                            kit.set(use("what"), too_large_what(TOO_LARGE_WHAT[prefix])),
+                            kit.cont(again),
                         ),
                     ),
                 ),
             ),
             # positions up to the terminator's start looked at
-            *counted("scanned", wire(k.sub(k.sub(v("head_len"), builder.number(CRLF_LEN - 1)), st("scan")))),
-            k.set(st("scan"), usize(0)),
+            *counted(
+                "scanned", wire(kit.sub(kit.sub(use("head_len"), builder.number(CRLF_LENGTH - 1)), state_field("scan")))
+            ),
+            kit.set(state_field("scan"), usize(0)),
             *counted("parses", u64(1)),
-            let("head", buffered(st("start"), k.add(st("start"), v("head_len")))),
+            let("head", buffered(state_field("start"), kit.add(state_field("start"), use("head_len")))),
             # the read alone is guarded (a guard has one exception type)
             let(
                 "parsed",
                 builder.module_builder.try_catch_finally(
-                    codec_read(prefix, v("head")),
-                    ("__pe", k.lo("err_t"), refused_head(prefix)),
+                    codec_read(prefix, use("head")),
+                    ("__pe", kit.lo("err_t"), refused_head(prefix)),
                     None,
                 ),
             ),
@@ -1432,65 +1536,73 @@ def lib_body(builder, instrumented):
         """Statement: the codec's refusal `__pe` of the head `head` (a byte slice) as `malformed`: a request line's
         bad version `version`, else `syntax` at the codec's offset (a read error always has one)."""
         return builder.match_of(
-            builder.field(v("__pe"), "offset"),
+            builder.field(use("__pe"), "offset"),
             "__at",
             None,
             entry(
                 "some",
                 builder.sequence(
-                    *([k.if_(k.call("version_bad", v("head")), malformed("version"))] if prefix == "request" else []),
-                    malformed("syntax", offset=v("__at")),
+                    *(
+                        [kit.if_(kit.call("version_bad", use("head")), malformed("version"))]
+                        if prefix == "request"
+                        else []
+                    ),
+                    malformed("syntax", offset=use("__at")),
                 ),
             ),
-            entry("none", k.trap()),
+            entry("none", kit.trap()),
         )
 
     def space_skipped(label):
         """Statements: `i` moved past the next space of the byte slice `head` (false returned when there is none
         before the end `n`)."""
         return [
-            k.loop(
+            kit.loop(
                 label,
-                k.if_(k.ge(v("i"), v("n")), k.ret(false())),
-                k.if_(k.eq(at(v("head"), v("i")), builder.number(ord(" "))), k.brk(label)),
-                incr("i"),
+                kit.if_(kit.ge(use("i"), use("n")), kit.ret(false())),
+                kit.if_(kit.eq(at(use("head"), use("i")), builder.number(ord(" "))), kit.brk(label)),
+                increment("i"),
             ),
-            incr("i"),
+            increment("i"),
         ]
 
     # version_bad(head): whether the request line starting the byte slice `head` (what the codec refused) has a
     # well-formed version (the bytes after its second space up to CR: `HTTP/<digit>.<digit>`) whose major version is
     # not 1: what a server answers 505 to (RFC 9110 15.6.6); a version token not of that form is syntax
-    dep(
+    dependency(
         "version_bad",
         ["head"],
         ["t_span"],
         "t_i1",
-        let("n", slen(v("head"))),
+        let("n", slice_length(use("head"))),
         let("i", usize(0)),
         *space_skipped("method"),
         *space_skipped("target"),
-        let("from", v("i")),
-        k.loop(
+        let("from", use("i")),
+        kit.loop(
             "version",
-            k.if_(k.ge(v("i"), v("n")), k.ret(false())),
-            k.if_(k.eq(at(v("head"), v("i")), builder.number(ord("\r"))), k.brk("version")),
-            incr("i"),
+            kit.if_(kit.ge(use("i"), use("n")), kit.ret(false())),
+            kit.if_(kit.eq(at(use("head"), use("i")), builder.number(ord("\r"))), kit.brk("version")),
+            increment("i"),
         ),
-        k.if_(k.ne(k.sub(v("i"), v("from")), builder.number(VERSION_LEN)), k.ret(false())),
+        kit.if_(kit.ne(kit.sub(use("i"), use("from")), builder.number(VERSION_LENGTH)), kit.ret(false())),
         *[
-            k.if_(k.ne(at(v("head"), k.add(v("from"), builder.number(j))), builder.number(ord(ch))), k.ret(false()))
-            for j, ch in enumerate(VERSION_PREFIX)
+            kit.if_(
+                kit.ne(at(use("head"), kit.add(use("from"), builder.number(j))), builder.number(ord(character))),
+                kit.ret(false()),
+            )
+            for j, character in enumerate(VERSION_PREFIX)
         ],
-        let("major", at(v("head"), k.add(v("from"), builder.number(VERSION_MAJOR_AT)))),
-        k.ret(
+        let("major", at(use("head"), kit.add(use("from"), builder.number(VERSION_MAJOR_AT)))),
+        kit.ret(
             both(
-                both(digit(v("major")), k.ne(v("major"), builder.number(ord("1")))),
+                both(digit(use("major")), kit.ne(use("major"), builder.number(ord("1")))),
                 both(
-                    k.eq(
-                        at(v("head"), k.add(v("from"), builder.number(VERSION_MAJOR_AT + 1))), builder.number(ord("."))
+                    kit.eq(
+                        at(use("head"), kit.add(use("from"), builder.number(VERSION_MAJOR_AT + 1))),
+                        builder.number(ord(".")),
                     ),
-                    digit(at(v("head"), k.add(v("from"), builder.number(VERSION_MINOR_AT)))),
+                    digit(at(use("head"), kit.add(use("from"), builder.number(VERSION_MINOR_AT)))),
                 ),
             )
         ),
@@ -1498,88 +1610,90 @@ def lib_body(builder, instrumented):
 
     def consumed():
         """Statement: the parsed head's bytes taken off the buffer (the codec's position, a usize)."""
-        return k.set(st("start"), k.add(st("start"), builder.field(v("parsed"), "pos")))
+        return kit.set(state_field("start"), kit.add(state_field("start"), builder.field(use("parsed"), "pos")))
 
     def body_unfinished_refused():
         """Statement: a head read while the body before it is unfinished is the application's misuse (it reads or
         discards the body first)."""
-        return k.if_(k.ne(st("read_mode"), rm("none")), misuse())
+        return kit.if_(kit.ne(state_field("read_mode"), read_mode("none")), misuse())
 
     def state_read_set(framing_call):
         """Statements: the framing of the head just read (`framing_call`, a `t_framing_read`) as the body to read."""
         return [
             let("framing", framing_call),
-            k.set(st("read_mode"), builder.field(v("framing"), "mode")),
-            k.set(st("read_left"), builder.field(v("framing"), "left")),
-            k.set(st("read_chunk"), cs("head")),
-            k.set(st("keep_alive"), builder.field(v("framing"), "keep_alive")),
-            k.set(st("expect"), builder.field(v("framing"), "expect")),
+            kit.set(state_field("read_mode"), builder.field(use("framing"), "mode")),
+            kit.set(state_field("read_left"), builder.field(use("framing"), "left")),
+            kit.set(state_field("read_chunk"), chunk_step("head")),
+            kit.set(state_field("keep_alive"), builder.field(use("framing"), "keep_alive")),
+            kit.set(state_field("expect"), builder.field(use("framing"), "expect")),
         ]
 
-    coro(
+    coroutine(
         "request_read",
         ["conn", "deadline"],
         ["conn_mut", "t_u64"],
         "t_Request",
         body_unfinished_refused(),
         let("more", more("none")),
-        let("what", tlw("head")),
+        let("what", too_large_what("head")),
         parse(
             "head",
             "request",
             "head",
             consumed(),
-            let("message", builder.field(v("parsed"), "value")),
+            let("message", builder.field(use("parsed"), "value")),
             *state_read_set(
-                k.call(
-                    "framing_request", builder.field(v("message"), "headers"), builder.field(v("message"), "version")
+                kit.call(
+                    "framing_request",
+                    builder.field(use("message"), "headers"),
+                    builder.field(use("message"), "version"),
                 )
             ),
-            k.ret(v("message")),
+            kit.ret(use("message")),
         ),
     )
-    coro(
+    coroutine(
         "response_read",
         ["conn", "head_only", "deadline"],
         ["conn_mut", "t_i1", "t_u64"],
         "t_Response",
         body_unfinished_refused(),
         let("more", more("none")),
-        let("what", tlw("head")),
+        let("what", too_large_what("head")),
         parse(
             "head",
             "response",
             "head",
             consumed(),
-            let("message", builder.field(v("parsed"), "value")),
+            let("message", builder.field(use("parsed"), "value")),
             *state_read_set(
-                k.call(
+                kit.call(
                     "framing_response",
-                    builder.field(v("message"), "headers"),
-                    builder.field(v("message"), "version"),
-                    builder.field(v("message"), "status"),
-                    v("head_only"),
+                    builder.field(use("message"), "headers"),
+                    builder.field(use("message"), "version"),
+                    builder.field(use("message"), "status"),
+                    use("head_only"),
                 )
             ),
-            k.ret(v("message")),
+            kit.ret(use("message")),
         ),
     )
 
     def in_state(mode, chunk=None):
-        test = k.eq(st("read_mode"), rm(mode))
+        test = kit.eq(state_field("read_mode"), read_mode(mode))
         if chunk is not None:
-            test = both(test, k.eq(st("read_chunk"), cs(chunk)))
+            test = both(test, kit.eq(state_field("read_chunk"), chunk_step(chunk)))
         return test
 
     def continued():
         """Statement: the `100 Continue` the request read last expects (RFC 9110 10.1.1) sent, once, now that the
         application first reads its body, unless body bytes have arrived already (the peer did not wait) or the
         body is over; the expectation is met either way."""
-        return k.if_(
-            st("expect"),
-            k.set(st("expect"), false()),
-            k.if_(
-                both(k.ne(st("read_mode"), rm("none")), k.eq(unread(), builder.number(0))),
+        return kit.if_(
+            state_field("expect"),
+            kit.set(state_field("expect"), false()),
+            kit.if_(
+                both(kit.ne(state_field("read_mode"), read_mode("none")), kit.eq(unread(), builder.number(0))),
                 *text_write("s_continue_line"),
             ),
         )
@@ -1591,77 +1705,87 @@ def lib_body(builder, instrumented):
         return builder.sequence(
             continued(),
             let("more", more("none")),
-            let("what", tlw("chunk_line")),
-            k.loop(
+            let("what", too_large_what("chunk_line")),
+            kit.loop(
                 "body",
-                k.if_(in_state("none"), done),
+                kit.if_(in_state("none"), done),
                 more_read(),
                 # declared bytes: a length's, or a chunk's data
-                k.if_(
+                kit.if_(
                     either(in_state("length"), in_state("chunked", "data")),
-                    k.if_(k.eq(unread(), builder.number(0)), k.set(v("more"), more("needed")), k.cont("body")),
-                    *take(st("read_left")),
-                    k.set(st("read_left"), k.sub(st("read_left"), wire(v("count")))),
-                    k.if_(
-                        k.eq(st("read_left"), builder.number(0)),
-                        k.if_else(
+                    kit.if_(
+                        kit.eq(unread(), builder.number(0)), kit.set(use("more"), more("needed")), kit.cont("body")
+                    ),
+                    *take(state_field("read_left")),
+                    kit.set(state_field("read_left"), kit.sub(state_field("read_left"), wire(use("count")))),
+                    kit.if_(
+                        kit.eq(state_field("read_left"), builder.number(0)),
+                        kit.if_else(
                             in_state("length"),
-                            k.set(st("read_mode"), rm("none")),
-                            k.set(st("read_chunk"), cs("crlf")),
+                            kit.set(state_field("read_mode"), read_mode("none")),
+                            kit.set(state_field("read_chunk"), chunk_step("crlf")),
                         ),
                     ),
                     taken,
                 ),
                 # the CRLF after a chunk's data
-                k.if_(
+                kit.if_(
                     in_state("chunked", "crlf"),
-                    k.if_(k.lt(unread(), builder.number(2)), k.set(v("more"), more("needed")), k.cont("body")),
-                    k.if_(
+                    kit.if_(
+                        kit.lt(unread(), builder.number(2)), kit.set(use("more"), more("needed")), kit.cont("body")
+                    ),
+                    kit.if_(
                         either(
-                            k.ne(at(buffer(), st("start")), builder.number(ord("\r"))),
-                            k.ne(at(buffer(), k.add(st("start"), builder.number(1))), builder.number(ord("\n"))),
+                            kit.ne(at(buffer(), state_field("start")), builder.number(ord("\r"))),
+                            kit.ne(
+                                at(buffer(), kit.add(state_field("start"), builder.number(1))),
+                                builder.number(ord("\n")),
+                            ),
                         ),
                         malformed("chunk"),
                     ),
-                    k.set(st("start"), k.add(st("start"), builder.number(2))),
-                    k.set(st("read_chunk"), cs("head")),
-                    k.cont("body"),
+                    kit.set(state_field("start"), kit.add(state_field("start"), builder.number(2))),
+                    kit.set(state_field("read_chunk"), chunk_step("head")),
+                    kit.cont("body"),
                 ),
                 # a chunk's size line: 0 ends the chunks, the trailers follow
-                k.if_(
+                kit.if_(
                     in_state("chunked", "head"),
                     parse(
                         "chunk",
                         "chunk",
                         "body",
                         consumed(),
-                        let("size", builder.field(builder.field(v("parsed"), "value"), "size")),
-                        k.if_else(
-                            k.eq(v("size"), builder.number(0)),
-                            k.set(st("read_chunk"), cs("trailers")),
-                            builder.sequence(k.set(st("read_left"), v("size")), k.set(st("read_chunk"), cs("data"))),
+                        let("size", builder.field(builder.field(use("parsed"), "value"), "size")),
+                        kit.if_else(
+                            kit.eq(use("size"), builder.number(0)),
+                            kit.set(state_field("read_chunk"), chunk_step("trailers")),
+                            builder.sequence(
+                                kit.set(state_field("read_left"), use("size")),
+                                kit.set(state_field("read_chunk"), chunk_step("data")),
+                            ),
                         ),
-                        k.brk("chunk"),
+                        kit.brk("chunk"),
                     ),
-                    k.cont("body"),
+                    kit.cont("body"),
                 ),
-                k.if_(
+                kit.if_(
                     in_state("chunked", "trailers"),
                     parse(
                         "trailers",
                         "trailers",
                         "body",
                         consumed(),
-                        k.set(st("read_mode"), rm("none")),
-                        k.brk("trailers"),
+                        kit.set(state_field("read_mode"), read_mode("none")),
+                        kit.brk("trailers"),
                     ),
-                    k.cont("body"),
+                    kit.cont("body"),
                 ),
                 # until the peer closes
-                k.if_(
-                    k.eq(unread(), builder.number(0)),
-                    k.set(v("more"), more("until_close")),
-                    k.cont("body"),
+                kit.if_(
+                    kit.eq(unread(), builder.number(0)),
+                    kit.set(use("more"), more("until_close")),
+                    kit.cont("body"),
                 ),
                 *take(),
                 taken,
@@ -1671,76 +1795,90 @@ def lib_body(builder, instrumented):
     def limited(limit):
         """Statements: the take's `count` cut to `limit` (a wire count) when given: a limit below a usize count
         fits a usize."""
-        return [k.if_(k.lt(lim, wire(v("count"))), k.set(v("count"), k.numc(lim, "t_usize"))) for lim in limit]
+        return [
+            kit.if_(kit.lt(limit_value, wire(use("count"))), kit.set(use("count"), kit.numc(limit_value, "t_usize")))
+            for limit_value in limit
+        ]
 
-    coro(
+    coroutine(
         "body_read",
         ["conn", "buf", "at", "deadline"],
         ["conn_mut", "buf_mut", "t_usize", "t_u64"],
         "t_option_usize",
         # a range of no bytes could not tell bytes from the body's end
-        k.if_(k.ge(v("at"), blen(v("buf"))), misuse()),
-        let("room", k.sub(blen(v("buf")), v("at"))),
+        kit.if_(kit.ge(use("at"), byte_length(use("buf"))), misuse()),
+        let("room", kit.sub(byte_length(use("buf")), use("at"))),
         body_loop(
-            k.ret(none_u()),
+            kit.ret(none_usize()),
             lambda *limit: [
-                let("count", min_(v("room"), unread())),
+                let("count", min_(use("room"), unread())),
                 *limited(limit),
-                k.m(
-                    v("buf"), "copy_from", builder.tuple(v("at"), buffered(st("start"), k.add(st("start"), v("count"))))
+                kit.m(
+                    use("buf"),
+                    "copy_from",
+                    builder.tuple(
+                        use("at"), buffered(state_field("start"), kit.add(state_field("start"), use("count")))
+                    ),
                 ),
-                k.set(st("start"), k.add(st("start"), v("count"))),
+                kit.set(state_field("start"), kit.add(state_field("start"), use("count"))),
             ],
-            k.ret(some_u(v("count"))),
+            kit.ret(some_usize(use("count"))),
         ),
     )
-    coro(
+    coroutine(
         "body_discard",
         ["conn", "deadline"],
         ["conn_mut", "t_u64"],
         "t_void",
         body_loop(
-            k.ret(),
+            kit.ret(),
             lambda *limit: [
                 let("count", unread()),
                 *limited(limit),
-                k.set(st("start"), k.add(st("start"), v("count"))),
+                kit.set(state_field("start"), kit.add(state_field("start"), use("count"))),
             ],
-            k.cont("body"),
+            kit.cont("body"),
         ),
     )
 
-    def write_head(name, params, types, prefix, none):
+    def write_head(name, parameters, types, prefix, none):
         """The coroutine writing a head of `prefix` (the parameter `message`, borrowed: `<prefix>_ref`, the codec's
         lent root; the head is serialized from the borrowed message, and the bytes made move into the write): the
         body framing to write is the head's, none when `none`. The framing becomes the connection's once the head is
         written; a body before it unfinished (chunked, or a length not all written) is the application's misuse. A
         `100 Continue` still expected is not sent afterwards: this response answers the request."""
-        coro(
+        coroutine(
             name,
-            ["conn", "message"] + params + ["deadline"],
+            ["conn", "message"] + parameters + ["deadline"],
             ["conn_mut", prefix + "_ref"] + types + ["t_u64"],
             "t_void",
-            k.if_(
+            kit.if_(
                 either(
-                    k.eq(st("write_mode"), wm("chunked")),
-                    both(k.eq(st("write_mode"), wm("length")), k.ne(st("write_left"), builder.number(0))),
+                    kit.eq(state_field("write_mode"), write_mode("chunked")),
+                    both(
+                        kit.eq(state_field("write_mode"), write_mode("length")),
+                        kit.ne(state_field("write_left"), builder.number(0)),
+                    ),
                 ),
                 misuse(),
             ),
-            let("framing", k.call("framing_write", builder.field(v("message"), "headers"), none)),
-            let("out", codec_write(prefix, v("message"))),
-            let("out_len", blen(v("out"))),
+            let("framing", kit.call("framing_write", builder.field(use("message"), "headers"), none)),
+            let("out", codec_write(prefix, use("message"))),
+            let("out_len", byte_length(use("out"))),
             let(
                 "__ws",
                 io.await_op(
-                    timed(io.ex("write_own", stream(), builder.call_method_no_argument(v("out"), "move"), v("out_len")))
+                    timed(
+                        io.ex(
+                            "write_own", stream(), builder.call_method_no_argument(use("out"), "move"), use("out_len")
+                        )
+                    )
                 ),
             ),
-            k.if_(k.lt(v("__ws"), builder.number(0)), throw("io", code=v("__ws"))),
-            k.set(st("expect"), false()),
-            k.set(st("write_mode"), builder.field(v("framing"), "mode")),
-            k.set(st("write_left"), builder.field(v("framing"), "left")),
+            kit.if_(kit.lt(use("__ws"), builder.number(0)), throw("io", code=use("__ws"))),
+            kit.set(state_field("expect"), false()),
+            kit.set(state_field("write_mode"), builder.field(use("framing"), "mode")),
+            kit.set(state_field("write_left"), builder.field(use("framing"), "left")),
         )
 
     write_head("request_write", [], [], "request", false())
@@ -1750,118 +1888,130 @@ def lib_body(builder, instrumented):
         ["head_only"],
         ["t_i1"],
         "response",
-        either(v("head_only"), bodiless(builder.field(v("message"), "status"))),
+        either(use("head_only"), bodiless(builder.field(use("message"), "status"))),
     )
-    coro(
+    coroutine(
         "body_write",
         ["conn", "data", "at", "len", "deadline"],
         ["conn_mut", "bytes_ref", "t_usize", "t_usize", "t_u64"],
         "t_void",
         # the range lies in the data
-        k.if_(or_(k.gt(v("at"), blen(v("data"))), k.gt(v("len"), k.sub(blen(v("data")), v("at")))), misuse()),
-        let("range", sub(span_bytes(v("data")), v("at"), k.add(v("at"), v("len")))),
-        k.if_(
-            k.eq(st("write_mode"), wm("length")),
-            k.if_(k.gt(wire(v("len")), st("write_left")), misuse()),
-            k.set(st("write_left"), k.sub(st("write_left"), wire(v("len")))),
-            *gather_write(v("range")),
-            k.ret(),
+        kit.if_(
+            or_(
+                kit.gt(use("at"), byte_length(use("data"))),
+                kit.gt(use("len"), kit.sub(byte_length(use("data")), use("at"))),
+            ),
+            misuse(),
         ),
-        k.if_(k.ne(st("write_mode"), wm("chunked")), misuse()),
-        k.if_(k.eq(v("len"), builder.number(0)), k.ret()),
+        let("range", sub_slice(span_bytes(use("data")), use("at"), kit.add(use("at"), use("len")))),
+        kit.if_(
+            kit.eq(state_field("write_mode"), write_mode("length")),
+            kit.if_(kit.gt(wire(use("len")), state_field("write_left")), misuse()),
+            kit.set(state_field("write_left"), kit.sub(state_field("write_left"), wire(use("len")))),
+            *gather_write(use("range")),
+            kit.ret(),
+        ),
+        kit.if_(kit.ne(state_field("write_mode"), write_mode("chunked")), misuse()),
+        kit.if_(kit.eq(use("len"), builder.number(0)), kit.ret()),
         # one chunk, one write: the size line, the data, CRLF
         let(
-            "chunk_head", builder.module_builder.as_(builder.record(entry("size", wire(v("len")))), k.lo("t_ChunkHead"))
+            "chunk_head",
+            builder.module_builder.as_(builder.record(entry("size", wire(use("len")))), kit.lo("t_ChunkHead")),
         ),
-        let("size_line", codec_write("chunk", v("chunk_head"))),
-        *gather_write(span_bytes(v("size_line")), v("range"), span_text("s_crlf")),
+        let("size_line", codec_write("chunk", use("chunk_head"))),
+        *gather_write(span_bytes(use("size_line")), use("range"), span_text("s_crlf")),
     )
-    coro(
+    coroutine(
         "body_end",
         ["conn", "deadline"],
         ["conn_mut", "t_u64"],
         "t_void",
-        k.if_(k.eq(st("write_mode"), wm("length")), k.if_(k.ne(st("write_left"), builder.number(0)), misuse())),
-        k.if_(k.eq(st("write_mode"), wm("chunked")), *text_write("s_last_chunk")),
-        k.set(st("write_mode"), wm("none")),
+        kit.if_(
+            kit.eq(state_field("write_mode"), write_mode("length")),
+            kit.if_(kit.ne(state_field("write_left"), builder.number(0)), misuse()),
+        ),
+        kit.if_(kit.eq(state_field("write_mode"), write_mode("chunked")), *text_write("s_last_chunk")),
+        kit.set(state_field("write_mode"), write_mode("none")),
     )
-    coro(
+    coroutine(
         "shutdown",
         ["conn", "deadline"],
         ["conn_mut", "t_u64"],
         "t_void",
         let("status", io.await_op(timed(io.ex("shutdown", stream())))),
-        k.if_(k.lt(v("status"), builder.number(0)), throw("io", code=v("status"))),
+        kit.if_(kit.lt(use("status"), builder.number(0)), throw("io", code=use("status"))),
     )
-    coro(
+    coroutine(
         "drain",
         ["conn", "deadline"],
         ["conn_mut", "t_u64"],
         "t_void",
         # what is buffered is dropped with the rest: the connection serves nothing more
-        k.set(st("start"), usize(0)),
-        k.set(st("end"), usize(0)),
-        k.set(st("read_mode"), rm("none")),
-        k.loop(
+        kit.set(state_field("start"), usize(0)),
+        kit.set(state_field("end"), usize(0)),
+        kit.set(state_field("read_mode"), read_mode("none")),
+        kit.loop(
             "drain",
-            let("got", io.read_within(stream(), buffer(), usize(0), blen(buffer()), remaining())),
-            k.if_(k.eq(v("got"), kon("e_eof")), k.ret()),
-            k.if_(k.lt(v("got"), builder.number(0)), throw("io", code=v("got"))),
+            let("got", io.read_within(stream(), buffer(), usize(0), byte_length(buffer()), remaining())),
+            kit.if_(kit.eq(use("got"), uv_constant("e_eof")), kit.ret()),
+            kit.if_(kit.lt(use("got"), builder.number(0)), throw("io", code=use("got"))),
         ),
     )
-    coro(
+    coroutine(
         "connect",
         ["host", "port", "cap", "deadline"],
         ["bytes_ref", "t_u16", "t_usize", "t_u64"],
         "conn",
         # a buffer of no bytes could hold no head: refused before any resolving
-        k.if_(k.eq(v("cap"), builder.number(0)), misuse()),
+        kit.if_(kit.eq(use("cap"), builder.number(0)), misuse()),
         let(
             "addrs",
             builder.match_of(
-                io.resolve(v("host"), v("port"), remaining()),
+                io.resolve(use("host"), use("port"), remaining()),
                 "resolved",
                 None,
-                entry("addrs", builder.call(builder.field(v("resolved"), "move"), builder.tuple())),
-                entry("err", throw("io", code=k.numc(v("resolved"), "t_i64"))),
+                entry("addrs", builder.call(builder.field(use("resolved"), "move"), builder.tuple())),
+                entry("err", throw("io", code=kit.numc(use("resolved"), "t_i64"))),
             ),
         ),
-        let("count", io.ex("addrs_len", v("addrs"))),
-        let("last", k.numc(kon("e_ai_noname"), "t_i64")),
-        loop_i(
+        let("count", io.ex("addrs_len", use("addrs"))),
+        let("last", kit.numc(uv_constant("e_ai_noname"), "t_i64")),
+        loop_index(
             "addresses",
-            v("count"),
+            use("count"),
             let("tcp", io.ex("tcp_new", builder.tuple())),
-            let("status", io.tcp_connect(v("tcp"), v("addrs"), v("i"), remaining())),
-            k.if_(
-                k.eq(v("status"), builder.number(0)),
-                k.ret(k.call("conn_new", builder.call(builder.field(v("tcp"), "move"), builder.tuple()), v("cap"))),
+            let("status", io.tcp_connect(use("tcp"), use("addrs"), use("i"), remaining())),
+            kit.if_(
+                kit.eq(use("status"), builder.number(0)),
+                kit.ret(
+                    kit.call("conn_new", builder.call(builder.field(use("tcp"), "move"), builder.tuple()), use("cap"))
+                ),
             ),
-            k.set(v("last"), v("status")),
+            kit.set(use("last"), use("status")),
         ),
-        throw("io", code=v("last")),
+        throw("io", code=use("last")),
     )
 
     members = ["conn", "conn_ref", "conn_mut", "error", "request_ref", "response_ref"]
     members += ["error_" + kind for kind in ERROR_KINDS]
-    members += ["malformed_reason"] + ["malformed_reason_" + r for r in MALFORMED_REASONS]
-    members += ["too_large_what_t"] + ["too_large_what_" + w for w in ENUMS[-1][1]]
-    members += [f"{n}_{part}" for n in ["bytes", "headers"] for part in ["ref", "mut", "new"]]
+    members += ["malformed_reason"] + ["malformed_reason_" + reason for reason in MALFORMED_REASONS]
+    members += ["too_large_what_t"] + ["too_large_what_" + what for what in ENUMS[-1][1]]
+    members += [f"{name}_{part}" for name in ["bytes", "headers"] for part in ["ref", "mut", "new"]]
     members += ["bytes", "headers"]
-    members += ["t_" + n for n in PUBLIC_MODEL_TYPES]
+    members += ["t_" + name for name in PUBLIC_MODEL_TYPES]
     members += ["text_eq", "text_u64", "header", "header_find", "header_value_is", "header_value_u64"]
     members += ["header_has_token", "conn_new", "conn_keep_alive", "body_done"]
     if instrumented:
         members += ["conn_stats", "t_stats"]
     members += COROUTINES
-    return x, members
+    return library_statements, members
 
 
 def module(builder, instrumented=False):
     """The library (`http.atz`), or with `instrumented` the build the tests import (`FILE_INSTRUMENTED`: the
     parsing cost counted, `conn_stats`)."""
     top = []
-    _TG.imports(builder, top, libs=("union", "option", "enum", "vec"))
+    _TARGET.imports(builder, top, libs=("union", "option", "enum", "vec"))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
     top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
@@ -1874,5 +2024,7 @@ def module(builder, instrumented=False):
 
     top.append(builder.let("proto", builder.import_local("proto", proto.FILE)))
     label = "http_instrumented.lib" if instrumented else "http.lib"
-    const_function_library_module(builder, top, label, "lib", lambda e_: lib_body(e_, instrumented), "proto")
+    const_function_library_module(
+        builder, top, label, "lib", lambda inner_builder: lib_body(inner_builder, instrumented), "proto"
+    )
     return top

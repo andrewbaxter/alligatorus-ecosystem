@@ -26,11 +26,11 @@ PIECES = [
 ]
 
 
-def _lo(builder, name):
+def _lowered(builder, name):
     return builder.lower(builder.use(name))
 
 
-def _json_lets(builder, top, lib_file, read, write):
+def _json_bindings(builder, top, lib_file, read, write):
     """The parser over `read` and the writer over `write` (both with a plain pointer argument), as top-level values
     the body lowers: `jp_<new|next>` and `jw_<new|piece>`."""
     top.append(builder.let("json", builder.import_local("json", lib_file)))
@@ -52,8 +52,8 @@ def _json_lets(builder, top, lib_file, read, write):
             ),
         )
     )
-    for f in ["new", "next"]:
-        top.append(builder.let("jp_" + f, builder.field(builder.use("jp"), f)))
+    for member in ["new", "next"]:
+        top.append(builder.let("jp_" + member, builder.field(builder.use("jp"), member)))
     top.append(
         builder.let(
             "jw",
@@ -67,29 +67,30 @@ def _json_lets(builder, top, lib_file, read, write):
             ),
         )
     )
-    for f in ["new"] + PIECES:
-        top.append(builder.let("jw_" + f, builder.field(builder.use("jw"), f)))
+    for member in ["new"] + PIECES:
+        top.append(builder.let("jw_" + member, builder.field(builder.use("jw"), member)))
 
 
 def _echo(builder, null, on_error, write_byte):
     """The parse loop: every event of the document into the writer; `on_error(code)` reports and leaves `main`."""
 
-    def piece(name, *args):
+    def piece(name, *arguments):
         return builder.entry(
             name,
             builder.call(
-                _lo(builder, "jw_" + name), builder.tuple(builder.use("w"), *args) if args else builder.use("w")
+                _lowered(builder, "jw_" + name),
+                builder.tuple(builder.use("w"), *arguments) if arguments else builder.use("w"),
             ),
         )
 
     return builder.sequence(
-        builder.let("p", builder.call(_lo(builder, "jp_new"), null)),
-        builder.let("w", builder.call(_lo(builder, "jw_new"), null)),
+        builder.let("p", builder.call(_lowered(builder, "jp_new"), null)),
+        builder.let("w", builder.call(_lowered(builder, "jw_new"), null)),
         builder.module_builder.labeled(
             "doc",
             builder.module_builder.loop(
                 builder.match_of(
-                    builder.call(_lo(builder, "jp_next"), builder.use("p")),
+                    builder.call(_lowered(builder, "jp_next"), builder.use("p")),
                     "ev",
                     None,
                     builder.entry("end", builder.module_builder.return_label("doc")),
@@ -113,10 +114,10 @@ def _echo(builder, null, on_error, write_byte):
 def _error_report(builder, null, write_byte, code):
     """`json error <code>` on its own line, through a fresh writer for the digits."""
     return builder.sequence(
-        *[write_byte(builder.number(ord(ch))) for ch in ERROR_TEXT],
+        *[write_byte(builder.number(ord(character))) for character in ERROR_TEXT],
         builder.sequence(
-            builder.let("w2", builder.call(_lo(builder, "jw_new"), null)),
-            builder.call(_lo(builder, "jw_int"), builder.tuple(builder.use("w2"), code)),
+            builder.let("w2", builder.call(_lowered(builder, "jw_new"), null)),
+            builder.call(_lowered(builder, "jw_int"), builder.tuple(builder.use("w2"), code)),
         ),
         write_byte(builder.number(ord("\n"))),
     )
@@ -158,22 +159,22 @@ def module(builder, mode=APP):
         ),
     )
     top = setup
-    _json_lets(builder, top, "json-llvm.atz", "stdin_read", "stdout_write")
+    _json_bindings(builder, top, "json-llvm.atz", "stdin_read", "stdout_write")
 
-    def write_byte(b):
+    def write_byte(byte):
         return builder.sequence(
-            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), b), builder.sequence()
+            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), byte), builder.sequence()
         )
 
     def on_error(code):
         return builder.sequence(
-            _error_report(builder, _lo(builder, "null"), write_byte, code),
+            _error_report(builder, _lowered(builder, "null"), write_byte, code),
             builder.module_builder.return_to("main", status(1)),
         )
 
-    def status(n):
+    def status(value):
         """The exit status `n` as `main`'s i32."""
-        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
+        return builder.module_builder.as_(builder.number(value), _lowered(builder, "t_i32"))
 
     body = builder.sequence(
         builder.let(
@@ -181,7 +182,7 @@ def module(builder, mode=APP):
             builder.module_builder.labeled(
                 "main",
                 builder.sequence(
-                    _echo(builder, _lo(builder, "null"), on_error, write_byte),
+                    _echo(builder, _lowered(builder, "null"), on_error, write_byte),
                     builder.module_builder.return_to("main", status(0)),
                 ),
             ),

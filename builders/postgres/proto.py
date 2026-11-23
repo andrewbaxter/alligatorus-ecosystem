@@ -64,138 +64,174 @@ AUTH_OK, AUTH_CLEARTEXT, AUTH_MD5 = 0, 3, 5
 NULL_COLUMN = -1
 
 
-def _int(m, scope, id_, nbytes, signed=True):
+def _integer(protocol_mirror, scope, identifier, byte_count, signed=True):
     """A big endian int of the next `nbytes` bytes."""
-    i = scope.int(id_, BIG, signed)
-    m.connect(scope.serial().fixed_range(id_ + "_r", nbytes).port(), i.input())
+    i = scope.int(identifier, BIG, signed)
+    protocol_mirror.connect(scope.serial().fixed_range(identifier + "_r", byte_count).port(), i.input())
     return i.output()
 
 
-def _string(scope, id_):
+def _string(scope, identifier):
     """A NUL-terminated string: the bytes before the terminator (consumed) as UTF-8."""
-    b = scope.serial().delimited_bytes(id_ + "_b", NUL)
-    return scope.string_utf8(id_, b.output()).output()
+    bytes_ = scope.serial().delimited_bytes(identifier + "_b", NUL)
+    return scope.string_utf8(identifier, bytes_.output()).output()
 
 
-def _const(scope, id_, data):
+def _constant(scope, identifier, data):
     """The next `len(data)` bytes must be `data`."""
-    scope.const_(id_, scope.serial().fixed_range(id_ + "_r", len(data)).port(), data)
+    scope.const_(identifier, scope.serial().fixed_range(identifier + "_r", len(data)).port(), data)
 
 
-def _struct(m, scope, id_, type_name, fields):
+def _struct_object(protocol_mirror, scope, identifier, type_name, fields):
     """The scope's root: a struct `type_name` whose `fields` ((name, port), in order) are connected."""
-    obj = scope.object(id_, type_name)
-    scope.rust_root(obj.output())
+    object_ = scope.object(identifier, type_name)
+    scope.rust_root(object_.output())
     for name, port in fields:
-        m.connect(port, obj.field(name))
+        protocol_mirror.connect(port, object_.field(name))
 
 
-def _string_struct(m, name, type_name, fields):
+def _string_struct_object(protocol_mirror, name, type_name, fields):
     """A body of NUL-terminated strings only."""
-    s = m.scope(name, name)
-    _struct(m, s, name + "_obj", type_name, [(f, _string(s, f"{name}_{f}")) for f in fields])
+    scope = protocol_mirror.scope(name, name)
+    _struct_object(
+        protocol_mirror,
+        scope,
+        name + "_obj",
+        type_name,
+        [(field, _string(scope, f"{name}_{field}")) for field in fields],
+    )
 
 
-def schema(m):
-    s = m.scope("header", "header")
-    _struct(
-        m,
-        s,
+def schema(protocol_mirror):
+    scope = protocol_mirror.scope("header", "header")
+    _struct_object(
+        protocol_mirror,
+        scope,
         "header_obj",
         "Header",
-        [("type", _int(m, s, "header_type", 1, False)), ("len", _int(m, s, "header_len", 4))],
+        [
+            ("type", _integer(protocol_mirror, scope, "header_type", 1, False)),
+            ("len", _integer(protocol_mirror, scope, "header_len", 4)),
+        ],
     )
     # the startup message's length prefix: no type byte
-    s = m.scope("startup_len", "startup_len")
-    _struct(m, s, "startup_len_obj", "StartupLen", [("len", _int(m, s, "startup_len_len", 4))])
+    scope = protocol_mirror.scope("startup_len", "startup_len")
+    _struct_object(
+        protocol_mirror,
+        scope,
+        "startup_len_obj",
+        "StartupLen",
+        [("len", _integer(protocol_mirror, scope, "startup_len_len", 4))],
+    )
     # startup: version, the parameter pairs (user, database, client_encoding fixed to UTF8), the terminator
-    s = m.scope("startup", "startup")
-    s.const_("startup_version_c", _int(m, s, "startup_version", 4), PROTOCOL_VERSION)
-    _const(s, "startup_user_k", b"user" + NUL)
-    user = _string(s, "startup_user")
-    _const(s, "startup_database_k", b"database" + NUL)
-    database = _string(s, "startup_database")
-    _const(s, "startup_encoding", b"client_encoding" + NUL + b"UTF8" + NUL + NUL)
-    _struct(m, s, "startup_obj", "Startup", [("user", user), ("database", database)])
-    _string_struct(m, "password", "Password", ["password"])
-    _string_struct(m, "query", "Query", ["query"])
-    _string_struct(m, "parameter_status", "ParameterStatus", ["name", "value"])
-    _string_struct(m, "command_complete", "CommandComplete", ["tag"])
-    s = m.scope("backend_key_data", "backend_key_data")
-    _struct(m, s, "bkd_obj", "BackendKeyData", [("pid", _int(m, s, "bkd_pid", 4)), ("key", _int(m, s, "bkd_key", 4))])
-    s = m.scope("ready_for_query", "ready_for_query")
-    _struct(m, s, "rfq_obj", "ReadyForQuery", [("status", _int(m, s, "rfq_status", 1, False))])
+    scope = protocol_mirror.scope("startup", "startup")
+    scope.const_("startup_version_c", _integer(protocol_mirror, scope, "startup_version", 4), PROTOCOL_VERSION)
+    _constant(scope, "startup_user_k", b"user" + NUL)
+    user = _string(scope, "startup_user")
+    _constant(scope, "startup_database_k", b"database" + NUL)
+    database = _string(scope, "startup_database")
+    _constant(scope, "startup_encoding", b"client_encoding" + NUL + b"UTF8" + NUL + NUL)
+    _struct_object(protocol_mirror, scope, "startup_obj", "Startup", [("user", user), ("database", database)])
+    _string_struct_object(protocol_mirror, "password", "Password", ["password"])
+    _string_struct_object(protocol_mirror, "query", "Query", ["query"])
+    _string_struct_object(protocol_mirror, "parameter_status", "ParameterStatus", ["name", "value"])
+    _string_struct_object(protocol_mirror, "command_complete", "CommandComplete", ["tag"])
+    scope = protocol_mirror.scope("backend_key_data", "backend_key_data")
+    _struct_object(
+        protocol_mirror,
+        scope,
+        "bkd_obj",
+        "BackendKeyData",
+        [
+            ("pid", _integer(protocol_mirror, scope, "bkd_pid", 4)),
+            ("key", _integer(protocol_mirror, scope, "bkd_key", 4)),
+        ],
+    )
+    scope = protocol_mirror.scope("ready_for_query", "ready_for_query")
+    _struct_object(
+        protocol_mirror,
+        scope,
+        "rfq_obj",
+        "ReadyForQuery",
+        [("status", _integer(protocol_mirror, scope, "rfq_status", 1, False))],
+    )
     # authentication: a union on the code
-    s = m.scope("authentication", "authentication")
-    code = _int(m, s, "auth_code", 4)
-    en = s.serial().enum_("auth", "Authentication")
-    m.connect(code, en.tag())
-    s.rust_root(en.output())
-    en.variant_unit("ok", AUTH_OK)
-    en.variant_unit("cleartext_password", AUTH_CLEARTEXT)
-    md5 = en.variant("auth_md5", "md5_password", AUTH_MD5)
-    md5_obj = md5.object("auth_md5_obj", "Md5Password")
-    md5.rust_root(md5_obj.output())
-    m.connect(md5.serial().fixed_range("auth_md5_salt", 4).port(), md5_obj.field("salt"))
-    other, other_tag = en.default("auth_other", "other")
+    scope = protocol_mirror.scope("authentication", "authentication")
+    code = _integer(protocol_mirror, scope, "auth_code", 4)
+    enumeration = scope.serial().enum_("auth", "Authentication")
+    protocol_mirror.connect(code, enumeration.tag())
+    scope.rust_root(enumeration.output())
+    enumeration.variant_unit("ok", AUTH_OK)
+    enumeration.variant_unit("cleartext_password", AUTH_CLEARTEXT)
+    md5 = enumeration.variant("auth_md5", "md5_password", AUTH_MD5)
+    md5_object = md5.object("auth_md5_obj", "Md5Password")
+    md5.rust_root(md5_object.output())
+    protocol_mirror.connect(md5.serial().fixed_range("auth_md5_salt", 4).port(), md5_object.field("salt"))
+    other, other_tag = enumeration.default("auth_other", "other")
     other_obj = other.object("auth_other_obj", "AuthenticationOther")
     other.rust_root(other_obj.output())
-    m.connect(other_tag.output(), other_obj.field("code"))
-    m.connect(other.serial().remaining_bytes("auth_other_data").output(), other_obj.field("data"))
+    protocol_mirror.connect(other_tag.output(), other_obj.field("code"))
+    protocol_mirror.connect(other.serial().remaining_bytes("auth_other_data").output(), other_obj.field("data"))
     # row description: a counted array of fields
-    s = m.scope("row_description", "row_description")
-    count = _int(m, s, "rd_count", 2)
-    arr, el = s.serial().dynamic_array("rd_fields")
-    m.connect(count, arr.len())
-    _struct(
-        m,
-        el,
+    scope = protocol_mirror.scope("row_description", "row_description")
+    count = _integer(protocol_mirror, scope, "rd_count", 2)
+    array, element = scope.serial().dynamic_array("rd_fields")
+    protocol_mirror.connect(count, array.len())
+    _struct_object(
+        protocol_mirror,
+        element,
         "rd_field",
         "Field",
         [
-            ("name", _string(el, "rd_name")),
-            ("table_oid", _int(m, el, "rd_table_oid", 4)),
-            ("column", _int(m, el, "rd_column", 2)),
-            ("type_oid", _int(m, el, "rd_type_oid", 4)),
-            ("type_len", _int(m, el, "rd_type_len", 2)),
-            ("type_mod", _int(m, el, "rd_type_mod", 4)),
-            ("format", _int(m, el, "rd_format", 2)),
+            ("name", _string(element, "rd_name")),
+            ("table_oid", _integer(protocol_mirror, element, "rd_table_oid", 4)),
+            ("column", _integer(protocol_mirror, element, "rd_column", 2)),
+            ("type_oid", _integer(protocol_mirror, element, "rd_type_oid", 4)),
+            ("type_len", _integer(protocol_mirror, element, "rd_type_len", 2)),
+            ("type_mod", _integer(protocol_mirror, element, "rd_type_mod", 4)),
+            ("format", _integer(protocol_mirror, element, "rd_format", 2)),
         ],
     )
-    _struct(m, s, "rd_obj", "RowDescription", [("fields", arr.output())])
+    _struct_object(protocol_mirror, scope, "rd_obj", "RowDescription", [("fields", array.output())])
     # data row: a counted array of columns, each its length (-1: null) then its bytes
-    s = m.scope("data_row", "data_row")
-    count = _int(m, s, "dr_count", 2)
-    arr, el = s.serial().dynamic_array("dr_columns")
-    m.connect(count, arr.len())
-    ln = _int(m, el, "dr_len", 4)
-    en = el.serial().enum_("dr_column", "Column")
-    m.connect(ln, en.tag())
-    el.rust_root(en.output())
-    en.variant_unit("null", NULL_COLUMN)
-    val, val_tag = en.default("dr_value", "value")
-    b = val.serial().dynamic_bytes("dr_bytes")
-    m.connect(val_tag.output(), b.len())
-    val.rust_root(b.output())
-    _struct(m, s, "dr_obj", "DataRow", [("columns", arr.output())])
+    scope = protocol_mirror.scope("data_row", "data_row")
+    count = _integer(protocol_mirror, scope, "dr_count", 2)
+    array, element = scope.serial().dynamic_array("dr_columns")
+    protocol_mirror.connect(count, array.len())
+    length = _integer(protocol_mirror, element, "dr_len", 4)
+    enumeration = element.serial().enum_("dr_column", "Column")
+    protocol_mirror.connect(length, enumeration.tag())
+    element.rust_root(enumeration.output())
+    enumeration.variant_unit("null", NULL_COLUMN)
+    val, val_tag = enumeration.default("dr_value", "value")
+    bytes_ = val.serial().dynamic_bytes("dr_bytes")
+    protocol_mirror.connect(val_tag.output(), bytes_.len())
+    val.rust_root(bytes_.output())
+    _struct_object(protocol_mirror, scope, "dr_obj", "DataRow", [("columns", array.output())])
     # error and notice fields: coded strings to the end, the last one the code 0
-    s = m.scope("fields", "fields")
-    arr, el = s.serial().remaining_array("ef_fields")
-    code = _int(m, el, "ef_code", 1, False)
-    en = el.serial().enum_("ef_field", "ErrorField")
-    m.connect(code, en.tag())
-    el.rust_root(en.output())
-    en.variant_unit("end", 0)
-    fv, ftag = en.default("ef_value", "field")
-    _struct(m, fv, "ef_value_obj", "ErrorFieldValue", [("code", ftag.output()), ("value", _string(fv, "ef_text"))])
-    _struct(m, s, "ef_obj", "ErrorResponse", [("fields", arr.output())])
+    scope = protocol_mirror.scope("fields", "fields")
+    array, element = scope.serial().remaining_array("ef_fields")
+    code = _integer(protocol_mirror, element, "ef_code", 1, False)
+    enumeration = element.serial().enum_("ef_field", "ErrorField")
+    protocol_mirror.connect(code, enumeration.tag())
+    element.rust_root(enumeration.output())
+    enumeration.variant_unit("end", 0)
+    field_value, field_tag = enumeration.default("ef_value", "field")
+    _struct_object(
+        protocol_mirror,
+        field_value,
+        "ef_value_obj",
+        "ErrorFieldValue",
+        [("code", field_tag.output()), ("value", _string(field_value, "ef_text"))],
+    )
+    _struct_object(protocol_mirror, scope, "ef_obj", "ErrorResponse", [("fields", array.output())])
 
 
 def mirror(builder):
     """The schema's mirror, run (its statements made)."""
-    m = Mirror(builder, "pg", None)
-    stmts = m.run(schema)
-    return m, stmts
+    protocol_mirror = Mirror(builder, "pg", None)
+    statements = protocol_mirror.run(schema)
+    return protocol_mirror, statements
 
 
 def module(builder):
@@ -210,24 +246,28 @@ def module(builder):
             "setup_b", builder.call_method(builder.use("d"), "const_func", builder.string("postgres_proto.setup"))
         ),
     ]
-    m, stmts = mirror(builder)
-    xl = [entry("xx", xx(builder)), entry("loc", loc(builder))]
+    protocol_mirror, statements = mirror(builder)
+    context_entries = [entry("xx", xx(builder)), entry("loc", loc(builder))]
 
     def host(lib, name, *fields):
         return unwrap_code_value_method(
-            builder, builder.call(builder.lower(builder.field(builder.use(lib), name)), builder.record(*xl, *fields))
+            builder,
+            builder.call(
+                builder.lower(builder.field(builder.use(lib), name)), builder.record(*context_entries, *fields)
+            ),
         )
 
     def list_ref(type_name):
-        tm = builder.use("tm")
+        themodel = builder.use("tm")
         return builder.call(
-            builder.field(tm, "ref", "list"), builder.call(builder.field(tm, "ref", "named"), m.h(type_name))
+            builder.field(themodel, "ref", "list"),
+            builder.call(builder.field(themodel, "ref", "named"), protocol_mirror.h(type_name)),
         )
 
-    blk = [
+    lowered_statements = [
         builder.let("tm", builder.lower(builder.use("tm"))),
         builder.let("ib", builder.lower(builder.use("ib"))),
-        *stmts,
+        *statements,
         builder.let("g_pg", host("tml", "build_h", entry("model", builder.use("pg_m")))),
         builder.let(
             "c_pg", host("ibl", "build_h", entry("schema", builder.use("pg_s")), entry("graph", builder.use("g_pg")))
@@ -243,18 +283,25 @@ def module(builder):
         entry("codec", builder.use("c_pg")),
         entry(
             "lists",
-            builder.record(*[entry(n, builder.use(n + "_list")) for n in ["fields", "error_fields", "rows"]]),
+            builder.record(*[entry(name, builder.use(name + "_list")) for name in ["fields", "error_fields", "rows"]]),
         ),
         entry(
             "types",
             builder.record(
-                *[entry(n, builder.call_method(builder.use("g_pg"), "type", m.h(n))) for n in [*m.records, *m.unions]]
+                *[
+                    entry(name, builder.call_method(builder.use("g_pg"), "type", protocol_mirror.h(name)))
+                    for name in [*protocol_mirror.records, *protocol_mirror.unions]
+                ]
             ),
         ),
         entry(
             "variants",
             builder.record(
-                *[entry(f"{u}_{v}", builder.use(f"pg_v_{u}_{v}")) for u, vs in m.unions.items() for v, _ in vs]
+                *[
+                    entry(f"{union}_{variant}", builder.use(f"pg_v_{union}_{variant}"))
+                    for union, variants in protocol_mirror.unions.items()
+                    for variant, _ in variants
+                ]
             ),
         ),
     ]
@@ -264,7 +311,7 @@ def module(builder):
         "setup",
         body(
             builder,
-            *blk,
+            *lowered_statements,
             return_method(
                 builder,
                 ok_code_value(
