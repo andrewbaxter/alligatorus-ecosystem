@@ -32,7 +32,7 @@ class SchemaStatements:
 
     def inarybay_call(self, function_name, *arguments, **fields):
         builder = self.builder
-        function = builder.field(builder.use("ib"), function_name)
+        function = builder.field(builder.use("inarybay"), function_name)
         if fields:
             return builder.call(
                 function,
@@ -42,7 +42,7 @@ class SchemaStatements:
 
     def let(self, expr):
         self.count += 1
-        name = f"u{self.count}"
+        name = f"statement_{self.count}"
         self.top.append(self.builder.let(name, expr))
         return self.builder.use(name)
 
@@ -50,33 +50,33 @@ class SchemaStatements:
         self.top.append(expr)
 
     def model(self, records, unions=()):
-        """Declares the records (name, [(field, ref)]) and unions (name, [(variant, ref or None)]); binds `h_<name>`,
-        `f_<name>_<field>`, `v_<name>_<variant>`."""
+        """Declares the records (name, [(field, ref)]) and unions (name, [(variant, ref or None)]); binds
+        `handle_<name>`, `field_<name>_<field>`, `variant_<name>_<variant>`."""
         builder = self.builder
 
         def themodel_field(*keys):
-            return builder.field(builder.use("tm"), *keys)
+            return builder.field(builder.use("themodel"), *keys)
 
-        self.do(builder.let("m", builder.call(themodel_field("model", "new"), builder.tuple())))
+        self.do(builder.let("model", builder.call(themodel_field("model", "new"), builder.tuple())))
         for name, _ in list(records) + list(unions):
             self.do(
                 builder.let(
-                    "h_" + name,
+                    "handle_" + name,
                     builder.call_method(
-                        builder.use("m"),
+                        builder.use("model"),
                         "declare",
                         builder.record(entry("name", builder.string(name)), entry("description", builder.string(""))),
                     ),
                 )
             )
         for name, fields in records:
-            self.do(builder.call_method(builder.use("h_" + name), "struct", builder.tuple()))
+            self.do(builder.call_method(builder.use("handle_" + name), "struct", builder.tuple()))
             for field_name, ref in fields:
                 self.do(
                     builder.let(
-                        f"f_{name}_{field_name}",
+                        f"field_{name}_{field_name}",
                         builder.call_method(
-                            builder.use("h_" + name),
+                            builder.use("handle_" + name),
                             "field",
                             builder.record(
                                 entry("name", builder.string(field_name)),
@@ -88,7 +88,7 @@ class SchemaStatements:
                 )
         option_ref = builder.call(builder.module_builder.types_option(), themodel_field("ref", "type"))
         for name, variants in unions:
-            self.do(builder.call_method(builder.use("h_" + name), "union", builder.tuple()))
+            self.do(builder.call_method(builder.use("handle_" + name), "union", builder.tuple()))
             for variant_name, ref in variants:
                 payload = (
                     builder.call_method(option_ref, "none", builder.tuple())
@@ -97,9 +97,9 @@ class SchemaStatements:
                 )
                 self.do(
                     builder.let(
-                        f"v_{name}_{variant_name}",
+                        f"variant_{name}_{variant_name}",
                         builder.call_method(
-                            builder.use("h_" + name),
+                            builder.use("handle_" + name),
                             "variant",
                             builder.record(
                                 entry("name", builder.string(variant_name)),
@@ -109,11 +109,11 @@ class SchemaStatements:
                         ),
                     )
                 )
-        self.do(builder.call_method(builder.use("m"), "finish", builder.tuple()))
+        self.do(builder.call_method(builder.use("model"), "finish", builder.tuple()))
 
     def ref(self, name, *arguments):
         builder = self.builder
-        constructor = builder.field(builder.use("tm"), "ref", name)
+        constructor = builder.field(builder.use("themodel"), "ref", name)
         return builder.call(constructor, arguments[0] if arguments else builder.tuple())
 
     def u8(self):
@@ -158,21 +158,21 @@ class SchemaStatements:
     def object_(self, scope, id_, type_name):
         return self.let(
             self.inarybay_call(
-                "object", scope=scope, id=self.builder.string(id_), type=self.builder.use("h_" + type_name)
+                "object", scope=scope, id=self.builder.string(id_), type=self.builder.use("handle_" + type_name)
             )
         )
 
     def field(self, object_, type_name, field):
         return self.inarybay_call(
-            "field", obj=self.builder.field(object_, "node"), field=self.builder.use(f"f_{type_name}_{field}")
+            "field", obj=self.builder.field(object_, "node"), field=self.builder.use(f"field_{type_name}_{field}")
         )
 
 
 def _case(builder, statements, case):
-    """The statements of a case, its schema bound as `s`."""
+    """The statements of a case, its schema bound as `schema`."""
     field = builder.field
-    statements.do(builder.let("s", statements.inarybay_call("schema", builder.tuple())))
-    schema = builder.use("s")
+    statements.do(builder.let("schema", statements.inarybay_call("schema", builder.tuple())))
+    schema = builder.use("schema")
     if case == "type_mismatch":
         statements.model([("T1", [("f", statements.u8())])])
         scope = statements.scope(schema)
@@ -229,7 +229,7 @@ def _case(builder, statements, case):
         records = [
             ("A", []),
             ("B", []),
-            ("T1", [("e", statements.ref("named", builder.use("h_E"))), ("inner", statements.u8())]),
+            ("T1", [("e", statements.ref("named", builder.use("handle_E"))), ("inner", statements.u8())]),
         ]
         statements.model(
             records,
@@ -237,8 +237,8 @@ def _case(builder, statements, case):
                 (
                     "E",
                     [
-                        ("A", statements.ref("named", builder.use("h_A"))),
-                        ("B", statements.ref("named", builder.use("h_B"))),
+                        ("A", statements.ref("named", builder.use("handle_A"))),
+                        ("B", statements.ref("named", builder.use("handle_B"))),
                     ],
                 )
             ],
@@ -247,7 +247,7 @@ def _case(builder, statements, case):
         tag = statements.int(scope, "tag")
         statements.connect(statements.range_port(scope, "range0", 1), field(tag, "input"))
         enum_ = statements.let(
-            statements.inarybay_call("enum_", scope=scope, id=builder.string("e"), type=builder.use("h_E"))
+            statements.inarybay_call("enum_", scope=scope, id=builder.string("e"), type=builder.use("handle_E"))
         )
         statements.connect(field(tag, "output"), field(enum_, "tag"))
         object_ = statements.object_(scope, "obj", "T1")
@@ -258,7 +258,7 @@ def _case(builder, statements, case):
                     "variant",
                     enum_=field(enum_, "node"),
                     id=builder.string(variant_id),
-                    variant=builder.use(f"v_E_{variant_name}"),
+                    variant=builder.use(f"variant_E_{variant_name}"),
                     tag=statements.inarybay_call(
                         "tag_int", builder.module_builder.as_(builder.number(i), builder.module_builder.types_long())
                     ),
@@ -280,19 +280,19 @@ def _case(builder, statements, case):
         statements.do(statements.inarybay_call("validate_schema", schema))
     elif case == "default_tag_unconsumed":
         statements.model(
-            [("D", []), ("T1", [("e", statements.ref("named", builder.use("h_E")))])],
-            [("E", [("D", statements.ref("named", builder.use("h_D")))])],
+            [("D", []), ("T1", [("e", statements.ref("named", builder.use("handle_E")))])],
+            [("E", [("D", statements.ref("named", builder.use("handle_D")))])],
         )
         scope = statements.scope(schema)
         tag = statements.int(scope, "tag")
         statements.connect(statements.range_port(scope, "range0", 1), field(tag, "input"))
         enum_ = statements.let(
-            statements.inarybay_call("enum_", scope=scope, id=builder.string("e"), type=builder.use("h_E"))
+            statements.inarybay_call("enum_", scope=scope, id=builder.string("e"), type=builder.use("handle_E"))
         )
         statements.connect(field(tag, "output"), field(enum_, "tag"))
         default = statements.let(
             statements.inarybay_call(
-                "default", enum_=field(enum_, "node"), id=builder.string("var_d"), variant=builder.use("v_E_D")
+                "default", enum_=field(enum_, "node"), id=builder.string("var_d"), variant=builder.use("variant_E_D")
             )
         )
         default_object = statements.object_(field(default, "scope"), "d_obj", "D")
@@ -386,7 +386,7 @@ def _scaled_functions(builder, top):
     """The context case's conversion: the element times the outer length, and back."""
     ubyte = builder.module_builder.builtin("types", "ubyte")
     ushort = builder.module_builder.builtin("types", "ushort")
-    context_type = builder.field(builder.use("ibd"), "ctx", "type")
+    context_type = builder.field(builder.use("inarybay_dynamic"), "ctx", "type")
     top += [builder.let("d", builder.define()), builder.option_type_let()]
 
     def argument_field(*keys):
@@ -432,29 +432,32 @@ def _scaled_functions(builder, top):
 
 def module(builder, case):
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
     ]
     if case != "ok":
         _case(builder, SchemaStatements(builder, top), case)
         return top
     top += [
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     _scaled_functions(builder, top)
     for name in PASSING:
         block = []
         _case(builder, SchemaStatements(builder, block), name)
         block += [
-            builder.call(builder.field(builder.use("ib"), "validate_schema"), builder.use("s")),
+            builder.call(builder.field(builder.use("inarybay"), "validate_schema"), builder.use("schema")),
             builder.let(
-                "c",
+                "codec",
                 builder.call(
-                    builder.field(builder.use("ibd"), "build"),
+                    builder.field(builder.use("inarybay_dynamic"), "build"),
                     builder.record(
-                        entry("schema", builder.use("s")),
-                        entry("graph", builder.call(builder.field(builder.use("tmd"), "build"), builder.use("m"))),
+                        entry("schema", builder.use("schema")),
+                        entry(
+                            "graph",
+                            builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("model")),
+                        ),
                     ),
                 ),
             ),

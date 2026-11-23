@@ -53,14 +53,14 @@ READS = [("short", "int_multibyte_le", [1, 2]), ("unknown_tag", "enum", [9, 0])]
 
 
 def setup(builder, cases, functions=None):
-    """The staged setup statements: the test's target functions (`fns`, an `inarybay_formats_test.Fns`: their own
-    definition set), each case's model and schema, graph and codec; the record of what the tests use (`c_<case>`,
-    `g_<case>`, the types and variant handles) is returned. Yields (statements, mirrors)."""
+    """The staged setup statements: the test's target functions (`functions`, an `iby_fns.Functions`: their
+    own definition set), each case's model and schema, graph and codec; the record of what the tests use
+    (`codec_<case>`, `graph_<case>`, the types and variant handles) is returned. Yields (statements, mirrors)."""
     block = [
         builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     if functions is not None:
         block += [
@@ -75,20 +75,25 @@ def setup(builder, cases, functions=None):
         mirror = iby_mirror.Mirror(builder, name, None if functions is None else functions.names)
         block += mirror.run(build)
         block.append(
-            builder.let("g_" + name, builder.call(builder.field(builder.use("tmd"), "build"), builder.use(name + "_m")))
+            builder.let(
+                "graph_" + name,
+                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_m")),
+            )
         )
         block.append(
             builder.let(
-                "c_" + name,
+                "codec_" + name,
                 builder.call(
-                    builder.field(builder.use("ibd"), "build"),
-                    builder.record(entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))),
+                    builder.field(builder.use("inarybay_dynamic"), "build"),
+                    builder.record(
+                        entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))
+                    ),
                 ),
             )
         )
         exports += [
-            entry("c_" + name, builder.use("c_" + name)),
-            entry("g_" + name, builder.use("g_" + name)),
+            entry("codec_" + name, builder.use("codec_" + name)),
+            entry("graph_" + name, builder.use("graph_" + name)),
         ] + iby_mirror.exports(mirror)
         mirrors[name] = mirror
     block.append(builder.return_(builder.record(*exports)))
@@ -109,22 +114,23 @@ def hex_function(builder, top):
 
 def hex_(builder, bytes_expr):
     return builder.module_builder.labeled(
-        "__hx",
+        "__hex",
         builder.sequence(
             builder.let("__parts", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
                 bytes_expr,
-                "__b",
+                "__byte",
                 builder.sequence(
                     builder.let(
-                        "__n", builder.module_builder.as_(builder.use("__b"), builder.module_builder.types_int())
+                        "__number",
+                        builder.module_builder.as_(builder.use("__byte"), builder.module_builder.types_int()),
                     ),
                     builder.push(
                         builder.use("__parts"),
                         builder.call_method(
                             builder.use("digits"),
                             "get",
-                            builder.module_builder.operator_div(builder.use("__n"), builder.int_of(16)),
+                            builder.module_builder.operator_div(builder.use("__number"), builder.int_of(16)),
                         ),
                     ),
                     builder.push(
@@ -132,12 +138,12 @@ def hex_(builder, bytes_expr):
                         builder.call_method(
                             builder.use("digits"),
                             "get",
-                            builder.module_builder.operator_mod(builder.use("__n"), builder.int_of(16)),
+                            builder.module_builder.operator_mod(builder.use("__number"), builder.int_of(16)),
                         ),
                     ),
                 ),
             ),
-            builder.module_builder.return_to("__hx", builder.join(builder.use("__parts"), "")),
+            builder.module_builder.return_to("__hex", builder.join(builder.use("__parts"), "")),
         ),
     )
 
@@ -145,15 +151,17 @@ def hex_(builder, bytes_expr):
 def error_text(builder, error):
     """The error's kind, node and offset (`-` for a write error)."""
     return builder.concatenate(
-        builder.call(builder.field(builder.use("ibd"), "error", "kind_name"), builder.field(error, "kind")),
+        builder.call(
+            builder.field(builder.use("inarybay_dynamic"), "error", "kind_name"), builder.field(error, "kind")
+        ),
         builder.string(" at "),
         builder.field(error, "node"),
         builder.string(" "),
         builder.match_of(
             builder.field(error, "offset"),
-            "__eo",
+            "__error_offset",
             None,
-            entry("some", builder.to_string(builder.use("__eo"))),
+            entry("some", builder.to_string(builder.use("__error_offset"))),
             entry("none", builder.string_constant("-")),
         ),
     )
@@ -161,38 +169,39 @@ def error_text(builder, error):
 
 def round_trip(builder, setup_record, label, case, value, prefix=""):
     """Writes `value`, reads it back, writes again; logs the hex of both writes (or the error)."""
-    codec = builder.field(setup_record, "c_" + case)
+    codec = builder.field(setup_record, "codec_" + case)
 
     def write(written):
         return builder.call(
-            builder.field(builder.use("ibd"), "write"), builder.tuple(codec, builder.string(prefix), written)
+            builder.field(builder.use("inarybay_dynamic"), "write"),
+            builder.tuple(codec, builder.string(prefix), written),
         )
 
     def read(data):
         return builder.call(
-            builder.field(builder.use("ibd"), "read"), builder.tuple(codec, builder.string(prefix), data)
+            builder.field(builder.use("inarybay_dynamic"), "read"), builder.tuple(codec, builder.string(prefix), data)
         )
 
     return builder.module_builder.try_catch_finally(
         builder.sequence(
-            builder.let("__b1", write(value)),
-            builder.let("__b2", write(read(builder.use("__b1")))),
+            builder.let("__bytes_1", write(value)),
+            builder.let("__bytes_2", write(read(builder.use("__bytes_1")))),
             builder.call(
                 builder.module_builder.log(),
                 builder.concatenate(
                     builder.string(label + ": "),
-                    hex_(builder, builder.use("__b1")),
+                    hex_(builder, builder.use("__bytes_1")),
                     builder.string(" "),
-                    hex_(builder, builder.use("__b2")),
+                    hex_(builder, builder.use("__bytes_2")),
                 ),
             ),
         ),
         (
-            "__err",
-            builder.field(builder.use("ibd"), "error", "type"),
+            "__error",
+            builder.field(builder.use("inarybay_dynamic"), "error", "type"),
             builder.call(
                 builder.module_builder.log(),
-                builder.concatenate(builder.string(label + ": error "), error_text(builder, builder.use("__err"))),
+                builder.concatenate(builder.string(label + ": error "), error_text(builder, builder.use("__error"))),
             ),
         ),
         None,
@@ -200,26 +209,27 @@ def round_trip(builder, setup_record, label, case, value, prefix=""):
 
 
 def write_only(builder, setup_record, label, case, value, prefix=""):
-    codec = builder.field(setup_record, "c_" + case)
+    codec = builder.field(setup_record, "codec_" + case)
     return builder.module_builder.try_catch_finally(
         builder.sequence(
             builder.let(
-                "__b1",
+                "__bytes_1",
                 builder.call(
-                    builder.field(builder.use("ibd"), "write"), builder.tuple(codec, builder.string(prefix), value)
+                    builder.field(builder.use("inarybay_dynamic"), "write"),
+                    builder.tuple(codec, builder.string(prefix), value),
                 ),
             ),
             builder.call(
                 builder.module_builder.log(),
-                builder.concatenate(builder.string(label + ": ok "), hex_(builder, builder.use("__b1"))),
+                builder.concatenate(builder.string(label + ": ok "), hex_(builder, builder.use("__bytes_1"))),
             ),
         ),
         (
-            "__err",
-            builder.field(builder.use("ibd"), "error", "type"),
+            "__error",
+            builder.field(builder.use("inarybay_dynamic"), "error", "type"),
             builder.call(
                 builder.module_builder.log(),
-                builder.concatenate(builder.string(label + ": error "), error_text(builder, builder.use("__err"))),
+                builder.concatenate(builder.string(label + ": error "), error_text(builder, builder.use("__error"))),
             ),
         ),
         None,
@@ -227,32 +237,37 @@ def write_only(builder, setup_record, label, case, value, prefix=""):
 
 
 def read_only(builder, setup_record, label, case, bytes_, prefix=""):
-    codec = builder.field(setup_record, "c_" + case)
+    codec = builder.field(setup_record, "codec_" + case)
     ubyte = builder.module_builder.builtin("types", "ubyte")
     data = builder.list_new(ubyte, *[builder.module_builder.as_(builder.number(byte), ubyte) for byte in bytes_])
     return builder.module_builder.try_catch_finally(
         builder.sequence(
             builder.let(
-                "__v",
+                "__value",
                 builder.call(
-                    builder.field(builder.use("ibd"), "read"), builder.tuple(codec, builder.string(prefix), data)
+                    builder.field(builder.use("inarybay_dynamic"), "read"),
+                    builder.tuple(codec, builder.string(prefix), data),
                 ),
             ),
             builder.call(builder.module_builder.log(), builder.string(label + ": read")),
         ),
         (
-            "__err",
-            builder.field(builder.use("ibd"), "error", "type"),
+            "__error",
+            builder.field(builder.use("inarybay_dynamic"), "error", "type"),
             builder.sequence(
                 builder.call(
                     builder.module_builder.log(),
-                    builder.concatenate(builder.string(label + ": error "), error_text(builder, builder.use("__err"))),
+                    builder.concatenate(
+                        builder.string(label + ": error "), error_text(builder, builder.use("__error"))
+                    ),
                 ),
                 builder.call(
                     builder.module_builder.log(),
                     builder.concatenate(
                         builder.string(label + ": "),
-                        builder.call(builder.field(builder.use("ibd"), "error", "text"), builder.use("__err")),
+                        builder.call(
+                            builder.field(builder.use("inarybay_dynamic"), "error", "text"), builder.use("__error")
+                        ),
                     ),
                 ),
             ),
@@ -264,12 +279,12 @@ def read_only(builder, setup_record, label, case, bytes_, prefix=""):
 def module(builder):
     block, mirrors = setup(builder, inarybay_cases.CASES)
     top = [
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
-        builder.let("k", builder.lower(builder.sequence(*block))),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+        builder.let("setup", builder.lower(builder.sequence(*block))),
     ]
     hex_function(builder, top)
-    setup_record = builder.use("k")
+    setup_record = builder.use("setup")
     for case, value, _ in ROUND_TRIPS:
         mirror = mirrors[case]
         top.append(

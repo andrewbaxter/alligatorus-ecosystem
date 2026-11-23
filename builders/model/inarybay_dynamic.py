@@ -54,9 +54,9 @@ FILE = "inarybay-dynamic.atz"
 def module(builder):
     library = Library(builder, "inarybay_dynamic", "inarybay-dynamic")
     top = []
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    top.append(builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)))
-    top.append(builder.let("ib", builder.import_local("ib", inarybay.FILE)))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    top.append(builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)))
+    top.append(builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     inarybay_dyn_rt.records(builder, library, top)
@@ -100,14 +100,14 @@ def module(builder):
                 entry(
                     "error",
                     builder.record(
-                        entry("type", library.record_type("err")),
-                        entry("kind_type", library.union_type("ekind")),
+                        entry("type", library.record_type("error")),
+                        entry("kind_type", library.union_type("error_kind")),
                         entry("kind_name", builder.use("kind_name")),
                         entry("text", builder.use("error_text")),
                         entry("custom", builder.use("custom_error")),
                     ),
                 ),
-                entry("ctx", builder.record(entry("type", library.record_type("ctx")))),
+                entry("ctx", builder.record(entry("type", library.record_type("context")))),
                 entry(
                     "reader",
                     builder.record(

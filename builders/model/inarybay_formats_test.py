@@ -41,7 +41,7 @@ def functions(builder):
     argument_value = builder.field(builder.use("arg"), "value")
     # tcp / ipv4: the options length from the header length in 32-bit words, and back
     functions.function(
-        "tcp_opts_len_read",
+        "tcp_options_length_read",
         [entry("inputs", ubyte), entry("context", builder.tuple())],
         ubyte,
         body(
@@ -59,7 +59,7 @@ def functions(builder):
         ),
     )
     functions.function(
-        "tcp_opts_len_write",
+        "tcp_options_length_write",
         [entry("value", ubyte), entry("context", builder.tuple())],
         ubyte,
         body(
@@ -115,13 +115,13 @@ def _formats_functions(builder, functions):
 
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
     functions.function(
-        "ws_u16_widen_read",
+        "websocket_u16_widen_read",
         [entry("inputs", ushort_type), entry("context", builder.tuple())],
         ulong_type,
         builder.sequence(builder.return_(builder.call_method(inputs, "wrap", ulong_type))),
     )
     functions.function(
-        "ws_u16_widen_write",
+        "websocket_u16_widen_write",
         [entry("value", ulong_type), entry("context", builder.tuple())],
         ushort_type,
         body(
@@ -134,13 +134,13 @@ def _formats_functions(builder, functions):
         ),
     )
     functions.function(
-        "ws_small_widen_read",
+        "websocket_small_widen_read",
         [entry("inputs", ubyte), entry("context", builder.tuple())],
         ulong_type,
         builder.sequence(builder.return_(builder.call_method(inputs, "wrap", ulong_type))),
     )
     functions.function(
-        "ws_small_widen_write",
+        "websocket_small_widen_write",
         [entry("value", ulong_type), entry("context", builder.tuple())],
         ubyte,
         body(
@@ -153,26 +153,26 @@ def _formats_functions(builder, functions):
         ),
     )
     # png_crc: the crate's crc32 (crate_tests/src/lib.rs), checked when reading, computed when writing
-    crc = builder.use("__c")
+    crc = builder.use("__crc")
     functions.plain(
         "crc32",
         bytes_type,
         uint,
         builder.sequence(
-            builder.let("__c", typed_number(0xFFFFFFFF, long_type)),
+            builder.let("__crc", typed_number(0xFFFFFFFF, long_type)),
             builder.foreach(
                 builder.use("arg"),
-                "__b",
+                "__byte",
                 builder.sequence(
                     builder.module_builder.set(
                         crc,
                         builder.module_builder.operator_xor(
-                            crc, builder.call_method(builder.use("__b"), "wrap", long_type)
+                            crc, builder.call_method(builder.use("__byte"), "wrap", long_type)
                         ),
                     ),
                     library.for_range(
-                        "__k",
-                        "__i",
+                        "__bit_loop",
+                        "__bit",
                         builder.int_of(8),
                         builder.module_builder.set(
                             crc,
@@ -213,7 +213,7 @@ def _formats_functions(builder, functions):
         builder.sequence(builder.return_(functions.call("crc32", context))),
     )
     # labels: the array ends with the End label
-    label_type = builder.call_method(builder.use("g_labels"), "type", builder.use("labels_h_Label"))
+    label_type = builder.call_method(builder.use("graph_labels"), "type", builder.use("labels_h_Label"))
     functions.late_function(
         "labels",
         "labels_is_end",
@@ -221,12 +221,18 @@ def _formats_functions(builder, functions):
         builder.module_builder.types_bool(),
         builder.sequence(
             builder.return_(
-                builder.module_builder.match_of(context, builder.string("__lb"), [(builder.string("End"), true)], false)
+                builder.module_builder.match_of(
+                    context, builder.string("__label"), [(builder.string("End"), true)], false
+                )
             )
         ),
     )
     # trailer, sized_at: constant positions
-    for name, value in [("trailer_footer_dist", 5), ("trailer_section_dist", 3), ("sized_at_first_pos", 0)]:
+    for name, value in [
+        ("trailer_footer_distance", 5),
+        ("trailer_section_distance", 3),
+        ("sized_at_first_position", 0),
+    ]:
         functions.function(
             name,
             [entry("context", builder.tuple())],
@@ -329,9 +335,9 @@ def scripts(case):
     """The crate's assertions as case scripts over `case(schema, label)` (a Case of either target: iby_check.Case,
     iby_llvm_check.Case)."""
     test_case = case("mqtt", "mqtt")
-    test_case.round_trip("p", MQTT_CONNECT)
-    test_case.check("p", ["flags"], 0)
-    connect_path = ["payload", ("var", "Connect")]
+    test_case.round_trip("packet", MQTT_CONNECT)
+    test_case.check("packet", ["flags"], 0)
+    connect_path = ["payload", ("variant", "Connect")]
     for field, value in [
         ("proto_name", "MQTT"),
         ("level", 4),
@@ -344,11 +350,11 @@ def scripts(case):
         ("keep_alive", 60),
         ("client_id", "client"),
     ]:
-        test_case.check("p", connect_path + [field], value)
+        test_case.check("packet", connect_path + [field], value)
     test_case = case("mqtt", "mqtt_pingreq")
-    test_case.round_trip("p", bytes([0xC0, 0x00]))
-    test_case.check("p", ["payload", ("var", "Other"), "packet_type"], 12)
-    test_case.check("p", ["payload", ("var", "Other"), "data"], b"")
+    test_case.round_trip("packet", bytes([0xC0, 0x00]))
+    test_case.check("packet", ["payload", ("variant", "Other"), "packet_type"], 12)
+    test_case.check("packet", ["payload", ("variant", "Other"), "data"], b"")
     # writing derives the varint length; a long client id needs a 2-byte varint
     test_case = case("mqtt", "mqtt_long")
     test_case.write("out", Record("MqttPacket", flags=0, payload=_connect("x" * 200)))
@@ -356,24 +362,24 @@ def scripts(case):
         test_case.check_bytes("out", i, byte)
     test_case.check("out", ["len"], 3 + 212)
     test_case.read_binding("back", "out")
-    test_case.check("back", ["payload", ("var", "Connect"), "client_id"], "x" * 200)
+    test_case.check("back", ["payload", ("variant", "Connect"), "client_id"], "x" * 200)
 
     test_case = case("tcp", "tcp")
-    test_case.round_trip("s", TCP)
+    test_case.round_trip("segment", TCP)
     for field, value in [("src_port", 8080), ("dst_port", 443), ("seq", 1), ("ack", 0), ("reserved", 0), ("syn", True)]:
-        test_case.check("s", [field], value)
+        test_case.check("segment", [field], value)
     for field in ["ack_flag", "fin", "psh", "rst", "urg", "ece", "cwr"]:
-        test_case.check("s", [field], False)
-    test_case.check("s", ["window"], 0xFFFF)
-    test_case.check("s", ["checksum"], 0x1234)
-    test_case.check("s", ["options"], bytes([0x02, 0x04, 0x05, 0xB4]))
-    test_case.check("s", ["payload"], b"hi")
-    test_case.modify("long", "s", "options", bytes([1] * 8))
+        test_case.check("segment", [field], False)
+    test_case.check("segment", ["window"], 0xFFFF)
+    test_case.check("segment", ["checksum"], 0x1234)
+    test_case.check("segment", ["options"], bytes([0x02, 0x04, 0x05, 0xB4]))
+    test_case.check("segment", ["payload"], b"hi")
+    test_case.modify("long", "segment", "options", bytes([1] * 8))
     test_case.write_binding("out", "long")
     test_case.check_bytes("out", 12, 0x70)
     test_case.read_binding("back", "out")
     test_case.check("back", ["options"], bytes([1] * 8))
-    test_case.modify("bad", "s", "options", bytes([1, 2, 3]))
+    test_case.modify("bad", "segment", "options", bytes([1, 2, 3]))
     test_case.write_binding_error("bad", "custom", "opts_len")
     bad = bytearray(TCP)
     bad[12] = 0x40
@@ -381,22 +387,22 @@ def scripts(case):
     test_case.read_error(bytes(bad), "custom", "opts_len", 20)
 
     test_case = case("tree", "tree_wide")
-    test_case.round_trip("d", bytes([1, 0, 5, 2, 0, 1, 0, 0, 2, 1, 0, 3, 0]))
-    test_case.check("d", ["wide"], True)
+    test_case.round_trip("document", bytes([1, 0, 5, 2, 0, 1, 0, 0, 2, 1, 0, 3, 0]))
+    test_case.check("document", ["wide"], True)
     type_ = ["tree"]
-    test_case.check("d", type_ + ["value", ("var", "Wide")], 5)
-    test_case.check("d", type_ + ["children", "len"], 2)
-    test_case.check("d", type_ + ["children", 0, "value", ("var", "Wide")], 1)
-    test_case.check("d", type_ + ["children", 0, "children", "len"], 0)
-    test_case.check("d", type_ + ["children", 1, "value", ("var", "Wide")], 2)
-    test_case.check("d", type_ + ["children", 1, "children", 0, "value", ("var", "Wide")], 3)
-    test_case.check("d", type_ + ["children", 1, "children", 0, "children", "len"], 0)
+    test_case.check("document", type_ + ["value", ("variant", "Wide")], 5)
+    test_case.check("document", type_ + ["children", "len"], 2)
+    test_case.check("document", type_ + ["children", 0, "value", ("variant", "Wide")], 1)
+    test_case.check("document", type_ + ["children", 0, "children", "len"], 0)
+    test_case.check("document", type_ + ["children", 1, "value", ("variant", "Wide")], 2)
+    test_case.check("document", type_ + ["children", 1, "children", 0, "value", ("variant", "Wide")], 3)
+    test_case.check("document", type_ + ["children", 1, "children", 0, "children", "len"], 0)
     test_case = case("tree", "tree_narrow")
-    test_case.round_trip("d", bytes([0, 7, 1, 8, 0]))
-    test_case.check("d", ["wide"], False)
-    test_case.check("d", type_ + ["value", ("var", "Narrow")], 7)
-    test_case.check("d", type_ + ["children", 0, "value", ("var", "Narrow")], 8)
-    test_case.check("d", type_ + ["children", 0, "children", "len"], 0)
+    test_case.round_trip("document", bytes([0, 7, 1, 8, 0]))
+    test_case.check("document", ["wide"], False)
+    test_case.check("document", type_ + ["value", ("variant", "Narrow")], 7)
+    test_case.check("document", type_ + ["children", 0, "value", ("variant", "Narrow")], 8)
+    test_case.check("document", type_ + ["children", 0, "children", "len"], 0)
     test_case = case("tree", "tree_inconsistent_param")
     test_case.write_error(
         Record("Doc", wide=False, tree=Record("TreeNode", value=Variant("Value", "Wide", 5), children=[])),
@@ -406,23 +412,23 @@ def scripts(case):
 
     # not the crate's: a union holding itself (inarybay_formats.expr)
     test_case = case("expr", "expr_sum")
-    test_case.round_trip("x", bytes([1, 3, 0, 5, 1, 1, 0, 7, 0, 9]))
-    unused = ["expr", ("var", "Sum")]
-    test_case.check("x", unused + ["len"], 3)
-    test_case.check("x", unused + [0, ("var", "Lit")], 5)
-    test_case.check("x", unused + [1, ("var", "Sum"), "len"], 1)
-    test_case.check("x", unused + [1, ("var", "Sum"), 0, ("var", "Lit")], 7)
-    test_case.check("x", unused + [2, ("var", "Lit")], 9)
+    test_case.round_trip("expression", bytes([1, 3, 0, 5, 1, 1, 0, 7, 0, 9]))
+    unused = ["expr", ("variant", "Sum")]
+    test_case.check("expression", unused + ["len"], 3)
+    test_case.check("expression", unused + [0, ("variant", "Lit")], 5)
+    test_case.check("expression", unused + [1, ("variant", "Sum"), "len"], 1)
+    test_case.check("expression", unused + [1, ("variant", "Sum"), 0, ("variant", "Lit")], 7)
+    test_case.check("expression", unused + [2, ("variant", "Lit")], 9)
 
     test_case = case("lowheap", "lowheap")
-    test_case.round_trip("l", b"GET / HTTP/1.1\r\nHost: x\r\n")
-    test_case.check("l", ["line"], "GET / HTTP/1.1")
-    test_case.check("l", ["rest"], b"Host: x\r\n")
+    test_case.round_trip("request", b"GET / HTTP/1.1\r\nHost: x\r\n")
+    test_case.check("request", ["line"], "GET / HTTP/1.1")
+    test_case.check("request", ["rest"], b"Host: x\r\n")
     test_case.read_error(b"no newline", "unterminated", "line_bytes", 0)
     test_case.read_error(b"\xff\xfe\r\n", "utf8", "line", 4)
 
     test_case = case("ipv4", "ipv4")
-    test_case.round_trip("p", IPV4)
+    test_case.round_trip("packet", IPV4)
     for field, value in [
         ("total_len", 60),
         ("ident", 0x1C46),
@@ -436,15 +442,15 @@ def scripts(case):
         ("options", b""),
         ("payload", bytes([0xDE, 0xAD])),
     ]:
-        test_case.check("p", [field], value)
+        test_case.check("packet", [field], value)
     fragmented = bytearray(IPV4)
     fragmented[6] = 0x3F
     fragmented[7] = 0xFF
     test_case = case("ipv4", "ipv4_frag")
-    test_case.round_trip("p", bytes(fragmented))
-    test_case.check("p", ["flags"], 1)
-    test_case.check("p", ["frag_offset"], 0x1FFF)
-    test_case.modify("too_big", "p", "frag_offset", 0x2000)
+    test_case.round_trip("packet", bytes(fragmented))
+    test_case.check("packet", ["flags"], 1)
+    test_case.check("packet", ["frag_offset"], 0x1FFF)
+    test_case.modify("too_big", "packet", "frag_offset", 0x2000)
     test_case.write_binding_error("too_big", "range", "frag_offset")
     version_6 = bytearray(IPV4)
     version_6[0] = 0x65
@@ -585,7 +591,7 @@ def _cases_more(case):
     test_case = case("png", "png")
     test_case.round_trip("png", PNG)
     test_case.check("png", ["chunks", "len"], 3)
-    ihdr = ["chunks", 0, "body", ("var", "Ihdr")]
+    ihdr = ["chunks", 0, "body", ("variant", "Ihdr")]
     for field, value in [
         ("width", 1),
         ("height", 1),
@@ -597,10 +603,10 @@ def _cases_more(case):
     ]:
         test_case.check("png", ihdr + [field], value)
     test_case.check("png", ["chunks", 0, "crc"], 0x1F15C489)
-    test_case.check("png", ["chunks", 1, "body", ("var", "Other"), "kind"], b"IDAT")
-    test_case.check("png", ["chunks", 1, "body", ("var", "Other"), "data", "len"], 13)
-    test_case.check("png", ["chunks", 2, "body", ("var", "Other"), "kind"], b"IEND")
-    test_case.check("png", ["chunks", 2, "body", ("var", "Other"), "data", "len"], 0)
+    test_case.check("png", ["chunks", 1, "body", ("variant", "Other"), "kind"], b"IDAT")
+    test_case.check("png", ["chunks", 1, "body", ("variant", "Other"), "data", "len"], 13)
+    test_case.check("png", ["chunks", 2, "body", ("variant", "Other"), "kind"], b"IEND")
+    test_case.check("png", ["chunks", 2, "body", ("variant", "Other"), "data", "len"], 0)
     test_case = case("png", "png_errors")
     bad = bytearray(PNG)
     bad[0] = 0
@@ -614,7 +620,7 @@ def _cases_more(case):
     test_case.read_error(bytes(bad), "unconsumed", "data", 16)
 
     test_case = case("dns", "dns")
-    test_case.round_trip("msg", DNS_QUERY)
+    test_case.round_trip("message", DNS_QUERY)
     for field, value in [
         ("id", 0x1234),
         ("qr", False),
@@ -624,22 +630,22 @@ def _cases_more(case):
         ("rcode", 0),
         ("ancount", 0),
     ]:
-        test_case.check("msg", [field], value)
-    test_case.check("msg", ["questions", "len"], 1)
+        test_case.check("message", [field], value)
+    test_case.check("message", ["questions", "len"], 1)
     question_path = ["questions", 0]
-    test_case.check("msg", question_path + ["qtype"], 1)
-    test_case.check("msg", question_path + ["qclass"], 1)
-    name = question_path + ["name", ("var", "Part")]
-    test_case.check("msg", name + ["text"], "example")
-    test_case.check("msg", name + ["next", ("var", "Part"), "text"], "com")
-    test_case.check_variant("msg", name + ["next", ("var", "Part"), "next"], "End")
-    test_case.check("msg", ["rest"], b"")
+    test_case.check("message", question_path + ["qtype"], 1)
+    test_case.check("message", question_path + ["qclass"], 1)
+    name = question_path + ["name", ("variant", "Part")]
+    test_case.check("message", name + ["text"], "example")
+    test_case.check("message", name + ["next", ("variant", "Part"), "text"], "com")
+    test_case.check_variant("message", name + ["next", ("variant", "Part"), "next"], "End")
+    test_case.check("message", ["rest"], b"")
     # the procedure on its own (through the `name` scope, see inarybay_formats.dns): the crate's offset 13 after
     # reading and writing is the name's bytes, written back alone
     test_case = case("dns", "dns_name_standalone")
-    test_case.read("n", DNS_QUERY[12:], prefix="name")
-    test_case.check_variant("n", [], "Part")
-    test_case.write_binding("out", "n", prefix="name")
+    test_case.read("dns_name", DNS_QUERY[12:], prefix="name")
+    test_case.check_variant("dns_name", [], "Part")
+    test_case.write_binding("out", "dns_name", prefix="name")
     test_case.bytes_equal("out", DNS_QUERY[12:25])
 
     test_case = case("png_crc", "png_crc")
@@ -667,28 +673,28 @@ def _cases_more(case):
     test_case.bytes_equal("out", bytes(expected))
     test_case.read_binding("back", "out")
     test_case.check("back", ["chunks", "len"], 3)
-    test_case.check("back", ["chunks", 0, ("var", "Ihdr"), "width"], 2)
-    test_case.check("back", ["chunks", 1, ("var", "Other"), "data"], PNG[41:54])
-    test_case.check("back", ["chunks", 2, ("var", "Other"), "kind"], b"IEND")
+    test_case.check("back", ["chunks", 0, ("variant", "Ihdr"), "width"], 2)
+    test_case.check("back", ["chunks", 1, ("variant", "Other"), "data"], PNG[41:54])
+    test_case.check("back", ["chunks", 2, ("variant", "Other"), "kind"], b"IEND")
 
     test_case = case("labels", "labels")
-    test_case.round_trip("n", DNS_QUERY[12:25])
-    test_case.check("n", ["labels", "len"], 3)
-    test_case.check("n", ["labels", 0, ("var", "Part")], "example")
-    test_case.check("n", ["labels", 1, ("var", "Part")], "com")
-    test_case.check_variant("n", ["labels", 2], "End")
+    test_case.round_trip("dns_name", DNS_QUERY[12:25])
+    test_case.check("dns_name", ["labels", "len"], 3)
+    test_case.check("dns_name", ["labels", 0, ("variant", "Part")], "example")
+    test_case.check("dns_name", ["labels", 1, ("variant", "Part")], "com")
+    test_case.check_variant("dns_name", ["labels", 2], "End")
     # missing terminator: the crate asserts only an error; the next label's length at 12 is past the end
     test_case.read_error(DNS_QUERY[12:24], "eof", "label_len_bytes", 12)
 
     test_case = case("table", "table")
-    test_case.round_trip("t", TABLE)
-    test_case.check("t", ["entries", "len"], 2)
-    test_case.check("t", ["entries", 0, "offset"], 9)
-    test_case.check("t", ["entries", 0, "text"], "hello")
-    test_case.check("t", ["entries", 1, "offset"], 16)
-    test_case.check("t", ["entries", 1, "text"], "abc")
+    test_case.round_trip("table", TABLE)
+    test_case.check("table", ["entries", "len"], 2)
+    test_case.check("table", ["entries", 0, "offset"], 9)
+    test_case.check("table", ["entries", 0, "text"], "hello")
+    test_case.check("table", ["entries", 1, "offset"], 16)
+    test_case.check("table", ["entries", 1, "text"], "abc")
     # the stream position is restored after each region, so `rest` is the data area read sequentially
-    test_case.check("t", ["rest"], TABLE[9:])
+    test_case.check("table", ["rest"], TABLE[9:])
     # regions beyond the sequential data extend the output with zero padding
     test_case = case("table", "table_sparse")
     test_case.write("out", Record("Table", entries=[Record("Entry", offset=12, text="x")], rest=b""))
@@ -698,11 +704,11 @@ def _cases_more(case):
     test_case.check("back", ["entries", 0, "text"], "x")
 
     test_case = case("trailer", "trailer")
-    test_case.round_trip("t", TRAILER)
-    test_case.check("t", ["version"], 7)
-    test_case.check("t", ["body"], b"hello")
-    test_case.check("t", ["section", "check"], 0x1234)
-    test_case.check("t", ["section", "data"], b"abc")
+    test_case.round_trip("trailer", TRAILER)
+    test_case.check("trailer", ["version"], 7)
+    test_case.check("trailer", ["body"], b"hello")
+    test_case.check("trailer", ["section", "check"], 0x1234)
+    test_case.check("trailer", ["section", "data"], b"abc")
     # lengths are derived when writing
     test_case = case("trailer", "trailer_derived")
     test_case.write("out", Record("Trailer", version=1, body=b"xy", section=Record("Section", check=9, data=b"")))
@@ -725,38 +731,38 @@ def _cases_more(case):
     test_case.read_error(bytes(bad), "unconsumed", "section", 6)
 
     test_case = case("sized_at", "sized_at")
-    test_case.round_trip("t", bytes([9, 3, 7, 8, 8]))
-    test_case.check("t", ["pad"], 9)
-    test_case.check("t", ["section", "first"], 7)
-    test_case.check("t", ["section", "rest"], bytes([7, 8, 8]))
+    test_case.round_trip("sized", bytes([9, 3, 7, 8, 8]))
+    test_case.check("sized", ["pad"], 9)
+    test_case.check("sized", ["section", "first"], 7)
+    test_case.check("sized", ["section", "rest"], bytes([7, 8, 8]))
 
     test_case = case("zip", "zip")
-    test_case.round_trip("z", ZIP)
+    test_case.round_trip("archive", ZIP)
     # the comment contains the EOCD signature; that candidate (nearest the end) doesn't consume exactly to the end,
     # so the real record is used
-    test_case.check("z", ["eocd", "comment"], b"note PK\x05\x06 fake")
-    test_case.check("z", ["eocd", "disk_entries"], 2)
-    test_case.check("z", ["cd_offset"], 102)
-    test_case.check("z", ["cd_size"], 106)
-    test_case.check("z", ["entries", "len"], 2)
+    test_case.check("archive", ["eocd", "comment"], b"note PK\x05\x06 fake")
+    test_case.check("archive", ["eocd", "disk_entries"], 2)
+    test_case.check("archive", ["cd_offset"], 102)
+    test_case.check("archive", ["cd_size"], 106)
+    test_case.check("archive", ["entries", "len"], 2)
     first_entry_path = ["entries", 0]
-    test_case.check("z", first_entry_path + ["name"], b"a.txt")
-    test_case.check("z", first_entry_path + ["method"], 0)
-    test_case.check("z", first_entry_path + ["local_offset"], 0)
-    test_case.check("z", first_entry_path + ["local", "name"], b"a.txt")
-    test_case.check("z", first_entry_path + ["local", "data"], b"hello zip\n")
-    test_case.check("z", first_entry_path + ["size"], 10)
-    test_case.check("z", first_entry_path + ["crc"], zlib.crc32(b"hello zip\n"))
+    test_case.check("archive", first_entry_path + ["name"], b"a.txt")
+    test_case.check("archive", first_entry_path + ["method"], 0)
+    test_case.check("archive", first_entry_path + ["local_offset"], 0)
+    test_case.check("archive", first_entry_path + ["local", "name"], b"a.txt")
+    test_case.check("archive", first_entry_path + ["local", "data"], b"hello zip\n")
+    test_case.check("archive", first_entry_path + ["size"], 10)
+    test_case.check("archive", first_entry_path + ["crc"], zlib.crc32(b"hello zip\n"))
     second_entry_path = ["entries", 1]
-    test_case.check("z", second_entry_path + ["name"], b"dir/b.txt")
-    test_case.check("z", second_entry_path + ["method"], 8)
-    test_case.check("z", second_entry_path + ["local_offset"], 45)
-    test_case.check("z", second_entry_path + ["size"], 260)
-    test_case.check("z", second_entry_path + ["local", "data", "len"], 18)
+    test_case.check("archive", second_entry_path + ["name"], b"dir/b.txt")
+    test_case.check("archive", second_entry_path + ["method"], 8)
+    test_case.check("archive", second_entry_path + ["local_offset"], 45)
+    test_case.check("archive", second_entry_path + ["size"], 260)
+    test_case.check("archive", second_entry_path + ["local", "data", "len"], 18)
     # a different comment length moves the EOCD; lengths are derived (the EOCD, scanned for, is written last)
     comment = b"PK\x05\x06PK\x05\x06"
-    test_case.modify_path("z2", "z", ["eocd", "comment"], comment)
-    test_case.write_binding("out", "z2")
+    test_case.modify_path("archive_modified", "archive", ["eocd", "comment"], comment)
+    test_case.write_binding("out", "archive_modified")
     test_case.check("out", ["len"], len(ZIP) - 14 + 8)
     test_case.bytes_equal("out", ZIP[:-16] + len(comment).to_bytes(2, "little") + comment)
     test_case.read_binding("back", "out")
@@ -776,10 +782,10 @@ def _cases_more(case):
 
     test_case = case("sized_scan", "sized_scan")
     # the region ends before `after`, so the search starts there
-    test_case.round_trip("t", bytes([5, 1, *b"END", 9, 7]))
-    test_case.check("t", ["section", "lead"], 1)
-    test_case.check("t", ["section", "value"], 9)
-    test_case.check("t", ["after"], 7)
+    test_case.round_trip("sized", bytes([5, 1, *b"END", 9, 7]))
+    test_case.check("sized", ["section", "lead"], 1)
+    test_case.check("sized", ["section", "value"], 9)
+    test_case.check("sized", ["after"], 7)
     # sequential contents must end where the scanned region starts (the crate asserts the node)
     test_case.read_error(bytes([6, 1, 2, *b"END", 9, 7]), "unconsumed", "section", 1)
 
@@ -792,22 +798,23 @@ def _cases_more(case):
         test_case.check("back", [field], value)
     test_case.check("back", ["records", "len"], 16)
     test_case.check("back", ["records", 3, "id"], 21)
-    test_case.check("back", ["records", 3, "payload", ("var", "Label"), "text"], "label-3")
-    test_case.check("back", ["records", 4, "payload", ("var", "Point"), "x"], -12)
-    test_case.check("back", ["records", 4, "payload", ("var", "Point"), "y"], 44)
+    test_case.check("back", ["records", 3, "payload", ("variant", "Label"), "text"], "label-3")
+    test_case.check("back", ["records", 4, "payload", ("variant", "Point"), "x"], -12)
+    test_case.check("back", ["records", 4, "payload", ("variant", "Point"), "y"], 44)
     test_case.write_binding("again", "back")
     test_case.bytes_equal("again", _bench_bytes())
 
 
 def setup(builder, functions):
-    """`inarybay_dynamic_test.setup` with functions over a schema's model types (`Fns.late_func`): every function is
-    declared first, a schema's late functions are implemented between its model (and graph) and its schema, the
-    set is finished after the last schema and before the codecs are built. Yields (statements, mirrors)."""
+    """`inarybay_dynamic_test.setup` with functions over a schema's model types (`Functions.late_function`): every
+    function is declared first, a schema's late functions are implemented between its model (and graph) and its
+    schema, the set is finished after the last schema and before the codecs are built. Yields (statements,
+    mirrors)."""
     block = [
         builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
         builder.let("d", builder.define()),
         builder.option_type_let(),
         *functions.declarations,
@@ -819,7 +826,10 @@ def setup(builder, functions):
         head, schema = iby_mirror.run_parts(mirror, build)
         block += head
         block.append(
-            builder.let("g_" + name, builder.call(builder.field(builder.use("tmd"), "build"), builder.use(name + "_m")))
+            builder.let(
+                "graph_" + name,
+                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_m")),
+            )
         )
         block += functions.late.get(name, [])
         block += schema
@@ -829,16 +839,18 @@ def setup(builder, functions):
     for name, mirror in mirrors.items():
         block.append(
             builder.let(
-                "c_" + name,
+                "codec_" + name,
                 builder.call(
-                    builder.field(builder.use("ibd"), "build"),
-                    builder.record(entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))),
+                    builder.field(builder.use("inarybay_dynamic"), "build"),
+                    builder.record(
+                        entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))
+                    ),
                 ),
             )
         )
         exports += [
-            entry("c_" + name, builder.use("c_" + name)),
-            entry("g_" + name, builder.use("g_" + name)),
+            entry("codec_" + name, builder.use("codec_" + name)),
+            entry("graph_" + name, builder.use("graph_" + name)),
         ] + iby_mirror.exports(mirror)
     block.append(builder.return_(builder.record(*exports)))
     return block, mirrors
@@ -856,27 +868,27 @@ def expected_text(builder):
 def _websocket_cases(case):
     """The websocket tests."""
     test_case = case("websocket", "websocket_masked")
-    test_case.round_trip("f", bytes([0x81, 0x85, 0x37, 0xFA, 0x21, 0x3D, 0x7F, 0x9F, 0x4D, 0x51, 0x58]))
-    test_case.check("f", ["fin"], True)
-    test_case.check("f", ["rsv"], 0)
-    test_case.check("f", ["opcode"], 1)
-    test_case.check("f", ["mask", "some"], bytes([0x37, 0xFA, 0x21, 0x3D]))
-    test_case.check_variant("f", ["ext"], "Small")
-    test_case.check("f", ["payload"], bytes([0x7F, 0x9F, 0x4D, 0x51, 0x58]))
+    test_case.round_trip("frame", bytes([0x81, 0x85, 0x37, 0xFA, 0x21, 0x3D, 0x7F, 0x9F, 0x4D, 0x51, 0x58]))
+    test_case.check("frame", ["fin"], True)
+    test_case.check("frame", ["rsv"], 0)
+    test_case.check("frame", ["opcode"], 1)
+    test_case.check("frame", ["mask", "some"], bytes([0x37, 0xFA, 0x21, 0x3D]))
+    test_case.check_variant("frame", ["ext"], "Small")
+    test_case.check("frame", ["payload"], bytes([0x7F, 0x9F, 0x4D, 0x51, 0x58]))
     test_case = case("websocket", "websocket_unmasked")
-    test_case.round_trip("f", bytes([0x81, 0x05, *b"Hello"]))
-    test_case.check("f", ["mask"], None)
-    test_case.check("f", ["payload"], b"Hello")
+    test_case.round_trip("frame", bytes([0x81, 0x05, *b"Hello"]))
+    test_case.check("frame", ["mask"], None)
+    test_case.check("frame", ["payload"], b"Hello")
     test_case = case("websocket", "websocket_u16")
-    test_case.round_trip("f", bytes([0x82, 0x7E, 0x01, 0x00, *range(256)]))
-    test_case.check("f", ["opcode"], 2)
-    test_case.check_variant("f", ["ext"], "U16")
-    test_case.check("f", ["payload", "len"], 256)
+    test_case.round_trip("frame", bytes([0x82, 0x7E, 0x01, 0x00, *range(256)]))
+    test_case.check("frame", ["opcode"], 2)
+    test_case.check_variant("frame", ["ext"], "U16")
+    test_case.check("frame", ["payload", "len"], 256)
     test_case = case("websocket", "websocket_u64")
     long_frame = bytes([0x82, 0x7F, 0, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3])
-    test_case.round_trip("f", long_frame)
-    test_case.check_variant("f", ["ext"], "U64")
-    test_case.check("f", ["payload"], bytes([1, 2, 3]))
+    test_case.round_trip("frame", long_frame)
+    test_case.check_variant("frame", ["ext"], "U64")
+    test_case.check("frame", ["payload"], bytes([1, 2, 3]))
     # the crate asserts only an error; the payload starts at 10
     test_case.read_error(long_frame[:-1], "eof", "payload", 10)
     # a payload too long for the chosen length encoding

@@ -3,17 +3,17 @@ module (a `try` when a step calls the codec outside an expected-error `try`), lo
 crate's assertions call for are recorded alongside (`expected`), so a test's expected log is written from the crate's
 assertions, not from a run.
 
-`Case(e, k, mirror, label)`, `k` the staged setup record (`c_<schema>`, types and variants):
+`Case(builder, setup, mirror, label)`, `setup` the staged setup record (`codec_<schema>`, types and variants):
 - `read(var, bytes_, prefix="")`: binds `var` to the value read from `bytes_`;
 - `round_trip(var, bytes_, prefix="")`: `read`, then the value written again must be `bytes_` (`rt same`);
-- `check(var, path, expected)`: the value at `path` (field names, list indexes, `("var", name)` a union's variant
+- `check(var, path, expected)`: the value at `path` (field names, list indexes, `("variant", name)` a union's variant
   payload, `"some"` an option's value, `"len"` a list's length) is `expected` (an int, bool, str, bytes, or None for
   an option that is none);
-- `write(var, value, prefix="")`: binds `var` to the bytes `value` (a mirror value) writes; `write_err(value, code,
-  node)`: writing fails with the error code at the node; `read_err(bytes_, code, node, offset)`: reading fails;
+- `write(var, value, prefix="")`: binds `var` to the bytes `value` (a mirror value) writes; `write_error(value, code,
+  node)`: writing fails with the error code at the node; `read_error(bytes_, code, node, offset)`: reading fails;
 - `check_bytes(var, index, expected)`: a byte of written bytes; `check_variant(var, path, expected)`: the value at
 `path` is the union variant named; `modify_path(new, var, path, value)`: `modify` at a path of record fields.
-`stmt()` is the case's statement (an unexpected error logs `<label>: error <code> at <node> <offset>`; a case whose
+`statement()` is the case's statement (an unexpected error logs `<label>: error <code> at <node> <offset>`; a case whose
 codec calls are all inside expected-error tries has no catch, which could never run).
 """
 
@@ -59,7 +59,7 @@ class Case:
         self.uncaught = []
 
     def _codec(self):
-        return self.builder.field(self.setup, "c_" + self.mirror.name)
+        return self.builder.field(self.setup, "codec_" + self.mirror.name)
 
     def _log(self, text_expr):
         builder = self.builder
@@ -80,10 +80,11 @@ class Case:
         return builder.list_new(ubyte, *[builder.module_builder.as_(builder.number(byte), ubyte) for byte in data])
 
     def _call(self, operation, prefix, argument):
-        """The codec's `fn` ("read" or "write") of the scope with the prefix over `arg`."""
+        """The codec's function `operation` ("read" or "write") of the scope with the prefix over `argument`."""
         builder = self.builder
         return builder.call(
-            builder.field(builder.use("ibd"), operation), builder.tuple(self._codec(), builder.string(prefix), argument)
+            builder.field(builder.use("inarybay_dynamic"), operation),
+            builder.tuple(self._codec(), builder.string(prefix), argument),
         )
 
     def _run(self, operation, prefix, argument):
@@ -104,7 +105,7 @@ class Case:
     def round_trip(self, var, data, prefix=""):
         builder = self.builder
         self.read(var, data, prefix)
-        back = var + "__rt"
+        back = var + "__round_trip"
         self.statements.append(builder.let(back, self._run("write", prefix, builder.use(var))))
         self._log(
             builder.if_else(
@@ -124,21 +125,21 @@ class Case:
             if step == "some":
                 expr = builder.match_of(
                     expr,
-                    "__so",
+                    "__some",
                     None,
-                    entry("some", builder.use("__so")),
+                    entry("some", builder.use("__some")),
                     entry("none", builder.module_builder.panic(builder.string("check: an option is none"))),
                 )
                 type_ = type_[1]
             elif isinstance(step, int):
                 expr = builder.call_method(expr, "get", builder.int_of(step))
                 type_ = type_[1]
-            elif isinstance(step, tuple) and step[0] == "var":
+            elif isinstance(step, tuple) and step[0] == "variant":
                 variants = dict(mirror.unions[type_[1]])
                 expr = builder.module_builder.match_of(
                     expr,
-                    builder.string("__vp"),
-                    [(builder.string(step[1]), builder.use("__vp"))],
+                    builder.string("__variant_payload"),
+                    [(builder.string(step[1]), builder.use("__variant_payload"))],
                     builder.module_builder.panic(builder.string("check: another variant than " + step[1])),
                 )
                 type_ = variants[step[1]]
@@ -158,7 +159,7 @@ class Case:
         if type_[0] == "option":
             return builder.match_of(
                 expr,
-                "__ot",
+                "__option",
                 None,
                 entry("some", builder.string_constant("some")),
                 entry("none", builder.string_constant("none")),
@@ -212,12 +213,12 @@ class Case:
                     builder.call(builder.module_builder.log(), builder.string(f"{self.label}: {what} without error")),
                 ),
                 (
-                    "__err",
-                    builder.field(builder.use("ibd"), "error", "type"),
+                    "__error",
+                    builder.field(builder.use("inarybay_dynamic"), "error", "type"),
                     builder.call(
                         builder.module_builder.log(),
                         builder.concatenate(
-                            builder.string(f"{self.label}: {what} error "), error_text(builder, builder.use("__err"))
+                            builder.string(f"{self.label}: {what} error "), error_text(builder, builder.use("__error"))
                         ),
                     ),
                 ),
@@ -228,7 +229,7 @@ class Case:
 
     def _fails(self, operation, prefix, argument, code, node, offset):
         self._expect_error(
-            self.builder.let("__f", self._call(operation, prefix, argument)), code, node, offset, operation
+            self.builder.let("__failing", self._call(operation, prefix, argument)), code, node, offset, operation
         )
 
     def write_error(self, value, code, node, prefix=""):
@@ -247,7 +248,7 @@ class Case:
         names = [name for name, _ in self.mirror.unions[type_[1]]]
         text = builder.module_builder.match_of(
             expr,
-            builder.string("__vn"),
+            builder.string("__variant"),
             [(builder.string(name), builder.string_constant(name)) for name in names],
             None,
         )
@@ -278,12 +279,12 @@ class Case:
         return builder.module_builder.try_catch_finally(
             builder.sequence(*self.statements),
             (
-                "__err",
-                builder.field(builder.use("ibd"), "error", "type"),
+                "__error",
+                builder.field(builder.use("inarybay_dynamic"), "error", "type"),
                 builder.call(
                     builder.module_builder.log(),
                     builder.concatenate(
-                        builder.string(self.label + ": error "), error_text(builder, builder.use("__err"))
+                        builder.string(self.label + ": error "), error_text(builder, builder.use("__error"))
                     ),
                 ),
             ),

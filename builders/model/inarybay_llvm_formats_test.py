@@ -27,7 +27,7 @@ SETUP_FILE = FORMATS.setup_file
 def crc32(node_functions, bytes_expr):
     """The crate's crc32 (crate_tests/src/lib.rs) of the borrowed bytes `bytes_expr`, as a valued block."""
     builder = node_functions.builder
-    crc_value, index, crc_bytes = builder.use("__crc_c"), builder.use("__crc_i"), builder.use("__crc_b")
+    crc_value, index, crc_bytes = builder.use("__crc_value"), builder.use("__crc_index"), builder.use("__crc_bytes")
 
     def u32(value):
         return node_functions.n(value, "u32")
@@ -44,11 +44,11 @@ def crc32(node_functions, bytes_expr):
     )
     return node_functions.valued(
         "__crc",
-        builder.let("__crc_b", bytes_expr),
-        builder.let("__crc_c", u32(0xFFFFFFFF)),
-        builder.let("__crc_i", node_functions.n(0, "usize")),
+        builder.let("__crc_bytes", bytes_expr),
+        builder.let("__crc_value", u32(0xFFFFFFFF)),
+        builder.let("__crc_index", node_functions.n(0, "usize")),
         node_functions.while_(
-            "__crc_l",
+            "__crc_loop",
             builder.module_builder.operator_lt(index, builder.field(crc_bytes, "len")),
             builder.module_builder.set(
                 crc_value,
@@ -79,61 +79,67 @@ def functions(builder):
 
     # tcp / ipv4: the options length from the header length in 32-bit words, and back
     node_functions.func(
-        "tcp_opts_len_read",
+        "tcp_options_length_read",
         READ,
         node_functions.valued(
-            "__m",
-            builder.let("__s", inputs),
+            "__result",
+            builder.let("__header_length", inputs),
             builder.if_only(
-                builder.module_builder.operator_lt(builder.use("__s"), u8(5)),
+                builder.module_builder.operator_lt(builder.use("__header_length"), u8(5)),
                 node_functions.throw("header length below the minimum header size"),
             ),
-            builder.module_builder.operator_sub(builder.module_builder.operator_mul(builder.use("__s"), u8(4)), u8(20)),
+            builder.module_builder.operator_sub(
+                builder.module_builder.operator_mul(builder.use("__header_length"), u8(4)), u8(20)
+            ),
         ),
     )
     node_functions.func(
-        "tcp_opts_len_write",
+        "tcp_options_length_write",
         WRITE,
         node_functions.valued(
-            "__m",
-            builder.let("__v", written_value),
+            "__result",
+            builder.let("__written", written_value),
             builder.if_only(
                 node_functions.or_(
-                    builder.not_(builder.equal(builder.module_builder.operator_mod(builder.use("__v"), u8(4)), u8(0))),
-                    builder.module_builder.operator_gt(builder.use("__v"), u8(40)),
+                    builder.not_(
+                        builder.equal(builder.module_builder.operator_mod(builder.use("__written"), u8(4)), u8(0))
+                    ),
+                    builder.module_builder.operator_gt(builder.use("__written"), u8(40)),
                 ),
                 node_functions.throw("options must be a multiple of 4 bytes, at most 40"),
             ),
-            builder.module_builder.operator_div(builder.module_builder.operator_add(builder.use("__v"), u8(20)), u8(4)),
+            builder.module_builder.operator_div(
+                builder.module_builder.operator_add(builder.use("__written"), u8(20)), u8(4)
+            ),
         ),
     )
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
-    node_functions.func("ws_u16_widen_read", READ, node_functions.wrap(inputs, "u64"))
+    node_functions.func("websocket_u16_widen_read", READ, node_functions.wrap(inputs, "u64"))
     node_functions.func(
-        "ws_u16_widen_write",
+        "websocket_u16_widen_write",
         WRITE,
         node_functions.valued(
-            "__m",
-            builder.let("__v", written_value),
+            "__result",
+            builder.let("__written", written_value),
             builder.if_only(
-                builder.module_builder.operator_gt(builder.use("__v"), u64(0xFFFF)),
+                builder.module_builder.operator_gt(builder.use("__written"), u64(0xFFFF)),
                 node_functions.throw("payload too long for 16 bit length"),
             ),
-            node_functions.wrap(builder.use("__v"), "u16"),
+            node_functions.wrap(builder.use("__written"), "u16"),
         ),
     )
-    node_functions.func("ws_small_widen_read", READ, node_functions.wrap(inputs, "u64"))
+    node_functions.func("websocket_small_widen_read", READ, node_functions.wrap(inputs, "u64"))
     node_functions.func(
-        "ws_small_widen_write",
+        "websocket_small_widen_write",
         WRITE,
         node_functions.valued(
-            "__m",
-            builder.let("__v", written_value),
+            "__result",
+            builder.let("__written", written_value),
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("__v"), u64(126)),
+                builder.module_builder.operator_ge(builder.use("__written"), u64(126)),
                 node_functions.throw("payload too long for 7 bit length"),
             ),
-            node_functions.wrap(builder.use("__v"), "u8"),
+            node_functions.wrap(builder.use("__written"), "u8"),
         ),
     )
     # png_crc: the crate's crc32, checked when reading, computed when writing
@@ -149,10 +155,14 @@ def functions(builder):
     node_functions.func(
         "labels_is_end",
         DERIVE,
-        builder.match_of(context, "__lb", node_functions.false(), entry("End", node_functions.true())),
+        builder.match_of(context, "__label", node_functions.false(), entry("End", node_functions.true())),
     )
     # trailer, sized_at: constant positions
-    for name, value in [("trailer_footer_dist", 5), ("trailer_section_dist", 3), ("sized_at_first_pos", 0)]:
+    for name, value in [
+        ("trailer_footer_distance", 5),
+        ("trailer_section_distance", 3),
+        ("sized_at_first_position", 0),
+    ]:
         node_functions.func(name, DERIVE, u64(value))
     return node_functions
 

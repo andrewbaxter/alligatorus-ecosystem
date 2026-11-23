@@ -3,10 +3,10 @@ writing's value phase or its stream phase), and the argument records of a node's
 spreading of a writing function's result over the node's inputs (`gen_results`, `gen_spread`). See
 inarybay_llvm.py for the module's description.
 
-Reading, a node's code reads the input at `__pos` (the region ends at `__end`; `__rbase` is where the stream root's
-region starts, `__tail` how far before its end a positioned region reached, where the root is isolated); writing,
+Reading, a node's code reads the input at `__position` (the region ends at `__end`; `__root_base` is where the stream
+root's region starts, `__tail` how far before its end a positioned region reached, where the root is isolated); writing,
 the value phase makes each serial node's segment (or nothing, when the stream phase writes the value itself) and the
-stream phase appends the segments to `__out` (regions placed at a position go to the stream root's fixups, `__fx`).
+stream phase appends the segments to `__out` (regions placed at a position go to the stream root's fixups, `__fixups`).
 A written value is bound only as a borrow (cast to its borrow type): the in-place use of an owned field or element is
 not bindable.
 """
@@ -113,17 +113,18 @@ def tag_key(builder, uid):
     return key(
         builder,
         builder.concatenate(
-            builder.string("__iby_tag"), builder.call(builder.eval_builtin("constkey_canonical"), key(builder, uid))
+            builder.string("__inarybay_tag"),
+            builder.call(builder.eval_builtin("constkey_canonical"), key(builder, uid)),
         ),
     )
 
 
 def _true(builder):
-    return builder.module_builder.as_(builder.boolean(True), module_binding(builder, "t_i1"))
+    return builder.module_builder.as_(builder.boolean(True), module_binding(builder, "type_i1"))
 
 
 def _false(builder):
-    return builder.module_builder.as_(builder.boolean(False), module_binding(builder, "t_i1"))
+    return builder.module_builder.as_(builder.boolean(False), module_binding(builder, "type_i1"))
 
 
 def _host_boolean(builder, value):
@@ -197,7 +198,7 @@ def _lend_lets(builder, port_binding, bind):
     return [
         *_type_lets(builder, port_binding, bind),
         builder.let(
-            bind + "_b",
+            bind + "_lent",
             builder.call_method_no_argument(
                 builder.call_method(builder.use("codec"), "info", builder.use(bind + "_net")), "lent"
             ),
@@ -206,61 +207,73 @@ def _lend_lets(builder, port_binding, bind):
 
 
 def _length_lets(builder, port_binding):
-    """Host lets for a length port: its assignment `lmode`, its int's type `lt`, `lsigned` and `lbits`, and `lvbits`,
-    the bits a value of it has (its width less the sign bit when signed)."""
+    """Host lets for a length port: its assignment `length_assign_mode`, its int's type `int_type`, `int_signed` and
+    `int_bits`, and `int_value_bits`, the bits a value of it has (its width less the sign bit when signed)."""
     panic = builder.module_builder.panic(builder.string("inarybay-llvm: a length that is not an integer"))
     return [
         builder.let(
-            "lmode", inarybay_call(builder, "assign_mode", builder.use(port_binding), _host_boolean(builder, True))
+            "length_assign_mode",
+            inarybay_call(builder, "assign_mode", builder.use(port_binding), _host_boolean(builder, True)),
         ),
         *_int_lets(builder, port_binding, panic),
     ]
 
 
 def _int_lets(builder, port_binding, panic):
-    """Host lets for an int port (`panic` when it is not an int): its type `lt`, `lsigned`, `lbits` and `lvbits` (the
-    bits a value of it has: its width less the sign bit when signed)."""
-    view = builder.call_method_no_argument(builder.use("lt_ref"), "view")
+    """Host lets for an int port (`panic` when it is not an int): its type `int_type`, `int_signed`, `int_bits` and
+    `int_value_bits` (the bits a value of it has: its width less the sign bit when signed)."""
+    view = builder.call_method_no_argument(builder.use("int_type_ref"), "view")
     return [
-        *_type_lets(builder, port_binding, "lt"),
+        *_type_lets(builder, port_binding, "int_type"),
         builder.let(
-            "lsigned", builder.match_of(view, "__li", panic, entry("int", builder.field(builder.use("__li"), "signed")))
+            "int_signed",
+            builder.match_of(
+                view, "__literal_int", panic, entry("int", builder.field(builder.use("__literal_int"), "signed"))
+            ),
         ),
         builder.let(
-            "lbits", builder.match_of(view, "__li", panic, entry("int", builder.field(builder.use("__li"), "bits")))
+            "int_bits",
+            builder.match_of(
+                view, "__literal_int", panic, entry("int", builder.field(builder.use("__literal_int"), "bits"))
+            ),
         ),
         builder.let(
-            "lvbits",
+            "int_value_bits",
             builder.if_else(
-                builder.use("lsigned"),
-                builder.module_builder.operator_sub(builder.use("lbits"), builder.int_of(1)),
-                builder.use("lbits"),
+                builder.use("int_signed"),
+                builder.module_builder.operator_sub(builder.use("int_bits"), builder.int_of(1)),
+                builder.use("int_bits"),
             ),
         ),
     ]
 
 
 def _checked_length(builder, length_expr):
-    """Snippet statements assigning the length `length_expr` (a usize) to the port `p_len` (`_length_lets` bound): the
-    one conversion of a length to a length field, a range error when it does not fit the port's integer (its `lvbits`;
-    the wrap of a usize to u64 widens on every triple, so it is exact)."""
+    """Snippet statements assigning the length `length_expr` (a usize) to the port `port_length` (`_length_lets` bound):
+    the one conversion of a length to a length field, a range error when it does not fit the port's integer (its
+    `int_value_bits`; the wrap of a usize to u64 widens on every triple, so it is exact)."""
     return [
-        builder.let("__ln", wrap(builder, length_expr, module_binding(builder, "t_u64"))),
+        builder.let("__length", wrap(builder, length_expr, module_binding(builder, "type_u64"))),
         builder.if_only(
             builder.not_(
-                dynamic_call(builder, "iby_fits_u", builder.use("__ln"), i32(builder, lower_use(builder, "lvbits")))
+                dynamic_call(
+                    builder,
+                    "inarybay_fits_unsigned",
+                    builder.use("__length"),
+                    i32(builder, lower_use(builder, "int_value_bits")),
+                )
             ),
             throw(
                 builder,
                 "range",
                 [
-                    ("value", wrap(builder, builder.use("__ln"), module_binding(builder, "t_i64"))),
-                    ("bits", i32(builder, lower_use(builder, "lbits"))),
+                    ("value", wrap(builder, builder.use("__length"), module_binding(builder, "type_i64"))),
+                    ("bits", i32(builder, lower_use(builder, "int_bits"))),
                 ],
             ),
         ),
-        builder.let("__lv", wrap(builder, builder.use("__ln"), lower_use(builder, "lt"))),
-        _port_assign(builder, "p_len", builder.use("__lv"), True),
+        builder.let("__lent_view", wrap(builder, builder.use("__length"), lower_use(builder, "int_type"))),
+        _port_assign(builder, "port_length", builder.use("__lent_view"), True),
     ]
 
 
@@ -269,9 +282,9 @@ def _eof_check(builder, length_expr):
     region."""
     return builder.if_only(
         builder.module_builder.operator_lt(
-            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__pos")), length_expr
+            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position")), length_expr
         ),
-        throw(builder, "eof", [("needed", length_expr)], builder.use("__pos")),
+        throw(builder, "eof", [("needed", length_expr)], builder.use("__position")),
     )
 
 
@@ -281,15 +294,15 @@ def _count_lets(builder, count_binding, value, port_binding, write=False):
     conversion of a count field to a usize. The int port `port_binding` (None: a node function's count, its width not
     the codec's) unsigned of at most 32 bits widens losslessly on every triple (`as`); any other is checked: a
     `range` error (`bits` usize's width) unless it is 0 or more and fits a usize (and an i64), so no count is
-    negative or wrapped where it is used (reading, at `__pos`)."""
+    negative or wrapped where it is used (reading, at `__position`)."""
     checked = snippet(builder, _checked_count(builder, value, write))
     if port_binding is None:
         return [builder.let(count_binding, checked)]
     panic = builder.module_builder.panic(builder.string("inarybay-llvm: a count that is not an integer"))
     widens = and_bool(
         builder,
-        builder.not_(builder.use("lsigned")),
-        builder.module_builder.operator_le(builder.use("lbits"), builder.int_of(32)),
+        builder.not_(builder.use("int_signed")),
+        builder.module_builder.operator_le(builder.use("int_bits"), builder.int_of(32)),
     )
     return [
         *_int_lets(builder, port_binding, panic),
@@ -299,25 +312,30 @@ def _count_lets(builder, count_binding, value, port_binding, write=False):
 
 def _checked_count(builder, value, write):
     """Snippet: the count `value` as a usize, checked (`_count_lets`)."""
-    count_value = builder.use("__cw")
+    count_value = builder.use("__count_wide")
     bits = i32(builder, module_binding(builder, "usize_bits"))
     return _valued(
         builder,
-        "__cnt",
-        builder.let("__cw", wrap(builder, value, module_binding(builder, "t_i64"))),
+        "__count",
+        builder.let("__count_wide", wrap(builder, value, module_binding(builder, "type_i64"))),
         builder.if_only(
             builder.not_(
                 builder.if_else(
                     builder.module_builder.operator_lt(count_value, builder.number(0)),
                     _false(builder),
                     dynamic_call(
-                        builder, "iby_fits_u", wrap(builder, count_value, module_binding(builder, "t_u64")), bits
+                        builder,
+                        "inarybay_fits_unsigned",
+                        wrap(builder, count_value, module_binding(builder, "type_u64")),
+                        bits,
                     ),
                 )
             ),
-            throw(builder, "range", [("value", count_value), ("bits", bits)], None if write else builder.use("__pos")),
+            throw(
+                builder, "range", [("value", count_value), ("bits", bits)], None if write else builder.use("__position")
+            ),
         ),
-        wrap(builder, count_value, module_binding(builder, "t_usize")),
+        wrap(builder, count_value, module_binding(builder, "type_usize")),
     )
 
 
@@ -328,26 +346,26 @@ def _count(builder, bind, count_binding):
 
 def _advance(builder, length_expr):
     return builder.module_builder.set(
-        builder.use("__pos"), builder.module_builder.operator_add(builder.use("__pos"), length_expr)
+        builder.use("__position"), builder.module_builder.operator_add(builder.use("__position"), length_expr)
     )
 
 
 def _here(builder):
-    return builder.module_builder.operator_add(builder.use("__data"), builder.use("__pos"))
+    return builder.module_builder.operator_add(builder.use("__data"), builder.use("__position"))
 
 
 def _segment_append(builder, value):
     """Snippet: the bytes of `value` (a byte vec) appended to the node's segment (a field of the writing state, empty
     until then)."""
     return builder.call(
-        builder.field(field(builder, state(builder), "ssk"), "extend"),
+        builder.field(field(builder, state(builder), "segment_slot_key"), "extend"),
         builder.call(builder.field(value, "slice"), builder.tuple()),
     )
 
 
 def _segment_stream(builder):
     """Snippet: the node's segment appended to the scope's output."""
-    return _extend(builder, field(builder, state(builder), "ssk"))
+    return _extend(builder, field(builder, state(builder), "segment_slot_key"))
 
 
 def _extend(builder, value):
@@ -370,12 +388,12 @@ def _run(builder, element_binding, write):
 
 def _root_port(builder, element_binding, port_binding):
     """Host, writing: the nested scope's root is the value of the port `port_binding` of the node's scope (codec
-    `rport`)."""
+    `root_origins`)."""
     return builder.call_method(
-        builder.call_method_no_argument(builder.use("codec"), "rport"),
+        builder.call_method_no_argument(builder.use("codec"), "root_origins"),
         "put",
         builder.tuple(
-            key(builder, builder.field(builder.use(element_binding + "_rnet"), "uid")),
+            key(builder, builder.field(builder.use(element_binding + "_root_net"), "uid")),
             builder.list_new(
                 builder.module_builder.types_constkey(),
                 key(builder, builder.field(builder.use("scope"), "uid")),
@@ -399,7 +417,7 @@ def _boxed(builder, net_expr, value):
     holder stores it; the net's handle and the graph lowered in."""
     uid_key = key(builder, builder.field(net_expr, "uid"))
     return builder.call(
-        up(builder, builder.field(builder.use("tml"), "box")),
+        up(builder, builder.field(builder.use("themodel_llvm"), "box")),
         builder.tuple(
             builder.lower(builder.call_method_no_argument(builder.use("codec"), "graph")),
             builder.lower(
@@ -417,26 +435,28 @@ def _unboxed(builder, net_expr, value):
     return builder.module_builder.as_(builder.call(builder.field(value, "get"), builder.tuple()), builder.lower(lent))
 
 
-def _element_lets(builder, element_expr, binding="elem"):
+def _element_lets(builder, element_expr, binding="element"):
     """Host lets: the nested scope `binding`, its root port `binding_rp` and net `binding_rnet`, its root's binding name
     `binding_rk` (writing, a match binds the payload by it), its root's ref `binding_ref` and type `binding_t`."""
     return [
         builder.let(binding, element_expr),
-        builder.let(binding + "_rp", inarybay_call(builder, "root_port", builder.use(binding))),
-        builder.let(binding + "_rnet", inarybay_call(builder, "net_of", builder.use(binding + "_rp"))),
-        builder.let(binding + "_rk", root_key(builder, builder.field(builder.use(binding + "_rnet"), "uid"))),
+        builder.let(binding + "_root_port", inarybay_call(builder, "root_port", builder.use(binding))),
+        builder.let(binding + "_root_net", inarybay_call(builder, "net_of", builder.use(binding + "_root_port"))),
+        builder.let(binding + "_root_key", root_key(builder, builder.field(builder.use(binding + "_root_net"), "uid"))),
         builder.let(
             binding + "_ref",
             inarybay_call(
                 builder,
                 "ptype_ref",
-                builder.call_method(builder.field(builder.use(binding + "_rnet"), "type"), "get", builder.int_of(0)),
+                builder.call_method(
+                    builder.field(builder.use(binding + "_root_net"), "type"), "get", builder.int_of(0)
+                ),
             ),
         ),
         builder.let(
-            binding + "_t",
+            binding + "_type",
             builder.call_method_no_argument(
-                builder.call_method(builder.use("codec"), "info", builder.use(binding + "_rnet")), "type"
+                builder.call_method(builder.use("codec"), "info", builder.use(binding + "_root_net")), "type"
             ),
         ),
     ]
@@ -455,17 +475,17 @@ def _info(builder, name, ref_expr, bind):
             name,
             entry("xx", xx(builder)),
             entry("loc", loc(builder)),
-            entry("graph", builder.use("gr")),
+            entry("graph", builder.use("codec_graph")),
             entry("ref", ref_expr),
         ),
     )
 
 
 def _make(builder, payload):
-    """In a snippet: the union value of the variant `vh` over `payload` (themodel-llvm's `make`)."""
+    """In a snippet: the union value of the variant `variant_handle` over `payload` (themodel-llvm's `make`)."""
     return builder.call(
-        up(builder, builder.field(builder.use("tml"), "make")),
-        builder.tuple(lower_use(builder, "gr"), lower_use(builder, "vh"), payload),
+        up(builder, builder.field(builder.use("themodel_llvm"), "make")),
+        builder.tuple(lower_use(builder, "codec_graph"), lower_use(builder, "variant_handle"), payload),
     )
 
 
@@ -477,54 +497,57 @@ def _valued(builder, label, *statements):
 
 
 def literal_lets(builder, which):
-    """Host lets (`node`, `codec` bound): `lit_p`, the data dependency (a constant byte array of the module) holding
-    a literal of the node: its own (`which` -1: a delimiter, a signature, a constant's text or bytes) or the tag of
-    its variant `which` (an enum's), one dependency per literal of the codec (`codec.lits`, by the node and the
-    index); `lit_n`, its length (`lit_dep`, a function of its own: inlined at every literal site it made `gen_node`'s
-    body too large for one JVM method). Generated code reads it in place (`literal_pointer`, `literal_length`): no
-    literal is built at run time."""
+    """Host lets (`node`, `codec` bound): `literal_pointer`, the data dependency (a constant byte array of the module)
+    holding a literal of the node: its own (`which` -1: a delimiter, a signature, a constant's text or bytes) or the tag
+    of its variant `which` (an enum's), one dependency per literal of the codec (`codec.lits`, by the node and the
+    index); `literal_length`, its length (`literal_dependency`, a function of its own: inlined at every literal site it
+    made `gen_node`'s body too large for one JVM method). Generated code reads it in place (`literal_pointer`,
+    `literal_length`): no literal is built at run time."""
     return [
         builder.let(
-            "__ld",
+            "__lend",
             builder.call(
-                builder.lower(builder.use("lit_dep")), builder.tuple(builder.use("codec"), builder.use("node"), which)
+                builder.lower(builder.use("literal_dependency")),
+                builder.tuple(builder.use("codec"), builder.use("node"), which),
             ),
         ),
-        builder.let("lit_p", builder.module_builder.field(builder.use("__ld"), builder.number(0))),
-        builder.let("lit_n", builder.module_builder.field(builder.use("__ld"), builder.number(1))),
+        builder.let("literal_pointer", builder.module_builder.field(builder.use("__lend"), builder.number(0))),
+        builder.let("literal_length", builder.module_builder.field(builder.use("__lend"), builder.number(1))),
     ]
 
 
 def literal_function(builder, top):
-    """`lit_dep((codec, node, which))`: the data dependency holding the node's literal `which` (literal_lets) and its
-    length, made once per literal of the codec (`codec.lits`)."""
+    """`literal_dependency((codec, node, which))`: the data dependency holding the node's literal `which` (literal_lets)
+    and its length, made once per literal of the codec (`codec.lits`)."""
     ubyte_type = builder.module_builder.builtin("types", "ubyte")
 
     def canonical(uid):
         return builder.call(builder.eval_builtin("constkey_canonical"), key(builder, uid))
 
-    literals = builder.call_method_no_argument(builder.use("codec"), "lits")
+    literals = builder.call_method_no_argument(builder.use("codec"), "literals")
 
     def constant_value_bytes(constant_value):
         return builder.match_of(
             constant_value,
-            "__lc",
+            "__literal_constant",
             builder.module_builder.panic(builder.string("inarybay-llvm: a literal that is not text or bytes")),
             entry(
                 "str",
                 builder.foreach(
-                    builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("__lc"), "v")),
-                    "__sb",
+                    builder.call(
+                        builder.module_builder.eval_str_utf8(), builder.field(builder.use("__literal_constant"), "v")
+                    ),
+                    "__string_byte",
                     builder.push(
-                        builder.field(builder.use("lit"), "v"),
-                        builder.call_method(builder.use("__sb"), "wrap", ubyte_type),
+                        builder.field(builder.use("literal"), "v"),
+                        builder.call_method(builder.use("__string_byte"), "wrap", ubyte_type),
                     ),
                 ),
             ),
             entry(
                 "bytes",
                 builder.module_builder.set(
-                    builder.field(builder.use("lit"), "v"), builder.field(builder.use("__lc"), "v")
+                    builder.field(builder.use("literal"), "v"), builder.field(builder.use("__literal_constant"), "v")
                 ),
             ),
         )
@@ -533,7 +556,7 @@ def literal_function(builder, top):
         builder,
         top,
         "inarybay_llvm",
-        "lit_dep",
+        "literal_dependency",
         builder.tuple(
             builder.field(builder.use("codec"), "type"),
             inarybay_field(builder, "types", "node"),
@@ -543,78 +566,83 @@ def literal_function(builder, top):
         builder.sequence(
             builder.let("codec", builder.module_builder.field(builder.use("arg"), builder.number(0))),
             builder.let("node", builder.module_builder.field(builder.use("arg"), builder.number(1))),
-            builder.let("lit", builder.record(entry("v", builder.list_new(ubyte_type)))),
-            builder.let("lit_w", builder.module_builder.field(builder.use("arg"), builder.number(2))),
+            builder.let("literal", builder.record(entry("v", builder.list_new(ubyte_type)))),
+            builder.let("literal_width", builder.module_builder.field(builder.use("arg"), builder.number(2))),
             builder.if_else(
-                builder.module_builder.operator_lt(builder.use("lit_w"), builder.int_of(0)),
+                builder.module_builder.operator_lt(builder.use("literal_width"), builder.int_of(0)),
                 builder.match_of(
                     builder.field(builder.use("node"), "kind"),
-                    "__lk",
+                    "__literal_kind",
                     builder.module_builder.panic(builder.string("inarybay-llvm: a node without a literal")),
                     entry(
                         "delimited_bytes",
                         builder.module_builder.set(
-                            builder.field(builder.use("lit"), "v"), builder.field(builder.use("__lk"), "delimiter")
+                            builder.field(builder.use("literal"), "v"),
+                            builder.field(builder.use("__literal_kind"), "delimiter"),
                         ),
                     ),
                     entry(
                         "scan_back",
                         builder.module_builder.set(
-                            builder.field(builder.use("lit"), "v"), builder.field(builder.use("__lk"), "signature")
+                            builder.field(builder.use("literal"), "v"),
+                            builder.field(builder.use("__literal_kind"), "signature"),
                         ),
                     ),
-                    entry("const_", constant_value_bytes(builder.field(builder.use("__lk"), "value"))),
+                    entry("const_", constant_value_bytes(builder.field(builder.use("__literal_kind"), "value"))),
                 ),
                 constant_value_bytes(
                     builder.field(
                         builder.call_method(
-                            builder.field(builder.use("node"), "variants"), "get", builder.use("lit_w")
+                            builder.field(builder.use("node"), "variants"), "get", builder.use("literal_width")
                         ),
                         "tag",
                     )
                 ),
             ),
-            builder.let("lit_n", builder.field(builder.field(builder.use("lit"), "v"), "len")),
+            builder.let("literal_length", builder.field(builder.field(builder.use("literal"), "v"), "len")),
             builder.let(
-                "lit_k",
+                "literal_key",
                 key(
                     builder,
                     builder.concatenate(
                         builder.string("l"),
                         canonical(builder.field(builder.use("node"), "uid")),
                         builder.string("/"),
-                        builder.call_method_no_argument(builder.use("lit_w"), "to_string"),
+                        builder.call_method_no_argument(builder.use("literal_width"), "to_string"),
                     ),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.call_method(literals, "has", builder.use("lit_k"))),
+                builder.not_(builder.call_method(literals, "has", builder.use("literal_key"))),
                 builder.sequence(
-                    builder.let("lit_vs", builder.list_new(builder.module_builder.types_int())),
+                    builder.let("literal_values", builder.list_new(builder.module_builder.types_int())),
                     builder.foreach(
-                        builder.field(builder.use("lit"), "v"),
-                        "__lb",
+                        builder.field(builder.use("literal"), "v"),
+                        "__literal_byte",
                         builder.push(
-                            builder.use("lit_vs"),
-                            builder.call_method(builder.use("__lb"), "wrap", builder.module_builder.types_int()),
+                            builder.use("literal_values"),
+                            builder.call_method(
+                                builder.use("__literal_byte"), "wrap", builder.module_builder.types_int()
+                            ),
                         ),
                     ),
                     builder.call_method(
                         literals,
                         "put",
                         builder.tuple(
-                            builder.use("lit_k"),
+                            builder.use("literal_key"),
                             builder.call(
                                 builder.lower(builder.field(builder.use("lib"), "data_dep")),
                                 builder.record(
                                     entry(
                                         "name",
                                         builder.concatenate(
-                                            builder.string("iby_lit_"), builder.field(builder.use("node"), "id")
+                                            builder.string("inarybay_literal_"),
+                                            builder.field(builder.use("node"), "id"),
                                         ),
                                     ),
-                                    entry("elem", builder.lower(builder.use("t_u8"))),
-                                    entry("values", builder.use("lit_vs")),
+                                    entry("elem", builder.lower(builder.use("type_u8"))),
+                                    entry("values", builder.use("literal_values")),
                                 ),
                             ),
                         ),
@@ -622,7 +650,9 @@ def literal_function(builder, top):
                 ),
             ),
             builder.return_(
-                builder.tuple(builder.call_method(literals, "get", builder.use("lit_k")), builder.use("lit_n"))
+                builder.tuple(
+                    builder.call_method(literals, "get", builder.use("literal_key")), builder.use("literal_length")
+                )
             ),
         ),
     )
@@ -635,12 +665,12 @@ def _literals(builder, kind, which):
 
 def literal_pointer(builder):
     """Snippet: the pointer to the literal's bytes (`literal_lets` bound)."""
-    return builder.call(lower_use(builder, "lit_p"), builder.tuple())
+    return builder.call(lower_use(builder, "literal_pointer"), builder.tuple())
 
 
 def literal_length(builder):
     """Snippet: the literal's length, a usize (`literal_lets` bound)."""
-    return usize(builder, lower_use(builder, "lit_n"))
+    return usize(builder, lower_use(builder, "literal_length"))
 
 
 def _append(builder, destination, pointer, length):
@@ -652,7 +682,7 @@ def _append(builder, destination, pointer, length):
         ),
         dynamic_call(
             builder,
-            "iby_copy",
+            "inarybay_copy",
             builder.module_builder.operator_add(
                 builder.module_builder.field(destination, module_binding(builder, "vec_data_key")), builder.use("__ao")
             ),
@@ -664,25 +694,26 @@ def _append(builder, destination, pointer, length):
 
 def _constant_condition(builder, kind, value):
     """Snippet: whether `value` (a snippet expression of the constant's type: a byte vec for text and bytes) equals
-    the constant (`tvv` host local; text and bytes: the literal `literal_lets` bound)."""
+    the constant (`constant_payload` host local; text and bytes: the literal `literal_lets` bound)."""
     if kind == "int":
         return builder.equal(
-            wrap(builder, value, module_binding(builder, "t_i64")),
-            builder.module_builder.as_(lower_use(builder, "tvv"), module_binding(builder, "t_i64")),
+            wrap(builder, value, module_binding(builder, "type_i64")),
+            builder.module_builder.as_(lower_use(builder, "constant_payload"), module_binding(builder, "type_i64")),
         )
     if kind == "bool":
         return builder.equal(
-            value, builder.module_builder.as_(lower_use(builder, "tvv"), module_binding(builder, "t_i1"))
+            value,
+            builder.module_builder.as_(lower_use(builder, "constant_payload"), module_binding(builder, "type_i1")),
         )
     return _valued(
         builder,
-        "__cc",
-        builder.let("__cx", value),
+        "__copy_code",
+        builder.let("__copy_source_value", value),
         dynamic_call(
             builder,
-            "iby_bytes_eq",
-            builder.module_builder.field(builder.use("__cx"), module_binding(builder, "vec_data_key")),
-            builder.field(builder.use("__cx"), "len"),
+            "inarybay_bytes_equal",
+            builder.module_builder.field(builder.use("__copy_source_value"), module_binding(builder, "vec_data_key")),
+            builder.field(builder.use("__copy_source_value"), "len"),
             literal_pointer(builder),
             literal_length(builder),
         ),
@@ -693,14 +724,14 @@ def _constant_value(builder, kind, type_binding):
     """Snippet: the constant as a value of the type bound as `type_binding` (text and bytes: a new owned byte vec, a
     copy of the literal `literal_lets` bound: the value is stored)."""
     if kind == "int":
-        return builder.module_builder.as_(lower_use(builder, "tvv"), lower_use(builder, type_binding))
+        return builder.module_builder.as_(lower_use(builder, "constant_payload"), lower_use(builder, type_binding))
     if kind == "bool":
-        return builder.module_builder.as_(lower_use(builder, "tvv"), module_binding(builder, "t_i1"))
+        return builder.module_builder.as_(lower_use(builder, "constant_payload"), module_binding(builder, "type_i1"))
     return _valued(
         builder,
-        "__cv",
-        *copy_bytes(builder, "__cvb", literal_pointer(builder), literal_length(builder)),
-        taken(builder, builder.use("__cvb"), "btype"),
+        "__copied",
+        *copy_bytes(builder, "__copied_bytes", literal_pointer(builder), literal_length(builder)),
+        taken(builder, builder.use("__copied_bytes"), "bytes_type"),
     )
 
 
@@ -730,39 +761,39 @@ def _host_loop(builder, label, condition, *statements):
 
 
 def node_function_eval(builder, top):
-    """The host function `node_fn{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies lowering it):
-    the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns; anything
-    else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope
-    nested in the generator's where each field of the record is bound under its key through its type's bind aspect (as
-    `eval.scope_with`: pushed on the generator's scope, so the body's branches fork and merge every live binding
-    together and the tracker's generations stay one chain; a field that is the constant `()`, the `context` or
-    `inputs` of a node without ports, binds as an empty composite); the result's code is the record's, the bindings',
-    the body's and the bindings' drops (a lent value's borrow is released) in order, its value the body's (none for a
-    statement body)."""
+    """The host function `node_function{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies
+    lowering it): the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`,
+    iby_llvm_fns; anything else is a compile error) applied to the code value `function_arguments` of its argument
+    record. The body is evaluated in a scope nested in the generator's where each field of the record is bound under its
+    key through its type's bind aspect (as `eval.scope_with`: pushed on the generator's scope, so the body's branches
+    fork and merge every live binding together and the tracker's generations stay one chain; a field that is the
+    constant `()`, the `context` or `inputs` of a node without ports, binds as an empty composite); the result's code is
+    the record's, the bindings', the body's and the bindings' drops (a lent value's borrow is released) in order, its
+    value the body's (none for a statement body)."""
     constkey_type = builder.module_builder.types_constkey()
     code_value_type = builder.module_builder.types_code_value()
     function_definition(
         builder,
         top,
         "inarybay_llvm",
-        "node_fn",
+        "node_function",
         builder.record(
             entry("xx", builder.types_expr_context()),
             entry("loc", builder.types_loc()),
             entry("fn", builder.module_builder.eval_value()),
-            entry("fa", code_value_type),
+            entry("function_arguments", code_value_type),
         ),
         code_value_type,
     )
-    function_fails(builder, "node_fn")
+    function_fails(builder, "node_function")
     function_implementation(
         builder,
         top,
-        "node_fn",
+        "node_function",
         body(
             builder,
             builder.let(
-                "fnk",
+                "function_dynamic_aspect",
                 aspect_lookup(
                     builder,
                     xx(builder),
@@ -774,7 +805,7 @@ def node_function_eval(builder, top):
                 builder.not_(
                     and_bool(
                         builder,
-                        builder.field(builder.use("fnk"), "is_some"),
+                        builder.field(builder.use("function_dynamic_aspect"), "is_some"),
                         is_equal(
                             builder,
                             xx(builder),
@@ -783,7 +814,7 @@ def node_function_eval(builder, top):
                                 builder,
                                 aspect_interface(builder, "const_dynamic"),
                                 "dynamic_form",
-                                builder.field(builder.use("fnk"), "value"),
+                                builder.field(builder.use("function_dynamic_aspect"), "value"),
                                 xx(builder),
                             ),
                         ),
@@ -798,62 +829,66 @@ def node_function_eval(builder, top):
                     ),
                 ),
             ),
-            builder.let("fnx", builder.call(builder.eval_builtin("expr_cell"), argument(builder, "fn"))),
-            builder.let("parts", composite_parts(builder, argument(builder, "fa"), "record")),
+            builder.let("function_cell", builder.call(builder.eval_builtin("expr_cell"), argument(builder, "fn"))),
+            builder.let("parts", composite_parts(builder, argument(builder, "function_arguments"), "record")),
             builder.let("entries", builder.map_new(constkey_type, builder.module_builder.eval_binding())),
             builder.let(
-                "codes", builder.list_new(code_type(builder), code_value_code(builder, argument(builder, "fa")))
+                "codes",
+                builder.list_new(code_type(builder), code_value_code(builder, argument(builder, "function_arguments"))),
             ),
             builder.foreach(
                 builder.use("parts"),
-                "en",
+                "part",
                 builder.sequence(
-                    builder.let("pcv", must_ok(builder, builder.field(builder.use("en"), "value"))),
+                    builder.let("part_code_value", must_ok(builder, builder.field(builder.use("part"), "value"))),
                     builder.let(
-                        "pb",
+                        "part_bind_aspect",
                         aspect_lookup(
                             builder,
                             xx(builder),
-                            code_value_value_type(builder, builder.use("pcv")),
+                            code_value_value_type(builder, builder.use("part_code_value")),
                             builder.module_builder.eval_aspect_bind(),
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(builder.use("pb"), "is_some")),
+                        builder.not_(builder.field(builder.use("part_bind_aspect"), "is_some")),
                         fail_error(
                             builder,
                             loc(builder),
                             builder.concatenate(
                                 builder.string("node function: the argument "),
-                                key_string(builder, builder.field(builder.use("en"), "key")),
+                                key_string(builder, builder.field(builder.use("part"), "key")),
                                 builder.string(" cannot be bound: "),
-                                type_description(builder, code_value_value_type(builder, builder.use("pcv"))),
+                                type_description(
+                                    builder, code_value_value_type(builder, builder.use("part_code_value"))
+                                ),
                             ),
                         ),
                     ),
                     builder.let(
-                        "br",
+                        "bind_result",
                         must_ok(
                             builder,
                             interface_call(
                                 builder,
                                 builder.module_builder.eval_aspect_bind(),
                                 "bind",
-                                builder.field(builder.use("pb"), "value"),
+                                builder.field(builder.use("part_bind_aspect"), "value"),
                                 builder.record(
                                     entry("xx", xx(builder)),
                                     entry("loc", loc(builder)),
-                                    entry("cv", builder.use("pcv")),
+                                    entry("cv", builder.use("part_code_value")),
                                 ),
                             ),
                         ),
                     ),
-                    builder.push(builder.use("codes"), builder.field(builder.use("br"), "code")),
+                    builder.push(builder.use("codes"), builder.field(builder.use("bind_result"), "code")),
                     builder.call_method(
                         builder.use("entries"),
                         "put",
                         builder.tuple(
-                            builder.field(builder.use("en"), "key"), builder.field(builder.use("br"), "binding")
+                            builder.field(builder.use("part"), "key"),
+                            builder.field(builder.use("bind_result"), "binding"),
                         ),
                     ),
                 ),
@@ -862,7 +897,7 @@ def node_function_eval(builder, top):
             # (`eval.scope_with`: forks and merges inside the body move every binding of the scope together, so
             # the tracker's generations stay one chain; a lent value's borrow ends with its binding)
             builder.let(
-                "r",
+                "scope_result",
                 must_ok(
                     builder,
                     builder.call(
@@ -871,12 +906,12 @@ def node_function_eval(builder, top):
                             entry("xx", xx(builder)),
                             entry("loc", loc(builder)),
                             entry("entries", builder.use("entries")),
-                            entry("staged", builder.use("fnx")),
+                            entry("staged", builder.use("function_cell")),
                         ),
                     ),
                 ),
             ),
-            builder.push(builder.use("codes"), code_value_code(builder, builder.use("r"))),
+            builder.push(builder.use("codes"), code_value_code(builder, builder.use("scope_result"))),
             builder.let(
                 "code",
                 must_ok(
@@ -892,8 +927,8 @@ def node_function_eval(builder, top):
             ),
             builder.return_(
                 builder.if_else(
-                    code_value_has_value(builder, builder.use("r")),
-                    code_value_of(builder, builder.use("code"), code_value_value(builder, builder.use("r"))),
+                    code_value_has_value(builder, builder.use("scope_result")),
+                    code_value_of(builder, builder.use("code"), code_value_value(builder, builder.use("scope_result"))),
                     code_value_no_value(builder, builder.use("code")),
                 )
             ),
@@ -903,22 +938,22 @@ def node_function_eval(builder, top):
 
 def _function_lets(builder, function_binding, function_expr, mode):
     """Host statements binding the node's function `function_binding` (`fn_expr`: the schema's value, a staged body: a
-    constant `types.expr`, iby_llvm_fns) and `__fv`, its code value over the argument record of `mode` (`node_fn`,
-    `node_function_eval`)."""
+    constant `types.expr`, iby_llvm_fns) and `__field_value`, its code value over the argument record of `mode`
+    (`node_function`, `node_function_eval`)."""
     return [
         builder.let(function_binding, function_expr),
         builder.let(
-            "__fv",
+            "__field_value",
             unwrap_code_value_method(
                 builder,
                 host_call_record(
                     builder,
-                    "node_fn",
+                    "node_function",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
                     entry("fn", builder.use(function_binding)),
                     entry(
-                        "fa",
+                        "function_arguments",
                         snippet(
                             builder,
                             constant_call(
@@ -939,8 +974,8 @@ def _function_lets(builder, function_binding, function_expr, mode):
 
 def _function_call(builder, function_binding, mode):
     """Snippet: the node's function called with the argument record of `mode`: a procedure (`call_*`: an llvm
-    dependency, the host local `function_binding`) is called in the code; any other node function's code (`__fv`,
-    `_function_lets`) is spliced."""
+    dependency, the host local `function_binding`) is called in the code; any other node function's code
+    (`__field_value`, `_function_lets`) is spliced."""
     if mode in ("call_read", "call_write"):
         return builder.call(
             lower_use(builder, function_binding),
@@ -953,7 +988,7 @@ def _function_call(builder, function_binding, mode):
                 builder.number(ARGUMENT_MODES[mode]),
             ),
         )
-    return graft(builder, builder.use("__fv"))
+    return graft(builder, builder.use("__field_value"))
 
 
 def _results(builder, result):
@@ -978,7 +1013,7 @@ def node(builder, top):
     def dispatch(arms):
         return builder.match_of(
             builder.field(builder.use("node"), "kind"),
-            "__k",
+            "__kind_payload",
             nothing,
             *[entry(tag, arm_code) for tag, arm_code in arms],
         )
@@ -991,22 +1026,22 @@ def node(builder, top):
                 [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("pass", "int")],
             ),
             builder.let(
-                "nid",
+                "node_id",
                 builder.call_method(
                     builder.use("codec"), "id_by", key(builder, builder.field(builder.use("node"), "uid"))
                 ),
             ),
-            builder.let("gr", builder.call_method_no_argument(builder.use("codec"), "graph")),
-            builder.let("stk", state_key(builder, builder.field(builder.use("scope"), "uid"))),
-            builder.let("ssk", slot_key(builder, "s", builder.field(builder.use("node"), "uid"))),
-            builder.let("spk", slot_key(builder, "p", builder.field(builder.use("node"), "uid"))),
+            builder.let("codec_graph", builder.call_method_no_argument(builder.use("codec"), "graph")),
+            builder.let("state_key", state_key(builder, builder.field(builder.use("scope"), "uid"))),
+            builder.let("segment_slot_key", slot_key(builder, "segment", builder.field(builder.use("node"), "uid"))),
+            builder.let("position_slot_key", slot_key(builder, "position", builder.field(builder.use("node"), "uid"))),
             *bytes_lets(builder),
             builder.let(
-                "bref",
+                "bytes_ref",
                 builder.call_method_no_argument(builder.call_method_no_argument(builder.use("codec"), "bytes"), "ref"),
             ),
             builder.let(
-                "bmut",
+                "bytes_mutable",
                 builder.call_method_no_argument(builder.call_method_no_argument(builder.use("codec"), "bytes"), "mut"),
             ),
         ]
@@ -1044,7 +1079,7 @@ def node(builder, top):
 
 
 def _read_arms(builder):
-    node_kind = builder.use("__k")
+    node_kind = builder.use("__kind_payload")
 
     def return_snippet(*statements):
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
@@ -1053,24 +1088,27 @@ def _read_arms(builder):
         (
             "fixed_range",
             builder.sequence(
-                builder.let("len", builder.field(node_kind, "len")),
+                builder.let("length", builder.field(node_kind, "len")),
                 return_snippet(
-                    _eof_check(builder, usize(builder, lower_use(builder, "len"))),
-                    builder.module_builder.set(field(builder, state(builder), "spk"), builder.use("__pos")),
-                    _advance(builder, usize(builder, lower_use(builder, "len"))),
+                    _eof_check(builder, usize(builder, lower_use(builder, "length"))),
+                    builder.module_builder.set(
+                        field(builder, state(builder), "position_slot_key"), builder.use("__position")
+                    ),
+                    _advance(builder, usize(builder, lower_use(builder, "length"))),
                 ),
             ),
         ),
         (
             "align",
             builder.sequence(
-                builder.let("al", builder.field(node_kind, "alignment")),
+                builder.let("alignment", builder.field(node_kind, "alignment")),
                 builder.let("sh", builder.field(node_kind, "shift")),
                 return_snippet(
                     builder.let(
                         "__pad",
                         _pad(
-                            builder, builder.module_builder.operator_sub(builder.use("__pos"), builder.use("__start"))
+                            builder,
+                            builder.module_builder.operator_sub(builder.use("__position"), builder.use("__start")),
                         ),
                     ),
                     _eof_check(builder, builder.use("__pad")),
@@ -1081,60 +1119,62 @@ def _read_arms(builder):
         (
             "dynamic_bytes",
             builder.sequence(
-                _port(builder, "p_len", "len"),
-                _port(builder, "p_out", "output"),
-                *_count_lets(builder, "__cn", _port_value(builder, "p_len", False), "p_len"),
+                _port(builder, "port_length", "len"),
+                _port(builder, "port_output", "output"),
+                *_count_lets(builder, "__count_number", _port_value(builder, "port_length", False), "port_length"),
                 return_snippet(
-                    _count(builder, "__n", "__cn"),
+                    _count(builder, "__n", "__count_number"),
                     _eof_check(builder, builder.use("__n")),
                     *copy_bytes(builder, "__b", _here(builder), builder.use("__n")),
                     _advance(builder, builder.use("__n")),
-                    _port_assign(builder, "p_out", builder.use("__b"), False),
+                    _port_assign(builder, "port_output", builder.use("__b"), False),
                 ),
             ),
         ),
         (
             "delimited_bytes",
             builder.sequence(
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_output", "output"),
                 *literal_lets(builder, builder.int_of(-1)),
                 return_snippet(
                     builder.let(
-                        "__i",
+                        "__index",
                         builder.match_of(
                             dynamic_call(
                                 builder,
-                                "iby_find",
+                                "inarybay_find",
                                 _here(builder),
-                                builder.module_builder.operator_sub(builder.use("__end"), builder.use("__pos")),
+                                builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position")),
                                 literal_pointer(builder),
                                 literal_length(builder),
                             ),
-                            "__fi",
+                            "__found_index",
                             None,
-                            entry("some", builder.use("__fi")),
-                            entry("none", throw(builder, "unterminated", (), builder.use("__pos"))),
+                            entry("some", builder.use("__found_index")),
+                            entry("none", throw(builder, "unterminated", (), builder.use("__position"))),
                         ),
                     ),
-                    *copy_bytes(builder, "__b", _here(builder), builder.use("__i")),
-                    _advance(builder, builder.module_builder.operator_add(builder.use("__i"), literal_length(builder))),
-                    _port_assign(builder, "p_out", builder.use("__b"), False),
+                    *copy_bytes(builder, "__b", _here(builder), builder.use("__index")),
+                    _advance(
+                        builder, builder.module_builder.operator_add(builder.use("__index"), literal_length(builder))
+                    ),
+                    _port_assign(builder, "port_output", builder.use("__b"), False),
                 ),
             ),
         ),
         (
             "remaining_bytes",
             builder.sequence(
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_output", "output"),
                 return_snippet(
                     *copy_bytes(
                         builder,
                         "__b",
                         _here(builder),
-                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__pos")),
+                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position")),
                     ),
-                    builder.module_builder.set(builder.use("__pos"), builder.use("__end")),
-                    _port_assign(builder, "p_out", builder.use("__b"), False),
+                    builder.module_builder.set(builder.use("__position"), builder.use("__end")),
+                    _port_assign(builder, "port_output", builder.use("__b"), False),
                 ),
             ),
         ),
@@ -1144,29 +1184,31 @@ def _read_arms(builder):
         (
             "enum_tag",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                builder.let("tgk", tag_key(builder, builder.field(builder.use("node"), "uid"))),
+                _port(builder, "port_output", "output"),
+                builder.let("tag_state_key", tag_key(builder, builder.field(builder.use("node"), "uid"))),
                 return_snippet(
-                    builder.let("__tg", builder.module_builder.scope_use_key(lower_use(builder, "tgk"))),
-                    _port_assign(builder, "p_out", builder.use("__tg"), False),
+                    builder.let("__tag", builder.module_builder.scope_use_key(lower_use(builder, "tag_state_key"))),
+                    _port_assign(builder, "port_output", builder.use("__tag"), False),
                 ),
             ),
         ),
         (
             "option",
             builder.sequence(
-                _port(builder, "p_present", "present"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_present", "present"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
-                _info(builder, "option_of", themodel_ref(builder, "option", builder.use("elem_ref")), "oi"),
-                builder.let("osome", builder.call_method_no_argument(builder.use("oi"), "some")),
-                builder.let("onone", builder.call_method_no_argument(builder.use("oi"), "none")),
+                _info(builder, "option_of", themodel_ref(builder, "option", builder.use("element_ref")), "option_info"),
+                builder.let("option_some", builder.call_method_no_argument(builder.use("option_info"), "some")),
+                builder.let("option_none", builder.call_method_no_argument(builder.use("option_info"), "none")),
                 *[
                     statement
                     for wrap, guard in [
                         (
-                            lambda value: _boxed(builder, builder.use("elem_rnet"), value),
-                            lambda statement: builder.if_only(_box_has(builder, builder.use("elem_rnet")), statement),
+                            lambda value: _boxed(builder, builder.use("element_root_net"), value),
+                            lambda statement: builder.if_only(
+                                _box_has(builder, builder.use("element_root_net")), statement
+                            ),
                         ),
                         (lambda value: value, lambda statement: statement),
                     ]
@@ -1174,19 +1216,19 @@ def _read_arms(builder):
                         guard(
                             return_snippet(
                                 builder.let(
-                                    "__ov",
+                                    "__option_value",
                                     builder.if_else(
-                                        _port_value(builder, "p_present", False),
+                                        _port_value(builder, "port_present", False),
                                         _valued(
                                             builder,
-                                            "__os",
-                                            builder.let("__x", _run(builder, "elem", False)),
-                                            builder.call(lower_use(builder, "osome"), wrap(builder.use("__x"))),
+                                            "__option_some",
+                                            builder.let("__x", _run(builder, "element", False)),
+                                            builder.call(lower_use(builder, "option_some"), wrap(builder.use("__x"))),
                                         ),
-                                        builder.call(lower_use(builder, "onone"), builder.tuple()),
+                                        builder.call(lower_use(builder, "option_none"), builder.tuple()),
                                     ),
                                 ),
-                                _port_assign(builder, "p_out", builder.use("__ov"), False),
+                                _port_assign(builder, "port_output", builder.use("__option_value"), False),
                             )
                         )
                     ]
@@ -1197,20 +1239,20 @@ def _read_arms(builder):
         (
             "captured",
             builder.sequence(
-                _port(builder, "p_bytes", "bytes"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_bytes", "bytes"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
                 return_snippet(
-                    builder.let("__c0", builder.use("__pos")),
-                    builder.let("__x", _run(builder, "elem", False)),
+                    builder.let("__consumed_start", builder.use("__position")),
+                    builder.let("__x", _run(builder, "element", False)),
                     *copy_bytes(
                         builder,
-                        "__cb",
-                        builder.module_builder.operator_add(builder.use("__data"), builder.use("__c0")),
-                        builder.module_builder.operator_sub(builder.use("__pos"), builder.use("__c0")),
+                        "__captured_bytes",
+                        builder.module_builder.operator_add(builder.use("__data"), builder.use("__consumed_start")),
+                        builder.module_builder.operator_sub(builder.use("__position"), builder.use("__consumed_start")),
                     ),
-                    _port_assign(builder, "p_bytes", builder.use("__cb"), False),
-                    _port_assign(builder, "p_out", builder.use("__x"), False),
+                    _port_assign(builder, "port_bytes", builder.use("__captured_bytes"), False),
+                    _port_assign(builder, "port_output", builder.use("__x"), False),
                 ),
             ),
         ),
@@ -1219,76 +1261,78 @@ def _read_arms(builder):
         (
             "call",
             builder.sequence(
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_output", "output"),
                 builder.let(
-                    "fn_read", builder.call_method(builder.use("codec"), "pread", builder.field(node_kind, "procedure"))
+                    "function_read",
+                    builder.call_method(builder.use("codec"), "procedure_read", builder.field(node_kind, "procedure")),
                 ),
                 return_snippet(
-                    builder.let("__res", _function_call(builder, "fn_read", "call_read")),
-                    builder.module_builder.set(builder.use("__pos"), builder.field(builder.use("__res"), "pos")),
+                    builder.let("__res", _function_call(builder, "function_read", "call_read")),
+                    builder.module_builder.set(builder.use("__position"), builder.field(builder.use("__res"), "pos")),
                     builder.let("__v", builder.field(builder.use("__res"), "value")),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         ),
         (
             "serial_custom",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                *_function_lets(builder, "fn_read", builder.field(node_kind, "read"), "serial_read"),
+                _port(builder, "port_output", "output"),
+                *_function_lets(builder, "function_read", builder.field(node_kind, "read"), "serial_read"),
                 return_snippet(
-                    builder.let("__res", _function_call(builder, "fn_read", "serial_read")),
+                    builder.let("__res", _function_call(builder, "function_read", "serial_read")),
                     builder.let("__n", _checked_count(builder, builder.field(builder.use("__res"), "len"), False)),
                     _eof_check(builder, builder.use("__n")),
                     _advance(builder, builder.use("__n")),
                     builder.let("__v", builder.field(builder.use("__res"), "value")),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         ),
         (
             "custom",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                *_function_lets(builder, "fn_read", builder.field(node_kind, "read"), "custom_read"),
+                _port(builder, "port_output", "output"),
+                *_function_lets(builder, "function_read", builder.field(node_kind, "read"), "custom_read"),
                 return_snippet(
-                    builder.let("__v", _function_call(builder, "fn_read", "custom_read")),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    builder.let("__v", _function_call(builder, "function_read", "custom_read")),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         ),
         (
             "derive",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                *_function_lets(builder, "fn_code", builder.field(node_kind, "code"), "derive"),
+                _port(builder, "port_output", "output"),
+                *_function_lets(builder, "function_code", builder.field(node_kind, "code"), "derive"),
                 return_snippet(
-                    builder.let("__v", _function_call(builder, "fn_code", "derive")),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    builder.let("__v", _function_call(builder, "function_code", "derive")),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         ),
         (
             "check",
             builder.sequence(
-                *_function_lets(builder, "fn_code", builder.field(node_kind, "code"), "check"),
-                return_snippet(_function_call(builder, "fn_code", "check")),
+                *_function_lets(builder, "function_code", builder.field(node_kind, "code"), "check"),
+                return_snippet(_function_call(builder, "function_code", "check")),
             ),
         ),
         (
             "computed",
             builder.sequence(
-                *_function_lets(builder, "fn_check", builder.field(node_kind, "check"), "computed_check"),
-                return_snippet(_function_call(builder, "fn_check", "computed_check")),
+                *_function_lets(builder, "function_check", builder.field(node_kind, "check"), "computed_check"),
+                return_snippet(_function_call(builder, "function_check", "computed_check")),
             ),
         ),
         (
             "assert_eq",
             builder.sequence(
-                _port(builder, "p_a", "a"),
-                _port(builder, "p_b", "b"),
+                _port(builder, "port_a", "a"),
+                _port(builder, "port_b", "b"),
                 builder.let(
-                    "netk", key(builder, builder.field(inarybay_call(builder, "net_of", builder.use("p_a")), "uid"))
+                    "net_key_value",
+                    key(builder, builder.field(inarybay_call(builder, "net_of", builder.use("port_a")), "uid")),
                 ),
                 return_snippet(
                     builder.if_only(
@@ -1297,12 +1341,12 @@ def _read_arms(builder):
                                 builder,
                                 "gen_eq",
                                 lower_use(builder, "codec"),
-                                lower_use(builder, "netk"),
-                                _port_value(builder, "p_a", False),
-                                _port_value(builder, "p_b", False),
+                                lower_use(builder, "net_key_value"),
+                                _port_value(builder, "port_a", False),
+                                _port_value(builder, "port_b", False),
                             )
                         ),
-                        throw(builder, "mismatch", (), builder.use("__pos")),
+                        throw(builder, "mismatch", (), builder.use("__position")),
                     )
                 ),
             ),
@@ -1310,7 +1354,7 @@ def _read_arms(builder):
         (
             "const_",
             builder.sequence(
-                _port(builder, "p_in", "input"),
+                _port(builder, "port_input", "input"),
                 by_constant_value(
                     builder,
                     builder.field(node_kind, "value"),
@@ -1318,8 +1362,10 @@ def _read_arms(builder):
                         *_literals(builder, kind, builder.int_of(-1)),
                         return_snippet(
                             builder.if_only(
-                                builder.not_(_constant_condition(builder, kind, _port_value(builder, "p_in", False))),
-                                throw(builder, "magic", (), builder.use("__pos")),
+                                builder.not_(
+                                    _constant_condition(builder, kind, _port_value(builder, "port_input", False))
+                                ),
+                                throw(builder, "magic", (), builder.use("__position")),
                             )
                         ),
                     ),
@@ -1331,19 +1377,23 @@ def _read_arms(builder):
         (
             "bool_",
             builder.sequence(
-                _port(builder, "p_in", "int"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_input", "int"),
+                _port(builder, "port_output", "output"),
                 return_snippet(
                     builder.let(
                         "__v",
                         builder.not_(
                             builder.equal(
-                                wrap(builder, _port_value(builder, "p_in", False), module_binding(builder, "t_u64")),
+                                wrap(
+                                    builder,
+                                    _port_value(builder, "port_input", False),
+                                    module_binding(builder, "type_u64"),
+                                ),
                                 builder.number(0),
                             )
                         ),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         ),
@@ -1351,30 +1401,32 @@ def _read_arms(builder):
         (
             "string_utf8",
             builder.sequence(
-                _port(builder, "p_in", "bytes"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_input", "bytes"),
+                _port(builder, "port_output", "output"),
                 return_snippet(
-                    builder.let("__bi", _port_value(builder, "p_in", False)),
+                    builder.let("__bytes_input", _port_value(builder, "port_input", False)),
                     builder.if_only(
                         builder.not_(
                             dynamic_call(
                                 builder,
-                                "iby_utf8_ok",
+                                "inarybay_utf8_valid",
                                 builder.module_builder.field(
-                                    builder.use("__bi"), module_binding(builder, "vec_data_key")
+                                    builder.use("__bytes_input"), module_binding(builder, "vec_data_key")
                                 ),
-                                builder.field(builder.use("__bi"), "len"),
+                                builder.field(builder.use("__bytes_input"), "len"),
                             )
                         ),
-                        throw(builder, "utf8", (), builder.use("__pos")),
+                        throw(builder, "utf8", (), builder.use("__position")),
                     ),
                     *copy_bytes(
                         builder,
                         "__s",
-                        builder.module_builder.field(builder.use("__bi"), module_binding(builder, "vec_data_key")),
-                        builder.field(builder.use("__bi"), "len"),
+                        builder.module_builder.field(
+                            builder.use("__bytes_input"), module_binding(builder, "vec_data_key")
+                        ),
+                        builder.field(builder.use("__bytes_input"), "len"),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__s"), False),
+                    _port_assign(builder, "port_output", builder.use("__s"), False),
                 ),
             ),
         ),
@@ -1382,9 +1434,9 @@ def _read_arms(builder):
 
 
 def _pad(builder, offset):
-    """Snippet: the padding (a usize) to the alignment (`al`, `sh` host lets) after `offset` (a usize) bytes from the
-    scope's start."""
-    alignment = usize(builder, lower_use(builder, "al"))
+    """Snippet: the padding (a usize) to the alignment (`alignment`, `sh` host lets) after `offset` (a usize) bytes from
+    the scope's start."""
+    alignment = usize(builder, lower_use(builder, "alignment"))
     return builder.module_builder.operator_mod(
         builder.module_builder.operator_sub(
             alignment,
@@ -1397,61 +1449,72 @@ def _pad(builder, offset):
 
 
 def _varint_read(builder, node_kind):
-    raw_value = builder.use("__u")
+    raw_value = builder.use("__unsigned")
     return builder.sequence(
-        _port(builder, "p_out", "output"),
-        *_type_lets(builder, "p_out", "ot"),
-        builder.let("zig", builder.field(node_kind, "zigzag")),
+        _port(builder, "port_output", "output"),
+        *_type_lets(builder, "port_output", "output_type"),
+        builder.let("zigzag", builder.field(node_kind, "zigzag")),
         return_code(
             builder,
             snippet(
                 builder,
                 builder.sequence(
                     builder.let(
-                        "__vk",
+                        "__varint_length",
                         dynamic_call(
                             builder,
-                            "iby_varint_size",
+                            "inarybay_varint_size",
                             _here(builder),
-                            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__pos")),
+                            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position")),
                         ),
                     ),
                     builder.if_only(
-                        builder.equal(builder.use("__vk"), builder.number(0)),
-                        throw(builder, "eof", [("needed", usize(builder, builder.number(1)))], builder.use("__pos")),
+                        builder.equal(builder.use("__varint_length"), builder.number(0)),
+                        throw(
+                            builder, "eof", [("needed", usize(builder, builder.number(1)))], builder.use("__position")
+                        ),
                     ),
                     builder.if_only(
-                        builder.not_(dynamic_call(builder, "iby_varint_fits", _here(builder), builder.use("__vk"))),
-                        throw(builder, "varint", (), builder.use("__pos")),
+                        builder.not_(
+                            dynamic_call(
+                                builder, "inarybay_varint_fits", _here(builder), builder.use("__varint_length")
+                            )
+                        ),
+                        throw(builder, "varint", (), builder.use("__position")),
                     ),
-                    builder.let("__u", dynamic_call(builder, "iby_varint_get", _here(builder), builder.use("__vk"))),
-                    _advance(builder, builder.use("__vk")),
+                    builder.let(
+                        "__unsigned",
+                        dynamic_call(builder, "inarybay_varint_get", _here(builder), builder.use("__varint_length")),
+                    ),
+                    _advance(builder, builder.use("__varint_length")),
                     builder.let(
                         "__v",
                         builder.if_else(
-                            builder.module_builder.as_(lower_use(builder, "zig"), module_binding(builder, "t_i1")),
+                            builder.module_builder.as_(
+                                lower_use(builder, "zigzag"), module_binding(builder, "type_i1")
+                            ),
                             wrap(
                                 builder,
                                 builder.module_builder.operator_xor(
                                     wrap(
                                         builder,
                                         builder.module_builder.operator_ushr(raw_value, builder.number(1)),
-                                        module_binding(builder, "t_i64"),
+                                        module_binding(builder, "type_i64"),
                                     ),
                                     builder.module_builder.operator_neg(
                                         wrap(
                                             builder,
                                             builder.module_builder.operator_and(raw_value, builder.number(1)),
-                                            module_binding(builder, "t_i64"),
+                                            module_binding(builder, "type_i64"),
                                         )
                                     ),
                                 ),
-                                lower_use(builder, "ot"),
+                                lower_use(builder, "output_type"),
                             ),
-                            wrap(builder, raw_value, lower_use(builder, "ot")),
+                            wrap(builder, raw_value, lower_use(builder, "output_type")),
                         ),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         ),
@@ -1463,7 +1526,7 @@ def _array_read(builder, node_kind):
     (remaining), or until an element's `stop` is true (that element included)."""
 
     def wrap_elem(value):
-        return _boxed(builder, builder.use("elem_rnet"), value)
+        return _boxed(builder, builder.use("element_root_net"), value)
 
     def code(condition, prelude, wrap):
         return return_code(
@@ -1472,20 +1535,22 @@ def _array_read(builder, node_kind):
                 builder,
                 builder.sequence(
                     *prelude(),
-                    builder.let("__ar", builder.call(lower_use(builder, "lnew"), builder.tuple())),
-                    builder.let("__ai", usize(builder, builder.number(0))),
+                    builder.let("__array", builder.call(lower_use(builder, "list_new"), builder.tuple())),
+                    builder.let("__array_index", usize(builder, builder.number(0))),
                     _loop(
                         builder,
                         "__al",
                         condition(),
-                        builder.let("__ae", _run(builder, "elem", False)),
-                        builder.call(builder.field(builder.use("__ar"), "push"), wrap(builder.use("__ae"))),
+                        builder.let("__array_element", _run(builder, "element", False)),
+                        builder.call(
+                            builder.field(builder.use("__array"), "push"), wrap(builder.use("__array_element"))
+                        ),
                         builder.module_builder.set(
-                            builder.use("__ai"),
-                            builder.module_builder.operator_add(builder.use("__ai"), builder.number(1)),
+                            builder.use("__array_index"),
+                            builder.module_builder.operator_add(builder.use("__array_index"), builder.number(1)),
                         ),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__ar"), False),
+                    _port_assign(builder, "port_output", builder.use("__array"), False),
                 ),
             ),
         )
@@ -1493,11 +1558,11 @@ def _array_read(builder, node_kind):
     def coded(condition, prelude=lambda: []):
         """Host: the elements boxed when the element scope's root net is held as a box (each snippet made once)."""
         return builder.sequence(
-            builder.if_only(_box_has(builder, builder.use("elem_rnet")), code(condition, prelude, wrap_elem)),
+            builder.if_only(_box_has(builder, builder.use("element_root_net")), code(condition, prelude, wrap_elem)),
             code(condition, prelude, lambda value: value),
         )
 
-    stop = builder.module_builder.scope_use_key(lower_use(builder, "stk2"))
+    stop = builder.module_builder.scope_use_key(lower_use(builder, "stop_state_key"))
 
     def until(wrap):
         return return_code(
@@ -1505,44 +1570,48 @@ def _array_read(builder, node_kind):
             snippet(
                 builder,
                 builder.sequence(
-                    builder.let("__ar", builder.call(lower_use(builder, "lnew"), builder.tuple())),
+                    builder.let("__array", builder.call(lower_use(builder, "list_new"), builder.tuple())),
                     _loop(
                         builder,
                         "__al",
                         _true(builder),
-                        builder.module_builder.bind_key(lower_use(builder, "stk2"), _false(builder)),
+                        builder.module_builder.bind_key(lower_use(builder, "stop_state_key"), _false(builder)),
                         builder.let(
-                            "__ae",
+                            "__array_element",
                             constant_call(
                                 builder,
                                 "gen_scope_stop",
                                 lower_use(builder, "codec"),
-                                lower_key(builder, "elem"),
-                                lower_key(builder, "p_stop"),
+                                lower_key(builder, "element"),
+                                lower_key(builder, "port_stop"),
                             ),
                         ),
-                        builder.call(builder.field(builder.use("__ar"), "push"), wrap(builder.use("__ae"))),
+                        builder.call(
+                            builder.field(builder.use("__array"), "push"), wrap(builder.use("__array_element"))
+                        ),
                         builder.if_only(stop, builder.module_builder.return_label("__al")),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__ar"), False),
+                    _port_assign(builder, "port_output", builder.use("__array"), False),
                 ),
             ),
         )
 
     return builder.sequence(
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_output", "output"),
         *_element_lets(builder, _first_element(builder)),
-        _info(builder, "list_of", themodel_ref(builder, "list", builder.use("elem_ref")), "li"),
-        builder.let("lnew", builder.call_method_no_argument(builder.use("li"), "new")),
+        _info(builder, "list_of", themodel_ref(builder, "list", builder.use("element_ref")), "list_info"),
+        builder.let("list_new", builder.call_method_no_argument(builder.use("list_info"), "new")),
         builder.let("mode", builder.field(node_kind, "mode")),
         builder.if_only(
             builder.equal(builder.use("mode"), builder.int_of(0)),
             builder.sequence(
-                _port(builder, "p_len", "len"),
-                *_count_lets(builder, "__cn", _port_value(builder, "p_len", False), "p_len"),
+                _port(builder, "port_length", "len"),
+                *_count_lets(builder, "__count_number", _port_value(builder, "port_length", False), "port_length"),
                 coded(
-                    lambda: builder.module_builder.operator_lt(builder.use("__ai"), builder.use("__an")),
-                    lambda: [_count(builder, "__an", "__cn")],
+                    lambda: builder.module_builder.operator_lt(
+                        builder.use("__array_index"), builder.use("__array_length")
+                    ),
+                    lambda: [_count(builder, "__array_length", "__count_number")],
                 ),
             ),
         ),
@@ -1552,26 +1621,26 @@ def _array_read(builder, node_kind):
                 builder.let("count", builder.field(node_kind, "count")),
                 coded(
                     lambda: builder.module_builder.operator_lt(
-                        builder.use("__ai"), usize(builder, lower_use(builder, "count"))
+                        builder.use("__array_index"), usize(builder, lower_use(builder, "count"))
                     )
                 ),
             ),
         ),
         builder.if_only(
             builder.equal(builder.use("mode"), builder.int_of(2)),
-            coded(lambda: builder.module_builder.operator_lt(builder.use("__pos"), builder.use("__end"))),
+            coded(lambda: builder.module_builder.operator_lt(builder.use("__position"), builder.use("__end"))),
         ),
         builder.let(
-            "p_stop",
+            "port_stop",
             inarybay_call(
                 builder,
                 "port_named",
-                builder.call_method(builder.field(builder.use("elem"), "nodes"), "get", builder.int_of(0)),
+                builder.call_method(builder.field(builder.use("element"), "nodes"), "get", builder.int_of(0)),
                 builder.string("stop"),
             ),
         ),
-        builder.let("stk2", stop_key(builder, builder.field(builder.use("p_stop"), "uid"))),
-        builder.if_only(_box_has(builder, builder.use("elem_rnet")), until(wrap_elem)),
+        builder.let("stop_state_key", stop_key(builder, builder.field(builder.use("port_stop"), "uid"))),
+        builder.if_only(_box_has(builder, builder.use("element_root_net")), until(wrap_elem)),
         until(lambda value: value),
     )
 
@@ -1580,50 +1649,53 @@ def _enum_read(builder):
     """An enum: the variants' tags tested in order, the first matching variant's scope read as the payload (a
     variant carrying nothing has none); for any other tag the default's (its tag node reading the tag from a
     binding the enum makes), or a `tag` error."""
-    tag = _port_value(builder, "p_tag", False)
+    tag = _port_value(builder, "port_tag", False)
 
     # Each link of the chain yields the union value (assigned once after it): the links are staged apart and grafted
     # into each other's branches, which leaves the branches' bindings alone only if nothing is stored in them.
     def wrap_variant(value):
-        return _boxed(builder, builder.use("vs_rnet"), value)
+        return _boxed(builder, builder.use("variants_root_net"), value)
 
     def arm(with_elem, wrap=lambda value: value):
         if not with_elem:
             return _make(builder, builder.tuple())
         return _valued(
-            builder, "__ea", builder.let("__pl", _run(builder, "vs", False)), _make(builder, wrap(builder.use("__pl")))
+            builder,
+            "__enum_assign",
+            builder.let("__payload", _run(builder, "variants", False)),
+            _make(builder, wrap(builder.use("__payload"))),
         )
 
     def default_arm(copy, wrap):
         bind = (
             [
-                builder.let("__tb", tag),
+                builder.let("__tag_bytes", tag),
                 *copy_bytes(
                     builder,
-                    "__tg",
-                    builder.module_builder.field(builder.use("__tb"), module_binding(builder, "vec_data_key")),
-                    builder.field(builder.use("__tb"), "len"),
+                    "__tag",
+                    builder.module_builder.field(builder.use("__tag_bytes"), module_binding(builder, "vec_data_key")),
+                    builder.field(builder.use("__tag_bytes"), "len"),
                 ),
             ]
             if copy
-            else [builder.let("__tg", tag)]
+            else [builder.let("__tag", tag)]
         )
         return _valued(
             builder,
-            "__ea",
+            "__enum_assign",
             *bind,
-            builder.module_builder.bind_key(lower_use(builder, "tgk"), builder.use("__tg")),
-            builder.let("__pl", _run(builder, "vs", False)),
-            _make(builder, wrap(builder.use("__pl"))),
+            builder.module_builder.bind_key(lower_use(builder, "tag_state_key"), builder.use("__tag")),
+            builder.let("__payload", _run(builder, "variants", False)),
+            _make(builder, wrap(builder.use("__payload"))),
         )
 
     def by_box(boxed, plain):
         """Host: `boxed` when the variant's scope root net is held as a box, else `plain`."""
-        return builder.if_else(_box_has(builder, builder.use("vs_rnet")), boxed, plain)
+        return builder.if_else(_box_has(builder, builder.use("variants_root_net")), boxed, plain)
 
     return builder.sequence(
-        _port(builder, "p_tag", "tag"),
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_tag", "tag"),
+        _port(builder, "port_output", "output"),
         builder.let("rest", builder.list_new(builder.module_builder.types_code_value())),
         builder.if_else(
             builder.module_builder.operator_gt(
@@ -1631,13 +1703,17 @@ def _enum_read(builder):
             ),
             builder.sequence(
                 builder.let(
-                    "d", builder.call_method(builder.field(builder.use("node"), "default"), "get", builder.int_of(0))
+                    "default_entry",
+                    builder.call_method(builder.field(builder.use("node"), "default"), "get", builder.int_of(0)),
                 ),
-                *_element_lets(builder, builder.field(builder.use("d"), "element"), "vs"),
-                builder.let("vh", builder.field(builder.use("d"), "variant")),
-                builder.let("tgk", tag_key(builder, builder.field(builder.field(builder.use("d"), "dummy"), "uid"))),
+                *_element_lets(builder, builder.field(builder.use("default_entry"), "element"), "variants"),
+                builder.let("variant_handle", builder.field(builder.use("default_entry"), "variant")),
+                builder.let(
+                    "tag_state_key",
+                    tag_key(builder, builder.field(builder.field(builder.use("default_entry"), "dummy"), "uid")),
+                ),
                 builder.if_else(
-                    is_byte_vec(builder, inarybay_call(builder, "net_of", builder.use("p_tag"))),
+                    is_byte_vec(builder, inarybay_call(builder, "net_of", builder.use("port_tag"))),
                     by_box(
                         builder.push(builder.use("rest"), snippet(builder, default_arm(True, wrap_variant))),
                         builder.push(builder.use("rest"), snippet(builder, default_arm(True, lambda value: value))),
@@ -1648,32 +1724,35 @@ def _enum_read(builder):
                     ),
                 ),
             ),
-            builder.push(builder.use("rest"), snippet(builder, throw(builder, "tag", (), builder.use("__pos")))),
+            builder.push(builder.use("rest"), snippet(builder, throw(builder, "tag", (), builder.use("__position")))),
         ),
         # the variants checked in order: the chain is built from the last
         builder.let("vars", builder.field(builder.use("node"), "variants")),
         builder.let(
-            "vi", builder.module_builder.operator_sub(builder.field(builder.use("vars"), "len"), builder.int_of(1))
+            "variable_index",
+            builder.module_builder.operator_sub(builder.field(builder.use("vars"), "len"), builder.int_of(1)),
         ),
         _host_loop(
             builder,
             "__vl",
-            builder.module_builder.operator_ge(builder.use("vi"), builder.int_of(0)),
-            builder.let("vr", builder.call_method(builder.use("vars"), "get", builder.use("vi"))),
-            builder.let("vh", builder.field(builder.use("vr"), "variant")),
-            builder.let("condl", builder.list_new(builder.module_builder.types_code_value())),
+            builder.module_builder.operator_ge(builder.use("variable_index"), builder.int_of(0)),
+            builder.let("variable", builder.call_method(builder.use("vars"), "get", builder.use("variable_index"))),
+            builder.let("variant_handle", builder.field(builder.use("variable"), "variant")),
+            builder.let("conditions", builder.list_new(builder.module_builder.types_code_value())),
             by_constant_value(
                 builder,
-                builder.field(builder.use("vr"), "tag"),
+                builder.field(builder.use("variable"), "tag"),
                 lambda kind: builder.sequence(
-                    *_literals(builder, kind, builder.use("vi")),
-                    builder.push(builder.use("condl"), snippet(builder, _constant_condition(builder, kind, tag))),
+                    *_literals(builder, kind, builder.use("variable_index")),
+                    builder.push(builder.use("conditions"), snippet(builder, _constant_condition(builder, kind, tag))),
                 ),
             ),
-            builder.let("cond", builder.call_method(builder.use("condl"), "get", builder.int_of(0))),
+            builder.let("condition", builder.call_method(builder.use("conditions"), "get", builder.int_of(0))),
             builder.let("tail", builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
             builder.if_else(
-                builder.equal(builder.field(builder.field(builder.use("vr"), "element"), "len"), builder.int_of(0)),
+                builder.equal(
+                    builder.field(builder.field(builder.use("variable"), "element"), "len"), builder.int_of(0)
+                ),
                 builder.call_method(
                     builder.use("rest"),
                     "set",
@@ -1682,7 +1761,9 @@ def _enum_read(builder):
                         snippet(
                             builder,
                             builder.if_else(
-                                graft(builder, builder.use("cond")), arm(False), graft(builder, builder.use("tail"))
+                                graft(builder, builder.use("condition")),
+                                arm(False),
+                                graft(builder, builder.use("tail")),
                             ),
                         ),
                     ),
@@ -1690,8 +1771,10 @@ def _enum_read(builder):
                 builder.sequence(
                     *_element_lets(
                         builder,
-                        builder.call_method(builder.field(builder.use("vr"), "element"), "get", builder.int_of(0)),
-                        "vs",
+                        builder.call_method(
+                            builder.field(builder.use("variable"), "element"), "get", builder.int_of(0)
+                        ),
+                        "variants",
                     ),
                     by_box(
                         builder.call_method(
@@ -1702,7 +1785,7 @@ def _enum_read(builder):
                                 snippet(
                                     builder,
                                     builder.if_else(
-                                        graft(builder, builder.use("cond")),
+                                        graft(builder, builder.use("condition")),
                                         arm(True, wrap_variant),
                                         graft(builder, builder.use("tail")),
                                     ),
@@ -1717,7 +1800,7 @@ def _enum_read(builder):
                                 snippet(
                                     builder,
                                     builder.if_else(
-                                        graft(builder, builder.use("cond")),
+                                        graft(builder, builder.use("condition")),
                                         arm(True),
                                         graft(builder, builder.use("tail")),
                                     ),
@@ -1728,7 +1811,8 @@ def _enum_read(builder):
                 ),
             ),
             builder.module_builder.set(
-                builder.use("vi"), builder.module_builder.operator_sub(builder.use("vi"), builder.int_of(1))
+                builder.use("variable_index"),
+                builder.module_builder.operator_sub(builder.use("variable_index"), builder.int_of(1)),
             ),
         ),
         builder.let("chain", builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
@@ -1737,8 +1821,8 @@ def _enum_read(builder):
             snippet(
                 builder,
                 builder.sequence(
-                    builder.let("__u", graft(builder, builder.use("chain"))),
-                    _port_assign(builder, "p_out", builder.use("__u"), False),
+                    builder.let("__unsigned", graft(builder, builder.use("chain"))),
+                    _port_assign(builder, "port_output", builder.use("__unsigned"), False),
                 ),
             ),
         ),
@@ -1746,11 +1830,11 @@ def _enum_read(builder):
 
 
 def _region(builder, length_expr, seeks):
-    """Snippet lets entering an isolated region of `length_expr` bytes at `__pos` (its stream root's region; `seeks`:
-    it seeks from its end, so it tracks how far before its end a positioned region reached)."""
+    """Snippet lets entering an isolated region of `length_expr` bytes at `__position` (its stream root's region;
+    `seeks`: it seeks from its end, so it tracks how far before its end a positioned region reached)."""
     return [
-        builder.let("__end", builder.module_builder.operator_add(builder.use("__pos"), length_expr)),
-        builder.let("__rbase", builder.use("__pos")),
+        builder.let("__end", builder.module_builder.operator_add(builder.use("__position"), length_expr)),
+        builder.let("__root_base", builder.use("__position")),
         *([builder.let("__tail", usize(builder, builder.number(0)))] if seeks else []),
     ]
 
@@ -1760,7 +1844,7 @@ def _sized_read(builder):
     `unconsumed` error unless it consumed all of them (a positioned region read from the end counts)."""
 
     def code(seeks):
-        consumed = builder.module_builder.operator_sub(builder.use("__pos"), builder.use("__s0"))
+        consumed = builder.module_builder.operator_sub(builder.use("__position"), builder.use("__segment_start"))
         if seeks:
             consumed = builder.module_builder.operator_add(consumed, builder.use("__tail"))
         return return_code(
@@ -1768,44 +1852,44 @@ def _sized_read(builder):
             snippet(
                 builder,
                 builder.sequence(
-                    _count(builder, "__n", "__cn"),
+                    _count(builder, "__n", "__count_number"),
                     _eof_check(builder, builder.use("__n")),
-                    builder.let("__s0", builder.use("__pos")),
+                    builder.let("__segment_start", builder.use("__position")),
                     builder.let(
-                        "__sz",
+                        "__size",
                         _valued(
                             builder,
-                            "__szb",
+                            "__size_bytes",
                             *_region(builder, builder.use("__n"), seeks),
-                            builder.let("__x", _run(builder, "elem", False)),
-                            builder.let("__c", consumed),
+                            builder.let("__x", _run(builder, "element", False)),
+                            builder.let("__consumed", consumed),
                             builder.if_only(
-                                builder.not_(builder.equal(builder.use("__c"), builder.use("__n"))),
+                                builder.not_(builder.equal(builder.use("__consumed"), builder.use("__n"))),
                                 throw(
                                     builder,
                                     "unconsumed",
-                                    [("consumed", builder.use("__c")), ("len", builder.use("__n"))],
-                                    builder.use("__s0"),
+                                    [("consumed", builder.use("__consumed")), ("len", builder.use("__n"))],
+                                    builder.use("__segment_start"),
                                 ),
                             ),
-                            taken(builder, builder.use("__x"), "elem_t"),
+                            taken(builder, builder.use("__x"), "element_type"),
                         ),
                     ),
                     builder.module_builder.set(
-                        builder.use("__pos"),
-                        builder.module_builder.operator_add(builder.use("__s0"), builder.use("__n")),
+                        builder.use("__position"),
+                        builder.module_builder.operator_add(builder.use("__segment_start"), builder.use("__n")),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__sz"), False),
+                    _port_assign(builder, "port_output", builder.use("__size"), False),
                 ),
             ),
         )
 
     return builder.sequence(
-        _port(builder, "p_len", "len"),
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_length", "len"),
+        _port(builder, "port_output", "output"),
         *_element_lets(builder, _first_element(builder)),
-        *_count_lets(builder, "__cn", _port_value(builder, "p_len", False), "p_len"),
-        builder.if_else(inarybay_call(builder, "seeks_from_end", builder.use("elem")), code(True), code(False)),
+        *_count_lets(builder, "__count_number", _port_value(builder, "port_length", False), "port_length"),
+        builder.if_else(inarybay_call(builder, "seeks_from_end", builder.use("element")), code(True), code(False)),
     )
 
 
@@ -1814,64 +1898,71 @@ def _at_read(builder, node_kind):
     end) or before its end (a `before_start` error past its start), the position restored after."""
 
     def code(end, isolated):
-        statements = [_count(builder, "__p0", "__cn")]
+        statements = [_count(builder, "__position_initial", "__count_number")]
         if end:
             if isolated:
                 statements.append(
                     builder.if_only(
-                        builder.module_builder.operator_gt(builder.use("__p0"), builder.use("__tail")),
-                        builder.module_builder.set(builder.use("__tail"), builder.use("__p0")),
+                        builder.module_builder.operator_gt(builder.use("__position_initial"), builder.use("__tail")),
+                        builder.module_builder.set(builder.use("__tail"), builder.use("__position_initial")),
                     )
                 )
             statements += [
                 builder.if_only(
                     builder.module_builder.operator_gt(
-                        builder.use("__p0"),
-                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__rbase")),
+                        builder.use("__position_initial"),
+                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__root_base")),
                     ),
-                    throw(builder, "before_start", [("distance", builder.use("__p0"))], builder.use("__pos")),
+                    throw(
+                        builder,
+                        "before_start",
+                        [("distance", builder.use("__position_initial"))],
+                        builder.use("__position"),
+                    ),
                 ),
                 builder.let(
                     "__p",
                     builder.module_builder.operator_sub(
-                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__rbase")),
-                        builder.use("__p0"),
+                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__root_base")),
+                        builder.use("__position_initial"),
                     ),
                 ),
             ]
         else:
             statements += [
-                builder.let("__p", builder.use("__p0")),
+                builder.let("__p", builder.use("__position_initial")),
                 builder.if_only(
                     builder.module_builder.operator_gt(
                         builder.use("__p"),
-                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__rbase")),
+                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__root_base")),
                     ),
-                    throw(builder, "eof", [("needed", builder.use("__p"))], builder.use("__pos")),
+                    throw(builder, "eof", [("needed", builder.use("__p"))], builder.use("__position")),
                 ),
             ]
         statements += [
-            builder.let("__saved", builder.use("__pos")),
+            builder.let("__saved", builder.use("__position")),
             builder.module_builder.set(
-                builder.use("__pos"), builder.module_builder.operator_add(builder.use("__rbase"), builder.use("__p"))
+                builder.use("__position"),
+                builder.module_builder.operator_add(builder.use("__root_base"), builder.use("__p")),
             ),
-            builder.let("__x", _run(builder, "elem", False)),
-            builder.module_builder.set(builder.use("__pos"), builder.use("__saved")),
-            _port_assign(builder, "p_out", builder.use("__x"), False),
+            builder.let("__x", _run(builder, "element", False)),
+            builder.module_builder.set(builder.use("__position"), builder.use("__saved")),
+            _port_assign(builder, "port_output", builder.use("__x"), False),
         ]
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
 
     return builder.sequence(
-        _port(builder, "p_pos", "pos"),
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_position", "pos"),
+        _port(builder, "port_output", "output"),
         *_element_lets(builder, _first_element(builder)),
-        *_count_lets(builder, "__cn", _port_value(builder, "p_pos", False), "p_pos"),
+        *_count_lets(builder, "__count_number", _port_value(builder, "port_position", False), "port_position"),
         builder.let(
-            "iso", inarybay_call(builder, "is_isolated", inarybay_call(builder, "stream_root", builder.use("scope")))
+            "isolated",
+            inarybay_call(builder, "is_isolated", inarybay_call(builder, "stream_root", builder.use("scope"))),
         ),
         builder.if_else(
             builder.field(node_kind, "end"),
-            builder.if_else(builder.use("iso"), code(True, True), code(True, False)),
+            builder.if_else(builder.use("isolated"), code(True, True), code(True, False)),
             code(False, False),
         ),
     )
@@ -1885,95 +1976,107 @@ def _scan_read(builder, node_kind):
 
     def code(isolated, seeks):
         statements = [
-            builder.let("__len", builder.module_builder.operator_sub(builder.use("__end"), builder.use("__rbase"))),
             builder.let(
-                "__wst",
+                "__region_length", builder.module_builder.operator_sub(builder.use("__end"), builder.use("__root_base"))
+            ),
+            builder.let(
+                "__write_start",
                 builder.if_else(
                     builder.module_builder.operator_gt(
-                        builder.use("__len"), usize(builder, lower_use(builder, "maxd"))
+                        builder.use("__region_length"), usize(builder, lower_use(builder, "maximum_distance"))
                     ),
                     builder.module_builder.operator_sub(
-                        builder.use("__end"), usize(builder, lower_use(builder, "maxd"))
+                        builder.use("__end"), usize(builder, lower_use(builder, "maximum_distance"))
                     ),
-                    builder.use("__rbase"),
+                    builder.use("__root_base"),
                 ),
             ),
-            builder.let("__wn", builder.module_builder.operator_sub(builder.use("__end"), builder.use("__wst"))),
+            builder.let(
+                "__write_length",
+                builder.module_builder.operator_sub(builder.use("__end"), builder.use("__write_start")),
+            ),
             # whether a match read (`__hit`) and its index in the window (`__found`, read only once one did)
             builder.let("__hit", _false(builder)),
             builder.let("__found", usize(builder, builder.number(0))),
-            builder.let("__next", builder.use("__wn")),
-            builder.let("__val", builder.call(lower_use(builder, "onone"), builder.tuple())),
+            builder.let("__next", builder.use("__write_length")),
+            builder.let("__val", builder.call(lower_use(builder, "option_none"), builder.tuple())),
             _loop(
                 builder,
                 "__scan",
                 builder.not_(builder.use("__hit")),
                 builder.let(
-                    "__i",
+                    "__index",
                     builder.match_of(
                         dynamic_call(
                             builder,
-                            "iby_find_back",
-                            builder.module_builder.operator_add(builder.use("__data"), builder.use("__wst")),
-                            builder.use("__wn"),
+                            "inarybay_find_back",
+                            builder.module_builder.operator_add(builder.use("__data"), builder.use("__write_start")),
+                            builder.use("__write_length"),
                             literal_pointer(builder),
                             signature_length,
                             builder.use("__next"),
                         ),
-                        "__fi",
+                        "__found_index",
                         None,
-                        entry("some", builder.use("__fi")),
+                        entry("some", builder.use("__found_index")),
                         entry("none", builder.module_builder.return_label("__scan")),
                     ),
                 ),
-                builder.module_builder.set(builder.use("__next"), builder.use("__i")),
+                builder.module_builder.set(builder.use("__next"), builder.use("__index")),
                 builder.let(
-                    "__at",
+                    "__at_position",
                     builder.module_builder.operator_add(
-                        builder.module_builder.operator_add(builder.use("__wst"), builder.use("__i")), signature_length
+                        builder.module_builder.operator_add(builder.use("__write_start"), builder.use("__index")),
+                        signature_length,
                     ),
                 ),
                 builder.module_builder.try_catch_finally(
                     builder.sequence(
-                        builder.let("__pos", builder.use("__at")),
+                        builder.let("__position", builder.use("__at_position")),
                         *_region(
                             builder,
-                            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__at")),
+                            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__at_position")),
                             seeks,
                         ),
-                        builder.let("__x", _run(builder, "elem", False)),
+                        builder.let("__x", _run(builder, "element", False)),
                         builder.if_only(
-                            builder.not_(builder.equal(builder.use("__pos"), builder.use("__end"))),
+                            builder.not_(builder.equal(builder.use("__position"), builder.use("__end"))),
                             throw(
                                 builder,
                                 "unconsumed",
                                 [
                                     (
                                         "consumed",
-                                        builder.module_builder.operator_sub(builder.use("__pos"), builder.use("__at")),
+                                        builder.module_builder.operator_sub(
+                                            builder.use("__position"), builder.use("__at_position")
+                                        ),
                                     ),
                                     (
                                         "len",
-                                        builder.module_builder.operator_sub(builder.use("__end"), builder.use("__at")),
+                                        builder.module_builder.operator_sub(
+                                            builder.use("__end"), builder.use("__at_position")
+                                        ),
                                     ),
                                 ],
-                                builder.use("__at"),
+                                builder.use("__at_position"),
                             ),
                         ),
                         builder.module_builder.set(
-                            builder.use("__val"), builder.call(lower_use(builder, "osome"), builder.use("__x"))
+                            builder.use("__val"), builder.call(lower_use(builder, "option_some"), builder.use("__x"))
                         ),
-                        builder.module_builder.set(builder.use("__found"), builder.use("__i")),
+                        builder.module_builder.set(builder.use("__found"), builder.use("__index")),
                         builder.module_builder.set(builder.use("__hit"), _true(builder)),
                     ),
-                    ("__e", module_binding(builder, "err_t"), builder.sequence()),
+                    ("__e", module_binding(builder, "type_error"), builder.sequence()),
                     None,
                 ),
             ),
-            builder.if_only(builder.not_(builder.use("__hit")), throw(builder, "not_found", (), builder.use("__pos"))),
+            builder.if_only(
+                builder.not_(builder.use("__hit")), throw(builder, "not_found", (), builder.use("__position"))
+            ),
         ]
         if isolated:
-            tail = builder.module_builder.operator_sub(builder.use("__wn"), builder.use("__found"))
+            tail = builder.module_builder.operator_sub(builder.use("__write_length"), builder.use("__found"))
             statements.append(
                 builder.if_only(
                     builder.module_builder.operator_gt(tail, builder.use("__tail")),
@@ -1982,36 +2085,37 @@ def _scan_read(builder, node_kind):
             )
         statements += [
             builder.let(
-                "__y",
+                "__yielded",
                 builder.match_of(
                     builder.use("__val"),
-                    "__yv",
+                    "__yielded_value",
                     None,
-                    entry("some", taken(builder, builder.use("__yv"), "elem_t")),
+                    entry("some", taken(builder, builder.use("__yielded_value"), "element_type")),
                     entry("none", trap(builder)),
                 ),
             ),
-            _port_assign(builder, "p_out", builder.use("__y"), False),
+            _port_assign(builder, "port_output", builder.use("__yielded"), False),
         ]
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
 
     return builder.sequence(
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_output", "output"),
         *_element_lets(builder, _first_element(builder)),
-        _info(builder, "option_of", themodel_ref(builder, "option", builder.use("elem_ref")), "oi"),
-        builder.let("osome", builder.call_method_no_argument(builder.use("oi"), "some")),
-        builder.let("onone", builder.call_method_no_argument(builder.use("oi"), "none")),
+        _info(builder, "option_of", themodel_ref(builder, "option", builder.use("element_ref")), "option_info"),
+        builder.let("option_some", builder.call_method_no_argument(builder.use("option_info"), "some")),
+        builder.let("option_none", builder.call_method_no_argument(builder.use("option_info"), "none")),
         *literal_lets(builder, builder.int_of(-1)),
         builder.let(
-            "maxd",
+            "maximum_distance",
             builder.call_method(builder.field(node_kind, "max_distance"), "wrap", builder.module_builder.types_int()),
         ),
         builder.let(
-            "iso", inarybay_call(builder, "is_isolated", inarybay_call(builder, "stream_root", builder.use("scope")))
+            "isolated",
+            inarybay_call(builder, "is_isolated", inarybay_call(builder, "stream_root", builder.use("scope"))),
         ),
-        builder.let("seeks", inarybay_call(builder, "seeks_from_end", builder.use("elem"))),
+        builder.let("seeks", inarybay_call(builder, "seeks_from_end", builder.use("element"))),
         builder.if_else(
-            builder.use("iso"),
+            builder.use("isolated"),
             builder.if_else(builder.use("seeks"), code(True, True), code(True, False)),
             builder.if_else(builder.use("seeks"), code(False, True), code(False, False)),
         ),
@@ -2020,22 +2124,24 @@ def _scan_read(builder, node_kind):
 
 def _object_read(builder, node_kind):
     """An object: its fields' values taken into the struct (one without fields is its type's zero: values.zero)."""
-    field_net = inarybay_call(builder, "net_of", builder.use("fp"))
+    field_net = inarybay_call(builder, "net_of", builder.use("field_port"))
     return object_read(
         builder,
-        builder.use("gr"),
+        builder.use("codec_graph"),
         builder.field(node_kind, "type"),
         lambda: builder.if_else(
             _box_has(builder, field_net),
-            snippet(builder, _boxed(builder, field_net, _port_take(builder, "fp"))),
-            snippet(builder, _port_take(builder, "fp")),
+            snippet(builder, _boxed(builder, field_net, _port_take(builder, "field_port"))),
+            snippet(builder, _port_take(builder, "field_port")),
         ),
-        lambda value: _port_assign(builder, "p_out", value, False),
+        lambda value: _port_assign(builder, "port_output", value, False),
         lambda: snippet(
             builder,
             builder.call(
                 up(builder, builder.field(builder.use("values"), "zero")),
-                builder.lower(builder.call_method(builder.use("gr"), "type", builder.field(node_kind, "type"))),
+                builder.lower(
+                    builder.call_method(builder.use("codec_graph"), "type", builder.field(node_kind, "type"))
+                ),
             ),
         ),
     )
@@ -2045,33 +2151,38 @@ def _int(builder, node_kind, write):
     """An int: reading, its value from its input (whole bytes assembled by endianness, or a bit field), sign-extended
     when signed, at the output's width; writing, its input from its value (whole bytes: the value must fit them; a
     bit field: the assignment checks its width)."""
-    signed = builder.module_builder.as_(lower_use(builder, "signed"), module_binding(builder, "t_i1"))
+    signed = builder.module_builder.as_(lower_use(builder, "signed"), module_binding(builder, "type_i1"))
 
     def width(bytes_):
         return (
-            i32(builder, builder.module_builder.operator_mul(lower_use(builder, "n"), builder.number(8)))
+            i32(builder, builder.module_builder.operator_mul(lower_use(builder, "size"), builder.number(8)))
             if bytes_
-            else i32(builder, lower_use(builder, "n"))
+            else i32(builder, lower_use(builder, "size"))
         )
 
     def read_code(bytes_):
         if bytes_:
             raw = [
-                builder.let("__iv", _port_value(builder, "p_in", False)),
+                builder.let("__int_value", _port_value(builder, "port_input", False)),
                 builder.let(
-                    "__u",
+                    "__unsigned",
                     dynamic_call(
                         builder,
-                        "iby_get_uint",
-                        builder.module_builder.field(builder.use("__iv"), module_binding(builder, "vec_data_key")),
-                        usize(builder, lower_use(builder, "n")),
-                        builder.module_builder.as_(lower_use(builder, "big"), module_binding(builder, "t_i1")),
+                        "inarybay_get_uint",
+                        builder.module_builder.field(
+                            builder.use("__int_value"), module_binding(builder, "vec_data_key")
+                        ),
+                        usize(builder, lower_use(builder, "size")),
+                        builder.module_builder.as_(lower_use(builder, "big"), module_binding(builder, "type_i1")),
                     ),
                 ),
             ]
         else:
             raw = [
-                builder.let("__u", wrap(builder, _port_value(builder, "p_in", False), module_binding(builder, "t_u64")))
+                builder.let(
+                    "__unsigned",
+                    wrap(builder, _port_value(builder, "port_input", False), module_binding(builder, "type_u64")),
+                )
             ]
         return return_code(
             builder,
@@ -2085,70 +2196,78 @@ def _int(builder, node_kind, write):
                             signed,
                             wrap(
                                 builder,
-                                dynamic_call(builder, "iby_sign_extend", builder.use("__u"), width(bytes_)),
-                                lower_use(builder, "ot"),
+                                dynamic_call(builder, "inarybay_sign_extend", builder.use("__unsigned"), width(bytes_)),
+                                lower_use(builder, "output_type"),
                             ),
-                            wrap(builder, builder.use("__u"), lower_use(builder, "ot")),
+                            wrap(builder, builder.use("__unsigned"), lower_use(builder, "output_type")),
                         ),
                     ),
-                    _port_assign(builder, "p_out", builder.use("__v"), False),
+                    _port_assign(builder, "port_output", builder.use("__v"), False),
                 ),
             ),
         )
 
     def write_code(bytes_):
-        value_i64 = wrap(builder, builder.use("__v"), module_binding(builder, "t_i64"))
+        value_i64 = wrap(builder, builder.use("__v"), module_binding(builder, "type_i64"))
         statements = [
-            builder.let("__v", _port_value(builder, "p_out", True)),
+            builder.let("__v", _port_value(builder, "port_output", True)),
             builder.if_only(
-                builder.not_(dynamic_call(builder, "iby_fits", value_i64, width(bytes_), signed)),
+                builder.not_(dynamic_call(builder, "inarybay_fits", value_i64, width(bytes_), signed)),
                 throw(builder, "range", [("value", value_i64), ("bits", width(bytes_))]),
             ),
         ]
         if bytes_:
             statements += [
                 builder.let("__b", bytes_new(builder)),
-                builder.call(builder.field(builder.use("__b"), "zeroed"), usize(builder, lower_use(builder, "n"))),
+                builder.call(builder.field(builder.use("__b"), "zeroed"), usize(builder, lower_use(builder, "size"))),
                 dynamic_call(
                     builder,
-                    "iby_put_uint",
+                    "inarybay_put_uint",
                     builder.module_builder.field(builder.use("__b"), module_binding(builder, "vec_data_key")),
-                    usize(builder, lower_use(builder, "n")),
-                    builder.module_builder.as_(lower_use(builder, "big"), module_binding(builder, "t_i1")),
-                    wrap(builder, builder.use("__v"), module_binding(builder, "t_u64")),
+                    usize(builder, lower_use(builder, "size")),
+                    builder.module_builder.as_(lower_use(builder, "big"), module_binding(builder, "type_i1")),
+                    wrap(builder, builder.use("__v"), module_binding(builder, "type_u64")),
                 ),
-                _port_assign(builder, "p_in", builder.use("__b"), True),
+                _port_assign(builder, "port_input", builder.use("__b"), True),
             ]
         else:
             statements += [
                 builder.let(
-                    "__iv",
+                    "__int_value",
                     wrap(
                         builder,
-                        wrap(builder, builder.use("__v"), module_binding(builder, "t_u64")),
-                        lower_use(builder, "it"),
+                        wrap(builder, builder.use("__v"), module_binding(builder, "type_u64")),
+                        lower_use(builder, "input_type"),
                     ),
                 ),
-                _port_assign(builder, "p_in", builder.use("__iv"), True),
+                _port_assign(builder, "port_input", builder.use("__int_value"), True),
             ]
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
 
     code = write_code if write else read_code
     return builder.sequence(
-        _port(builder, "p_in", "input"),
-        _port(builder, "p_out", "output"),
-        *_type_lets(builder, "p_out", "ot"),
-        *_type_lets(builder, "p_in", "it"),
+        _port(builder, "port_input", "input"),
+        _port(builder, "port_output", "output"),
+        *_type_lets(builder, "port_output", "output_type"),
+        *_type_lets(builder, "port_input", "input_type"),
         builder.let("big", builder.field(node_kind, "big")),
         builder.let("signed", builder.field(node_kind, "signed")),
         builder.match_of(
             builder.call_method(
-                builder.field(inarybay_call(builder, "net_of", builder.use("p_in")), "type"), "get", builder.int_of(0)
+                builder.field(inarybay_call(builder, "net_of", builder.use("port_input")), "type"),
+                "get",
+                builder.int_of(0),
             ),
-            "__it",
+            "__int_type",
             builder.module_builder.panic(builder.string("inarybay-llvm: an int's input must be bytes or bits")),
-            entry("bytes", builder.sequence(builder.let("n", builder.field(builder.use("__it"), "n")), code(True))),
-            entry("bits", builder.sequence(builder.let("n", builder.field(builder.use("__it"), "n")), code(False))),
+            entry(
+                "bytes",
+                builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "n")), code(True)),
+            ),
+            entry(
+                "bits",
+                builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "n")), code(False)),
+            ),
         ),
     )
 
@@ -2157,25 +2276,27 @@ def _float(builder, node_kind, write):
     """A float: the IEEE 754 bits of its 4 or 8 bytes by endianness."""
 
     def code(size):
-        get, put = ("iby_get_f64", "iby_put_f64") if size == 8 else ("iby_get_f32", "iby_put_f32")
-        big = builder.module_builder.as_(lower_use(builder, "big"), module_binding(builder, "t_i1"))
+        get, put = ("inarybay_get_f64", "inarybay_put_f64") if size == 8 else ("inarybay_get_f32", "inarybay_put_f32")
+        big = builder.module_builder.as_(lower_use(builder, "big"), module_binding(builder, "type_i1"))
         if not write:
             statements = [
-                builder.let("__iv", _port_value(builder, "p_in", False)),
+                builder.let("__int_value", _port_value(builder, "port_input", False)),
                 builder.let(
                     "__v",
                     dynamic_call(
                         builder,
                         get,
-                        builder.module_builder.field(builder.use("__iv"), module_binding(builder, "vec_data_key")),
+                        builder.module_builder.field(
+                            builder.use("__int_value"), module_binding(builder, "vec_data_key")
+                        ),
                         big,
                     ),
                 ),
-                _port_assign(builder, "p_out", builder.use("__v"), False),
+                _port_assign(builder, "port_output", builder.use("__v"), False),
             ]
         else:
             statements = [
-                builder.let("__fv", _port_value(builder, "p_out", True)),
+                builder.let("__field_value", _port_value(builder, "port_output", True)),
                 builder.let("__b", bytes_new(builder)),
                 builder.call(builder.field(builder.use("__b"), "zeroed"), usize(builder, builder.number(size))),
                 dynamic_call(
@@ -2183,26 +2304,28 @@ def _float(builder, node_kind, write):
                     put,
                     builder.module_builder.field(builder.use("__b"), module_binding(builder, "vec_data_key")),
                     big,
-                    builder.use("__fv"),
+                    builder.use("__field_value"),
                 ),
-                _port_assign(builder, "p_in", builder.use("__b"), True),
+                _port_assign(builder, "port_input", builder.use("__b"), True),
             ]
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
 
     return builder.sequence(
-        _port(builder, "p_in", "bytes"),
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_input", "bytes"),
+        _port(builder, "port_output", "output"),
         builder.let("big", builder.field(node_kind, "big")),
         builder.match_of(
             builder.call_method(
-                builder.field(inarybay_call(builder, "net_of", builder.use("p_in")), "type"), "get", builder.int_of(0)
+                builder.field(inarybay_call(builder, "net_of", builder.use("port_input")), "type"),
+                "get",
+                builder.int_of(0),
             ),
-            "__ft",
+            "__float_type",
             builder.module_builder.panic(builder.string("inarybay-llvm: a float's input must be 4 or 8 bytes")),
             entry(
                 "bytes",
                 builder.if_else(
-                    builder.equal(builder.field(builder.use("__ft"), "n"), builder.int_of(4)), code(4), code(8)
+                    builder.equal(builder.field(builder.use("__float_type"), "n"), builder.int_of(4)), code(4), code(8)
                 ),
             ),
         ),
@@ -2213,60 +2336,67 @@ def _float(builder, node_kind, write):
 
 
 def _write_arms(builder):
-    node_kind = builder.use("__k")
+    node_kind = builder.use("__kind_payload")
 
     def return_snippet(*statements):
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
 
-    new_writer = builder.let("__w2", bytes_new(builder))
+    new_writer = builder.let("__writer_inner", bytes_new(builder))
     return [
         (
             "dynamic_bytes",
             builder.sequence(
-                _port(builder, "p_len", "len"),
-                _port(builder, "p_out", "output"),
-                *_length_lets(builder, "p_len"),
+                _port(builder, "port_length", "len"),
+                _port(builder, "port_output", "output"),
+                *_length_lets(builder, "port_length"),
                 with_length(
-                    builder, [], _checked_length(builder, builder.field(_port_value(builder, "p_out", True), "len"))
+                    builder,
+                    [],
+                    _checked_length(builder, builder.field(_port_value(builder, "port_output", True), "len")),
                 ),
             ),
         ),
         (
             "varint",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                builder.let("zig", builder.field(node_kind, "zigzag")),
+                _port(builder, "port_output", "output"),
+                builder.let("zigzag", builder.field(node_kind, "zigzag")),
                 return_snippet(
                     builder.let(
-                        "__x", wrap(builder, _port_value(builder, "p_out", True), module_binding(builder, "t_i64"))
+                        "__x",
+                        wrap(builder, _port_value(builder, "port_output", True), module_binding(builder, "type_i64")),
                     ),
                     builder.let(
-                        "__u",
+                        "__unsigned",
                         builder.if_else(
-                            builder.module_builder.as_(lower_use(builder, "zig"), module_binding(builder, "t_i1")),
+                            builder.module_builder.as_(
+                                lower_use(builder, "zigzag"), module_binding(builder, "type_i1")
+                            ),
                             wrap(
                                 builder,
                                 builder.module_builder.operator_xor(
                                     builder.module_builder.operator_shl(builder.use("__x"), builder.number(1)),
                                     builder.module_builder.operator_shr(builder.use("__x"), builder.number(63)),
                                 ),
-                                module_binding(builder, "t_u64"),
+                                module_binding(builder, "type_u64"),
                             ),
-                            wrap(builder, builder.use("__x"), module_binding(builder, "t_u64")),
+                            wrap(builder, builder.use("__x"), module_binding(builder, "type_u64")),
                         ),
                     ),
-                    builder.let("__vb", bytes_new(builder)),
+                    builder.let("__varint_bytes", bytes_new(builder)),
                     builder.call(
-                        builder.field(builder.use("__vb"), "zeroed"),
-                        dynamic_call(builder, "iby_varint_len", builder.use("__u")),
+                        builder.field(builder.use("__varint_bytes"), "zeroed"),
+                        dynamic_call(builder, "inarybay_varint_length", builder.use("__unsigned")),
                     ),
                     dynamic_call(
                         builder,
-                        "iby_varint_put",
-                        builder.module_builder.field(builder.use("__vb"), module_binding(builder, "vec_data_key")),
-                        builder.use("__u"),
+                        "inarybay_varint_put",
+                        builder.module_builder.field(
+                            builder.use("__varint_bytes"), module_binding(builder, "vec_data_key")
+                        ),
+                        builder.use("__unsigned"),
                     ),
-                    _segment_append(builder, builder.use("__vb")),
+                    _segment_append(builder, builder.use("__varint_bytes")),
                 ),
             ),
         ),
@@ -2275,36 +2405,40 @@ def _write_arms(builder):
         (
             "option",
             builder.sequence(
-                _port(builder, "p_present", "present"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_present", "present"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
                 # matched in place (the option is left as it is), the payload bound by the root's name (through its
                 # box when the element scope's root net is held as one)
                 builder.if_only(
-                    _box_has(builder, builder.use("elem_rnet")),
+                    _box_has(builder, builder.use("element_root_net")),
                     return_snippet(
                         builder.module_builder.match_of(
-                            _port_value(builder, "p_out", True),
-                            builder.module_builder.string("__ob0"),
+                            _port_value(builder, "port_output", True),
+                            builder.module_builder.string("__output_bytes_start"),
                             [
                                 (
                                     builder.module_builder.string("some"),
                                     builder.sequence(
                                         builder.module_builder.bind_key(
-                                            lower_use(builder, "elem_rk"),
-                                            _unboxed(builder, builder.use("elem_rnet"), builder.use("__ob0")),
+                                            lower_use(builder, "element_root_key"),
+                                            _unboxed(
+                                                builder,
+                                                builder.use("element_root_net"),
+                                                builder.use("__output_bytes_start"),
+                                            ),
                                         ),
-                                        builder.let("__ob", _run(builder, "elem", True)),
-                                        _segment_append(builder, builder.use("__ob")),
-                                        builder.let("__pr", _true(builder)),
-                                        _port_assign(builder, "p_present", builder.use("__pr"), True),
+                                        builder.let("__output_bytes", _run(builder, "element", True)),
+                                        _segment_append(builder, builder.use("__output_bytes")),
+                                        builder.let("__present", _true(builder)),
+                                        _port_assign(builder, "port_present", builder.use("__present"), True),
                                     ),
                                 ),
                                 (
                                     builder.module_builder.string("none"),
                                     builder.sequence(
-                                        builder.let("__pr", _false(builder)),
-                                        _port_assign(builder, "p_present", builder.use("__pr"), True),
+                                        builder.let("__present", _false(builder)),
+                                        _port_assign(builder, "port_present", builder.use("__present"), True),
                                     ),
                                 ),
                             ],
@@ -2314,23 +2448,23 @@ def _write_arms(builder):
                 ),
                 return_snippet(
                     builder.module_builder.match_of(
-                        _port_value(builder, "p_out", True),
-                        lower_use(builder, "elem_rk"),
+                        _port_value(builder, "port_output", True),
+                        lower_use(builder, "element_root_key"),
                         [
                             (
                                 builder.module_builder.string("some"),
                                 builder.sequence(
-                                    builder.let("__ob", _run(builder, "elem", True)),
-                                    _segment_append(builder, builder.use("__ob")),
-                                    builder.let("__pr", _true(builder)),
-                                    _port_assign(builder, "p_present", builder.use("__pr"), True),
+                                    builder.let("__output_bytes", _run(builder, "element", True)),
+                                    _segment_append(builder, builder.use("__output_bytes")),
+                                    builder.let("__present", _true(builder)),
+                                    _port_assign(builder, "port_present", builder.use("__present"), True),
                                 ),
                             ),
                             (
                                 builder.module_builder.string("none"),
                                 builder.sequence(
-                                    builder.let("__pr", _false(builder)),
-                                    _port_assign(builder, "p_present", builder.use("__pr"), True),
+                                    builder.let("__present", _false(builder)),
+                                    _port_assign(builder, "port_present", builder.use("__present"), True),
                                 ),
                             ),
                         ],
@@ -2342,70 +2476,72 @@ def _write_arms(builder):
         (
             "sized",
             builder.sequence(
-                _port(builder, "p_len", "len"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_length", "len"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
-                _root_port(builder, "elem", "p_out"),
-                *_length_lets(builder, "p_len"),
+                _root_port(builder, "element", "port_output"),
+                *_length_lets(builder, "port_length"),
                 with_length(
                     builder,
                     [
-                        builder.let("__sb", _run(builder, "elem", True)),
-                        builder.let("__sn", builder.field(builder.use("__sb"), "len")),
-                        _segment_append(builder, builder.use("__sb")),
+                        builder.let("__string_byte", _run(builder, "element", True)),
+                        builder.let("__string_length", builder.field(builder.use("__string_byte"), "len")),
+                        _segment_append(builder, builder.use("__string_byte")),
                     ],
-                    _checked_length(builder, builder.use("__sn")),
+                    _checked_length(builder, builder.use("__string_length")),
                 ),
             ),
         ),
         (
             "captured",
             builder.sequence(
-                _port(builder, "p_bytes", "bytes"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_bytes", "bytes"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
-                _root_port(builder, "elem", "p_out"),
+                _root_port(builder, "element", "port_output"),
                 return_snippet(
-                    builder.let("__cb", _run(builder, "elem", True)),
+                    builder.let("__element_output", _run(builder, "element", True)),
                     *copy_bytes(
                         builder,
-                        "__cc",
-                        builder.module_builder.field(builder.use("__cb"), module_binding(builder, "vec_data_key")),
-                        builder.field(builder.use("__cb"), "len"),
+                        "__copy_code",
+                        builder.module_builder.field(
+                            builder.use("__element_output"), module_binding(builder, "vec_data_key")
+                        ),
+                        builder.field(builder.use("__element_output"), "len"),
                     ),
-                    _segment_append(builder, builder.use("__cb")),
-                    _port_assign(builder, "p_bytes", builder.use("__cc"), True),
+                    _segment_append(builder, builder.use("__element_output")),
+                    _port_assign(builder, "port_bytes", builder.use("__copy_code"), True),
                 ),
             ),
         ),
         (
             "at",
             builder.sequence(
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
-                _root_port(builder, "elem", "p_out"),
+                _root_port(builder, "element", "port_output"),
                 return_snippet(
-                    builder.let("__ab", _run(builder, "elem", True)),
-                    _segment_append(builder, builder.use("__ab")),
+                    builder.let("__array_bytes", _run(builder, "element", True)),
+                    _segment_append(builder, builder.use("__array_bytes")),
                 ),
             ),
         ),
         (
             "scan_back",
             builder.sequence(
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_output", "output"),
                 *_element_lets(builder, _first_element(builder)),
                 *literal_lets(builder, builder.int_of(-1)),
-                _root_port(builder, "elem", "p_out"),
+                _root_port(builder, "element", "port_output"),
                 return_snippet(
-                    builder.let("__eb", _run(builder, "elem", True)),
+                    builder.let("__element_bytes", _run(builder, "element", True)),
                     *_append(
                         builder,
-                        field(builder, state(builder), "ssk"),
+                        field(builder, state(builder), "segment_slot_key"),
                         literal_pointer(builder),
                         literal_length(builder),
                     ),
-                    _segment_append(builder, builder.use("__eb")),
+                    _segment_append(builder, builder.use("__element_bytes")),
                 ),
             ),
         ),
@@ -2413,19 +2549,19 @@ def _write_arms(builder):
             "call",
             builder.sequence(
                 builder.let(
-                    "fn_write",
-                    builder.call_method(builder.use("codec"), "pwrite", builder.field(node_kind, "procedure")),
+                    "function_write",
+                    builder.call_method(builder.use("codec"), "procedure_write", builder.field(node_kind, "procedure")),
                 ),
                 return_snippet(
-                    builder.let("__w2", _function_call(builder, "fn_write", "call_write")),
-                    _segment_append(builder, builder.use("__w2")),
+                    builder.let("__writer_inner", _function_call(builder, "function_write", "call_write")),
+                    _segment_append(builder, builder.use("__writer_inner")),
                 ),
             ),
         ),
         (
             "serial_custom",
             builder.sequence(
-                *_function_lets(builder, "fn_write", builder.field(node_kind, "write"), "serial_write"),
+                *_function_lets(builder, "function_write", builder.field(node_kind, "write"), "serial_write"),
                 builder.if_else(
                     builder.equal(
                         builder.field(inarybay_call(builder, "inputs_of", builder.use("node")), "len"),
@@ -2433,14 +2569,14 @@ def _write_arms(builder):
                     ),
                     return_snippet(
                         new_writer,
-                        _function_call(builder, "fn_write", "serial_write"),
-                        _segment_append(builder, builder.use("__w2")),
+                        _function_call(builder, "function_write", "serial_write"),
+                        _segment_append(builder, builder.use("__writer_inner")),
                     ),
                     return_snippet(
                         new_writer,
-                        builder.let("__res", _function_call(builder, "fn_write", "serial_write")),
+                        builder.let("__res", _function_call(builder, "function_write", "serial_write")),
                         _results(builder, builder.use("__res")),
-                        _segment_append(builder, builder.use("__w2")),
+                        _segment_append(builder, builder.use("__writer_inner")),
                     ),
                 ),
             ),
@@ -2448,15 +2584,15 @@ def _write_arms(builder):
         (
             "custom",
             builder.sequence(
-                *_function_lets(builder, "fn_write", builder.field(node_kind, "write"), "custom_write"),
+                *_function_lets(builder, "function_write", builder.field(node_kind, "write"), "custom_write"),
                 builder.if_else(
                     builder.equal(
                         builder.field(inarybay_call(builder, "inputs_of", builder.use("node")), "len"),
                         builder.int_of(0),
                     ),
-                    return_snippet(_function_call(builder, "fn_write", "custom_write")),
+                    return_snippet(_function_call(builder, "function_write", "custom_write")),
                     return_snippet(
-                        builder.let("__res", _function_call(builder, "fn_write", "custom_write")),
+                        builder.let("__res", _function_call(builder, "function_write", "custom_write")),
                         _results(builder, builder.use("__res")),
                     ),
                 ),
@@ -2465,26 +2601,26 @@ def _write_arms(builder):
         (
             "derive",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                *_function_lets(builder, "fn_code", builder.field(node_kind, "code"), "derive_write"),
+                _port(builder, "port_output", "output"),
+                *_function_lets(builder, "function_code", builder.field(node_kind, "code"), "derive_write"),
                 return_snippet(
-                    builder.let("__v", _function_call(builder, "fn_code", "derive_write")),
-                    _port_assign(builder, "p_out", builder.use("__v"), True),
+                    builder.let("__v", _function_call(builder, "function_code", "derive_write")),
+                    _port_assign(builder, "port_output", builder.use("__v"), True),
                 ),
             ),
         ),
         (
             "computed",
             builder.sequence(
-                *_function_lets(builder, "fn_compute", builder.field(node_kind, "compute"), "computed_compute"),
+                *_function_lets(builder, "function_compute", builder.field(node_kind, "compute"), "computed_compute"),
                 builder.if_else(
                     builder.equal(
                         builder.field(inarybay_call(builder, "inputs_of", builder.use("node")), "len"),
                         builder.int_of(0),
                     ),
-                    return_snippet(_function_call(builder, "fn_compute", "computed_compute")),
+                    return_snippet(_function_call(builder, "function_compute", "computed_compute")),
                     return_snippet(
-                        builder.let("__res", _function_call(builder, "fn_compute", "computed_compute")),
+                        builder.let("__res", _function_call(builder, "function_compute", "computed_compute")),
                         _results(builder, builder.use("__res")),
                     ),
                 ),
@@ -2493,16 +2629,16 @@ def _write_arms(builder):
         (
             "const_",
             builder.sequence(
-                _port(builder, "p_in", "input"),
-                *_type_lets(builder, "p_in", "cty"),
+                _port(builder, "port_input", "input"),
+                *_type_lets(builder, "port_input", "context_type"),
                 by_constant_value(
                     builder,
                     builder.field(node_kind, "value"),
                     lambda kind: builder.sequence(
                         *_literals(builder, kind, builder.int_of(-1)),
                         return_snippet(
-                            builder.let("__cv", _constant_value(builder, kind, "cty")),
-                            _port_assign(builder, "p_in", builder.use("__cv"), True),
+                            builder.let("__copied", _constant_value(builder, kind, "context_type")),
+                            _port_assign(builder, "port_input", builder.use("__copied"), True),
                         ),
                     ),
                 ),
@@ -2513,19 +2649,19 @@ def _write_arms(builder):
         (
             "bool_",
             builder.sequence(
-                _port(builder, "p_in", "int"),
-                _port(builder, "p_out", "output"),
-                *_type_lets(builder, "p_in", "it"),
+                _port(builder, "port_input", "int"),
+                _port(builder, "port_output", "output"),
+                *_type_lets(builder, "port_input", "input_type"),
                 return_snippet(
                     builder.let(
-                        "__iv",
+                        "__int_value",
                         builder.if_else(
-                            _port_value(builder, "p_out", True),
-                            builder.module_builder.as_(builder.number(1), lower_use(builder, "it")),
-                            builder.module_builder.as_(builder.number(0), lower_use(builder, "it")),
+                            _port_value(builder, "port_output", True),
+                            builder.module_builder.as_(builder.number(1), lower_use(builder, "input_type")),
+                            builder.module_builder.as_(builder.number(0), lower_use(builder, "input_type")),
                         ),
                     ),
-                    _port_assign(builder, "p_in", builder.use("__iv"), True),
+                    _port_assign(builder, "port_input", builder.use("__int_value"), True),
                 ),
             ),
         ),
@@ -2533,18 +2669,18 @@ def _write_arms(builder):
         (
             "string_utf8",
             builder.sequence(
-                _port(builder, "p_in", "bytes"),
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_input", "bytes"),
+                _port(builder, "port_output", "output"),
                 return_snippet(
                     *copy_bytes(
                         builder,
-                        "__sb",
+                        "__string_byte",
                         builder.module_builder.field(
-                            _port_value(builder, "p_out", True), module_binding(builder, "vec_data_key")
+                            _port_value(builder, "port_output", True), module_binding(builder, "vec_data_key")
                         ),
-                        builder.field(_port_value(builder, "p_out", True), "len"),
+                        builder.field(_port_value(builder, "port_output", True), "len"),
                     ),
-                    _port_assign(builder, "p_in", builder.use("__sb"), True),
+                    _port_assign(builder, "port_input", builder.use("__string_byte"), True),
                 ),
             ),
         ),
@@ -2553,24 +2689,25 @@ def _write_arms(builder):
 
 def _array_write(builder, node_kind):
     """An array: each element's scope written in order into the array's segment (the element's root is the element
-    of the array's value in place: `relem`, the index bound by a name unique to the node); the element count is the
-    length (dynamic), must be the count (fixed)."""
-    array_index = builder.module_builder.scope_use_key(lower_use(builder, "aik"))
+    of the array's value in place: `element_origins`, the index bound by a name unique to the node); the element count
+    is the length (dynamic), must be the count (fixed)."""
+    array_index = builder.module_builder.scope_use_key(lower_use(builder, "array_index_key"))
 
     def loop():
-        """Snippet statements (made once per snippet) writing the elements into `__ab`, `__an` the element count."""
+        """Snippet statements (made once per snippet) writing the elements into `__array_bytes`, `__array_length` the
+        element count."""
         return [
-            builder.let("__ab", bytes_new(builder)),
-            builder.let("__an", builder.field(_port_value(builder, "p_out", True), "len")),
-            builder.module_builder.bind_key(lower_use(builder, "aik"), usize(builder, builder.number(0))),
+            builder.let("__array_bytes", bytes_new(builder)),
+            builder.let("__array_length", builder.field(_port_value(builder, "port_output", True), "len")),
+            builder.module_builder.bind_key(lower_use(builder, "array_index_key"), usize(builder, builder.number(0))),
             _loop(
                 builder,
                 "__al",
-                builder.module_builder.operator_lt(array_index, builder.use("__an")),
-                builder.let("__eb", _run(builder, "elem", True)),
+                builder.module_builder.operator_lt(array_index, builder.use("__array_length")),
+                builder.let("__element_bytes", _run(builder, "element", True)),
                 builder.call(
-                    builder.field(builder.use("__ab"), "extend"),
-                    builder.call(builder.field(builder.use("__eb"), "slice"), builder.tuple()),
+                    builder.field(builder.use("__array_bytes"), "extend"),
+                    builder.call(builder.field(builder.use("__element_bytes"), "slice"), builder.tuple()),
                 ),
                 builder.module_builder.set(
                     array_index, builder.module_builder.operator_add(array_index, builder.number(1))
@@ -2582,19 +2719,21 @@ def _array_write(builder, node_kind):
         builder.eval_builtin("constkey_canonical"), key(builder, builder.field(builder.use("node"), "uid"))
     )
     return builder.sequence(
-        _port(builder, "p_out", "output"),
+        _port(builder, "port_output", "output"),
         *_element_lets(builder, _first_element(builder)),
-        builder.let("aik", key(builder, builder.concatenate(builder.string("__iby_ai"), canonical))),
+        builder.let(
+            "array_index_key", key(builder, builder.concatenate(builder.string("__inarybay_array_index"), canonical))
+        ),
         builder.call_method(
-            builder.call_method_no_argument(builder.use("codec"), "relem"),
+            builder.call_method_no_argument(builder.use("codec"), "element_origins"),
             "put",
             builder.tuple(
-                key(builder, builder.field(builder.use("elem_rnet"), "uid")),
+                key(builder, builder.field(builder.use("element_root_net"), "uid")),
                 builder.list_new(
                     builder.module_builder.types_constkey(),
                     key(builder, builder.field(builder.use("scope"), "uid")),
-                    key(builder, builder.field(builder.use("p_out"), "uid")),
-                    builder.use("aik"),
+                    key(builder, builder.field(builder.use("port_output"), "uid")),
+                    builder.use("array_index_key"),
                 ),
             ),
         ),
@@ -2602,12 +2741,12 @@ def _array_write(builder, node_kind):
         builder.if_only(
             builder.equal(builder.use("mode"), builder.int_of(0)),
             builder.sequence(
-                _port(builder, "p_len", "len"),
-                *_length_lets(builder, "p_len"),
+                _port(builder, "port_length", "len"),
+                *_length_lets(builder, "port_length"),
                 with_length(
                     builder,
-                    [*loop(), _segment_append(builder, builder.use("__ab"))],
-                    _checked_length(builder, builder.use("__an")),
+                    [*loop(), _segment_append(builder, builder.use("__array_bytes"))],
+                    _checked_length(builder, builder.use("__array_length")),
                 ),
             ),
         ),
@@ -2623,25 +2762,27 @@ def _array_write(builder, node_kind):
                             *loop(),
                             builder.if_only(
                                 builder.not_(
-                                    builder.equal(builder.use("__an"), usize(builder, lower_use(builder, "count")))
+                                    builder.equal(
+                                        builder.use("__array_length"), usize(builder, lower_use(builder, "count"))
+                                    )
                                 ),
                                 throw(
                                     builder,
                                     "count",
                                     [
-                                        ("len", builder.use("__an")),
+                                        ("len", builder.use("__array_length")),
                                         ("expected", usize(builder, lower_use(builder, "count"))),
                                     ],
                                 ),
                             ),
-                            _segment_append(builder, builder.use("__ab")),
+                            _segment_append(builder, builder.use("__array_bytes")),
                         ),
                     ),
                 ),
             ),
         ),
         return_code(
-            builder, snippet(builder, builder.sequence(*loop(), _segment_append(builder, builder.use("__ab"))))
+            builder, snippet(builder, builder.sequence(*loop(), _segment_append(builder, builder.use("__array_bytes"))))
         ),
     )
 
@@ -2660,113 +2801,119 @@ def _enum_write(builder):
             builder.call(
                 builder.eval_builtin("expr_match_branch"),
                 builder.record(
-                    entry("condition", builder.stage(builder.lower(builder.use("vname")))),
+                    entry("condition", builder.stage(builder.lower(builder.use("variable_name")))),
                     entry("body", builder.stage(builder.sequence(*statements))),
                 ),
             ),
         )
 
     def root(wrap):
-        return builder.module_builder.bind_key(lower_use(builder, "vs_rk"), wrap(builder.use("__pl")))
+        return builder.module_builder.bind_key(lower_use(builder, "variants_root_key"), wrap(builder.use("__payload")))
 
     def by_box(make_case):
         """Host: the case with the payload read through its box when the variant's scope root net is held as one,
         else as it is (`make_case(root)` the case over the root binding statement)."""
         return builder.if_else(
-            _box_has(builder, builder.use("vs_rnet")),
-            make_case(root(lambda value: _unboxed(builder, builder.use("vs_rnet"), value))),
+            _box_has(builder, builder.use("variants_root_net")),
+            make_case(root(lambda value: _unboxed(builder, builder.use("variants_root_net"), value))),
             make_case(root(lambda value: value)),
         )
 
     def literal_tag(kind):
         return [
-            builder.let("__tv", _constant_value(builder, kind, "tt")),
-            _port_assign(builder, "p_tag", builder.use("__tv"), True),
+            builder.let("__tag_value", _constant_value(builder, kind, "tag_type")),
+            _port_assign(builder, "port_tag", builder.use("__tag_value"), True),
         ]
 
     return builder.sequence(
-        _port(builder, "p_tag", "tag"),
-        _port(builder, "p_out", "output"),
-        *_type_lets(builder, "p_tag", "tt"),
-        *_lend_lets(builder, "p_out", "po"),
+        _port(builder, "port_tag", "tag"),
+        _port(builder, "port_output", "output"),
+        *_type_lets(builder, "port_tag", "tag_type"),
+        *_lend_lets(builder, "port_output", "output_lent"),
         builder.let("cases", builder.list_new(builder.module_builder.builtin("types", "expr_match_branch"))),
         builder.foreach(
             builder.field(builder.use("node"), "default"),
-            "d",
+            "default_entry",
             builder.sequence(
-                *_element_lets(builder, builder.field(builder.use("d"), "element"), "vs"),
+                *_element_lets(builder, builder.field(builder.use("default_entry"), "element"), "variants"),
                 builder.let(
-                    "vname", builder.call_method_no_argument(builder.field(builder.use("d"), "variant"), "name")
+                    "variable_name",
+                    builder.call_method_no_argument(builder.field(builder.use("default_entry"), "variant"), "name"),
                 ),
                 builder.let(
-                    "p_dummy",
+                    "port_dummy",
                     inarybay_call(
-                        builder, "port_named", builder.field(builder.use("d"), "dummy"), builder.string("output")
+                        builder,
+                        "port_named",
+                        builder.field(builder.use("default_entry"), "dummy"),
+                        builder.string("output"),
                     ),
                 ),
                 by_box(
                     lambda root_statement: case(
                         root_statement,
                         builder.let(
-                            "__vb",
+                            "__varint_bytes",
                             constant_call(
                                 builder,
                                 "gen_scope_tag",
                                 lower_use(builder, "codec"),
-                                lower_key(builder, "vs"),
-                                lower_key(builder, "p_dummy"),
+                                lower_key(builder, "variants"),
+                                lower_key(builder, "port_dummy"),
                                 lower_key(builder, "scope"),
-                                lower_key(builder, "p_tag"),
+                                lower_key(builder, "port_tag"),
                             ),
                         ),
-                        _segment_append(builder, builder.use("__vb")),
+                        _segment_append(builder, builder.use("__varint_bytes")),
                     )
                 ),
             ),
         ),
-        builder.let("vix", builder.int_of(0)),
+        builder.let("variant_index", builder.int_of(0)),
         builder.foreach(
             builder.field(builder.use("node"), "variants"),
-            "vr",
+            "variable",
             builder.sequence(
                 builder.let(
-                    "vname", builder.call_method_no_argument(builder.field(builder.use("vr"), "variant"), "name")
+                    "variable_name",
+                    builder.call_method_no_argument(builder.field(builder.use("variable"), "variant"), "name"),
                 ),
                 by_constant_value(
                     builder,
-                    builder.field(builder.use("vr"), "tag"),
+                    builder.field(builder.use("variable"), "tag"),
                     lambda kind: builder.sequence(
-                        *_literals(builder, kind, builder.use("vix")),
+                        *_literals(builder, kind, builder.use("variant_index")),
                         builder.if_else(
                             builder.equal(
-                                builder.field(builder.field(builder.use("vr"), "element"), "len"), builder.int_of(0)
+                                builder.field(builder.field(builder.use("variable"), "element"), "len"),
+                                builder.int_of(0),
                             ),
                             case(
                                 *literal_tag(kind),
-                                builder.let("__vb", bytes_new(builder)),
-                                builder.call(builder.field(builder.use("__vb"), "move"), builder.tuple()),
+                                builder.let("__varint_bytes", bytes_new(builder)),
+                                builder.call(builder.field(builder.use("__varint_bytes"), "move"), builder.tuple()),
                             ),
                             builder.sequence(
                                 *_element_lets(
                                     builder,
                                     builder.call_method(
-                                        builder.field(builder.use("vr"), "element"), "get", builder.int_of(0)
+                                        builder.field(builder.use("variable"), "element"), "get", builder.int_of(0)
                                     ),
-                                    "vs",
+                                    "variants",
                                 ),
                                 by_box(
                                     lambda root_statement: case(
                                         root_statement,
-                                        builder.let("__vb", _run(builder, "vs", True)),
+                                        builder.let("__varint_bytes", _run(builder, "variants", True)),
                                         *literal_tag(kind),
-                                        _segment_append(builder, builder.use("__vb")),
+                                        _segment_append(builder, builder.use("__varint_bytes")),
                                     )
                                 ),
                             ),
                         ),
                     ),
                 ),
-                builder.increment(builder.use("vix")),
+                builder.increment(builder.use("variant_index")),
             ),
         ),
         return_code(
@@ -2781,8 +2928,8 @@ def _enum_write(builder):
                         builder.eval_builtin("expr_match"),
                         builder.record(
                             entry("loc", loc(builder)),
-                            entry("base", builder.stage(_port_value_lent(builder, "p_out", "po_b"))),
-                            entry("element_key", builder.stage(builder.string("__pl"))),
+                            entry("base", builder.stage(_port_value_lent(builder, "port_output", "output_lent_lent"))),
+                            entry("element_key", builder.stage(builder.string("__payload"))),
                             entry("cases", builder.use("cases")),
                             entry("fallback", builder.option_none(expr_type)),
                         ),
@@ -2797,21 +2944,24 @@ def _object_write(builder):
     """An object: each field's value is the field of the object's value (assigned where a field feeds a range or is
     checked against a derived value)."""
     return builder.sequence(
-        _port(builder, "p_out", "output"),
-        *_type_lets(builder, "p_out", "ot"),
+        _port(builder, "port_output", "output"),
+        *_type_lets(builder, "port_output", "output_type"),
         builder.let("codes", builder.list_new(code_type(builder))),
         builder.foreach(
             builder.field(builder.use("node"), "fields"),
-            "f",
+            "node_field",
             builder.sequence(
-                builder.let("fp", builder.field(builder.use("f"), "port")),
+                builder.let("field_port", builder.field(builder.use("node_field"), "port")),
                 builder.let(
-                    "fk",
-                    key(builder, builder.call_method_no_argument(builder.field(builder.use("f"), "field"), "name")),
+                    "field_key",
+                    key(
+                        builder,
+                        builder.call_method_no_argument(builder.field(builder.use("node_field"), "field"), "name"),
+                    ),
                 ),
-                *assign_does(builder, "fp", True),
+                *assign_does(builder, "field_port", True),
                 builder.if_only(
-                    builder.use("adoes"),
+                    builder.use("assignment_happens"),
                     push_code(
                         builder,
                         "codes",
@@ -2819,9 +2969,9 @@ def _object_write(builder):
                             builder,
                             _port_assign(
                                 builder,
-                                "fp",
+                                "field_port",
                                 builder.module_builder.field(
-                                    _port_value(builder, "p_out", True), lower_use(builder, "fk")
+                                    _port_value(builder, "port_output", True), lower_use(builder, "field_key")
                                 ),
                                 True,
                             ),
@@ -2838,7 +2988,7 @@ def _object_write(builder):
 
 
 def _stream_arms(builder):
-    node_kind = builder.use("__k")
+    node_kind = builder.use("__kind_payload")
     held = return_code(builder, snippet(builder, _segment_stream(builder)))
     arms = [
         (tag, held)
@@ -2847,69 +2997,75 @@ def _stream_arms(builder):
 
     def fixup(end, position):
         """Snippet statements: the node's segment appended to the stream root's fixups (`pos` a usize; the record's
-        layout: inarybay_llvm_rt's `iby_fixups_len`)."""
+        layout: inarybay_llvm_rt's `inarybay_fixups_length`)."""
         return [
-            builder.let("__fo", builder.field(builder.use("__fx"), "len")),
+            builder.let("__fixup_offset", builder.field(builder.use("__fixups"), "len")),
             builder.call(
-                builder.field(builder.use("__fx"), "zeroed"),
-                builder.module_builder.operator_add(builder.use("__fo"), builder.number(FIXUP_HEADER_SIZE)),
+                builder.field(builder.use("__fixups"), "zeroed"),
+                builder.module_builder.operator_add(builder.use("__fixup_offset"), builder.number(FIXUP_HEADER_SIZE)),
             ),
             *[
                 dynamic_call(
                     builder,
-                    "iby_put_uint",
+                    "inarybay_put_uint",
                     builder.module_builder.operator_add(
-                        builder.module_builder.field(builder.use("__fx"), module_binding(builder, "vec_data_key")),
-                        builder.module_builder.operator_add(builder.use("__fo"), builder.number(offset)),
+                        builder.module_builder.field(builder.use("__fixups"), module_binding(builder, "vec_data_key")),
+                        builder.module_builder.operator_add(builder.use("__fixup_offset"), builder.number(offset)),
                     ),
                     usize(builder, builder.number(width)),
                     _false(builder),
-                    wrap(builder, value, module_binding(builder, "t_u64")),
+                    wrap(builder, value, module_binding(builder, "type_u64")),
                 )
                 for offset, width, value in [
                     (0, 1, _true(builder) if end else _false(builder)),
                     (1, 8, position),
-                    (9, 8, builder.field(field(builder, state(builder), "ssk"), "len")),
+                    (9, 8, builder.field(field(builder, state(builder), "segment_slot_key"), "len")),
                 ]
             ],
             builder.call(
-                builder.field(builder.use("__fx"), "extend"),
-                builder.call(builder.field(field(builder, state(builder), "ssk"), "slice"), builder.tuple()),
+                builder.field(builder.use("__fixups"), "extend"),
+                builder.call(
+                    builder.field(field(builder, state(builder), "segment_slot_key"), "slice"), builder.tuple()
+                ),
             ),
         ]
 
     def with_segment(*statements):
         return return_code(builder, snippet(builder, builder.sequence(*statements)))
 
-    region = lambda room: throw(  # noqa: E731
-        builder, "region", [("len", builder.field(field(builder, state(builder), "ssk"), "len")), ("room", room)]
-    )  # noqa: E731
+    def region(room):
+        return throw(
+            builder,
+            "region",
+            [("len", builder.field(field(builder, state(builder), "segment_slot_key"), "len")), ("room", room)],
+        )
+
     arms += [
         (
             "dynamic_bytes",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                return_code(builder, snippet(builder, _extend(builder, _port_value(builder, "p_out", True)))),
+                _port(builder, "port_output", "output"),
+                return_code(builder, snippet(builder, _extend(builder, _port_value(builder, "port_output", True)))),
             ),
         ),
         (
             "remaining_bytes",
             builder.sequence(
-                _port(builder, "p_out", "output"),
-                return_code(builder, snippet(builder, _extend(builder, _port_value(builder, "p_out", True)))),
+                _port(builder, "port_output", "output"),
+                return_code(builder, snippet(builder, _extend(builder, _port_value(builder, "port_output", True)))),
             ),
         ),
         (
             "delimited_bytes",
             builder.sequence(
-                _port(builder, "p_out", "output"),
+                _port(builder, "port_output", "output"),
                 *literal_lets(builder, builder.int_of(-1)),
                 return_code(
                     builder,
                     snippet(
                         builder,
                         builder.sequence(
-                            _extend(builder, _port_value(builder, "p_out", True)),
+                            _extend(builder, _port_value(builder, "port_output", True)),
                             *_append(builder, builder.use("__out"), literal_pointer(builder), literal_length(builder)),
                         ),
                     ),
@@ -2919,7 +3075,7 @@ def _stream_arms(builder):
         (
             "align",
             builder.sequence(
-                builder.let("al", builder.field(node_kind, "alignment")),
+                builder.let("alignment", builder.field(node_kind, "alignment")),
                 builder.let("sh", builder.field(node_kind, "shift")),
                 return_code(
                     builder,
@@ -2941,21 +3097,24 @@ def _stream_arms(builder):
         (
             "at",
             builder.sequence(
-                _port(builder, "p_pos", "pos"),
-                *_count_lets(builder, "__cn", _port_value(builder, "p_pos", True), "p_pos", True),
+                _port(builder, "port_position", "pos"),
+                *_count_lets(
+                    builder, "__count_number", _port_value(builder, "port_position", True), "port_position", True
+                ),
                 builder.if_else(
                     builder.field(node_kind, "end"),
                     with_segment(
-                        _count(builder, "__p", "__cn"),
+                        _count(builder, "__p", "__count_number"),
                         builder.if_only(
                             builder.module_builder.operator_gt(
-                                builder.field(field(builder, state(builder), "ssk"), "len"), builder.use("__p")
+                                builder.field(field(builder, state(builder), "segment_slot_key"), "len"),
+                                builder.use("__p"),
                             ),
                             region(builder.use("__p")),
                         ),
                         *fixup(True, builder.use("__p")),
                     ),
-                    with_segment(_count(builder, "__p", "__cn"), *fixup(False, builder.use("__p"))),
+                    with_segment(_count(builder, "__p", "__count_number"), *fixup(False, builder.use("__p"))),
                 ),
             ),
         ),
@@ -2963,7 +3122,7 @@ def _stream_arms(builder):
             "scan_back",
             builder.sequence(
                 builder.let(
-                    "maxd",
+                    "maximum_distance",
                     builder.call_method(
                         builder.field(node_kind, "max_distance"), "wrap", builder.module_builder.types_int()
                     ),
@@ -2971,12 +3130,12 @@ def _stream_arms(builder):
                 with_segment(
                     builder.if_only(
                         builder.module_builder.operator_gt(
-                            builder.field(field(builder, state(builder), "ssk"), "len"),
-                            usize(builder, lower_use(builder, "maxd")),
+                            builder.field(field(builder, state(builder), "segment_slot_key"), "len"),
+                            usize(builder, lower_use(builder, "maximum_distance")),
                         ),
-                        region(usize(builder, lower_use(builder, "maxd"))),
+                        region(usize(builder, lower_use(builder, "maximum_distance"))),
                     ),
-                    *fixup(True, builder.field(field(builder, state(builder), "ssk"), "len")),
+                    *fixup(True, builder.field(field(builder, state(builder), "segment_slot_key"), "len")),
                 ),
             ),
         ),
@@ -2989,20 +3148,20 @@ def _stream_arms(builder):
 
 def function_arguments(builder, top):
     """`gen_args((codec, scope, node, mode))`: the argument record of the node's function (see ARGUMENT_MODES): a
-    procedure's call `(__data, __end, __pos, <params>)` reading, `(value, <params>)` writing; a function's
+    procedure's call `(__data, __end, __position, <params>)` reading, `(value, <params>)` writing; a function's
     `{ctx, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a tuple
     of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot (the function
     owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a function making
     bytes or text; a custom node's `types`, `ctors` and `lists` (`model_code_values`), for a function making a list, an
     object or a union value of the model; a serial function's input `data` (at the position) and `len` (what remains
-    of the region), its output `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing
-    function's result stored to the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope,
-    node, r))` the elements of the tuple `r` (a binding) stored."""
+    of the region), its output `out`, the segment's buffer `__writer_inner`). `gen_results((codec, scope, node, res))`:
+    a writing function's result stored to the node's inputs (one value, or each element of a tuple); `gen_spread((codec,
+    scope, node, r))` the elements of the tuple `r` (a binding) stored."""
     constkey_type = builder.module_builder.types_constkey()
 
     def put(name, code_value):
         return builder.call_method(
-            builder.use("rf"),
+            builder.use("result_fields"),
             "put",
             builder.tuple(
                 key(builder, builder.string(name)),
@@ -3012,7 +3171,7 @@ def function_arguments(builder, top):
 
     def put_index(index_expr, code_value):
         return builder.call_method(
-            builder.use("rf"),
+            builder.use("result_fields"),
             "put",
             builder.tuple(
                 builder.call(
@@ -3031,12 +3190,12 @@ def function_arguments(builder, top):
                     entry(
                         "node",
                         builder.module_builder.field(
-                            builder.call(lower_use(builder, "nid"), builder.tuple()), builder.number(0)
+                            builder.call(lower_use(builder, "node_id"), builder.tuple()), builder.number(0)
                         ),
                     ),
-                    entry("offset", position(builder, None if writing else builder.use("__pos"))),
+                    entry("offset", position(builder, None if writing else builder.use("__position"))),
                 ),
-                module_binding(builder, "ctx_t"),
+                module_binding(builder, "type_context"),
             ),
         )
 
@@ -3090,28 +3249,30 @@ def function_arguments(builder, top):
                     ),
                 )
             return builder.module_builder.labeled(
-                "__lv",
+                "__lent_view",
                 builder.sequence(
-                    *_lend_lets(builder, port_binding, "lp"),
+                    *_lend_lets(builder, port_binding, "port_lent"),
                     builder.module_builder.return_to(
-                        "__lv", snippet(builder, _port_value_lent(builder, port_binding, "lp_b"))
+                        "__lent_view", snippet(builder, _port_value_lent(builder, port_binding, "port_lent_lent"))
                     ),
                 ),
             )
 
         return builder.module_builder.labeled(
-            "__tv",
+            "__tuple_value",
             builder.sequence(
-                builder.let("__ps", ports_expr),
+                builder.let("__ports", ports_expr),
                 builder.if_only(
-                    builder.equal(builder.field(builder.use("__ps"), "len"), builder.int_of(0)),
-                    builder.module_builder.return_to("__tv", snippet(builder, builder.tuple())),
+                    builder.equal(builder.field(builder.use("__ports"), "len"), builder.int_of(0)),
+                    builder.module_builder.return_to("__tuple_value", snippet(builder, builder.tuple())),
                 ),
                 builder.if_only(
-                    builder.equal(builder.field(builder.use("__ps"), "len"), builder.int_of(1)),
+                    builder.equal(builder.field(builder.use("__ports"), "len"), builder.int_of(1)),
                     builder.sequence(
-                        builder.let("__p0", builder.call_method(builder.use("__ps"), "get", builder.int_of(0))),
-                        builder.module_builder.return_to("__tv", port_code_value("__p0")),
+                        builder.let(
+                            "__position_initial", builder.call_method(builder.use("__ports"), "get", builder.int_of(0))
+                        ),
+                        builder.module_builder.return_to("__tuple_value", port_code_value("__position_initial")),
                     ),
                 ),
                 builder.let(
@@ -3121,10 +3282,10 @@ def function_arguments(builder, top):
                         builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value()),
                     ),
                 ),
-                builder.let("__i", builder.int_of(0)),
+                builder.let("__index", builder.int_of(0)),
                 builder.foreach(
-                    builder.use("__ps"),
-                    "__pi",
+                    builder.use("__ports"),
+                    "__parameter_item",
                     builder.sequence(
                         builder.call_method(
                             builder.use("__parts"),
@@ -3133,16 +3294,18 @@ def function_arguments(builder, top):
                                 builder.call(
                                     builder.eval_builtin("constkey_int"),
                                     builder.call_method(
-                                        builder.use("__i"), "wrap", builder.module_builder.types_long()
+                                        builder.use("__index"), "wrap", builder.module_builder.types_long()
                                     ),
                                 ),
-                                builder.eresult_ok(builder.module_builder.types_code_value(), port_code_value("__pi")),
+                                builder.eresult_ok(
+                                    builder.module_builder.types_code_value(), port_code_value("__parameter_item")
+                                ),
                             ),
                         ),
-                        builder.increment(builder.use("__i")),
+                        builder.increment(builder.use("__index")),
                     ),
                 ),
-                builder.module_builder.return_to("__tv", record_target(builder, builder.use("__parts"))),
+                builder.module_builder.return_to("__tuple_value", record_target(builder, builder.use("__parts"))),
             ),
         )
 
@@ -3171,65 +3334,72 @@ def function_arguments(builder, top):
             )
 
         return [
-            builder.let("__mtypes", builder.map_new(constkey_type, code_value_result_type)),
-            builder.let("__mctors", builder.map_new(constkey_type, code_value_result_type)),
+            builder.let("__model_types", builder.map_new(constkey_type, code_value_result_type)),
+            builder.let("__model_constructors", builder.map_new(constkey_type, code_value_result_type)),
             builder.foreach(
-                builder.call_method_no_argument(builder.call_method_no_argument(builder.use("gr"), "model"), "handles"),
-                "__mh",
+                builder.call_method_no_argument(
+                    builder.call_method_no_argument(builder.use("codec_graph"), "model"), "handles"
+                ),
+                "__model_handle",
                 builder.sequence(
                     put_in(
-                        "__mtypes",
-                        builder.call_method_no_argument(builder.use("__mh"), "name"),
+                        "__model_types",
+                        builder.call_method_no_argument(builder.use("__model_handle"), "name"),
                         snippet(
-                            builder, builder.lower(builder.call_method(builder.use("gr"), "type", builder.use("__mh")))
+                            builder,
+                            builder.lower(
+                                builder.call_method(builder.use("codec_graph"), "type", builder.use("__model_handle"))
+                            ),
                         ),
                     ),
                     builder.match_of(
-                        builder.call_method_no_argument(builder.use("__mh"), "kind"),
-                        "__mk",
+                        builder.call_method_no_argument(builder.use("__model_handle"), "kind"),
+                        "__model_kind",
                         builder.sequence(),
                         entry(
                             "union",
                             builder.sequence(
-                                builder.let("__mvs", builder.map_new(constkey_type, code_value_result_type)),
+                                builder.let("__model_variants", builder.map_new(constkey_type, code_value_result_type)),
                                 builder.foreach(
-                                    builder.call_method_no_argument(builder.use("__mh"), "variants"),
-                                    "__mv",
+                                    builder.call_method_no_argument(builder.use("__model_handle"), "variants"),
+                                    "__model_variant",
                                     put_in(
-                                        "__mvs",
-                                        builder.call_method_no_argument(builder.use("__mv"), "name"),
+                                        "__model_variants",
+                                        builder.call_method_no_argument(builder.use("__model_variant"), "name"),
                                         snippet(
                                             builder,
                                             builder.lower(
-                                                builder.call_method(builder.use("gr"), "ctor", builder.use("__mv"))
+                                                builder.call_method(
+                                                    builder.use("codec_graph"), "ctor", builder.use("__model_variant")
+                                                )
                                             ),
                                         ),
                                     ),
                                 ),
                                 put_in(
-                                    "__mctors",
-                                    builder.call_method_no_argument(builder.use("__mh"), "name"),
-                                    record_target(builder, builder.use("__mvs")),
+                                    "__model_constructors",
+                                    builder.call_method_no_argument(builder.use("__model_handle"), "name"),
+                                    record_target(builder, builder.use("__model_variants")),
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-            put("types", record_target(builder, builder.use("__mtypes"))),
-            put("ctors", record_target(builder, builder.use("__mctors"))),
-            builder.let("__mlists", builder.map_new(constkey_type, code_value_result_type)),
+            put("types", record_target(builder, builder.use("__model_types"))),
+            put("ctors", record_target(builder, builder.use("__model_constructors"))),
+            builder.let("__model_lists", builder.map_new(constkey_type, code_value_result_type)),
             builder.foreach(
                 builder.field(builder.use("node"), "ports"),
-                "__mp",
+                "__model_part",
                 builder.sequence(
                     builder.let(
-                        "__mr",
+                        "__model_ref",
                         inarybay_call(
                             builder,
                             "ptype_ref",
                             builder.call_method(
-                                builder.field(inarybay_call(builder, "net_of", builder.use("__mp")), "type"),
+                                builder.field(inarybay_call(builder, "net_of", builder.use("__model_part")), "type"),
                                 "get",
                                 builder.int_of(0),
                             ),
@@ -3237,25 +3407,28 @@ def function_arguments(builder, top):
                     ),
                     builder.if_only(
                         builder.match_of(
-                            builder.call_method_no_argument(builder.use("__mr"), "view"),
-                            "__mrv",
+                            builder.call_method_no_argument(builder.use("__model_ref"), "view"),
+                            "__model_ref_view",
                             false_,
                             entry("list", true_),
                         ),
                         builder.sequence(
-                            _info(builder, "list_of", builder.use("__mr"), "__mli"),
+                            _info(builder, "list_of", builder.use("__model_ref"), "__model_list_info"),
                             put_in(
-                                "__mlists",
-                                builder.field(builder.use("__mp"), "name"),
+                                "__model_lists",
+                                builder.field(builder.use("__model_part"), "name"),
                                 snippet(
-                                    builder, builder.lower(builder.call_method_no_argument(builder.use("__mli"), "new"))
+                                    builder,
+                                    builder.lower(
+                                        builder.call_method_no_argument(builder.use("__model_list_info"), "new")
+                                    ),
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-            put("lists", record_target(builder, builder.use("__mlists"))),
+            put("lists", record_target(builder, builder.use("__model_lists"))),
         ]
 
     def contexts(write):
@@ -3266,33 +3439,36 @@ def function_arguments(builder, top):
             builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), builder.sequence(*statements)
         )
 
-    record_value = record_target(builder, builder.use("rf"))
+    record_value = record_target(builder, builder.use("result_fields"))
 
     def parameters(first, write):
         """Host: the procedure's parameters, the call's elements from `first` on."""
         return [
             builder.let(
-                "proc",
+                "procedure",
                 builder.match_of(
                     builder.field(builder.use("node"), "kind"),
-                    "__ck",
+                    "__call_kind",
                     builder.module_builder.panic(builder.string("inarybay-llvm: not a call node")),
-                    entry("call", builder.field(builder.use("__ck"), "procedure")),
+                    entry("call", builder.field(builder.use("__call_kind"), "procedure")),
                 ),
             ),
-            builder.let("pi", builder.int_of(first)),
+            builder.let("parameter_index", builder.int_of(first)),
             builder.foreach(
-                builder.field(builder.use("proc"), "params"),
-                "pp",
+                builder.field(builder.use("procedure"), "params"),
+                "parameter_port",
                 builder.sequence(
                     builder.let(
-                        "cp",
+                        "call_parameter",
                         inarybay_call(
-                            builder, "port_named", builder.use("node"), builder.field(builder.use("pp"), "name")
+                            builder,
+                            "port_named",
+                            builder.use("node"),
+                            builder.field(builder.use("parameter_port"), "name"),
                         ),
                     ),
                     put_index(
-                        builder.use("pi"),
+                        builder.use("parameter_index"),
                         snippet(
                             builder,
                             constant_call(
@@ -3300,23 +3476,25 @@ def function_arguments(builder, top):
                                 "gen_val",
                                 lower_use(builder, "codec"),
                                 lower_key(builder, "scope"),
-                                lower_key(builder, "cp"),
+                                lower_key(builder, "call_parameter"),
                                 builder.boolean(write),
                             ),
                         ),
                     ),
-                    builder.increment(builder.use("pi")),
+                    builder.increment(builder.use("parameter_index")),
                 ),
             ),
         ]
 
-    output_mutable = snippet(builder, builder.module_builder.as_(builder.use("__w2"), lower_use(builder, "bmut")))
+    output_mutable = snippet(
+        builder, builder.module_builder.as_(builder.use("__writer_inner"), lower_use(builder, "bytes_mutable"))
+    )
     # the written value, lent (the modes passing it bind its port and lend type first)
     value_lets = [
-        builder.let("p_out", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))),
-        *_lend_lets(builder, "p_out", "ot"),
+        builder.let("port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))),
+        *_lend_lets(builder, "port_output", "output_type"),
     ]
-    value = snippet(builder, _port_value_lent(builder, "p_out", "ot_b"))
+    value = snippet(builder, _port_value_lent(builder, "port_output", "output_type_lent"))
     cf_impl(
         builder,
         top,
@@ -3329,22 +3507,22 @@ def function_arguments(builder, top):
                 [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("mode", "int")],
             ),
             builder.let(
-                "nid",
+                "node_id",
                 builder.call_method(
                     builder.use("codec"), "id_by", key(builder, builder.field(builder.use("node"), "uid"))
                 ),
             ),
-            builder.let("gr", builder.call_method_no_argument(builder.use("codec"), "graph")),
+            builder.let("codec_graph", builder.call_method_no_argument(builder.use("codec"), "graph")),
             builder.let(
-                "bmut",
+                "bytes_mutable",
                 builder.call_method_no_argument(builder.call_method_no_argument(builder.use("codec"), "bytes"), "mut"),
             ),
             builder.let(
-                "bnew",
+                "new_bytes",
                 builder.call_method_no_argument(builder.call_method_no_argument(builder.use("codec"), "bytes"), "new"),
             ),
             builder.let(
-                "rf",
+                "result_fields",
                 builder.map_new(
                     constkey_type,
                     builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value()),
@@ -3353,13 +3531,13 @@ def function_arguments(builder, top):
             # a function (not a procedure's call) can make byte vecs: the codec's constructor and adopting type
             builder.if_only(
                 builder.module_builder.operator_ge(builder.use("mode"), builder.int_of(ARGUMENT_MODES["serial_read"])),
-                put("bytes_new", snippet(builder, lower_use(builder, "bnew"))),
+                put("bytes_new", snippet(builder, lower_use(builder, "new_bytes"))),
             ),
             mode(
                 "call_read",
                 put_index(builder.int_of(0), snippet(builder, builder.use("__data"))),
                 put_index(builder.int_of(1), snippet(builder, builder.use("__end"))),
-                put_index(builder.int_of(2), snippet(builder, builder.use("__pos"))),
+                put_index(builder.int_of(2), snippet(builder, builder.use("__position"))),
                 *parameters(3, False),
             ),
             # (a procedure with no parameter takes the value alone: a call's single argument is the value itself)
@@ -3369,7 +3547,7 @@ def function_arguments(builder, top):
                 *parameters(1, True),
                 builder.if_only(
                     builder.equal(
-                        builder.field(builder.field(builder.use("proc"), "params"), "len"), builder.int_of(0)
+                        builder.field(builder.field(builder.use("procedure"), "params"), "len"), builder.int_of(0)
                     ),
                     return_code(builder, value),
                 ),
@@ -3381,7 +3559,9 @@ def function_arguments(builder, top):
                 put("data", snippet(builder, _here(builder))),
                 put(
                     "len",
-                    snippet(builder, builder.module_builder.operator_sub(builder.use("__end"), builder.use("__pos"))),
+                    snippet(
+                        builder, builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position"))
+                    ),
                 ),
                 put("inputs", inputs(False)),
                 put("context", contexts(False)),
@@ -3422,7 +3602,7 @@ def function_arguments(builder, top):
             return_code(builder, record_value),
         ),
     )
-    result = graft(builder, builder.use("res"))
+    result = graft(builder, builder.use("result"))
     cf_impl(
         builder,
         top,
@@ -3432,13 +3612,15 @@ def function_arguments(builder, top):
             *arguments(
                 builder,
                 "gen_results",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("res", None)],
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("result", None)],
             ),
-            builder.let("ins", inarybay_call(builder, "inputs_of", builder.use("node"))),
+            builder.let("inputs_list", inarybay_call(builder, "inputs_of", builder.use("node"))),
             builder.if_only(
-                builder.equal(builder.field(builder.use("ins"), "len"), builder.int_of(1)),
+                builder.equal(builder.field(builder.use("inputs_list"), "len"), builder.int_of(1)),
                 builder.sequence(
-                    builder.let("p0", builder.call_method(builder.use("ins"), "get", builder.int_of(0))),
+                    builder.let(
+                        "first_input", builder.call_method(builder.use("inputs_list"), "get", builder.int_of(0))
+                    ),
                     return_code(
                         builder,
                         snippet(
@@ -3448,7 +3630,7 @@ def function_arguments(builder, top):
                                 "gen_assign",
                                 lower_use(builder, "codec"),
                                 lower_key(builder, "scope"),
-                                lower_key(builder, "p0"),
+                                lower_key(builder, "first_input"),
                                 result,
                                 builder.boolean(True),
                             ),
@@ -3461,14 +3643,14 @@ def function_arguments(builder, top):
                 snippet(
                     builder,
                     builder.sequence(
-                        builder.let("__r", result),
+                        builder.let("__result", result),
                         constant_call(
                             builder,
                             "gen_spread",
                             lower_use(builder, "codec"),
                             lower_key(builder, "scope"),
                             lower_key(builder, "node"),
-                            builder.use("__r"),
+                            builder.use("__result"),
                         ),
                     ),
                 ),
@@ -3484,16 +3666,16 @@ def function_arguments(builder, top):
             *arguments(
                 builder,
                 "gen_spread",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("r", None)],
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("scope_result", None)],
             ),
             builder.let("codes", builder.list_new(code_type(builder))),
             builder.let("i", builder.int_of(0)),
             builder.foreach(
                 inarybay_call(builder, "inputs_of", builder.use("node")),
-                "pi",
+                "parameter_index",
                 builder.sequence(
                     builder.let(
-                        "ik",
+                        "input_key",
                         builder.call(
                             builder.eval_builtin("constkey_int"),
                             builder.call_method(builder.use("i"), "wrap", builder.module_builder.types_long()),
@@ -3506,9 +3688,9 @@ def function_arguments(builder, top):
                             builder,
                             builder.sequence(
                                 builder.let(
-                                    "__ri",
+                                    "__result_index",
                                     builder.module_builder.field(
-                                        graft(builder, builder.use("r")), lower_use(builder, "ik")
+                                        graft(builder, builder.use("scope_result")), lower_use(builder, "input_key")
                                     ),
                                 ),
                                 constant_call(
@@ -3516,8 +3698,8 @@ def function_arguments(builder, top):
                                     "gen_assign",
                                     lower_use(builder, "codec"),
                                     lower_key(builder, "scope"),
-                                    lower_key(builder, "pi"),
-                                    builder.use("__ri"),
+                                    lower_key(builder, "parameter_index"),
+                                    builder.use("__result_index"),
                                     builder.boolean(True),
                                 ),
                             ),

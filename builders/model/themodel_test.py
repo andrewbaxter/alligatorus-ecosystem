@@ -6,11 +6,12 @@ from . import fixture, themodel
 
 def module(builder):
     top = []
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    fixture.shapes(builder, top, "tm")
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    fixture.shapes(builder, top, "themodel")
     top.append(
         builder.call(
-            builder.module_builder.log(), builder.call(builder.field(builder.use("tm"), "model_text"), builder.use("m"))
+            builder.module_builder.log(),
+            builder.call(builder.field(builder.use("themodel"), "model_text"), builder.use("m")),
         )
     )
     top.append(
@@ -26,7 +27,7 @@ def module(builder):
         builder.call(
             builder.module_builder.log(),
             builder.call(
-                builder.field(builder.use("tm"), "ref_text"),
+                builder.field(builder.use("themodel"), "ref_text"),
                 builder.call_method_no_argument(builder.use("extra"), "type"),
             ),
         )

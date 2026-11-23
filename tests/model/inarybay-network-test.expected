@@ -15,7 +15,7 @@ ethernet_ipv4_udp: out[16] = 0
 ethernet_ipv4_udp: out[17] = 161
 ethernet_ipv4_udp: out[38] = 0
 ethernet_ipv4_udp: out[39] = 141
-ethernet_ipv4_udp: f2_back_out == out: true
+ethernet_ipv4_udp: frame_updated_back_out == out: true
 ethernet_vlan_ipv6_tcp: ethernet rt same
 ethernet_vlan_ipv6_tcp: ethertype = 33024
 ethernet_vlan_ipv6_tcp: vlan rt same
@@ -212,7 +212,7 @@ tls_client_hello_real_12: content.Handshake.ClientHello.extensions.len = 8
 tls_client_hello_real_12: sni = example.com
 tls_client_hello_real_12: versions contain 0304 = none
 tls13_server_hello_real: rt same
-tls13_server_hello_real: h_out == hs: true
+tls13_server_hello_real: handshake_out == handshake_bytes: true
 tls13_server_hello_real: messages.len = 1
 tls13_server_hello_real: messages.0 is ServerHello
 tls13_server_hello_real: messages.0.ServerHello.version = 771
@@ -220,7 +220,7 @@ tls13_server_hello_real: selected version 0304 = true
 tls13_server_hello_real: key share group = 4588
 tls13_server_hello_real: key share length = 1120
 tls12_server_flight_real: rt same
-tls12_server_flight_real: h_out == hs: true
+tls12_server_flight_real: handshake_out == handshake_bytes: true
 tls12_server_flight_real: messages.len = 5
 tls12_server_flight_real: messages.0 is ServerHello
 tls12_server_flight_real: messages.1 is Certificate
@@ -233,7 +233,7 @@ tls12_server_flight_real: messages.1.Certificate.len = 1
 tls12_server_flight_real: messages.1.Certificate.0 = 3082017e30820123a003020102021471c6dc987bebfb2384f3e2ffb5fcb852e79e1fac300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236313032373137323834375a170d3236313032383137323834375a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d0301070342000449ae3d371aab9ebc787bc599747388667bb409f4477b2128039a3066c1f6483c9845a36d1cbebd57762d72ef43c517c72a114df852ffe6aee250a834caf1780aa3533051301d0603551d0e04160414c24b24c55a137035f0fff256c74b7e50ab2d8718301f0603551d23041830168014c24b24c55a137035f0fff256c74b7e50ab2d8718300f0603551d130101ff040530030101ff300a06082a8648ce3d0403020349003046022100af5b23e901661a30829cd0698208596807dce3a058e072a74793c108f9c947e9022100d3a7b312e7ebb5d949bdc29404d99d029fe3257398d7620c3860ff1ef6091f64
 tls12_server_flight_real: messages.0.ServerHello.version = 771
 tls12_client_flight_real: rt same
-tls12_client_flight_real: h_out == hs: true
+tls12_client_flight_real: handshake_out == handshake_bytes: true
 tls12_client_flight_real: messages.0 is ClientHello
 tls12_client_flight_real: messages.1 is Other
 tls12_client_flight_real: messages.1.Other.hs_type = 16

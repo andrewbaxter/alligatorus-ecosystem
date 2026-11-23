@@ -105,17 +105,20 @@ class Values:
                 ]
                 if not fields:
                     return builder.call(
-                        builder.lower(builder.field(builder.use("values"), "zero")), lower_use(f"{self.case}_t_{name}")
+                        builder.lower(builder.field(builder.use("values"), "zero")),
+                        lower_use(f"{self.case}_type_{name}"),
                     )
                 return builder.module_builder.as_(
                     builder.record(*[entry(field, field_value) for field, field_value in fields]),
-                    lower_use(f"{self.case}_t_{name}"),
+                    lower_use(f"{self.case}_type_{name}"),
                 )
             payload_type = dict(mirror.unions[name])[value.variant]
             payload = builder.tuple() if payload_type is None else self.of(payload_type, value.payload)
             return builder.call(
-                builder.lower(builder.field(builder.use("tml"), "make")),
-                builder.tuple(lower_use("g_" + self.case), lower_use(f"{self.case}_v_{name}_{value.variant}"), payload),
+                builder.lower(builder.field(builder.use("themodel_llvm"), "make")),
+                builder.tuple(
+                    lower_use("graph_" + self.case), lower_use(f"{self.case}_v_{name}_{value.variant}"), payload
+                ),
             )
         if type_[0] == "int":
             return builder.module_builder.as_(
@@ -198,22 +201,22 @@ def module(builder, part="test"):
     lower_use = app.lo
     cases = _cases()
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
+    top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
-    top.append(builder.let("ts", builder.import_local("ts", SETUP_FILE)))
-    top.append(builder.let("k", builder.call(builder.field(builder.use("ts"), "setup"), builder.tuple())))
+    top.append(builder.let("test_setup", builder.import_local("test_setup", SETUP_FILE)))
+    top.append(builder.let("setup", builder.call(builder.field(builder.use("test_setup"), "setup"), builder.tuple())))
     mirrors = {name: mirror for name, (mirror, _) in _mirrors(builder, cases).items()}
-    setup = builder.use("k")
+    setup = builder.use("setup")
     for name, mirror in mirrors.items():
-        top.append(builder.let("g_" + name, builder.field(setup, "g_" + name)))
-        top.append(builder.let("c_" + name, builder.field(setup, "c_" + name)))
+        top.append(builder.let("graph_" + name, builder.field(setup, "graph_" + name)))
+        top.append(builder.let("codec_" + name, builder.field(setup, "codec_" + name)))
         for type_name in [*mirror.records, *mirror.unions]:
             top.append(builder.let(f"{name}_h_{type_name}", builder.field(setup, f"{name}_h_{type_name}")))
             top.append(
                 builder.let(
-                    f"{name}_t_{type_name}",
-                    builder.call_method(builder.use("g_" + name), "type", builder.use(f"{name}_h_{type_name}")),
+                    f"{name}_type_{type_name}",
+                    builder.call_method(builder.use("graph_" + name), "type", builder.use(f"{name}_h_{type_name}")),
                 )
             )
         for union, variants in mirror.unions.items():
@@ -223,12 +226,12 @@ def module(builder, part="test"):
                         f"{name}_v_{union}_{variant_name}", builder.field(setup, f"{name}_v_{union}_{variant_name}")
                     )
                 )
-        top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("g_" + name), "bytes")))
+        top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("graph_" + name), "bytes")))
         for element_type in list_types(mirror):
             info = list_info(name, element_type)
             top.append(
                 builder.let(
-                    info, builder.call_method(builder.use("g_" + name), "list", mirror.ref(("list", element_type)))
+                    info, builder.call_method(builder.use("graph_" + name), "list", mirror.ref(("list", element_type)))
                 )
             )
             top.append(builder.let(info + "_new", builder.call_method_no_argument(builder.use(info), "new")))
@@ -255,7 +258,7 @@ def module(builder, part="test"):
 
     def write(case, value):
         return builder.call(
-            inarybay_llvm_field("write"), builder.tuple(lower_use("c_" + case), builder.string(""), value)
+            inarybay_llvm_field("write"), builder.tuple(lower_use("codec_" + case), builder.string(""), value)
         )
 
     def read(case, byte_vec):
@@ -263,27 +266,27 @@ def module(builder, part="test"):
         return builder.call(
             inarybay_llvm_field("read"),
             builder.tuple(
-                lower_use("c_" + case),
+                lower_use("codec_" + case),
                 builder.string(""),
                 builder.call(builder.field(byte_vec, "slice"), builder.tuple()),
             ),
         )
 
     def caught(body_, on_error):
-        return module_builder.try_catch_finally(body_, ("__err", lower_use("err_t"), on_error), None)
+        return module_builder.try_catch_finally(body_, ("__error", lower_use("error_type"), on_error), None)
 
-    top.append(builder.let("err_t", builder.field(builder.use("ibl"), "error", "type")))
+    top.append(builder.let("error_type", builder.field(builder.use("ibl"), "error", "type")))
     checks = []
     for i, (case, value, hex_) in enumerate(ROUND_TRIPS):
         llvm_values = Values(builder, lower_use, case, mirrors[case])
         value_code = llvm_values.of(iby_mirror.root_type(mirrors[case]), value)
-        first_bytes, read_result, second_bytes = f"__b1_{i}", f"__r_{i}", f"__b2_{i}"
+        first_bytes, read_result, second_bytes = f"__bytes_1_{i}", f"__read_{i}", f"__bytes_2_{i}"
         checks.append(
             caught(
                 builder.sequence(
                     *llvm_values.statements,
-                    builder.let(f"__v_{i}", value_code),
-                    builder.let(first_bytes, write(case, builder.use(f"__v_{i}"))),
+                    builder.let(f"__value_{i}", value_code),
+                    builder.let(first_bytes, write(case, builder.use(f"__value_{i}"))),
                     check(same(first_bytes, hex_)),
                     builder.let(read_result, read(case, builder.use(first_bytes))),
                     check(
@@ -291,8 +294,8 @@ def module(builder, part="test"):
                             builder.field(builder.use(read_result), "pos"), builder.number(len(bytes.fromhex(hex_)))
                         )
                     ),
-                    builder.let(f"__v2_{i}", builder.field(builder.use(read_result), "value")),
-                    builder.let(second_bytes, write(case, builder.use(f"__v2_{i}"))),
+                    builder.let(f"__value_2_{i}", builder.field(builder.use(read_result), "value")),
+                    builder.let(second_bytes, write(case, builder.use(f"__value_2_{i}"))),
                     check(same(second_bytes, hex_)),
                 ),
                 builder.sequence(
@@ -306,13 +309,13 @@ def module(builder, part="test"):
         llvm_values = Values(builder, lower_use, f"{case}", mirrors[case])
         llvm_values.count = 1000 + 10 * i
         value_code = llvm_values.of(iby_mirror.root_type(mirrors[case]), value)
-        written_value, written_bytes = f"__wv_{i}", f"__wb_{i}"
+        written_value, written_bytes = f"__written_value_{i}", f"__written_bytes_{i}"
         if hex_ is None:
             ok_check = check(module_builder.as_(builder.boolean(False), lower_use("t_i1")))
             error_check = check(
                 builder.match_of(
-                    builder.field(builder.use("__err"), "kind"),
-                    "__ek",
+                    builder.field(builder.use("__error"), "kind"),
+                    "__error_kind",
                     module_builder.as_(builder.boolean(False), lower_use("t_i1")),
                     entry("range", module_builder.as_(builder.boolean(True), lower_use("t_i1"))),
                 )
@@ -332,7 +335,7 @@ def module(builder, part="test"):
             )
         )
     for i, (case, data, kind, offset) in enumerate(READS):
-        read_bytes, read_value = f"__rb_{i}", f"__rr_{i}"
+        read_bytes, read_value = f"__read_bytes_{i}", f"__read_value_{i}"
         checks.append(
             caught(
                 builder.sequence(
@@ -351,15 +354,15 @@ def module(builder, part="test"):
                     check(
                         builder.if_else(
                             builder.match_of(
-                                builder.field(builder.use("__err"), "offset"),
-                                "__eo",
+                                builder.field(builder.use("__error"), "offset"),
+                                "__error_offset",
                                 None,
-                                entry("some", builder.equal(builder.use("__eo"), builder.number(offset))),
+                                entry("some", builder.equal(builder.use("__error_offset"), builder.number(offset))),
                                 entry("none", module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
                             ),
                             builder.match_of(
-                                builder.field(builder.use("__err"), "kind"),
-                                "__ek",
+                                builder.field(builder.use("__error"), "kind"),
+                                "__error_kind",
                                 module_builder.as_(builder.boolean(False), lower_use("t_i1")),
                                 entry(kind, module_builder.as_(builder.boolean(True), lower_use("t_i1"))),
                             ),
@@ -396,13 +399,18 @@ def module(builder, part="test"):
     def read_view(case, name, before, length):
         return builder.call(
             inarybay_llvm_field("read"),
-            builder.tuple(lower_use("c_" + case), builder.string(""), view(name, before, length)),
+            builder.tuple(lower_use("codec_" + case), builder.string(""), view(name, before, length)),
         )
 
     for i, (case, before, hex_, after) in enumerate(SLICE_READS):
         message = bytes.fromhex(hex_)
         data = before + list(message) + after
-        slice_buffer, slice_result, slice_value, slice_written = f"__sb_{i}", f"__sr_{i}", f"__sv_{i}", f"__sw_{i}"
+        slice_buffer, slice_result, slice_value, slice_written = (
+            f"__slice_buffer_{i}",
+            f"__slice_result_{i}",
+            f"__slice_value_{i}",
+            f"__slice_written_{i}",
+        )
         checks.append(
             caught(
                 builder.sequence(
@@ -430,7 +438,7 @@ def module(builder, part="test"):
         )
     for i, (case, before, hex_, after, kind, offset) in enumerate(SLICE_ERRORS):
         message = bytes.fromhex(hex_)
-        error_buffer, error_result = f"__eb_{i}", f"__er_{i}"
+        error_buffer, error_result = f"__error_buffer_{i}", f"__error_result_{i}"
         checks.append(
             caught(
                 builder.sequence(
@@ -442,15 +450,15 @@ def module(builder, part="test"):
                     check(
                         builder.if_else(
                             builder.match_of(
-                                builder.field(builder.use("__err"), "offset"),
-                                "__eo",
+                                builder.field(builder.use("__error"), "offset"),
+                                "__error_offset",
                                 None,
-                                entry("some", builder.equal(builder.use("__eo"), builder.number(offset))),
+                                entry("some", builder.equal(builder.use("__error_offset"), builder.number(offset))),
                                 entry("none", module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
                             ),
                             builder.match_of(
-                                builder.field(builder.use("__err"), "kind"),
-                                "__ek",
+                                builder.field(builder.use("__error"), "kind"),
+                                "__error_kind",
                                 module_builder.as_(builder.boolean(False), lower_use("t_i1")),
                                 entry(kind, module_builder.as_(builder.boolean(True), lower_use("t_i1"))),
                             ),

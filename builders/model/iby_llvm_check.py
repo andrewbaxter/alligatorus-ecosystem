@@ -12,8 +12,8 @@ has taken the live binding over. Byte variables (written output, input data) are
 (reads, comparisons), never consumed; a payload taken out of a value (`part`) is a copy.
 
 `Case(suite, mirror, label)` mirrors iby_check.Case: `read`, `round_trip`, `check(var, path, expected)` (paths as
-iby_check: field names, list indexes, `("var", name)` a union's variant payload, `"some"` an option's value, `"len"` a
-list's length; a check is one `pass` line), `write`, `modify`, `write_binding`, `read_binding`, `check_bytes`,
+iby_check: field names, list indexes, `("variant", name)` a union's variant payload, `"some"` an option's value,
+`"len"` a list's length; a check is one `pass` line), `write`, `modify`, `write_binding`, `read_binding`, `check_bytes`,
 `bytes_equal`, `write_error`, `write_binding_error`, `read_error` (the error's kind, node id and offset are checked: a
 write error's offset is `none`), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
 `part`, `wrap_bytes`, `update` (leaves `to`, `append`), `same`, `same_after_read`, `list_`, `find`, `contains`, `ints`,
@@ -130,7 +130,7 @@ def list_info(case, element_type):
 
 
 def option_info(case, element_type):
-    return f"{case}_opt_{type_name_part(element_type)}"
+    return f"{case}_option_{type_name_part(element_type)}"
 
 
 def _primitive_lets(builder, out):
@@ -152,10 +152,10 @@ def setup_module(builder, qualifier, cases, node_functions):
     top = [
         builder.let("tm", builder.import_local("tm", themodel.FILE)),
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
-        builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)),
+        builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)),
         builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)),
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
-        builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")),
+        builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("values", builder.import_local("values", values.FILE)),
     ]
     _primitive_lets(builder, top)
@@ -176,8 +176,12 @@ def setup_module(builder, qualifier, cases, node_functions):
         mirror = iby_mirror.Mirror(builder, name, node_functions.names)
         block += mirror.run(build)
         for binding_prefix, function_name, fields in [
-            ("g_", "tml", [entry("model", builder.use(name + "_m"))]),
-            ("c_", "ibl", [entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))]),
+            ("graph_", "themodel_llvm", [entry("model", builder.use(name + "_m"))]),
+            (
+                "codec_",
+                "ibl",
+                [entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))],
+            ),
         ]:
             block.append(
                 builder.let(
@@ -191,7 +195,10 @@ def setup_module(builder, qualifier, cases, node_functions):
                     ),
                 )
             )
-        exports += [entry("g_" + name, builder.use("g_" + name)), entry("c_" + name, builder.use("c_" + name))]
+        exports += [
+            entry("graph_" + name, builder.use("graph_" + name)),
+            entry("codec_" + name, builder.use("codec_" + name)),
+        ]
         exports += [
             entry(f"{name}_h_{type_name}", mirror.h(type_name)) for type_name in [*mirror.records, *mirror.unions]
         ]
@@ -202,9 +209,9 @@ def setup_module(builder, qualifier, cases, node_functions):
         ]
         # one borrow type per union (types compare by identity: a match through a borrow made per use would not
         # convert between uses), as inarybay-llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
-        # (`_r_`) and mutable (`_m_`) borrow of a union that drops, the union itself (a copy) otherwise
+        # (`_shared_`) and mutable (`_mutable_`) borrow of a union that drops, the union itself (a copy) otherwise
         for union in mirror.unions:
-            union_type = builder.call_method(builder.use("g_" + name), "type", mirror.h(union))
+            union_type = builder.call_method(builder.use("graph_" + name), "type", mirror.h(union))
             drops = builder.field(
                 builder.call(
                     builder.module_builder.eval_aspect_lookup(),
@@ -212,14 +219,14 @@ def setup_module(builder, qualifier, cases, node_functions):
                 ),
                 "is_some",
             )
-            for part, function_name in [("r", "ref"), ("m", "mut")]:
+            for part, function_name in [("shared", "ref"), ("mutable", "mut")]:
                 block.append(
                     builder.let(
                         f"{name}_{part}_{union}",
                         builder.if_else(
                             drops,
                             builder.call(
-                                builder.lower(builder.field(builder.use("lt"), function_name)),
+                                builder.lower(builder.field(builder.use("lifetimes"), function_name)),
                                 builder.record(*xx_loc, entry("type", union_type)),
                             ),
                             union_type,
@@ -254,8 +261,8 @@ def setup_module(builder, qualifier, cases, node_functions):
 
 
 class Suite:
-    """The test apps' common part: `setup_file`'s `setup` run at compile time (`k`), each case's graph, codec, types,
-    variants and collection infos bound; `finish_case(label)` is the app of one case, its statement run by `main`
+    """The test apps' common part: `setup_file`'s `setup` run at compile time (`setup`), each case's graph, codec,
+    types, variants and collection infos bound; `finish_case(label)` is the app of one case, its statement run by `main`
     (`current` is the case whose C strings and data constants are being made)."""
 
     def __init__(self, builder, cases, function_names, setup_file):
@@ -272,34 +279,40 @@ class Suite:
         self.data_globals = {}
         self.late = {}
         top = self.top
-        top.append(builder.let("s_fail", builder.call_method(builder.use("ll"), "cstr", builder.string("fail %d\n"))))
-        top.append(builder.let("s_error", builder.call_method(builder.use("ll"), "cstr", builder.string("error"))))
+        top.append(
+            builder.let("string_fail", builder.call_method(builder.use("ll"), "cstr", builder.string("fail %d\n")))
+        )
+        top.append(builder.let("string_error", builder.call_method(builder.use("ll"), "cstr", builder.string("error"))))
         top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-        top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
+        top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
         top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
         top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
         top.append(builder.let("values", builder.import_local("values", values.FILE)))
-        top.append(builder.let("ts", builder.import_local("ts", setup_file)))
-        top.append(builder.let("k", builder.call(builder.field(builder.use("ts"), "setup"), builder.tuple())))
+        top.append(builder.let("test_setup", builder.import_local("test_setup", setup_file)))
+        top.append(
+            builder.let("setup", builder.call(builder.field(builder.use("test_setup"), "setup"), builder.tuple()))
+        )
         error_lets(builder, top)
-        top.append(builder.let("sl_u8", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8"))))
-        top.append(builder.let("sl_u8_of", builder.field(builder.use("sl_u8"), "of")))
+        top.append(
+            builder.let("slice_u8", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
+        )
+        top.append(builder.let("slice_u8_of", builder.field(builder.use("slice_u8"), "of")))
         dummies = {name: builder.tuple() for name in function_names}
         self.mirrors = {}
         self.boxed = {}
-        setup = builder.use("k")
+        setup = builder.use("setup")
         for name, build in cases.items():
             mirror = iby_mirror.Mirror(builder, name, dummies)
             mirror.run(build)
             self.mirrors[name] = mirror
-            top.append(builder.let("g_" + name, builder.field(setup, "g_" + name)))
-            top.append(builder.let("c_" + name, builder.field(setup, "c_" + name)))
+            top.append(builder.let("graph_" + name, builder.field(setup, "graph_" + name)))
+            top.append(builder.let("codec_" + name, builder.field(setup, "codec_" + name)))
             for type_name in [*mirror.records, *mirror.unions]:
                 top.append(builder.let(f"{name}_h_{type_name}", builder.field(setup, f"{name}_h_{type_name}")))
                 top.append(
                     builder.let(
-                        f"{name}_t_{type_name}",
-                        builder.call_method(builder.use("g_" + name), "type", builder.use(f"{name}_h_{type_name}")),
+                        f"{name}_type_{type_name}",
+                        builder.call_method(builder.use("graph_" + name), "type", builder.use(f"{name}_h_{type_name}")),
                     )
                 )
             for union, variants in mirror.unions.items():
@@ -309,10 +322,12 @@ class Suite:
                             f"{name}_v_{union}_{variant_name}", builder.field(setup, f"{name}_v_{union}_{variant_name}")
                         )
                     )
-                for part in ["r", "m"]:
+                for part in ["shared", "mutable"]:
                     top.append(builder.let(f"{name}_{part}_{union}", builder.field(setup, f"{name}_{part}_{union}")))
             self.boxed[name] = boxed_types(mirror)
-            top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("g_" + name), "bytes")))
+            top.append(
+                builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("graph_" + name), "bytes"))
+            )
             for part in ["new", "ref"]:
                 top.append(
                     builder.let(
@@ -324,7 +339,8 @@ class Suite:
                 info = list_info(name, element_type)
                 top.append(
                     builder.let(
-                        info, builder.call_method(builder.use("g_" + name), "list", mirror.ref(("list", element_type)))
+                        info,
+                        builder.call_method(builder.use("graph_" + name), "list", mirror.ref(("list", element_type))),
                     )
                 )
                 top.append(builder.let(info + "_new", builder.call_method_no_argument(builder.use(info), "new")))
@@ -333,7 +349,9 @@ class Suite:
                 top.append(
                     builder.let(
                         info,
-                        builder.call_method(builder.use("g_" + name), "option", mirror.ref(("option", element_type))),
+                        builder.call_method(
+                            builder.use("graph_" + name), "option", mirror.ref(("option", element_type))
+                        ),
                     )
                 )
                 for part in ["some", "none", "ref", "mut"]:
@@ -355,7 +373,8 @@ class Suite:
     def c_string(self, text):
         """The C string `text` (bound once per case), lowered."""
         if (self.current, text) not in self.c_strings:
-            name = f"s_{len(self.c_strings)}_{''.join(character if character.isalnum() else '_' for character in text)}"
+            text_part = "".join(character if character.isalnum() else "_" for character in text)
+            name = f"string_{len(self.c_strings)}_{text_part}"
             self.c_strings[self.current, text] = name
             self.late_let(name, self.builder.call_method(self.builder.use("ll"), "cstr", self.builder.string(text)))
         return self.lower_use(self.c_strings[self.current, text])
@@ -368,12 +387,13 @@ class Suite:
             builder.field(builder.use("c"), "puts")
         )
         report = (
-            builder.call(puts, self.lower_use("s_error"))
+            builder.call(puts, self.lower_use("string_error"))
             if index is None
             else builder.call(
                 printf,
                 builder.tuple(
-                    self.lower_use("s_fail"), builder.module_builder.as_(builder.number(index), self.lower_use("t_i32"))
+                    self.lower_use("string_fail"),
+                    builder.module_builder.as_(builder.number(index), self.lower_use("t_i32")),
                 ),
             )
         )
@@ -383,7 +403,9 @@ class Suite:
                 builder.use("fails"), builder.module_builder.as_(builder.number(1), self.lower_use("t_i32"))
             ),
         )
-        return builder.if_only(builder.not_(condition), builder.sequence(builder.let(self.fresh("fr"), report), count))
+        return builder.if_only(
+            builder.not_(condition), builder.sequence(builder.let(self.fresh("report"), report), count)
+        )
 
     def data_pointer(self, data):
         """The pointer to the constant bytes `data` (a data dependency, bound once per case), in a body. The values
@@ -391,25 +413,25 @@ class Suite:
         tuple, or a push per byte) is host code the JVM method splitter cannot cut."""
         builder = self.builder
         if (self.current, data) not in self.data_globals:
-            name = f"d_{len(self.data_globals)}"
+            name = f"data_{len(self.data_globals)}"
             self.data_globals[self.current, data] = name
-            values_name, pending_name = name + "_v", name + "_h"
+            values_name, pending_name = name + "_values", name + "_pending"
             nibble = builder.if_else(
-                builder.module_builder.operator_lt(builder.use("__hb"), builder.int_of(58)),
-                builder.module_builder.operator_sub(builder.use("__hb"), builder.int_of(48)),
-                builder.module_builder.operator_sub(builder.use("__hb"), builder.int_of(87)),
+                builder.module_builder.operator_lt(builder.use("__hex_digit"), builder.int_of(58)),
+                builder.module_builder.operator_sub(builder.use("__hex_digit"), builder.int_of(48)),
+                builder.module_builder.operator_sub(builder.use("__hex_digit"), builder.int_of(87)),
             )
             self.late_let(values_name, builder.list_new(builder.module_builder.types_int()))
             self.late_let(pending_name, builder.int_of(-1))
             self.late.setdefault(self.current, []).append(
                 builder.foreach(
                     builder.call(builder.module_builder.eval_str_utf8(), builder.string(data.hex())),
-                    "__hb",
+                    "__hex_digit",
                     builder.sequence(
-                        builder.let("__hn", nibble),
+                        builder.let("__nibble", nibble),
                         builder.if_else(
                             builder.module_builder.operator_lt(builder.use(pending_name), builder.int_of(0)),
-                            builder.module_builder.set(builder.use(pending_name), builder.use("__hn")),
+                            builder.module_builder.set(builder.use(pending_name), builder.use("__nibble")),
                             builder.sequence(
                                 builder.push(
                                     builder.use(values_name),
@@ -417,7 +439,7 @@ class Suite:
                                         builder.module_builder.operator_mul(
                                             builder.use(pending_name), builder.int_of(16)
                                         ),
-                                        builder.use("__hn"),
+                                        builder.use("__nibble"),
                                     ),
                                 ),
                                 builder.module_builder.set(builder.use(pending_name), builder.int_of(-1)),
@@ -433,7 +455,7 @@ class Suite:
                     builder.record(
                         entry("name", builder.string(name)),
                         entry("elem", builder.use("t_u8")),
-                        entry("values", builder.use(name + "_v")),
+                        entry("values", builder.use(name + "_values")),
                     ),
                 ),
             )
@@ -548,7 +570,7 @@ class Case:
         """Statements binding a fresh owned byte vec holding `data`; yields (statements, name)."""
         builder = self.builder
         data = bytes(data)
-        name = self.fresh("lit")
+        name = self.fresh("literal")
         out = [builder.let(name, self.bytes_new())]
         if len(data) <= SMALL_LITERAL:
             out += [
@@ -557,7 +579,7 @@ class Case:
             ]
         else:
             byte_slice = builder.module_builder.as_(
-                builder.tuple(self.suite.data_pointer(data), self.usize(len(data))), self.lower_use("sl_u8_of")
+                builder.tuple(self.suite.data_pointer(data), self.usize(len(data))), self.lower_use("slice_u8_of")
             )
             out.append(builder.call(builder.field(builder.use(name), "extend"), byte_slice))
         return out, name
@@ -578,7 +600,7 @@ class Case:
     def bytes_same(self, first, second):
         """Whether the byte vecs `first` and `second` (expressions, evaluated more than once) hold the same bytes."""
         builder = self.builder
-        label, i = self.fresh("bs"), self.fresh("bi")
+        label, i = self.fresh("bytes_same"), self.fresh("bytes_same_index")
         return builder.module_builder.labeled(
             label,
             builder.sequence(
@@ -587,7 +609,7 @@ class Case:
                     builder.module_builder.return_to(label, self.false()),
                 ),
                 self.loop(
-                    label + "_l",
+                    label + "_loop",
                     i,
                     self.length(first),
                     builder.if_only(
@@ -612,9 +634,10 @@ class Case:
 
     def union_ref(self, expr, type_, mutable):
         """The union value `expr` (of the mirror type `type_`) as the one borrow type a match reads it through (the
-        setup's `_r_`/`_m_` types; a union that drops is matched through a borrow, a copied one as itself)."""
+        setup's `_shared_`/`_mutable_` types; a union that drops is matched through a borrow, a copied one as itself).
+        """
         return self.builder.module_builder.as_(
-            expr, self.lower_use(f"{self.mirror.name}_{'m' if mutable else 'r'}_{data_of(type_)[1]}")
+            expr, self.lower_use(f"{self.mirror.name}_{'mutable' if mutable else 'shared'}_{data_of(type_)[1]}")
         )
 
     def value(self, type_, value, held=False):
@@ -627,9 +650,11 @@ class Case:
             statements, value_expr = self._named(type_[1], value)
             if held and self.boxed(type_):
                 value_expr = builder.call(
-                    builder.lower(builder.field(builder.use("tml"), "box")),
+                    builder.lower(builder.field(builder.use("themodel_llvm"), "box")),
                     builder.tuple(
-                        self.lower_use("g_" + mirror.name), self.lower_use(f"{mirror.name}_h_{type_[1]}"), value_expr
+                        self.lower_use("graph_" + mirror.name),
+                        self.lower_use(f"{mirror.name}_h_{type_[1]}"),
+                        value_expr,
                     ),
                 )
             return statements, value_expr
@@ -672,10 +697,10 @@ class Case:
             if not parts:
                 return statements, builder.call(
                     builder.lower(builder.field(builder.use("values"), "zero")),
-                    self.lower_use(f"{mirror.name}_t_{name}"),
+                    self.lower_use(f"{mirror.name}_type_{name}"),
                 )
             return statements, builder.module_builder.as_(
-                builder.record(*parts), self.lower_use(f"{mirror.name}_t_{name}")
+                builder.record(*parts), self.lower_use(f"{mirror.name}_type_{name}")
             )
         variants = dict(mirror.unions[name])
         if not isinstance(value, Variant) or value.union != name:
@@ -685,9 +710,11 @@ class Case:
             ([], builder.tuple()) if payload_type is None else self.value(payload_type, value.payload, True)
         )
         return statements, builder.call(
-            builder.lower(builder.field(builder.use("tml"), "make")),
+            builder.lower(builder.field(builder.use("themodel_llvm"), "make")),
             builder.tuple(
-                self.lower_use("g_" + mirror.name), self.lower_use(f"{mirror.name}_v_{name}_{value.variant}"), payload
+                self.lower_use("graph_" + mirror.name),
+                self.lower_use(f"{mirror.name}_v_{name}_{value.variant}"),
+                payload,
             ),
         )
 
@@ -700,7 +727,7 @@ class Case:
             argument = builder.call(builder.field(argument, "slice"), builder.tuple())
         return builder.call(
             builder.lower(builder.field(builder.use("ibl"), operation)),
-            builder.tuple(self.lower_use("c_" + self.mirror.name), builder.string(prefix), argument),
+            builder.tuple(self.lower_use("codec_" + self.mirror.name), builder.string(prefix), argument),
         )
 
     def _run(self, operation, prefix, argument):
@@ -731,7 +758,7 @@ class Case:
         builder = self.builder
 
         def recipe(name):
-            read_result = self.fresh("r")
+            read_result = self.fresh("read_result")
             return [
                 builder.let(read_result, self._run("read", prefix, builder.use(data_name))),
                 builder.let(name, builder.field(builder.use(read_result), "value")),
@@ -781,7 +808,7 @@ class Case:
             if step == "len":
                 expr, type_ = self.length(expr), ("usize",)
             elif step == "some":
-                info, match_binding = option_info(mirror.name, type_[1]), self.fresh("so")
+                info, match_binding = option_info(mirror.name, type_[1]), self.fresh("some")
                 ref = self.lower_use(info + ("_mut" if mutable else "_ref"))
                 wraps.append(
                     lambda inner, matched=expr, match_binding=match_binding, ref=ref: builder.match_of(
@@ -795,8 +822,8 @@ class Case:
                 expr, type_ = builder.use(match_binding), type_[1]
             elif isinstance(step, int):
                 expr, type_ = self.at(expr, self.usize(step)), ("int", False, 8) if type_[0] == "vec" else type_[1]
-            elif isinstance(step, tuple) and step[0] == "var":
-                match_binding, base = self.fresh("vp"), self.union_ref(expr, type_, mutable)
+            elif isinstance(step, tuple) and step[0] == "variant":
+                match_binding, base = self.fresh("variant_payload"), self.union_ref(expr, type_, mutable)
                 wraps.append(
                     lambda inner, matched=base, match_binding=match_binding, variant_name=step[1]: builder.match_of(
                         matched, match_binding, default, entry(variant_name, inner)
@@ -821,7 +848,7 @@ class Case:
         if type_[0] == "option":
             if expected is not None:
                 raise ValueError("an option's value is checked through the `some` step")
-            info, match_binding = option_info(self.mirror.name, type_[1]), self.fresh("on")
+            info, match_binding = option_info(self.mirror.name, type_[1]), self.fresh("option")
             return builder.match_of(
                 builder.module_builder.as_(expr, self.lower_use(info + "_ref")),
                 match_binding,
@@ -850,18 +877,18 @@ class Case:
     def read(self, var, data, prefix=""):
         statements, source = self.bytes_lit(data)
         self.statements += statements
-        self.data[var + "__src"] = source
+        self.data[var + "__source"] = source
         self._define_read(var, source, prefix)
 
     def round_trip(self, var, data, prefix=""):
         """`read`, then the value written again is `data`."""
         self.read(var, data, prefix)
-        self._written_back(var, self.data[var + "__src"], prefix)
+        self._written_back(var, self.data[var + "__source"], prefix)
 
     def _written_back(self, var, source, prefix):
         """The value `var` written by `prefix` is the bytes bound as `source`."""
         builder = self.builder
-        out = self.fresh("rt")
+        out = self.fresh("round_trip")
         self.statements.append(builder.let(out, self._run("write", prefix, self.use(var))))
         self._check(self.bytes_same(builder.use(out), builder.use(source)))
 
@@ -873,14 +900,14 @@ class Case:
         """The value at `path` is a union value of the variant `expected`."""
         builder = self.builder
         expr, type_, wraps = self.path(*self.start(var), path, self.false())
-        match_binding = self.fresh("vn")
+        match_binding = self.fresh("variant_name")
         base = self.union_ref(expr, type_, False)
         self._check(self.wrap(wraps, builder.match_of(base, match_binding, self.false(), entry(expected, self.true()))))
 
     def write(self, var, value, prefix=""):
         """`var` is the bytes the mirror value `value` writes (bound first: the writer lends it)."""
         statements, value_expr = self.value(iby_mirror.root_type(self.mirror, prefix), value)
-        name = self.fresh("wv")
+        name = self.fresh("written_value")
         self.statements += statements + [self.builder.let(name, value_expr)]
         self._bind_written(var, prefix, self.builder.use(name))
 
@@ -920,7 +947,11 @@ class Case:
         `kind` at the node `node`, read at `offset` (None: a write error, its offset `none`). The body and the catch are
         sequences (neither yields a value)."""
         builder = self.builder
-        error_binding, kind_binding, offset_binding = self.fresh("err"), self.fresh("ek"), self.fresh("eo")
+        error_binding, kind_binding, offset_binding = (
+            self.fresh("error"),
+            self.fresh("error_kind"),
+            self.fresh("error_offset"),
+        )
         if offset is None:
             offset_check = builder.match_of(
                 builder.field(builder.use(error_binding), "offset"),
@@ -957,7 +988,7 @@ class Case:
             builder.module_builder.try_catch_finally(
                 builder.sequence(
                     *argument_statements,
-                    builder.let(self.fresh("x"), self._call(operation, prefix, argument)),
+                    builder.let(self.fresh("failing"), self._call(operation, prefix, argument)),
                     self.suite.check(self.false(), index),
                 ),
                 (error_binding, self.lower_use("err_t"), builder.sequence(self.suite.check(matches, index))),
@@ -967,7 +998,7 @@ class Case:
 
     def write_error(self, value, kind, node, prefix=""):
         statements, value_expr = self.value(iby_mirror.root_type(self.mirror, prefix), value)
-        name = self.fresh("wv")
+        name = self.fresh("written_value")
         self._fails(
             "write", prefix, statements + [self.builder.let(name, value_expr)], self.builder.use(name), kind, node, None
         )
@@ -1071,13 +1102,13 @@ class Case:
         to the block's label ends the search), `missing` the block's value after them."""
         builder = self.builder
         list_expr, list_type, wraps = self.path(*self.start(var), path, self.false())
-        label, i = self.fresh("fl"), self.fresh("fi")
+        label, i = self.fresh("search_exit"), self.fresh("search_index")
         element_type = data_of(list_type[1])
         block = builder.module_builder.labeled(
             label,
             builder.sequence(
                 self.loop(
-                    label + "_l",
+                    label + "_loop",
                     i,
                     self.length(list_expr),
                     *found(self.at(list_expr, builder.use(i)), element_type, label),
@@ -1093,7 +1124,7 @@ class Case:
         builder = self.builder
 
         def found(element, element_type, label):
-            match_binding, base = self.fresh("fp"), self.union_ref(element, element_type, False)
+            match_binding, base = self.fresh("search_payload"), self.union_ref(element, element_type, False)
             if expected is None:
                 return [
                     builder.match_of(
@@ -1125,11 +1156,11 @@ class Case:
         builder = self.builder
 
         def found(element, element_type, label):
-            match_binding, j = self.fresh("cp"), self.fresh("cj")
+            match_binding, j = self.fresh("contains_payload"), self.fresh("contains_index")
             payload_type = data_of(dict(self.mirror.unions[element_type[1]])[variant])
             inner = builder.sequence(
                 self.loop(
-                    label + "_i",
+                    label + "_inner",
                     j,
                     self.length(builder.use(match_binding)),
                     builder.if_only(
@@ -1157,7 +1188,7 @@ class Case:
         `captures::plaintext_handshake`): handshake fragments up to the first ChangeCipherSpec."""
         builder = self.builder
         records = builder.field(self.use(var), "records")
-        name, label, i = self.fresh(out), self.fresh("ph"), self.fresh("pi")
+        name, label, i = self.fresh(out), self.fresh("handshake_exit"), self.fresh("handshake_index")
         u8 = ("int", False, 8)
         record = self.at(records, builder.use(i))
         self.statements += [
@@ -1191,7 +1222,7 @@ class Case:
             return builder.sequence(*self.statements)
         return builder.module_builder.try_catch_finally(
             builder.sequence(*self.statements),
-            (self.fresh("err"), self.lower_use("err_t"), builder.sequence(self.suite.check(self.false(), None))),
+            (self.fresh("error"), self.lower_use("err_t"), builder.sequence(self.suite.check(self.false(), None))),
             None,
         )
 
@@ -1249,7 +1280,7 @@ def dns_name_offset(message, path):
             if path[:2] == [section, i]:
                 if path[2:] == ["name"]:
                     return name_at
-                if len(path) == 4 and path[2] == "data" and path[3][0] == "var":
+                if len(path) == 4 and path[2] == "data" and path[3][0] == "variant":
                     return data_at
     raise ValueError(path)
 
@@ -1325,16 +1356,16 @@ class Checks:
             byte = data[offset]
             if byte & 0xC0 == 0xC0:
                 pointer = ((byte & 0x3F) << 8) | data[offset + 1]
-                test_case.check(var, path + [("var", "Pointer")], pointer)
-                test_case, var, path, offset = name_case, name_case.fresh("dn"), [], pointer
+                test_case.check(var, path + [("variant", "Pointer")], pointer)
+                test_case, var, path, offset = name_case, name_case.fresh("dns_name"), [], pointer
                 test_case.read(var, data[pointer:])
             elif byte == 0:
-                test_case.check_variant(var, path + [("var", "Labels")], "End")
+                test_case.check_variant(var, path + [("variant", "Labels")], "End")
                 break
             else:
                 text = data[offset + 1 : offset + 1 + byte].decode()
                 labels.append(text)
-                part = path + [("var", "Labels"), ("var", "Part")]
+                part = path + [("variant", "Labels"), ("variant", "Part")]
                 test_case.check(var, part + ["text"], text)
                 path, offset = part + ["next"], offset + 1 + byte
         if ".".join(labels) != expected:

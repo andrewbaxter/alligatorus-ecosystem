@@ -22,7 +22,7 @@ is generated for it, named by `prefix`, unique); `procedure({schema, id})` a pro
 reader and writer, invoked from any scope (itself too: recursion) by `call`; values enter it only through
 parameters, `param({scope, name, type})` -> port (a themodel ref; it produces the value inside the procedure).
 
-Serial nodes, created in stream order (`s` a scope; ids are unique in a scope and the scopes sharing values with
+Serial nodes, created in stream order (`scope` a scope; ids are unique in a scope and the scopes sharing values with
 it, and hold no double underscore):
 - `fixed_range({scope, id, bytes})` -> range: the next `bytes` bytes. `range_port(range)` -> a port over all of it,
   `range_sub({range, bytes, bits})` -> a port over the next `bytes` bytes and `bits` bits of the range (whole
@@ -91,8 +91,8 @@ order their code runs in a pass (each after its dependencies, serial nodes in st
 possible); `assign_mode((port, write))` what a producing port does (1 stores, 0 nothing: a higher priority producer
 wins, 2 checks against the stored value); `owner(net)` the scope holding a net's value; `nested(node)` a node's
 nested scopes; `is_stream_root(scope)`, `stream_root(scope)`, `needs_seek(scope)`, `seeks_from_end(scope)` the
-streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`, `ptype_ref(ptype)`,
-`ptype_text(ptype)` types; `schema_text(schema)` a description, one line per scope and an indented one per node.
+streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`, `ptype_ref(port_type)`,
+`ptype_text(port_type)` types; `schema_text(schema)` a description, one line per scope and an indented one per node.
 """
 
 from ..eco_mb import entry
@@ -139,7 +139,7 @@ TYPES = ["schema", "scope", "node", "port", "net", "range", "variant", "default"
 def module(builder):
     library = Library(builder, "inarybay", "inarybay")
     top = []
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     inarybay_graph.records(builder, library, top)

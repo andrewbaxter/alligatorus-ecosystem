@@ -11,20 +11,24 @@ from . import fixture, model_json_dynamic_test, model_json_js, themodel, themode
 def module(builder):
     module_builder = builder.module_builder
     block = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("tmj", builder.import_local("tmj", themodel_js.FILE)),
-        builder.let("mj", builder.import_local("mj", model_json_js.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("themodel_js", builder.import_local("themodel_js", themodel_js.FILE)),
+        builder.let("model_json", builder.import_local("model_json", model_json_js.FILE)),
     ]
-    fixture.shapes(builder, block, "tm")
-    block.append(builder.let("g", builder.call(builder.field(builder.use("tmj"), "build"), builder.use("m"))))
+    fixture.shapes(builder, block, "themodel")
+    block.append(
+        builder.let("graph", builder.call(builder.field(builder.use("themodel_js"), "build"), builder.use("m")))
+    )
     block.append(
         builder.let(
             "codec",
             builder.call(
-                builder.field(builder.use("mj"), "build"),
+                builder.field(builder.use("model_json"), "build"),
                 builder.record(
-                    entry("graph", builder.use("g")),
-                    entry("options", builder.call(builder.field(builder.use("mj"), "defaults"), builder.tuple())),
+                    entry("graph", builder.use("graph")),
+                    entry(
+                        "options", builder.call(builder.field(builder.use("model_json"), "defaults"), builder.tuple())
+                    ),
                 ),
             ),
         )
@@ -33,13 +37,13 @@ def module(builder):
         builder.let(
             "lenient",
             builder.call(
-                builder.field(builder.use("mj"), "build"),
+                builder.field(builder.use("model_json"), "build"),
                 builder.record(
-                    entry("graph", builder.use("g")),
+                    entry("graph", builder.use("graph")),
                     entry(
                         "options",
                         builder.call(
-                            builder.field(builder.use("mj"), "options"),
+                            builder.field(builder.use("model_json"), "options"),
                             builder.record(
                                 entry("union", builder.string("adjacent")),
                                 entry("tag_key", builder.string("kind")),
@@ -80,28 +84,28 @@ def module(builder):
                 entry("lenient", builder.use("lenient")),
                 *[entry(handle, builder.use(handle)) for handle in handles],
                 *[
-                    entry("t_" + handle, builder.call_method(builder.use("g"), "type", builder.use(handle)))
+                    entry("type_" + handle, builder.call_method(builder.use("graph"), "type", builder.use(handle)))
                     for handle in handles
                 ],
-                entry("ctor_circle", builder.call_method(builder.use("g"), "ctor", variant(0))),
-                entry("ctor_empty", builder.call_method(builder.use("g"), "ctor", variant(2))),
-                entry("points", builder.call_method(builder.use("g"), "type_of", field_ref("polygon", 0))),
-                entry("name_opt", builder.call_method(builder.use("g"), "type_of", field_ref("polygon", 1))),
-                entry("tags", builder.call_method(builder.use("g"), "map", field_ref("polygon", 2))),
-                entry("sizes", builder.call_method(builder.use("g"), "type_of", field_ref("polygon", 5))),
-                entry("node_opt", builder.call_method(builder.use("g"), "type_of", field_ref("node", 1))),
+                entry("constructor_circle", builder.call_method(builder.use("graph"), "ctor", variant(0))),
+                entry("constructor_empty", builder.call_method(builder.use("graph"), "ctor", variant(2))),
+                entry("points", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 0))),
+                entry("name_option", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 1))),
+                entry("tags", builder.call_method(builder.use("graph"), "map", field_ref("polygon", 2))),
+                entry("sizes", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 5))),
+                entry("node_option", builder.call_method(builder.use("graph"), "type_of", field_ref("node", 1))),
             )
         )
     )
     top = [
         builder.let("js", builder.import_local("js", themodel_js.JS_FILE)),
-        builder.let("mj", builder.import_local("mj", model_json_js.FILE)),
-        builder.let("k", builder.lower(builder.sequence(*block))),
+        builder.let("model_json", builder.import_local("model_json", model_json_js.FILE)),
+        builder.let("constant", builder.lower(builder.sequence(*block))),
         builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())),
     ]
 
     def constant(name):
-        return builder.field(builder.use("k"), name)
+        return builder.field(builder.use("constant"), name)
 
     def js_field(name):
         return builder.field(builder.use("js"), name)
@@ -120,7 +124,7 @@ def module(builder):
             ),
         )
     )
-    for name, type_key in [("name", "name_opt"), ("node", "node_opt")]:
+    for name, type_key in [("name", "name_option"), ("node", "node_option")]:
         for variant_tag in ["some", "none"]:
             top.append(
                 builder.let(
@@ -149,35 +153,35 @@ def module(builder):
 
     def write(codec, handle, value):
         return builder.call(
-            builder.lower(builder.field(builder.use("mj"), "write")),
+            builder.lower(builder.field(builder.use("model_json"), "write")),
             builder.tuple(lower_constant(codec), lower_constant(handle), value),
         )
 
     def read(codec, handle, text):
         return builder.call(
-            builder.lower(builder.field(builder.use("mj"), "read")),
+            builder.lower(builder.field(builder.use("model_json"), "read")),
             builder.tuple(lower_constant(codec), lower_constant(handle), text),
         )
 
-    error_type = builder.lower(builder.field(builder.use("mj"), "error", "type"))
+    error_type = builder.lower(builder.field(builder.use("model_json"), "error", "type"))
 
     def caught(body_, detail):
         return module_builder.try_catch_finally(
             body_,
             (
-                "__err",
+                "__error",
                 error_type,
                 log(
-                    module_builder.operator_add(js_string("error "), builder.field(builder.use("__err"), "code"))
+                    module_builder.operator_add(js_string("error "), builder.field(builder.use("__error"), "code"))
                     if not detail
                     else module_builder.operator_add(
                         module_builder.operator_add(
                             module_builder.operator_add(
-                                js_string("error "), builder.field(builder.use("__err"), "code")
+                                js_string("error "), builder.field(builder.use("__error"), "code")
                             ),
                             js_string(": "),
                         ),
-                        builder.field(builder.use("__err"), "detail"),
+                        builder.field(builder.use("__error"), "detail"),
                     )
                 ),
             ),
@@ -188,9 +192,9 @@ def module(builder):
         """Logs the value's JSON and the JSON of the value read back from it."""
         return caught(
             builder.sequence(
-                builder.let("__j", write(codec, handle, value)),
-                log(builder.use("__j")),
-                log(write(codec, handle, read(codec, handle, builder.use("__j")))),
+                builder.let("__json", write(codec, handle, value)),
+                log(builder.use("__json")),
+                log(write(codec, handle, read(codec, handle, builder.use("__json")))),
             ),
             True,
         )
@@ -198,48 +202,49 @@ def module(builder):
     def failing(codec, handle, text):
         return caught(
             builder.sequence(
-                builder.let("__v", read(codec, handle, js_string(text))),
-                log(module_builder.operator_add(js_string("read "), write(codec, handle, builder.use("__v")))),
+                builder.let("__value", read(codec, handle, js_string(text))),
+                log(module_builder.operator_add(js_string("read "), write(codec, handle, builder.use("__value")))),
             ),
             False,
         )
 
     staged = [
         builder.let(
-            "pt",
+            "point_value",
             module_builder.as_(
-                builder.record(entry("x", js_number(1.5)), entry("y", js_number(-2))), lower_constant("t_point")
+                builder.record(entry("x", js_number(1.5)), entry("y", js_number(-2))), lower_constant("type_point")
             ),
         ),
-        round_trip("codec", "point", builder.use("pt")),
+        round_trip("codec", "point", builder.use("point_value")),
         builder.let(
-            "c",
+            "circle_value",
             module_builder.as_(
-                builder.record(entry("center", builder.use("pt")), entry("radius", js_number(3))),
-                lower_constant("t_circle"),
+                builder.record(entry("center", builder.use("point_value")), entry("radius", js_number(3))),
+                lower_constant("type_circle"),
             ),
         ),
-        round_trip("codec", "circle", builder.use("c")),
+        round_trip("codec", "circle", builder.use("circle_value")),
         builder.let(
-            "n2",
+            "node_2",
             module_builder.as_(
                 builder.record(
                     entry("value", js_bigint(-7)), entry("next", builder.call(lower_use("node_none"), builder.tuple()))
                 ),
-                lower_constant("t_node"),
+                lower_constant("type_node"),
             ),
         ),
         builder.let(
-            "n1",
+            "node_1",
             module_builder.as_(
                 builder.record(
-                    entry("value", js_bigint(1)), entry("next", builder.call(lower_use("node_some"), builder.use("n2")))
+                    entry("value", js_bigint(1)),
+                    entry("next", builder.call(lower_use("node_some"), builder.use("node_2"))),
                 ),
-                lower_constant("t_node"),
+                lower_constant("type_node"),
             ),
         ),
-        round_trip("codec", "node", builder.use("n1")),
-        round_trip("lenient", "node", builder.use("n1")),
+        round_trip("codec", "node", builder.use("node_1")),
+        round_trip("lenient", "node", builder.use("node_1")),
         builder.let(
             "tags",
             builder.call(builder.lower(builder.call_method_no_argument(constant("tags"), "new")), builder.tuple()),
@@ -251,13 +256,14 @@ def module(builder):
         ),
         module_builder.set(builder.call(builder.field(builder.use("raw"), "at"), js_number(1)), js_number(255)),
         builder.let(
-            "poly",
+            "polygon_value",
             module_builder.as_(
                 builder.record(
                     entry(
                         "points",
                         module_builder.as_(
-                            builder.tuple(builder.use("pt"), builder.use("pt")), lower_constant("points")
+                            builder.tuple(builder.use("point_value"), builder.use("point_value")),
+                            lower_constant("points"),
                         ),
                     ),
                     entry("name", builder.call(lower_use("name_some"), js_string('tri "quoted"'))),
@@ -269,16 +275,16 @@ def module(builder):
                     ),
                     entry("extra", module_builder.as_(builder.boolean(False), builder.lower(js_field("bool")))),
                 ),
-                lower_constant("t_polygon"),
+                lower_constant("type_polygon"),
             ),
         ),
-        round_trip("codec", "polygon", builder.use("poly")),
-        builder.let("s1", builder.call(lower_constant("ctor_circle"), builder.use("c"))),
-        builder.let("s2", builder.call(lower_constant("ctor_empty"), builder.tuple())),
-        round_trip("codec", "shape", builder.use("s1")),
-        round_trip("codec", "shape", builder.use("s2")),
-        round_trip("lenient", "shape", builder.use("s1")),
-        round_trip("lenient", "shape", builder.use("s2")),
+        round_trip("codec", "polygon", builder.use("polygon_value")),
+        builder.let("shape_1", builder.call(lower_constant("constructor_circle"), builder.use("circle_value"))),
+        builder.let("shape_2", builder.call(lower_constant("constructor_empty"), builder.tuple())),
+        round_trip("codec", "shape", builder.use("shape_1")),
+        round_trip("codec", "shape", builder.use("shape_2")),
+        round_trip("lenient", "shape", builder.use("shape_1")),
+        round_trip("lenient", "shape", builder.use("shape_2")),
     ]
     bad = model_json_dynamic_test.BAD
     for text in bad:

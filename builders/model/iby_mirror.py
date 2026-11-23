@@ -297,7 +297,7 @@ class Mirror:
     def procedure(self, id_):
         builder = self.builder
         binding = self.let(
-            "pr",
+            "procedure",
             self.inarybay_call(
                 "procedure",
                 builder.record(entry("schema", builder.use(f"{self.name}_s")), entry("id", builder.string(id_))),
@@ -575,7 +575,7 @@ class Scope:
         mirror, builder = self.mirror, self.mirror.builder
         type_ = rust_type(type_text)
         binding = mirror.let(
-            "pa",
+            "parameter",
             mirror.inarybay_call(
                 "param",
                 builder.record(
@@ -612,7 +612,7 @@ class Scope:
         return node
 
     def _named(self, function_name, id_, type_name):
-        """A node of `fn_name` over the model type `type_name` (its handle once emitting)."""
+        """A node of `function_name` over the model type `type_name` (its handle once emitting)."""
         mirror = self.mirror
         return mirror.let(
             function_name,
@@ -640,7 +640,8 @@ class Scope:
         )
 
     def _typed_custom(self, function_name, id_, type_text, functions, context_only=False):
-        """A custom-like node of `fn_name` over the Rust type `type_text`, its functions `fns` ((field, name))."""
+        """A custom-like node of `function_name` over the Rust type `type_text`, its functions `functions` ((field,
+        name))."""
         mirror = self.mirror
         fields = [entry("type", mirror.ref(rust_type(type_text)))] + [
             entry(field, mirror.function(name)) for field, name in functions
@@ -657,14 +658,14 @@ class Scope:
     def check(self, id_, code):
         mirror = self.mirror
         binding = mirror.let(
-            "ch", mirror.inarybay_call("check", self._scope_id(id_, entry("code", mirror.function(code))))
+            "check", mirror.inarybay_call("check", self._scope_id(id_, entry("code", mirror.function(code))))
         )
         return Custom(mirror, binding)
 
     def computed(self, id_, check, compute):
         mirror = self.mirror
         binding = mirror.let(
-            "cm",
+            "computed",
             mirror.inarybay_call(
                 "computed",
                 self._scope_id(id_, entry("check", mirror.function(check)), entry("compute", mirror.function(compute))),
@@ -675,7 +676,7 @@ class Scope:
     def assert_eq(self, id_, left, right):
         mirror = self.mirror
         mirror.let(
-            "ae",
+            "assert_equal",
             mirror.inarybay_call("assert_eq", self._scope_id(id_, entry("a", left.expr()), entry("b", right.expr()))),
         )
 
@@ -748,7 +749,9 @@ class Range:
 
     def msb_first(self):
         mirror, builder = self.mirror, self.mirror.builder
-        binding = mirror.let("rm", mirror.inarybay_call("range_msb_first", builder.use(self.binding)))
+        binding = mirror.let(
+            "range_most_significant_bit_first", mirror.inarybay_call("range_msb_first", builder.use(self.binding))
+        )
         return Range(self.scope, binding, self.length, [self.cursor[0]], True)
 
     def sub(self, byte_count, bits):
@@ -756,7 +759,7 @@ class Range:
         start = self.cursor[0]
         self.cursor[0] += byte_count * 8 + bits
         binding = mirror.let(
-            "rs",
+            "subrange",
             mirror.inarybay_call(
                 "range_sub",
                 builder.record(
@@ -777,7 +780,7 @@ class Range:
     def sub_at(self, start_bytes, start_bits, byte_count, bits):
         mirror, builder = self.mirror, self.mirror.builder
         binding = mirror.let(
-            "ra",
+            "subrange_at",
             mirror.inarybay_call(
                 "range_sub_at",
                 builder.record(
@@ -864,7 +867,8 @@ class Serial:
     def varint(self, id_, zigzag):
         mirror = self.mirror
         binding = mirror.let(
-            "vi", mirror.inarybay_call("varint", self._scope_id(id_, entry("zigzag", mirror.builder.boolean(zigzag))))
+            "varint",
+            mirror.inarybay_call("varint", self._scope_id(id_, entry("zigzag", mirror.builder.boolean(zigzag)))),
         )
         node = Node(mirror, binding)
         out = node.port("output", False, type_=("int", zigzag, 64))
@@ -872,13 +876,16 @@ class Serial:
         return node
 
     def _nested(self, function_name, id_, ports, out_wrap, *more):
-        """A nesting node: `ports` (name, input, cons, type) of its record; the element scope; `out_wrap(t)` the
-        output type over the element root's type."""
+        """A nesting node: `ports` (name, input, constraint, type) of its record; the element scope; `out_wrap(type_)`
+        the output type over the element root's type."""
         mirror, builder = self.mirror, self.mirror.builder
         binding = mirror.let(function_name, mirror.inarybay_call(function_name, self._scope_id(id_, *more)))
         node = Node(mirror, binding)
         element = Scope(
-            mirror, f"{binding}__el", parent=self.scope, expr=lambda: builder.field(builder.use(binding), "element")
+            mirror,
+            f"{binding}__element",
+            parent=self.scope,
+            expr=lambda: builder.field(builder.use(binding), "element"),
         )
 
         def out_type():
@@ -960,7 +967,7 @@ class Serial:
     def call(self, id_, procedure):
         mirror, builder = self.mirror, self.mirror.builder
         binding = mirror.let(
-            "ca", mirror.inarybay_call("call", self._scope_id(id_, entry("procedure", procedure.expr())))
+            "call", mirror.inarybay_call("call", self._scope_id(id_, entry("procedure", procedure.expr())))
         )
         node = Node(mirror, binding)
         out = node.port("output", False, derive=procedure.root_type)
@@ -968,7 +975,7 @@ class Serial:
 
         def param(name, type_=None):
             parameter_binding = mirror.let(
-                "cp",
+                "call_parameter",
                 mirror.inarybay_call(
                     "call_param",
                     builder.record(
@@ -986,7 +993,8 @@ class Serial:
 
 
 def type_expr(mirror, setup, type_):
-    """The target type of a mirror type in the test module (`k` the staged setup's record: `t_<Name>`)."""
+    """The target type of a mirror type in the test module (`setup` the staged setup's record:
+    `<schema>_type_<Name>`)."""
     builder = mirror.builder
     type_ = data_of(type_)
     names = {(signed, bits): ("" if not signed else "") for signed in [True, False] for bits in [8]}
@@ -1007,12 +1015,12 @@ def type_expr(mirror, setup, type_):
     if type_[0] == "option":
         return builder.call(builder.module_builder.types_option(), type_expr(mirror, setup, type_[1]))
     if type_[0] == "named":
-        return builder.field(setup, f"{mirror.name}_t_{type_[1]}")
+        return builder.field(setup, f"{mirror.name}_type_{type_[1]}")
     raise ValueError(type_)
 
 
 def value(mirror, setup, type_, python_value):
-    """A value of the mirror type `t_` in the test module."""
+    """A value of the mirror type `type_` in the test module."""
     builder = mirror.builder
     type_ = data_of(type_)
     if type_[0] == "named":
@@ -1038,9 +1046,9 @@ def value(mirror, setup, type_, python_value):
         payload_type = variants[python_value.variant]
         payload = builder.tuple() if payload_type is None else value(mirror, setup, payload_type, python_value.payload)
         return builder.call(
-            builder.field(builder.use("tmd"), "make"),
+            builder.field(builder.use("themodel_dynamic"), "make"),
             builder.tuple(
-                builder.field(setup, "g_" + mirror.name),
+                builder.field(setup, "graph_" + mirror.name),
                 builder.field(setup, f"{mirror.name}_v_{name}_{python_value.variant}"),
                 payload,
             ),
@@ -1072,19 +1080,21 @@ def value(mirror, setup, type_, python_value):
 
 def exports(mirror):
     """The setup record's entries for a mirror schema: its types and variant handles (and its graph and codec, bound
-    by the caller as `g_<name>`/`c_<name>`)."""
+    by the caller as `graph_<name>`/`codec_<name>`)."""
     builder = mirror.builder
     out = []
     for name in mirror.records:
         out.append(
             entry(
-                f"{mirror.name}_t_{name}", builder.call_method(builder.use("g_" + mirror.name), "type", mirror.h(name))
+                f"{mirror.name}_type_{name}",
+                builder.call_method(builder.use("graph_" + mirror.name), "type", mirror.h(name)),
             )
         )
     for name, variants in mirror.unions.items():
         out.append(
             entry(
-                f"{mirror.name}_t_{name}", builder.call_method(builder.use("g_" + mirror.name), "type", mirror.h(name))
+                f"{mirror.name}_type_{name}",
+                builder.call_method(builder.use("graph_" + mirror.name), "type", mirror.h(name)),
             )
         )
         for variant_name, _ in variants:
@@ -1103,8 +1113,8 @@ def root_type(mirror, prefix=""):
 
 
 def run_parts(mirror, build):
-    """`m.run(build)` split: yields (the schema's binding and the model's statements, the schema's statements), so a
-    caller may place statements needing the model's graph (target functions over its types) between them."""
+    """`mirror.run(build)` split: yields (the schema's binding and the model's statements, the schema's statements), so
+    a caller may place statements needing the model's graph (target functions over its types) between them."""
     build(mirror.reset(False))
     records, unions = mirror.records, mirror.unions
     for object_node in mirror.objects:

@@ -143,7 +143,7 @@ def _ipv4(mirror):
     options_scope.rust_root(options_scope.serial().remaining_bytes("ip4_options_bytes").output())
     mirror.connect(options.output(), object_node.field("options"))
     # payload length = total length - header length
-    payload_length = layer_scope.custom("ip4_payload_len", "u16", "ip4_payload_len_read", "ip4_payload_len_write")
+    payload_length = layer_scope.custom("ip4_payload_len", "u16", "ip4_payload_length_read", "ip4_payload_length_write")
     mirror.connect(total_length, payload_length.input("total_len"))
     mirror.connect(ihl, payload_length.context("ihl"))
     _sized_payload(mirror, layer_scope, object_node, "ip4_payload", payload_length.output())

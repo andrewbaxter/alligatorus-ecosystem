@@ -2,8 +2,8 @@
 definition set's functions reach module bindings lowered, and these helpers lower them.
 
 `Library(builder, qualifier, panic_prefix)` wraps a builder for a module whose set is bound as `d` and whose records
-are bound as `<name>_r`, unions as `<name>_u` with variant constructors `<name>v_<tag>`, functions as `<name>_b`
-(declared) / `<name>`.
+are bound as `<name>_record`, unions as `<name>_union` (their types as `<name>_union_type`) with variant
+constructors `<name>_variant_<tag>`, functions as `<name>_b` (declared) / `<name>`.
 """
 
 from ..eco_mb import entry
@@ -25,32 +25,32 @@ class Library:
         builder = self.builder
         top.append(
             builder.let(
-                name + "_r",
+                name + "_record",
                 builder.call_method(builder.use("d"), "record", builder.string(self.qualifier + " " + name)),
             )
         )
 
     def implement(self, top, name, *fields):
         builder = self.builder
-        top.append(builder.call_method(builder.use(name + "_r"), "impl", builder.record(*fields)))
+        top.append(builder.call_method(builder.use(name + "_record"), "impl", builder.record(*fields)))
 
     def union(self, top, name):
         builder = self.builder
-        top.append(builder.let(name + "_u", builder.call_method_no_argument(builder.use("d"), "union")))
-        top.append(builder.let(name + "_t", builder.field(builder.use(name + "_u"), "type")))
+        top.append(builder.let(name + "_union", builder.call_method_no_argument(builder.use("d"), "union")))
+        top.append(builder.let(name + "_union_type", builder.field(builder.use(name + "_union"), "type")))
 
     def variant(self, top, union, tag, payload_record):
         """A variant of the union `union` carrying the declared record `payload_record`."""
         builder = self.builder
         top.append(
             builder.let(
-                union + "v_" + tag,
+                union + "_variant_" + tag,
                 builder.call_method(
-                    builder.use(union + "_u"),
+                    builder.use(union + "_union"),
                     "variant",
                     builder.record(
                         entry("tag", builder.string(tag)),
-                        entry("type_ref", builder.field(builder.use(payload_record + "_r"), "type")),
+                        entry("type_ref", builder.field(builder.use(payload_record + "_record"), "type")),
                     ),
                 ),
             )
@@ -74,18 +74,18 @@ class Library:
 
     def record_type(self, name):
         """A declared record type, at the module level (signatures)."""
-        out = self.builder.field(self.builder.use(name + "_r"), "type")
+        out = self.builder.field(self.builder.use(name + "_record"), "type")
         self._record_types[id(out)] = name
         return out
 
     def union_type(self, name):
         """A union type, at the module level."""
-        return self.builder.use(name + "_t")
+        return self.builder.use(name + "_union_type")
 
     # --- in bodies ---
 
     def body_record_type(self, name):
-        return self.builder.lower(self.builder.field(self.builder.use(name + "_r"), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use(name + "_record"), "type"))
 
     def body_union_type(self, name):
         return self.builder.lower(self.union_type(name))
@@ -97,7 +97,7 @@ class Library:
         """A value of the union `union`, variant `tag` over the payload record value."""
         builder = self.builder
         return builder.module_builder.as_(
-            builder.call(builder.lower(builder.use(union + "v_" + tag)), payload), self.body_union_type(union)
+            builder.call(builder.lower(builder.use(union + "_variant_" + tag)), payload), self.body_union_type(union)
         )
 
     def function(self, name):
@@ -158,7 +158,7 @@ class Library:
     def unwrap(self, option, *what):
         builder = self.builder
         return builder.match_of(
-            option, "__uw", None, entry("some", builder.use("__uw")), entry("none", self.panic(*what))
+            option, "__unwrapped", None, entry("some", builder.use("__unwrapped")), entry("none", self.panic(*what))
         )
 
     def true(self):
@@ -183,7 +183,7 @@ class Library:
         return self.builder.call(self.builder.eval_builtin("fresh_unique"), self.builder.tuple())
 
     def block(self, label, *statements):
-        """A block yielding a value: `stmts` then the value (the last element); for an `if` or `match` arm, where a
+        """A block yielding a value: `statements` then the value (the last element); for an `if` or `match` arm, where a
         sequence ending in a value yields nothing."""
         builder = self.builder
         return builder.module_builder.labeled(
@@ -191,7 +191,7 @@ class Library:
         )
 
     def while_(self, label, condition, *statements):
-        """A loop running `stmts` while `cond` holds (`label` its block, unique in the body)."""
+        """A loop running `statements` while `condition` holds (`label` its block, unique in the body)."""
         builder = self.builder
         return builder.module_builder.labeled(
             label,
@@ -203,7 +203,7 @@ class Library:
         )
 
     def for_range(self, label, variable, count, *statements):
-        """`var` from 0 below `n` (an int)."""
+        """`variable` from 0 below `count` (an int)."""
         builder = self.builder
         return builder.sequence(
             builder.let(variable, builder.int_of(0)),
@@ -216,16 +216,16 @@ class Library:
         )
 
     def any_(self, label, list_, bind, condition):
-        """Statements (to splice: a binding is local to its sequence) binding `label` (a bool cell record `{v}`) to
-        whether some element satisfies `cond`; read the result as `builder.field(builder.use(label), "v")`."""
+        """Statements (to splice: a binding is local to its sequence) binding `label` (a bool cell record `{value}`) to
+        whether some element satisfies `condition`; read the result as `builder.field(builder.use(label), "value")`."""
         builder = self.builder
         return [
-            builder.let(label, builder.record(entry("v", self.false()))),
+            builder.let(label, builder.record(entry("value", self.false()))),
             builder.foreach(
                 list_,
                 bind,
                 builder.if_only(
-                    condition, builder.module_builder.set(builder.field(builder.use(label), "v"), self.true())
+                    condition, builder.module_builder.set(builder.field(builder.use(label), "value"), self.true())
                 ),
             ),
         ]

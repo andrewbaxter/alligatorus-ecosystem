@@ -9,8 +9,8 @@ FUNCTIONS = [
     "zeros",
     "sublist",
     "copy_into",
-    "concat",
-    "bytes_eq",
+    "concatenate",
+    "bytes_equal",
     "int_from_bytes",
     "int_to_bytes",
     "bits_get",
@@ -74,15 +74,15 @@ ERROR_KINDS = {
 
 def records(builder, library, top):
     """The error, the context a custom function is given, a varint read's outcome and a positioned region."""
-    for name in ["err", "ctx", "varint", "fixup"]:
+    for name in ["error", "context", "varint", "fixup"]:
         library.record(top, name)
     # the error's kind: a union over the failures a codec reports, each variant's payload what that failure knows
-    library.union(top, "ekind")
+    library.union(top, "error_kind")
     for kind, fields in ERROR_KINDS.items():
-        library.record(top, "ek_" + kind)
+        library.record(top, "error_kind_" + kind)
         library.implement(
             top,
-            "ek_" + kind,
+            "error_kind_" + kind,
             *[
                 entry(
                     name,
@@ -91,17 +91,17 @@ def records(builder, library, top):
                 for name, type_name in fields
             ]
         )
-        library.variant(top, "ekind", kind, "ek_" + kind)
+        library.variant(top, "error_kind", kind, "error_kind_" + kind)
     library.implement(
         top,
-        "err",
-        entry("kind", library.union_type("ekind")),
+        "error",
+        entry("kind", library.union_type("error_kind")),
         entry("node", library.string_type()),
         entry("offset", library.option_type(library.int_type())),
     )
     library.implement(
         top,
-        "ctx",
+        "context",
         entry("node", library.string_type()),
         entry("offset", library.int_type()),
         entry("writing", library.bool_type()),
@@ -205,17 +205,18 @@ def objects(builder, library, top):
         optional_bytes,
         body(
             builder,
-            builder.let("__n", library.length(builder.use("arg"))),
-            builder.let("__i", position),
+            builder.let("__delimiter_length", library.length(builder.use("arg"))),
+            builder.let("__index", position),
             library.while_(
-                "__l",
+                "__loop",
                 builder.module_builder.operator_le(
-                    builder.module_builder.operator_add(builder.use("__i"), builder.use("__n")), library.length(data)
+                    builder.module_builder.operator_add(builder.use("__index"), builder.use("__delimiter_length")),
+                    library.length(data),
                 ),
                 builder.if_only(
                     library.call(
-                        "bytes_eq",
-                        library.call("sublist", data, builder.use("__i"), builder.use("__n")),
+                        "bytes_equal",
+                        library.call("sublist", data, builder.use("__index"), builder.use("__delimiter_length")),
                         builder.use("arg"),
                     ),
                     builder.sequence(
@@ -225,16 +226,19 @@ def objects(builder, library, top):
                                 "sublist",
                                 data,
                                 position,
-                                builder.module_builder.operator_sub(builder.use("__i"), position),
+                                builder.module_builder.operator_sub(builder.use("__index"), position),
                             ),
                         ),
                         builder.module_builder.set(
-                            position, builder.module_builder.operator_add(builder.use("__i"), builder.use("__n"))
+                            position,
+                            builder.module_builder.operator_add(
+                                builder.use("__index"), builder.use("__delimiter_length")
+                            ),
                         ),
                         return_method(builder, library.some(library.ubytes_type(), builder.use("__out"))),
                     ),
                 ),
-                builder.increment(builder.use("__i")),
+                builder.increment(builder.use("__index")),
             ),
             return_method(builder, library.none(library.ubytes_type())),
         ),
@@ -273,7 +277,7 @@ def objects(builder, library, top):
         "write",
         library.ubytes_type(),
         None,
-        builder.foreach(builder.use("arg"), "__b", builder.push(out, builder.use("__b"))),
+        builder.foreach(builder.use("arg"), "__byte", builder.push(out, builder.use("__byte"))),
     )
     method("writer", "bytes", builder.tuple(), library.ubytes_type(), builder.sequence(builder.return_(out)))
     method("writer", "len", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(out))))
@@ -290,8 +294,8 @@ def functions(builder, library, top):
         builder.sequence(
             builder.let("__out", library.new_list(ubyte)),
             library.for_range(
-                "__l",
-                "__i",
+                "__loop",
+                "__index",
                 builder.use("arg"),
                 builder.push(builder.use("__out"), builder.module_builder.as_(builder.number(0), ubyte)),
             ),
@@ -306,14 +310,14 @@ def functions(builder, library, top):
         builder.sequence(
             builder.let("__out", library.new_list(ubyte)),
             library.for_range(
-                "__l",
-                "__i",
+                "__loop",
+                "__index",
                 argument_element(2),
                 builder.push(
                     builder.use("__out"),
                     library.get(
                         argument_element(0),
-                        builder.module_builder.operator_add(argument_element(1), builder.use("__i")),
+                        builder.module_builder.operator_add(argument_element(1), builder.use("__index")),
                     ),
                 ),
             ),
@@ -326,31 +330,31 @@ def functions(builder, library, top):
         builder.tuple(library.ubytes_type(), library.int_type(), library.ubytes_type()),
         None,
         library.for_range(
-            "__l",
-            "__i",
+            "__loop",
+            "__index",
             library.length(argument_element(2)),
             library.set_at(
                 argument_element(0),
-                builder.module_builder.operator_add(argument_element(1), builder.use("__i")),
-                library.get(argument_element(2), builder.use("__i")),
+                builder.module_builder.operator_add(argument_element(1), builder.use("__index")),
+                library.get(argument_element(2), builder.use("__index")),
             ),
         ),
     )
     library.define_function(
         top,
-        "concat",
+        "concatenate",
         builder.tuple(library.ubytes_type(), library.ubytes_type()),
         library.ubytes_type(),
         builder.sequence(
             builder.let("__out", library.new_list(ubyte)),
-            builder.foreach(argument_element(0), "__b", builder.push(builder.use("__out"), builder.use("__b"))),
-            builder.foreach(argument_element(1), "__b", builder.push(builder.use("__out"), builder.use("__b"))),
+            builder.foreach(argument_element(0), "__byte", builder.push(builder.use("__out"), builder.use("__byte"))),
+            builder.foreach(argument_element(1), "__byte", builder.push(builder.use("__out"), builder.use("__byte"))),
             builder.return_(builder.use("__out")),
         ),
     )
     library.define_function(
         top,
-        "bytes_eq",
+        "bytes_equal",
         builder.tuple(library.ubytes_type(), library.ubytes_type()),
         library.bool_type(),
         body(
@@ -360,14 +364,14 @@ def functions(builder, library, top):
                 return_method(builder, library.false()),
             ),
             library.for_range(
-                "__l",
-                "__i",
+                "__loop",
+                "__index",
                 library.length(argument_element(0)),
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            library.get(argument_element(0), builder.use("__i")),
-                            library.get(argument_element(1), builder.use("__i")),
+                            library.get(argument_element(0), builder.use("__index")),
+                            library.get(argument_element(1), builder.use("__index")),
                         )
                     ),
                     return_method(builder, library.false()),
@@ -386,27 +390,27 @@ def functions(builder, library, top):
         ),
         library.long_type(),
         builder.sequence(
-            builder.let("__v", _long(builder, 0)),
+            builder.let("__value", _long(builder, 0)),
             library.for_range(
-                "__l",
-                "__i",
+                "__loop",
+                "__index",
                 argument_element(2),
                 # the byte at position i in significance order: big-endian the first byte is the most significant
                 builder.let(
                     "__at",
                     builder.if_else(
                         argument_element(3),
-                        builder.module_builder.operator_add(argument_element(1), builder.use("__i")),
+                        builder.module_builder.operator_add(argument_element(1), builder.use("__index")),
                         builder.module_builder.operator_sub(
                             builder.module_builder.operator_add(argument_element(1), argument_element(2)),
-                            builder.module_builder.operator_add(builder.use("__i"), builder.int_of(1)),
+                            builder.module_builder.operator_add(builder.use("__index"), builder.int_of(1)),
                         ),
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.use("__v"),
+                    builder.use("__value"),
                     builder.module_builder.operator_or(
-                        builder.module_builder.operator_shl(builder.use("__v"), _long(builder, 8)),
+                        builder.module_builder.operator_shl(builder.use("__value"), _long(builder, 8)),
                         _wrap_long(builder, library.get(argument_element(0), builder.use("__at"))),
                     ),
                 ),
@@ -416,10 +420,10 @@ def functions(builder, library, top):
                     argument_element(4),
                     library.call(
                         "sign_extend",
-                        builder.use("__v"),
+                        builder.use("__value"),
                         builder.module_builder.operator_mul(argument_element(2), builder.int_of(8)),
                     ),
-                    builder.use("__v"),
+                    builder.use("__value"),
                 )
             ),
         ),
@@ -433,10 +437,10 @@ def functions(builder, library, top):
         ),
         None,
         builder.sequence(
-            builder.let("__v", argument_element(4)),
+            builder.let("__value", argument_element(4)),
             library.for_range(
-                "__l",
-                "__i",
+                "__loop",
+                "__index",
                 argument_element(2),
                 builder.let(
                     "__at",
@@ -444,20 +448,21 @@ def functions(builder, library, top):
                         argument_element(3),
                         builder.module_builder.operator_sub(
                             builder.module_builder.operator_add(argument_element(1), argument_element(2)),
-                            builder.module_builder.operator_add(builder.use("__i"), builder.int_of(1)),
+                            builder.module_builder.operator_add(builder.use("__index"), builder.int_of(1)),
                         ),
-                        builder.module_builder.operator_add(argument_element(1), builder.use("__i")),
+                        builder.module_builder.operator_add(argument_element(1), builder.use("__index")),
                     ),
                 ),
                 library.set_at(
                     argument_element(0),
                     builder.use("__at"),
                     builder.call_method(
-                        builder.module_builder.operator_and(builder.use("__v"), _long(builder, 255)), "wrap", ubyte
+                        builder.module_builder.operator_and(builder.use("__value"), _long(builder, 255)), "wrap", ubyte
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.use("__v"), builder.module_builder.operator_ushr(builder.use("__v"), _long(builder, 8))
+                    builder.use("__value"),
+                    builder.module_builder.operator_ushr(builder.use("__value"), _long(builder, 8)),
                 ),
             ),
         ),
@@ -492,32 +497,32 @@ def functions(builder, library, top):
         builder.tuple(library.ubytes_type(), library.int_type(), library.int_type(), library.bool_type()),
         library.long_type(),
         builder.sequence(
-            builder.let("__v", _long(builder, 0)),
+            builder.let("__value", _long(builder, 0)),
             library.for_range(
-                "__l",
-                "__i",
+                "__loop",
+                "__index",
                 argument_element(2),
                 builder.let(
-                    "__bit", bit_at(builder.module_builder.operator_add(argument_element(1), builder.use("__i")))
+                    "__bit", bit_at(builder.module_builder.operator_add(argument_element(1), builder.use("__index")))
                 ),
                 builder.module_builder.set(
-                    builder.use("__v"),
+                    builder.use("__value"),
                     builder.if_else(
                         argument_element(3),
                         builder.module_builder.operator_or(
-                            builder.module_builder.operator_shl(builder.use("__v"), _long(builder, 1)),
+                            builder.module_builder.operator_shl(builder.use("__value"), _long(builder, 1)),
                             builder.use("__bit"),
                         ),
                         builder.module_builder.operator_or(
-                            builder.use("__v"),
+                            builder.use("__value"),
                             builder.module_builder.operator_shl(
-                                builder.use("__bit"), _wrap_long(builder, builder.use("__i"))
+                                builder.use("__bit"), _wrap_long(builder, builder.use("__index"))
                             ),
                         ),
                     ),
                 ),
             ),
-            builder.return_(builder.use("__v")),
+            builder.return_(builder.use("__value")),
         ),
     )
     # bits_set((seg, start, len, msb, value)): the low `len` bits of `value` into the field (bits outside it kept)
@@ -529,8 +534,8 @@ def functions(builder, library, top):
         ),
         None,
         library.for_range(
-            "__l",
-            "__i",
+            "__loop",
+            "__index",
             argument_element(2),
             builder.let(
                 "__bit",
@@ -543,16 +548,16 @@ def functions(builder, library, top):
                                 argument_element(3),
                                 builder.module_builder.operator_sub(
                                     builder.module_builder.operator_sub(argument_element(2), builder.int_of(1)),
-                                    builder.use("__i"),
+                                    builder.use("__index"),
                                 ),
-                                builder.use("__i"),
+                                builder.use("__index"),
                             ),
                         ),
                     ),
                     _long(builder, 1),
                 ),
             ),
-            builder.let("__pos", builder.module_builder.operator_add(argument_element(1), builder.use("__i"))),
+            builder.let("__position", builder.module_builder.operator_add(argument_element(1), builder.use("__index"))),
             builder.let(
                 "__shift",
                 _wrap_long(
@@ -561,13 +566,13 @@ def functions(builder, library, top):
                         argument_element(3),
                         builder.module_builder.operator_sub(
                             builder.int_of(7),
-                            builder.module_builder.operator_mod(builder.use("__pos"), builder.int_of(8)),
+                            builder.module_builder.operator_mod(builder.use("__position"), builder.int_of(8)),
                         ),
-                        builder.module_builder.operator_mod(builder.use("__pos"), builder.int_of(8)),
+                        builder.module_builder.operator_mod(builder.use("__position"), builder.int_of(8)),
                     ),
                 ),
             ),
-            builder.let("__at", builder.module_builder.operator_div(builder.use("__pos"), builder.int_of(8))),
+            builder.let("__at", builder.module_builder.operator_div(builder.use("__position"), builder.int_of(8))),
             builder.let("__old", _wrap_long(builder, library.get(argument_element(0), builder.use("__at")))),
             builder.let(
                 "__new",
@@ -616,17 +621,17 @@ def functions(builder, library, top):
                     _long(builder, 1),
                 ),
             ),
-            builder.let("__v", builder.module_builder.operator_and(argument_element(0), builder.use("__mask"))),
+            builder.let("__value", builder.module_builder.operator_and(argument_element(0), builder.use("__mask"))),
             return_method(
                 builder,
                 builder.if_else(
                     builder.equal(
-                        builder.module_builder.operator_and(builder.use("__v"), builder.use("__sign")),
+                        builder.module_builder.operator_and(builder.use("__value"), builder.use("__sign")),
                         _long(builder, 0),
                     ),
-                    builder.use("__v"),
+                    builder.use("__value"),
                     builder.module_builder.operator_or(
-                        builder.use("__v"), builder.module_builder.operator_bit_not(builder.use("__mask"))
+                        builder.use("__value"), builder.module_builder.operator_bit_not(builder.use("__mask"))
                     ),
                 ),
             ),
@@ -648,7 +653,7 @@ def functions(builder, library, top):
                 argument_element(2),
                 builder.sequence(
                     builder.let(
-                        "__lim",
+                        "__limit",
                         builder.module_builder.operator_shl(
                             _long(builder, 1),
                             _wrap_long(
@@ -660,9 +665,9 @@ def functions(builder, library, top):
                         builder,
                         library.and_(
                             builder.module_builder.operator_ge(
-                                argument_element(0), builder.module_builder.operator_neg(builder.use("__lim"))
+                                argument_element(0), builder.module_builder.operator_neg(builder.use("__limit"))
                             ),
-                            builder.module_builder.operator_lt(argument_element(0), builder.use("__lim")),
+                            builder.module_builder.operator_lt(argument_element(0), builder.use("__limit")),
                         ),
                     ),
                 ),
@@ -685,8 +690,8 @@ def functions(builder, library, top):
             builder.let("__out", library.new_list(ubyte)),
             builder.foreach(
                 builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
-                "__sb",
-                builder.push(builder.use("__out"), builder.call_method(builder.use("__sb"), "wrap", ubyte)),
+                "__string_byte",
+                builder.push(builder.use("__out"), builder.call_method(builder.use("__string_byte"), "wrap", ubyte)),
             ),
             builder.return_(builder.use("__out")),
         ),
@@ -701,10 +706,10 @@ def functions(builder, library, top):
             builder.let("__signed", library.new_list(builder.module_builder.types_byte())),
             builder.foreach(
                 builder.use("arg"),
-                "__b",
+                "__byte",
                 builder.push(
                     builder.use("__signed"),
-                    builder.call_method(builder.use("__b"), "wrap", builder.module_builder.types_byte()),
+                    builder.call_method(builder.use("__byte"), "wrap", builder.module_builder.types_byte()),
                 ),
             ),
             builder.return_(builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__signed"))),
@@ -732,18 +737,18 @@ def functions(builder, library, top):
         library.record_type("varint"),
         body(
             builder,
-            builder.let("__v", _long(builder, 0)),
-            builder.let("__n", builder.int_of(0)),
+            builder.let("__value", _long(builder, 0)),
+            builder.let("__length", builder.int_of(0)),
             library.while_(
-                "__l",
+                "__loop",
                 library.true(),
                 builder.let(
-                    "__b",
+                    "__byte",
                     builder.match_of(
                         builder.call_method(builder.use("arg"), "read", builder.int_of(1)),
-                        "__rb",
+                        "__read_bytes",
                         None,
-                        entry("some", _wrap_long(builder, library.first(builder.use("__rb")))),
+                        entry("some", _wrap_long(builder, library.first(builder.use("__read_bytes")))),
                         entry(
                             "none",
                             return_method(
@@ -752,7 +757,7 @@ def functions(builder, library, top):
                                     builder.record(
                                         entry("status", builder.int_of(1)),
                                         entry("value", _long(builder, 0)),
-                                        entry("len", builder.use("__n")),
+                                        entry("len", builder.use("__length")),
                                     ),
                                     varint_type,
                                 ),
@@ -762,8 +767,8 @@ def functions(builder, library, top):
                 ),
                 builder.if_only(
                     library.and_(
-                        builder.equal(builder.use("__n"), builder.int_of(9)),
-                        builder.module_builder.operator_gt(builder.use("__b"), _long(builder, 1)),
+                        builder.equal(builder.use("__length"), builder.int_of(9)),
+                        builder.module_builder.operator_gt(builder.use("__byte"), _long(builder, 1)),
                     ),
                     return_method(
                         builder,
@@ -771,50 +776,51 @@ def functions(builder, library, top):
                             builder.record(
                                 entry("status", builder.int_of(2)),
                                 entry("value", _long(builder, 0)),
-                                entry("len", builder.use("__n")),
+                                entry("len", builder.use("__length")),
                             ),
                             varint_type,
                         ),
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.use("__v"),
+                    builder.use("__value"),
                     builder.module_builder.operator_or(
-                        builder.use("__v"),
+                        builder.use("__value"),
                         builder.module_builder.operator_shl(
-                            builder.module_builder.operator_and(builder.use("__b"), _long(builder, 0x7F)),
+                            builder.module_builder.operator_and(builder.use("__byte"), _long(builder, 0x7F)),
                             _wrap_long(
-                                builder, builder.module_builder.operator_mul(builder.int_of(7), builder.use("__n"))
+                                builder, builder.module_builder.operator_mul(builder.int_of(7), builder.use("__length"))
                             ),
                         ),
                     ),
                 ),
-                builder.increment(builder.use("__n")),
+                builder.increment(builder.use("__length")),
                 builder.if_only(
                     builder.equal(
-                        builder.module_builder.operator_and(builder.use("__b"), _long(builder, 0x80)), _long(builder, 0)
+                        builder.module_builder.operator_and(builder.use("__byte"), _long(builder, 0x80)),
+                        _long(builder, 0),
                     ),
                     return_method(
                         builder,
                         builder.module_builder.as_(
                             builder.record(
                                 entry("status", builder.int_of(0)),
-                                entry("value", builder.use("__v")),
-                                entry("len", builder.use("__n")),
+                                entry("value", builder.use("__value")),
+                                entry("len", builder.use("__length")),
                             ),
                             varint_type,
                         ),
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("__n"), builder.int_of(10)),
+                    builder.equal(builder.use("__length"), builder.int_of(10)),
                     return_method(
                         builder,
                         builder.module_builder.as_(
                             builder.record(
                                 entry("status", builder.int_of(2)),
                                 entry("value", _long(builder, 0)),
-                                entry("len", builder.use("__n")),
+                                entry("len", builder.use("__length")),
                             ),
                             varint_type,
                         ),
@@ -827,7 +833,7 @@ def functions(builder, library, top):
                     builder.record(
                         entry("status", builder.int_of(2)),
                         entry("value", _long(builder, 0)),
-                        entry("len", builder.use("__n")),
+                        entry("len", builder.use("__length")),
                     ),
                     varint_type,
                 ),
@@ -842,25 +848,28 @@ def functions(builder, library, top):
         body(
             builder,
             builder.let("__out", library.new_list(ubyte)),
-            builder.let("__v", builder.use("arg")),
+            builder.let("__value", builder.use("arg")),
             library.while_(
-                "__l",
+                "__loop",
                 library.true(),
-                builder.let("__b", builder.module_builder.operator_and(builder.use("__v"), _long(builder, 0x7F))),
+                builder.let(
+                    "__byte", builder.module_builder.operator_and(builder.use("__value"), _long(builder, 0x7F))
+                ),
                 builder.module_builder.set(
-                    builder.use("__v"), builder.module_builder.operator_ushr(builder.use("__v"), _long(builder, 7))
+                    builder.use("__value"),
+                    builder.module_builder.operator_ushr(builder.use("__value"), _long(builder, 7)),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("__v"), _long(builder, 0)),
+                    builder.equal(builder.use("__value"), _long(builder, 0)),
                     builder.sequence(
-                        builder.push(builder.use("__out"), builder.call_method(builder.use("__b"), "wrap", ubyte)),
+                        builder.push(builder.use("__out"), builder.call_method(builder.use("__byte"), "wrap", ubyte)),
                         return_method(builder, builder.use("__out")),
                     ),
                 ),
                 builder.push(
                     builder.use("__out"),
                     builder.call_method(
-                        builder.module_builder.operator_or(builder.use("__b"), _long(builder, 0x80)), "wrap", ubyte
+                        builder.module_builder.operator_or(builder.use("__byte"), _long(builder, 0x80)), "wrap", ubyte
                     ),
                 ),
             ),
@@ -919,51 +928,55 @@ def functions(builder, library, top):
         builder.tuple(builder.field(builder.use("writer"), "type"), builder.list_type(library.record_type("fixup"))),
         None,
         builder.module_builder.labeled(
-            "m",
+            "__apply",
             builder.sequence(
                 builder.let("__out", written_bytes),
                 builder.let("__tail", builder.record(entry("v", builder.int_of(0)))),
                 builder.foreach(
                     argument_element(1),
-                    "__f",
+                    "__fixup",
                     builder.if_else(
-                        builder.field(builder.use("__f"), "end"),
+                        builder.field(builder.use("__fixup"), "end"),
                         builder.if_only(
                             builder.module_builder.operator_gt(
-                                builder.field(builder.use("__f"), "pos"), builder.field(builder.use("__tail"), "v")
+                                builder.field(builder.use("__fixup"), "pos"), builder.field(builder.use("__tail"), "v")
                             ),
                             builder.module_builder.set(
-                                builder.field(builder.use("__tail"), "v"), builder.field(builder.use("__f"), "pos")
+                                builder.field(builder.use("__tail"), "v"), builder.field(builder.use("__fixup"), "pos")
                             ),
                         ),
-                        place(builder.field(builder.use("__f"), "pos"), builder.field(builder.use("__f"), "bytes")),
+                        place(
+                            builder.field(builder.use("__fixup"), "pos"), builder.field(builder.use("__fixup"), "bytes")
+                        ),
                     ),
                 ),
                 builder.if_only(
                     builder.equal(builder.field(builder.use("__tail"), "v"), builder.int_of(0)),
-                    builder.module_builder.return_label("m"),
+                    builder.module_builder.return_label("__apply"),
                 ),
                 builder.let(
-                    "__len",
+                    "__extended_length",
                     builder.module_builder.operator_add(
                         library.length(builder.use("__out")), builder.field(builder.use("__tail"), "v")
                     ),
                 ),
                 library.while_(
-                    "__ext",
-                    builder.module_builder.operator_lt(library.length(builder.use("__out")), builder.use("__len")),
+                    "__extend",
+                    builder.module_builder.operator_lt(
+                        library.length(builder.use("__out")), builder.use("__extended_length")
+                    ),
                     builder.push(builder.use("__out"), builder.module_builder.as_(builder.number(0), ubyte)),
                 ),
                 builder.foreach(
                     argument_element(1),
-                    "__f",
+                    "__fixup",
                     builder.if_only(
-                        builder.field(builder.use("__f"), "end"),
+                        builder.field(builder.use("__fixup"), "end"),
                         place(
                             builder.module_builder.operator_sub(
-                                builder.use("__len"), builder.field(builder.use("__f"), "pos")
+                                builder.use("__extended_length"), builder.field(builder.use("__fixup"), "pos")
                             ),
-                            builder.field(builder.use("__f"), "bytes"),
+                            builder.field(builder.use("__fixup"), "bytes"),
                         ),
                     ),
                 ),
@@ -974,13 +987,13 @@ def functions(builder, library, top):
     library.define_function(
         top,
         "kind_name",
-        library.union_type("ekind"),
+        library.union_type("error_kind"),
         library.string_type(),
         builder.sequence(
             builder.return_(
                 builder.match_of(
                     builder.use("arg"),
-                    "__k",
+                    "__kind_payload",
                     None,
                     *[entry(kind, builder.string_constant(kind)) for kind in ERROR_KINDS]
                 )
@@ -988,7 +1001,7 @@ def functions(builder, library, top):
         ),
     )
     # error_text(err): a description of the error, for people
-    kind_payload = builder.use("__k")
+    kind_payload = builder.use("__kind_payload")
     texts = {
         "eof": [
             builder.string("the input ended before "),
@@ -1045,29 +1058,29 @@ def functions(builder, library, top):
     assert set(texts) == set(ERROR_KINDS)
     offset_text = builder.match_of(
         builder.field(builder.use("arg"), "offset"),
-        "__o",
+        "__offset",
         None,
-        entry("some", builder.concatenate(builder.string(" at offset "), builder.to_string(builder.use("__o")))),
+        entry("some", builder.concatenate(builder.string(" at offset "), builder.to_string(builder.use("__offset")))),
         entry("none", builder.string_constant("")),
     )
     library.define_function(
         top,
         "error_text",
-        library.record_type("err"),
+        library.record_type("error"),
         library.string_type(),
         builder.sequence(
             builder.let(
-                "__t",
+                "__kind_text",
                 builder.match_of(
                     builder.field(builder.use("arg"), "kind"),
-                    "__k",
+                    "__kind_payload",
                     None,
                     *[entry(kind, builder.concatenate(*parts)) for kind, parts in texts.items()]
                 ),
             ),
             builder.return_(
                 builder.concatenate(
-                    builder.use("__t"),
+                    builder.use("__kind_text"),
                     builder.string(" (node "),
                     builder.field(builder.use("arg"), "node"),
                     offset_text,
@@ -1085,15 +1098,17 @@ def functions(builder, library, top):
             entry("offset", library.option_type(library.int_type())),
             entry("detail", library.string_type()),
         ),
-        library.record_type("err"),
+        library.record_type("error"),
         builder.sequence(
             builder.return_(
                 library.make(
-                    "err",
+                    "error",
                     entry(
                         "kind",
                         library.union_value(
-                            "ekind", "custom", library.make("ek_custom", entry("detail", library.argument("detail")))
+                            "error_kind",
+                            "custom",
+                            library.make("error_kind_custom", entry("detail", library.argument("detail"))),
                         ),
                     ),
                     entry("node", library.argument("node")),
@@ -1111,7 +1126,7 @@ def functions(builder, library, top):
         library.int_type(),
         body(
             builder,
-            builder.let("__i", builder.module_builder.operator_sub(argument_element(2), builder.int_of(1))),
+            builder.let("__index", builder.module_builder.operator_sub(argument_element(2), builder.int_of(1))),
             builder.let(
                 "__last",
                 builder.module_builder.operator_sub(
@@ -1119,24 +1134,25 @@ def functions(builder, library, top):
                 ),
             ),
             builder.if_only(
-                builder.module_builder.operator_gt(builder.use("__i"), builder.use("__last")),
-                builder.module_builder.set(builder.use("__i"), builder.use("__last")),
+                builder.module_builder.operator_gt(builder.use("__index"), builder.use("__last")),
+                builder.module_builder.set(builder.use("__index"), builder.use("__last")),
             ),
             library.while_(
-                "__l",
-                builder.module_builder.operator_ge(builder.use("__i"), builder.int_of(0)),
+                "__loop",
+                builder.module_builder.operator_ge(builder.use("__index"), builder.int_of(0)),
                 builder.if_only(
                     library.call(
-                        "bytes_eq",
+                        "bytes_equal",
                         library.call(
-                            "sublist", argument_element(0), builder.use("__i"), library.length(argument_element(1))
+                            "sublist", argument_element(0), builder.use("__index"), library.length(argument_element(1))
                         ),
                         argument_element(1),
                     ),
-                    return_method(builder, builder.use("__i")),
+                    return_method(builder, builder.use("__index")),
                 ),
                 builder.module_builder.set(
-                    builder.use("__i"), builder.module_builder.operator_sub(builder.use("__i"), builder.int_of(1))
+                    builder.use("__index"),
+                    builder.module_builder.operator_sub(builder.use("__index"), builder.int_of(1)),
                 ),
             ),
             return_method(builder, builder.int_of(-1)),

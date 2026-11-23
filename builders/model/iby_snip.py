@@ -76,7 +76,7 @@ def push_code(builder, list_name, code_value):
 
 
 def inarybay_field(builder, *path):
-    return builder.field(builder.use("ib"), *path)
+    return builder.field(builder.use("inarybay"), *path)
 
 
 def inarybay_call(builder, name, *args):
@@ -92,10 +92,10 @@ def arguments(builder, label, specs):
     the code value as it is, "scope"/"node"/"port"/"net" a graph value by its key (the codec bound first), else a
     `const_argument` spec."""
     out = tuple_elements(
-        builder, label + ": the argument has another shape", argument(builder, "argument"), "__t", len(specs)
+        builder, label + ": the argument has another shape", argument(builder, "argument"), "__tuple", len(specs)
     )
     for i, (name, spec) in enumerate(specs):
-        code_value = builder.call_method(builder.use("__t"), "get", builder.int_of(i))
+        code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
         if spec is None:
             out.append(builder.let(name, code_value))
         elif spec in ("scope", "node", "port", "net"):
@@ -109,28 +109,31 @@ def arguments(builder, label, specs):
 
 
 def with_length(builder, base_statements, length_statements):
-    """Host: the code of `base_stmts`, plus `len_stmts` when the length port's assignment does anything (`lmode`
-    bound; the crate drops the check with the assignment)."""
+    """Host: the code of `base_statements`, plus `length_statements` when the length port's assignment does anything
+    (`length_assign_mode` bound; the crate drops the check with the assignment)."""
     return builder.if_else(
-        builder.equal(builder.use("lmode"), builder.int_of(0)),
+        builder.equal(builder.use("length_assign_mode"), builder.int_of(0)),
         return_code(builder, snippet(builder, builder.sequence(*base_statements))),
         return_code(builder, snippet(builder, builder.sequence(*base_statements, *length_statements))),
     )
 
 
 def object_read(builder, graph, type_handle, field_value, assign, empty):
-    """Host: an object node's reading code (`node` bound): its struct from its fields' values (`field_value()` the
-    code value of the field port bound as `fp`; `empty()` the code value of a struct without fields, None for the cast
-    of the empty record: gen.object_lets), `assign(value)` storing it as the output's value (the port bound as `p_out`).
-    """
+    """Host: an object node's reading code (`node` bound): its struct from its fields' values (`field_value()` the code
+    value of the field port bound as `field_port`; `empty()` the code value of a struct without fields, None for the
+    cast of the empty record: gen.object_lets), `assign(value)` storing it as the output's value (the port bound as
+    `port_output`)."""
     return builder.sequence(
-        builder.let("p_out", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))),
+        builder.let("port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))),
         *object_lets(builder, graph, type_handle, field_value, empty),
         return_code(
             builder,
             snippet(
                 builder,
-                builder.sequence(builder.let("__o", graft(builder, builder.use("rec"))), assign(builder.use("__o"))),
+                builder.sequence(
+                    builder.let("__struct_value", graft(builder, builder.use("struct_code_value"))),
+                    assign(builder.use("__struct_value")),
+                ),
             ),
         ),
     )
