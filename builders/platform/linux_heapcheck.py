@@ -1,0 +1,79 @@
+"""platform-linux-heapcheck.atz: the test platform layer of a Linux command (registry.py `PLATFORMS_TEST`, the
+platform of the x86_64-unknown-linux-gnu test apps): platform-linux.atz's entry point, triple and data layout
+(driver.py, glibc's C runtime calls `main`, a native executable that runs itself, with libm) with a heap balance
+check (heapcheck.py). Production apps (registry.py `PRODUCTION`) run on platform-linux.atz, which has none.
+
+The check counts the whole process's heap: the executable defines `malloc`, `calloc`, `realloc` and `free` (the
+layer's counting `heapcheck_<name>`, linked under the C names with `--defsym`), so the app's own references and
+every shared library's (glibc's own internal calls, libuv, sqlite, ...) resolve to them, glibc supporting the
+replacement of its allocator by the executable's: they forward to glibc's allocator under its exported names
+(`__libc_malloc`, ...). The count is kept under a mutex (`heap_lock`): libraries allocate on threads of their own
+(libuv's thread pool resolving names). `main` is linked with `--wrap`, so the C runtime calls `__wrap_main`, which
+registers the exit handler and runs the app's `main`.
+
+At exit the handler first has glibc free what it keeps for the process life (`__libc_freeres`: stdio buffers, the
+resolver's and locales' state, the stacks of ended threads; what memory debuggers call at exit, after which glibc
+runs only the rest of `exit`), then the count must be zero. What any other library keeps until it is torn down is
+the app's to tear down before it exits (executor-uv.atz's `teardown`: the loop closed, libuv's thread pool joined):
+an app that does not is a leak the check reports, as a block the app loses is.
+
+What it does not check: a process ending through a trap, a signal or `_exit` runs no exit handler; the aligned
+allocators (`memalign`, `posix_memalign`, `aligned_alloc`, `valloc`, `pvalloc`) are not counted, so a library using
+one would unbalance the count by its `free`s (none of the linked libraries does); a thread still running at exit
+(the app started it and did not end it) may change the count after the verdict."""
+
+from ..llvm.extern import Extern
+from . import heapcheck, linux
+
+# pthread_mutex_t: 40 bytes, 8-aligned (an array of i64s), zeroed is PTHREAD_MUTEX_INITIALIZER
+MUTEX_WORDS = 5
+
+
+def module(e, triple):
+    hc = heapcheck.HeapCheck(
+        e,
+        lambda name: "__libc_" + name,
+        [
+            Extern("__real_main", ["i32", "pv", "pv"], "i32", False),
+            Extern("__libc_freeres", [], "void", False),
+            Extern("pthread_mutex_lock", ["pv"], "i32", False),
+            Extern("pthread_mutex_unlock", ["pv"], "i32", False),
+        ],
+    )
+    hc.global_("heap_lock", e.call(hc.llvm("array"), e.rec(e.p("elem", e.v("t_i64")), e.p("count", e.n(MUTEX_WORDS)))))
+    k1 = hc.k1
+    live1 = k1.at(k1.gptr("heap_live"))
+    k1.dep(
+        hc.defs,
+        "heap_count",
+        ["delta"],
+        ["t_i64"],
+        "t_void",
+        k1.call("pthread_mutex_lock", k1.cast(k1.gptr("heap_lock"), "t_pv")),
+        k1.set(live1, k1.add(live1, e.v("delta"))),
+        k1.call("pthread_mutex_unlock", k1.cast(k1.gptr("heap_lock"), "t_pv")),
+    )
+    hc.exit_handler([k1.call("__libc_freeres", e.tup())], e.n(0), [])
+    k = hc.k
+    hc.counting("heapcheck_", lambda delta: k.call("heap_count", k.num(delta, "t_i64")))
+    v = e.v
+    hc.export(
+        "__wrap_main",
+        ["argc", "argv", "envp"],
+        "__real_main_fn_t",
+        e.seq(
+            k.call("atexit", k.fn_ptr("heap_at_exit")),
+            e.ret(k.call("__real_main", v("argc"), v("argv"), v("envp"))),
+        ),
+    )
+    links = ["--wrap=main", *[f"--defsym={name}=heapcheck_{name}" for name in heapcheck.HEAP_FNS]]
+    return hc.module(
+        triple,
+        linux.DATA_LAYOUT,
+        "main",
+        ["-relocation-model=pic"],
+        "clang",
+        ["-Wl," + ",".join(links)],
+        ["m"],
+        e.opt_none(e.mb.types_string()),
+    )

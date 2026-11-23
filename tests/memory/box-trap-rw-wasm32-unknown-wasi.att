@@ -1,0 +1,6 @@
+{
+  "module": "../../code/memory/box-trap-rw-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 134
+}

@@ -1,0 +1,71 @@
+"""libc-core.atz: the core of the C library, what every platform's C runtime provides (built per architecture;
+glibc on Linux, wasi-libc on WASI, crt-browser.atz in a browser: upstream dlmalloc and musl, the rest llvm code):
+allocation (`malloc`, `calloc`, `realloc`, `free`), memory (`memset`, `memcpy`, `memmove`, `memcmp`), `strlen`,
+`strtod` and libm. None of it reaches a host: a portable llvm library takes what it needs of the C library
+from here alone (registry.py `LIBS`), and the hosted C library (libc-hosted.atz: stdio, files, the environment, clocks)
+re-exports it. The externs name no library: which ones hold the core is the platform's C runtime's
+(its platform layer links them: glibc's libm is a library of its own). `size_t` is the llvm target's `usize`
+(the architecture's)."""
+
+from ..llvm.extern import Extern, bind_types, llvm_top
+
+EXTERNS = [
+    Extern("sin", ["f64"], "f64", False),
+    Extern("exp2", ["f64"], "f64", False),
+    Extern("fmod", ["f64", "f64"], "f64", False),
+    Extern("sinf", ["f32"], "f32", False),
+    Extern("cosf", ["f32"], "f32", False),
+    Extern("tanf", ["f32"], "f32", False),
+    Extern("expf", ["f32"], "f32", False),
+    Extern("exp2f", ["f32"], "f32", False),
+    Extern("logf", ["f32"], "f32", False),
+    Extern("powf", ["f32", "f32"], "f32", False),
+    Extern("sqrtf", ["f32"], "f32", False),
+    Extern("floorf", ["f32"], "f32", False),
+    Extern("fabsf", ["f32"], "f32", False),
+    Extern("fmodf", ["f32", "f32"], "f32", False),
+    Extern("pow", ["f64", "f64"], "f64", False),
+    Extern("exp", ["f64"], "f64", False),
+    Extern("log", ["f64"], "f64", False),
+    Extern("cos", ["f64"], "f64", False),
+    Extern("tan", ["f64"], "f64", False),
+    Extern("sqrt", ["f64"], "f64", False),
+    Extern("floor", ["f64"], "f64", False),
+    Extern("fabs", ["f64"], "f64", False),
+    Extern("ceil", ["f64"], "f64", False),
+    Extern("atan2", ["f64", "f64"], "f64", False),
+    Extern("hypot", ["f64", "f64"], "f64", False),
+    Extern("fmin", ["f64", "f64"], "f64", False),
+    Extern("fmax", ["f64", "f64"], "f64", False),
+    Extern("memset", ["pv", "i32", "usize"], "pv", False),
+    Extern("memcpy", ["pv", "pv", "usize"], "pv", False),
+    Extern("memmove", ["pv", "pv", "usize"], "pv", False),
+    Extern("malloc", ["usize"], "pv", False),
+    Extern("calloc", ["usize", "usize"], "pv", False),
+    Extern("realloc", ["pv", "usize"], "pv", False),
+    Extern("free", ["pv"], "void", False),
+    Extern("strlen", ["pu8"], "usize", False),
+    Extern("memcmp", ["pv", "pv", "usize"], "i32", False),
+    Extern("strtod", ["pu8", "pv"], "f64", False),
+]
+
+
+def externs_module(e, externs, reexport=()):
+    """The module exporting `externs` (pairs of an `Extern` and the libraries it links) and the fields `reexport` of
+    the module bound as `core`."""
+    top = []
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    llvm = llvm_top(e)
+    bind_types(e, top, llvm)
+    for ex, _ in externs:
+        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+    fields = []
+    for ex, libs in externs:
+        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)))
+    fields += [e.p(name, e.fld(e.v("core"), name)) for name in reexport]
+    top.append(e.ret(e.rec(*fields)))
+    return top
+
+
+def module(e):
+    return externs_module(e, [(ex, []) for ex in EXTERNS])

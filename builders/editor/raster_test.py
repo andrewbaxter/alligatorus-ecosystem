@@ -6,7 +6,7 @@ failed check (exit status 1)."""
 import struct
 import zlib
 
-from ..wasm import math_wasm
+from ..numeric import math_llvm
 from . import (
     wasi_test,
     editor_types,
@@ -109,8 +109,8 @@ def module(e):
                 e.let("dabs", k.lib("brush", "dabs_new", e.tup())),
                 k.for_(
                     "j",
-                    0,
-                    e.mb.as_(e.fld(v("copy"), "len"), k.lo("t_i32")),
+                    k.num(0, "t_usize"),
+                    e.fld(v("copy"), "len"),
                     "dabs",
                     k.m(
                         v("dabs"),
@@ -344,7 +344,7 @@ def module(e):
     return wasi_test.module(
         e,
         [
-            ("math", math_wasm.FILE),
+            ("math", math_llvm.FILE),
             ("types", editor_types.FILE),
             ("spline", vector_spline.FILE),
             ("color", raster_color.FILE),

@@ -8,43 +8,6 @@ import pathlib
 
 from . import keys
 
-TARGET = "glsl"
-
-RUN = "run"
-
-TYPES = {
-    "int": ["int"],
-    "uint": ["uint"],
-    "float": ["float"],
-}
-
-BITS = {"int": 32, "uint": 32, "float": 32}
-
-# The app spawns chromium, which the tests share one at a time.
-EXCLUSIVE = ["chromium"]
-
-_NO_UNION = "GLSL has no tagged unions"
-_NO_OPTION = "GLSL has no option type"
-_NO_RECURSIVE = "GLSL has no recursive data types: no heap, no recursion"
-
-EXCLUSIONS = {
-    "f3": "GLSL ES forbids recursion",
-    "f4": "GLSL ES forbids recursion",
-    "d6": _NO_UNION,
-    "d7": _NO_OPTION,
-    "d10": _NO_OPTION,
-    "d8": _NO_RECURSIVE,
-    "d9": _NO_RECURSIVE,
-    "o1": "GLSL has no interfaces or function values",
-    "x10": _NO_UNION,
-    "x11": _NO_UNION,
-    "k6": _NO_UNION,
-}
-
-CHECK_EXCLUSIONS = {}
-
-GAPS = {}
-
 # The label of the shader's `main` body, which a failed check leaves.
 MAIN = "shader"
 

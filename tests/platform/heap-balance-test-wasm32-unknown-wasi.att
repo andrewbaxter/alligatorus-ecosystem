@@ -1,0 +1,6 @@
+{
+  "module": "../../code/platform/heap-balance-test-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

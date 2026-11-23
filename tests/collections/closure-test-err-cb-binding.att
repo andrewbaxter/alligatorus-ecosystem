@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/closure-test-err-cb-binding.atz",
+  "mode": "build_fail"
+}

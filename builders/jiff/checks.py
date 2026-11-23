@@ -17,12 +17,18 @@ exported form has no sink parameter) and the expected value is the printed text.
 A list (dynamic-only: spec.list_) is a JSON array (the root's `list_type(ty)` makes its type); a `bytes` value is a
 fixture's name (spec.FIXTURES), compared with tz.py's `bytes_eq`.
 
+A value of a type owning something (spec.owns) is made by its kit functions (an owned buffer's `*_buf_of`, a counted
+struct's handle `new` of the owned struct's JSON value, `Handle.owned_json`), passed to a borrow parameter as a binding
+(spec.ref_), and compared through a borrow (the root's `borrow(ty, x)`, the value itself where memory is managed), a
+counted struct by its handle's view (whose JSON value the expected one is).
+
 A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py),
-`fail(index)` (a statement ending the run) and the text forms above."""
+`fail(index)` (a statement ending the run), `borrow(ty, x)` and the text forms above."""
 
 import itertools
 
-from . import core, spec
+from .. import target_mb as tm
+from . import spec
 
 
 def _i128(e, body, value):
@@ -31,7 +37,7 @@ def _i128(e, body, value):
     lo = value & (2**64 - 1)
     if lo >= 2**63:
         lo -= 2**64
-    parts = e.tup(core.int_const(e, hi, lambda: body.prim("i64")), core.int_const(e, lo, lambda: body.prim("i64")))
+    parts = e.tup(tm.int_const(e, hi, lambda: body.prim("i64")), tm.int_const(e, lo, lambda: body.prim("i64")))
     return e.call(body.fn("i128_from_parts"), parts)
 
 
@@ -44,6 +50,18 @@ def const(e, body, ty, value):
     if ty == "bytes":
         # a fixture's name (spec.FIXTURES): the root binds each fixture it uses once
         return body.fixture(value)
+    if ty in spec.BUF_TYPES:
+        # an owned buffer (spec.BUF_TYPES): a copy of the text or fixture
+        if ty == "text_buf":
+            return e.call(body.fn("text_buf_of"), body.string(value))
+        return e.call(body.fn("bytes_buf_of"), body.fixture(value))
+    if spec.is_ref(ty):
+        # a borrow argument: the value (case_stmt binds it first)
+        return const(e, body, spec.ref_inner(ty), value)
+    if spec.is_shared(ty):
+        # a counted struct: its handle's `new` of the owned struct, whose JSON value the handle makes of the view's
+        h = spec.handle_of(ty)
+        return e.call(body.fn(h.name + "_new"), const(e, body, h.owned, h.owned_json(value)))
     if ty == "tzdb":
         # the bundled database (tzdb.py), the only one: the kit's `tzdb_bundled`
         return body.tzdb()
@@ -52,7 +70,7 @@ def const(e, body, ty, value):
     if ty == "f64":
         return e.mb.as_(e.n(float(value)), body.prim("f64"))
     if spec.is_prim(ty):
-        return core.int_const(e, value, lambda: body.prim(ty))
+        return tm.int_const(e, value, lambda: body.prim(ty))
     if spec.is_list(ty):
         inner = spec.list_inner(ty)
         elems = [const(e, body, inner, v) for v in value]
@@ -86,6 +104,13 @@ def _differs(e, body, numbers, ty, got, value, public=False):
         )
     if ty == "i128":
         return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
+    if spec.is_shared(ty):
+        # a counted struct (a borrow of one: `got` is reached through `body.borrow`): its view, as expected
+        h = spec.handle_of(ty)
+        name = "__h" + str(next(numbers))
+        view = e.call(body.fn(h.name + "_view"), got())
+        d = _differs(e, body, numbers, h.view, lambda: e.v(name), value)
+        return e.mb.labeled(name, e.seq(e.let(name, view), e.mb.return_to(name, d)))
     if ty == "bytes":
         # a fixture's name (`const`): the same bytes (tz.py's `bytes_eq`)
         return e.not_(e.call(body.fn("bytes_eq"), e.tup(got(), body.fixture(value))))
@@ -148,6 +173,9 @@ def case_stmt(e, body, index, case, expected):
     numbers = itertools.count(1)
     f = spec.fn_named(case.fn)
     values = iter(case.args)
+    name = "c" + str(index)
+    # a borrow argument is a binding (spec.ref_): the case's arguments of the borrowed types are bound first
+    lets = []
     args = []
     for _, ty in f.params:
         if ty == "sink":
@@ -156,27 +184,34 @@ def case_stmt(e, body, index, case, expected):
                 args.append(sink)
         elif ty == "text":
             args.append(body.string(next(values)))
+        elif spec.is_ref(ty):
+            arg = name + "_a" + str(len(lets) + 1)
+            lets.append(e.let(arg, const(e, body, ty, next(values))))
+            args.append(e.v(arg))
         else:
             args.append(const(e, body, ty, next(values)))
     assert next(values, None) is None, case
     call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
-    name = "c" + str(index)
     ret = "text" if spec.is_printer(f) else f.ret
     public = spec.is_printer(f)
+
+    def check(got, want):
+        """The statement failing the case unless the binding `got` is `want`: a value owning something is compared
+        through a borrow of it (`body.borrow`), so reading it never moves a part of it out."""
+        if not spec.owns(ret):
+            return e.if_only(_differs(e, body, numbers, ret, lambda: e.v(got), want, public=public), body.fail(index))
+        differs = _differs(e, body, numbers, ret, lambda: e.v(got + "_b"), want)
+        return e.seq(e.let(got + "_b", body.borrow(ret, e.v(got))), e.if_only(differs, body.fail(index)))
+
     if not f.fallible:
-        return e.seq(
-            e.let(name, call),
-            e.if_only(_differs(e, body, numbers, ret, lambda: e.v(name), expected, public=public), body.fail(index)),
-        )
+        return e.seq(*lets, e.let(name, call), check(name, expected))
     if "ok" in expected:
-        ok = e.if_only(
-            _differs(e, body, numbers, ret, lambda: e.v(name + "_v"), expected["ok"], public=public), body.fail(index)
-        )
+        ok = check(name + "_v", expected["ok"])
         err = body.fail(index)
     else:
         ok = body.fail(index)
         err = _check_err(e, body, numbers, index, name + "_v", expected["err"])
-    return e.match_of(call, name + "_v", None, e.p("ok", ok), e.p("err", err))
+    return e.seq(*lets, e.match_of(call, name + "_v", None, e.p("ok", ok), e.p("err", err)))
 
 
 # The kits' `text_to_string` checks, after the cases of the root UTF8_ROOT (numbered on from them): each fixture's
@@ -204,7 +239,7 @@ UTF8_FIXTURES = [spec.fixture_of(data) for data in UTF8_BYTES]
 def utf8_stmt(e, body, index, fx):
     """The statement of the `text_to_string` check (index `index`) of the fixture `fx`."""
     data = spec.FIXTURES[fx]
-    n = lambda value: core.int_const(e, value, lambda: body.prim("i64"))  # noqa: E731
+    n = lambda value: tm.int_const(e, value, lambda: body.prim("i64"))  # noqa: E731
     text = e.call(body.fn("bytes_text"), e.tup(body.fixture(fx), n(0), n(len(data))))
     name = "u" + str(index) + "_v"
     try:

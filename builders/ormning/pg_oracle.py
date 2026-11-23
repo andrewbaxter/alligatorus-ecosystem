@@ -255,8 +255,8 @@ class PgQ:
             )
         for strength, of, wait in cl.get("locks", []):
             tail.append(
-                "q.q.lock.push(SelectLock { strength: SelectLockStrength::%s, of: vec![%s], wait: SelectLockWait::%s });"
-                % (camel(strength), ", ".join("%s.to_string()" % rs_str(o) for o in of), camel(wait))
+                "q.q.lock.push(SelectLock { strength: SelectLockStrength::%s, of: vec![%s], wait: SelectLockWait::%s"
+                " });" % (camel(strength), ", ".join("%s.to_string()" % rs_str(o) for o in of), camel(wait))
             )
         if tail:
             return "{ let mut q = %s; %s q }" % (out, " ".join(tail))
@@ -328,7 +328,8 @@ class PgQ:
         return "{ %s w }" % " ".join(stmts)
 
 
-PG_QUERY_HEAD = r"""
+PG_QUERY_HEAD = (
+    r"""
 fn sb_from(table: NamedSelectSource) -> SelectBodyBuilder {
     return SelectBodyBuilder { q: SelectBody {
         table: table,
@@ -373,7 +374,8 @@ fn query_case(name: &str, version: Version, q: Query) {
         if !single && !seen.insert(k.id.clone()) {
             errs.err(
                 &path,
-                format!("Result element {} has name {} which is already used by another result element; rename it using `as`", i, k.id),
+                format!("Result element {} has name {} which is already used by another result element; rename it"""
+    r""" using `as`", i, k.id),
             );
             continue;
         }
@@ -399,6 +401,7 @@ fn query_case(name: &str, version: Version, q: Query) {
     }
 }
 """
+)
 
 
 def pg_query_version(ops):

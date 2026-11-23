@@ -1,27 +1,25 @@
-"""option-wasm.atz / option-llvm.atz: a value that is either `some(v)` or `none`, one module per target from this
-builder.
+"""option-llvm.atz: a value that is either `some(v)` or `none`.
 
-`option.type(elem)` yields `{type, own, raw, some, none, of}` for a constant element type `elem` with a zero
+`option.type(elem)` yields `{type, ref, mut, some, none, of}` for a constant element type `elem` with a zero
 (values.atz's `zero_i`); `option.types({xx, loc, elem})` is the host-function face of the same (for a library making
-options in its own host body, as webidl-wasm.atz does for nullable results), yielding the types `{type, own, raw,
+options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, ref, mut,
 some_t, none_t, of_t}` (`types_t`). An option is laid out as union.atz lays out a union of `some` and `none`: the
-target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the slots of the element's leaves, the target's
-`flat_slots` derived from the element type alone through the target's value aspects, every element flattened, owned
-or not; their zeros when none; a unit element has no slots) viewed as its own type (`raw`): it binds, is assigned,
-passed and returned exactly like that tuple, but exposes no components. Every slot type needs a zero and must not
-drop. `some(v)`, `none(())` and `of((tag, v))` are function values, the empty values of constructor types (returned
-too, as `some_t`, `none_t` and `of_t`, for types that carry them); modules hold them in lowered setup blocks and bodies
-lower them. An option is read with `match`: the type implements `eval.aspect_union` (variants `some` with the payload
-and `none` with the target's unit), whose `test` compares the tag and whose `extract` rebuilds the payload from its
-slots (the target's `flat_join`) for the case to bind.
+target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the element's parts; a unit element has none) viewed
+as its own type (`type`): it binds, is assigned, passed and returned exactly like that tuple, but exposes no components.
+The one part is the storage holding the element whole (the target's `union_storage`; zero when none), so an element (a
+record, a tuple, a union) is a place of its own layout inside an option that is one. `some(v)`, `none(())` and `of((tag,
+v))` are function values, the empty values of constructor types (returned too, as `some_t`, `none_t` and `of_t`, for
+types that carry them); modules hold them in lowered setup blocks and bodies lower them. An option is read with `match`:
+the type implements `eval.aspect_union` (variants `some` with the payload and `none` with the target's unit), whose
+`test` compares the tag and whose `extract` reads the payload from its part (the storage's view) for the case to bind.
 
-An element type with a destructor (destructor.atz) makes the option drop; `type` and `own` are the view itself either
+An element type with a destructor (destructor.atz) makes the option drop; `type` is the view itself either
 way (the option is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the
 plain tuple; the ownership is tracked by the bound option's binding (`tagged.py`): it keeps whether the payload was
 moved out, and is a root in the borrow tracker. The constructors take ownership of the payload (`some(v.move())`,
-`some(new() as own)`) and yield owned temporaries, dropping an unmatched option destroys its payload (rebuilt from its
-slots) when it holds one, and `match` moves the payload out of an option it consumes (a temporary, or a bound option:
-the case gets the rebuilt payload as an owned value and the binding marks it moved; a binding's `.move()`); matched in
+`some(new())`) and yield owned temporaries, dropping an unmatched option destroys its payload (read from its
+parts) when it holds one, and `match` moves the payload out of an option it consumes (a temporary, or a bound option:
+the case gets the payload as an owned value and the binding marks it moved; a binding's `.move()`); matched in
 place (an option borrowed, or one held in a record or a container), it hands the payload out as its under value (the
 raw form an owned type's borrow converts to), leaving the option as it is.
 """
@@ -47,8 +45,8 @@ from ..target_mb import (
     tuple_elements_any,
     callable_type,
     view_result,
-    TargetKind,
-    owned_result,
+    TargetLlvm,
+    owner_result,
     lower_wrap,
     retag_values,
     a,
@@ -108,10 +106,7 @@ from ..target_mb import (
 )
 from .vec import const_type_arg
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "option-wasm.atz", LLVM: "option-llvm.atz"}
+FILE = "option-llvm.atz"
 
 KINDS = ["some", "none", "of"]
 # What an option type carries: the element type, i32 (the tag), the target's unit (the payload type of `none`), the
@@ -119,8 +114,6 @@ KINDS = ["some", "none", "of"]
 # slot types of the element's leaves (`slots`) and the part index of each (`spool`: none for a unit element).
 BASE_TYPES = ["elem", "i32", "unit", "pt"]
 BASE = BASE_TYPES + ["drops", "floor", "slots", "spool"]
-# A constructor also carries the type its results have: the owned option type, or the view for a plain element.
-CTOR_FIELDS = BASE + ["rt"]
 SOME = 0
 
 
@@ -128,22 +121,37 @@ def _spool_t(e):
     return e.call(e.mb.types_option(), e.list_type(tm.int_t(e)))
 
 
-def _split_t(e):
-    """What the target's `flat_split` yields: the code read, and the leaves."""
-    return e.rec(p("code", tm.code_t(e)), p("leaves", e.list_type(cve_t(e))))
-
-
 def _split(e, cv):
-    """The leaves of the element value `cv` and the code reading them (the target's `flat_split`); a unit element
-    has none, its code `cv`'s."""
+    """The parts of the element value `cv` and the code reading them (`{code, leaves}`): the storage holding it whole
+    (the target's `union_store`; a constructor errors out with its errors); a unit element has none, its code
+    `cv`'s."""
     return e.match_of(
         in_(e, "spool"),
         "__sp",
         None,
         p("none", e.rec(p("code", cve_code(e, cv)), p("leaves", e.list_new(cve_t(e))))),
-        p(
-            "some",
-            e.call(e.lower(e.fld(e.v("lib"), "flat_split")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", cv))),
+        p("some", _stored(e, cv)),
+    )
+
+
+def _stored(e, cv):
+    return e.mb.labeled(
+        "__ss",
+        e.seq(
+            e.let(
+                "__st",
+                unwrap_cve_m(
+                    e,
+                    tagged.storage_store(e, e.call_m(in_(e, "slots"), "get", e.int_of(0)), e.opt_some(cve_t(e), cv)),
+                ),
+            ),
+            e.mb.return_to(
+                "__ss",
+                e.rec(
+                    p("code", cve_code(e, e.v("__st"))),
+                    p("leaves", e.list_new(cve_t(e), cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("__st"))))),
+                ),
+            ),
         ),
     )
 
@@ -198,15 +206,13 @@ def _variant(e, key, type_):
 
 
 def _setup(e):
-    """Staged in the caller's context: the option type (`type`: the owned type for an owned element, else the view),
-    its adopting type (`own`), the view (`raw`) and the constructor types for `elem` (made in the host body,
-    constants here), and the constructors' function values."""
+    """Staged in the caller's context: the option type (`type`: the view, an owner for an owned element), its borrow
+    types and the constructor types for `elem` (made in the host body, constants here), and the constructors'
+    function values."""
     out = []
     out.append(e.let("type", e.lower(e.v("rt"))))
-    out.append(e.let("own", e.lower(e.v("oown"))))
     out.append(e.let("ref", e.lower(e.v("oref"))))
     out.append(e.let("mut", e.lower(e.v("omut"))))
-    out.append(e.let("raw", e.lower(e.v("view_t"))))
     for kind in KINDS:
         out.append(e.let(kind + "_t", e.lower(e.mb.as_(e.v(kind + "_i"), e.mb.eval_type()))))
         out.append(e.let(kind, e.lower(e.v(kind + "_w"))))
@@ -214,10 +220,8 @@ def _setup(e):
         e.ret(
             e.rec(
                 p("type", e.v("type")),
-                p("own", e.v("own")),
                 p("ref", e.v("ref")),
                 p("mut", e.v("mut")),
-                p("raw", e.v("raw")),
                 *[p(k, e.v(k)) for k in KINDS],
                 *[p(k + "_t", e.v(k + "_t")) for k in KINDS],
             )
@@ -259,21 +263,24 @@ def _field(e, read, field):
     return read(field)
 
 
-# An option's variants, for the bound-tagged-value machinery (tagged.py).
-_SHAPE = tagged.Shape(
-    "ot",
-    lambda e, ot, field: _field(e, lambda f: acc(e, xx(e), ot, "ot_m", f), field),
-    lambda e, ot, field: _field(
-        e,
-        lambda f: tm.im0(e, "ot_m", f, e.call(e.mb.must_reinterpret(), e.tup(ot, e.lower(t(e, "ot"))))),
-        field,
-    ),
-    _tag_test,
-    lambda e: in_(e, "pt"),
-)
+def _shape():
+    """An option's variants, for the bound-tagged-value machinery (tagged.py): the element is read from the
+    storage."""
+    return tagged.Shape(
+        "ot",
+        lambda e, ot, field: _field(e, lambda f: acc(e, xx(e), ot, "ot_m", f), field),
+        lambda e, ot, field: _field(
+            e,
+            lambda f: tm.im0(e, "ot_m", f, e.call(e.mb.must_reinterpret(), e.tup(ot, e.lower(t(e, "ot"))))),
+            field,
+        ),
+        _tag_test,
+        lambda e: in_(e, "pt"),
+    )
 
 
 def _objs(e, x):
+    sh = _shape()
     base_fields = [p(f, ty(e)) for f in BASE_TYPES] + [
         p("drops", bool_t(e)),
         p("floor", e.fld(e.v("destructor"), "floor_t")),
@@ -282,7 +289,7 @@ def _objs(e, x):
     ]
     def_iface(e, x, "ot_m", *base_fields)
     def_obj(e, x, "ot", "option type", e.rec(*base_fields))
-    tagged.bound(e, _SHAPE, x)
+    tagged.bound(e, sh, x)
     no = no_cast_to(e)
 
     # ---- the constructors `some(v)`, `none(())`, `of((tag, v))`: constant callables that modules bind and export,
@@ -308,6 +315,8 @@ def _objs(e, x):
         "some",
         [
             e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument")))),
+            # the option takes the converted element whole (what the conversion made it hold ends)
+            *tm.taken_whole(e, e.v("c"), lambda errs: tm.ret_m(e, e.eresult_errs(tm.cve_t(e), errs))),
             e.let("spl", _split(e, e.v("c"))),
             *_pair_value(e, _tag_cell(e, 1), e.fld(e.v("spl"), "leaves"), e.fld(e.v("spl"), "code")),
         ],
@@ -359,6 +368,7 @@ def _objs(e, x):
                 ("tag", cast_value(e, xx(e), loc(e), in_(e, "i32"), e.call_m(e.v("els"), "get", e.int_of(0)))),
                 ("ov", cast_value(e, xx(e), loc(e), in_(e, "elem"), e.call_m(e.v("els"), "get", e.int_of(1)))),
             ),
+            *tm.taken_whole(e, e.v("ov"), lambda errs: tm.ret_m(e, e.eresult_errs(tm.cve_t(e), errs))),
             e.let("spl", _split(e, e.v("ov"))),
             *_pair_value(
                 e,
@@ -373,8 +383,9 @@ def _objs(e, x):
     x.append(e.impl_interface(e.v("ot"), t(e, "ot_m"), *[p(f, in_(e, f)) for f in BASE]))
     levels_impl(e, x, "ot")
     x.append(e.impl_interface(e.v("ot"), e.fld(e.v("destructor"), "owner_m"), p("under", in_(e, "pt"))))
-    tagged.bound_type(e, _SHAPE, x)
-    tagged.elem_impl(e, _SHAPE, x)
+    tagged.bound_type(e, sh, x)
+    tagged.elem_impl(e, sh, x)
+    tagged.raw_set_impl(e, sh, x)
     self_type(
         e,
         x,
@@ -428,7 +439,7 @@ def _objs(e, x):
                             type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
                         ),
                     )
-                    for k in ["bind", "initial_bind"]
+                    for k in ["bind", "initial_bind", "set"]
                 ],
             ],
             type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
@@ -511,7 +522,7 @@ def _objs(e, x):
                     e.ret(
                         e.eresult_ok(
                             cve_t(e),
-                            tagged.payload_of(e, _SHAPE, outer(e), e.v("pair"), a(e, "variant_index"), cve_t(e)),
+                            tagged.payload_of(e, sh, outer(e), e.v("pair"), a(e, "variant_index"), cve_t(e)),
                         )
                     ),
                 ),
@@ -522,7 +533,8 @@ def _objs(e, x):
 
 def _type_parts(e, fail, ret_inner):
     """Host statements over `elem` (a constant element type) binding the option's types and constructors: `rt`
-    (`type`), `oown` (`own`), `view_t` (`raw`) and `<kind>_i`; `fail` (a `Fail`) leaves with the errors.
+    (`type`), `oref`, `omut` (the borrow types), `view_t` (the view) and `<kind>_i`; `fail` (a `Fail`) leaves with the
+    errors.
     """
     # the element type's drop and zero checks: the errors of both together
     each = fail_collect(e, "__tc", e.seq())
@@ -545,55 +557,14 @@ def _type_parts(e, fail, ret_inner):
         fail_gathered(e, "__tc", fail),
         e.let("i32", e.lower(e.v("i32"))),
         e.let("unit", e.lower(e.v("unit"))),
-        # The element flattened to its leaves (the target's `flat_slots`), slot k holding leaf k (a unit element has
-        # none); each slot type needs a zero (`none` fills them) and is a plain value.
+        # The element's part (a unit element has none): the storage holding it whole (the target's `union_storage`).
         e.let("slots", e.list_new(ty(e))),
-        e.let("sidx", e.list_new(tm.int_t(e))),
         e.let(
             "spool",
             e.if_else(
                 is_equal(e, xx(e), e.v("elem"), e.v("unit")),
                 e.opt_none(e.list_type(tm.int_t(e))),
-                e.mb.labeled(
-                    "__sl",
-                    e.seq(
-                        e.foreach(
-                            e.call(
-                                e.lower(e.fld(e.v("lib"), "flat_slots")), e.rec(p("xx", xx(e)), p("ty", e.v("elem")))
-                            ),
-                            "fsl",
-                            e.seq(
-                                e.if_only(
-                                    e.not_(has_b(e, xx(e), e.v("fsl"), e.lower(e.fld(e.v("values"), "zero_i")))),
-                                    fail(
-                                        e.cat(
-                                            e.s("option.type: element type "),
-                                            ty_desc(e, e.v("elem")),
-                                            e.s(" has a part of type "),
-                                            ty_desc(e, e.v("fsl")),
-                                            e.s(" with no zero (values.zero_i)"),
-                                        )
-                                    ),
-                                ),
-                                e.if_only(
-                                    has_b(e, xx(e), e.v("fsl"), drop_i(e)),
-                                    fail(
-                                        e.cat(
-                                            e.s("option.type: element type "),
-                                            ty_desc(e, e.v("elem")),
-                                            e.s(" has a part of type "),
-                                            ty_desc(e, e.v("fsl")),
-                                            e.s(" that drops and is no scalar of the target (put it behind a pointer)"),
-                                        )
-                                    ),
-                                ),
-                                e.push(e.v("sidx"), e.fld(e.v("slots"), "len")),
-                                e.push(e.v("slots"), e.v("fsl")),
-                            ),
-                        ),
-                        e.mb.return_to("__sl", e.opt_some(e.list_type(tm.int_t(e)), e.v("sidx"))),
-                    ),
-                ),
+                _storage_spool(e),
             ),
         ),
         # The tuple type `(i32, s1, ..., sn)` the option is a view of.
@@ -607,7 +578,6 @@ def _type_parts(e, fail, ret_inner):
             "oo",
             e.rec(
                 p("type", e.v("view_t")),
-                p("own", e.v("view_t")),
                 *[
                     p(
                         kname,
@@ -621,7 +591,6 @@ def _type_parts(e, fail, ret_inner):
             ),
         ),
         e.let("rt", e.fld(e.v("oo"), "type")),
-        e.let("oown", e.fld(e.v("oo"), "own")),
         e.let("oref", e.fld(e.v("oo"), "ref")),
         e.let("omut", e.fld(e.v("oo"), "mut")),
         *[
@@ -634,31 +603,41 @@ def _type_parts(e, fail, ret_inner):
     ]
 
 
+def _storage_spool(e):
+    """`option.type`'s slots of a non-unit element: the storage holding it whole, pushed on `slots`; its part
+    index."""
+    return e.mb.labeled(
+        "__sl",
+        e.seq(
+            e.push(e.v("slots"), tagged.storage_type(e, e.list_new(ty(e), e.v("elem")))),
+            e.mb.return_to("__sl", e.opt_some(e.list_type(tm.int_t(e)), e.list_new(tm.int_t(e), e.int_of(0)))),
+        ),
+    )
+
+
 def _types_t(e):
     """The record of types `option.types` yields."""
     return e.rec(
         p("type", ty(e)),
-        p("own", ty(e)),
         p("ref", ty(e)),
         p("mut", ty(e)),
-        p("raw", ty(e)),
         *[p(kind + "_t", ty(e)) for kind in KINDS],
         *[p(kind, e.mb.eval_value()) for kind in KINDS],
     )
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(e, x)
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     # The borrow machinery (lifetimes.atz) under the names the shared builders use (borrows.py): a bound union whose
     # payloads drop is a root in its tracker and borrows as a borrow type over its tuple (tagged.py).
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
     bind_exports(e, x, e.v("lifetimes"))
     for n in ["ref", "mut"]:
         x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))
@@ -692,15 +671,14 @@ def module(e, kind):
         "option_b",
         "option.type",
         body(e, *parts),
-        result=owned_result(
-            ("raw", "type"),
+        result=owner_result(
             *[(k, "wrapper") for k in KINDS],
             *[(k + "_t", "type") for k in KINDS],
         ),
         arg="type",
     )
     # `option.types({xx, loc, elem})`: a host function (callable from another module's host code, like
-    # destructor.owned_of) yielding the same types as plain types: `{type, own, ref, mut, raw, some_t, none_t, of_t}`.
+    # destructor.owned_of) yielding the same types as plain types: `{type, ref, mut, some_t, none_t, of_t}`.
     fn_def(
         e,
         x,
@@ -721,10 +699,8 @@ def module(e, kind):
             e.ret(
                 e.rec(
                     p("type", e.v("rt")),
-                    p("own", e.v("oown")),
                     p("ref", e.v("oref")),
                     p("mut", e.v("omut")),
-                    p("raw", e.v("view_t")),
                     *[p(kind + "_t", e.mb.as_(e.v(kind + "_i"), e.mb.eval_type())) for kind in KINDS],
                     # the constructors' lowering wrappers
                     *[p(kind, lower_wrap(e, e.v(kind + "_i"))) for kind in KINDS],

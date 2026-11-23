@@ -1,5 +1,0 @@
-{
-  "module": "../../code/collections/vec-test.atz",
-  "mode": "run",
-  "stdout": "hi\n"
-}

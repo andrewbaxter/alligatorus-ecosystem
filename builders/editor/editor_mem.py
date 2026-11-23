@@ -1,8 +1,16 @@
-"""editor-mem.atz: raw memory for the editor protocol's buffers the ide hands over and takes back (wat target;
-dependencies). Addresses are i32: `mem_alloc(n)` is `n` zeroed bytes from wasm-alloc.atz (an allocation that fails
-traps), `mem_free(a)`."""
+"""editor-mem.atz: raw memory for the editor protocol's buffers the ide hands over and takes back (llvm target;
+dependencies): `mem_alloc(n)` is a pointer to `n` zeroed bytes (libc's `calloc`; an allocation that fails traps),
+`mem_free(a)` frees one.
 
-from ..wasm.kit import Kit, library
+This is a declared sys layer (registry.py `SYS_IMPORTERS`), the editor protocol's raw-buffer boundary: the ide host
+(merman, in JavaScript) calls the module's `alloc(n)` export, writes bytes into the module's memory at the pointer and
+hands it back in a later call (`on_doc`, `on_level`, `on_fs`), so the buffer is raw across calls on the host's side and
+no owned value can hold it for the host; the module side copies it into its own `bytes` and frees it at once (app.py
+`host_text`). Every editor and editor test that hands raw buffers across this boundary does so through these two
+functions alone; scratch memory inside a module is an owned vec or box, never this."""
+
+from .. import target_mb as tm
+from ..llvm.kit import Kit, library
 
 FILE = "editor-mem.atz"
 
@@ -13,38 +21,25 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    x.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-    x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
-
-    def pv(addr):
-        return k.ptr_of(addr, "t_pv")
-
-    def fill(addr, n):
-        return e.call(
-            e.lower(e.call(e.fld(e.v("wasm"), "memory_fill_fn"), e.rec())),
-            e.tup(pv(addr), e.n(0), n),
-        )
-
-    trap = e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     k.dep(
         x,
         "mem_alloc",
         ["n"],
-        ["t_i32"],
-        "t_i32",
-        e.seq(
-            e.let("a", k.addr(e.call(e.lower(e.fld(e.v("heap"), "malloc")), e.v("n")))),
-            k.if_(k.eq(e.v("a"), e.n(0)), trap),
-            fill(e.v("a"), e.v("n")),
-            e.ret(e.v("a")),
+        ["t_usize"],
+        "t_pu8",
+        k.ret(
+            k.cast(
+                tm.alloc_or_trap(
+                    e,
+                    k.lib("libc", "calloc", e.v("n"), k.num(1, "t_usize")),
+                    k.lof("llvm", "ptr_to_int"),
+                    k.lo("t_isize"),
+                    k.trap(),
+                ),
+                "t_pu8",
+            )
         ),
     )
-    k.dep(
-        x,
-        "mem_free",
-        ["a"],
-        ["t_i32"],
-        "t_void",
-        e.call(e.lower(e.fld(e.v("heap"), "free")), pv(e.v("a"))),
-    )
+    k.dep(x, "mem_free", ["a"], ["t_pu8"], "t_void", k.lib("libc", "free", k.cast(e.v("a"), "t_pv")))
     return library(e, x, [], EXPORTS)

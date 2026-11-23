@@ -21,17 +21,17 @@ variant, `range` for a number outside its type, `utf8` for text that is not UTF-
 document, `nan` for a float without a JSON form.
 
 The codec (`codec.new({...})`, made by a layer's `build`) holds the model, the options, `target` (the layer's own
-graph object as a plain object, `types.object`, handed back to its ops as the constant it is), the struct types (`types`) and partials (`partials`: a struct's fields as
-options, what a reader fills) by handle id, the generated `writers` and `readers` (function values: `w((writer,
-value))` and `r((parser, first_event))`, both throwing), the target's `err_t` (a record type of `code` and `detail`
-strings), `int_t` (the int a parser's error event carries) and `str_t` (its string). Every constant function here
-takes the codec, then the layer's ops (a constant record of its functions by name: a generated body lowers the
-layer's record in), then its own arguments. A writer is a value with the methods `null()`, `bool(b)`, `object_begin()`, `object_end()`, `array_begin()`,
-`array_end()` and `text()`; a parser one with `next()`, yielding the events of json.atz by its variant names. The
-ops, each called with one tuple:
-- functions over run-time values (as the ops record's fields: callable once lowered into generated code): `key((w, s))`, `string((w, s))`, `number((w, s))` (a writer piece over a string's
-  text), `text(payload)` (a string, key or number event's payload as a string), `cat((a, b))` (strings joined),
-  `int_text(n)` (an `int_t` as decimal text);
+graph object as a plain object, `types.object`, handed back to its ops as the constant it is), the struct types
+(`types`) and partials (`partials`: a struct's fields as options, what a reader fills) by handle id, the generated
+`writers` and `readers` (function values: `w((writer, value))` and `r((parser, first_event))`, both throwing), the
+target's `err_t` (a record type of `code` and `detail` strings), `int_t` (the int a parser's error event carries) and
+`str_t` (its string). Every constant function here takes the codec, then the layer's ops (a constant record of its
+functions by name: a generated body lowers the layer's record in), then its own arguments. A writer is a value with the
+methods `null()`, `bool(b)`, `object_begin()`, `object_end()`, `array_begin()`, `array_end()` and `text()`; a parser one
+with `next()`, yielding the events of json.atz by its variant names. The ops, each called with one tuple:
+- functions over run-time values (as the ops record's fields: callable once lowered into generated code): `key((w, s))`,
+  `string((w, s))`, `number((w, s))` (a writer piece over a string's text), `text(payload)` (a string, key or number
+  event's payload as a string), `cat((a, b))` (strings joined), `int_text(n)` (an `int_t` as decimal text);
 - constant functions over `(codec, target, ...)`, composing code: `num_text(ref, v)` (a number of the int or float
   ref as JSON number text), `parse_num(ref, s)` (number text as a value of the ref, throwing `type` or `range`),
   `list_new(ref)` (an empty list of the list ref, which has `push` and is iterated by `foreach`), `bytes_new()`,
@@ -64,6 +64,7 @@ from ..target_mb import (
     loc,
     lt,
     ok_cve,
+    record_target,
     ret_m,
     set_func,
     staged_in,
@@ -728,7 +729,7 @@ def _read_struct(e):
                     xx(e),
                     loc(e),
                     e.v("partial_t"),
-                    cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("nones"))),
+                    record_target(e, e.v("nones")),
                 ),
             ),
         ),
@@ -948,7 +949,7 @@ def _gen_assemble(e, top):
                         xx(e),
                         loc(e),
                         e.call_m(e.v("codec"), "type", e.v("h")),
-                        cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+                        record_target(e, e.v("fields")),
                     ),
                 ),
             ),
@@ -962,10 +963,18 @@ def _read_union(e):
     variant chains are `gen_read_tag` (a name alone) and `gen_read_tagged` (a name and the payload's first
     event)."""
     pv = graft(e, e.v("p"))
-    by_name = lambda name_expr: _gen(e, "gen_read_tag", _lo(e, "h"), name_expr)
-    by_name_payload = lambda name_expr, ev_expr: _gen(e, "gen_read_tagged", _lo(e, "h"), pv, name_expr, ev_expr)
+
+    def by_name(name_expr):
+        return _gen(e, "gen_read_tag", _lo(e, "h"), name_expr)
+
+    def by_name_payload(name_expr, ev_expr):
+        return _gen(e, "gen_read_tagged", _lo(e, "h"), pv, name_expr, ev_expr)
+
     expect_end = _expect(e, _next(e, pv), "object_end", "the end of the object")
-    text = lambda x: _op(e, "text", x)
+
+    def text(x):
+        return _op(e, "text", x)
+
     tagged = e.match_of(
         graft(e, e.v("ev")),
         "__x",
@@ -1231,7 +1240,9 @@ def _gen_read_ref(e, top):
     first event."""
     pv = graft(e, e.v("p"))
     ev = graft(e, e.v("ev"))
-    text = lambda b: _op(e, "text", b)
+
+    def text(b):
+        return _op(e, "text", b)
 
     def read_ref(ref_bind, ev_expr, nested=False):
         return _gen(e, "gen_read_ref", _lo(e, ref_bind), pv, ev_expr, _true(e) if nested else _false(e))
@@ -1296,18 +1307,22 @@ def _gen_read_ref(e, top):
             ),
         ),
     )
+
     # the map key from its text: a string key as it is, else the key value parsed from it as JSON
-    string_key = lambda k: k
-    other_key = lambda k: e.mb.labeled(
-        "__kv",
-        e.seq(
-            e.let("__p2", _op(e, "parser_of", k)),
-            e.let("__e4", _next(e, e.v("__p2"))),
-            e.let("__kval", _gen(e, "gen_read_ref", _lo(e, "kref"), e.v("__p2"), e.v("__e4"), _false(e))),
-            _gen(e, "gen_expect_end", e.v("__p2")),
-            e.mb.return_to("__kv", e.v("__kval")),
-        ),
-    )
+    def string_key(k):
+        return k
+
+    def other_key(k):
+        return e.mb.labeled(
+            "__kv",
+            e.seq(
+                e.let("__p2", _op(e, "parser_of", k)),
+                e.let("__e4", _next(e, e.v("__p2"))),
+                e.let("__kval", _gen(e, "gen_read_ref", _lo(e, "kref"), e.v("__p2"), e.v("__e4"), _false(e))),
+                _gen(e, "gen_expect_end", e.v("__p2")),
+                e.mb.return_to("__kv", e.v("__kval")),
+            ),
+        )
 
     def map_read(key_value):
         return scalar(

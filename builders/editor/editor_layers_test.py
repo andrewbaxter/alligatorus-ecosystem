@@ -6,6 +6,7 @@ handles that left behind (the rooting check: 0). A row's visibility and opacity 
 from ..eco_mb import p
 from . import editor_layers
 from .app import App
+from .editor_json import written
 
 LAYERS = [(1, "n_a"), (2, "n_b"), (3, "n_c")]
 CHURN = 50
@@ -16,7 +17,7 @@ def module(e):
         e,
         "editor-layers-test.json",
         "1",
-        [("layers", editor_layers.FILE), ("webidl", "webidl-wasm.atz")],
+        [("layers", editor_layers.FILE), ("webidl", "webidl-llvm.atz")],
         [
             ("b_move", "button_t"),
             ("b_remove", "button_t"),
@@ -96,19 +97,20 @@ def module(e):
                 LL("ll_remove", e.n(9)),
             ),
             e.let("after", k.call("h_count")),
-            e.let("buf", k.call("bytes_new", e.tup())),
             e.seq(
-                e.let("w", k.lib("json", "jw_new", v("buf"))),
-                k.m(
+                e.let("w", k.lib("json", "jw_new", k.call("bytes_new", e.tup()))),
+                k.lib(
+                    "json",
+                    "jw_int",
                     v("w"),
-                    "int",
                     k.sub(
                         k.m(v("after"), "wrap", k.lo("t_i32")),
                         k.m(v("before"), "wrap", k.lo("t_i32")),
                     ),
                 ),
+                e.let("buf", written(e, v("w"))),
+                k.call("log", *k.sargs(k.bytes_str(v("buf")))),
             ),
-            k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
         ),
     )
     app.frame(e.seq())

@@ -1,4 +1,10 @@
-"""webgl-uniforms.atz: std140 uniform blocks laid out in wasm memory and declared in glsl."""
+"""webgl-uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `alloc_dep` block of u32
+cells) and declared in glsl.
+
+`llvm_fn {mod, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target code
+`ub.<field> = ...` stores a scalar, vector or matrix field, `ub.<field>.<i>` is a component's place, `ub.ptr` the
+block's address and `ub.size` its byte size (for `bufferData`). `glsl_fn {mod, name, fields}` declares the same
+block in a shader (std140)."""
 
 from .. import target_mb as tm
 from ..core import values
@@ -24,7 +30,6 @@ from ..target_mb import (
     cve_has,
     cve_t,
     err_cve,
-    errs_t,
     fn_impl,
     fn_fails,
     graft,
@@ -59,7 +64,7 @@ from ..target_mb import (
 
 TARGET = "uniforms"
 
-UGFN_KINDS = ["wasm_fn", "glsl_fn"]
+UGFN_KINDS = ["llvm_fn", "glsl_fn"]
 
 
 def _staged(e, expr):
@@ -89,12 +94,10 @@ def _elem_type(e, kind):
     )
 
 
-def _place(e, self_cv, kind, byte_offset):
+def _block_ptr(e, self_cv):
+    """The block's address: the call of its allocation (the dependency `alloc` names, an empty value, defined in the
+    module on first use), with the code of `self_cv`."""
     return e.seq(
-        e.let("__et", _elem_type(e, kind)),
-        e.let("__pt", e.call(e.lower_v("c_ptr"), e.v("__et"))),
-        # The block's allocation (the declaration `alloc` names, an empty) as the field's element pointer: the named
-        # conversion, staged over it.
         e.let(
             "__gv",
             cv_of(
@@ -103,6 +106,16 @@ def _place(e, self_cv, kind, byte_offset):
                 e.call(e.eval_builtin("value_empty"), in_(e, "alloc")),
             ),
         ),
+        e.ret(_staged(e, e.call(graft(e, e.v("__gv")), e.tup()))),
+    )
+
+
+def _place(e, self_cv, kind, byte_offset):
+    return e.seq(
+        e.let("__et", _elem_type(e, kind)),
+        e.let("__pt", e.call(e.lower_v("c_ptr"), e.v("__et"))),
+        # The block's address as the field's element pointer: the named conversion, staged over it.
+        e.let("__gv", _block_ptr(e, self_cv)),
         e.let("__pc", e.lower_v("c_ptr_cast")),
         e.let(
             "__pv",
@@ -141,13 +154,13 @@ def _place(e, self_cv, kind, byte_offset):
 
 def module(e):
     x = []
-    x.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+    x.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     x.append(e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     for t_ in ["f32", "i32", "u32", "void"]:
-        x.append(e.let("t_" + t_, e.fld(e.v("wasm"), t_)))
-    x.append(e.let("c_ptr", e.fld(e.v("wasm"), "h_ptr")))
-    x.append(e.let("c_ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
+        x.append(e.let("t_" + t_, e.fld(e.v("llvm"), t_)))
+    x.append(e.let("c_ptr", e.fld(e.v("llvm"), "h_ptr")))
+    x.append(e.let("c_ptr_cast", e.fld(e.v("llvm"), "ptr_cast")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     tm.def_iface(e, x, "ufield_m")
@@ -187,7 +200,7 @@ def module(e):
         e,
         x,
         "ut_block",
-        "std140 block in wasm memory",
+        "std140 block in memory",
         e.rec(
             e.p("name", str_(e)),
             e.p("alloc", ty(e)),
@@ -394,17 +407,7 @@ def module(e):
                     e,
                     e.if_only(
                         tm.key_eq(e, a(e, "key"), "ptr"),
-                        ret_m(
-                            e,
-                            ok_cve(
-                                e,
-                                cv_of(
-                                    e,
-                                    cve_code(e, a(e, "value")),
-                                    e.call(e.eval_builtin("value_empty"), in_(e, "alloc")),
-                                ),
-                            ),
-                        ),
+                        ret_m(e, ok_cve(e, _block_ptr(e, a(e, "value")))),
                     ),
                     e.if_only(
                         tm.key_eq(e, a(e, "key"), "size"),
@@ -682,7 +685,9 @@ def module(e):
                         ),
                     ),
                     tm.fail_gathered(e, "__usc", tm.fail_ret(e)),
-                    e.let("codes", e.list_new(code_t(e))),
+                    # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the
+                    # literal's), then each component's store
+                    e.let("codes", e.list_new(code_t(e), cve_code(e, a(e, "value")))),
                     e.foreach(e.v("out"), "c", push(e, e.v("codes"), cve_code(e, e.v("c")))),
                     e.ret(
                         ok_cve(
@@ -714,17 +719,18 @@ def module(e):
     x.append(e.finish(e.v("d")))
 
     top = x
-    # The block definitions as host functions over the module objects: `wasm_fn` lays the block out, allocates it
-    # (`wasm.alloc_fn`) and yields the lowering wrapper over `ut_block` (naming the allocation's type), `glsl_fn`
-    # declares the uniform block in the shader (`glsl.uniform_block_fn`, std140).
+    # The block definitions as host functions over the module objects: `llvm_fn` lays the block out, allocates it
+    # (`llvm.alloc_dep` over an array of u32 cells, the size a multiple of 16) and yields the lowering wrapper over
+    # `ut_block` (naming the allocation's type), `glsl_fn` declares the uniform block in the shader
+    # (`glsl.uniform_block_fn`, std140).
     top.append(e.let("d", e.define()))
     pair_t = e.mb.tuple_of(e.mb.types_constkey(), ty(e))
     _fn_def(
         e,
         top,
-        "wasm_fn",
+        "llvm_fn",
         e.rec(
-            e.p("mod", e.fld(e.v("wasm"), "mod_t")),
+            e.p("mod", e.fld(e.v("llvm"), "mod_t")),
             e.p("name", str_(e)),
             e.p("fields", e.list_type(pair_t)),
         ),
@@ -733,27 +739,34 @@ def module(e):
     fn_impl(
         e,
         top,
-        "wasm_fn",
+        "llvm_fn",
         body(
             e,
-            e.let("m", e.call_m(a(e, "mod"), "m", e.tup())),
             e.let(
                 "layout",
                 hf_rec(
                     e,
                     "h_layout",
-                    e.p("xx", e.call_m(e.v("m"), "xx", e.tup())),
+                    e.p("xx", e.call_m(e.call_m(a(e, "mod"), "m", e.tup()), "xx", e.tup())),
                     e.p("fields", a(e, "fields")),
                 ),
             ),
             e.let(
                 "alloc",
                 e.call(
-                    e.lower(e.fld(e.v("wasm"), "alloc_fn")),
+                    e.lower(e.fld(e.v("llvm"), "h_alloc_dep")),
                     e.rec(
-                        e.p("mod", a(e, "mod")),
                         e.p("name", a(e, "name")),
-                        e.p("size", e.fld(e.v("layout"), "size")),
+                        e.p(
+                            "ty",
+                            e.call(
+                                e.lower(e.fld(e.v("llvm"), "h_array")),
+                                e.rec(
+                                    e.p("elem", e.lower_v("t_u32")),
+                                    e.p("count", e.mb.operator_div(e.fld(e.v("layout"), "size"), e.int_of(4))),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             ),

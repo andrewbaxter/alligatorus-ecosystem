@@ -1,5 +1,0 @@
-{
-  "module": "../../code/memory/destructor-test.atz",
-  "mode": "run",
-  "stdout": "A\nA\nC\nD\nA2\nend\nD2\nB\nA2\n"
-}

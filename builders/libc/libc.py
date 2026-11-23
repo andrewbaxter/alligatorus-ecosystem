@@ -1,110 +1,41 @@
-"""libc-2.42.atz: libc/libm externs."""
+"""libc-hosted.atz: the hosted C library, the C contract glibc and wasi-libc both implement beyond the core every C
+runtime has (libc-core.atz, re-exported here): stdio, files, the environment, clocks, process exit and exit handlers,
+errno and strings beyond `strlen` (built for Linux and WASI, registry.py; a browser has no hosted C library). `size_t`
+is the llvm target's `usize` and `ssize_t` its `isize` (the architecture's). What one libc has beyond it is its own
+module's (libc-linux.atz: glibc's)."""
 
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern
+from . import libc_core
+from .libc_core import externs_module
 
 EXTERNS = [
-    Extern("sin", ["f64"], "f64", False),
-    Extern("exp2", ["f64"], "f64", False),
-    Extern("fmod", ["f64", "f64"], "f64", False),
-    Extern("sinf", ["f32"], "f32", False),
-    Extern("cosf", ["f32"], "f32", False),
-    Extern("tanf", ["f32"], "f32", False),
-    Extern("expf", ["f32"], "f32", False),
-    Extern("exp2f", ["f32"], "f32", False),
-    Extern("logf", ["f32"], "f32", False),
-    Extern("powf", ["f32", "f32"], "f32", False),
-    Extern("sqrtf", ["f32"], "f32", False),
-    Extern("floorf", ["f32"], "f32", False),
-    Extern("fabsf", ["f32"], "f32", False),
-    Extern("fmodf", ["f32", "f32"], "f32", False),
-    Extern("pow", ["f64", "f64"], "f64", False),
-    Extern("exp", ["f64"], "f64", False),
-    Extern("log", ["f64"], "f64", False),
-    Extern("cos", ["f64"], "f64", False),
-    Extern("tan", ["f64"], "f64", False),
-    Extern("sqrt", ["f64"], "f64", False),
-    Extern("floor", ["f64"], "f64", False),
-    Extern("fabs", ["f64"], "f64", False),
-    Extern("memset", ["pv", "i32", "u64"], "pv", False),
-    Extern("memcpy", ["pv", "pv", "u64"], "pv", False),
     Extern("puts", ["pu8"], "i32", False),
     Extern("getchar", [], "i32", False),
     Extern("putchar", ["i32"], "i32", False),
     Extern("exit", ["i32"], "void", False),
+    Extern("atexit", ["pv"], "i32", False),
     Extern("printf", ["pu8"], "i32", True),
-    Extern("malloc", ["u64"], "pv", False),
-    Extern("calloc", ["u64", "u64"], "pv", False),
-    Extern("realloc", ["pv", "u64"], "pv", False),
-    Extern("free", ["pv"], "void", False),
-    Extern("strlen", ["pu8"], "u64", False),
     Extern("strstr", ["pu8", "pu8"], "pu8", False),
     Extern("strchr", ["pu8", "i32"], "pu8", False),
     Extern("strrchr", ["pu8", "i32"], "pu8", False),
     Extern("strcmp", ["pu8", "pu8"], "i32", False),
-    Extern("strncmp", ["pu8", "pu8", "u64"], "i32", False),
-    Extern("memcmp", ["pv", "pv", "u64"], "i32", False),
-    Extern("snprintf", ["pu8", "u64", "pu8"], "i32", True),
+    Extern("strncmp", ["pu8", "pu8", "usize"], "i32", False),
+    Extern("snprintf", ["pu8", "usize", "pu8"], "i32", True),
     Extern("getenv", ["pu8"], "pu8", False),
     Extern("atoi", ["pu8"], "i32", False),
-    Extern("signal", ["i32", "pv"], "pv", False),
-    Extern("raise", ["i32"], "i32", False),
-    Extern("pipe", ["pv"], "i32", False),
     Extern("realpath", ["pu8", "pu8"], "pu8", False),
     Extern("clock_gettime", ["i32", "pv"], "i32", False),
-    Extern("readlink", ["pu8", "pu8", "u64"], "i64", False),
+    Extern("readlink", ["pu8", "pu8", "usize"], "isize", False),
     Extern("open", ["pu8", "i32"], "i32", True),
-    Extern("read", ["i32", "pv", "u64"], "i64", False),
-    Extern("write", ["i32", "pv", "u64"], "i64", False),
+    Extern("read", ["i32", "pv", "usize"], "isize", False),
+    Extern("write", ["i32", "pv", "usize"], "isize", False),
     Extern("close", ["i32"], "i32", False),
     Extern("__errno_location", [], "pv", False),
 ]
 
-MATH_LIB = "m"
-
-NOT_MATH = [
-    "memset",
-    "memcpy",
-    "puts",
-    "getchar",
-    "putchar",
-    "exit",
-    "printf",
-    "malloc",
-    "calloc",
-    "realloc",
-    "free",
-    "strlen",
-    "strstr",
-    "strchr",
-    "strrchr",
-    "strcmp",
-    "strncmp",
-    "memcmp",
-    "snprintf",
-    "getenv",
-    "atoi",
-    "signal",
-    "raise",
-    "clock_gettime",
-    "readlink",
-    "open",
-    "read",
-    "write",
-    "close",
-    "__errno_location",
-]
-
 
 def module(e):
-    top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, top, llvm)
-    for ex in EXTERNS:
-        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
-    fields = []
-    for ex in EXTERNS:
-        libs = [] if ex.name in NOT_MATH else [MATH_LIB]
-        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)))
-    top.append(e.ret(e.rec(*fields)))
-    return top
+    return [
+        e.let("core", e.import_local("core", "libc-core.atz")),
+        *externs_module(e, [(ex, []) for ex in EXTERNS], [ex.name for ex in libc_core.EXTERNS]),
+    ]

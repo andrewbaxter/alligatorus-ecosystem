@@ -1,7 +1,8 @@
 """webidl-js.atz: the JS side of WebIDL bindings, built on the js target (js-es2020.atz): the runtime (a handle table
-with a free list, string and byte views over the wasm memory) and, per webidl import of a wasm module, the function
-implementing it. `runtime({mod})` declares the runtime in the js module and yields its values and types
-(`rt_t`); `define({mod, name, rt})` yields the function (a declared value, `js.gen_fn`'s) for the import `name`:
+with a free list, string and byte views over the wasm memory, the variables `instance` and `table` the loader
+assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm
+module, the function implementing it. `runtime({mod})` declares the runtime in the js module and yields its values and
+types (`rt_t`); `define({mod, name, rt})` yields the function (a declared value, `js.gen_fn`'s) for the import `name`:
 `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`), or a spec member by its signature
 (`webidl.sig_name`).
 
@@ -12,9 +13,15 @@ tuple code value the target builds from a host list, converted to an `any` array
 reached through `Reflect` (`get`, `set`, `apply`, `construct`) on `any` values: the spec is the type information, the
 glue only converts at the boundary (a handle to its table entry, pointer and length to a string or a byte view, a
 flag and a value to a nullable or optional argument, a result to a handle, a number or a bigint). A callback hook
-(`wjcbhook`) takes the callable's `(call, object)` pair, resolves the wasm function in the table and binds a typed
-trampoline (`wjtramp`, another generated function) to it with `Function.prototype.bind.call`, so the JS side holds a
-plain function without the glue needing closures.
+(`wjcbhook`) takes the owned callback's `(call, object, destroy)` triple, resolves the wasm function in the table and
+binds a typed trampoline (`wjtramp`, another generated function) to it and to a cell holding the object pointer with
+`Function.prototype.bind.call`, so the JS side holds a plain function without the glue needing closures; the handle's
+slot keeps the destroy and the cell, and releasing the handle marks the cell released and calls the destroy (the
+handle owns the closure). The JS function may outlive its handle (a listener never removed): called after the
+release, the trampoline reads the released cell and throws a JS Error (`js.panic`'s `Panic$`) instead of reaching
+the destroyed closure. A handle argument the signature types as an interface (a typed listener's event) is checked
+first (`cb_arg`: the interface's prototype on its chain): any other value, e.g. a synthetic `dispatchEvent` of a plain
+`Event` under `pointerdown`, throws a TypeError and the call never reaches wasm.
 """
 
 from .. import target_mb as tm
@@ -54,6 +61,9 @@ from .webidl import INTRINSICS
 # The runtime's values (`js.func_fn`/`var_fn`/`global_fn` results: declared values) and types a hook refers to.
 RT_VALUES = [
     "h_new",
+    "h_new_cb",
+    "cb_obj",
+    "cb_arg",
     "h_get",
     "h_free",
     "str",
@@ -62,13 +72,14 @@ RT_VALUES = [
     "free_handles",
     "encoder",
     "instance",
+    "table",
     "reflect_get",
     "reflect_set",
     "reflect_apply",
     "reflect_construct",
     "global_this",
 ]
-RT_TYPES = ["instance_t", "exports_t", "anys_t"]
+RT_TYPES = ["instance_t", "exports_t", "anys_t", "numbers_t", "typeerror_t"]
 
 
 def jsc(e, kind, *fields):
@@ -135,7 +146,7 @@ def _func(e, name, params, ty_, body_):
 
 def _rt_t(e):
     """What `runtime` yields: the runtime's declared values (lowering wrappers) and the nominal types other modules
-    extend (`exports_t`: web-wasm declares `_start` on it) or use."""
+    extend (`exports_t`: platform-browser.atz declares `_start` on it) or use."""
     return e.rec(
         *[e.p(n, e.mb.eval_value()) for n in RT_VALUES],
         *[e.p(n, ty(e)) for n in RT_TYPES],
@@ -185,6 +196,7 @@ def _runtime(e):
     ]:
         rt.append(e.let(name + "_t", _jt(e, name)))
     rt.append(e.let("throw_v", _jt(e, "throw")))
+    rt.append(e.let("panic_v", _jt(e, "panic")))
     for name, js_name in [
         ("u8array_t", "Uint8Array"),
         ("buffer_t", "ArrayBuffer"),
@@ -194,15 +206,18 @@ def _runtime(e):
         ("decoder_t", "TextDecoder"),
         ("encoder_t", "TextEncoder"),
         ("marker_t", "Object"),
+        ("typeerror_t", "TypeError"),
     ]:
         rt.append(e.let(name, _obj(e, js_name)))
     rt.append(e.let("anys_t", jsc(e, "array", e.p("elem", e.v("any_t")))))
     rt.append(e.let("numbers_t", jsc(e, "array", e.p("elem", e.v("number_t")))))
+    # a callback's cell: one number, the object pointer its trampoline is called with, -1 once the handle is released
+    rt.append(e.let("cells_t", jsc(e, "array", e.p("elem", e.v("numbers_t")))))
     number, string, void = e.v("number_t"), e.v("string_t"), e.v("void_t")
     for obj, fields, methods in [
         ("u8array_t", [("length", number)], []),
         ("memory_t", [("buffer", e.v("buffer_t"))], []),
-        ("exports_t", [("memory", e.v("memory_t")), ("table", e.v("any_t"))], []),
+        ("exports_t", [("memory", e.v("memory_t"))], []),
         ("instance_t", [("exports", e.v("exports_t"))], []),
         ("decoder_t", [], [("decode", _fn_t(e, [e.v("u8array_t")], string))]),
         (
@@ -215,13 +230,23 @@ def _runtime(e):
         ),
     ]:
         rt.append(_members(e, e.v(obj), fields, methods))
-    # The module variables: the table of objects (handles index it), its free slots, the freed-slot marker, the wasm
-    # instance (assigned by the loader once instantiated), the string coders.
+    # The function table viewed with `get` typed by a callback's destroy (`fn(object)`).
+    rt.append(e.let("dtable_t", _obj(e, "WebAssembly.Table/destroy")))
+    rt.append(
+        _members(e, e.v("dtable_t"), [], [("get", _fn_t(e, [number], _fn_t(e, [number], void)))]),
+    )
+    # The module variables: the table of objects (handles index it), its free slots, per slot the table index of the
+    # destroy its release calls (-1: none) and the callback's cell holding the object it is called on (a callback's
+    # handle owns its closure: webidl-llvm.atz), the freed-slot marker, the wasm instance and its function table
+    # (assigned by the loader once instantiated: the table's export name is the target's), the string coders.
     for g, ty_ in [
         ("handles", "anys_t"),
         ("free_handles", "numbers_t"),
+        ("drop_fns", "numbers_t"),
+        ("drop_cells", "cells_t"),
         ("freed", "any_t"),
         ("instance", "instance_t"),
+        ("table", "any_t"),
         ("decoder", "decoder_t"),
         ("encoder", "encoder_t"),
     ]:
@@ -229,10 +254,12 @@ def _runtime(e):
     for g, js_name, params, ret in [
         ("Anys", "Array", [], "anys_t"),
         ("Numbers", "Array", [], "numbers_t"),
+        ("Cells", "Array", [], "cells_t"),
         ("Marker", "Object", [], "marker_t"),
         ("TextDecoder", "TextDecoder", [], "decoder_t"),
         ("TextEncoder", "TextEncoder", [], "encoder_t"),
         ("Uint8Array", "Uint8Array", ["buffer_t", "number_t", "number_t"], "u8array_t"),
+        ("TypeError", "TypeError", ["string_t"], "typeerror_t"),
     ]:
         rt.append(
             e.let(
@@ -261,6 +288,8 @@ def _runtime(e):
             _fn_t(e, [any_, e.v("anys_t")], any_),
         ),
         ("global_this", "globalThis", any_),
+        # a trampoline bound to its wasm function and its cell (`h_new_cb`)
+        ("bind_cb", "Function.prototype.bind.call", _fn_t(e, [any_, e.v("null_t"), any_, e.v("numbers_t")], any_)),
     ]:
         rt.append(e.let(g, _global(e, js_name, ty_)))
 
@@ -277,6 +306,8 @@ def _runtime(e):
                     e.seq(
                         e.mb.set(L("handles"), e.call(L("Anys"), e.tup())),
                         e.mb.set(L("free_handles"), e.call(L("Numbers"), e.tup())),
+                        e.mb.set(L("drop_fns"), e.call(L("Numbers"), e.tup())),
+                        e.mb.set(L("drop_cells"), e.call(L("Cells"), e.tup())),
                         # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
                         # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
                         e.mb.set(L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))),
@@ -328,11 +359,14 @@ def _runtime(e):
                                     e.call(e.fld(L("free_handles"), "pop"), e.tup()),
                                 ),
                                 e.mb.set(e.call(e.fld(L("handles"), "at"), e.v("i")), e.v("o")),
+                                e.mb.set(e.call(e.fld(L("drop_fns"), "at"), e.v("i")), e.n(-1)),
                                 e.mb.return_to("f", e.v("i")),
                             ),
                         ),
                         e.let("n", e.fld(L("handles"), "length")),
                         e.seq(e.call(e.fld(L("handles"), "push"), e.v("o")), e.seq()),
+                        e.seq(e.call(e.fld(L("drop_fns"), "push"), e.n(-1)), e.seq()),
+                        e.seq(e.call(e.fld(L("drop_cells"), "push"), e.call(L("Numbers"), e.tup())), e.seq()),
                         e.mb.return_to("f", e.v("n")),
                     ),
                 ),
@@ -367,8 +401,83 @@ def _runtime(e):
                 _fn_t(e, [number], void, throws),
                 e.seq(
                     not_live(" freed twice"),
+                    e.let("d", e.call(e.fld(L("drop_fns"), "at"), e.v("h"))),
                     e.mb.set(e.call(e.fld(L("handles"), "at"), e.v("h")), L("freed")),
+                    e.mb.set(e.call(e.fld(L("drop_fns"), "at"), e.v("h")), e.n(-1)),
                     e.seq(e.call(e.fld(L("free_handles"), "push"), e.v("h")), e.seq()),
+                    # a callback's handle: its cell is marked released (the JS function, wherever it is still held,
+                    # panics when called from then on), then its closure is destroyed, after the slot is free
+                    e.if_only(
+                        e.mb.operator_ge(e.v("d"), e.n(0)),
+                        e.seq(
+                            e.let("c", e.call(e.fld(L("drop_cells"), "at"), e.v("h"))),
+                            e.let("o", e.call(e.fld(e.v("c"), "at"), e.n(0))),
+                            e.mb.set(e.call(e.fld(e.v("c"), "at"), e.n(0)), e.n(-1)),
+                            e.call(
+                                e.call(
+                                    e.fld(
+                                        _any_cast(e, e.mb.as_(L("table"), L("any_t")), L("dtable_t")),
+                                        "get",
+                                    ),
+                                    e.v("d"),
+                                ),
+                                e.v("o"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    rt.append(
+        e.let(
+            "h_new_cb",
+            _func(
+                e,
+                "h_new_cb",
+                ["t", "w", "d", "obj"],
+                _fn_t(e, [any_, any_, number, number], number),
+                e.mb.labeled(
+                    "fn",
+                    e.seq(
+                        e.let("c", e.call(L("Numbers"), e.tup())),
+                        e.seq(e.call(e.fld(e.v("c"), "push"), e.v("obj")), e.seq()),
+                        e.let(
+                            "h",
+                            e.call(
+                                L("h_new"),
+                                e.call(
+                                    L("bind_cb"), e.tup(e.v("t"), e.mb.as_(e.tup(), L("null_t")), e.v("w"), e.v("c"))
+                                ),
+                            ),
+                        ),
+                        e.mb.set(e.call(e.fld(L("drop_fns"), "at"), e.v("h")), e.v("d")),
+                        e.mb.set(e.call(e.fld(L("drop_cells"), "at"), e.v("h")), e.v("c")),
+                        e.mb.return_to("fn", e.v("h")),
+                    ),
+                ),
+            ),
+        )
+    )
+    rt.append(
+        e.let(
+            "cb_obj",
+            _func(
+                e,
+                "cb_obj",
+                ["c"],
+                _fn_t(e, [e.v("numbers_t")], number),
+                e.mb.labeled(
+                    "fn",
+                    e.seq(
+                        e.let("o", e.call(e.fld(e.v("c"), "at"), e.n(0))),
+                        # released: the closure is gone, the call never reaches wasm (a JS Error, `Panic$`)
+                        e.if_only(
+                            e.mb.operator_lt(e.v("o"), e.n(0)),
+                            e.call(L("panic_v"), lit("webidl: a callback called after its handle was released")),
+                        ),
+                        e.mb.return_to("fn", e.v("o")),
+                    ),
                 ),
             ),
         )
@@ -403,6 +512,59 @@ def _runtime(e):
                 e.call(
                     e.fld(L("decoder"), "decode"),
                     e.call(L("bytes"), e.tup(e.v("ptr"), e.v("len"))),
+                ),
+            ),
+        )
+    )
+
+    # A callback's handle argument typed as an interface (a listener's event: webidl.atz types it by the event's
+    # static interface), `cb_arg(o, iface)`: the JS value `o` when it is one (the interface's prototype on its
+    # prototype chain, what `instanceof` tests), else a TypeError thrown before the call reaches wasm (a synthetic
+    # event dispatched under a type whose spec interface it does not implement).
+    def proto(base, name):
+        return e.call(L("reflect_get"), e.tup(e.call(L("reflect_get"), e.tup(base, name)), lit("prototype")))
+
+    rt.append(
+        e.let(
+            "cb_arg",
+            _func(
+                e,
+                "cb_arg",
+                ["o", "iface"],
+                _fn_t(e, [any_, string], any_, e.v("typeerror_t")),
+                e.mb.labeled(
+                    "fn",
+                    e.seq(
+                        e.let("cargs", e.call(L("Anys"), e.tup())),
+                        e.seq(e.call(e.fld(e.v("cargs"), "push"), e.v("o")), e.seq()),
+                        e.if_only(
+                            e.not_(
+                                _any_cast(
+                                    e,
+                                    e.call(
+                                        L("reflect_apply"),
+                                        e.tup(
+                                            e.call(
+                                                L("reflect_get"),
+                                                e.tup(proto(L("global_this"), lit("Object")), lit("isPrototypeOf")),
+                                            ),
+                                            proto(L("global_this"), e.v("iface")),
+                                            e.v("cargs"),
+                                        ),
+                                    ),
+                                    L("bool_t"),
+                                )
+                            ),
+                            e.call(
+                                L("throw_v"),
+                                e.call(
+                                    L("TypeError"),
+                                    e.mb.operator_add(lit("webidl: a callback's argument is not a "), e.v("iface")),
+                                ),
+                            ),
+                        ),
+                        e.mb.return_to("fn", e.v("o")),
+                    ),
                 ),
             ),
         )
@@ -959,10 +1121,10 @@ def _finish(e, rk, ret_out, r):
 
 
 def _hook_gen(e, x):
-    """`wjhook`: the body of a member hook (an operation, a getter, a setter, a constructor, the global) from its
-    parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the arguments
-    converted into an `any` array, the member reached and called, set or constructed through `Reflect`, the result
-    converted."""
+    """`wjhook`: the body of a member hook (an operation, a getter, a setter, a constructor, the global, a cast) from
+    its parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the arguments
+    converted into an `any` array, the member reached and called, set or constructed through `Reflect` (a cast or a
+    borrow cast tests the interface's prototype against its argument's), the result converted."""
     sig = tm.in_(e, "sig")
 
     def S(field):
@@ -970,6 +1132,28 @@ def _hook_gen(e, x):
 
     def reflect(name, *args):
         return e.call(_R(e, name), e.tup(*args))
+
+    def is_proto():
+        """In the js body (a cast's: the receiver is `globalThis`): whether the interface's prototype is on the
+        argument's prototype chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), an `any`."""
+        return reflect(
+            "reflect_apply",
+            reflect(
+                "reflect_get",
+                reflect(
+                    "reflect_get",
+                    reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, e.s("Object"))),
+                    _lit(e, e.s("prototype")),
+                ),
+                _lit(e, e.s("isPrototypeOf")),
+            ),
+            reflect(
+                "reflect_get",
+                reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, S("iface"))),
+                _lit(e, e.s("prototype")),
+            ),
+            graft(e, e.v("args_v")),
+        )
 
     callable_type(
         e,
@@ -1109,6 +1293,29 @@ def _hook_gen(e, x):
                     e.opt_some(e.mb.types_cve(), e.v("recv_v")),
                 ),
             ),
+            # a cast (the receiver is `globalThis`): the argument when the interface's prototype is on its prototype
+            # chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), else null; a borrow cast: that test
+            e.if_only(
+                variant_is(e, e.v("kind"), "cast"),
+                e.mb.set(
+                    e.fld(e.v("r_opt"), "v"),
+                    e.opt_some(
+                        e.mb.types_cve(),
+                        staged_in(
+                            e,
+                            e.if_else(
+                                _any_cast(e, is_proto(), _T(e, "bool")),
+                                e.call(e.fld(graft(e, e.v("args_v")), "at"), e.mb.as_(e.n(0), _T(e, "number"))),
+                                _nullish(e, "null"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.if_only(
+                variant_is(e, e.v("kind"), "cast_ref"),
+                e.mb.set(e.fld(e.v("r_opt"), "v"), e.opt_some(e.mb.types_cve(), staged_in(e, is_proto()))),
+            ),
             e.match_of(
                 e.fld(e.v("r_opt"), "v"),
                 "r",
@@ -1128,10 +1335,11 @@ def _hook_gen(e, x):
 
 
 def _cb_hook_gen(e, x):
-    """`wjcbhook`: the body of a callback hook from its two parameters, the callable's `(call, object)` pair: the
-    wasm function at the call's table index, the trampoline (`tramp`, a generated function) bound to it and the
-    object pointer with `Function.prototype.bind.call` (`bind_call`, declared with the trampoline's type), the bound
-    function as a new handle."""
+    """`wjcbhook`: the body of a callback hook from its three parameters, the owned callback's `(call, object,
+    destroy)` triple: the trampoline (`tramp`, a generated function) and the wasm function at the call's table index
+    to `h_new_cb`, which binds the trampoline to the function and a cell holding the object pointer and makes the
+    bound function a new handle owning the closure (its release marks the cell released, then calls the destroy on
+    the object)."""
     callable_type(
         e,
         x,
@@ -1140,7 +1348,6 @@ def _cb_hook_gen(e, x):
         [
             p("rt", _rt_t(e)),
             p("tramp", e.mb.eval_value()),
-            p("bind_call", e.mb.eval_value()),
             p("table_t", ty(e)),
             p("name", tm.str_(e)),
         ],
@@ -1148,43 +1355,38 @@ def _cb_hook_gen(e, x):
         "wjebinding",
         [
             *_gen_lets(e),
-            # both parameters are taken before either's failure leaves: the errors of both are the hook's
+            # the parameters are all taken before any failure leaves: the errors of all of them are the hook's
             e.let("a0_p", e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v")))),
             e.incr(e.fld(e.v("pi"), "v")),
             e.let("a1_p", e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v")))),
             e.incr(e.fld(e.v("pi"), "v")),
-            *tm.deferred_m(e, tm.cve_t(e), ("a0", e.v("a0_p")), ("a1", e.v("a1_p")), c="__cbh"),
+            e.let("a2_p", e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v")))),
+            e.incr(e.fld(e.v("pi"), "v")),
+            *tm.deferred_m(e, tm.cve_t(e), ("a0", e.v("a0_p")), ("a1", e.v("a1_p")), ("a2", e.v("a2_p")), c="__cbh"),
             e.let(
                 "cb",
                 staged_in(
                     e,
                     e.call(
-                        _R(e, "h_new"),
-                        _as_any(
-                            e,
-                            e.call(
-                                e.lower(tm.in_(e, "bind_call")),
-                                e.tup(
-                                    e.lower(tm.in_(e, "tramp")),
-                                    e.mb.as_(e.tup(), _T(e, "null")),
-                                    e.call(
-                                        e.fld(
-                                            _any_cast(
-                                                e,
-                                                e.fld(
-                                                    _R(e, "instance"),
-                                                    "exports",
-                                                    "table",
-                                                ),
-                                                e.lower(tm.in_(e, "table_t")),
-                                            ),
-                                            "get",
+                        _R(e, "h_new_cb"),
+                        e.tup(
+                            _as_any(e, e.lower(tm.in_(e, "tramp"))),
+                            _as_any(
+                                e,
+                                e.call(
+                                    e.fld(
+                                        _any_cast(
+                                            e,
+                                            _as_any(e, _R(e, "table")),
+                                            e.lower(tm.in_(e, "table_t")),
                                         ),
-                                        graft(e, e.v("a0")),
+                                        "get",
                                     ),
-                                    graft(e, e.v("a1")),
+                                    graft(e, e.v("a0")),
                                 ),
                             ),
+                            graft(e, e.v("a2")),
+                            graft(e, e.v("a1")),
                         ),
                     ),
                 ),
@@ -1196,8 +1398,9 @@ def _cb_hook_gen(e, x):
 
 
 def _tramp_gen(e, x):
-    """`wjtramp`: the body of a callback trampoline from its parameters, the wasm function `f`, the object pointer
-    and the callback's JS arguments: each argument converted to what the wasm function takes (a handle or a string
+    """`wjtramp`: the body of a callback trampoline from its parameters, the wasm function `f`, the callback's cell
+    (`obj`: its object pointer, read by `cb_obj`, which throws a JS Error once the handle is released) and the
+    callback's JS arguments: each argument converted to what the wasm function takes (a handle or a string
     as a new handle, a bool as 0/1, a number as a bigint; an optional or nullable one as its presence flag then the
     value or its zero), the function applied (`Reflect.apply`, its result an `any`), the result converted back
     (`cb_ret`: nothing, a bool, a number from the bigint, the number)."""
@@ -1214,10 +1417,21 @@ def _tramp_gen(e, x):
         )
 
     def conv(ck, v):
-        """The JS value `v` (its own type) as what the wasm function takes, an `any`."""
+        """The JS value `v` (its own type) as what the wasm function takes, an `any` (a handle the signature types
+        as an interface checked to be one first: `cb_arg`, `iface` the argument's interface or "")."""
         return e.if_else(
             e.lower(variant_is(e, ck, "handle", "str")),
-            _as_any(e, e.call(_R(e, "h_new"), _as_any(e, v))),
+            _as_any(
+                e,
+                e.call(
+                    _R(e, "h_new"),
+                    e.if_else(
+                        e.lower(e.not_(e.eq(e.v("iface"), e.s("")))),
+                        e.call(_R(e, "cb_arg"), e.tup(_as_any(e, v), _lit(e, e.v("iface")))),
+                        _as_any(e, v),
+                    ),
+                ),
+            ),
             e.if_else(
                 e.lower(variant_is(e, ck, "bool")),
                 _as_any(
@@ -1253,10 +1467,11 @@ def _tramp_gen(e, x):
             *_take(e, "f", tm.fail_ret(e)),
             *_take(e, "obj", tm.fail_ret(e)),
             e.let("items", e.list_new(e.call(e.mb.types_eresult(), e.mb.types_cve()))),
+            # the object pointer out of the callback's cell (`cb_obj` panics once the handle is released)
             push(
                 e,
                 e.v("items"),
-                ok_cve(e, staged_in(e, _as_any(e, graft(e, e.v("obj"))))),
+                ok_cve(e, staged_in(e, _as_any(e, e.call(_R(e, "cb_obj"), graft(e, e.v("obj")))))),
             ),
             e.foreach(
                 S("cb_args"),
@@ -1266,6 +1481,16 @@ def _tramp_gen(e, x):
                     e.let("optional", e.call_m(e.v("cp"), "optional", e.tup())),
                     e.let("nullable", e.call_m(e.v("cp"), "nullable", e.tup())),
                     e.let("absent_able", or_b(e, e.v("optional"), e.v("nullable"))),
+                    e.let(
+                        "iface",
+                        e.match_of(
+                            e.call_m(e.v("cp"), "iface", e.tup()),
+                            "__i",
+                            None,
+                            p("some", e.v("__i")),
+                            p("none", e.dstr("")),
+                        ),
+                    ),
                     *_take(e, "c", tm.fail_ret(e)),
                     # the presence flags: by the nullish member the value holds
                     e.if_only(
@@ -1643,8 +1868,8 @@ def _define(e):
     define.append(e.if_only(e.not_(_sig(e, "ok")), e.mb.panic(e.cat(e.s("webidl-js: "), _sig(e, "err")))))
     define.append(e.let("kind", _sig(e, "kind")))
     define.append(e.let("fname", e.cat(e.s("wi_"), e.fld(e.v("arg"), "name"))))
-    # A callback hook: the trampoline over the callback's signature, the table's `get` typed with the wasm
-    # function's type, `bind.call` typed with the trampoline's, then the hook over the pair.
+    # A callback hook: the trampoline over the callback's signature (the wasm function and the callback's cell
+    # first), the table's `get` typed with the wasm function's type, then the hook over the triple.
     cb = []
     cb.append(e.let("cparams", e.list_new(e.mb.types_string(), e.s("f"), e.s("obj"))))
     cb.append(e.let("ctys", e.list_new(ty(e))))
@@ -1709,9 +1934,15 @@ def _define(e):
         )
     )
     cb.append(e.let("cb_t", _hfn_t(e, e.v("jtys"), e.v("cb_ret_t"), e.opt_none(ty(e)))))
-    cb.append(e.let("ttys", e.list_new(ty(e), e.v("cbfn_t"), number)))
+    cb.append(e.let("ttys", e.list_new(ty(e), e.v("cbfn_t"), e.fld(e.fld(e.v("arg"), "rt"), "numbers_t"))))
     cb.append(e.foreach(e.v("jtys"), "jt", e.push(e.v("ttys"), e.v("jt"))))
-    cb.append(e.let("tramp_t", _hfn_t(e, e.v("ttys"), e.v("cb_ret_t"), throws_o)))
+    # the trampoline throws a TypeError for an argument that is not its interface (`cb_arg`)
+    cb.append(
+        e.let(
+            "tramp_t",
+            _hfn_t(e, e.v("ttys"), e.v("cb_ret_t"), e.opt_some(ty(e), e.fld(e.fld(e.v("arg"), "rt"), "typeerror_t"))),
+        )
+    )
     cb.append(
         e.let(
             "tramp",
@@ -1756,34 +1987,18 @@ def _define(e):
         )
     )
     cb.append(
-        e.let(
-            "bind_call",
-            _global(
-                e,
-                "Function.prototype.bind.call",
-                _hfn_t(
-                    e,
-                    e.list_new(ty(e), e.v("tramp_t"), e.v("null_t"), e.v("cbfn_t"), number),
-                    e.v("cb_t"),
-                    e.opt_none(ty(e)),
-                ),
-            ),
-        )
-    )
-    cb.append(
         ret_m(
             e,
             _gen_fn(
                 e,
                 e.v("fname"),
-                e.list_new(e.mb.types_string(), e.s("a0"), e.s("a1")),
-                _fn_t(e, [number, number], number, throws),
+                e.list_new(e.mb.types_string(), e.s("a0"), e.s("a1"), e.s("a2")),
+                _fn_t(e, [number, number, number], number, throws),
                 tm.mk(
                     e,
                     "wjcbhook",
                     e.p("rt", e.fld(e.v("arg"), "rt")),
                     e.p("tramp", e.v("tramp")),
-                    e.p("bind_call", e.v("bind_call")),
                     e.p("table_t", e.v("table_t")),
                     e.p("name", e.fld(e.v("arg"), "name")),
                 ),

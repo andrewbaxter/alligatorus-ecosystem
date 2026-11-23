@@ -40,7 +40,6 @@ from .query_common import (
     where_clause,
 )
 from . import sqlite_expr
-from .common import find
 
 JOIN_TYPES = ["cross", "full", "inner", "left", "right"]
 JOIN_SQL = {
@@ -278,7 +277,6 @@ def declare(L):
     L.func("index_hint_indexed_by", "str", "index_hint", lambda: [L.ret(L.var("index_hint", "indexed_by", e.v("arg")))])
     L.func("index_hint_not_indexed", "()", "index_hint", lambda: [L.ret(L.var("index_hint", "not_indexed"))])
 
-    ctx, path = L.a(1), L.a(2)
     tok, ts, tid, text, pp, built = L.tok, L.ts, L.tid, L.text, L.pp, L.built
 
     def field_ref_debug(x):
@@ -994,7 +992,10 @@ def declare(L):
 
     def select_build():
         q, c, pth, rc = L.a(0), L.a(1), L.a(2), L.a(3)
-        g = lambda f: L.g(q, "get_" + f)
+
+        def g(f):
+            return L.g(q, "get_" + f)
+
         return [
             e.let("scope", L.call("scope_new")),
             e.let("out", tok()),
@@ -1234,7 +1235,10 @@ def declare(L):
 
     def select_body_build_internal():
         q, c, inject, pth, rc = L.a(0), L.a(1), L.a(2), L.a(3), L.a(4)
-        g = lambda f: L.g(q, "get_" + f)
+
+        def g(f):
+            return L.g(q, "get_" + f)
+
         return [
             e.let("src", L.call("sb_named_source_build", e.tup(c, pth, g("table")))),
             e.let("scope", L.call("scope_clone", inject)),

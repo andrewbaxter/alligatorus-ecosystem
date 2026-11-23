@@ -3,6 +3,8 @@ a kit's `Body`, which gives each op's value where the body is staged:
 
     prim(prim)          the target type of an abstract prim or a kit type (`text`, `sink`)
     struct(name)        a struct's type
+    ref_type(ty)        the type of a borrow of `ty` (spec.ref_; where memory is managed, `ty`'s own)
+    shared_type(name)   the counted type of the struct `name` (spec.shared_; where memory is managed, the struct's)
     option(ty)          the option of `ty`'s op value (its `some` and `none` constructors); option_type(ty) its type
     list_type(ty)       the list type of `ty` (the dynamic kit's: spec.list_)
     union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
@@ -28,7 +30,7 @@ def public(f):
 
 def fn_t(e, lib, params, ret):
     """The function type over the parameter types `params` returning `ret`, by the target library bound as `lib`'s
-    `fn` (wat/llvm `lib`, js `js`)."""
+    `fn` (llvm `lib`, js `js`)."""
     return e.call(e.fld(e.v(lib), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
 
 
@@ -61,6 +63,10 @@ def ty_of(body, ty):
     """The target type of the type reference `ty`."""
     if spec.is_prim(ty) or spec.is_kit_type(ty):
         return body.prim(ty)
+    if spec.is_ref(ty):
+        return body.ref_type(spec.ref_inner(ty))
+    if spec.is_shared(ty):
+        return body.shared_type(spec.shared_inner(ty))
     if spec.is_option(ty):
         return body.option_type(spec.option_inner(ty))
     if spec.is_list(ty):
@@ -75,10 +81,14 @@ def op_value(e, body, f, name):
         return body.prim(name[2:])
     if name.startswith("s_"):
         return body.struct(name[2:])
+    if name.startswith("rt_"):
+        return body.ref_type(name[3:])
     if name == "e" or name.startswith("r_") or name.startswith("n_"):
         return body.union(name)
     if name.startswith("o_"):
         return body.option(name[2:])
+    if name.startswith("ot_"):
+        return body.option_type(name[3:])
     if name.startswith("l_"):
         return body.list_type(name[2:])
     if name.startswith("f_"):
@@ -126,7 +136,29 @@ def unions(kit):
 def core_imports(e, kit):
     """The bindings `jiff_<area>` of the core module of every area the kit `kit` builds."""
     return [
-        e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a)))
-        for a in table.AREAS
-        if kit in table.targets_of(a)
+        e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a))) for a in table.AREAS if kit in table.kits_of(a)
     ]
+
+
+def managed_bodies(e, ret, struct, param):
+    """{kit function: body} of the buffer and handle kit functions (spec.BUF_TYPES, spec.handle) where memory is
+    managed (dynamic, js): a buffer is its text or bytes and a counted struct the struct, so each is the identity, but
+    a handle's view, which makes the view struct of the owned one's fields (or yields its one field). `ret(x)`: the
+    body returning `x`; `struct(name)`: the struct's type there; `param(name)`: a parameter."""
+    v = param
+    out = {
+        "text_buf_of": lambda: ret(v("t")),
+        "text_buf_text": lambda: ret(v("b")),
+        "bytes_buf_of": lambda: ret(v("b")),
+        "bytes_buf_bytes": lambda: ret(v("b")),
+    }
+    for h in spec.HANDLES.values():
+        out[h.name + "_new"] = lambda: ret(v("value"))
+        out[h.name + "_clone"] = lambda: ret(v("h"))
+        if h.field is not None:
+            out[h.name + "_view"] = lambda h=h: ret(e.fld(v("h"), h.field))
+        else:
+            out[h.name + "_view"] = lambda h=h: ret(
+                e.mb.as_(e.rec(*[p(n, e.fld(v("h"), n)) for n, _ in spec.struct_named(h.owned).fields]), struct(h.view))
+            )
+    return out

@@ -20,9 +20,11 @@ custom error at the node's position (`ctx`)."""
 from ..eco_mb import p
 from .iby_snip import up
 
-# The argument record's fields by the mode a node's function runs in (inarybay_llvm.py).
-READ = ["ctx", "inputs", "context"]
-WRITE = ["ctx", "value", "context"]
+# The argument record's fields by the mode a node's function runs in (inarybay_llvm.py); every one also holds
+# `bytes_new` (`LlvmFns.new_bytes`); a custom node's `types`, `ctors` and `lists` too (`LlvmFns.model_type`, `make`,
+# `list_new`).
+READ = ["ctx", "inputs", "context", "types", "ctors", "lists"]
+WRITE = ["ctx", "value", "context", "types", "ctors", "lists"]
 DERIVE = ["ctx", "context"]
 CHECK = ["ctx", "inputs", "context"]
 COMPUTE = ["ctx", "context"]
@@ -61,6 +63,27 @@ class LlvmFns:
 
     def wrap(self, x, prim):
         return self.e.call(self.e.fld(x, "wrap"), self.T(prim))
+
+    def new_bytes(self):
+        """In a body: a new owned byte vec (the argument record's `bytes_new`)."""
+        e = self.e
+        return e.call(self.arg("bytes_new"), e.tup())
+
+    def list_new(self, port):
+        """In a custom node's body: a new owned vec of the list-typed port `port` of the node (`output` the value's;
+        the argument record's `lists`)."""
+        e = self.e
+        return e.call(e.fld(self.arg("lists"), port), e.tup())
+
+    def model_type(self, name):
+        """In a custom node's body: the llvm type of the model's named type `name` (the argument record's `types`)."""
+        return self.e.fld(self.arg("types"), name)
+
+    def make(self, union, variant, payload):
+        """In a custom node's body: the union value of the model union `union`'s variant `variant` over `payload`
+        (the argument record's `ctors`; `()` for a variant carrying nothing), typed by the union."""
+        e = self.e
+        return e.mb.as_(e.call(e.fld(self.arg("ctors"), union, variant), payload), self.model_type(union))
 
     def valued(self, label, *stmts):
         e = self.e

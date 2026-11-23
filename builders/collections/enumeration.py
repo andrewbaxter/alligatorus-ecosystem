@@ -1,25 +1,24 @@
-"""enum-wasm.atz / enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without
-payloads, one module per target from this builder.
+"""enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without payloads.
 
 `enum.type(("red", "green", ...))` yields `{type, of_index, make}` for variant keys (a tuple of constant keys:
-strings, integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time, names made at runtime take its host-runtime twin, as every
-library factory): the type, `of_index(i)` (the variant at the runtime i32 index `i` as an option, option.atz's over
-the enumeration: none out of range; a variant's index is the value `as i32`) and `make`, a map from each name to
-its constructor, `make.get("red")(())` the constant of that variant (a function value, as option.atz's `none`: a
-target constant exists only in target code, so the record holds callables). An enumeration is the target's
-i32 (the variant's index) viewed as its own type: it binds, is assigned, compares with `==`, passes to and returns
-from functions and is stored (values.atz `size`, `zero`: the first variant) exactly like an i32, but nothing
-converts into it except a constant integer in range (how the constructors make the constants). It is read with
-`match`: the type implements `eval.aspect_union` (one variant per name, each with the target's unit as its payload),
-whose `test` compares the index and whose `extract` yields the unit, so a match over an enumeration is checked for
-exhaustiveness.
+strings, integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time,
+names made at runtime take its host-runtime twin, as every library factory): the type, `of_index(i)` (the variant at the
+runtime i32 index `i` as an option, option.atz's over the enumeration: none out of range; a variant's index is the value
+`as i32`) and `make`, a map from each name to its constructor, `make.get("red")(())` the constant of that variant (a
+function value, as option.atz's `none`: a target constant exists only in target code, so the record holds callables). An
+enumeration is the target's i32 (the variant's index) viewed as its own type: it binds, is assigned, compares with `==`,
+passes to and returns from functions and is stored (values.atz `size`, `zero`: the first variant) exactly like an i32,
+but nothing converts into it except a constant integer in range (how the constructors make the constants). It is read
+with `match`: the type implements `eval.aspect_union` (one variant per name, each with the target's unit as its
+payload), whose `test` compares the index and whose `extract` yields the unit, so a match over an enumeration is checked
+for exhaustiveness.
 """
 
 from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    TargetKind,
+    TargetLlvm,
     a,
     acc,
     and_b,
@@ -67,7 +66,6 @@ from ..target_mb import (
     retag_values,
     self_type,
     t,
-    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -79,10 +77,7 @@ from ..target_mb import (
 )
 from . import option as option_lib
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "enum-wasm.atz", LLVM: "enum-llvm.atz"}
+FILE = "enum-llvm.atz"
 
 # What an enumeration type carries: its identity, the variant names, i32 (its representation) and the target's unit
 # (every variant's payload type).
@@ -251,7 +246,7 @@ def _delegated(e, key):
     """Whether the aspect `key` is one an enumeration takes from its i32."""
     ids = [e.lower(e.fld(e.v("lib"), "type_id")), e.lower(e.fld(e.v("lib"), "int_id"))]
     ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
-    ids += [asp_id(e, n) for n in ["initial_bind", "bind"]] + [
+    ids += [asp_id(e, n) for n in ["initial_bind", "bind", "reference"]] + [
         op_id(e, "eq"),
         op_id(e, "ne"),
     ]
@@ -466,12 +461,12 @@ def _objs(e, x):
     )
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("option", e.import_local("option", option_lib.FILES[kind])))
+    x.append(e.let("option", e.import_local("option", option_lib.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))

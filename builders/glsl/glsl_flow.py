@@ -9,9 +9,12 @@ A function body is a flat list of `ginst`s, by `kind`:
 - `land`: where the labeled block `label` ends; `value` is its result's type, declared as the variable `label`.
 
 GLSL has no labels, only `break`, `continue` and `return`, so a function body's exits are laid out (`h_resolve`) by
-where their block lands. An exit landing where control falls through anyway is its store; one to the innermost
-enclosing loop's label is `break`, to the label at the end of that loop's body `continue`, and to a label landing at
-the end of the function the function's return. Any other block gets its body outlined into a synthetic function:
+where their block lands. A valued return site's stub (the compiler lands each site on its own, converting its value
+to the block's type there, then exits the block) is folded into the site first (`h_flow_fold`): the site's exit
+becomes the stub's statements and exit. An exit landing where control falls through anyway is its store; one to the
+innermost enclosing loop's label is `break`, to the label at the end of that loop's body `continue`, and to a label
+landing at the end of the function the function's return. Any other block gets its body outlined into a synthetic
+function:
 the locals the body reads are its `in` parameters, those it writes `inout` (GLSL has no pointers or aliasing, so
 copy-in/copy-out is exact), and its exits are `return` with the block's value, the call storing it. When the body
 also exits blocks outside it, the function returns which label it left by (0: its own), those exits store their
@@ -266,6 +269,7 @@ def def_flow(e, x, fn_def):
     )
     fn_def(e, x, "h_flow_indent", int_t(e), str_(e))
     fn_def(e, x, "h_flow_render", insts_t(e), e.list_type(str_(e)))
+    fn_def(e, x, "h_flow_fold", insts_t(e), insts_t(e))
     fn_def(e, x, "h_flow_slots", insts_t(e), insts_t(e))
     fn_def(e, x, "h_flow_needs_outline", insts_t(e), int_t(e))
     mod_t = t(e, "gmod")
@@ -763,6 +767,158 @@ def def_flow(e, x, fn_def):
             e.ret(e.v("out")),
         ),
     )
+    # The stubs folded into their sites. A valued return site exits to a stub of its own (the compiler's per-site
+    # landing: `land` of the stub, the site's value converted to the block's type, `exit` of the block), emitted
+    # after the body with the block's landing last; nothing else reaches it. Here a stub is a landing with one exit
+    # to it whose region, up to an exit of another label, is statements (`s`, `decl`): the site's exit becomes the
+    # stub's statements and its exit, the value it stored the declaration of the stub's variable (its landing's
+    # type). The body's exits then all leave to block landings, which the layout below reaches by structure.
+    tm.fn_impl(
+        e,
+        x,
+        "h_flow_fold",
+        body(
+            e,
+            _cell(e, "cur", e.v("arg")),
+            e.mb.labeled(
+                "f",
+                e.mb.loop(
+                    e.seq(
+                        count_let(e, "nf"),
+                        count_loop(e, "nf", _c(e, "cur")),
+                        e.let(
+                            "fold", e.rec(e.p("land", _int(e, -1)), e.p("site", _int(e, -1)), e.p("end", _int(e, -1)))
+                        ),
+                        _for_index(
+                            e,
+                            _c(e, "cur"),
+                            "x0",
+                            "j",
+                            e.if_only(
+                                and_b(
+                                    e,
+                                    e.mb.operator_lt(e.fld(e.v("fold"), "land"), _int(e, 0)),
+                                    _kind_is(e, e.v("x0"), "land"),
+                                ),
+                                e.seq(
+                                    # the region: statements up to the first other instruction
+                                    _cell(e, "m", _add(e, _c(e, "j"), 1)),
+                                    e.mb.labeled(
+                                        "r",
+                                        e.mb.loop(
+                                            e.seq(
+                                                e.if_only(
+                                                    e.mb.operator_ge(_c(e, "m"), _c(e, "nf")),
+                                                    e.mb.return_label("r"),
+                                                ),
+                                                e.if_only(
+                                                    e.not_(_kind_is(e, _get(e, _c(e, "cur"), _c(e, "m")), "s", "decl")),
+                                                    e.mb.return_label("r"),
+                                                ),
+                                                e.incr(_c(e, "m")),
+                                            )
+                                        ),
+                                    ),
+                                    e.if_only(
+                                        and_b(
+                                            e,
+                                            e.mb.operator_lt(_c(e, "m"), _c(e, "nf")),
+                                            and_b(
+                                                e,
+                                                _kind_is(e, _get(e, _c(e, "cur"), _c(e, "m")), "exit"),
+                                                e.not_(
+                                                    e.eq(_lbl(e, _get(e, _c(e, "cur"), _c(e, "m"))), _lbl(e, e.v("x0")))
+                                                ),
+                                            ),
+                                        ),
+                                        e.seq(
+                                            # the exits to the landing: one
+                                            _cell(e, "n", _int(e, 0)),
+                                            _cell(e, "site", _int(e, -1)),
+                                            _for_index(
+                                                e,
+                                                _c(e, "cur"),
+                                                "y0",
+                                                "i",
+                                                e.if_only(
+                                                    and_b(
+                                                        e,
+                                                        _kind_is(e, e.v("y0"), "exit"),
+                                                        e.eq(_lbl(e, e.v("y0")), _lbl(e, e.v("x0"))),
+                                                    ),
+                                                    e.seq(e.incr(_c(e, "n")), _cset(e, "site", _c(e, "i"))),
+                                                ),
+                                            ),
+                                            e.if_only(
+                                                e.eq(_c(e, "n"), _int(e, 1)),
+                                                e.seq(
+                                                    e.mb.set(e.fld(e.v("fold"), "land"), _c(e, "j")),
+                                                    e.mb.set(e.fld(e.v("fold"), "site"), _c(e, "site")),
+                                                    e.mb.set(e.fld(e.v("fold"), "end"), _c(e, "m")),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        e.if_only(e.mb.operator_lt(e.fld(e.v("fold"), "land"), _int(e, 0)), e.mb.return_label("f")),
+                        e.let("ld", _get(e, _c(e, "cur"), e.fld(e.v("fold"), "land"))),
+                        e.let("ex", _get(e, _c(e, "cur"), e.fld(e.v("fold"), "site"))),
+                        e.let("out", insts_new(e)),
+                        _for_index(
+                            e,
+                            _c(e, "cur"),
+                            "z0",
+                            "q",
+                            e.if_else(
+                                e.eq(_c(e, "q"), e.fld(e.v("fold"), "site")),
+                                e.seq(
+                                    e.if_only(
+                                        e.fld(_m(e, e.v("ld"), "value"), "is_some"),
+                                        push(
+                                            e,
+                                            e.v("out"),
+                                            decl_inst(
+                                                e,
+                                                e.fld(_m(e, e.v("ld"), "value"), "value"),
+                                                _lbl(e, e.v("ld")),
+                                                e.fld(_m(e, e.v("ex"), "value"), "value"),
+                                            ),
+                                        ),
+                                    ),
+                                    _cell(e, "w", _add(e, e.fld(e.v("fold"), "land"), 1)),
+                                    e.mb.labeled(
+                                        "c",
+                                        e.mb.loop(
+                                            e.seq(
+                                                e.if_only(
+                                                    e.mb.operator_gt(_c(e, "w"), e.fld(e.v("fold"), "end")),
+                                                    e.mb.return_label("c"),
+                                                ),
+                                                push(e, e.v("out"), _get(e, _c(e, "cur"), _c(e, "w"))),
+                                                e.incr(_c(e, "w")),
+                                            )
+                                        ),
+                                    ),
+                                ),
+                                e.if_only(
+                                    or_b(
+                                        e,
+                                        e.mb.operator_lt(_c(e, "q"), e.fld(e.v("fold"), "land")),
+                                        e.mb.operator_gt(_c(e, "q"), e.fld(e.v("fold"), "end")),
+                                    ),
+                                    push(e, e.v("out"), e.v("z0")),
+                                ),
+                            ),
+                        ),
+                        _cset(e, "cur", e.v("out")),
+                    )
+                ),
+            ),
+            e.ret(_c(e, "cur")),
+        ),
+    )
     # A valued block's result variable, declared where the innermost block enclosing its landing begins.
     tm.fn_impl(
         e,
@@ -860,7 +1016,7 @@ def def_flow(e, x, fn_def):
         "h_resolve",
         body(
             e,
-            _cell(e, "cur", hf(e, "h_flow_slots", a(e, "insts"))),
+            _cell(e, "cur", hf(e, "h_flow_slots", hf(e, "h_flow_fold", a(e, "insts")))),
             e.mb.labeled(
                 "o",
                 e.mb.loop(

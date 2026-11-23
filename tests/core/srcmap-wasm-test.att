@@ -1,0 +1,4 @@
+{
+  "module": "../../code/core/srcmap-wasm-test.atz",
+  "mode": "build"
+}

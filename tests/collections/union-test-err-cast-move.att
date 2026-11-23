@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/union-test-err-cast-move.atz",
+  "mode": "build_fail"
+}

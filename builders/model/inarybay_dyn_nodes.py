@@ -3,7 +3,7 @@
 target function's argument record and spread its result over a node's inputs. See inarybay_dynamic.py."""
 
 from ..eco_mb import p
-from ..target_mb import body, cast_value, code_none, code_t, cv_of, graft, loc, unwrap_cve_m, xx
+from ..target_mb import body, cast_value, code_t, graft, loc, record_target, unwrap_cve_m, xx
 from .inarybay_dyn_code import (
     N,
     _bump,
@@ -1676,7 +1676,7 @@ def fn_args(e, L, top):
     def mode(m, *stmts):
         return e.if_only(e.eq(e.v("mode"), e.int_of(ARG_MODES[m])), e.seq(*stmts))
 
-    rv = cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("rf")))
+    rv = record_target(e, e.v("rf"))
     params = (
         e.let(
             "proc",

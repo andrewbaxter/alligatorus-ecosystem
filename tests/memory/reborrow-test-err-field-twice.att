@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/reborrow-test-err-field-twice.atz",
+  "mode": "build_fail"
+}

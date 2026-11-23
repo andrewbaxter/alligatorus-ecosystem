@@ -3,7 +3,8 @@
 is `process.env.TZ` (node decodes the environment as UTF-8), encoded back to UTF-8; the platform's zone is the name
 `new Intl.DateTimeFormat().resolvedOptions().timeZone` (jiff's `wasm_js` `sys::get`: none unless a string); no link
 nor file is read (no file system). The cache cell (jiff's `CACHE`) is the realm's global property
-`globalThis.jiff_system_cache`, undefined until stored."""
+`globalThis.jiff_system_cache`, undefined while empty (never set: there is no monotonic clock, so every entry has
+expired; memory is managed)."""
 
 from ..eco_mb import p
 
@@ -88,26 +89,38 @@ def bodies(e, body):
         )
         return [e.ret(name)]
 
-    def cache_get():
-        got = e.match_of(
+    def held():
+        """The cell's entry as an option."""
+        return e.match_of(
             lo("now_cache"),
-            "entry",
+            "held",
             None,
-            ("set", some("system_cache", v("entry"))),
+            ("set", some("system_cache", v("held"))),
             ("undefined", none("system_cache")),
         )
-        return [e.ret(got)]
 
-    def cache_store():
-        return [e.mb.set(lo("now_cache"), e.mb.as_(v("entry"), lo("now_cache_t"))), e.ret(e.fld(v("entry"), "tz"))]
+    def empty():
+        """The cell's `undefined`."""
+        undefined = e.mb.as_(e.tup(), e.lower(e.fld(v("js"), "undefined")))
+        return e.mb.as_(undefined, lo("now_cache_t"))
+
+    def cache_take():
+        return [e.let("old", held()), e.mb.set(lo("now_cache"), empty()), e.ret(v("old"))]
+
+    def cache_replace():
+        return [
+            e.let("old", held()),
+            e.mb.set(lo("now_cache"), e.mb.as_(v("entry"), lo("now_cache_t"))),
+            e.ret(v("old")),
+        ]
 
     return {
         "system_clock": clock,
         "system_monotonic": lambda: [e.ret(none("system_clock_reading"))],
         "system_env_tz": env_tz,
         "system_zone_default": zone_default,
-        "system_read_link": lambda: [e.ret(none("bytes"))],
-        "system_read_file": lambda: [e.ret(none("bytes"))],
-        "system_cache_get": cache_get,
-        "system_cache_store": cache_store,
+        "system_read_link": lambda: [e.ret(none("bytes_buf"))],
+        "system_read_file": lambda: [e.ret(none("bytes_buf"))],
+        "system_cache_take": cache_take,
+        "system_cache_replace": cache_replace,
     }

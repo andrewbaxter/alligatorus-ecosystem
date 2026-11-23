@@ -1,0 +1,5 @@
+{
+  "module": "../../code/model/inarybay-llvm-formats-table-sparse-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

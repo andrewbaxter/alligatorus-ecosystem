@@ -496,7 +496,7 @@ class _Gen:
                 return call
             m = c.fresh("ctx")
             failed = c.fail(x[1], None if x[2] is None else self.expr(x[2]))
-            return c.match(call, [("ok", c.v(m)), ("err", failed)], bind=m)
+            return c.match(call, [("ok", c.owned_value(c.v(m), spec.fn_named(name).ret)), ("err", failed)], bind=m)
         if k == "struct":
             return c.new(x[1], **{n: self.expr(v) for n, v in x[2].items()})
         if k == "enum":

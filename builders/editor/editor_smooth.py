@@ -1,4 +1,4 @@
-"""editor-smooth.atz: smoothing recorded strokes into splines (wat target; dependencies over vector-spline.atz,
+"""editor-smooth.atz: smoothing recorded strokes into splines (llvm target; dependencies over vector-spline.atz,
 typed with the ecosystem's libraries).
 
 Each recorded stroke (editor-record.atz) is fitted (editor-fit.atz `fit_spline`) with a smoothing amount (mm): the
@@ -8,25 +8,29 @@ entry `id` of `key`'s (1 mm when neither). A stroke's fit changes
 only with its amount (a recording never changes), so `sm_amount` is what a later layer's edits of the fit are based
 on.
 
-The layer is two owned records. Its state (`sm_t`: a record shared by reference count, shared-wasm.atz; `sm_ref`/
-`sm_mut` its borrow types, which the `sm_*` take; a fit is borrowed through `sm.fits`, `fit_ref`) holds its fits,
-its controls' input elements, the selection and the editor's callable. The component (`smc_t`, what `sm_new(st,
-key, layer_key, map, parent, changed)` makes and yields; `changed`, the editor's callable, owned, is called with the event
+The layer is two owned records. Its state (`sm_t`: component.shared_record, a record in a cell shared by reference
+count; `sm_sref` a borrow of an owner, which the exported `sm_*` take, each holding the state's guard for the call;
+another module reads a fit through `sm.fits` under the state's reader, `sm_rguard`, as `sm_ref`, `fit_ref`) holds
+its fits, its controls' input elements and the selection; the editor's callable is shared apart from it, called by a
+control's closure with the state released. The component (`smc_t`, what `sm_new(st,
+key, layer_key, map, parent, changed)` makes and yields; `changed`, the editor's callable, owned, is called with the
+event
 after a control changed the document) holds the controls' listeners and button and one owner of the state: every
 control's closure owns another, so the state lives while any does and none holds a bare pointer; dropping the
-component removes the listeners first, then drops the state's last owner. `map` is a vec (`ssels_t`, owned: the layer takes it) of
+component removes the listeners first, then drops the state's last owner. `map` is a vec (`ssels_t`, owned: the layer
+takes it) of
 selectors (`ssel_t`: `speed`, or a recorded stroke's field by its editor-record.atz `pchan` name) for the fit's
 channels, and the controls go into `parent`: the layer's amount, the selected stroke's amount and a button giving
 the selected stroke the layer's amount again, each handled by a closure sharing the state, which writes the document
 and then calls `changed`. `sm_select(sm, id)` is the stroke those controls are for (0: none).
 
 `sm_sync(sm, rec)` refits the strokes whose amount changed and follows the recorder's strokes. Fits by stroke id, in
-id order: `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count), `sm_id(sm, i)`, `sm_fit(sm, i)` (the fit
-record, raw: `sp` its spline and `segs` its prepared segments, valid until the next sync), `sm_stamp(sm, i)` (changes
-when the fit does), `sm_amount(sm, id)`. `sm_draw(sm, cv, alpha)` draws the fits. `sm_stale(sm, rec)` removes the own
-amounts of strokes that are gone."""
+id order (counts and positions `usize`s): `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count),
+`sm_id(sm, i)`, `sm_fit(sm, i)` (the fit record, raw: `sp` its spline and `segs` its prepared segments, valid until the
+next sync), `sm_stamp(sm, i)` (changes when the fit does), `sm_amount(sm, id)`. `sm_draw(sm, cv, alpha)` draws the fits.
+`sm_stale(sm, rec)` removes the own amounts of strokes that are gone."""
 
-from ..collections import closure_wasm
+from ..collections import closure as closure_lib
 from .component import (
     white,
     constant,
@@ -39,7 +43,7 @@ from .component import (
     with_entry,
 )
 from ..eco_mb import p
-from .editor_json import expect, read_object
+from .editor_json import expect, read_object, written
 from .vector_spline import draw_segs
 from . import (
     component,
@@ -53,8 +57,8 @@ from . import (
     vector_spline,
     editor_fit,
 )
-from ..wasm import math_wasm
-from ..wasm.kit import Kit, library
+from ..numeric import math_llvm
+from ..llvm.kit import library
 
 # The selectors of a fit's channels: the speed, or a recorded field.
 SELECTORS = ["speed"] + [editor_record.PCHAN[c] for c in editor_record.CHANNELS]
@@ -66,7 +70,6 @@ TEXTS = {
     "t_amount": "Smoothing (mm)",
     "t_own": "This stroke (mm)",
     "t_shared": "Use the layer's smoothing",
-    "t_input_ev": "input",
     "k_a": "a",
 }
 UI_TYPES = [
@@ -74,47 +77,43 @@ UI_TYPES = [
     "node_ref",
     "event_raw",
     "input_t",
-    "input_own",
     "input_ref",
     "ev_cb_t",
     "listener_t",
-    "listener_own",
     "button_t",
-    "button_own",
 ]
 # The state: the store share and section, the channel map, the fits, the controls' input elements (the layer's
-# amount, the selected stroke's), the selection, the editor's callable and the fitting scratch.
+# amount, the selected stroke's), the selection and the fitting scratch.
 STATE_FIELDS = [
     ("st", "st_t"),
     ("sec", "sec_t"),
     ("lsec", "sec_t"),
     ("map", "ssels_t"),
     ("fits", "fits_t"),
-    ("buf", "bytes_t"),
     ("selected", "opt_i32_t"),
     ("amount_in", "input_t"),
     ("own_in", "input_t"),
-    ("changed", "ev_cb_t"),
     ("stamp", "t_i32"),
     ("track", "track_t"),
     ("speeds", "f64s_t"),
 ]
 # The component: the controls (dropped first, in order: the two amount inputs' listeners and the button giving the
-# shared amount back) and the state's owner.
+# shared amount back), the state's owner and the editor's callable (shared apart from the state: a control's closure
+# calls it with the state released, since the editor then reads the layer again).
 COMPONENT_FIELDS = [
     ("amount_l", "listener_t"),
     ("own_l", "listener_t"),
     ("shared_b", "button_t"),
     ("state", "sm_t"),
+    ("chg", "chg_t"),
 ]
 
 TYPE_EXPORTS = [
     "sm_t",
-    "sm_own",
+    "sm_sref",
     "sm_clone",
-    "sm_raw",
     "sm_ref",
-    "sm_mut",
+    "sm_rguard",
     "smc_t",
     "fit_ref",
     "ssel_t",
@@ -136,22 +135,22 @@ EXPORTS = [
 ]
 
 
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "own", "raw", "ref", "mut"]]
-FIT_TYPES = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + ["tsample_make"]
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "ref", "mut"]]
+FIT_TYPES = ["track_" + f for f in ["t", "ref", "mut"]] + ["tsample_make"]
 
 
 def module(e):
-    k = Kit(e)
+    k = component.StateKit(e, "sm", [n for n in EXPORTS if n != "sm_new"])
     x = []
     k.bind(x)
     imports(
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("idmap", "idmap-wasm.atz"),
-        ("option", "option-wasm.atz"),
-        ("enum", "enum-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("idmap", "idmap-llvm.atz"),
+        ("option", "option-llvm.atz"),
+        ("enum", "enum-llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
@@ -160,12 +159,12 @@ def module(e):
         ("spline", vector_spline.FILE),
         ("fit", editor_fit.FILE),
         ("json", editor_json.FILE),
-        ("math", math_wasm.FILE),
-        ("closure", closure_wasm.FILE),
+        ("math", math_llvm.FILE),
+        ("closure", closure_lib.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "ui", UI_TYPES)
-    use(e, x, "canvas", ["cv_raw", "cv_ref", "cv_mut"])
+    use(e, x, "canvas", ["cv_sref"])
     use(
         e,
         x,
@@ -174,7 +173,7 @@ def module(e):
     )
     enum(e, x, "ssel", SELECTORS)
     vec(e, x, "ssels", "ssel_t")
-    use(e, x, "state", ["st_t", "st_mut", "sec_t"])
+    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
     use(e, x, "spline", SPLINE_TYPES)
     use(e, x, "fit", FIT_TYPES)
     record(
@@ -191,10 +190,16 @@ def module(e):
         ],
     )
     vec(e, x, "fits", "fit_t", lib="idmap")
-    x.append(e.let("shared", e.import_local("shared", "shared-wasm.atz")))
+    x.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
+    x.append(e.let("cell", e.import_local("cell", "cell-llvm.atz")))
     x.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
     component.shared_record(e, x, "sm", STATE_FIELDS)
+    component.shared_cell(e, x, "chg", "ev_cb_t")
     record(e, x, "smc", COMPONENT_FIELDS)
+    # the controls as `sm_new` makes them under the state's writer
+    x.append(
+        e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]])))
+    )
     for name, text in TEXTS.items():
         k.text(x, name, text)
     v = e.v
@@ -284,7 +289,7 @@ def module(e):
         "t_f64",
         e.ret(
             e.match_of(
-                k.dcall("sm_entry_in", v("sm"), sm("lsec"), k.i32(0)),
+                k.call("sm_entry_in", v("sm"), sm("lsec"), k.i32(0)),
                 "shared",
                 None,
                 p("some", v("shared")),
@@ -301,11 +306,11 @@ def module(e):
         "t_f64",
         e.ret(
             e.match_of(
-                k.dcall("sm_entry_in", v("sm"), sm("sec"), v("id")),
+                k.call("sm_entry_in", v("sm"), sm("sec"), v("id")),
                 "own",
                 None,
                 p("some", v("own")),
-                p("none", k.dcall("sm_layer", v("sm"))),
+                p("none", k.call("sm_layer", v("sm"))),
             )
         ),
     )
@@ -316,14 +321,12 @@ def module(e):
         ["sm_mut", "sec_t", "t_i32", "t_f64"],
         "t_void",
         e.seq(
-            e.let("buf", k.mut(sm("buf"), "bytes")),
-            k.m(v("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("buf"))),
-            k.m(v("w"), "object_begin", e.tup()),
-            k.m(v("w"), "key", ts("k_a")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_object_begin", v("w")),
+            J("jw_key", v("w"), ts("k_a")),
             J("jw_num", v("w"), v("amount")),
-            k.m(v("w"), "object_end", e.tup()),
-            S("st_put", sm("st"), v("sec"), v("id"), v("buf")),
+            J("jw_object_end", v("w")),
+            S("st_put", sm("st"), v("sec"), v("id"), written(e, v("w"))),
         ),
     )
 
@@ -333,7 +336,7 @@ def module(e):
 
     def nch():
         """The channel count: the map's length (the selectors the fits' channels read)."""
-        return e.mb.as_(e.fld(sm("map"), "len"), k.lo("t_i32"))
+        return k.num(e.fld(sm("map"), "len"), "t_usize")
 
     def widget_el(name):
         """A range control's input element (`amount_in`, `own_in`) as a reference."""
@@ -347,7 +350,7 @@ def module(e):
         ["sm_ref"],
         "t_void",
         e.seq(
-            U("set_value", widget_el("amount_in"), k.dcall("sm_layer", v("sm"))),
+            U("set_value", widget_el("amount_in"), k.call("sm_layer", v("sm"))),
             e.match_of(
                 sm("selected"),
                 "s",
@@ -357,12 +360,12 @@ def module(e):
                     U(
                         "set_value",
                         widget_el("own_in"),
-                        k.dcall("sm_amount", v("sm"), v("s")),
+                        k.call("sm_amount", v("sm"), v("s")),
                     ),
                 ),
                 p(
                     "none",
-                    U("set_value", widget_el("own_in"), k.dcall("sm_layer", v("sm"))),
+                    U("set_value", widget_el("own_in"), k.call("sm_layer", v("sm"))),
                 ),
             ),
         ),
@@ -373,7 +376,7 @@ def module(e):
         ["sm", "id"],
         ["sm_mut", "opt_i32_t"],
         "t_void",
-        e.seq(k.set(sm("selected"), v("id")), k.dcall("sm_show", v("sm"))),
+        e.seq(k.set(sm("selected"), v("id")), k.call("sm_show", v("sm"))),
     )
     # The controls' handlers: the layer's amount, the selected stroke's own amount, back to the shared amount.
     k.dep(
@@ -382,12 +385,17 @@ def module(e):
         ["sm"],
         ["sm_mut"],
         "t_void",
-        k.dcall(
-            "sm_put_in",
-            v("sm"),
-            sm("lsec"),
-            k.i32(0),
-            U("value", widget_el("amount_in")),
+        # the section is read before the call (as in sm_on_own): a call's arguments coexist, so `sm.lsec` beside
+        # `sm` borrowed mutably is refused
+        e.seq(
+            e.let("ls", sm("lsec")),
+            k.call(
+                "sm_put_in",
+                v("sm"),
+                v("ls"),
+                k.i32(0),
+                U("value", widget_el("amount_in")),
+            ),
         ),
     )
     k.dep(
@@ -402,12 +410,15 @@ def module(e):
             None,
             p(
                 "some",
-                k.dcall(
-                    "sm_put_in",
-                    v("sm"),
-                    sm("sec"),
-                    v("s"),
-                    U("value", widget_el("own_in")),
+                e.seq(
+                    e.let("ss", sm("sec")),
+                    k.call(
+                        "sm_put_in",
+                        v("sm"),
+                        v("ss"),
+                        v("s"),
+                        U("value", widget_el("own_in")),
+                    ),
                 ),
             ),
             p("none", e.seq()),
@@ -427,14 +438,16 @@ def module(e):
             p("none", e.seq()),
         ),
     )
-    # The controls' closures (editor-ui's `ev_cb`): each captures the layer, runs its handler, then the editor's
-    # `changed` with the event.
+    # The controls' closures (editor-ui's `ev_cb`): each captures the layer and the editor's callable, runs its
+    # handler (the state's writer held), then the editor's `changed` with the event (the state released: the editor
+    # reads the layer again).
     for name, handler in [
         ("amount_make", "sm_on_amount"),
         ("own_make", "sm_on_own"),
         ("shared_make", "sm_on_shared"),
     ]:
         cap = e.fld(e.v("self"), "sm")
+        chg = e.fld(e.v("self"), "chg")
         x.append(
             e.let(
                 name,
@@ -443,16 +456,13 @@ def module(e):
                         e.fld(e.v("closure"), "new"),
                         e.rec(
                             p("callable", e.v("ev_cb_t")),
-                            p("capture", e.rec(p("sm", e.v("sm_t")))),
+                            p("capture", e.rec(p("sm", e.v("sm_t")), p("chg", e.v("chg_t")))),
                             p(
                                 "body",
                                 e.stage(
                                     e.seq(
-                                        k.dcall(handler, cap),
-                                        e.call(
-                                            e.fld(e.fld(cap, "changed"), "call"),
-                                            k.m(e.v("arg"), "move", e.tup()),
-                                        ),
+                                        e.seq(*component.guarded(e, k, "sm", cap, "sm"), k.call(handler, v("sm"))),
+                                        component.notify(e, k, "chg", chg, k.m(e.v("arg"), "move", e.tup())),
                                     )
                                 ),
                             ),
@@ -464,14 +474,14 @@ def module(e):
         )
 
     def closure(name):
-        """An owned closure owning a share of the layer's state."""
-        return component.closure(e, k, name, e.rec(p("sm", component.share(e, k, "sm", v("sm")))))
+        """An owned closure owning a share of the layer's state and of the editor's callable (in `sm_new`)."""
+        return component.notifying_closure(e, k, name, "sm")
 
     k.dep(
         x,
         "sm_new",
         ["st", "key", "layer_key", "map", "parent", "changed"],
-        ["st_mut", "str_t", "str_t", "ssels_t", "node_ref", "ev_cb_t"],
+        ["st_sref", "str_t", "str_t", "ssels_t", "node_ref", "ev_cb_t"],
         "smc_t",
         e.seq(
             e.let("sec", S("st_section", v("st"), v("key"))),
@@ -495,8 +505,9 @@ def module(e):
                     ),
                 ]
             ],
+            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
             e.let(
-                "sm",
+                "sm_o",
                 component.shared_new(
                     e,
                     k,
@@ -508,36 +519,44 @@ def module(e):
                         ("lsec", v("lsec")),
                         ("map", k.m(v("map"), "move", e.tup())),
                         ("fits", k.call("fits_new", e.tup())),
-                        ("buf", k.call("bytes_new", e.tup())),
                         ("selected", k.call("opt_i32_none")),
                         ("amount_in", k.m(v("amount_in"), "move", e.tup())),
                         ("own_in", k.m(v("own_in"), "move", e.tup())),
-                        ("changed", k.m(v("changed"), "move", e.tup())),
                         ("stamp", k.i32(0)),
                         ("track", F("track_new")),
                         ("speeds", k.call("f64s_new", e.tup())),
                     ],
                 ),
             ),
-            # the controls' listeners and the button, each with a closure sharing the state, then the component
-            # record once
-            *[
-                e.let(ctl, U("listen", sm(name), ts("t_input_ev"), closure(make)))
-                for ctl, name, make in [
-                    ("amount_l", "amount_in", "amount_make"),
-                    ("own_l", "own_in", "own_make"),
-                ]
-            ],
+            # the controls' listeners and the button, each with a closure sharing the state (the inputs reached under
+            # the state's writer, which ends with the block), then the component record once
             e.let(
-                "shared_b",
-                U("button", v("parent"), ts("t_shared"), closure("shared_make")),
+                "ctl",
+                component.made_under(
+                    e,
+                    k,
+                    "sm",
+                    v("sm_o"),
+                    "sm",
+                    "smctl_t",
+                    [n for n, _ in COMPONENT_FIELDS[:3]],
+                    *[
+                        e.let(ctl, U("listen_input", sm(name), closure(make)))
+                        for ctl, name, make in [
+                            ("amount_l", "amount_in", "amount_make"),
+                            ("own_l", "own_in", "own_make"),
+                        ]
+                    ],
+                    e.let("shared_b", U("button", v("parent"), ts("t_shared"), closure("shared_make"))),
+                ),
             ),
             e.ret(
                 k.call(
                     "smc_make",
                     e.rec(
-                        *[p(c, k.m(v(c), "move", e.tup())) for c in ["amount_l", "own_l", "shared_b"]],
-                        p("state", k.m(v("sm"), "move", e.tup())),
+                        *[p(c, e.fld(v("ctl"), c)) for c in ["amount_l", "own_l", "shared_b"]],
+                        p("state", k.m(v("sm_o"), "move", e.tup())),
+                        p("chg", k.m(v("chg_o"), "move", e.tup())),
                     ),
                 )
             ),
@@ -572,16 +591,16 @@ def module(e):
             e.let("speeds", k.mut(sm("speeds"), "f64s")),
             e.let("points", k.ref(e.fld(v("s"), "points"), "points")),
             k.m(v("track"), "clear", e.tup()),
-            e.let("n", e.mb.as_(e.fld(v("points"), "len"), k.lo("t_i32"))),
+            e.let("n", k.num(e.fld(v("points"), "len"), "t_usize")),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "samples",
                 e.let("cs", k.call("f64s_new", e.tup())),
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(),
                     "chs",
                     k.m(
@@ -625,12 +644,12 @@ def module(e):
             F("fit_speeds", v("track"), v("speeds")),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "speeds",
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(),
                     "chs",
                     e.match_of(
@@ -661,7 +680,7 @@ def module(e):
             # fits of strokes no longer recorded go (from the end: the positions shift)
             e.seq(
                 e.let("fits", k.mut(sm("fits"), "fits")),
-                e.let("i", e.mb.as_(e.fld(v("fits"), "len"), k.lo("t_i32"))),
+                e.let("i", k.num(e.fld(v("fits"), "len"), "t_usize")),
                 k.loop(
                     "gone",
                     k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
@@ -675,13 +694,13 @@ def module(e):
             ),
             k.for_(
                 "r",
-                0,
+                k.num(0, "t_usize"),
                 R("rec_count", v("rec")),
                 "strokes",
                 e.let("id", R("rec_id", v("rec"), v("r"))),
-                e.let("amount", k.dcall("sm_amount", v("sm"), v("id"))),
+                e.let("amount", k.call("sm_amount", v("sm"), v("id"))),
                 k.if_(
-                    k.not_(k.dcall("sm_has", v("sm"), v("id"))),
+                    k.not_(k.call("sm_has", v("sm"), v("id"))),
                     k.m(
                         sm("fits"),
                         "put",
@@ -729,10 +748,10 @@ def module(e):
                     None,
                     p(
                         "some",
-                        k.dcall(
+                        k.call(
                             "sm_track",
                             v("sm"),
-                            k.ref(k.elem(v("spl"), 0), "stroke"),
+                            k.ref(k.at(v("spl"), 0), "stroke"),
                         ),
                     ),
                     p("none", trap(e)),
@@ -754,16 +773,16 @@ def module(e):
                     k.set(e.fld(v("fa"), "stamp"), sm("stamp")),
                 ),
             ),
-            k.dcall("sm_show", v("sm")),
+            k.call("sm_show", v("sm")),
         ),
     )
-    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_i32", e.ret(e.fld(sm("fits"), "len")))
-    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_i32", e.ret(nch()))
+    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_usize", e.ret(k.val(e.fld(sm("fits"), "len"), "t_usize")))
+    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_usize", e.ret(nch()))
     k.dep(
         x,
         "sm_id",
         ["sm", "i"],
-        ["sm_ref", "t_i32"],
+        ["sm_ref", "t_usize"],
         "t_i32",
         e.ret(k.m(sm("fits"), "id_at", v("i"))),
     )
@@ -771,15 +790,15 @@ def module(e):
         x,
         "sm_stamp",
         ["sm", "i"],
-        ["sm_ref", "t_i32"],
+        ["sm_ref", "t_usize"],
         "t_i32",
-        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(e.fld(v("fa"), "stamp"))),
+        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(k.val(e.fld(v("fa"), "stamp"), "t_i32"))),
     )
     k.dep(
         x,
         "sm_draw",
         ["sm", "cv", "alpha"],
-        ["sm_ref", "cv_mut", "t_f64"],
+        ["sm_ref", "cv_sref", "t_f64"],
         "t_void",
         e.seq(
             C(
@@ -791,8 +810,8 @@ def module(e):
             ),
             k.for_(
                 "i",
-                0,
-                k.dcall("sm_count", v("sm")),
+                k.num(0, "t_usize"),
+                k.call("sm_count", v("sm")),
                 "fits",
                 with_fit(
                     k.m(sm("fits"), "id_at", v("i")),
@@ -811,7 +830,7 @@ def module(e):
         ["sm_mut", "rc_ref"],
         "t_void",
         e.seq(
-            e.let("i", k.i32(0)),
+            e.let("i", k.num(0, "t_usize")),
             k.loop(
                 "entries",
                 k.if_(k.ge(v("i"), S("st_count", sm("st"), sm("sec"))), k.brk("entries")),
@@ -825,4 +844,5 @@ def module(e):
             ),
         ),
     )
+    k.finish(x)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

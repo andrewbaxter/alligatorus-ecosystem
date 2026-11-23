@@ -1,0 +1,5 @@
+{
+  "module": "../../code/numeric/text-test-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "0\n7\n-7\n2147483647\n-2147483648\n42\n-9\nnone\nnone\nnone\n7\nnone\n-2147483648\nnone\n"
+}

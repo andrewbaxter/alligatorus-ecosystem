@@ -1,5 +1,5 @@
-"""js-fail-<case>.atz: js apps that must fail to build with a static error (tests/javascript/js-fail-<case>.att checks the
-message): an undeclared member, a wrong argument type, a union whose members share a runtime tag, a non-bool
+"""js-fail-<case>.atz: js apps that must fail to build with a static error (tests/javascript/js-fail-<case>.att checks
+the message): an undeclared member, a wrong argument type, a union whose members share a runtime tag, a non-bool
 condition, an undeclared global's type, a `throw` in a function declaring no exception type, a data dependency's
 value out of its element type's range.
 """

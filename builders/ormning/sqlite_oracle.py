@@ -329,7 +329,8 @@ class SqliteQ:
         return '{ %s w.build_query("q", %s) }' % (" ".join(stmts), rc)
 
 
-SQLITE_QUERY_HEAD = r"""
+SQLITE_QUERY_HEAD = (
+    r"""
 fn query_case(name: &str, version: Version, q: Query) {
     println!("== {}", name);
     let mut lookup: HashMap<TableRef, SqliteTableInfo> = HashMap::new();
@@ -358,7 +359,8 @@ fn query_case(name: &str, version: Version, q: Query) {
         if !single && !seen.insert(k.id.clone()) {
             errs.err(
                 &path,
-                format!("Result element {} has name {} which is already used by another result element; rename it using `as`", i, k.id),
+                format!("Result element {} has name {} which is already used by another result element; rename it"""
+    r""" using `as`", i, k.id),
             );
             continue;
         }
@@ -384,6 +386,7 @@ fn query_case(name: &str, version: Version, q: Query) {
     }
 }
 """
+)
 
 
 def sqlite_query_version(ops):

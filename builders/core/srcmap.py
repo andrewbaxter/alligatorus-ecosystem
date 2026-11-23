@@ -8,6 +8,7 @@ binaryen annotations) then names a frame index as its "line", and the table's `r
 those indices back into locations.
 
     new(())                 an empty table
+    vlq(int) -> str         the base64 VLQ of an integer (a source map segment field)
     table.index(loc) -> int the frame of `loc`, interned with its whole chain
     table.count(()) -> int  the number of frames so far
     table.render(()) -> str the sidecar json: {"sources": [ids], "frames": [{"source", "expr", "parent"}]},
@@ -359,5 +360,13 @@ def module(e):
         )
     )
     top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(p("table_t", _table_t(e)), p("new", e.fld(e.v("new_b"), "func")))))
+    top.append(
+        e.ret(
+            e.rec(
+                p("table_t", _table_t(e)),
+                p("new", e.fld(e.v("new_b"), "func")),
+                p("vlq", e.v("vlq")),
+            )
+        )
+    )
     return top

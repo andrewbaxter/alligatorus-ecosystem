@@ -1,42 +1,41 @@
-"""hashmap-test.atz / hashmap-test-wasm.atz: apps exercising map and set (`map-<kind>.atz`, `set-<kind>.atz`)
-with i32 keys, then with owned block keys (destructor.atz, a destroy counting into a cell; a key is a block's
-identity, its address): `add`/`put` move the key in, a present key drops the one passed, lookups take a borrow of
-the key type (a raw address converts to one), and `remove` and `clear` destroy the stored keys. Both apps exit with
-the number of failed checks (37)."""
+"""hashmap-test.atz: an llvm app exercising map and set (`map-llvm.atz`, `set-llvm.atz`) with i32 keys, then with owned
+block keys (destructor.atz, a destroy counting into a cell; a key is a block's identity, its address): `add`/`put` move
+the key in, a present key drops the one passed, lookups take a borrow of the key type (a raw address converts to one
+unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the stored keys. The app exits with the number
+of failed checks (37)."""
 
 from .. import target_mb as tm
-from ..apps import AppTest, opt_ptr_value, typed_func_dep
+from ..llvm.app import AppTest, opt_ptr_value, typed_func_dep
+from ..memory.counted import adopt_block, malloc_block
 
 COUNT = 200
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
-    if kind == "llvm":
-        app.prim("void")
-        app.ptr("t_pv", "t_void")
+def module(e):
+    app = AppTest(e)
+    app.prim("void")
+    app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
-    app.block("count", "t_i32", 4)
+    app.block("count", "t_i32")
     check = app.lower()
     app.sibling("map")
     app.sibling("set")
     top = app.top
     lo = app.lo
     lib = e.v(app.lib)
-    if kind == "wasm":
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(e.let("imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))))
     top.append(e.let("iset", e.call(e.fld(e.v("set"), "type"), e.v("t_i32"))))
     for tname in ["imap", "iset"]:
-        for f in ["type", "own", "new"]:
+        for f in ["type", "new"]:
             top.append(e.let(tname + "_" + f, e.fld(e.v(tname), f)))
 
     def cell():
         return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
 
-    # the owned block: its destroy counts into the cell (the block itself is never freed: a test's identity key)
+    # the owned block: its destroy counts into the cell (the block itself is a test's identity key, owned by several
+    # keys in turn: the test frees it at the end)
     top.append(
         typed_func_dep(
             e, lib, "destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))
@@ -53,6 +52,9 @@ def module(e, kind):
     )
     for f in ["type", "ref", "own"]:
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
+    # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(e.let("blk_ref_raw", tm.sys_unchecked(e, e.v("lt"), e.v("blk_ref"))))
     top.append(e.let("oset", e.call(e.fld(e.v("set"), "type"), e.v("blk_type"))))
     top.append(e.let("omap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("blk_type"), e.v("t_i32")))))
     for tname in ["oset", "omap"]:
@@ -61,23 +63,19 @@ def module(e, kind):
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
-    def malloc():
-        heap = e.fld(lo("heap"), "malloc") if kind == "wasm" else e.fld(lo("c"), "malloc")
-        return e.call(heap, e.n(16))
-
     def own(ptr):
-        return e.mb.as_(e.v(ptr), lo("blk_own"))
+        return adopt_block(e, lo, e.v(ptr))
 
     def ref(ptr):
-        return e.mb.as_(e.v(ptr), lo("blk_ref"))
+        return e.mb.as_(e.v(ptr), lo("blk_ref_raw"))
 
     def got(m, key):
         return opt_ptr_value(e, lo, method(m, "get", key))
 
     owned = [
         e.mb.set(cell(), e.n(0)),
-        e.let("p1", malloc()),
-        e.let("p2", malloc()),
+        e.let("p1", malloc_block(e, lo)),
+        e.let("p2", malloc_block(e, lo)),
         e.let("os", e.call(lo("oset_new"), e.tup())),
         # the set: two blocks moved in, looked up by address, one removed (destroyed), the rest cleared (destroyed)
         e.seq(
@@ -120,6 +118,8 @@ def module(e, kind):
         check(e.eq(got("om", ref("p2")), e.n(-1))),
         method("om", "clear", e.tup()),
         check(e.eq(cell(), e.n(6))),
+        e.call(e.fld(lo("c"), "free"), e.v("p1")),
+        e.call(e.fld(lo("c"), "free"), e.v("p2")),
     ]
 
     return app.finish(
@@ -132,7 +132,7 @@ def module(e, kind):
                     method("mp", "put", e.v("i"), e.mb.operator_mul(e.v("i"), e.n(3))),
                 ),
                 check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT))),
-                check((method("mp", "has", e.n(150)))),
+                check(method("mp", "has", e.n(150))),
                 check(
                     e.eq(
                         got("mp", e.n(7)),
@@ -146,7 +146,7 @@ def module(e, kind):
                     )
                 ),
                 check(e.not_(method("mp", "has", e.n(500)))),
-                check((method("mp", "remove", e.n(100)))),
+                check(method("mp", "remove", e.n(100))),
                 check(e.not_(method("mp", "has", e.n(100)))),
                 check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT - 1))),
                 method("mp", "put", e.n(100), e.n(5)),
@@ -164,8 +164,8 @@ def module(e, kind):
                 e.let("st", e.call(lo("iset_new"), e.tup())),
                 app.counted_loop("fills", 50, method("st", "add", e.v("i"))),
                 check(e.eq(e.fld(e.v("st"), "len"), e.n(50))),
-                check((method("st", "has", e.n(25)))),
-                check((method("st", "remove", e.n(25)))),
+                check(method("st", "has", e.n(25))),
+                check(method("st", "remove", e.n(25))),
                 check(e.eq(e.fld(e.v("st"), "len"), e.n(49))),
                 check(e.not_(method("st", "has", e.n(25)))),
                 method("st", "add", e.n(25)),

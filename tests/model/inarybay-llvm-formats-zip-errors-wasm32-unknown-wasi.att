@@ -1,0 +1,5 @@
+{
+  "module": "../../code/model/inarybay-llvm-formats-zip-errors-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

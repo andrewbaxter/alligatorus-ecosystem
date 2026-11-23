@@ -1,0 +1,6 @@
+{
+  "module": "../../code/collections/orec-test-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

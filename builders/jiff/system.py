@@ -19,7 +19,7 @@ from .spec import FIXTURES, I64_MAX, I64_MIN, NANOS_PER_SEC, Case, enum, error, 
 from .text import TEXT
 from .timestamp import TS
 from .tzif import BYTES
-from .zoned import ZONED
+from .zoned import ZONED_REF
 
 SYSTEM_TIME = struct("system_time", ("seconds", "i64"), ("nanoseconds", "i32"))
 TZ_ENV = enum("tz_env", ("rule", TZ), ("implementation", TEXT))
@@ -127,7 +127,7 @@ def system_time_from_timestamp(c):
     return _from_timestamp(c, lambda: c.p("timestamp"))
 
 
-@fn("zoned_to_system_time", [("zoned", ZONED)], SYSTEM_TIME)
+@fn("zoned_to_system_time", [("zoned", ZONED_REF)], SYSTEM_TIME)
 def zoned_to_system_time(c):
     return _from_timestamp(c, lambda: c.get(c.p("zoned"), "timestamp"))
 

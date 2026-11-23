@@ -1,0 +1,11 @@
+{
+  "module": "../../code/memory/borrow-ref-test-dynamic-field.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "borrow-ref-test-dynamic-field.expected"
+  ]
+}

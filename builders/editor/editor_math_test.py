@@ -1,9 +1,9 @@
-"""editor-math-test.atz: a WASI app checking math-wasm.atz's functions and editor-mem.atz's memory functions; it prints
-the index of the first failed check (exit status 1)."""
+"""editor-math-test.atz: a WASI app (llvm, wasm32) checking math-llvm.atz's functions and editor-mem.atz's memory
+functions; it prints the index of the first failed check (exit status 1)."""
 
 import math
 
-from ..wasm import math_wasm
+from ..numeric import math_llvm
 from . import wasi_test, editor_mem
 
 # (function, arguments, expected): the libm values, to about one ulp.
@@ -43,7 +43,7 @@ def module(e):
         return [
             # an allocation is zeroed, usable and freed
             e.let("a", k.lib("mem", "mem_alloc", e.n(64))),
-            k.check(k.ne(v("a"), e.n(0))),
+            k.check(k.not_(k.is_null(v("a")))),
             k.check(k.eq(k.at(v("a"), 15), e.n(0))),
             k.set(k.at(v("a"), 15), e.n(7)),
             k.check(k.eq(k.at(v("a"), 15), e.n(7))),
@@ -62,4 +62,4 @@ def module(e):
             ],
         ]
 
-    return wasi_test.module(e, [("math", math_wasm.FILE), ("mem", editor_mem.FILE)], checks)
+    return wasi_test.module(e, [("math", math_llvm.FILE), ("mem", editor_mem.FILE)], checks)

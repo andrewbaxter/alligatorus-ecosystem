@@ -1,11 +1,13 @@
 """editor-canvas-test.atz: an editor showing editor-canvas.atz: a 2x2 texture over a world rectangle, a circle and a
 line on the vector layer, the grid; its pointer and wheel events reach the canvas, a press reaches the child as
-world coordinates, and the fit handler (an event body) takes the child itself and calls its `up`
+world coordinates, and the fit handler (an event body) takes the child itself and calls its `up`; the exports
+`tex_set_n`/`tex_sub_n` upload the texture from a byte count the host picks (a length mismatch traps)
 (tests/editor/editor-canvas-test.att). The app record owns the canvas, the texture and the four listeners on the canvas
 element."""
 
 from ..eco_mb import p
 from .app import App
+from .editor_json import written
 from . import editor_canvas
 from .component import constant, white
 from .editor_types import POINTER_FIELDS, RECT_FIELDS
@@ -21,7 +23,7 @@ def module(e):
         e,
         "editor-canvas-test.json",
         "1",
-        [("canvas", "editor-canvas.atz"), ("webidl", "webidl-wasm.atz")],
+        [("canvas", "editor-canvas.atz"), ("webidl", "webidl-llvm.atz")],
         [("cv", "canvas.cvc_t"), ("tex", "canvas.tex_t")],
     )
     k = app.k
@@ -42,13 +44,11 @@ def module(e):
     app.let(
         "pixels",
         e.call(
-            e.fld(e.v("wasm"), "data_fn"),
+            e.fld(e.v("llvm"), "data_dep"),
             e.rec(
-                e.p("mod", e.v("m")),
                 e.p("name", e.s("pixels")),
                 e.p("elem", e.v("t_u8")),
-                e.p("values", e.tup(*[e.n(b) for b in PIXELS])),
-                e.p("relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))),
+                e.p("values", e.list_new(e.mb.types_int(), *[e.n(b) for b in PIXELS])),
             ),
         ),
     )
@@ -57,7 +57,7 @@ def module(e):
         return k.lib(
             "canvas",
             f,
-            e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_mut"))),
+            e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_sref"))),
             *args,
         )
 
@@ -65,29 +65,26 @@ def module(e):
         return k.lib(
             "canvas",
             f,
-            e.mb.as_(e.fld(v("cv"), "state"), e.lower(app._type("canvas.cv_mut"))),
+            e.mb.as_(e.fld(v("cv"), "state"), e.lower(app._type("canvas.cv_sref"))),
             *args,
         )
 
     # the canvas's child: a press logs its world position and the view's world rectangle (the test checks both
     # against the canvas's size and scale)
     logged = e.seq(
-        e.let("buf", k.call("bytes_new", e.tup())),
         e.let("view", C("cv_view")),
-        e.seq(
-            e.let("w", k.lib("json", "jw_new", v("buf"))),
-            k.m(v("w"), "array_begin", e.tup()),
-            k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "x")),
-            k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "y")),
-            *[k.lib("json", "jw_num", v("w"), e.fld(v("view"), n)) for n in RECT_FIELDS],
-            k.m(v("w"), "array_end", e.tup()),
-        ),
-        k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
+        e.let("w", k.lib("json", "jw_new", k.call("bytes_new", e.tup()))),
+        k.lib("json", "jw_array_begin", v("w")),
+        k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "x")),
+        k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "y")),
+        *[k.lib("json", "jw_num", v("w"), e.fld(v("view"), n)) for n in RECT_FIELDS],
+        k.lib("json", "jw_array_end", v("w")),
+        e.let("buf", written(e, v("w"))),
+        k.call("log", *k.sargs(k.bytes_str(v("buf")))),
     )
     app.implement(
         "tool",
         "canvas.cv_child_t",
-        "canvas.cv_child_own",
         [("down", "ptr", "pointer_t", logged)] + [(m, "ptr", "pointer_t", e.seq()) for m in ["move", "up", "dblclick"]],
     )
     start = e.seq(
@@ -118,19 +115,20 @@ def module(e):
             app.ui("remove", v("scratch")),
         ),
         e.let("after", k.call("h_count")),
-        e.let("buf", k.call("bytes_new", e.tup())),
         e.seq(
-            e.let("w", k.lib("json", "jw_new", v("buf"))),
-            k.m(
+            e.let("w", k.lib("json", "jw_new", k.call("bytes_new", e.tup()))),
+            k.lib(
+                "json",
+                "jw_int",
                 v("w"),
-                "int",
                 k.sub(
                     k.m(v("after"), "wrap", k.lo("t_i32")),
                     k.m(v("before"), "wrap", k.lo("t_i32")),
                 ),
             ),
+            e.let("buf", written(e, v("w"))),
+            k.call("log", *k.sargs(k.bytes_str(v("buf")))),
         ),
-        k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
         e.let("main", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
         e.let(
             "cv",
@@ -144,13 +142,10 @@ def module(e):
             ),
         ),
         e.let("tex", C0("cv_tex_new")),
-        C0(
-            "cv_tex_set",
-            v("tex"),
-            e.n(2),
-            e.n(2),
-            k.ptr_of(k.addr(k.lo("pixels")), "t_pu8"),
-        ),
+        # the pixels copied into a byte vec the texture upload borrows
+        e.let("px", k.call("bytes_new", e.tup())),
+        k.m(v("px"), "extend", k.str_of(k.gptr("pixels"), e.n(len(PIXELS)))),
+        C0("cv_tex_set", v("tex"), e.n(2), e.n(2), v("px")),
     )
     fields = {name: k.m(v(name), "move", e.tup()) for name in ["cv", "tex"]}
     # the frame draws with every vector-layer call: the circle and line, a rectangle outline, a filled polygon (the
@@ -212,4 +207,19 @@ def module(e):
             ),
         ),
     )
+    # `tex_set_n(n)` / `tex_sub_n(n)`: the texture's upload (the whole 2x2 / the 1x1 rectangle at (0, 0)) from the
+    # first `n` pixel bytes; a length other than 16 / 4 traps (the check calls each with the right length, then with
+    # one byte less, on a page of its own)
+    app.let("fn_n_t", k.fn_t(["t_usize"], "t_void"))
+    for name, f, dims in [("tex_set_n", "cv_tex_set", [2, 2]), ("tex_sub_n", "cv_tex_sub", [0, 0, 1, 1])]:
+        app.export(
+            name,
+            ["n"],
+            "fn_n_t",
+            app.with_app(
+                e.let("px", k.call("bytes_new", e.tup())),
+                k.m(v("px"), "extend", k.str_of(k.gptr("pixels"), v("n"))),
+                C(f, app.g("tex"), *[e.n(d) for d in dims], v("px")),
+            ),
+        )
     return app.finish(start, fields, e.seq(), e.seq(), e.seq())

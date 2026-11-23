@@ -7,14 +7,17 @@ host object: lowered into the code that uses it). A schema is records, never a c
 and calls `build_h` in a constant function's body (themodel-llvm's `build_h` makes the graph there too) and yields
 the codec, lowered. Its
 functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
-`read`, `iby_read_<prefix>(src, at)` reads the scope's root from the byte vec `src` (borrowed) from the index `at`
-(an `eof` error unless it is within `src`) and yields `{value, pos}` (the value, owned, and where it ended); with
-`write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
-`iby_pread_<id>(data, end, pos, <params>)` -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)` -> a new owned byte
-vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct
-or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions
-`read((codec, prefix, src))` -> `{value, pos}` (from the start of `src`) and `write((codec, prefix, v))` -> a new
-owned byte vec call them.
+`read`, `iby_read_<prefix>(src)` reads the scope's root from the start of `src`, a byte slice (slice-llvm.atz's
+slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any buffer, read in
+place and never copied) and yields `{value, pos}` (the value and where it ended in `src`, a usize). The value owns
+everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is a copy of
+its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call); with
+`write`, `iby_write_<prefix>(v)` writes the value `v` (lent: the caller's value is untouched) and yields a new owned
+byte vec; every procedure gets `iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}`
+and `iby_pwrite_<id>(v, <params>)` -> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text,
+lists, options and maps as their borrow types, a struct or union holding owned values as lifetimes.atz's shared
+borrow of it, plain values copied). The constant functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a
+byte slice) and `write((codec, prefix, v))` -> a new owned byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
 a function's body fail (the error of the code using the function) on a procedure's parameter taken into a
@@ -22,23 +25,34 @@ structure, on a comparison (`assert_eq`, a derived producer that lost) of values
 read after a structure took its value.
 
 They throw `error.type` (an llvm exception): `{kind, node, offset}`, `node` the id of the failing node (a C
-string), `offset` the byte offset where it started reading (-1 for a write error), `kind` a union (`error.kind`)
+string), `offset` an option-llvm.atz option of a usize: `some` of the byte offset in the input slice where the node
+started reading, `none` for a write error (a writer has no input position), `kind` a union (`error.kind`)
 of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
 `unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
-len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a position,
-`bits` 31) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`, `inconsistent`,
-`region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
+len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a usize,
+`bits` usize's width) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`,
+`inconsistent`, `region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
 string). `error.make` holds each kind's constructor (`error.make.custom`, ...), `error.payloads` the payload record
 types.
 
 A node's function (a function value called by the generated code: an llvm function or a constant function) takes
-one record; `ctx` is `ctx.type` `{node, offset, writing}` (`offset` -1 writing), `inputs`/`context` the value of
-the node's single input (context input), a tuple of them in creation order when there are several, `()` when there
-are none (a written value is a borrow):
-- `custom`: read `{ctx, inputs, context}` -> the value; write `{ctx, value, context}` -> the inputs (one value or a
-  tuple; nothing without inputs);
+one record; `ctx` is `ctx.type` `{node, offset}` (`offset` `some` input position reading, `none` writing),
+`inputs`/`context` the value of the node's single input (context input), a tuple of them in creation order when there
+are several, `()` when there are none (a written value is a borrow); every record also holds `bytes_new`, the graph's
+byte vec constructor (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
+- `custom`: read `{ctx, inputs, context, types, ctors, lists}` -> the value, its inputs the function's own (a
+  dropping input is moved out of its slot: the raw form the node presents, which nothing reads after it, so the
+  function moves its parts into what it yields; a plain one is a copy); write `{ctx, value, context, types, ctors,
+  lists}` -> the inputs (one value or a tuple; nothing without inputs); `types`, `ctors` and `lists` are records of
+  the model's constructors lowered in, so a function making a value of the model reaches them: `types` the llvm type
+  of each named type by name (`types.Header`: what a record literal casts to, what `values.zero` takes for an empty
+  struct), `ctors` each union's variant constructors by union then variant name (`ctors.HeaderLine.Field(payload)`,
+  `()` for a variant carrying nothing; the value is the union's), `lists` the vec constructor of each list-typed
+  port of the node by port name (`lists.output(())` a new owned vec of the value's type, `lists.<input>(())` of an
+  input's; a function making a list);
 - `serial_custom`: read `{ctx, data, len, inputs, context}` (`data` the input at the node's position, a byte
-  pointer, `len` the bytes left in the region) -> `{value, len}` (`len` the bytes it consumed); write `{ctx, out,
+  pointer, `len` the bytes left in the region, a usize) -> `{value, len}` (`len` the bytes it consumed, an integer
+  checked to a usize: a `range` error when negative or past usize); write `{ctx, out,
   value, context}` (`out` the node's bytes, a mutably borrowed byte vec) -> the inputs;
 - `derive`: `{ctx, context}` -> the value, in both passes; `check`: `{ctx, inputs}` (its context inputs) when
   reading; `computed`: check `{ctx, inputs, context}` when reading, compute `{ctx, context}` -> the inputs when
@@ -55,6 +69,7 @@ place from the value given (a nested scope's root is its parent's value, a field
 never moved out of it).
 """
 
+from ..collections import vec
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import bind_value_aspects
@@ -69,10 +84,16 @@ def module(e):
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
     top.append(e.let("ib", e.import_local("ib", inarybay.FILE)))
     top.append(e.let("lib", e.import_local("llvm", themodel_llvm.LLVM_FILE)))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
+    top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    # the sys surface of vec: the codec writes wire bytes into byte vec storage through its runtime's C-contract
+    # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), reached by the `data_key` place
+    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
     bind_value_aspects(e, top)
     top.append(e.let("d", e.define()))

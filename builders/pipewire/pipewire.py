@@ -2,9 +2,13 @@
 
 `main_loop`, `stream` and `properties` are destructor.atz types over `pv` whose destroy functions are
 `pw_main_loop_destroy`, `pw_stream_destroy` and `pw_properties_free`: a binding holding one destroys it when dropped.
-`pw_stream_new_simple` takes ownership of its properties, so the caller hands them over with `.forget()`. Extern
-parameters carry their struct pointer types where the C API fixes them (`pw_stream_new_simple`'s events,
-`pw_stream_connect`'s parameter array), so callers never cast to `ptr(void)`."""
+They are made only by their owning constructors, which yield owned values: `main_loop_new(props)`
+(`pw_main_loop_new`), `properties_new(key, value, ..., null)` (`pw_properties_new`) and
+`stream_new(loop, name, props, events, data)` (`pw_stream_new_simple`), which takes the owned properties by move (the
+C function takes ownership of them: the constructor hands the plain pointer over inside this layer). The raw
+constructors and the destroy functions are not exported: adoption happens here only. Extern parameters carry their
+struct pointer types where the C API fixes them (`pw_stream_new_simple`'s events, `pw_stream_connect`'s parameter
+array), so callers never cast to `ptr(void)`."""
 
 from collections import namedtuple
 
@@ -46,6 +50,18 @@ _OWNED = [
     ("stream", "pw_stream_destroy"),
     ("properties", "pw_properties_free"),
 ]
+# The externs only this layer calls: the raw constructors (wrapped by the owning ones) and the destroys (the owned
+# types' own).
+_INTERNAL = {
+    "pw_main_loop_new",
+    "pw_main_loop_destroy",
+    "pw_stream_new_simple",
+    "pw_stream_destroy",
+    "pw_properties_new",
+    "pw_properties_free",
+}
+# The owning constructors: (member, the owned type it yields).
+_CONSTRUCTORS = [("main_loop_new", "main_loop"), ("properties_new", "properties"), ("stream_new", "stream")]
 
 _Konst = namedtuple("_Konst", ["name", "value"])
 
@@ -271,7 +287,7 @@ def module(e):
     exprs = []
     exprs.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     exprs.append(e.let("spa", e.import_local("spa", "spa-pod-1.6.atz")))
-    exprs.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    exprs.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     llvm = llvm_top(e)
     bind_types(e, exprs, llvm)
     for s in _STRUCTS:
@@ -325,14 +341,16 @@ def module(e):
     exprs.append(e.let("t_p_params_arr", e.call(llvm("ptr"), e.v("params_arr_t"))))
     members = []
     for ex in _EXTERNS:
-        members.append(ex.name)
         exprs.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
-        exprs.append(e.let(ex.name + "_t", e.mb.eval_value()))
+        if ex.name not in _INTERNAL:
+            members.append(ex.name)
+            exprs.append(e.let(ex.name + "_t", e.mb.eval_value()))
     for name, _ in _OWNED:
         members.append(name)
         exprs.append(e.let(name + "_t", e.mb.eval_type()))
-        members.append("own_" + name)
-        exprs.append(e.let("own_" + name + "_t", e.mb.eval_type()))
+    for name, _ in _CONSTRUCTORS:
+        members.append(name)
+        exprs.append(e.let(name + "_t", e.mb.eval_value()))
     exprs.append(e.let("konst_t", e.mb.builtin("types", "uint")))
     for k in _KONSTS:
         members.append(k.name)
@@ -513,6 +531,58 @@ def module(e):
         )
         body.append(e.let(name, e.fld(e.v(name + "_r"), "type")))
         body.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
+    # `stream_new`'s raw half: the properties taken by move, their plain pointer handed to pw_stream_new_simple (which
+    # owns them from then on)
+    body.append(
+        e.let(
+            "stream_new_raw",
+            tm.func_dep(
+                e,
+                e.lower(llvm("h_func_dep")),
+                e.s("pw_stream_new_owned"),
+                ["loop", "name", "props", "events", "data"],
+                tm.fn_type_of(
+                    e,
+                    e.lower(e.v("llvm")),
+                    [
+                        e.lower_v("t_pv"),
+                        e.lower_v("t_pu8"),
+                        e.v("properties"),
+                        e.lower_v("t_p_pw_stream_events"),
+                        e.lower_v("t_pv"),
+                    ],
+                    e.lower_v("t_pv"),
+                ),
+                e.stage(
+                    e.call(
+                        e.lower(e.v("pw_stream_new_simple")),
+                        e.tup(
+                            e.v("loop"),
+                            e.v("name"),
+                            tm.sys_forget(e, e.v("props"), e.lower(e.lower(e.fld(e.v("destructor"), "forget_key")))),
+                            e.v("events"),
+                            e.v("data"),
+                        ),
+                    )
+                ),
+            ),
+        )
+    )
+    for name, raw in [
+        ("main_loop_new", "pw_main_loop_new"),
+        ("properties_new", "pw_properties_new"),
+        ("stream_new", "stream_new_raw"),
+    ]:
+        owned = dict(_CONSTRUCTORS)[name]
+        body.append(
+            e.let(
+                name,
+                e.call(
+                    e.lower(e.fld(e.v("destructor"), "owning_of")),
+                    e.rec(e.p("own", e.v("own_" + owned)), e.p("new", e.v(raw))),
+                ),
+            )
+        )
     for k in _KONSTS:
         body.append(e.let(k.name, e.mb.as_(e.n(k.value), e.mb.builtin("types", "uint"))))
     for g in _POD_GLOBALS:

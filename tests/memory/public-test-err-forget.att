@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/public-test-err-forget.atz",
+  "mode": "build_fail"
+}

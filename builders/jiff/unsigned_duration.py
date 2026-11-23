@@ -67,7 +67,7 @@ from .text import SINK, done, push
 from .time import time as civil_time
 from .timestamp import TS, TS_MAX, TS_MIN, ts
 from .zicc_lang import zfn
-from .zoned import ZONED
+from .zoned import ZONED, ZONED_REF
 from .zoned_arith import _EDGE, _NY_FIXED, _saturated
 from .zoned_relative import NY_GAP_EVE, UTC_MAX
 
@@ -312,12 +312,13 @@ zfn(
 TO_SIGNED, NEGATED = "unsigned_duration_to_signed", "unsigned_duration_to_signed_negated"
 
 
-def _arith(t, ty, add, sat, sat_min, sat_max):
+def _arith(t, ty, param_ty, add, sat, sat_min, sat_max):
     """`<t>_checked_add_unsigned_duration` and its sub and saturating forms over the type's signed duration forms
     `add` (checked) and `sat` (saturating): jiff's `*Arithmetic` of `Duration::Unsigned` (the saturating forms give
-    the type's maximum when the duration has no signed one, and its minimum when its negation has none)."""
+    the type's maximum when the duration has no signed one, and its minimum when its negation has none), taking the
+    parameter `t` of the type `param_ty` (`ty`, or a borrow of it: spec.ref_)."""
     (min_calls, make_min), (max_calls, make_max) = rel._saturate(sat_min), rel._saturate(sat_max)
-    params = [(t, ty), ("duration", UD)]
+    params = [(t, param_ty), ("duration", UD)]
     for op, conv in [("add", TO_SIGNED), ("sub", NEGATED)]:
 
         @fn(t + "_checked_" + op + "_unsigned_duration", params, ty, fallible=True, calls=[conv, add])
@@ -333,13 +334,14 @@ def _arith(t, ty, add, sat, sat_min, sat_max):
             return c.match(converted, arms, bind="__u")
 
 
-_arith("timestamp", TS, "timestamp_checked_add", "timestamp_saturating_add", "timestamp_min", "timestamp_max")
-_arith("offset", OFFSET, "offset_checked_add", "offset_saturating_add", "offset_min", "offset_max")
+_arith("timestamp", TS, TS, "timestamp_checked_add", "timestamp_saturating_add", "timestamp_min", "timestamp_max")
+_arith("offset", OFFSET, OFFSET, "offset_checked_add", "offset_saturating_add", "offset_min", "offset_max")
 for _t, _ty in [("date", DATE), ("datetime", DATETIME), ("time", TIME)]:
-    _arith(_t, _ty, _t + "_checked_add_duration", _t + "_saturating_add_duration", _t + "_min", _t + "_max")
+    _arith(_t, _ty, _ty, _t + "_checked_add_duration", _t + "_saturating_add_duration", _t + "_min", _t + "_max")
 _arith(
     "zoned",
     ZONED,
+    ZONED_REF,
     "zoned_checked_add_duration",
     "zoned_saturating_add_duration",
     _saturated("timestamp_min"),
@@ -378,7 +380,7 @@ for _suffix, _ref in [("", "days_are_24_hours: bool"), ("_relative", "relative: 
         )
 for _op, _conv in [("add", TO_SIGNED), ("sub", NEGATED)]:
     zfn(
-        f"span_checked_{_op}_unsigned_duration_zoned(span: span, duration: unsigned_duration, relative: zoned)"
+        f"span_checked_{_op}_unsigned_duration_zoned(span: span, duration: unsigned_duration, relative: ref_zoned)"
         " -> span !",
         f"return span_checked_add_duration_zoned(span, {_conv}(duration), relative);",
     )

@@ -1,39 +1,44 @@
 """jiff's `now` and the system time zone (src/now.rs, `Timestamp::now`, `Zoned::now`, `TryFrom<SystemTime> for
 Zoned`, src/tz/system: `TimeZone::try_system`, `TimeZone::system`), on the targets with a clock and an environment:
-wasm, llvm and js (`KITS`: the dynamic kit, where the compiler runs, has neither, and another kit's function reaching
+llvm and js (`KITS`: the dynamic kit, where the compiler runs, has neither, and another kit's function reaching
 these is rejected by spec.check_kits).
 
 The platform facilities are kit functions returning the platform's own reading; the core does the rest with jiff's
 rules for that platform (which the reading's variant names):
 
-- `system_clock()`: the realtime clock, `timespec(system_time)` (llvm: libc's `clock_gettime(CLOCK_REALTIME)`),
-  `nanos(i64)` (wasm: wasi's `clock_time_get(realtime)`, an unsigned 64-bit count as the i64 of its bits) or
+- `system_clock()`: the realtime clock, `timespec(system_time)` (llvm on linux: libc's
+  `clock_gettime(CLOCK_REALTIME)`), `nanos(i64)` (llvm on wasi: WASI's `clock_time_get(realtime)`, an unsigned
+  64-bit count as the i64 of its bits) or
   `millis(f64)` (js: `Date.now()`, which jiff's `js` feature converts as `system_time_of_reading` does).
-- `system_env_tz()`: the `TZ` environment variable, `unset`, `value(bytes)` (llvm: `getenv`; js: `process.env.TZ`
-  as UTF-8) or `environ(bytes)` (wasm: wasi's whole environment, `KEY=VALUE` entries each ended by a NUL, as
-  `environ_get` writes them; its first `TZ` entry is the value, `system_environ_tz`).
-- `system_zone_default()`: where the platform keeps its own zone (jiff's `sys::get`): `path(text)` (llvm, Unix: the
-  file `/etc/localtime`, read as `system_read`), `name(text)` (js: `Intl.DateTimeFormat().resolvedOptions().timeZone`,
-  looked up in the database) or `none` (wasm: jiff has no system zone there).
-- `system_monotonic()`: the monotonic clock as a reading (llvm: `CLOCK_MONOTONIC`; wasm: wasi's monotonic clock),
-  none on js (jiff's `js` feature has none). `system_cache_get()`, `system_cache_store(entry)`: the cache cell.
-- `system_read_link(path)`: a symbolic link's target (llvm: `readlink`; none elsewhere: jiff reads links on Unix
-  only), `system_read_file(path)`: a file's bytes (llvm: libc; wasm: wasi-libc's `open` under the preopened
-  directories, as Rust's `fs::read` there; none on js, where jiff's `std::fs` has no file system).
-  Both none when the platform call fails.
+- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes_buf)`, an owned copy (llvm: `getenv`'s;
+  js: `process.env.TZ` as UTF-8).
+- `system_zone_default()`: where the platform keeps its own zone (jiff's `sys::get`): `path(text)` (llvm on linux,
+  Unix: the file `/etc/localtime`, read as `system_read`), `name(text)` (js:
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`, looked up in the database) or `none` (llvm on wasi: jiff has no
+  system zone there).
+- `system_monotonic()`: the monotonic clock as a reading (llvm: `CLOCK_MONOTONIC`, WASI's monotonic clock on wasi),
+  none on js (jiff's `js` feature has none). `system_cache_take()`: the cache cell's entry, taken out (the cell left
+  empty; Rust's `Option::take`), `system_cache_replace(entry)`: the entry put in, the one it replaces taken out
+  (`Option::replace`): the cell owns its entry, dropped at the program's exit where the platform drops it.
+- `system_read_link(path)`: a symbolic link's target (llvm on linux: `readlink`; none elsewhere: jiff reads links on
+  Unix only), `system_read_file(path)`: a file's bytes (llvm: libc, on wasi wasi-libc's `open` under the preopened
+  directories, as Rust's `fs::read` there; none on js, where jiff's `std::fs` has no file system), each an owned
+  buffer (jiff's `Vec<u8>`: a zone read from it is parsed into data of its own, as the constructors copy). Both none
+  when the platform call fails.
 
 `system_get_force` is jiff's `tz::system::get_force`: `TZ` first (empty: UTC; jiff-core's `TzEnv` parse (system.py):
 a POSIX rule is the zone, an implementation's name or (the parse failing) the whole value, as UTF-8 (else
 `tz_system_failed_posix_tz_and_utf8`), is looked up in the bundled database (tzdb.py) by the part after its last
 `zoneinfo/`, or whole when it has none, else read as a file (`system_read`), else
 `tz_system_failed_env_tz_as_tzif`), then the platform's zone, else `tz_system_failed_system_time_zone`. A file is
-read as jiff's Unix `sys::read` does: a link whose target has a `zoneinfo/` names a database zone, else the file's
-TZif data is an unnamed zone (tz.py's `time_zone_tzif_system`). jiff's context error `FailedEnvTz` wraps the `TZ`
-errors: the port keeps their kinds. `time_zone_try_system` is jiff's cached `tz::system::get`: a zone found is kept
-(`system_cache_store`, read back by `system_cache_get`: the kit's one cell per process) with an expiration five
-minutes later on the monotonic clock (`system_monotonic`: none where the platform has none, js, so that nothing is
-ever read back), and returned until then; `time_zone_system` is the zone, or the unknown zone on any error;
-`timestamp_now`, `zoned_now` fail where jiff panics (a clock outside the timestamp's range)."""
+read as jiff's Unix `sys::read` does: a link whose target has a `zoneinfo/` names a database zone, else the file's TZif
+data is an unnamed zone (tz.py's `time_zone_tzif_system`). jiff's context error `FailedEnvTz` wraps the `TZ` errors: the
+port keeps their kinds. `time_zone_try_system` is jiff's cached `tz::system::get`: a clone of a zone found is kept
+(`system_cache_replace`, the kit's one cell per process) with an expiration five minutes later on the monotonic clock
+(`system_monotonic`: none where the platform has none, js, so that nothing is ever read back), and a clone of it
+returned until then (the entry taken out, `system_cache_take`, and put back); `time_zone_system` is the zone, or the
+unknown zone on any error; `timestamp_now`, `zoned_now` fail where jiff panics (a clock outside the timestamp's
+range)."""
 
 import json
 import os
@@ -41,6 +46,7 @@ import pathlib
 import subprocess
 import tempfile
 
+from ..registry import TRIPLE_LINUX, TRIPLE_WASI
 from .spec import I64_MAX, I64_MIN, NANOS_PER_SEC, enum, error, fn, kit_fn, option, struct
 from .system import SYSTEM_TIME
 from .text import SINK, TEXT
@@ -49,12 +55,12 @@ from .tz import TIME_ZONE
 from .tzif import BYTES
 from .zoned import ZONED
 
-KITS = ["wasm", "llvm", "js"]
+KITS = ["llvm", "js"]
 
 CLOCK = enum("system_clock_reading", ("timespec", SYSTEM_TIME), ("nanos", "i64"), ("millis", "f64"))
-ENV = enum("system_env_reading", "unset", ("value", BYTES), ("environ", BYTES))
+ENV = enum("system_env_reading", "unset", ("value", "bytes_buf"))
 DEFAULT = enum("system_zone_default_kind", "none", ("path", TEXT), ("name", TEXT))
-O_BYTES = option(BYTES)
+O_BYTES_BUF = option("bytes_buf")
 O_TIME_ZONE = option(TIME_ZONE)
 O_I64 = option("i64")
 O_CLOCK = option(CLOCK)
@@ -68,12 +74,12 @@ TTL_SECONDS = 5 * 60
 
 kit_fn("system_clock", [], CLOCK)
 kit_fn("system_monotonic", [], O_CLOCK)
-kit_fn("system_cache_get", [], O_CACHE)
-kit_fn("system_cache_store", [("entry", CACHE)], TIME_ZONE)
+kit_fn("system_cache_take", [], O_CACHE)
+kit_fn("system_cache_replace", [("entry", CACHE)], O_CACHE)
 kit_fn("system_env_tz", [], ENV)
 kit_fn("system_zone_default", [], DEFAULT)
-kit_fn("system_read_link", [("path", TEXT)], O_BYTES)
-kit_fn("system_read_file", [("path", TEXT)], O_BYTES)
+kit_fn("system_read_link", [("path", TEXT)], O_BYTES_BUF)
+kit_fn("system_read_file", [("path", TEXT)], O_BYTES_BUF)
 
 error("tz_system_failed_env_tz_as_tzif")
 error("tz_system_failed_posix_tz_and_utf8")
@@ -201,49 +207,6 @@ def zoned_now(c):
     return c.ret(c.call("zoned_try_from_system_time", c.call("system_time_now")))
 
 
-@fn("system_environ_tz", [("environ", BYTES)], O_BYTES, calls=["bytes_len", "bytes_byte", "bytes_sub"])
-def system_environ_tz(c):
-    """The value of the first `TZ` entry of a wasi environment (`KEY=VALUE` entries, each ended by a NUL), none
-    without one."""
-    v = c.v
-    n = lambda: c.call("bytes_len", c.p("environ"))  # noqa: E731
-    at = lambda i: c.call("bytes_byte", c.p("environ"), i)  # noqa: E731
-
-    def tz_entry(then):
-        """`then` when the entry starting at `i` is `TZ=` (its three bytes read only before the buffer's end)."""
-        out = then
-        for k in reversed(range(3)):
-            out = c.if_(c.eq(at(c.add(v("i"), c.k64(k))), c.k32(ord("TZ="[k]))), out)
-        return c.if_(c.le(c.add(v("i"), c.k64(3)), n()), out)
-
-    value = c.seq(
-        c.let("end", c.add(v("i"), c.k64(3))),
-        c.loop(
-            "value",
-            c.if_(c.ge(v("end"), n()), c.brk("value")),
-            c.if_(c.eq(at(v("end")), c.k32(0)), c.brk("value")),
-            c.set(v("end"), c.add(v("end"), c.k64(1))),
-        ),
-        c.ret(c.some(O_BYTES, c.call("bytes_sub", c.p("environ"), c.add(v("i"), c.k64(3)), v("end")))),
-    )
-    return c.seq(
-        c.let("i", c.k64(0)),
-        c.loop(
-            "entries",
-            c.if_(c.ge(v("i"), n()), c.brk("entries")),
-            tz_entry(value),
-            # the next entry: past this one's NUL
-            c.loop(
-                "skip",
-                c.if_(c.ge(v("i"), n()), c.brk("skip")),
-                c.if_(c.eq(at(v("i")), c.k32(0)), c.seq(c.set(v("i"), c.add(v("i"), c.k64(1))), c.brk("skip"))),
-                c.set(v("i"), c.add(v("i"), c.k64(1))),
-            ),
-        ),
-        c.ret(c.none(O_BYTES)),
-    )
-
-
 @fn("system_rfind_zoneinfo", [("t", TEXT)], O_I64, calls=["text_len", "text_byte"])
 def system_rfind_zoneinfo(c):
     """The index of the last `zoneinfo/` in `t` (Rust's `rfind`), none without one."""
@@ -278,6 +241,7 @@ def _db_get(c, name, found, missing):
     calls=[
         "system_read_link",
         "system_read_file",
+        "bytes_buf_bytes",
         "bytes_len",
         "bytes_text",
         "tzif_utf8_valid",
@@ -292,7 +256,8 @@ def _db_get(c, name, found, missing):
 def system_read(c):
     """jiff's Unix `sys::read(db, path)`: a link whose target (UTF-8) has a `zoneinfo/` names the zone after it in
     the database; else the file's TZif data is an unnamed zone; none when neither works (the platform's kit reads
-    no link where jiff doesn't, and no file where it can't)."""
+    no link where jiff doesn't, and no file where it can't). The buffers read are viewed (`target`, `data`) while
+    they live: a zone made from them owns copies."""
     v = c.v
     n = lambda: c.call("bytes_len", v("target"))  # noqa: E731
     named = c.if_(
@@ -320,22 +285,30 @@ def system_read(c):
         ),
     )
     unnamed = c.e.call(c.op("f_time_zone_tzif_system"), v("data"))
+    viewed = lambda name, then: c.seq(c.let(name, c.call("bytes_buf_bytes", v(name + "_buf"))), then)  # noqa: E731
     return c.seq(
-        c.match(c.call("system_read_link", c.p("path")), [("some", named), ("none", c.seq())], bind="target"),
+        c.match(
+            c.call("system_read_link", c.p("path")),
+            [("some", viewed("target", named)), ("none", c.seq())],
+            bind="target_buf",
+        ),
         c.match(
             c.call("system_read_file", c.p("path")),
             [
                 (
                     "some",
-                    c.match(
-                        unnamed,
-                        [("ok", c.ret(c.some(O_TIME_ZONE, v("tz")))), ("err", c.ret(c.none(O_TIME_ZONE)))],
-                        bind="tz",
+                    viewed(
+                        "data",
+                        c.match(
+                            unnamed,
+                            [("ok", c.ret(c.some(O_TIME_ZONE, v("tz")))), ("err", c.ret(c.none(O_TIME_ZONE)))],
+                            bind="tz",
+                        ),
                     ),
                 ),
                 ("none", c.ret(c.none(O_TIME_ZONE))),
             ],
-            bind="data",
+            bind="data_buf",
         ),
     )
 
@@ -350,6 +323,7 @@ def system_read(c):
         "bytes_text",
         "tzif_utf8_valid",
         "tz_env_parse",
+        "time_zone_posix",
         "time_zone_utc",
         "system_rfind_zoneinfo",
         "text_len",
@@ -369,7 +343,8 @@ def system_env_tz_zone(c):
         c.yield_("name", c.call("bytes_text", c.p("value"), c.k64(0), n())),
         c.fail("tz_system_failed_posix_tz_and_utf8"),
     )
-    env = lambda p: c.ret(c.enum("time_zone", "posix", p))  # noqa: E731
+    # jiff's `TimeZone::posix` of the rule: the zone owns a copy of the text
+    env = c.ret(c.call("time_zone_posix", c.call("bytes_text", c.p("value"), c.k64(0), n())))
     read = c.match(
         c.call("system_read", v("name")),
         [("some", c.ret(v("read"))), ("none", c.fail("tz_system_failed_env_tz_as_tzif"))],
@@ -383,7 +358,7 @@ def system_env_tz_zone(c):
             [
                 (
                     "ok",
-                    c.match(v("env"), [("rule", env(v("k"))), ("implementation", c.yield_("name", v("k")))], bind="k"),
+                    c.match(v("env"), [("rule", env), ("implementation", c.yield_("name", v("k")))], bind="k"),
                 ),
                 ("err", name_of_value),
             ],
@@ -420,7 +395,7 @@ def system_env_tz_zone(c):
     fallible=True,
     calls=[
         "system_env_tz",
-        "system_environ_tz",
+        "bytes_buf_bytes",
         "system_env_tz_zone",
         "system_zone_default",
         "system_read",
@@ -429,9 +404,10 @@ def system_env_tz_zone(c):
     ],
 )
 def system_get_force(c):
-    """jiff's `tz::system::get_force`: `TZ` when set, else the platform's zone (never cached)."""
+    """jiff's `tz::system::get_force`: `TZ` when set (its value viewed while it lives), else the platform's zone
+    (never cached)."""
     v = c.v
-    from_env = lambda value: c.ret(c.call("system_env_tz_zone", value))  # noqa: E731
+    from_env = lambda value: c.ret(c.call("system_env_tz_zone", c.call("bytes_buf_bytes", value)))  # noqa: E731
     platform = c.match(
         c.call("system_zone_default"),
         [
@@ -450,14 +426,6 @@ def system_get_force(c):
             [
                 ("unset", c.seq()),
                 ("value", from_env(v("r"))),
-                (
-                    "environ",
-                    c.match(
-                        c.call("system_environ_tz", v("r")),
-                        [("some", from_env(v("value"))), ("none", c.seq())],
-                        bind="value",
-                    ),
-                ),
             ],
             bind="r",
         ),
@@ -532,30 +500,33 @@ def system_expiration_is_expired(c):
     TIME_ZONE,
     fallible=True,
     calls=[
-        "system_cache_get",
+        "system_cache_take",
         "system_expiration_is_expired",
+        "time_zone_clone",
+        "system_cache_replace",
         "system_get_force",
         "system_expiration_after",
-        "system_cache_store",
     ],
 )
 def time_zone_try_system(c):
-    """`TimeZone::try_system`, jiff's `tz::system::get`: the cached zone while it hasn't expired, else
-    `get_force`'s, cached for the TTL (a failure is not cached)."""
+    """`TimeZone::try_system`, jiff's `tz::system::get`: a clone of the cached zone while it hasn't expired (the
+    entry taken out and put back; an expired one dropped), else `get_force`'s, a clone of it cached for the TTL (a
+    failure is not cached)."""
     v = c.v
     cached = c.if_(
         c.not_(c.call("system_expiration_is_expired", c.get(v("cache"), "expiration"))),
-        c.ret(c.get(v("cache"), "tz")),
-    )
-    return c.seq(
-        c.match(c.call("system_cache_get"), [("some", cached), ("none", c.seq())], bind="cache"),
-        c.let("tz", c.call("system_get_force")),
-        c.ret(
-            c.call(
-                "system_cache_store",
-                c.new(CACHE, tz=v("tz"), expiration=c.call("system_expiration_after")),
-            )
+        c.seq(
+            c.let("tz", c.call("time_zone_clone", c.get(v("cache"), "tz"))),
+            c.let("emptied", c.call("system_cache_replace", v("cache"))),
+            c.ret(v("tz")),
         ),
+    )
+    entry = c.new(CACHE, tz=c.call("time_zone_clone", v("tz")), expiration=c.call("system_expiration_after"))
+    return c.seq(
+        c.match(c.call("system_cache_take"), [("some", cached), ("none", c.seq())], bind="cache"),
+        c.let("tz", c.call("system_get_force")),
+        c.let("replaced", c.call("system_cache_replace", entry)),
+        c.ret(v("tz")),
     )
 
 
@@ -636,7 +607,8 @@ def system_report(c):
             bind="tz",
         ),
         lit("\nsystem "),
-        zone(c.call("time_zone_system")),
+        c.let("system", c.call("time_zone_system")),
+        zone(v("system")),
         lit("\nmonotonic "),
         monotonic,
         lit("\nnow "),
@@ -652,13 +624,14 @@ CASES = []
 
 
 # The check apps' runs (tests/jiff/jiff-now.py): each set `TZ` value (`{dir}` is the scratch directory the check
-# makes, holding NOW_FILES), its expected report per target from jiff itself (the second oracle, `oracle_python`: a
-# Rust program of the real crate run under each value on this Unix machine) by the target's rule: llvm reads as jiff
-# on Unix does (its own run); `("as", value)`: the target reads the value as jiff on Unix reads `value` (wasm has no
-# links: it reads the link's file); `("lossy",)`: js decodes the environment's bytes lossily as node does;
-# `("err", variant)`: jiff's error on that target, the system zone then unknown (js has no file system); `("skip",)`:
-# no run (wasmtime passes text only). An unset `TZ` reads the machine's own zone, which the check computes where it
-# runs (jiff-now.py `unset_expect`) from the oracle's report of every database zone (`_now_zones`).
+# makes, holding NOW_FILES), its expected report per target (`NOW_TARGETS`: the llvm kit's triples and js) from jiff
+# itself (the second oracle, `oracle_python`: a Rust program of the real crate run under each value on this Unix
+# machine) by the target's rule: Linux reads as jiff on Unix does (its own run); `("as", value)`: the target reads
+# the value as jiff on Unix reads `value` (WASI has no links: it reads the link's file); `("lossy",)`: js decodes
+# the environment's bytes lossily as node does; `("err", variant)`: jiff's error on that target, the system zone
+# then unknown (js has no file system); `("skip",)`: no run (wasmtime passes text only). An unset `TZ` reads the
+# machine's own zone, which the check computes where it runs (jiff-now.py `unset_expect`) from the oracle's report
+# of every database zone (`_now_zones`).
 ENV_AS_TZIF = ("err", "tz_system_failed_env_tz_as_tzif")
 NOW_TZ = [
     ("empty", "", {}),
@@ -672,17 +645,17 @@ NOW_TZ = [
     ("missing_path", ":/nonexistent/zone/file", {}),
     ("file", "{dir}/unnamed", {"js": ENV_AS_TZIF}),
     ("colon_file", ":{dir}/unnamed", {"js": ENV_AS_TZIF}),
-    ("link_zoneinfo", "{dir}/link", {"wasm": ("as", "{dir}/unnamed"), "js": ENV_AS_TZIF}),
+    ("link_zoneinfo", "{dir}/link", {TRIPLE_WASI: ("as", "{dir}/unnamed"), "js": ENV_AS_TZIF}),
     ("link_file", "{dir}/link_unnamed", {"js": ENV_AS_TZIF}),
-    ("bad_utf8", b"\xff", {"wasm": ("skip",), "js": ("lossy",)}),
-    ("colon_bad_utf8", b":\xff", {"wasm": ("skip",), "js": ("lossy",)}),
+    ("bad_utf8", b"\xff", {TRIPLE_WASI: ("skip",), "js": ("lossy",)}),
+    ("colon_bad_utf8", b":\xff", {TRIPLE_WASI: ("skip",), "js": ("lossy",)}),
 ]
 # The scratch directory: the TZif data of America/New_York (tz.py's `fat_new_york`) as `unnamed` and as
 # `zoneinfo/Asia/Tokyo` (so a link read by name gives Tokyo, by its file New York), and two relative links to them
 # (wasi follows a link only inside the preopened directory).
 NOW_FILES = {"unnamed": "fat_new_york", "zoneinfo/Asia/Tokyo": "fat_new_york"}
 NOW_LINKS = {"link": "zoneinfo/Asia/Tokyo", "link_unnamed": "unnamed"}
-NOW_TARGETS = ["llvm", "wasm", "js"]
+NOW_TARGETS = [TRIPLE_LINUX, TRIPLE_WASI, "js"]
 NOW_EXPECTED = "tests/jiff/jiff-now-expected.json"
 # jiff's error texts (error/tz/system.rs; the context `FailedEnvTz` wraps the first two), by variant
 _ERROR_TEXTS = [

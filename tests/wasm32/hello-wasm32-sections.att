@@ -1,0 +1,11 @@
+{
+  "module": "../../code/wasm32/hello-wasm32.atz",
+  "mode": "build",
+  "files": {
+    "app.wasm": []
+  },
+  "check": [
+    "sh",
+    "hello-wasm32-sections.sh"
+  ]
+}

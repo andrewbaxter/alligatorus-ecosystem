@@ -63,7 +63,6 @@ TEXTS = {
     "n_splines": "Splines",
     "n_brush": "Brush",
     "t_clear": "Remove all strokes",
-    "e_keydown": "keydown",
     **{"c_name%d" % i: ch[3] for i, ch in enumerate(CHANNELS)},
 }
 
@@ -118,7 +117,7 @@ def module(e):
     # The components' functions over the app's records.
     def cvs():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(g("cv"), "state"), e.lower(app._type("canvas.cv_mut")))
+        return e.mb.as_(e.fld(g("cv"), "state"), e.lower(app._type("canvas.cv_sref")))
 
     def CV(fn, *args):
         return CV0(fn, cvs(), *args)
@@ -129,9 +128,10 @@ def module(e):
     def REC(fn, *args):
         return REC0(fn, g("rec"), *args)
 
-    def state(name, lib_, mut="mut"):
-        """A component's state as a borrow (what its operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(g(name), "state"), e.lower(app._type(lib_ + "_" + mut)))
+    def state(name, lib_):
+        """A component's state as a borrow of its owner (what its operations take, each holding the state's guard
+        for the call; the app owns the component)."""
+        return e.mb.as_(e.fld(g(name), "state"), e.lower(app._type(lib_ + "_sref")))
 
     def sms():
         return state("sm", "smooth.sm")
@@ -194,7 +194,6 @@ def module(e):
     app.implement(
         "tool",
         "canvas.cv_child_t",
-        "canvas.cv_child_own",
         [
             *[(kind, "ptr", "pointer_t", pointer) for kind in ["down", "move", "up"]],
             (
@@ -282,7 +281,7 @@ def module(e):
                 app.s("k_splines"),
                 k.m(v("chans"), "move", e.tup()),
                 v("props_splines"),
-                e.mb.as_(e.fld(v("sm"), "state"), e.lower(app._type("smooth.sm_ref"))),
+                e.mb.as_(e.fld(v("sm"), "state"), e.lower(app._type("smooth.sm_sref"))),
                 app.handler("on_edit"),
             ),
         ),
@@ -293,17 +292,17 @@ def module(e):
                 "rs_new",
                 v("st"),
                 app.s("k_brush"),
-                k.call("opt_i32_some", e.n(SLOT_PRESSURE)),
-                k.call("opt_i32_some", e.n(SLOT_SPEED)),
-                k.call("opt_i32_some", e.n(SLOT_TILT)),
-                k.call("opt_i32_some", e.n(SLOT_TILT + 1)),
+                k.call("opt_usize_some", e.n(SLOT_PRESSURE)),
+                k.call("opt_usize_some", e.n(SLOT_SPEED)),
+                k.call("opt_usize_some", e.n(SLOT_TILT)),
+                k.call("opt_usize_some", e.n(SLOT_TILT + 1)),
                 v("props_brush"),
                 app.handler("on_raster"),
             ),
         ),
         e.let(
             "l_key",
-            app.ui("listen", v("app_el"), app.s("e_keydown"), app.handler("on_key")),
+            app.ui("listen_keydown", v("app_el"), app.handler("on_key")),
         ),
     )
     fields = {
@@ -317,6 +316,7 @@ def module(e):
             sel_is(LAYER_SPLINES),
             k.if_(ED("ed_key", sms(), v("ev")), app.ui("stop", v("ev")), changed()),
         ),
+        "key_cb_t",
     )
     # fit: the splines' extent
     app.event("on_fit", CV("cv_fit", ED("ed_extent")))
@@ -354,10 +354,8 @@ def module(e):
                 k.call(
                     "fs_write",
                     app.fs_req_tag("png"),
-                    e.fld(v("path"), "data"),
-                    e.fld(v("path"), "len"),
-                    e.fld(v("png"), "data"),
-                    e.fld(v("png"), "len"),
+                    *k.sargs(k.bytes_str(v("path"))),
+                    *k.sargs(k.bytes_str(v("png"))),
                 ),
             ),
         )

@@ -1191,7 +1191,10 @@ class Checks:
     def ieq(self, a, b):
         """At the test's level: ASCII case-insensitive equality of the text `a` and the Python text `b`."""
         e, k = self.e, self.k
-        u = lambda x: e.call(e.fld(k, "fn_utf8"), x)
+
+        def u(x):
+            return e.call(e.fld(k, "fn_utf8"), x)
+
         return e.call(e.fld(k, "fn_ieq"), e.tup(u(a), u(e.s(b))))
 
     def header(self, c, var, path, name, expected):

@@ -1,10 +1,10 @@
-"""bool-test-wasm.atz / bool-test.atz: apps exercising the targets' boolean (the 1-bit integer comparisons yield
+"""bool-test.atz: an llvm app exercising the target's boolean (the 1-bit integer comparisons yield
 and `if` reads): `and` and `or` short-circuit (the right operand, a call counting into a cell, runs only when the
-left one does not decide), `not`, and a boolean bound, assigned and returned from a function. Both apps exit with the
+left one does not decide), `not`, and a boolean bound, assigned and returned from a function. The app exits with the
 number of failed checks."""
 
 from .. import target_mb as tm
-from ..apps import AppTest
+from ..llvm.app import AppTest
 
 
 def _checks(e, lo, check, bump):
@@ -48,11 +48,11 @@ def _bump_body(e, cell):
     )
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
+def module(e):
+    app = AppTest(e)
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
-    app.block("count", "t_i32", 4)
+    app.block("count", "t_i32")
     app.fn_type("bump_fn_t", [], "t_i32")
     check = app.lower()
     lo = app.lo

@@ -1,12 +1,13 @@
-"""map-wasm.atz / map-llvm.atz / set-wasm.atz / set-llvm.atz: open-addressing hash tables, from one builder.
+"""map-llvm.atz / set-llvm.atz: open-addressing hash tables, from one builder.
 
-`map.type((key, value))` and `set.type(key)` yield `{type, own, raw, new}` for constant key (and value) types
-(`new() as own` is an owned table, destructor.atz). The key type
+`map.type((key, value))` and `set.type(key)` yield `{type, ref, mut, new}` for constant key (and value) types
+(`new()` is an owned empty table, destructor.atz: the only way a table is made). The key type
 must have values.atz's `size`, `hash` and `eq` aspects; the value type its `size`.
 
 A table is a pointer to a header: keys pointer, values pointer (maps), states pointer (one byte per slot: 0 empty,
-1 full, 2 removed), then `len`, `cap` and `tombs` as i32. Capacity is a power of two; probing is linear; the table
-rehashes to twice its capacity when full plus removed slots reach three quarters.
+1 full, 2 removed), then `len`, `cap` and `tombs` as `usize` (the triple's; every header cell is pointer-sized).
+Capacity is a power of two; probing is linear; the table rehashes to twice its capacity when full plus removed slots
+reach three quarters.
 
 On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i1, `remove(k)` → i1 (whether it was
 present), `clear()`; values are stored as themselves and handled through their type's element aspect (values.atz's
@@ -18,10 +19,10 @@ the same way: `add` and `put` move it in (`put` over a present key drops the key
 hash and equality read the stored keys through borrows (values.atz's `plain_i`), and `remove`, `clear`, a rehash's
 moves and the owned table's drop take the key out and drop it;
 maps also have `get(k)` → option of the value's pointer (option.atz; `some` when present: a pointer handle whose
-`at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function (`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`)
-over the `<name>_find`, `_insert`, `_remove`, `_rehash`, `_free` and `_new` functions; all are dependencies
-(`func_dep`): a module gets each when its code first uses it. Memory comes from wasm-alloc.atz (wasm) or libc (llvm);
-an allocation that fails traps, as does a capacity whose array byte size no longer fits the 32-bit size arithmetic.
+`at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function
+(`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`) over the `<name>_find`, `_insert`, `_remove`, `_rehash`,
+`_free` and `_new` functions; all are dependencies (`func_dep`): a module gets each when its code first uses it. Memory
+comes from libc; an allocation that fails traps, as does a capacity whose array byte size no longer fits `usize`.
 """
 
 from .. import target_mb as tm
@@ -43,9 +44,9 @@ from ..target_mb import (
     staged_in,
     unwrap_cve_m,
     drop_i,
-    TargetKind,
+    TargetLlvm,
     tuple_elements,
-    owned_result,
+    owner_result,
     fn_type_of,
     func_dep,
     a,
@@ -73,17 +74,8 @@ from ..target_mb import (
 )
 from .vec import const_type_arg, size_of
 
-WASM = "wasm"
-LLVM = "llvm"
+FILES = {True: "map-llvm.atz", False: "set-llvm.atz"}
 
-FILES = {
-    (WASM, True): "map-wasm.atz",
-    (LLVM, True): "map-llvm.atz",
-    (WASM, False): "set-wasm.atz",
-    (LLVM, False): "set-llvm.atz",
-}
-
-HEADER = 40
 MIN_CAP = 8
 EMPTY = 0
 FULL = 1
@@ -118,14 +110,8 @@ def _methods(with_values):
     return (["get", "put"] if with_values else ["add"]) + ["has", "remove", "clear"]
 
 
-class _Target(TargetKind):
-    """hashmap's module kinds: the header's pointer cells, llvm's null reference as a module let, byte offsets, a
-    free through `pv`."""
-
-    def __init__(self, kind):
-        super().__init__(kind)
-        # i32 cells per pointer cell: the header's pointer cells precede its i32 cells.
-        self.ptr_cells = 1 if kind == WASM else 2
+class _Target(TargetLlvm):
+    """hashmap's target: the null reference as a module let, byte offsets."""
 
     def imports(self, e, out):
         super().imports(e, out, heap=True, libs=("option",))
@@ -133,13 +119,6 @@ class _Target(TargetKind):
     def null(self, e, depth):
         """The null pointer, in a dependency body."""
         return super().null(e, depth, "null_pv")
-
-    def free(self, e, ptr, depth):
-        """Frees the block at `ptr` (a pointer of any type)."""
-        return e.call(
-            up(e, e.fld(e.v("heap"), "free"), depth),
-            conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pv"), depth)),
-        )
 
     def byte_ptr(self, e, base, offset, ptr_type):
         """`base` plus `offset` bytes, as `ptr_type` (the byte-pointer type is a host local)."""
@@ -155,20 +134,25 @@ class _Target(TargetKind):
 
 
 class _Layout:
-    """Header cell indices for a target."""
+    """Header cell indices: every cell is pointer-sized; the pointer cells precede the `usize` cells."""
 
-    def __init__(self, tg):
-        pc = tg.ptr_cells
+    def __init__(self):
         self.keys = 0
         self.vals = 1
         self.states = 2
-        self.len = 3 * pc
-        self.cap = 3 * pc + 1
-        self.tombs = 3 * pc + 2
+        self.len = 3
+        self.cap = 4
+        self.tombs = 5
+        self.count = 6
 
 
 # Types are always bound one stage above a body: as host locals of the const function for the dependency bodies,
 # and as host locals of the method for the inline methods.
+
+
+def _as_pv(e, ptr, depth):
+    """A typed array pointer (`pkey`, `pu8`, `pvalue`) as `pv`, what the heap frees."""
+    return conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pv"), depth))
 
 
 def _ptr_cell(e, h, index):
@@ -184,14 +168,14 @@ def _ptr_cell(e, h, index):
     )
 
 
-def _i32_cell(e, h, index):
+def _size_cell(e, h, index):
     return tm.ptr_at(
         e,
         conv(
             e,
             e.lower(e.v("ptr_cast")),
             e.mb.as_(h, e.lower(e.v("pv"))),
-            e.lower(e.v("pi32")),
+            e.lower(e.v("pusize")),
         ),
         e.n(index),
     )
@@ -201,13 +185,18 @@ def _typed(e, ptr_expr, type_name):
     return conv(e, e.lower(e.v("ptr_cast")), ptr_expr, e.lower(e.v(type_name)))
 
 
-def _i32(e, n):
-    return e.mb.as_(e.n(n), e.lower(e.v("i32")))
+def _usize(e, n):
+    return e.mb.as_(e.n(n), e.lower(e.v("usize")))
 
 
 def _hash(e, key, depth):
     """The key's 32-bit hash through values.atz (the key type's hash aspect)."""
     return e.call(up(e, e.fld(e.v("values"), "hash"), depth), key)
+
+
+def _slot_of(e, key, depth):
+    """The key's hash as a slot index (`usize`, to mask with the capacity): the 32-bit hash wrapped."""
+    return e.call(e.fld(_hash(e, key, depth), "wrap"), e.lower(e.v("usize")))
 
 
 def _eq(e, k1, k2, depth):
@@ -239,8 +228,8 @@ def _probe(e, tg, lay, h, key, depth, on_found, on_empty, label=None):
         ),
     )
     return e.seq(
-        e.let("mask", e.mb.operator_sub(_i32_cell(e, h, lay.cap), e.n(1))),
-        e.let("idx", e.mb.operator_and(_hash(e, key, depth), e.v("mask"))),
+        e.let("mask", e.mb.operator_sub(_size_cell(e, h, lay.cap), e.n(1))),
+        e.let("idx", e.mb.operator_and(_slot_of(e, key, depth), e.v("mask"))),
         e.let("keys", _typed(e, _ptr_cell(e, h, lay.keys), "pkey")),
         e.let("states", _typed(e, _ptr_cell(e, h, lay.states), "pu8")),
         e.mb.labeled(label, loop) if label else loop,
@@ -254,8 +243,8 @@ def _insert_body(e, tg, lay, h, key, depth, key_drops):
     return e.mb.labeled(
         "ins",
         e.seq(
-            e.let("mask", e.mb.operator_sub(_i32_cell(e, h, lay.cap), e.n(1))),
-            e.let("idx", e.mb.operator_and(_hash(e, key, depth), e.v("mask"))),
+            e.let("mask", e.mb.operator_sub(_size_cell(e, h, lay.cap), e.n(1))),
+            e.let("idx", e.mb.operator_and(_slot_of(e, key, depth), e.v("mask"))),
             e.let("keys", _typed(e, _ptr_cell(e, h, lay.keys), "pkey")),
             e.let("states", _typed(e, _ptr_cell(e, h, lay.states), "pu8")),
             e.let(
@@ -274,8 +263,8 @@ def _insert_body(e, tg, lay, h, key, depth, key_drops):
                                         e.if_only(
                                             e.eq(e.v("st"), e.n(REMOVED)),
                                             e.mb.set(
-                                                _i32_cell(e, h, lay.tombs),
-                                                e.mb.operator_sub(_i32_cell(e, h, lay.tombs), e.n(1)),
+                                                _size_cell(e, h, lay.tombs),
+                                                e.mb.operator_sub(_size_cell(e, h, lay.tombs), e.n(1)),
                                             ),
                                         ),
                                         e.mb.return_to("slot", e.v("idx")),
@@ -296,27 +285,34 @@ def _insert_body(e, tg, lay, h, key, depth, key_drops):
                 if key_drops
                 else e.mb.set(tm.ptr_at(e, e.v("keys"), e.v("slot")), key)
             ),
-            e.mb.set(_i32_cell(e, h, lay.len), e.mb.operator_add(_i32_cell(e, h, lay.len), e.n(1))),
+            e.mb.set(_size_cell(e, h, lay.len), e.mb.operator_add(_size_cell(e, h, lay.len), e.n(1))),
             e.mb.return_to("ins", e.v("slot")),
         ),
     )
+
+
+def _cap_check(e, tg, cap, size_name):
+    """A trap when `cap` slots of the host local `size_name` bytes each pass the largest size (`usize`'s)."""
+    d = BODY_MOD
+    limit = e.mb.operator_div(tg.size_max(e, d), tg.size(e, up(e, e.v(size_name), BODY_HOST), d))
+    return e.if_only(e.mb.operator_gt(cap, limit), tg.trap(e, d))
 
 
 def _alloc_arrays(e, tg, lay, with_values, h, cap):
     """Allocates zeroed arrays for `cap` slots into the header `h` and sets cap, len and tombs."""
     d = BODY_MOD
     out = [
-        # The array byte sizes must fit the (signed 32-bit) size arithmetic: a capacity past that traps.
-        e.if_only(e.mb.operator_gt(cap, up(e, e.v("max_cap_k"), BODY_HOST)), tg.trap(e, d)),
+        # The array byte sizes must fit `usize`: a capacity past the largest size over the element size traps.
+        _cap_check(e, tg, cap, "key_size"),
         e.mb.set(
             _ptr_cell(e, h, lay.keys),
             tg.malloc(e, e.mb.operator_mul(cap, up(e, e.v("key_size"), BODY_HOST)), d),
         ),
         e.mb.set(_ptr_cell(e, h, lay.states), tg.malloc(e, cap, d)),
         tg.mem_fill(e, _ptr_cell(e, h, lay.states), cap, d),
-        e.mb.set(_i32_cell(e, h, lay.cap), cap),
-        e.mb.set(_i32_cell(e, h, lay.len), e.n(0)),
-        e.mb.set(_i32_cell(e, h, lay.tombs), e.n(0)),
+        e.mb.set(_size_cell(e, h, lay.cap), cap),
+        e.mb.set(_size_cell(e, h, lay.len), e.n(0)),
+        e.mb.set(_size_cell(e, h, lay.tombs), e.n(0)),
     ]
     if with_values:
         out.insert(
@@ -328,7 +324,7 @@ def _alloc_arrays(e, tg, lay, with_values, h, cap):
         )
         out.insert(
             1,
-            e.if_only(e.mb.operator_gt(cap, up(e, e.v("max_cap_v"), BODY_HOST)), tg.trap(e, d)),
+            _cap_check(e, tg, cap, "value_size"),
         )
     return e.seq(*out)
 
@@ -380,7 +376,7 @@ def _rehash_variant(e, tg, lay, with_values, key_drops):
             )
         ]
     return e.seq(
-        e.let("ocap", _i32_cell(e, h, lay.cap)),
+        e.let("ocap", _size_cell(e, h, lay.cap)),
         e.let("okeys", _typed(e, _ptr_cell(e, h, lay.keys), "pkey")),
         e.let("ostates", _typed(e, _ptr_cell(e, h, lay.states), "pu8")),
         *([e.let("ovals", _typed(e, _ptr_cell(e, h, lay.vals), "pvalue"))] if with_values else []),
@@ -388,12 +384,12 @@ def _rehash_variant(e, tg, lay, with_values, key_drops):
             "ncap",
             e.if_else(
                 e.eq(e.v("ocap"), e.n(0)),
-                _i32(e, MIN_CAP),
+                _usize(e, MIN_CAP),
                 e.mb.operator_mul(e.v("ocap"), e.n(2)),
             ),
         ),
         _alloc_arrays(e, tg, lay, with_values, h, e.v("ncap")),
-        e.let("i", _i32(e, 0)),
+        e.let("i", _usize(e, 0)),
         e.mb.labeled(
             "move",
             e.foreach(
@@ -427,9 +423,9 @@ def _rehash_variant(e, tg, lay, with_values, key_drops):
         e.if_only(
             e.not_(e.eq(e.v("ocap"), e.n(0))),
             e.seq(
-                tg.free(e, e.v("okeys"), d),
-                tg.free(e, e.v("ostates"), d),
-                *([tg.free(e, e.v("ovals"), d)] if with_values else []),
+                tg.free(e, _as_pv(e, e.v("okeys"), d), d),
+                tg.free(e, _as_pv(e, e.v("ostates"), d), d),
+                *([tg.free(e, _as_pv(e, e.v("ovals"), d), d)] if with_values else []),
             ),
         ),
     )
@@ -452,13 +448,13 @@ def _found(e, fx, depth=BODY_HOST):
 
 
 def _find_body(e, tg, lay):
-    """find(t, key) -> option(i32): the index of `key` when present."""
+    """find(t, key) -> option(usize): the index of `key` when present."""
     h = e.v("t")
     none = e.mb.return_to("f", _dep_call(e, "idx_none", BODY_HOST))
     return e.mb.labeled(
         "f",
         e.seq(
-            e.if_only(e.eq(_i32_cell(e, h, lay.cap), e.n(0)), none),
+            e.if_only(e.eq(_size_cell(e, h, lay.cap), e.n(0)), none),
             _probe(
                 e,
                 tg,
@@ -493,17 +489,17 @@ def _insert_fn_variant(e, tg, lay, key_drops):
     return e.mb.labeled(
         "i",
         e.seq(
-            e.if_only(e.eq(_i32_cell(e, h, lay.cap), e.n(0)), rehash()),
+            e.if_only(e.eq(_size_cell(e, h, lay.cap), e.n(0)), rehash()),
             e.if_only(
                 e.mb.operator_gt(
                     e.mb.operator_mul(
                         e.mb.operator_add(
-                            e.mb.operator_add(_i32_cell(e, h, lay.len), _i32_cell(e, h, lay.tombs)),
+                            e.mb.operator_add(_size_cell(e, h, lay.len), _size_cell(e, h, lay.tombs)),
                             e.n(1),
                         ),
                         e.n(4),
                     ),
-                    e.mb.operator_mul(_i32_cell(e, h, lay.cap), e.n(3)),
+                    e.mb.operator_mul(_size_cell(e, h, lay.cap), e.n(3)),
                 ),
                 rehash(),
             ),
@@ -533,7 +529,7 @@ def _remove_body(e, tg, lay, with_values):
             "r",
             e.seq(
                 e.if_only(
-                    e.eq(_i32_cell(e, h, lay.cap), e.n(0)),
+                    e.eq(_size_cell(e, h, lay.cap), e.n(0)),
                     e.mb.return_to("r", _i1(e, False)),
                 ),
                 _probe(
@@ -551,12 +547,12 @@ def _remove_body(e, tg, lay, with_values):
                             e.n(REMOVED),
                         ),
                         e.mb.set(
-                            _i32_cell(e, h, lay.len),
-                            e.mb.operator_sub(_i32_cell(e, h, lay.len), e.n(1)),
+                            _size_cell(e, h, lay.len),
+                            e.mb.operator_sub(_size_cell(e, h, lay.len), e.n(1)),
                         ),
                         e.mb.set(
-                            _i32_cell(e, h, lay.tombs),
-                            e.mb.operator_add(_i32_cell(e, h, lay.tombs), e.n(1)),
+                            _size_cell(e, h, lay.tombs),
+                            e.mb.operator_add(_size_cell(e, h, lay.tombs), e.n(1)),
                         ),
                         e.mb.return_to("r", _i1(e, True)),
                     ),
@@ -574,7 +570,7 @@ def _clear_body(e, tg, lay, with_values):
 
     def drop_all(drops, key_drops):
         return e.seq(
-            e.let("__i", _i32(e, 0)),
+            e.let("__i", _usize(e, 0)),
             e.let("states", _typed(e, _ptr_cell(e, h, lay.states), "pu8")),
             e.mb.labeled(
                 "dr",
@@ -583,7 +579,7 @@ def _clear_body(e, tg, lay, with_values):
                     "_",
                     e.seq(
                         e.if_only(
-                            e.not_(e.mb.operator_lt(e.v("__i"), _i32_cell(e, h, lay.cap))),
+                            e.not_(e.mb.operator_lt(e.v("__i"), _size_cell(e, h, lay.cap))),
                             e.mb.return_label("dr"),
                         ),
                         e.if_only(
@@ -601,12 +597,12 @@ def _clear_body(e, tg, lay, with_values):
 
     def body(drops, key_drops):
         return e.if_only(
-            e.not_(e.eq(_i32_cell(e, h, lay.cap), e.n(0))),
+            e.not_(e.eq(_size_cell(e, h, lay.cap), e.n(0))),
             e.seq(
                 drop_all(drops, key_drops) if drops or key_drops else e.seq(),
-                tg.mem_fill(e, _ptr_cell(e, h, lay.states), _i32_cell(e, h, lay.cap), BODY_MOD),
-                e.mb.set(_i32_cell(e, h, lay.len), e.n(0)),
-                e.mb.set(_i32_cell(e, h, lay.tombs), e.n(0)),
+                tg.mem_fill(e, _ptr_cell(e, h, lay.states), _size_cell(e, h, lay.cap), BODY_MOD),
+                e.mb.set(_size_cell(e, h, lay.len), e.n(0)),
+                e.mb.set(_size_cell(e, h, lay.tombs), e.n(0)),
             ),
         )
 
@@ -619,7 +615,7 @@ def _free_body(e, tg, lay, with_values):
     return e.seq(
         _dep_call(e, "clear", BODY_HOST, h),
         e.if_only(
-            e.not_(e.eq(_i32_cell(e, h, lay.cap), e.n(0))),
+            e.not_(e.eq(_size_cell(e, h, lay.cap), e.n(0))),
             _free_arrays(e, tg, lay, with_values, h),
         ),
         tg.free(e, h, BODY_MOD),
@@ -628,10 +624,10 @@ def _free_body(e, tg, lay, with_values):
 
 def _new_body(e, tg, lay):
     return e.seq(
-        e.let("h", tg.malloc(e, e.n(HEADER), BODY_MOD)),
-        e.mb.set(_i32_cell(e, e.v("h"), lay.len), e.n(0)),
-        e.mb.set(_i32_cell(e, e.v("h"), lay.cap), e.n(0)),
-        e.mb.set(_i32_cell(e, e.v("h"), lay.tombs), e.n(0)),
+        e.let("h", tg.malloc(e, up(e, e.v("header_size"), BODY_MOD), BODY_MOD)),
+        e.mb.set(_size_cell(e, e.v("h"), lay.len), e.n(0)),
+        e.mb.set(_size_cell(e, e.v("h"), lay.cap), e.n(0)),
+        e.mb.set(_size_cell(e, e.v("h"), lay.tombs), e.n(0)),
         e.ret(e.v("h")),
     )
 
@@ -814,23 +810,19 @@ def _deps(e, tg, lay, with_values, out):
         )
 
 
-# The largest byte size the 32-bit size arithmetic handles.
-MAX_BYTES = 2147483647
-
-
 def _fields(with_values):
     return (
         [
             "floor",
             "key",
             "pv",
-            "pi32",
+            "pusize",
             "ppv",
             "pu8",
             "pkey",
             "pvalue",
             "value_size",
-            "ro_i32",
+            "ro_usize",
         ]
         + DEPS
         + _method_deps(with_values)
@@ -846,7 +838,7 @@ def _setup(e, tg, lay, with_values, out):
     out += tm.macros_deferred(
         e,
         label,
-        (e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32", None, ()),
+        (e.fld(e.v("readonly"), "type"), e.lower(e.v("usize")), "ro_usize", None, ()),
         *([(e.fld(e.v("option"), "type"), e.lower(e.v("vptr_t")), "opt", ["type"], ["of"])] if with_values else []),
     )
     if with_values:
@@ -893,8 +885,7 @@ def _setup(e, tg, lay, with_values, out):
     out.append(
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
@@ -922,8 +913,8 @@ def _ht(e, x, tg, lay, with_values):
     methods = _methods(with_values)
     label = "map" if with_values else "set"
     places = {
-        "len": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pi32"), e.n(lay.len)), e.lower(in_(e, "ro_i32"))),
-        "cap": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pi32"), e.n(lay.cap)), e.lower(in_(e, "ro_i32"))),
+        "len": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pusize"), e.n(lay.len)), e.lower(in_(e, "ro_usize"))),
+        "cap": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pusize"), e.n(lay.cap)), e.lower(in_(e, "ro_usize"))),
     }
     handle_type(
         e,
@@ -1020,13 +1011,13 @@ def _vp(e, x):
     )
 
 
-def module(e, kind, with_values):
-    tg = _Target(kind)
-    lay = _Layout(tg)
+def module(e, with_values):
+    tg = _Target()
+    lay = _Layout()
     label = "map" if with_values else "set"
     x = []
     tg.imports(e, x)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
@@ -1034,22 +1025,22 @@ def module(e, kind, with_values):
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
+    x.append(e.let("usize", e.fld(e.v("lib"), "usize")))
     x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
-    x.append(e.let("i64", e.fld(e.v("lib"), "i64")))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    if kind != WASM:
-        # The null pointer declaration (lowered into dependency bodies).
-        x.append(
-            e.let(
-                "null_pv",
-                e.call(
-                    e.fld(e.v("lib"), "ref_fn"),
-                    e.rec(p("ref", e.s("null")), p("ty", e.v("pv"))),
-                ),
-            )
+    # The null pointer declaration (lowered into dependency bodies).
+    x.append(
+        e.let(
+            "null_pv",
+            e.call(
+                e.fld(e.v("lib"), "ref_fn"),
+                e.rec(p("ref", e.s("null")), p("ty", e.v("pv"))),
+            ),
         )
-    x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
+    )
+    x.append(e.let("pusize", e.call(e.fld(e.v("lib"), "ptr"), e.v("usize"))))
+    x.append(e.let("header_size", e.mb.operator_mul(tm.ptr_bytes(e), e.int_of(lay.count))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
     x.append(e.let("pu8", e.call(e.fld(e.v("lib"), "ptr"), e.fld(e.v("lib"), "u8"))))
     for name in ["ptr_cast", "ptr_to_int"]:
@@ -1124,7 +1115,6 @@ def module(e, kind, with_values):
         # Values are stored as themselves (their type's element aspect does what a plain place would not).
         parts.append(e.let("value_drops", has_b(e, xx(e), e.v("value"), drop_i(e))))
         parts.extend(size_of(e, full, e.v("value"), "value_size"))
-        parts.append(e.let("max_cap_v", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("value_size"))))
     else:
         parts.extend(const_type_arg(e, full, e.v("argv"), "key"))
         parts.append(e.let("floor", floor_join(e, floor_none(e), e.v("key"), cve_t(e))))
@@ -1167,8 +1157,6 @@ def module(e, kind, with_values):
         )
     parts.append(tm.fail_gathered(e, "__kc", fail_ret(e)))
     parts.append(tm.part_value(e, "key_size"))
-    # The largest capacities whose array byte sizes the 32-bit size arithmetic handles.
-    parts.append(e.let("max_cap_k", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("key_size"))))
     name_parts = [e.s(label + "_"), ident_of(e, ty_desc(e, e.v("key")))]
     if with_values:
         name_parts += [e.s("_"), ident_of(e, ty_desc(e, e.v("value")))]
@@ -1176,9 +1164,10 @@ def module(e, kind, with_values):
     # Host copies of the module types: the dependency bodies find every type one lower up.
     for tname in [
         "i32",
+        "usize",
         "i1",
         "pv",
-        "pi32",
+        "pusize",
         "ppv",
         "pu8",
         "void",
@@ -1212,13 +1201,13 @@ def module(e, kind, with_values):
         e,
         full,
         e.fld(e.v("option"), "type"),
-        e.lower(e.v("i32")),
+        e.lower(e.v("usize")),
         "idx",
         ["type"],
         ["some", "none"],
     )
     parts.append(e.let("find_t", fn_t([e.v("pv"), e.v("kref")], e.v("idx_type"))))
-    parts.append(e.let("index_t", fn_t([e.v("pv"), e.v("key")], e.v("i32"))))
+    parts.append(e.let("index_t", fn_t([e.v("pv"), e.v("key")], e.v("usize"))))
     parts.append(e.let("has_t", fn_t([e.v("pv"), e.v("kref")], e.v("i1"))))
     if with_values:
         parts.append(e.let("put_t", fn_t([e.v("pv"), e.v("key"), e.v("value")], e.v("void"))))
@@ -1232,7 +1221,7 @@ def module(e, kind, with_values):
         "ht_b",
         full,
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg=("tuple", "type", ty(e)) if with_values else "type",
     )
     x.append(e.finish(e.v("d")))

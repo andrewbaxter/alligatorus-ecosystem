@@ -1,27 +1,29 @@
-"""owned-tree-test.atz: a WASI app exercising a recursive owned structure on record-wasm.atz: a node record
+"""owned-tree-test.atz: an llvm app exercising a recursive owned structure on record-llvm.atz: a node record
 `{v: i32, next: ptr(void)}` (the raw node type is the struct's pointer: a next link converts to and from it with
-`ptr_cast`) whose drop dependency is declared (`wasm.func_declare`, at the level that lowers it:
+`ptr_cast`) whose drop dependency is declared (`llvm.func_declare`, at the level that lowers it:
 a declaration does not cross a level) before `record.owning` makes the owned node type over it, and given its body
 after: it adopts the next node as an owned node, so dropping the
 root destroys the whole chain (counted into a cell). The exit status is the number of failed checks.
 """
 
 from .. import target_mb as tm
-from ..apps import WASM, AppTest
+from ..llvm.app import AppTest
 from ..memory import destructor
 from ..target_mb import conv
-from . import record_wasm
+from . import record
 
 
 def module(e):
-    app = AppTest(e, WASM)
+    app = AppTest(e)
     lib = app.lib_v()
-    app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    app.setup.append(e.let("record", e.import_local("record", record_wasm.FILE)))
-    app.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void")))
+    app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
+    app.setup.append(e.let("record", e.import_local("record", record.FILE)))
+    app.prim("void")
+    app.ptr("t_pv", "t_void")
+    app.let("null_pv", e.call(e.fld(lib, "ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("t_pv")))))
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(lib, "ptr_cast"))
-    app.block("count", "t_i32", 4)
+    app.block("count", "t_i32")
     app.let(
         "node_s",
         e.call(
@@ -33,7 +35,7 @@ def module(e):
     app.let("node_raw", e.fld(e.v("o"), "raw"))
     app.fn_type("drop_fn_t", ["node_raw"], "t_void")
     check = app.lower()
-    app.top.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    app.top.append(e.let("record", e.import_local("record", record.FILE)))
     app.top.append(
         e.let(
             "node_drop",
@@ -56,11 +58,17 @@ def module(e):
             ),
         )
     )
-    for f in ["own", "new"]:
-        app.top.append(e.let("node_" + f, e.fld(e.v("nt"), f)))
+    app.top.append(e.let("node_new", e.fld(e.v("nt"), "new")))
+    # the drop adopts the next node back from its plain pointer (a sys layer's adoption)
+    app.top.append(
+        e.let(
+            "node_own",
+            e.fld(e.call(e.fld(e.v("destructor"), "owner_parts"), e.fld(e.v("nt"), "type")), "own"),
+        )
+    )
     lo = app.lo
     counter = tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
-    null = e.mb.as_(e.n(0), lo("t_pv"))
+    null = lo("null_pv")
 
     def as_raw(pv):
         return conv(e, lo("ptr_cast"), pv, lo("node_raw"))
@@ -98,7 +106,9 @@ def module(e):
         return e.call(lo("node_new"), e.rec(e.p("v", e.n(v)), e.p("next", next_)))
 
     def forgotten(name):
-        return conv(e, lo("ptr_cast"), e.call(e.fld(e.v(name), "forget"), e.tup()), lo("t_pv"))
+        return conv(
+            e, lo("ptr_cast"), tm.sys_forget(e, e.v(name), e.lower(e.fld(e.v("destructor"), "forget_key"))), lo("t_pv")
+        )
 
     return app.finish(
         [

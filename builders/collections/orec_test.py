@@ -1,4 +1,4 @@
-"""orec-test.atz (llvm) / orec-test-wasm.atz (wasi): composites, containers and functions over values that drop
+"""orec-test.atz (an llvm app): composites, containers and functions over values that drop
 (destructor.atz blocks over `ptr(void)`, a record `{a: block, n: i32}` holding one, a record holding two, a union
 over the record, a declared record, a vec and an option of records, an owned type over the record), each step
 bound in a sequence of its own and checked against the destroy count it must leave: the exit status is 0, else the
@@ -20,8 +20,12 @@ number of the first step whose count was wrong (100 + the number for a count che
   temporary matched, a union over the block itself matched (with and without arm values); a union holding a record
   borrowed whole and matched through the borrow (the payload a derived reference: a field read, a field borrowed);
   a union holding that union borrowed whole, matched and the payload matched again (as it is, cast to the inner
-  union's borrow), the union used after; an element of a vec of unions borrowed shared and matched through the borrow, directly and through a whole borrow
-  of the vec (the mutable element place borrowed shared);
+  union's borrow), the union used after; an element of a vec of unions borrowed shared and matched through the borrow,
+  directly and through a whole borrow of the vec (the mutable element place borrowed shared);
+- unions matched in place (Rust's `match &v[i] { V(h) => .. }`): a vec element matched as it is, the record payload
+  bound as a borrow of the element at the place's access (mutable through the owned vec: a field assigned, the owned
+  field replaced, read back after; shared through a shared borrow of the vec; mutable through a mutable one), the vec
+  pushed to after the case; a record's union field matched through a borrow of the record and through a vec element;
 - a declared record (`record_declare`/`record_impl`), a vec, an option and a union holding a record;
 - an owned vec of records (values.atz's element aspect): the element read in place (a field, a borrow of the owned
   field), assigned (the old element drops at once), the owned field bound out of it (moved), popped (the option owns
@@ -31,7 +35,7 @@ number of the first step whose count was wrong (100 + the number for a count che
 - lifetime functions (lifetimes.atz's `input`/`output`/`call_of`): a result held while its owner lives, results as
   temporaries, a nested call's result returned, a result over two inputs.
 
-ERR_<step> (llvm) builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
+ERR_<step> builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
 moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); an
 owned option field moved out with `move()` twice (`fmv2`), in one branch only (`fmvbr1`) or the record used whole
 after it (`fmvw`); a union used whole after a case moved its payload out (`umuse`); a field taken as owned (moved
@@ -42,21 +46,19 @@ bound in place (`vbind`); lifetime functions: two mutable results of one owner a
 reassigned while a result lives (`lfset`), a local's borrow returned (`lfbad`), a nested call's result held while
 the owner is used again (`lfnest2`), one of two inputs reassigned while the result lives (`lftwoin2`), a shared
 input as a mutable result (`lfrefmut`), a call over a call's result held while the owner is used again (`lfchain`:
-the inner result's loans carry over).
+the inner result's loans carry over); while a case's payload borrow of a vec element lives: the payload taken whole
+(`upmv`) or its owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec
+moved away (`upout`); a payload reached through a shared borrow of the vec assigned (`upshset`).
 
-A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type computes its `ref` for
-it), so a whole borrow of a plain record with an owned field arises only through parameters and element views
-(`own_pref`, the vec steps), not through `as`.
+A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type
+computes its `ref` for it), so a whole borrow of a plain record with an owned field arises only through parameters and
+element views (`own_pref`, the vec steps), not through `as`.
 """
 
 from .. import target_mb as tm
-from ..apps import lifetime_func_deps, typed_func_dep, wasi_proc_exit
-from ..root_mode import APP, IR, root_mode_finish
-from ..wasm.wat import bind_types
+from ..llvm.app import lifetime_func_deps, typed_func_dep
+from ..root_mode import APP, IR, platform_let, root_mode_finish
 
-LLVM = "llvm"
-WASM = "wasm"
-FILES = {LLVM: "orec-test.atz", WASM: "orec-test-wasm.atz"}
 ERR_STEPS = [
     "ouse",
     "pm2",
@@ -79,6 +81,12 @@ ERR_STEPS = [
     "ptmp",
     "ubwmv",
     "ubfmv",
+    "upmv",
+    "upfmv",
+    "uppush",
+    "uprm",
+    "upout",
+    "upshset",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -124,6 +132,12 @@ RUN_STEPS = [
     ("uwmut_own", 2),
     ("vuref", 1),
     ("vuwref", 1),
+    ("upmut", 2),
+    ("upref", 1),
+    ("upwmut", 1),
+    ("upafter", 2),
+    ("uprf", 1),
+    ("upvrf", 1),
     ("uuwref", 1),
     ("uuwref_as", 1),
     ("decl", 1),
@@ -161,30 +175,16 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def err_mode(step):
-    return "err_" + step
-
-
-def module(e, kind, mode=APP):
-    wasm = kind == WASM
+def module(e, mode=APP):
     err = mode[4:] if mode.startswith("err_") else None
     top = []
-    if wasm:
-        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        lib = e.v("wasm")
-        bind_types(e, top)
-        top.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-    else:
-        top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-        lib = e.v("llvm")
-        for t in ["i32", "void"]:
-            top.append(e.let("t_" + t, e.fld(lib, t)))
-        top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
+    lib = e.v("llvm")
+    for t in ["i32", "usize", "void"]:
+        top.append(e.let("t_" + t, e.fld(lib, t)))
+    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
     top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
@@ -199,7 +199,7 @@ def module(e, kind, mode=APP):
             "count",
             e.call(
                 e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4)) if wasm else e.p("ty", e.v("t_i32"))),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
             ),
         )
     )
@@ -210,8 +210,20 @@ def module(e, kind, mode=APP):
     def fn_dep(name, params, param_types, ret, body_):
         return typed_func_dep(e, lib, name, params, param_types, ret, body_)
 
-    top.append(fn_dep("destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    # a block's destroy counts and frees it
+    top.append(
+        fn_dep(
+            "destroy",
+            ["p"],
+            ["t_pv"],
+            "t_void",
+            e.seq(
+                e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
+                e.call(e.fld(_lo(e, "c"), "free"), e.v("p")),
+            ),
+        )
+    )
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",
@@ -236,15 +248,14 @@ def module(e, kind, mode=APP):
     )
     top.append(e.let("decl_t", e.call(e.fld(lib, "record_declare"), e.s("orec_row"))))
     top.append(e.call(e.fld(lib, "record_impl"), e.rec(e.p("rec", e.v("decl_t")), e.p("fields", fields))))
-    top.append(e.let("vec", e.import_local("vec", "vec-wasm.atz" if wasm else "vec-llvm.atz")))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("rows", e.call(e.fld(e.v("vec"), "type"), e.v("rec_t"))))
     top.append(e.let("rows_new", e.fld(e.v("rows"), "new")))
-    top.append(e.let("rows_own", e.fld(e.v("rows"), "own")))
     top.append(e.let("rows_ref", e.fld(e.v("rows"), "ref")))
-    top.append(e.let("option", e.import_local("option", "option-wasm.atz" if wasm else "option-llvm.atz")))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("orow", e.call(e.fld(e.v("option"), "type"), e.v("rec_t"))))
     top.append(e.let("orow_some", e.fld(e.v("orow"), "some")))
-    top.append(e.let("union", e.import_local("union", "union-wasm.atz" if wasm else "union-llvm.atz")))
+    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
     top.append(e.let("ud", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("row"), e.s("none")))))
     top.append(
         e.let(
@@ -265,8 +276,13 @@ def module(e, kind, mode=APP):
     top.append(e.let("u_mut", e.fld(e.v("ui"), "mut")))
     top.append(e.let("urows", e.call(e.fld(e.v("vec"), "type"), e.v("u_t"))))
     top.append(e.let("urows_new", e.fld(e.v("urows"), "new")))
-    top.append(e.let("urows_own", e.fld(e.v("urows"), "own")))
     top.append(e.let("urows_ref", e.fld(e.v("urows"), "ref")))
+    top.append(e.let("urows_mut", e.fld(e.v("urows"), "mut")))
+    top.append(e.let("urows_t", e.fld(e.v("urows"), "type")))
+    # a record holding the union (its field matched in place) and a vec of such records
+    top.append(e.let("urec_t", e.call(e.fld(lib, "record"), e.rec(e.p("u", e.v("u_t")), e.p("n", e.v("t_i32"))))))
+    top.append(e.let("urecs", e.call(e.fld(e.v("vec"), "type"), e.v("urec_t"))))
+    top.append(e.let("urecs_new", e.fld(e.v("urecs"), "new")))
     top.append(e.let("ud2", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("b"), e.s("n")))))
     top.append(
         e.let(
@@ -321,6 +337,7 @@ def module(e, kind, mode=APP):
     )
     top.append(e.let("u_ro", e.call(e.fld(e.fld(e.v("ui3"), "make"), "get"), e.s("ro"))))
     top.append(fn_dep("usink", ["q"], ["u_t"], "t_void", e.seq()))
+    top.append(fn_dep("uvsink", ["q"], ["urows_t"], "t_void", e.seq()))
     top.append(fn_dep("sink", ["q"], ["rec_t"], "t_void", e.seq()))
     top.append(fn_dep("rosink", ["q"], ["ropt_t"], "t_void", e.seq()))
     top.append(fn_dep("take_a", ["q"], ["rec_t"], "t_void", e.seq(e.let("qa", e.fld(e.v("q"), "a")))))
@@ -373,8 +390,7 @@ def module(e, kind, mode=APP):
         )
 
     def block():
-        heap = e.fld(_lo(e, "heap"), "malloc") if wasm else e.fld(_lo(e, "c"), "malloc")
-        return e.mb.as_(e.call(heap, e.n(16)), _lo(e, "blk_own"))
+        return e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "blk_own"))
 
     def row(ty="rec_t"):
         return e.mb.as_(e.rec(e.p("a", block()), e.p("n", e.mb.as_(e.n(1), _lo(e, "t_i32")))), _lo(e, ty))
@@ -388,8 +404,9 @@ def module(e, kind, mode=APP):
     top.append(fn_dep("mkb", [], [], "blk_type", e.seq(e.let("b", block()), e.ret(e.v("b")))))
     top.append(fn_dep("mkr", [], [], "rec_t", e.seq(e.let("r", row()), e.ret(e.v("r")))))
     # lifetime functions (lifetimes.atz)
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(e.let("ropt_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("ropt_t"))))
+    top.append(e.let("urec_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("urec_t"))))
     # a borrow type over the plain record holding an owned option field
 
     def lfunc(name, params, types, ret, body_):
@@ -421,7 +438,7 @@ def module(e, kind, mode=APP):
         lfunc("rmf", ["b"], ["blk_ref"], "blk_mut", e.seq(e.ret(e.v("b"))))
 
     def ovec():
-        return e.let("v", e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own")))
+        return e.let("v", e.call(_lo(e, "rows_new"), e.tup()))
 
     def fmove():
         return e.call(e.fld(e.fld(e.v("r"), "o"), "move"), e.tup())
@@ -436,16 +453,16 @@ def module(e, kind, mode=APP):
         return e.call(e.fld(e.v("v"), "push"), row())
 
     def at0():
-        return e.call(e.fld(e.v("v"), "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
+        return e.call(e.fld(e.v("v"), "at"), e.mb.as_(e.n(0), _lo(e, "t_usize")))
 
     def uvec():
-        return e.let("v", e.mb.as_(e.call(_lo(e, "urows_new"), e.tup()), _lo(e, "urows_own")))
+        return e.let("v", e.call(_lo(e, "urows_new"), e.tup()))
 
     def upush():
         return e.call(e.fld(e.v("v"), "push"), e.call(_lo(e, "u_row"), row()))
 
     def uat0(v):
-        return e.call(e.fld(v, "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
+        return e.call(e.fld(v, "at"), e.mb.as_(e.n(0), _lo(e, "t_usize")))
 
     def i32(n):
         return e.mb.as_(e.n(n), _lo(e, "t_i32"))
@@ -458,6 +475,13 @@ def module(e, kind, mode=APP):
 
     def match_row(u, arm):
         return e.match_of(u, "it", None, e.p("row", arm), e.p("none", e.seq()))
+
+    def urec():
+        return e.mb.as_(e.rec(e.p("u", e.call(_lo(e, "u_row"), row())), e.p("n", i32(2))), _lo(e, "urec_t"))
+
+    def n_is(v, k, code):
+        """Statement: `fail(code)` unless the row payload of the union `v` holds `n == k`."""
+        return match_row(v, e.if_only(e.not_(e.eq(e.fld(e.v("it"), "n"), i32(k))), fail(code)))
 
     def steps(base, number):
         """The steps: `base` the destroy count before the step, `number` its number (for a count checked inside)."""
@@ -633,6 +657,103 @@ def module(e, kind, mode=APP):
                 e.let("b", e.mb.as_(uat0(e.v("v")), _lo(e, "u_ref"))),
                 match_row(e.v("b"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
             ),
+            # a union element matched in place (the element's place, not cast to a borrow first): the record payload
+            # bound as a borrow of the element at the place's access, mutable through the owned vec (its plain field
+            # assigned, its owned field replaced: the old block destroyed at once; read back after), shared through a
+            # shared borrow of the vec (a field read, the owned field borrowed), mutable through a mutable one; the
+            # vec pushed to after the case (the payload borrow ended with it)
+            "upmut": e.seq(
+                uvec(),
+                upush(),
+                match_row(
+                    uat0(e.v("v")),
+                    e.seq(
+                        e.mb.set(e.fld(e.v("it"), "n"), i32(5)),
+                        e.mb.set(e.fld(e.v("it"), "a"), block()),
+                        mid(1),
+                    ),
+                ),
+                n_is(uat0(e.v("v")), 5, 200 + number),
+            ),
+            "upref": e.seq(
+                uvec(),
+                upush(),
+                e.let("vr", e.mb.as_(e.v("v"), _lo(e, "urows_ref"))),
+                match_row(
+                    uat0(e.v("vr")),
+                    e.seq(
+                        e.let("n", e.fld(e.v("it"), "n")),
+                        e.let("ba", e.mb.as_(e.fld(e.v("it"), "a"), _lo(e, "blk_ref"))),
+                    ),
+                ),
+            ),
+            "upwmut": e.seq(
+                uvec(),
+                upush(),
+                e.seq(
+                    e.let("vm", e.mb.as_(e.v("v"), _lo(e, "urows_mut"))),
+                    match_row(uat0(e.v("vm")), e.mb.set(e.fld(e.v("it"), "n"), i32(6))),
+                ),
+                n_is(uat0(e.v("v")), 6, 200 + number),
+            ),
+            "upafter": e.seq(
+                uvec(),
+                upush(),
+                match_row(uat0(e.v("v")), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+                upush(),
+            ),
+            # a record's union field matched in place through a borrow of the record, and through a vec element
+            # holding the record: the payload's field assigned there, read back
+            "uprf": e.seq(
+                e.let("r", urec()),
+                e.seq(
+                    e.let("rb", e.mb.as_(e.v("r"), _lo(e, "urec_ref"))),
+                    match_row(e.fld(e.v("rb"), "u"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+                ),
+            ),
+            "upvrf": e.seq(
+                e.let("v", e.call(_lo(e, "urecs_new"), e.tup())),
+                e.call(e.fld(e.v("v"), "push"), urec()),
+                match_row(e.fld(uat0(e.v("v")), "u"), e.mb.set(e.fld(e.v("it"), "n"), i32(8))),
+                n_is(e.fld(uat0(e.v("v")), "u"), 8, 200 + number),
+            ),
+            # refused while a case's payload borrow of a vec element lives: the payload taken whole (`upmv`) or its
+            # owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec moved
+            # away (`upout`: the borrow would outlive it); and a payload reached through a shared borrow of the vec
+            # assigned (`upshset`)
+            "upmv": e.seq(
+                uvec(), upush(), match_row(uat0(e.v("v")), e.seq(e.let("x", e.mb.as_(e.v("it"), _lo(e, "rec_t")))))
+            ),
+            "upfmv": e.seq(
+                uvec(),
+                upush(),
+                match_row(uat0(e.v("v")), e.seq(e.let("x", e.mb.as_(e.fld(e.v("it"), "a"), _lo(e, "blk_type"))))),
+            ),
+            "uppush": e.seq(
+                uvec(), upush(), match_row(uat0(e.v("v")), e.seq(upush(), e.let("n", e.fld(e.v("it"), "n"))))
+            ),
+            "uprm": e.seq(
+                uvec(),
+                upush(),
+                match_row(
+                    uat0(e.v("v")),
+                    e.seq(
+                        e.let("o", e.call(e.fld(e.v("v"), "remove"), e.mb.as_(e.n(0), _lo(e, "t_usize")))),
+                        e.let("n", e.fld(e.v("it"), "n")),
+                    ),
+                ),
+            ),
+            "upout": e.seq(
+                uvec(),
+                upush(),
+                match_row(uat0(e.v("v")), e.seq(call("uvsink", e.v("v")), e.let("n", e.fld(e.v("it"), "n")))),
+            ),
+            "upshset": e.seq(
+                uvec(),
+                upush(),
+                e.let("vr", e.mb.as_(e.v("v"), _lo(e, "urows_ref"))),
+                match_row(uat0(e.v("vr")), e.mb.set(e.fld(e.v("it"), "n"), i32(5))),
+            ),
             # a union holding an owned union borrowed whole, matched through the borrow and the payload (a reference
             # derived from it) matched again, as it is and cast to the inner union's borrow; the union read after
             "uuwref": e.seq(
@@ -715,7 +836,7 @@ def module(e, kind, mode=APP):
             "vbind": e.seq(ovec(), push(), e.let("r", at0())),
             "vmv": e.seq(ovec(), push(), e.let("b", e.fld(at0(), "a"))),
             "vpop": e.seq(ovec(), push(), e.let("o", e.call(e.fld(e.v("v"), "pop"), e.tup()))),
-            "vrm": e.seq(ovec(), push(), push(), e.let("r", e.call(e.fld(e.v("v"), "remove"), i32(0))), mid(0)),
+            "vrm": e.seq(ovec(), push(), push(), e.let("r", e.call(e.fld(e.v("v"), "remove"), e.n(0))), mid(0)),
             "retb": e.seq(e.let("r", call("mkb"))),
             "retr": e.seq(e.let("r", call("mkr"))),
             "lfok": e.seq(
@@ -770,37 +891,14 @@ def module(e, kind, mode=APP):
             stmts.append(steps(total, number)[name])
             total += delta
             stmts.append(e.if_only(e.not_(e.eq(cell(), e.n(total))), fail(number)))
-    if wasm:
-        wasi_proc_exit(e, top)
-        top.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
-        )
-        status = e.call(e.fld(e.v("fails"), "wrap"), _lo(e, "t_u32"))
-        top.append(
-            e.let(
-                "start",
-                e.call(
-                    e.fld(lib, "export_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s("_start")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("start_fn_t")),
-                        e.p("body", e.stage(e.seq(*stmts, e.call(_lo(e, "proc_exit"), status)))),
-                    ),
-                ),
-            )
-        )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-        return top
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(e.seq(*stmts, e.ret(e.v("fails"))))),
@@ -808,5 +906,5 @@ def module(e, kind, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(IR if err is not None else mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(IR if err is not None else mode, e, e.v("platform"), e.v("ll")))
     return top

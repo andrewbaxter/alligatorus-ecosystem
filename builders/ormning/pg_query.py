@@ -236,7 +236,6 @@ def declare(L):
         "insert_conflict_do_nothing", "()", "insert_conflict", lambda: [L.ret(L.var("insert_conflict", "do_nothing"))]
     )
 
-    ctx, path = L.a(1), L.a(2)
     tok, ts, tid, text, pp, built = L.tok, L.ts, L.tid, L.text, L.pp, L.built
 
     def field_ref_debug(x):
@@ -982,7 +981,10 @@ def declare(L):
 
     def select_build():
         q, c, pth, rc = L.a(0), L.a(1), L.a(2), L.a(3)
-        g = lambda f: L.g(q, "get_" + f)
+
+        def g(f):
+            return L.g(q, "get_" + f)
+
         return [
             e.let("out", tok()),
             e.match_of(
@@ -1207,7 +1209,10 @@ def declare(L):
 
     def select_body_build_internal():
         q, c, inject, pth, rc = L.a(0), L.a(1), L.a(2), L.a(3), L.a(4)
-        g = lambda f: L.g(q, "get_" + f)
+
+        def g(f):
+            return L.g(q, "get_" + f)
+
         return [
             e.let("scope", L.call("scope_clone", inject)),
             *source_and_joins(c, pth, g("table"), g("join"), False),

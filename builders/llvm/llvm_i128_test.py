@@ -1,5 +1,6 @@
-"""llvm-i128-test.atz: an app checking llvm's `i128` at run time (every operand derives from `zero`, a 0 the
-optimizer cannot see: the address `getenv` returns for an unset variable, so nothing folds away and the 128-bit
+"""llvm-i128-test.atz: an app (built for Linux and WASI, a file per triple) checking llvm's `i128` at run time (every
+operand derives from `zero`, a 0 the optimizer cannot see: the address `getenv` returns for an unset variable, as the
+address-width integer, so nothing folds away and the 128-bit
 division and float conversions link against their runtime routines, `__divti3`, `__modti3`, `__floattidf`,
 `__fixdfti`): multiplication across the 64-bit boundary and with a negative operand, signed division and remainder
 of negative operands (truncating toward zero), shifts (`<<`, arithmetic `>>` of the sign bit, logical `>>>`),
@@ -8,7 +9,7 @@ signed comparisons, `num_cast` from and to `i64` at its edges (sign extension, w
 differ above bit 63, so their hashes do) and of one value twice. The exit status is the number of failed checks.
 """
 
-from ..apps import fails_check, llvm_setup
+from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 UNSET = "ALLIG_I128_TEST_UNSET"
@@ -17,7 +18,7 @@ UNSET = "ALLIG_I128_TEST_UNSET"
 def module(e):
     top = []
     llvm_setup(e, top)
-    for name in ["i64", "i128", "f64"]:
+    for name in ["i64", "i128", "f64", "isize"]:
         top.append(e.let("t_" + name, e.fld(e.v("llvm"), name)))
     top.append(
         e.let(
@@ -65,7 +66,7 @@ def module(e):
     eq = e.eq
     body = e.seq(
         e.let("fails", mb.as_(e.n(0), lo("t_i32"))),
-        e.let("zero", cast(conv("ptr_to_int", e.call(lof("c", "getenv"), lo("s_unset")), lo("t_i64")), "t_i128")),
+        e.let("zero", cast(conv("ptr_to_int", e.call(lof("c", "getenv"), lo("s_unset")), lo("t_isize")), "t_i128")),
         e.let("one", add(zero, e.n(1))),
         # multiplication: (2^40 + 1)^2 = 2^80 + 2^41 + 1; -3 * 2^70 = -(2^71 + 2^70)
         e.let("sq", mb.operator_mul(add(pw(40), e.n(1)), add(pw(40), e.n(1)))),
@@ -117,10 +118,9 @@ def module(e):
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -128,5 +128,5 @@ def module(e):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

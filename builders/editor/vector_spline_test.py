@@ -5,7 +5,7 @@ prints the index of the first failed check (exit status 1)."""
 
 import math
 
-from ..wasm import math_wasm
+from ..numeric import math_llvm
 from . import wasi_test, vector_spline
 from .vector_spline import sample_channel_at
 
@@ -236,4 +236,4 @@ def module(e):
         ]
         return out
 
-    return wasi_test.module(e, [("math", math_wasm.FILE), ("spline", vector_spline.FILE)], checks)
+    return wasi_test.module(e, [("math", math_llvm.FILE), ("spline", vector_spline.FILE)], checks)

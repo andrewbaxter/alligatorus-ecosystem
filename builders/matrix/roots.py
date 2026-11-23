@@ -8,11 +8,8 @@ a check calls them with (`<fn>_<type>`).
 A rejected module stages its one check without reading its result: it must fail to build, and only rejecting the
 rejected form may make it fail.
 
-A kit is a module with TARGET, RUN ("run" or "build": what makes the module run its checks), TYPES ({"int",
-"uint", "float"}: type names), BITS (numeric type name: its width, an integer's None when unbounded), EXCLUSIVE
-(resources the tests hold alone), EXCLUSIONS and GAPS ({case id: reason}), CHECK_EXCLUSIONS ({(check name,
-assignment name): reason}: one check on one op assignment the target can't express by its nature, which the root
-then doesn't stage) and `program(e, matrix_file, decls, fns, stmts)`: the
+A kit is a module (`KITS`, by its table's target: kits.py holds each kit's table, its types and exclusions) with
+`program(e, matrix_file, decls, fns, stmts)`: the
 root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks, where a body
 (the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)` (the
 declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and `fail(index, label)`.
@@ -23,7 +20,7 @@ fields not yet given) before defining any declaration, then gives each struct it
 
 from collections import namedtuple
 
-from . import cases, spec, table
+from . import cases, kit_dynamic, kit_glsl, kit_js, kit_llvm, kits, spec, table
 
 # `params`: (name, ty); `ret`: ty or None; `call(body)`: the body's const function call; `valued`: the call yields
 # the function's return value (else it is the body's statement and returns itself).
@@ -33,7 +30,13 @@ FnInst = namedtuple("FnInst", ["key", "params", "ret", "call", "valued"])
 # call, with the object's inner value bound as `inner`).
 DeclInst = namedtuple("DeclInst", ["key", "kind", "members", "iface", "inner"])
 
-KITS = {kit.TARGET: kit for kit in table.KITS}
+# The kit module of each kit's table, by target.
+KITS = {
+    kits.DYNAMIC.target: kit_dynamic,
+    kits.LLVM.target: kit_llvm,
+    kits.JS.target: kit_js,
+    kits.GLSL.target: kit_glsl,
+}
 
 
 def _fn_key(name, t):
@@ -159,7 +162,7 @@ def _stmts(e, case, runs, bad):
 
 def module(e, target, case_id, bad=None):
     """The root of a case, or with `bad` = (check name, assignment name) the rejected module of one check."""
-    kit = KITS[target]
+    kit = next(k for k in kits.KITS if k.target == target)
     case = spec.case(case_id)
     only = None
     if bad is not None:
@@ -168,7 +171,7 @@ def module(e, target, case_id, bad=None):
         assignment = next(a for a in table.check_assignments(kit, check) if spec.assignment_name(a) == assignment_name)
         only = (check, assignment)
     runs = _runs(kit, case, only)
-    return kit.program(
+    return KITS[target].program(
         e,
         cases.FILE,
         _decl_insts(e, case, runs),

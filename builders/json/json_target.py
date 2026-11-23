@@ -1,59 +1,64 @@
-"""json-wasm.atz / json-llvm.atz: json parsers and writers as ordinary target functions, one module per target from
-this builder. The parsing and serializing logic comes from json.atz; this module gives it a representation.
+"""json-llvm.atz: json parsers and writers as ordinary llvm target functions. The parsing and serializing logic comes
+from json.atz; this module gives it a representation.
 
-Memory comes from wasm-alloc.atz (wasm) or libc (llvm); an allocation that fails traps.
+Memory comes from libc (record-llvm.atz and vec-llvm.atz); an allocation that fails traps.
 
-`parser({name, read})` yields `{type, raw, new, event}` for a constant reader `read`, a target function
-`(ptr(void)) -> i32` (a dependency made in a lowered setup block, a `func_fn` result or an import) returning the
-next byte of input or a negative int at its end; the value passed to it is whatever the parser was made with;
-`name` is a constant string naming the reader in the dependencies below:
-- a parser is a pointer to a 64-byte header: the reader's argument, the byte vecs (vec.atz) of the current token
-  and of the container stack, and the state machine's registers;
-- `new(ctx)` yields a parser reading through `read(ctx)`; `new(ctx) as type` makes it an owned value
-  (destructor.atz) whose drop frees the vecs and the header; `raw` is the unowned handle type;
-- on a parser value, `next()` yields the next event: one value or structural token of the document, consumed
-  through `read`, as a value of the event union `event.type`, read with `match`. The variants are `end` (the
-  document is complete; every later call yields it too), `error` (an int code: 1 unexpected byte, 2 unexpected
-  end of input, 4 data after the document, 5 bad escape; every later call yields it too), `null`, `bool` (the
-  target's boolean, `i1`), `number`, `string` and `key` (a byte slice, slice.atz, of the token's content, valid until the next
+`parser({name, read, ctx})` yields `{type, ref, mut, new, next, event}` for a constant reader `read`, a target
+function `(ctx) -> i32` (a dependency, a `func_fn` result or an import) returning the next byte of input or a negative
+int at its end, `ctx` the type of the value passed to it, and a constant string `name` naming the reader in the
+dependencies below:
+- a parser is an owned record (record-llvm.atz): the reader's argument (`ctx`), the byte vecs (vec.atz) of the
+  current token and of the container stack, and the state machine's registers; dropping it drops them all;
+- `new(c)` yields a parser reading through `read`, the value `c` moved into it (`read` gets the record's `ctx`
+  field: a `ctx` that drops is passed as its in-place use, a mutable borrow);
+- `next(p)` (`p` the parser's mutable borrow) yields the next event: one value or structural token of the document,
+  consumed through `read`, as a value of the event union `event.type`, read with `match`. The variants are `end` (the
+  document is complete; every later call yields it too), `error` (an int code: 1 unexpected byte, 2 unexpected end of
+  input, 4 data after the document, 5 bad escape; every later call yields it too), `null`, `bool` (the target's
+  boolean, `i1`), `number`, `string` and `key` (a byte slice, slice.atz, of the token's content, valid until the next
   call or the parser's drop; keys arrive before their values, strings decoded), `object_begin`, `object_end`,
-  `array_begin`, `array_end`. `event` also holds the constructors, one per variant, as function values. There is
-  no depth limit.
-The functions `json_parser_<name>_new`, `_free` and `_next` are dependencies (`func_dep`): a module gets them when
-its code first uses them, once per reader however many parsers it makes. Memory comes from wasm-alloc.atz (wasm) or
-libc (llvm).
+  `array_begin`, `array_end`. `event` also holds the constructors, one per variant, as function values. There is no
+  depth limit.
+The functions `json_parser_<name>_new` and `_next` are dependencies (`func_dep`): a module gets them when its code
+first uses them, once per reader however many parsers it makes.
 
-`writer({name, write})` yields `{type, raw, new}` for a constant sink `write`, a target function
-`(ptr(void), i32) -> void` taking a byte of output, and a constant string `name` naming it:
-- a writer is a pointer to a 16-byte header: the sink's argument and the comma state;
-- `new(ctx)` yields a writer writing through `write(ctx, b)`; `new(ctx) as type` makes it owned; `raw` is the
-  unowned handle type;
-- on a writer value: `null()`, `bool(v)`, `int(v)`, `number(s)` (the raw bytes of a number, a byte slice),
-  `string(s)` and `key(s)` (utf-8 bytes, escaped as json needs; a key ends with its colon), `object_begin()`,
-  `object_end()`, `array_begin()`, `array_end()` each write one piece of compact json, with the comma a value
-  needs before it; `clear()` forgets the comma state so a new document may start.
-The functions `json_writer_<name>_<piece>`, `_new` and `_free` are dependencies.
+`writer({name, write, ctx})` yields `{type, ref, mut, new, into, clear, <piece>...}` for a constant sink `write`, a
+target function `(ctx, i32) -> void` taking a byte of output, `ctx` the type of its first argument, and a constant
+string `name` naming it:
+- a writer is an owned record: the sink's argument (`ctx`) and the comma state;
+- `new(c)` yields a writer writing through `write(w.ctx, b)`, the value `c` moved into it;
+- `into(w)` consumes the writer `w` (moved: a use of its binding after is a compile error) and yields its `ctx`;
+- the pieces, each taking the writer's mutable borrow first: `null(w)`, `bool((w, v))`, `int((w, v))`,
+  `number((w, s))` (the raw bytes of a number, a byte slice), `string((w, s))` and `key((w, s))` (utf-8 bytes, escaped
+  as json needs; a key ends with its colon), `object_begin(w)`, `object_end(w)`, `array_begin(w)`, `array_end(w)` each
+  write one piece of compact json, with the comma a value needs before it; `clear(w)` forgets the comma state so a
+  new document may start.
+The functions `json_writer_<name>_<piece>`, `_new` and `_into` are dependencies.
 
-`read_t` and `write_t` are the reader's and the sink's function types, so an app defines them against the
-library's contract.
+`read_t` and `write_t` are the function types of a reader and a sink over a plain pointer argument (`ptr(void)`, say
+null for stdin and stdout), so an app defines them against the library's contract.
 
-`slice_reader` is a reader over bytes in memory: `{read, new, free}`, where `new((ptr, len))` yields the value
-`read` takes (a block holding the pointer, the length and the position) and `free` releases it. `vec_writer` is a
-sink appending to a byte vec: `{write}`, taking the vec's pointer. Both are dependencies (`json_slice_reader_*`,
-`json_vec_writer_write`).
+`bytes_parser` is the parser over the bytes of a byte vec: `{type, ref, mut, new, next, event}` as above, where
+`new(t)` takes the vec's shared borrow and is a lifetime function (lifetimes.atz's `call_of`): the parser holds a
+shared loan on the vec while it lives, so the vec can neither drop, move nor change before the parser drops. Its
+reader keeps the vec's data pointer and length (the reader's state is a record of its own, the parser's `ctx`).
+`vec_writer` is the writer into a byte vec it owns: `new(b)` takes the vec by move, and the json written is appended
+to it; the vec comes back out of the writer by consuming it (`let b = into(w)`). The dependencies are
+`json_slice_reader_read`, `json_bytes_parser_of`, `json_vec_writer_write` and the parser's and writer's own
+(`json_parser_bytes_*`, `json_writer_vec_*`).
 """
 
 from .. import target_mb as tm
 
 from ..core import values
 from ..eco_mb import p
-from ..memory import destructor
+from ..memory import lifetimes
+from ..llvm.app import lifetime_func_deps
 from ..target_mb import (
-    header_cell,
     lib_func_dep,
-    TargetKind,
+    TargetLlvm,
     func_dep,
-    owned_result,
+    owner_result,
     const_arg,
     lower_wrap,
     fn_type_of,
@@ -116,26 +121,13 @@ from ..target_mb import (
 )
 from . import json
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "json-wasm.atz", LLVM: "json-llvm.atz"}
-
-# The parser header: three pointer slots (the reader's argument, the data vec, the stack vec; 8 bytes each on
-# llvm, 4 on wasm) from byte 0, then the registers as i32 cells from byte 24.
-PTR_SLOT = {"ctx": 0, "data": 1, "stack": 2}
-REGISTER_CELL = {name: 6 + i for i, name in enumerate(json.REGISTERS)}
-HEADER = 64
-
-# The writer header: the sink's argument, then the comma state.
-PENDING_CELL = 2
-WRITER_HEADER = 16
+FILE = "json-llvm.atz"
 
 EVENTS = json.EVENTS
 SLICE_EVENTS = ["number", "string", "key"]
 INT_EVENTS = ["error", "bool"]
 # What the event type carries: the target's i32, the byte pointer type, the target's unit (the payload type of the
-# bare variants), the tuple type `(i32 tag, ptr(u8) data, i32 len, i32 value)` the event is a view of, and the
+# bare variants), the tuple type `(i32 tag, ptr(u8) data, usize len, i32 value)` the event is a view of, and the
 # byte slice constructor (the payload of number, string and key is a slice).
 EVENT_BASE = ["i32", "bool", "pu8", "unit", "pt", "slice_t", "slice_of"]
 
@@ -143,16 +135,15 @@ WRITER_PIECES = {
     "null": [],
     "bool": ["v"],
     "int": ["v"],
-    "number": ["ptr", "len"],
-    "string": ["ptr", "len"],
-    "key": ["ptr", "len"],
+    "number": ["s"],
+    "string": ["s"],
+    "key": ["s"],
     "object_begin": [],
     "object_end": [],
     "array_begin": [],
     "array_end": [],
 }
 WRITER_METHODS = list(WRITER_PIECES) + ["clear"]
-WRITER_FIELDS = ["pv", "pi32", "ppv"] + list(WRITER_PIECES)
 
 # Stage depths, as in vec.py: the dependencies are made in the const function's host body and their bodies are
 # staged there, so a body sees the host locals one lower up and module-level values two up; the setup staged in the
@@ -161,32 +152,29 @@ BODY_MOD = 2
 BODY_HOST = 1
 
 
-class _Target(TargetKind):
-    """json's module kinds: the sibling libraries, llvm's null byte pointer bound in host code."""
+class _Target(TargetLlvm):
+    """json's target: the sibling libraries, the null byte pointer bound in host code."""
 
     def imports(self, e, out):
-        super().imports(e, out, heap=True, libs=("slice", "vec"))
+        super().imports(e, out, heap=True, libs=("slice", "vec", "record"))
 
     def null_let(self, e, out, depth):
-        """In host code `depth` below the module: llvm's null byte pointer (a reference whose type must be a
-        constant there) and the pointer conversion that retags it."""
-        if self.kind == LLVM:
-            out.append(
-                e.let(
-                    "null_v",
-                    e.call(
-                        up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-                        e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
-                    ),
-                )
+        """In host code `depth` below the module: the null byte pointer (a reference whose type must be a constant
+        there) and the pointer conversion that retags it."""
+        out.append(
+            e.let(
+                "null_v",
+                e.call(
+                    up(e, e.fld(e.v("lib"), "ref_fn"), depth),
+                    e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
+                ),
             )
-            out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
+        )
+        out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
 
     def null_ptr(self, e, pu8):
         """The null byte pointer in staged code one below host code that ran `null_let`; `pu8` is the lowered
         pointer type."""
-        if self.kind == WASM:
-            return e.mb.as_(e.n(0), pu8)
         return conv(e, up(e, e.v("null_cast"), BODY_HOST), up(e, e.v("null_v"), BODY_HOST), pu8)
 
 
@@ -195,16 +183,6 @@ def _variant(e, key, type_):
         e.eval_builtin("aspect_union_variant"),
         e.rec(p("key", e.mb.as_(e.s(key), e.mb.types_constkey())), p("type", type_)),
     )
-
-
-def _pcell(e, h, slot, depth):
-    """Pointer slot `slot` of the header `h` (a ptr(void) place)."""
-    return header_cell(e, h, slot, "ppv", depth)
-
-
-def _cell(e, h, index, depth):
-    """i32 cell `index` of the header `h`."""
-    return header_cell(e, h, index, "pi32", depth)
 
 
 def _event_objs(e, x, tg):
@@ -560,7 +538,7 @@ def _fn_t(e, params, ret, depth):
 
 # ---- byte buffers and views: what json.atz touches bytes through ----
 
-BUF_FIELDS = ["pv", "pi32", "ppv", "bytes_raw", "i32", "u8"]
+BUF_FIELDS = ["bm", "i32", "u8"]
 BUF_METHODS = ["push", "clear", "pop", "len", "at", "slice"]
 BUF_KINDS = {
     "push": ("mut", "value"),
@@ -575,8 +553,8 @@ VIEW_METHODS = ["len", "at"]
 
 
 def _buffer_types(e, x):
-    """`jbuf`, a byte vec's pointer with json.atz's buffer methods (bytes as ints), and `jview`, a (pointer, length)
-    tuple with its view methods."""
+    """`jbuf`, a byte vec's mutable borrow with json.atz's buffer methods (bytes as ints, lengths and indices
+    usize), and `jview`, a (pointer, usize length) tuple with its view methods."""
     fields = [p(f, ty(e)) for f in BUF_FIELDS]
     handle_type(
         e,
@@ -587,11 +565,12 @@ def _buffer_types(e, x):
         fields,
         {},
         BUF_METHODS,
+        under="bm",
         kinds=BUF_KINDS,
     )
 
     def vec():
-        return e.mb.as_(self_v(e), e.lower(e.v("bytes_raw")))
+        return self_v(e, "bm")
 
     def buf_body(kind):
         if kind == "push":
@@ -667,55 +646,52 @@ def _buffer_types(e, x):
 
 # ---- the parser ----
 
-PARSER_FIELDS = ["pv", "pi32", "ppv", "buf", "next"]
+# The state handle's fields: the parser record's mutable borrow, the byte vec's mutable borrow and the buffer view
+# over it.
+PLACES_FIELDS = ["rm", "bm", "buf"]
 
 
-def _parser_new_body(e, tg):
-    d = BODY_MOD
-    stmts = [
-        e.let("h", tg.malloc(e, e.n(HEADER), d)),
-        e.mb.set(_pcell(e, e.v("h"), PTR_SLOT["ctx"], d), e.v("ctx")),
-        # The buffers are the parser's (freed with it): the owned vecs `bytes_new` yields are parked in the header as
-        # their under values.
-        e.let("__data", e.call(up(e, e.v("bytes_new"), d), e.tup())),
-        e.let("__stack", e.call(up(e, e.v("bytes_new"), d), e.tup())),
-        e.mb.set(
-            _pcell(e, e.v("h"), PTR_SLOT["data"], d),
-            e.call(e.fld(e.v("__data"), "forget"), e.tup()),
-        ),
-        e.mb.set(
-            _pcell(e, e.v("h"), PTR_SLOT["stack"], d),
-            e.call(e.fld(e.v("__stack"), "forget"), e.tup()),
-        ),
-    ]
-    for name, index in REGISTER_CELL.items():
-        stmts.append(e.mb.set(_cell(e, e.v("h"), index, d), e.n(json.UNREAD if name == "c" else 0)))
-    stmts.append(e.ret(e.v("h")))
-    return e.seq(*stmts)
-
-
-def _parser_free_body(e, tg):
-    d = BODY_MOD
-
-    def owned_vec(slot):
-        return e.mb.as_(
-            e.mb.as_(_pcell(e, e.v("p"), slot, d), up(e, e.v("bytes_raw"), d)),
-            up(e, e.v("bytes_own"), d),
+def _places_type(e, x):
+    """`jpt`, the parser state json.atz's `next` touches: a handle over the parser record's mutable borrow whose
+    places are the record's fields, the byte vecs viewed as buffers (`jbuf`)."""
+    places = {}
+    for name in ["ctx"] + json.REGISTERS:
+        places[name] = lambda self_as, name=name: e.fld(self_as("rm"), name)
+    for name in ["data", "stack"]:
+        places[name] = lambda self_as, name=name: e.mb.as_(
+            e.mb.as_(e.fld(self_as("rm"), name), e.lower(in_(e, "bm"))), e.lower(in_(e, "buf"))
         )
-
-    return e.seq(
-        e.seq(
-            e.let("data", owned_vec(PTR_SLOT["data"])),
-            e.let("stack", owned_vec(PTR_SLOT["stack"])),
-        ),
-        tg.free(e, e.v("p"), d),
+    handle_type(
+        e,
+        x,
+        "jpt",
+        "jpt_m",
+        "json parser state",
+        [p(f, ty(e)) for f in PLACES_FIELDS],
+        places,
+        [],
+        under="rm",
     )
 
 
-def _parser_next_body(e, tg):
+def _parser_new_body(e):
+    """The parser record over the reader's argument `ctx` (moved in), empty buffers and the start registers."""
+    d = BODY_MOD
+    fields = [
+        p("ctx", e.v("ctx")),
+        p("data", e.call(up(e, e.v("bytes_new"), d), e.tup())),
+        p("stack", e.call(up(e, e.v("bytes_new"), d), e.tup())),
+    ]
+    for name in json.REGISTERS:
+        fields.append(p(name, e.mb.as_(e.n(json.UNREAD if name == "c" else 0), up(e, e.v("i32"), d))))
+    return e.seq(e.ret(e.call(up(e, e.v("prec_new"), BODY_HOST), e.rec(*fields))))
+
+
+def _parser_next_body(e):
     d = BODY_MOD
     ops = [
         p("int", up(e, e.v("i32"), d)),
+        p("size", up(e, e.v("usize"), d)),
         p("read", up(e, e.v("read"), BODY_HOST)),
         p(
             "event",
@@ -726,66 +702,10 @@ def _parser_next_body(e, tg):
     return e.seq(e.ret(e.call(up(e, e.fld(e.v("json"), "next"), d), e.rec(*ops))))
 
 
-def _parser_setup(e, out):
-    """In the const function's host body: the parser types over the dependencies, and the events; the result
-    constant."""
-    out.append(
-        e.let(
-            "raw",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("jpt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS]),
-                ),
-                e.mb.eval_type(),
-            ),
-        )
-    )
-    out.append(
-        e.let(
-            "owned_r",
-            e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
-                e.rec(
-                    p("under", e.v("raw")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
-                    p("new", e.v("new")),
-                ),
-            ),
-        )
-    )
-    out.append(
-        tm.const_result(
-            e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
-            ("new", e.fld(e.v("owned_r"), "new")),
-            (
-                "event",
-                [("type", e.v("event_t"))] + [(kind, e.v("ev_" + kind)) for kind in EVENTS],
-            ),
-        )
-    )
-
-
-def _handle_places(e, slots, cells, vec_slots=()):
-    """The places of a handle: pointer slots (ptr(void)), i32 cells, and byte vecs in pointer slots."""
-    places = {}
-    for name, slot in slots.items():
-        places[name] = lambda self_as, slot=slot: tm.ptr_at(e, self_as("ppv"), e.n(slot))
-    for name, index in cells.items():
-        places[name] = lambda self_as, index=index: tm.ptr_at(e, self_as("pi32"), e.n(index))
-    for name, slot in vec_slots:
-        places[name] = lambda self_as, slot=slot: e.mb.as_(
-            tm.ptr_at(e, self_as("ppv"), e.n(slot)), e.lower(in_(e, "buf"))
-        )
-    return places
-
-
 def _callback_fields(e, label, callback):
     """Statements of a json const function reading its argument's `fields`: `callback` (a lowering wrapper: the reader
-    or the sink) and `namecv` (a constant string), both read before any failure leaves, so the errors of both are
-    the call's."""
+    or the sink), `namecv` (a constant string) and `ctx_t` (the type of the callback's argument), all read before any
+    failure leaves, so the errors of all are the call's."""
     c = "__jec"
 
     def callback_stmts(fail):
@@ -810,53 +730,51 @@ def _callback_fields(e, label, callback):
             ),
         ]
 
+    def ctx_stmts(fail):
+        return [
+            e.let("ctxcv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("ctx")), fail)),
+            *const_arg(e, label, e.v("ctxcv"), "type", "ctx_t", fail=fail),
+        ]
+
     return [
         tm.gather_let(e, c),
         tm.part_opt(e, c, callback, tm.bound_type(e, "wrapper"), callback_stmts),
         tm.part_opt(e, c, "namecv", cve_t(e), name_stmts),
+        tm.part_opt(e, c, "ctx_t", ty(e), ctx_stmts),
         tm.fail_gathered(e, c, tm.fail_ret(e)),
         tm.part_value(e, callback),
         tm.part_value(e, "namecv"),
+        tm.part_value(e, "ctx_t"),
     ]
 
 
-def _parser_const_fn(e, x, tg):
-    # `next` (the reader dependency) is a lowering wrapper.
-    fields = [p(f, e.mb.eval_value() if f == "next" else ty(e)) for f in PARSER_FIELDS]
-    places = _handle_places(
+def _record_of(e, label, bind, fields):
+    """Host statements binding `bind_<type|ref|mut|new|take>` to record-llvm.atz's owned record over `fields` (pairs
+    of a field name and a host expression of its type), made in the caller's context."""
+    return tm.macro_types(
         e,
-        {"ctx": PTR_SLOT["ctx"]},
-        REGISTER_CELL,
-        [("data", PTR_SLOT["data"]), ("stack", PTR_SLOT["stack"])],
-    )
-    handle_type(
-        e,
-        x,
-        "jpt",
-        "jpt_m",
-        "json parser",
-        fields,
-        places,
-        ["next"],
-        ptr_cast=e.lower(e.v("ptr_cast")),
-        kinds={"next": ("mut", "value")},
+        label,
+        e.fld(e.v("record"), "type"),
+        e.rec(p("fields", e.rec(*[p(f, e.lower(t_)) for f, t_ in fields]))),
+        bind,
+        ["type", "ref", "mut"],
+        ["new", "take"],
     )
 
-    def method_body(kind):
-        return e.call(e.lower(e.v("next")), self_v(e))
 
-    handle_methods(e, x, "jpt", "jpt_m", fields, ["next"], method_body)
-
-    parts = [
+def _arg_fields(e, label, shape):
+    """Host statements binding `fields` to the const function's argument record's fields (`shape` names them in the
+    errors)."""
+    return [
         e.let("argv", a(e, "argument")),
         e.if_only(
             e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "json.parser: argument has no value")),
+            ret_m(e, err_cve(e, loc(e), label + ": argument has no value")),
         ),
         e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v("rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "json.parser: argument must be {name, read}")),
+            ret_m(e, err_cve(e, loc(e), label + ": argument must be " + shape)),
         ),
         e.let(
             "fields",
@@ -872,30 +790,38 @@ def _parser_const_fn(e, x, tg):
                 ),
             ),
         ),
-        # The reader is called from the next dependency, so it must be a constant callable (a dependency, a function
-        # or an import): a lowering wrapper.
-        *_callback_fields(e, "json.parser", "read"),
-        e.let(
-            "name",
-            e.cat(
-                e.s("json_parser_"),
-                ident_of(
+    ]
+
+
+def _name_of(e, prefix):
+    """Host statement binding `name` to `prefix` and the identifier of the constant string `namecv`."""
+    return e.let(
+        "name",
+        e.cat(
+            e.s(prefix),
+            ident_of(
+                e,
+                bim(
                     e,
-                    bim(
-                        e,
-                        e.mb.eval_aspect_string_const(),
-                        "get",
-                        lookup_v(
-                            e,
-                            xx(e),
-                            cve_type(e, e.v("namecv")),
-                            e.mb.eval_aspect_string_const(),
-                        ),
-                        cve_value(e, e.v("namecv")),
-                    ),
+                    e.mb.eval_aspect_string_const(),
+                    "get",
+                    lookup_v(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const()),
+                    cve_value(e, e.v("namecv")),
                 ),
             ),
         ),
+    )
+
+
+def _parser_const_fn(e, x, tg):
+    _places_type(e, x)
+    label = "json.parser"
+    parts = [
+        *_arg_fields(e, label, "{name, read, ctx}"),
+        # The reader is called from the next dependency, so it must be a constant callable (a dependency, a function
+        # or an import): a lowering wrapper.
+        *_callback_fields(e, label, "read"),
+        _name_of(e, "json_parser_"),
     ]
     for name in EVENT_BASE + ["pv", "void"]:
         parts.append(e.let(name, e.lower(e.v(name))))
@@ -925,10 +851,16 @@ def _parser_const_fn(e, x, tg):
                 ),
             )
         )
-    parts.append(e.let("new_t", _fn_t(e, [e.v("pv")], e.v("pv"), 1)))
-    parts.append(e.let("free_t", _fn_t(e, [e.v("pv")], e.v("void"), 1)))
-    parts.append(e.let("next_t", _fn_t(e, [e.v("pv")], e.v("event_t"), 1)))
-    for name in ["pi32", "ppv", "bytes_raw", "u8", "ptr_cast"]:
+    # The parser: a record owning the reader's argument and the two byte vecs, with the registers.
+    parts.append(e.let("bytes_type", e.lower(e.v("bytes_type"))))
+    parts += _record_of(
+        e,
+        label,
+        "prec",
+        [("ctx", e.v("ctx_t")), ("data", e.v("bytes_type")), ("stack", e.v("bytes_type"))]
+        + [(name, e.v("i32")) for name in json.REGISTERS],
+    )
+    for name in ["bytes_mut", "u8"]:
         parts.append(e.let(name, e.lower(e.v(name))))
     parts.append(
         e.let(
@@ -936,66 +868,77 @@ def _parser_const_fn(e, x, tg):
             e.mb.as_(
                 e.call(
                     e.lower(e.fld(e.v("jbuf"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in BUF_FIELDS]),
+                    e.rec(p("bm", e.v("bytes_mut")), p("i32", e.v("i32")), p("u8", e.v("u8"))),
                 ),
                 e.mb.eval_type(),
             ),
         )
     )
-    # The handle the dependencies use for the state's places: it never calls `next`, so that field is a stand-in.
     parts.append(
         e.let(
             "places",
             e.mb.as_(
                 e.call(
                     e.lower(e.fld(e.v("jpt"), "new")),
-                    # `next` is not made yet (its body reads these places): a stand-in wrapper, never called.
-                    e.rec(
-                        *[p(f, e.v(f)) for f in PARSER_FIELDS if f != "next"],
-                        p("next", lower_wrap(e, e.v("pv"))),
-                    ),
+                    e.rec(p("rm", e.v("prec_mut")), p("bm", e.v("bytes_mut")), p("buf", e.v("buf"))),
                 ),
                 e.mb.eval_type(),
             ),
         )
     )
-    _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _parser_new_body(e, tg))
-    _dep(e, parts, "name", "free", e.v("free_t"), ["p"], _parser_free_body(e, tg))
-    _dep(e, parts, "name", "next", e.v("next_t"), ["p"], _parser_next_body(e, tg))
-    _parser_setup(e, parts)
+    parts.append(e.let("new_t", _fn_t(e, [e.v("ctx_t")], e.v("prec_type"), 1)))
+    parts.append(e.let("next_t", _fn_t(e, [e.v("prec_mut")], e.v("event_t"), 1)))
+    _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _parser_new_body(e))
+    _dep(e, parts, "name", "next", e.v("next_t"), ["p"], _parser_next_body(e))
+    parts.append(
+        tm.const_result(
+            e,
+            *[(f, e.v("prec_" + f)) for f in ["type", "ref", "mut"]],
+            ("new", e.v("new")),
+            ("next", e.v("next")),
+            (
+                "event",
+                [("type", e.v("event_t"))] + [(kind, e.v("ev_" + kind)) for kind in EVENTS],
+            ),
+        )
+    )
     const_fn(
         e,
         x,
         "parser_b",
-        "json.parser",
+        label,
         body(e, *parts),
-        result=owned_result(
-            ("raw", "type"),
+        result=owner_result(
             ("new", "wrapper"),
+            ("next", "wrapper"),
             (
                 "event",
                 ("rec", [("type", "type")] + [(kind, "wrapper") for kind in EVENTS]),
             ),
         ),
-        arg=("rec", [("name", "str"), ("read", "wrapper")]),
+        arg=("rec", [("name", "str"), ("read", "wrapper"), ("ctx", "type")]),
     )
 
 
 # ---- the writer ----
 
 
-def _writer_piece_body(e, tg, piece):
+def _writer_piece_body(e, piece):
     d = BODY_MOD
+    if piece == "clear":
+        return e.mb.set(e.fld(e.v("w"), "pending"), e.mb.as_(e.n(0), up(e, e.v("i32"), d)))
     ops = [
         p("write", up(e, e.v("write"), BODY_HOST)),
-        p("w", e.mb.as_(e.v("w"), up(e, e.v("places"), BODY_HOST))),
+        p("w", e.v("w")),
     ]
     params = WRITER_PIECES[piece]
     if piece != "bool" and params:
         ops.append(p("int", up(e, e.v("i32"), d)))
+    if params == ["s"]:
+        ops.append(p("size", up(e, e.v("usize"), d)))
     if params == ["v"]:
         ops.append(p("value", e.v("v")))
-    if params != ["ptr", "len"]:
+    if params != ["s"]:
         return e.call(up(e, e.fld(e.v("json"), "write_" + piece), d), e.rec(*ops))
     # The view is bound first: json.atz splices `s` wherever it touches the bytes, so it must carry no code.
     ops.append(p("s", e.v("sv")))
@@ -1004,7 +947,7 @@ def _writer_piece_body(e, tg, piece):
         e.let(
             "sv",
             e.mb.as_(
-                e.mb.as_(e.tup(e.v("ptr"), e.v("len")), up(e, e.v("pt2"), d)),
+                e.mb.as_(e.tup(e.fld(e.v("s"), "data"), e.fld(e.v("s"), "len")), up(e, e.v("pt2"), d)),
                 up(e, e.v("view"), BODY_HOST),
             ),
         ),
@@ -1012,156 +955,29 @@ def _writer_piece_body(e, tg, piece):
     )
 
 
-def _writer_new_body(e, tg):
-    d = BODY_MOD
+def _writer_new_body(e):
+    """The writer record over the sink's argument `ctx` (moved in), no comma due."""
     return e.seq(
-        e.let("h", tg.malloc(e, e.n(WRITER_HEADER), d)),
-        e.mb.set(_pcell(e, e.v("h"), 0, d), e.v("ctx")),
-        e.mb.set(_cell(e, e.v("h"), PENDING_CELL, d), e.n(0)),
-        e.ret(e.v("h")),
-    )
-
-
-def _writer_setup(e, out):
-    """In the const function's host body: the writer types over the dependencies; the result constant."""
-    out.append(
-        e.let(
-            "raw",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("jwt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in WRITER_FIELDS]),
-                ),
-                e.mb.eval_type(),
-            ),
-        )
-    )
-    out.append(
-        e.let(
-            "owned_r",
+        e.ret(
             e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
-                e.rec(
-                    p("under", e.v("raw")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
-                    p("new", e.v("new")),
-                ),
-            ),
-        )
-    )
-    out.append(
-        tm.const_result(
-            e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
-            ("new", e.fld(e.v("owned_r"), "new")),
+                up(e, e.v("wrec_new"), BODY_HOST),
+                e.rec(p("ctx", e.v("ctx")), p("pending", e.mb.as_(e.n(0), up(e, e.v("i32"), BODY_MOD)))),
+            )
         )
     )
 
 
 def _writer_const_fn(e, x, tg):
-    # The writer pieces are dependencies: lowering wrappers.
-    fields = [p(f, e.mb.eval_value() if f in WRITER_PIECES else ty(e)) for f in WRITER_FIELDS]
-    places = _handle_places(e, {"ctx": 0}, {"pending": PENDING_CELL})
-    handle_type(
-        e,
-        x,
-        "jwt",
-        "jwt_m",
-        "json writer",
-        fields,
-        places,
-        WRITER_METHODS,
-        ptr_cast=e.lower(e.v("ptr_cast")),
-        kinds={m: ("mut", "value") for m in WRITER_METHODS},
-    )
-
-    def method_body(kind):
-        if kind == "clear":
-            return e.mb.set(
-                tm.ptr_at(
-                    e,
-                    conv(e, e.lower(e.v("ptr_cast")), self_v(e), e.lower(e.v("pi32"))),
-                    e.n(PENDING_CELL),
-                ),
-                e.n(0),
-            )
-        params = WRITER_PIECES[kind]
-        dep = e.lower(e.v(kind))
-        if not params:
-            return e.call(dep, self_v(e))
-        if params == ["v"]:
-            return e.call(dep, e.tup(self_v(e), graft(e, a(e, "argument"))))
-        return e.seq(
-            e.let("s", graft(e, a(e, "argument"))),
-            e.call(dep, e.tup(self_v(e), e.fld(e.v("s"), "data"), e.fld(e.v("s"), "len"))),
-        )
-
-    handle_methods(
-        e,
-        x,
-        "jwt",
-        "jwt_m",
-        fields,
-        WRITER_METHODS,
-        method_body,
-        prelude=lambda: [e.let("ptr_cast", e.lower(e.v("ptr_cast")))],
-    )
-
+    label = "json.writer"
     parts = [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "json.writer: argument has no value")),
-        ),
-        e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
-        e.if_only(
-            e.not_(e.fld(e.v("rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "json.writer: argument must be {name, write}")),
-        ),
-        e.let(
-            "fields",
-            bim(
-                e,
-                asp_iface(e, "record"),
-                "take_fields",
-                e.fld(e.v("rk"), "value"),
-                e.rec(
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("value", cve_value(e, e.v("argv"))),
-                ),
-            ),
-        ),
-        *_callback_fields(e, "json.writer", "write"),
-        e.let(
-            "name",
-            e.cat(
-                e.s("json_writer_"),
-                ident_of(
-                    e,
-                    bim(
-                        e,
-                        e.mb.eval_aspect_string_const(),
-                        "get",
-                        lookup_v(
-                            e,
-                            xx(e),
-                            cve_type(e, e.v("namecv")),
-                            e.mb.eval_aspect_string_const(),
-                        ),
-                        cve_value(e, e.v("namecv")),
-                    ),
-                ),
-            ),
-        ),
+        *_arg_fields(e, label, "{name, write, ctx}"),
+        *_callback_fields(e, label, "write"),
+        _name_of(e, "json_writer_"),
     ]
-    for name in ["pv", "pu8", "i32", "bool", "void", "ptr_cast"]:
+    for name in ["pv", "pu8", "i32", "bool", "void", "pt2", "slice_t"]:
         parts.append(e.let(name, e.lower(e.v(name))))
-    parts.append(e.let("new_t", _fn_t(e, [e.v("pv")], e.v("pv"), 1)))
-    parts.append(e.let("w_t", _fn_t(e, [e.v("pv")], e.v("void"), 1)))
-    for name in ["pi32", "ppv", "pt2"]:
-        parts.append(e.let(name, e.lower(e.v(name))))
+    # The writer: a record owning the sink's argument, with the comma state.
+    parts += _record_of(e, label, "wrec", [("ctx", e.v("ctx_t")), ("pending", e.v("i32"))])
     parts.append(
         e.let(
             "view",
@@ -1174,175 +990,219 @@ def _writer_const_fn(e, x, tg):
             ),
         )
     )
-    # The handle the dependencies use for the state's places: it never calls the pieces, so those are stand-ins.
-    parts.append(
-        e.let(
-            "places",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("jwt"), "new")),
-                    # The pieces are not made yet (their bodies read these places): stand-in wrappers, never called.
-                    e.rec(
-                        *[p(f, e.v(f)) for f in ["pv", "pi32", "ppv"]],
-                        *[p(k, lower_wrap(e, e.v("pv"))) for k in WRITER_PIECES],
-                    ),
-                ),
-                e.mb.eval_type(),
-            ),
-        )
+    piece_t = {
+        0: [],
+        "v": [e.v("i32")],
+        "b": [e.v("bool")],
+        "s": [e.v("slice_t")],
+    }
+    _dep(e, parts, "name", "new", _fn_t(e, [e.v("ctx_t")], e.v("wrec_type"), 1), ["ctx"], _writer_new_body(e))
+    # the sink's argument back out of the writer, consuming it (record-llvm.atz's `take`)
+    _dep(
+        e,
+        parts,
+        "name",
+        "into",
+        _fn_t(e, [e.v("wrec_type")], e.v("ctx_t"), 1),
+        ["w"],
+        e.seq(e.ret(e.call(up(e, e.v("wrec_take"), BODY_HOST), e.tup(e.v("w"), e.s("ctx"))))),
     )
-    parts.append(e.let("wi_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 1)))
-    parts.append(e.let("wb_t", _fn_t(e, [e.v("pv"), e.v("bool")], e.v("void"), 1)))
-    parts.append(e.let("ws_t", _fn_t(e, [e.v("pv"), e.v("pu8"), e.v("i32")], e.v("void"), 1)))
-    _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _writer_new_body(e, tg))
-    _dep(e, parts, "name", "free", e.v("w_t"), ["w"], tg.free(e, e.v("w"), BODY_MOD))
-    for piece, params in WRITER_PIECES.items():
-        fn_t = "wb_t" if piece == "bool" else {0: "w_t", 1: "wi_t", 2: "ws_t"}[len(params)]
+    for piece in WRITER_METHODS:
+        params = WRITER_PIECES.get(piece, [])
+        kind = "b" if piece == "bool" else (params[0] if params else 0)
         _dep(
             e,
             parts,
             "name",
             piece,
-            e.v(fn_t),
+            _fn_t(e, [e.v("wrec_mut")] + piece_t[kind], e.v("void"), 1),
             ["w"] + params,
-            _writer_piece_body(e, tg, piece),
+            _writer_piece_body(e, piece),
         )
-    _writer_setup(e, parts)
+    parts.append(
+        tm.const_result(
+            e,
+            *[(f, e.v("wrec_" + f)) for f in ["type", "ref", "mut"]],
+            ("new", e.v("new")),
+            ("into", e.v("into")),
+            *[(m, e.v(m)) for m in WRITER_METHODS],
+        )
+    )
     const_fn(
         e,
         x,
         "writer_b",
-        "json.writer",
+        label,
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
-        arg=("rec", [("name", "str"), ("write", "wrapper")]),
+        result=owner_result(("new", "wrapper"), ("into", "wrapper"), *[(m, "wrapper") for m in WRITER_METHODS]),
+        arg=("rec", [("name", "str"), ("write", "wrapper"), ("ctx", "type")]),
     )
 
 
-# ---- a reader over memory and a sink into a vec ----
-
-SR_LEN_CELL = 2
-SR_POS_CELL = 3
-SR_HEADER = 16
+# ---- a parser over a byte vec and a writer into one ----
 
 
-def _readers(e, x, tg):
-    """The slice reader and vec writer dependencies, module-level values (their bodies see the module one up)."""
+# What the inner module (the definitions) yields to the outer one.
+INNER_EXPORTS = [
+    "lib",
+    "lifetimes",
+    "parser",
+    "writer",
+    "read_t",
+    "write_t",
+    "usize",
+    "bytes_type",
+    "bytes_ref",
+    "src_type",
+    "src_new",
+    "json_slice_reader_read",
+    "json_vec_writer_write",
+]
+
+
+def _readers(e, x):
+    """The slice reader's state (a record) and the slice reader and vec sink dependencies (their bodies see the
+    module one up)."""
     d = 1
 
     def dep(name, fn_t, params, fbody):
         lib_func_dep(e, x, "lib", name, params, e.v(fn_t), fbody)
 
-    x.append(e.let("sr_new_t", _fn_t(e, [e.v("pu8"), e.v("i32")], e.v("pv"), 0)))
-    x.append(e.let("sr_free_t", _fn_t(e, [e.v("pv")], e.v("void"), 0)))
+    # the slice reader's state: the bytes' pointer, their length and the position read up to
+    x.append(
+        e.let(
+            "src",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(p("fields", e.rec(p("data", e.v("pu8")), p("len", e.v("usize")), p("pos", e.v("usize"))))),
+            ),
+        )
+    )
+    for f in ["type", "mut", "new"]:
+        x.append(e.let("src_" + f, e.fld(e.v("src"), f)))
+    x.append(e.let("sr_read_t", _fn_t(e, [e.v("src_mut")], e.v("i32"), 0)))
+    x.append(e.let("vw_write_t", _fn_t(e, [e.v("bytes_mut"), e.v("i32")], e.v("void"), 0)))
     dep(
         "json_slice_reader_read",
-        "read_t",
+        "sr_read_t",
         ["r"],
         e.seq(
             e.let("b", e.mb.as_(e.n(-1), up(e, e.v("i32"), d))),
             e.if_only(
-                e.mb.operator_lt(
-                    _cell(e, e.v("r"), SR_POS_CELL, d),
-                    _cell(e, e.v("r"), SR_LEN_CELL, d),
-                ),
+                e.mb.operator_lt(e.fld(e.v("r"), "pos"), e.fld(e.v("r"), "len")),
                 e.seq(
                     e.mb.set(
                         e.v("b"),
                         e.mb.as_(
-                            tm.ptr_at(
-                                e,
-                                conv(
-                                    e,
-                                    up(e, e.v("ptr_cast"), d),
-                                    _pcell(e, e.v("r"), 0, d),
-                                    up(e, e.v("pu8"), d),
-                                ),
-                                _cell(e, e.v("r"), SR_POS_CELL, d),
-                            ),
+                            tm.ptr_at(e, e.fld(e.v("r"), "data"), e.fld(e.v("r"), "pos")),
                             up(e, e.v("i32"), d),
                         ),
                     ),
-                    e.mb.set(
-                        _cell(e, e.v("r"), SR_POS_CELL, d),
-                        e.mb.operator_add(_cell(e, e.v("r"), SR_POS_CELL, d), e.n(1)),
-                    ),
+                    e.mb.set(e.fld(e.v("r"), "pos"), e.mb.operator_add(e.fld(e.v("r"), "pos"), e.n(1))),
                 ),
             ),
             e.ret(e.v("b")),
         ),
     )
     dep(
-        "json_slice_reader_new",
-        "sr_new_t",
-        ["ptr", "len"],
-        e.seq(
-            e.let("r", tg.malloc(e, e.n(SR_HEADER), d)),
-            e.mb.set(
-                _pcell(e, e.v("r"), 0, d),
-                conv(e, up(e, e.v("ptr_cast"), d), e.v("ptr"), up(e, e.v("pv"), d)),
-            ),
-            e.mb.set(_cell(e, e.v("r"), SR_LEN_CELL, d), e.v("len")),
-            e.mb.set(_cell(e, e.v("r"), SR_POS_CELL, d), e.n(0)),
-            e.ret(e.v("r")),
-        ),
-    )
-    dep("json_slice_reader_free", "sr_free_t", ["r"], tg.free(e, e.v("r"), d))
-    dep(
         "json_vec_writer_write",
-        "write_t",
+        "vw_write_t",
         ["v", "b"],
-        e.call(
-            e.fld(e.mb.as_(e.v("v"), up(e, e.v("bytes_raw"), d)), "push"),
-            e.call(e.fld(e.v("b"), "wrap"), up(e, e.v("u8"), d)),
-        ),
+        e.call(e.fld(e.v("v"), "push"), e.call(e.fld(e.v("b"), "wrap"), up(e, e.v("u8"), d))),
     )
+
+
+def _over_bytes(e, x):
+    """In the outer module (the inner one's exports bound): the parser over the slice reader with its lifetime function
+    over a byte vec's shared borrow, and the writer into a byte vec."""
     x.append(
         e.let(
-            "slice_reader",
-            e.rec(
-                p("read", e.v("json_slice_reader_read")),
-                p("new", e.v("json_slice_reader_new")),
-                p("free", e.v("json_slice_reader_free")),
+            "bp",
+            e.call(
+                e.v("parser"),
+                e.rec(p("name", e.s("bytes")), p("read", e.v("json_slice_reader_read")), p("ctx", e.v("src_type"))),
             ),
         )
     )
-    x.append(e.let("vec_writer", e.rec(p("write", e.v("json_vec_writer_write")))))
+    for f in ["type", "new"]:
+        x.append(e.let("bp_" + f, e.fld(e.v("bp"), f)))
+    # the parser over a byte vec's shared borrow: the result holds the loan, so the vec outlives the parser and stays
+    # unchanged while it reads
+    x.extend(
+        lifetime_func_deps(
+            e,
+            e.v("lib"),
+            e.v("lifetimes"),
+            "json_bytes_parser_of",
+            ["text"],
+            ["bytes_ref"],
+            "bp_type",
+            e.seq(
+                e.ret(
+                    e.call(
+                        e.lower(e.v("bp_new")),
+                        e.call(
+                            e.lower(e.v("src_new")),
+                            e.rec(
+                                p("data", e.fld(e.call(e.fld(e.v("text"), "slice"), e.tup()), "data")),
+                                p("len", e.fld(e.v("text"), "len")),
+                                p("pos", e.mb.as_(e.n(0), e.lower(e.v("usize")))),
+                            ),
+                        ),
+                    )
+                )
+            ),
+        )
+    )
+    x.append(
+        e.let(
+            "bytes_parser",
+            e.rec(
+                *[p(f, e.fld(e.v("bp"), f)) for f in ["type", "ref", "mut", "next", "event"]],
+                p("new", e.v("json_bytes_parser_of")),
+            ),
+        )
+    )
+    x.append(
+        e.let(
+            "vec_writer",
+            e.call(
+                e.v("writer"),
+                e.rec(p("name", e.s("vec")), p("write", e.v("json_vec_writer_write")), p("ctx", e.v("bytes_type"))),
+            ),
+        )
+    )
 
 
-def module(e, kind):
-    tg = _Target(kind)
+def module(e):
+    tg = _Target()
     x = []
     tg.imports(e, x)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("json", e.import_local("json", json.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    for prim in ["i32", "u8", "void", "unit"]:
+    for prim in ["i32", "usize", "u8", "void", "unit"]:
         x.append(e.let(prim, e.fld(e.v("lib"), prim)))
     x.append(e.let("bool", e.fld(e.v("lib"), "i1")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
-    x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
     x.append(e.let("pu8", e.call(e.fld(e.v("lib"), "ptr"), e.v("u8"))))
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
-    x.append(e.let("ptr_to_int", e.fld(e.v("lib"), "ptr_to_int")))
-    x.append(e.let("i64", e.fld(e.v("lib"), "i64")))
     x.append(
         e.let(
             "pt",
             e.call(
                 e.fld(e.v("lib"), "tuple"),
-                e.tup(e.v("i32"), e.v("pu8"), e.v("i32"), e.v("i32")),
+                e.tup(e.v("i32"), e.v("pu8"), e.v("usize"), e.v("i32")),
             ),
         )
     )
-    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("i32")))))
+    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("usize")))))
     x.append(e.let("read_t", _fn_t(e, [e.v("pv")], e.v("i32"), 0)))
     x.append(e.let("write_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 0)))
     x.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v("u8"))))
-    for f in ["type", "own", "raw", "new"]:
+    for f in ["type", "ref", "mut", "new"]:
         x.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
     x.append(e.let("slice_r", e.call(e.fld(e.v("slice"), "type"), e.v("u8"))))
     x.append(e.let("slice_t", e.fld(e.v("slice_r"), "type")))
@@ -1351,16 +1211,19 @@ def module(e, kind):
     _buffer_types(e, x)
     _parser_const_fn(e, x, tg)
     _writer_const_fn(e, x, tg)
-    _readers(e, x, tg)
     x.append(e.finish(e.v("d")))
-    x.append(
-        e.ret(
-            e.rec(
-                p("parser", e.fld(e.v("parser_b"), "func")),
-                p("writer", e.fld(e.v("writer_b"), "func")),
-                *[p(n, e.v(n)) for n in ["read_t", "write_t", "slice_reader", "vec_writer"]],
-            )
-        )
+    _readers(e, x)
+    x.append(e.let("parser", e.fld(e.v("parser_b"), "func")))
+    x.append(e.let("writer", e.fld(e.v("writer_b"), "func")))
+    x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in INNER_EXPORTS])))
+    # The const functions are called on the module's own readers and sinks one stage later, as an importer would.
+    x2 = [e.let("k1", e.lower(e.mb.seq(x)))]
+    for n in INNER_EXPORTS:
+        x2.append(e.let(n, e.fld(e.v("k1"), n)))
+    _over_bytes(e, x2)
+    # every dependency the module's own parsers and writers made compiles (llvm.atz's `deps_check`)
+    x2.append(e.call(e.fld(e.v("lib"), "deps_check"), e.tup()))
+    x2.append(
+        e.ret(e.rec(*[p(n, e.v(n)) for n in ["parser", "writer", "read_t", "write_t", "bytes_parser", "vec_writer"]]))
     )
-
-    return x
+    return x2

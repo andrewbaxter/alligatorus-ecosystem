@@ -8,20 +8,20 @@ variants keyed by name; a variant without a payload carries `undefined`), so str
 other and themselves. On a graph `g`:
 - `g.model(())` is the model; `g.type(handle)` the js type of a declared type;
 - `g.type_of(ref)` the js type of any ref: `bool`; `number` for ints of up to 32 bits and floats, `bigint` for
-  64-bit ints (js's two numbers); `string`; `bytes`, js.atz's `uint8array`; `js.array` of the element for lists; the tagged union of
-  `some` and `none` (`undefined`) for options; and for maps a js `Map` (`g.map(ref)`);
-- `g.map(ref)` the map of a map ref: `type()`, `entry()`, `new()`, `entries()` (an object), `type` a declared `Map` object type (one per map
-  ref text: `m.size`, `m.get(k)` the untagged union of `some` (the value) and `none` (`undefined`), `m.set((k, v))`,
-  `m.has(k)`, `m.delete(k)`), `new` its constructor (`new Map()`, a declaration value), `entries` the function
-  `Array.from` over it (its entries as an array of `entry`, a record of the key at 0 and the value at 1: the js
-  pair `[k, v]`); map keys must be bools, ints, floats or strings (a js Map compares any other key by identity, not
-  by value: such a model is refused);
+  64-bit ints (js's two numbers); `string`; `bytes`, js.atz's `uint8array`; `js.array` of the element for lists; the
+  tagged union of `some` and `none` (`undefined`) for options; and for maps a js `Map` (`g.map(ref)`);
+- `g.map(ref)` the map of a map ref: `type()`, `entry()`, `new()`, `entries()` (an object), `type` a declared `Map`
+  object type (one per map ref text: `m.size`, `m.get(k)` the untagged union of `some` (the value) and `none`
+  (`undefined`), `m.set((k, v))`, `m.has(k)`, `m.delete(k)`), `new` its constructor (`new Map()`, a declaration value),
+  `entries` the function `Array.from` over it (its entries as an array of `entry`, a record of the key at 0 and the
+  value at 1: the js pair `[k, v]`); map keys must be bools, ints, floats or strings (a js Map compares any other key by
+  identity, not by value: such a model is refused);
 - `g.ctor(variant)` the constructor of a union variant (a declaration value: lowered into a body it is callable over
   the payload, `()` for a variant without one), `g.variant_type(variant)` its callable type, `g.union_of(variant)`
   the variant's union type.
 
-`make((g, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `g` and `variant` constants,
-`payload` the payload code value; the result is typed by the variant's union.
+`make((g, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `g` and
+`variant` constants, `payload` the payload code value; the result is typed by the variant's union.
 
 A model this target cannot express (a map keyed by anything but a bool, int, float or string) panics in `build`, as
 the model's own misuse does.

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/box-test-err-shared-set.atz",
+  "mode": "build_fail"
+}

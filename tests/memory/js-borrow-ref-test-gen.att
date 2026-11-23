@@ -1,0 +1,19 @@
+{
+  "module": "../../code/memory/js-borrow-ref-test-gen.atz",
+  "mode": "build",
+  "files": {
+    "frames.json": [
+      "frames.json"
+    ],
+    "main.js": [
+      "main.js"
+    ],
+    "main.js.map": [
+      "main.js.map"
+    ]
+  },
+  "check": [
+    "sh",
+    "js-borrow-ref-test-gen.sh"
+  ]
+}

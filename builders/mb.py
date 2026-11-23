@@ -78,11 +78,6 @@ class Mb:
         """`entries`: list of (key expr, value expr)."""
         return self._node("import", self.record(entries))
 
-    def import_override(self, body):
-        """`import_override body`: a block statement; imports evaluated after it in the enclosing block pass
-        through `body`, a function of the current `import_request` (`arg`) returning the request to use."""
-        return self._node("import_override", body)
-
     def loop(self, body):
         return self._node("loop", body)
 
@@ -241,6 +236,21 @@ class Mb:
     def eval_aspect_initial_bind(self):
         return self.builtin("eval", "aspect_initial_bind")
 
+    def eval_aspect_reference(self):
+        return self.builtin("eval", "aspect_reference")
+
+    def eval_aspect_reference_id(self):
+        return self.builtin("eval", "aspect_reference_id")
+
+    def eval_reference_kind_ref(self):
+        return self.call(self.builtin("eval", "reference_kind_ref"), self.tuple_of())
+
+    def eval_reference_kind_mut(self):
+        return self.call(self.builtin("eval", "reference_kind_mut"), self.tuple_of())
+
+    def types_reference_kind_mut(self):
+        return self.builtin("types", "reference_kind_mut")
+
     def eval_binding_slot(self):
         return self.builtin("eval", "binding_slot")
 
@@ -271,9 +281,6 @@ class Mb:
     def eval_aspect_consume_dynamic_id(self):
         return self.builtin("eval", "aspect_consume_dynamic_id")
 
-    def eval_aspect_dynamic_id(self):
-        return self.builtin("eval", "aspect_dynamic_id")
-
     def eval_aspect_bind_dynamic_id(self):
         return self.builtin("eval", "aspect_bind_dynamic_id")
 
@@ -292,6 +299,9 @@ class Mb:
     def types_exit_value(self):
         return self.builtin("types", "exit_value")
 
+    def eval_type_merge_default(self):
+        return self.builtin("eval", "type_merge_default")
+
     def eval_lower_empty(self):
         return self.builtin("eval", "lower_empty")
 
@@ -300,6 +310,12 @@ class Mb:
 
     def eval_bind_result(self):
         return self.builtin("eval", "bind_result")
+
+    def eval_initial_bind_result(self):
+        return self.builtin("eval", "initial_bind_result")
+
+    def types_initial_bind_result(self):
+        return self.builtin("types", "initial_bind_result")
 
     def eval_codevalue(self):
         return self.builtin("eval", "codevalue")

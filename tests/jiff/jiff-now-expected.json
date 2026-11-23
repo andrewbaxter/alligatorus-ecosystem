@@ -24,12 +24,12 @@
     "text": ""
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok UTC +00 +00 +00",
      "system": "UTC",
      "zoned_at": "2023-11-14T22:13:20+00:00[UTC]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok UTC +00 +00 +00",
      "system": "UTC",
      "zoned_at": "2023-11-14T22:13:20+00:00[UTC]"
@@ -47,12 +47,12 @@
     "text": "America/New_York"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok America/New_York -05 -05 -04",
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok America/New_York -05 -05 -04",
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
@@ -70,12 +70,12 @@
     "text": ":America/New_York"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok America/New_York -05 -05 -04",
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok America/New_York -05 -05 -04",
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
@@ -93,12 +93,12 @@
     "text": "EST5EDT,M3.2.0,M11.1.0"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok EST5EDT,M3.2.0,M11.1.0 -05 -05 -04",
      "system": "EST5EDT,M3.2.0,M11.1.0",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok EST5EDT,M3.2.0,M11.1.0 -05 -05 -04",
      "system": "EST5EDT,M3.2.0,M11.1.0",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -116,12 +116,12 @@
     "text": "<+0330>-3:30"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok <+0330>-3:30 +03:30 +03:30 +03:30",
      "system": "<+0330>-3:30",
      "zoned_at": "2023-11-15T01:43:20+03:30[+03:30]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok <+0330>-3:30 +03:30 +03:30 +03:30",
      "system": "<+0330>-3:30",
      "zoned_at": "2023-11-15T01:43:20+03:30[+03:30]"
@@ -139,12 +139,12 @@
     "text": "/usr/share/zoneinfo/Europe/Paris"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok Europe/Paris +01 +01 +02",
      "system": "Europe/Paris",
      "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Paris]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok Europe/Paris +01 +01 +02",
      "system": "Europe/Paris",
      "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Paris]"
@@ -162,12 +162,12 @@
     "text": ":/usr/share/zoneinfo/Asia/Kolkata"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok Asia/Kolkata +05:30 +05:30 +05:30",
      "system": "Asia/Kolkata",
      "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Kolkata]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok Asia/Kolkata +05:30 +05:30 +05:30",
      "system": "Asia/Kolkata",
      "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Kolkata]"
@@ -185,12 +185,12 @@
     "text": "Not/A_Zone"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
@@ -208,12 +208,12 @@
     "text": ":/nonexistent/zone/file"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
@@ -231,12 +231,12 @@
     "text": "{dir}/unnamed"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -254,12 +254,12 @@
     "text": ":{dir}/unnamed"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -277,12 +277,12 @@
     "text": "{dir}/link"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok Asia/Tokyo +09 +09 +09",
      "system": "Asia/Tokyo",
      "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Tokyo]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -300,12 +300,12 @@
     "text": "{dir}/link_unnamed"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32-unknown-wasi": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -323,12 +323,12 @@
     "hex": "ff"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "err tz_system_failed_posix_tz_and_utf8",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": null,
+    "wasm32-unknown-wasi": null,
     "js": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
@@ -342,12 +342,12 @@
     "hex": "3aff"
    },
    "expect": {
-    "llvm": {
+    "x86_64-unknown-linux-gnu": {
      "try_system": "err tz_system_failed_posix_tz_and_utf8",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": null,
+    "wasm32-unknown-wasi": null,
     "js": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",

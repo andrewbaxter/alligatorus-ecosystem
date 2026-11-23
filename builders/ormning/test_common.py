@@ -99,7 +99,10 @@ def bound(self, b):
 def fn(self, name, args):
     """A call of a helpers.rs function (sqlite, pg)."""
     e = self.e
-    f = lambda: self.lib("fns", name)
+
+    def f():
+        return self.lib("fns", name)
+
     if name in ("max", "min", "sum", "avg", "count", "count_distinct", "length", "abs", "as_utc"):
         return e.call(f(), self.expr(args[0]))
     if name in ("row_number", "rank", "dense_rank"):

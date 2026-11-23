@@ -1,4 +1,4 @@
-"""Helpers shared by the target ecosystem modules (llvm, wat, wasi, js, glsl, webidl, ...)."""
+"""Helpers shared by the target ecosystem modules (llvm, wasi, js, glsl, webidl, ...)."""
 
 from . import fails
 from . import fails as fails_mod
@@ -40,10 +40,6 @@ def host_cve(e, staged):
     return must_ok(e, const_eval_in(e, xx(e), loc(e), staged))
 
 
-def str_cve(e, str_expr):
-    return host_cve(e, e.stage(e.lower(str_expr)))
-
-
 def graft(e, cv):
     return e.mb.graft(cv)
 
@@ -63,6 +59,25 @@ def keys_joined(e, keys, sep):
             e.mb.return_to("__kj", e.join(e.v("__kjt"), sep)),
         ),
     )
+
+
+def sys_raw(e, value, key):
+    """`value.[raw_key]()`: the plain under of a reference to an owned thing (destructor-sys.atz's `raw` field, by
+    its key `key`, an expression for destructor-sys's `raw_key` at the use's level): sys layers only."""
+    return e.call(e.mb.field(value, key), e.tup())
+
+
+def sys_forget(e, value, key):
+    """`value.[forget_key]()`: an owned binding's plain under value, the binding marked moved (destructor-sys.atz's
+    `forget` field, by its key `key`, an expression for destructor-sys's `forget_key`): sys layers only."""
+    return e.call(e.mb.field(value, key), e.tup())
+
+
+def sys_unchecked(e, lifetimes, borrow_t):
+    """Host expression: the unchecked type over the borrow type `borrow_t` (lifetimes-sys.atz's `lbun`, `lifetimes`
+    an expression for the imported lifetimes-sys module): casting a plain value of the borrow's under type (one that
+    does not drop) to it yields the borrow as a fresh root. Sys layers only: a pointer a foreign library hands out."""
+    return e.mb.as_(e.call(e.fld(lifetimes, "lbun_new"), e.rec(p("lb", borrow_t))), e.mb.eval_type())
 
 
 def key_eq(e, key, name):
@@ -172,6 +187,15 @@ def member_find(e, members, elem_t, key_of, key):
             e.mb.return_to("__mf", e.opt_none(out_t)),
         ),
     )
+
+
+def find_in(e, list_, typ, bind, var, match):
+    """Statements binding `bind.r` to the element of `list_` (of the type `typ()` builds, bound to `var`) satisfying
+    `match(var)`, an option (the last such element when several do)."""
+    return [
+        e.let(bind, e.rec(p("r", e.opt_none(typ())))),
+        e.foreach(list_, var, e.if_only(match(e.v(var)), e.mb.set(e.fld(e.v(bind), "r"), e.opt_some(typ(), e.v(var))))),
+    ]
 
 
 def any_of(e, list_, var, cond, lbl):
@@ -600,7 +624,8 @@ def cast_parts_deferred(e, operand, push_value):
     """Statements of a register target's `h_cast_parts` (in a host function declaring `list(expr_err)`, binding
     `out`, `own` and `held`): each part of `parts` converted to its slot's type (a held part cast as a value, a slot
     part made an operand by `operand(type, cv)`), all of them before any is read, so every part's errors are
-    thrown together; then their code appended in order and each slot part's value given to `push_value(cv)`."""
+    thrown together; then their code appended in order and each slot part's value taken by the composite
+    (`taken_whole`) and given to `push_value(cv)`."""
     key = e.fld(e.v("en"), "key")
     return [
         e.let("__ec", e.call(errs_fn(e, "collector"), e.tup())),
@@ -646,7 +671,10 @@ def cast_parts_deferred(e, operand, push_value):
             e.seq(
                 e.let("v", must_ok(e, e.call_m(e.v("__pr"), "get", key))),
                 append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                e.if_only(e.not_(e.call_m(e.v("held"), "has", key)), push_value(e.v("v"))),
+                e.if_only(
+                    e.not_(e.call_m(e.v("held"), "has", key)),
+                    e.seq(*taken_whole(e, e.v("v"), lambda errs: fail_errs(e, errs)), push_value(e.v("v"))),
+                ),
             ),
         ),
     ]
@@ -693,10 +721,9 @@ def xx(e):
     return e.fld(e.v("arg"), "xx")
 
 
-def scope_body(e):
-    """The identity of the function body the hook's context is in (`eval.scope_body`): one per body, kept by its
-    branches."""
-    return e.call(e.eval_builtin("scope_body"), xx(e))
+def fork_inner(e, iface, inner):
+    """Calls `fork` of the binding interface `iface` on `inner` (`fork` takes `()`)."""
+    return bim0(e, iface, "fork", inner)
 
 
 def loc(e):
@@ -721,6 +748,24 @@ def reinterpret(e, value, obj):
 
 def push(e, list_, element):
     return e.push(list_, element)
+
+
+def ustr(e, ubytes_, what):
+    """The string of json-dynamic.atz's unsigned bytes `ubytes_` (a key's or a string's), each byte wrapped back; not
+    UTF-8 panics (`what`: the module's name)."""
+    return e.seq(
+        e.let("__sb", e.list_new(e.mb.types_byte())),
+        e.foreach(ubytes_, "__ub", e.push(e.v("__sb"), e.call_m(e.v("__ub"), "wrap", e.mb.types_byte()))),
+        e.ret(
+            e.match_of(
+                e.call(e.eval_builtin("str_from_utf8"), e.v("__sb")),
+                "__s",
+                None,
+                p("some", e.v("__s")),
+                p("none", e.mb.panic(e.s(what + ": a JSON text is not UTF-8"))),
+            )
+        ),
+    )
 
 
 def ubytes(e, signed):
@@ -842,13 +887,13 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `cv` as
     `spec` describes it: `"type"` (a type value), `"str"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"voc"` (a
     constant host object of any type, as the `eval.value` it is), `"code"` (any code value, taken as it is: an
-    argument the function grafts into a body), `"key"` (a constant key, as the constkey it is), `"wrapper"` (a lowering wrapper, `eval.lower_empty`: a declaration, a
-    dependency or a constructor as host code holds it; `wrap_type` names its type), `("obj", host type expression)`
-    (a host object lifted as a constant), `("tuple", element spec, host element type expression)` (a constant
-    tuple, bound as a host list), `("rec", [(field, spec), ...])` or `("map", spec)` (a map from names to values of
-    `spec`, bound as the host map: a record argument's fields by name, or a constant map's entries; the names are
-    string keys), `("keyed", spec)` (the same keyed by the constkeys themselves: any kind of key). A constant is
-    recognised by the aspect the spec
+    argument the function grafts into a body), `"key"` (a constant key, as the constkey it is), `"wrapper"` (a lowering
+    wrapper, `eval.lower_empty`: a declaration, a dependency or a constructor as host code holds it; `wrap_type` names
+    its type), `("obj", host type expression)` (a host object lifted as a constant), `("tuple", element spec, host
+    element type expression)` (a constant tuple, bound as a host list), `("rec", [(field, spec), ...])` or `("map",
+    spec)` (a map from names to values of `spec`, bound as the host map: a record argument's fields by name, or a
+    constant map's entries; the names are string keys), `("keyed", spec)` (the same keyed by the constkeys themselves:
+    any kind of key). A constant is recognised by the aspect the spec
     asks for (a register's type, the dynamic form, has none of them); a missing value, or one of another shape, is
     the const function's error (`fail(message)`, a statement leaving with it; the error result by default).
     """
@@ -1192,13 +1237,14 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
     raise ValueError("const_arg: unknown spec " + repr(spec))
 
 
-OWNED_SPEC = [("type", "type"), ("own", "type"), ("ref", "type"), ("mut", "type")]
+OWNER_SPEC = [("type", "type"), ("ref", "type"), ("mut", "type")]
 
 
-def owned_result(*extra):
-    """The result spec (`const_fn`) of a factory yielding an owned type's `{type, own, ref, mut}` and `extra`
-    (name, spec pairs)."""
-    return ("rec", OWNED_SPEC + list(extra))
+def owner_result(*extra):
+    """The result spec (`const_fn`) of a factory yielding an owned type's `{type, ref, mut}` and `extra` (name, spec
+    pairs). A library's owned type is made by its constructors only: the adopting type (`own`) and the plain handle
+    type stay inside the library (and the sys layers that mint owned values, `destructor.type`'s `own`)."""
+    return ("rec", OWNER_SPEC + list(extra))
 
 
 def const_factory(e, out, bind, name, host_fn, spec, result=None, check=None):
@@ -1713,6 +1759,21 @@ def num(e, v):
     return e.n(v)
 
 
+# The largest integer a number literal holds exactly (the literal is a double).
+LITERAL_MAX = 2**53
+
+
+def int_const(e, value, ty):
+    """The int constant `value` as the target type `ty()` (a thunk making a fresh type expression). Beyond
+    `LITERAL_MAX` in magnitude it is `hi * 2^32 + lo` (`0 <= lo < 2^32`), which never overflows an i64 on the way."""
+    if abs(value) <= LITERAL_MAX:
+        return e.mb.as_(e.n(value), ty())
+    lo = value % 2**32
+    hi = (value - lo) // 2**32
+    scaled = e.mb.operator_mul(e.mb.as_(e.n(hi), ty()), e.mb.as_(e.n(2**32), ty()))
+    return e.mb.operator_add(scaled, e.mb.as_(e.n(lo), ty()))
+
+
 def op_id(e, op_):
     return e.eval_builtin("aspect_operator_" + op_ + "_id")
 
@@ -2071,9 +2132,14 @@ def self_type(
     cast_to,
     is_equal_,
     exporter=None,
+    merge=None,
 ):
     """A type object `obj` that is its own type; `exporter` (an `option(eval.artifact_exporter)` expression) replaces
-    the exporter of its data (`artifact_exporter_impl`) when the type exports itself.
+    the exporter of its data (`artifact_exporter_impl`) when the type exports itself; `merge` (a method body over
+    `{xx, loc, others}`, yielding an `eresult(type)`) replaces the compiler's default merge rule
+    (`type_merge_default`) as the type of a block landing this type's value arrives at first (the valued arms of an
+    `if`/`match`, a try's value and its catch's, a labeled block's return sites and fall-through: the compiler asks
+    the first valued arrival's type with the other arrivals' types in order, and casts every arrival to the answer).
 
     The type has its own identity (values.atz's `ident_i`, the aspect id minted here as `<obj>_ident_id`), answered
     ahead of `dispatch` so a type that delegates its other aspects to a representation never passes the
@@ -2125,6 +2191,7 @@ def self_type(
             p("cast_from", cast_from),
             p("can_cast_to", can_cast_to),
             p("cast_to", cast_to),
+            p("merge", type_merge_default(e) if merge is None else merge),
             p(
                 "is_equal",
                 body(
@@ -2134,6 +2201,20 @@ def self_type(
                 ),
             ),
         )
+    )
+
+
+def type_merge_default(e):
+    """A type's `merge` by the compiler's default rule (`eval.type_merge_default`): the type itself when every other
+    arrival's type converts to it, else the first other that this type and the rest convert to, else an error."""
+    return body(
+        e,
+        e.ret(
+            e.call(
+                e.mb.eval_type_merge_default(),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("self", outer(e)), p("others", a(e, "others"))),
+            )
+        ),
     )
 
 
@@ -2444,26 +2525,6 @@ def def_record(e, x, obj, desc, fields):
         accessor(e, x, obj, n, t_)
 
 
-def module_defs_methods(e, x, mod, defobj):
-    """On a target module holding `defs` (a list of `defobj`) and counting with `fresh_n`: `mint(hint)` yields a
-    fresh module-unique symbol name `<ident>.<n>` (the hint only makes the output readable, so two definers with one
-    hint never collide); and `def_ref`/`def_add` (`module_defs_lookup`)."""
-    method(
-        e,
-        x,
-        mod,
-        "mint",
-        str_(e),
-        str_(e),
-        e.cat(
-            ident_of(e, e.v("arg")),
-            e.s("."),
-            to_str(e, e.call_m(outer(e), "fresh_n", e.tup())),
-        ),
-    )
-    module_defs_lookup(e, x, mod, defobj)
-
-
 def module_defs_lookup(e, x, mod, defobj):
     """On a target module holding `defs` (a list of `defobj`): `def_ref(id)` yields the symbol defined for `id`,
     none when the module has none; and `def_add({id, ref})` records one, yielding `ref`.
@@ -2512,7 +2573,7 @@ def module_defs_lookup(e, x, mod, defobj):
 def sym_of(e, hint, id_, sep="."):
     """The symbol of the identity `id_` (a unique): `<ident of hint><sep><ident of the unique's canonical text>`;
     unique across every compile, so a definition keeps its symbol wherever it is assembled. `sep` is the target's
-    separator: `.` (llvm, wat), `$` for js (a valid identifier)."""
+    separator: `.` (llvm), `$` for js (a valid identifier)."""
     return e.cat(
         ident_of(e, hint),
         e.s(sep),
@@ -2586,6 +2647,18 @@ def ptr_at(e, ptr, index):
     return e.call(e.fld(ptr, "at"), index)
 
 
+def read_ref(e, cv):
+    """eresult(cve): the value `cv` where nothing fixes its type (a named conversion's source, a pointer offset, an
+    element index): a reference (values.atz's `under_i`: a borrow, the address of its place) cast to its under, which
+    reads the place; any other value as it is."""
+    ui = e.lower(e.fld(e.v("values"), "under_i"))
+    return e.if_else(
+        has_b(e, xx(e), cve_type(e, cv), ui),
+        cast_value(e, xx(e), loc(e), bim0(e, ui, "under", lookup_v(e, xx(e), cve_type(e, cv), ui)), cv),
+        ok_cve(e, cv),
+    )
+
+
 def named_conv(e, x, bind, name, src_ok, to_ok, make):
     """A named conversion as a const function `{value, to}`: `make(cv, to)` (an eresult(cve)) when the value's type
     satisfies `src_ok` and the constant type `to` satisfies `to_ok`, else an error naming both. The unsafe
@@ -2645,7 +2718,9 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
             fail_gathered(e, "__nc", fail_ret(e)),
             part_value(e, "valuecv"),
             part_value(e, "to"),
-            e.let("st", cve_type(e, e.v("valuecv"))),
+            # a reference converts as the value of its place
+            e.let("readcv", unwrap_cve_m(e, read_ref(e, e.v("valuecv")))),
+            e.let("st", cve_type(e, e.v("readcv"))),
             e.if_only(
                 e.not_(and_b(e, src_ok(e.v("st")), to_ok(e.v("to")))),
                 ret_m(
@@ -2662,7 +2737,7 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
                     ),
                 ),
             ),
-            e.ret(make(e.v("valuecv"), e.v("to"))),
+            e.ret(make(e.v("readcv"), e.v("to"))),
         ),
     )
 
@@ -2687,14 +2762,15 @@ def conv(e, fn, value, to):
     return e.call(fn, e.rec(p("value", value), p("to", to)))
 
 
-def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exception_type=None):
+def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exception_type=None, uncalled=()):
     """A dependency as a callable type: its function value (its empty, what the dependency's lowering wrapper
     lowers to in a target body) calls the host function `h_fn` with the stored `fields` (name first) after its
     identity `id` (a fresh unique the constructor mints: two dependencies are the same only when they are the same
     instance, never because their names agree), and the call's argument when `with_argument`. The interface
     `<obj>_m` reads every field, so a target can define the dependency without calling it (a function reference).
     `exception_type` is the function aspect's `exception_type` expression over the fields (what a call of the
-    dependency throws, so the caller guards it; none by default).
+    dependency throws, so the caller guards it; none by default). The fields named in `uncalled` are not given to
+    `h_fn` (what only the dependency's definition reads).
     """
     fields = [("id", unique_t(e))] + list(fields)
     def_iface(e, x, obj + "_m", *[p(f, ft) for f, ft in fields])
@@ -2721,7 +2797,7 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exceptio
             ),
         ),
     )
-    h_args = [p("xx", xx(e)), p("loc", loc(e))] + [p(f, in_(e, f)) for f, _ in fields]
+    h_args = [p("xx", xx(e)), p("loc", loc(e))] + [p(f, in_(e, f)) for f, _ in fields if f not in uncalled]
     if with_argument:
         h_args.append(p("argument", a(e, "argument")))
     x.append(
@@ -2849,11 +2925,14 @@ def dep_declare_impl(e, x, obj, target, declare_fields, compile_body, declare_ar
     )
 
 
-def exit_value_hook(e, is_target, carried):
+def exit_value_hook(e, is_target, carried, holds=False):
     """The target hook `exit_value`: a value of the target's (`is_target(cv)`, a Python function over the code value
     expression) leaving a block is carried to the block's landing (stored there, read back as the block's result),
     as `carried(cv)`: a stand-in (a declaration's, a global's) as the value it names, so the landing is typed with
-    the base type; any other value (a constant, a host object) is the block's result itself, carried by nothing."""
+    the base type; any other value (a constant, a host object) is the block's result itself, carried by nothing. On a
+    target whose values can be borrows (`holds`), the carried value holds its borrow across the block's drops
+    (values.atz's `carry`): the target's `exit` converts it to the landing's type after them, which the landing value
+    then holds until it is consumed."""
 
     def ev(carries, cv):
         return e.eresult_ok(
@@ -2866,7 +2945,24 @@ def exit_value_hook(e, is_target, carried):
             e,
             e.if_only(e.not_(is_target(a(e, "cv"))), ret_m(e, ev(e.b(False), a(e, "cv")))),
             e.let("__cv2", carried(a(e, "cv"))),
-            e.ret(ev(e.not_(e.b(False)), e.v("__cv2"))),
+            *(
+                [
+                    e.let(
+                        "__cv3",
+                        unwrap_m(
+                            e,
+                            e.call(
+                                e.lower(e.fld(e.v("values"), "carry")),
+                                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("__cv2"))),
+                            ),
+                            e.mb.types_exit_value(),
+                        ),
+                    )
+                ]
+                if holds
+                else []
+            ),
+            e.ret(ev(e.not_(e.b(False)), e.v("__cv3" if holds else "__cv2"))),
         ),
     )
 
@@ -2877,6 +2973,38 @@ def can_cast_from_self(e):
 
 def cast_from_self(e):
     return body(e, e.ret(ok_cve(e, a(e, "cv"))))
+
+
+def record_host(e):
+    """The `record` hook's record of parts none of which is the target's own value: the host record of the parts
+    (`eval.record_value`). The builtin refuses a part holding a runtime value (a dynamic-target register); the
+    `record` hook has no error channel, and none can reach a source target's hook: the hook's `xx` is the target's
+    own context, whose scope is a fresh `eval.scope`/`scope_nested` over the target's bindings (never the dynamic
+    scope's), and a register lowered into a staged body is lifted to a constant before the body runs under another
+    target (`TargetDynamic.targetStage`). The refusal is a panic here for that reason."""
+    return cv_of(
+        e,
+        a(e, "code"),
+        e.match_er(
+            e.call(e.eval_builtin("record_value"), e.rec(p("loc", loc(e)), p("fields", a(e, "fields")))),
+            "__r",
+            e.v("__r"),
+            e.mb.panic(e.s("record: a runtime value among the parts of a host record")),
+        ),
+    )
+
+
+def record_target(e, fields):
+    """The cve of a record of the host cves `fields` (constkey -> eresult(cve)) made by the expression's target: the
+    `record` method of `xx.target`, the path of a record literal, so its runtime parts bind and drop as a
+    literal's."""
+    return bim(
+        e,
+        e.mb.eval_target(),
+        "record",
+        e.fld(xx(e), "target"),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("code", code_none(e, loc(e))), p("fields", fields)),
+    )
 
 
 def structural_exits(e):
@@ -2923,24 +3051,12 @@ def structural_exits(e):
             ),
         ),
         p("source_value", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
-        p(
-            "record",
-            body(
-                e,
-                e.ret(
-                    cv_of(
-                        e,
-                        a(e, "code"),
-                        e.call(e.eval_builtin("record_value"), a(e, "fields")),
-                    )
-                ),
-            ),
-        ),
+        p("record", body(e, e.ret(record_host(e)))),
     ]
 
 
 def ident_of(e, s):
-    """`s` with every byte outside [A-Za-z0-9_] replaced by `_`: a name usable in emitted wat or llvm."""
+    """`s` with every byte outside [A-Za-z0-9_] replaced by `_`: a name usable in emitted llvm."""
 
     def in_range(n, lo, hi):
         return and_b(
@@ -3261,18 +3377,100 @@ def self_v(e, type_field="pv"):
     return e.mb.as_(graft(e, e.v("recv")), e.lower(e.v(type_field)))
 
 
+def arg_holds_let(e):
+    """Statement: the call's `holds` list, the {type, id} of each argument borrow held for the call (`arg_hold_stmts`,
+    ended by `arg_holds_release`)."""
+    return e.let("holds", e.list_new(e.rec(p("type", e.mb.eval_type()), p("id", int_t(e)))))
+
+
+def arg_hold_stmts(e, hv_name, fail_errs):
+    """Statements: the converted argument (the variable `hv_name`, read anew at each use) is held for the call
+    (values.atz's `arg_hold`): every argument borrow of the call coexists, so overlapping ones conflict; the hold is
+    pushed to `holds` (`arg_holds_let`); a conflicting live borrow leaves by `fail_errs(errors)`."""
+    return [
+        e.let(
+            "__ah",
+            e.match_er(
+                e.call(
+                    e.lower(e.fld(e.v("values"), "arg_hold")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, e.v(hv_name)))),
+                ),
+                "__r",
+                e.mb.as_(e.v("__r"), int_t(e)),
+                fail_errs(e.v("__r")),
+            ),
+        ),
+        push(e, e.v("holds"), e.rec(p("type", cve_type(e, e.v(hv_name))), p("id", e.v("__ah")))),
+    ]
+
+
+def arg_holds_release(e):
+    """Statement: the call has all its arguments: their holds (`holds`) end (values.atz's `arg_release`; nothing is
+    checked before the call returns)."""
+    return e.foreach(
+        e.v("holds"),
+        "__ho",
+        e.seq(
+            e.let(
+                "__hr",
+                e.call(
+                    e.lower(e.fld(e.v("values"), "arg_release")),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("type", e.fld(e.v("__ho"), "type")),
+                        p("id", e.fld(e.v("__ho"), "id")),
+                    ),
+                ),
+            )
+        ),
+    )
+
+
+def taken_whole(e, hv, fail):
+    """Statements: a value made of the converted value `hv` (a handle of its representation, a composite of its
+    part: `hv` is that value's alone, no other derives from it) takes it as a call takes an argument (values.atz's
+    `arg_hold`, released at once: the made value holds no borrow of its own, a borrow is tracked only as a value of
+    its own type), so what the conversion made it hold (a borrow's reservation, lifetimes.atz's `cast_held`) ends; a
+    conflicting live borrow leaves by `fail(errors)`."""
+    return [
+        e.let(
+            "__hh",
+            e.match_er(
+                e.call(
+                    e.lower(e.fld(e.v("values"), "arg_hold")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, hv))),
+                ),
+                "__hr",
+                e.v("__hr"),
+                fail(e.v("__hr")),
+            ),
+        ),
+        e.let(
+            "__hn",
+            e.call(
+                e.lower(e.fld(e.v("values"), "arg_release")),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, hv)), p("id", e.v("__hh"))),
+            ),
+        ),
+    ]
+
+
 def handle_binding(e, x, obj, desc):
-    """A binding of a handle value: the representation's binding (`inner`), whose uses are retagged as the handle
-    type (`ty`); assignments through it rebind the representation and wrap again."""
+    """A binding of a handle value: the representation's binding (`inner`), whose uses are converted to the
+    representation type (`rep`: what a use of the representation's binding holds as a value, a loaded borrow's
+    reservation, ends there, and what the conversion made it hold ends as the handle takes it, `taken_whole`, as
+    the handle's cast from it does) and retagged as the handle type (`ty`);
+    assignments through it rebind the representation and wrap again."""
     bt = e.mb.eval_binding()
     st = e.mb.builtin("eval", "binding_setter")
     setter_obj = obj + "_s"
-    def_obj(e, x, obj, desc, e.rec(p("inner", bt), p("ty", ty(e))))
+    def_obj(e, x, obj, desc, e.rec(p("inner", bt), p("ty", ty(e)), p("rep", ty(e))))
     accessor(e, x, obj, "inner", bt)
-    def_obj(e, x, setter_obj, desc + " setter", e.rec(p("setter", st), p("ty", ty(e))))
+    def_obj(e, x, setter_obj, desc + " setter", e.rec(p("setter", st), p("ty", ty(e)), p("rep", ty(e))))
 
     def wrap(inner):
-        return mk(e, obj, p("inner", inner), p("ty", in_(e, "ty")))
+        return mk(e, obj, p("inner", inner), p("ty", in_(e, "ty")), p("rep", in_(e, "rep")))
 
     x.append(
         e.impl_interface(
@@ -3297,12 +3495,30 @@ def handle_binding(e, x, obj, desc):
                                     setter_obj,
                                     p("setter", a(e, "setter")),
                                     p("ty", in_(e, "ty")),
+                                    p("rep", in_(e, "rep")),
                                 ),
                             ),
                             p("code", a(e, "code")),
                         ),
                     ),
-                    lambda u: ok_cve(e, retag_values(e, u, in_(e, "ty"))),
+                    lambda u: e.mb.labeled(
+                        "__hu",
+                        e.seq(
+                            e.let(
+                                "__hc",
+                                e.match_er(
+                                    cast_value(e, xx(e), loc(e), in_(e, "rep"), u),
+                                    "__hx",
+                                    e.v("__hx"),
+                                    e.mb.return_to("__hu", e.eresult_errs(cve_t(e), e.v("__hx"))),
+                                ),
+                            ),
+                            *taken_whole(
+                                e, e.v("__hc"), lambda errs: e.mb.return_to("__hu", e.eresult_errs(cve_t(e), errs))
+                            ),
+                            e.mb.return_to("__hu", ok_cve(e, retag_values(e, e.v("__hc"), in_(e, "ty")))),
+                        ),
+                    ),
                     cve_t(e),
                 ),
             ),
@@ -3316,7 +3532,7 @@ def handle_binding(e, x, obj, desc):
                     e.rec(p("xx", xx(e)), p("loc", loc(e))),
                 ),
             ),
-            p("fork", wrap(bim0(e, bt, "fork", in_(e, "inner")))),
+            p("fork", wrap(fork_inner(e, bt, in_(e, "inner")))),
             p(
                 "merge",
                 body(
@@ -3384,6 +3600,7 @@ def handle_binding(e, x, obj, desc):
                                 obj,
                                 p("inner", a(e, "new_binding")),
                                 p("ty", in_(e, "ty")),
+                                p("rep", in_(e, "rep")),
                             ),
                         ),
                         p("drop_modified", a(e, "drop_modified")),
@@ -3400,7 +3617,7 @@ def handle_binds(e, x, obj, under, binding_obj, desc):
     bt = e.mb.eval_binding()
 
     def wrap(inner):
-        return mk(e, binding_obj, p("inner", inner), p("ty", outer(e)))
+        return mk(e, binding_obj, p("inner", inner), p("ty", outer(e)), p("rep", in_(e, under)))
 
     x.append(
         e.impl_interface(
@@ -3522,6 +3739,7 @@ def handle_type(
     field=None,
     extra_dispatch=(),
     kinds=None,
+    place_keys=None,
 ):
     """A handle type over a representation (the field `under`: a pointer, or a tuple): its field aspect gives the
     places (`places` maps a name to the staged place over `self_as`, the handle as its representation or, through
@@ -3538,8 +3756,10 @@ def handle_type(
     Each method gets its own bound method type (`method_obj(obj, name)`, over the handle type `ht` and the receiver;
     `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver, `(self, result)`
     with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*` kinds,
-    answered through `mkind_i`), else the methods are plain (their receiver is not tracked).
+    answered through `mkind_i`), else the methods are plain (their receiver is not tracked). `place_keys` maps a
+    place's name to the expression of the constkey it is reached by instead of its name (a sys-only unique, say).
     """
+    place_keys = place_keys or {}
     def_iface(e, x, iface, *fields)
     def_obj(e, x, obj, desc, e.rec(*fields))
     x.append(e.impl_interface(e.v(obj), t(e, iface), *[p(k, in_(e, k)) for k, _ in fields]))
@@ -3590,7 +3810,12 @@ def handle_type(
                 is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
                 ret_m(e, ok_cve(e, a(e, "cv"))),
             ),
-            # the representation value viewed as the handle (values.atz's one retag; a constant is refused)
+            # the representation value viewed as the handle (values.atz's one retag; a constant is refused), after its
+            # own conversion to the representation type: a value of a type equal to it but not it (a loaded borrow
+            # holding a reservation, lifetimes.atz) is consumed by its type, which ends what the value holds; the
+            # handle takes the converted value (`taken_whole`), which ends what the conversion made it hold
+            e.let("hv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, under), a(e, "cv")))),
+            *taken_whole(e, e.v("hv"), lambda errs: ret_m(e, e.eresult_errs(cve_t(e), errs))),
             e.ret(
                 ok_cve(
                     e,
@@ -3603,7 +3828,7 @@ def handle_type(
                                 e.rec(
                                     p("xx", xx(e)),
                                     p("loc", loc(e)),
-                                    p("cv", a(e, "cv")),
+                                    p("cv", e.v("hv")),
                                     p("type", outer(e)),
                                 ),
                             ),
@@ -3707,7 +3932,11 @@ def handle_type(
                 *([] if ptr_cast is None else [e.let("ptr_cast", ptr_cast)]),
                 *[
                     e.if_only(
-                        key_eq(e, a(e, "key"), name),
+                        (
+                            e.eq(a(e, "key"), e.mb.as_(place_keys[name], e.mb.types_constkey()))
+                            if name in place_keys
+                            else key_eq(e, a(e, "key"), name)
+                        ),
                         ret_m(e, ok_cve(e, staged_in(e, place(self_as)))),
                     )
                     for name, place in places.items()
@@ -3790,6 +4019,15 @@ def fail_ret(e):
     return Fail(
         lambda msg: ret_m(e, err_cve(e, loc(e), msg)),
         lambda errs: ret_m(e, e.eresult_errs(e.mb.types_cve(), errs)),
+        True,
+    )
+
+
+def fail_er(e, result_type, loc_):
+    """The `fail` of a method yielding `eresult(result_type)`: its error result (a message at `loc_`)."""
+    return Fail(
+        lambda msg: ret_m(e, e.eresult_err(result_type, loc_, e.s(msg) if isinstance(msg, str) else msg)),
+        lambda errs: ret_m(e, e.eresult_errs(result_type, errs)),
         True,
     )
 
@@ -3901,10 +4139,12 @@ def fn_result_check(e, xx_, loc_, r, fail):
     )
 
 
-def call_args(e, params, varargs):
+def call_args(e, params, varargs, receiver):
     """Host statements of a callable type's `call`: the parameter types `params` indexed in `pmap` (`pn` their count),
     the call's argument split into `elems`: the one argument itself when there is one parameter (and no varargs),
-    else the elements of the argument tuple; `st.i` counts the elements converted so far.
+    else the elements of the argument tuple; with `receiver` (a method reference: its argument is the flat tuple of
+    the receiver and the arguments, the receiver its first parameter) always the elements; `st.i` counts the
+    elements converted so far.
     """
     return [
         e.let("pmap", e.map_new(str_(e), ty(e))),
@@ -3923,7 +4163,10 @@ def call_args(e, params, varargs):
         ),
         e.let("elems", e.list_new(e.mb.types_cve())),
         e.let("argv", a(e, "argument")),
-        e.let("single", and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs))),
+        e.let(
+            "single",
+            dfalse(e) if receiver else and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs)),
+        ),
         e.if_only(e.v("single"), push(e, e.v("elems"), e.v("argv"))),
         e.if_only(
             e.not_(e.v("single")),
@@ -3961,11 +4204,14 @@ def fn_call_impl(
     call_void,
     call_valued,
     exception_type=None,
-    callee_bind=()
+    callee_bind=(),
+    receiver=False
 ):
-    """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them)
-    converted to `params` (`call_args`), the rest as they are when `varargs` (a bool expression), then the call
-    yielding a value of `ret`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
+    """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them;
+    with `receiver`, a method reference's: always the tuple of the receiver and the arguments) converted to `params`
+    (`call_args`), the rest as they are when `varargs` (a bool expression; none: the target
+    has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
+    `ret`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
     `boundary`: the callee is foreign (`boundary_arg`). The target supplies its instruction list (`insts_new`,
     `append_code`, `code_of`), its module (`xmod`), its operand value type `val_t` and reader `val_of(cv)`, the
     conversion `operand(xx, loc, mod, ty, cv)` of an argument to a parameter type, `is_void(ty)`, the statements of
@@ -3973,10 +4219,35 @@ def fn_call_impl(
     `exception_type` is the aspect's `exception_type` expression (the exception the callee throws; none by default).
     The call's errors are gathered in the expr_err list `__aec` (open before `callee` runs, so a callee that converts
     a value adds its errors there, by `fail_collect`, and binds `fnv` in `callee_bind`, statements run once every
-    error was gathered).
+    error was gathered). A converted argument that is a tracked borrow is held for the call (values.atz's `arg_i`):
+    all of a call's argument borrows coexist, so two overlapping ones (a mutable one and any other of a related path)
+    are refused; the holds end once the call has its arguments.
     """
     valued_stmts, valued_value = call_valued()
     arg_fail = fail_collect(e, "__aec", e.mb.return_label("__al"))
+    varargs_b = dfalse(e) if varargs is None else varargs
+    # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
+    # calls has no `h_ssa`
+    extra_arg = (
+        []
+        if varargs is None
+        else [
+            e.let(
+                "v",
+                unwrap_or(
+                    e,
+                    as_er(
+                        e,
+                        ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
+                        cve_t(e),
+                    ),
+                    arg_fail,
+                ),
+            ),
+            append_code(e.v("out"), cve_code(e, e.v("v"))),
+            push(e, e.v("args"), val_of(e.v("v"))),
+        ]
+    )
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -3991,7 +4262,12 @@ def fn_call_impl(
                     gather_let(e, "__aec"),
                     *callee,
                     e.let("args", e.list_new(val_t)),
-                    *call_args(e, params, varargs),
+                    arg_holds_let(e),
+                    *call_args(e, params, varargs_b, receiver),
+                    # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a
+                    # tuple a host function builds and hands to the call still carries it; a call expression's
+                    # argument arrives code-free, its code emitted by the call site), then each part's
+                    e.if_only(e.not_(e.v("single")), append_code(e.v("out"), cve_code(e, e.v("argv")))),
                     e.foreach(
                         e.v("elems"),
                         "ec",
@@ -4030,13 +4306,14 @@ def fn_call_impl(
                                             ),
                                             append_code(e.v("out"), cve_code(e, e.v("v"))),
                                             push(e, e.v("args"), val_of(e.v("v"))),
+                                            *arg_hold_stmts(e, "v", arg_fail.errs),
                                         ),
                                     ),
                                     e.if_only(
                                         e.mb.operator_ge(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                                         e.seq(
                                             e.if_only(
-                                                e.not_(varargs),
+                                                e.not_(varargs_b),
                                                 e.seq(
                                                     # the first argument past the parameters reports the count once
                                                     e.if_only(
@@ -4046,20 +4323,7 @@ def fn_call_impl(
                                                     e.mb.return_label("__al"),
                                                 ),
                                             ),
-                                            e.let(
-                                                "v",
-                                                unwrap_or(
-                                                    e,
-                                                    as_er(
-                                                        e,
-                                                        ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
-                                                        cve_t(e),
-                                                    ),
-                                                    arg_fail,
-                                                ),
-                                            ),
-                                            append_code(e.v("out"), cve_code(e, e.v("v"))),
-                                            push(e, e.v("args"), val_of(e.v("v"))),
+                                            *extra_arg,
                                         ),
                                     ),
                                 ),
@@ -4071,6 +4335,7 @@ def fn_call_impl(
                         e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                         e.seq(*err_push(e, "__aec", "too few call arguments")),
                     ),
+                    arg_holds_release(e),
                     fail_gathered(e, "__aec", fail_ret(e)),
                     *callee_bind,
                     # the arguments' loans end (theirs and their parts'): the call borrows them for its duration only
@@ -4105,7 +4370,8 @@ def fn_call_impl(
 
 def boundary_arg(e, ec, fail=None):
     """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
-    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is; a
+    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other reference as the value
+    of its place (`read_ref`: a variadic argument has no parameter type to convert it), any other value as it is; a
     failing conversion leaves by `fail` (the error result by default).
     """
     plain_i = e.lower(e.fld(e.v("values"), "plain_i"))
@@ -4122,7 +4388,7 @@ def boundary_arg(e, ec, fail=None):
             ),
             fail or fail_ret(e),
         ),
-        ec,
+        unwrap_or(e, read_ref(e, ec), fail or fail_ret(e)),
     )
 
 
@@ -4148,7 +4414,9 @@ def arms_state(e, *extra):
 
 
 def arms_first_valued(e, type_expr, *extra):
-    """Statement: the first valued arm types the result (`extra` statements run then too)."""
+    """Statement: the first valued arm types the result (the compiler converted every valued arm to the landing's
+    join before the hook ran, so all are of one type); the `extra` statements run then too (the arms' shared
+    storage)."""
     return e.if_only(
         e.not_(e.fld(e.v("st"), "has")),
         e.seq(
@@ -4354,7 +4622,7 @@ def handle_methods(
         )
 
 
-# ---- Helpers shared by the wat and llvm targets (identical in both; the differing parts are parameters) ----
+# ---- Helpers of the register target (llvm; the differing parts are parameters) ----
 
 SIP_C = [
     (0x736F6D65, 0x70736575),
@@ -4532,7 +4800,7 @@ def cmp_body(e, op_, mod):
 
 IntSpec = namedtuple("IntSpec", ["name", "bits", "signed", "min", "max"])
 
-# The integer types of the register targets (wat, llvm): name, width, signedness and range.
+# The integer types of the register target (llvm): name, width, signedness and range.
 INT_SPECS = [
     IntSpec("i1", 1, False, 0, 1),
     IntSpec("i8", 8, True, -128, 127),
@@ -4546,19 +4814,23 @@ INT_SPECS = [
 ]
 
 
-def int_ty(e, obj, name):
-    """The target's integer type object `obj` for the integer type `name` of `INT_SPECS`."""
+def int_spec(name):
+    """The integer type `name` of `INT_SPECS`."""
     for spec in INT_SPECS:
         if spec.name == name:
-            return mk(
-                e,
-                obj,
-                p("bits", num(e, spec.bits)),
-                p("signed", e.b(spec.signed)),
-                p("min", e.n(spec.min)),
-                p("max", e.n(spec.max)),
-            )
+            return spec
     raise ValueError("no int type " + name)
+
+
+def int_fields(e, spec, bits):
+    """The fields of an integer type object for `spec` (an `IntSpec`), its width the expression `bits`."""
+    return [p("bits", bits), p("signed", e.b(spec.signed)), p("min", e.n(spec.min)), p("max", e.n(spec.max))]
+
+
+def int_ty(e, obj, name):
+    """The target's integer type object `obj` for the integer type `name` of `INT_SPECS`."""
+    spec = int_spec(name)
+    return mk(e, obj, *int_fields(e, spec, num(e, spec.bits)))
 
 
 def int_is_bool(e):
@@ -4757,15 +5029,15 @@ def lib_fn_t(e, lib, params, ret):
     return e.call(e.fld(e.v(lib), "fn"), e.rec(p("params", e.tup(*[e.v(pn) for pn in params])), p("ret", e.v(ret))))
 
 
-def lib_func_dep(e, out, lib, name, params, ty_, body_):
-    """A function dependency `name` (bound in `out`) over the target binding `lib` (a module-level value): its
-    parameters' names, its type `ty_` (an expression) and its body (an expression, staged here).
-    """
+def lib_dep(e, out, lib, factory, name, params, ty_, body_):
+    """A dependency `name` (bound in `out`) made by the target binding `lib`'s `factory` (`func_dep`, `coro_dep`;
+    `lib` a module-level value): its parameters' names, its type `ty_` (an expression) and its body (an expression,
+    staged here)."""
     out.append(
         e.let(
             name,
             e.call(
-                e.fld(e.v(lib), "func_dep"),
+                e.fld(e.v(lib), factory),
                 e.rec(
                     p("name", e.s(name)),
                     p("params", e.tup(*[e.s(pn) for pn in params])),
@@ -4775,6 +5047,62 @@ def lib_func_dep(e, out, lib, name, params, ty_, body_):
             ),
         )
     )
+
+
+def lib_func_dep(e, out, lib, name, params, ty_, body_):
+    """A function dependency (`lib_dep` over `func_dep`)."""
+    lib_dep(e, out, lib, "func_dep", name, params, ty_, body_)
+
+
+def lib_coro_dep(e, out, lib, name, params, ty_, body_):
+    """A coroutine dependency (`lib_dep` over `coro_dep`)."""
+    lib_dep(e, out, lib, "coro_dep", name, params, ty_, body_)
+
+
+def cf_lib_module(e, top, label, name, body_fn, setup_lib):
+    """The tail of a module whose one constant function `name` (`label` its qualified name) makes a library over its
+    argument, the protocol setup of the module `setup_lib` (re-exported as `setup`): the definition set, the
+    function declared and implemented over `body_fn(e)` (the body's host statements, binding the members it
+    yields: llvm types, dependencies and coroutines, whose misuse is thrown to module-level code, so the function
+    declares the module-level exception type; the record of the members, lowered, is its result), the module's
+    record `{setup, <name>}`."""
+    top.append(e.let("d", e.define()))
+    top.append(e.option_type_let())
+    top.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s(label))))
+    x, members = body_fn(e)
+    top.append(
+        e.call_m(
+            e.v(name + "_b"),
+            "impl",
+            e.rec(
+                p(
+                    "impl_body",
+                    e.stage(
+                        body(
+                            e,
+                            *x,
+                            ret_m(
+                                e,
+                                ok_cve(
+                                    e,
+                                    unwrap_cve_m(
+                                        e,
+                                        const_eval_in(
+                                            e, xx(e), loc(e), e.stage(e.lower(e.rec(*[p(m, e.v(m)) for m in members])))
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+                p("exception_type", e.option_type_some(errs_t(e))),
+                p("description", e.opt_none(e.mb.types_string())),
+            ),
+        )
+    )
+    top.append(e.finish(e.v("d")))
+    top.append(e.ret(e.rec(p("setup", e.fld(e.v(setup_lib), "setup")), p(name, e.fld(e.v(name + "_b"), "func")))))
 
 
 def composite_parts(e, cv, kind):
@@ -4803,6 +5131,24 @@ def loaded_as(e, base_ty, cv, make):
     )
 
 
+def h_set_whole(e, mod):
+    """The set aspect's result storing the value whole into the target (the target's `h_set`, `mod` its module)."""
+    return as_er(
+        e,
+        hf_rec(
+            e,
+            "h_set",
+            e.p("xx", xx(e)),
+            e.p("loc", loc(e)),
+            e.p("mod", mod),
+            e.p("ty", outer(e)),
+            e.p("self", a(e, "target")),
+            e.p("value", a(e, "value")),
+        ),
+        cve_t(e),
+    )
+
+
 def set_impl(e, x, obj, mod):
     x.append(
         e.impl_interface(
@@ -4812,24 +5158,119 @@ def set_impl(e, x, obj, mod):
                 "set",
                 body(
                     e,
-                    e.ret(
-                        as_er(
-                            e,
-                            hf_rec(
-                                e,
-                                "h_set",
-                                e.p("xx", xx(e)),
-                                e.p("loc", loc(e)),
-                                e.p("mod", mod),
-                                e.p("ty", outer(e)),
-                                e.p("self", a(e, "target")),
-                                e.p("value", a(e, "value")),
-                            ),
-                            cve_t(e),
-                        )
+                    e.ret(h_set_whole(e, mod)),
+                ),
+            ),
+        )
+    )
+
+
+def reference_value_impl(e, x, obj, slot, label, is_place, kept, slot_where):
+    """The compiler's reference aspect (`eval.aspect_reference`) for the type `obj` of a target with the value model
+    (docs/borrows-per-target-2026-11-20.md: reference semantics for objects, value semantics for what sits in a slot):
+    a reference to an `obj` place is the place's value (`ref_type` is `obj` itself; the aspect's `is_place` is the
+    predicate `is_place(cv)`; `make` the code value `cv` as it is: a value that is not a place, `is_place(cv)` false
+    (a literal, a computed temporary), is the error; `read` the value). `write` reaches the place while the reference is still the place (the type's own set aspect); through a
+    kept reference it is refused. `materialize` keeps the reference as `kept()` (an eresult(cve): the value, no longer
+    the place): a shared reference, and a mutable one to an object reference (`slot` False); a mutable one to a slot
+    value (`slot` True) is refused: kept, it would be an independent copy. `label` names the target in errors,
+    `slot_where` where its slot values live."""
+    code_t = e.mb.types_code()
+
+    def not_place():
+        return e.not_(is_place(a(e, "cv")))
+
+    def kept_body():
+        return body(e, e.ret(kept()))
+
+    if slot:
+        materialize = body(
+            e,
+            e.if_only(
+                e.fld(reinterpret_opt(e, a(e, "kind"), e.mb.types_reference_kind_mut(), "__mk"), "is_some"),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s(label + ": cannot keep a mutable reference to a "),
+                            ty_desc(e, outer(e)),
+                            e.s(" place: the value lives in its " + slot_where + ", a kept reference would be an"),
+                            e.s(" independent copy"),
+                        ),
                     ),
                 ),
             ),
+            e.ret(kept_body()),
+        )
+    else:
+        materialize = kept_body()
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.mb.eval_aspect_reference(),
+            p("ref_type", outer(e)),
+            p("is_place", is_place(a(e, "cv"))),
+            p(
+                "make",
+                e.if_else(
+                    not_place(),
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s(label + ": a temporary "),
+                            ty_desc(e, outer(e)),
+                            e.s(" is not a place: it cannot be referenced"),
+                        ),
+                    ),
+                    ok_cve(e, a(e, "cv")),
+                ),
+            ),
+            p("read", ok_cve(e, a(e, "cv"))),
+            p(
+                "write",
+                body(
+                    e,
+                    e.if_only(
+                        not_place(),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                code_t,
+                                loc(e),
+                                e.cat(
+                                    e.s(label + ": cannot replace a "),
+                                    ty_desc(e, outer(e)),
+                                    e.s(" place through a kept reference"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "__ws",
+                        unwrap_m(
+                            e,
+                            bim(
+                                e,
+                                e.mb.eval_aspect_set(),
+                                "set",
+                                e.fld(lookup(e, xx(e), outer(e), e.mb.eval_aspect_set()), "value"),
+                                e.rec(
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("target", a(e, "cv")),
+                                    p("value", a(e, "value")),
+                                ),
+                            ),
+                            code_t,
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(code_t, cve_code(e, e.v("__ws")))),
+                ),
+            ),
+            p("materialize", materialize),
         )
     )
 
@@ -4982,7 +5423,7 @@ def composite_exits(e):
     """`eval.target`'s `record`: a literal with a target value among its parts is the target's composite (the other
     parts held in its type); one with none stays the host record."""
 
-    def compose(parts, host):
+    def compose(parts):
         return [
             e.let(
                 "r",
@@ -4997,7 +5438,7 @@ def composite_exits(e):
                 ),
             ),
             e.if_only(e.fld(e.v("r"), "is_some"), ret_m(e, e.fld(e.v("r"), "value"))),
-            e.ret(cv_of(e, a(e, "code"), host)),
+            e.ret(record_host(e)),
         ]
 
     return [
@@ -5005,10 +5446,7 @@ def composite_exits(e):
             "record",
             body(
                 e,
-                *compose(
-                    a(e, "fields"),
-                    e.call(e.eval_builtin("record_value"), a(e, "fields")),
-                ),
+                *compose(a(e, "fields")),
             ),
         ),
     ]
@@ -5093,8 +5531,8 @@ def match_hook(e, arms_body):
 
 def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
     """Implements values.atz's `size_i`, `eq_i`, `zero_i` (the constant `zero_text`, a text expression when given:
-    `konst(e, type, text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object: eq stages
-    the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
+    `konst(e, type, text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object:
+    eq stages the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
     x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "size_i"), e.p("size", size_expr)))
     x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "align_i"), e.p("align", size_expr)))
     if zero_text is not None:
@@ -5211,7 +5649,7 @@ SIP_NAME = "siphash13_u64"
 SIP_PARAMS = ["m", "k0", "k1"]
 
 
-# ---- Relocatable functions: what the llvm, wasm and js builders share (docs/relocatable-functions.md) ----
+# ---- Relocatable functions: what the llvm and js builders share (docs/relocatable-functions.md) ----
 
 
 def obj_value(e, obj_name, obj):
@@ -5488,18 +5926,24 @@ def sip_fields(e, siphash_t, extra=()):
     }
 
 
-def sip_hash_dep(e, strict, *args, **kw):
+def sip_hash_dep(e, strict, *args, symbolic=False, **kw):
     """`sip_hash` over a target's function dependency: the module's identities (`sip_key_id`, `sip_fn_id`) and the
     builder's SipHash cell (`sipmod.sip_cell()`: the module's one, handed to every builder: see the design doc, the
     definitions level can construct no object and lowers no shared state); `strict` is the dependency's strict flag
-    for a target that has one (None otherwise)."""
+    for a target that has one (None otherwise); `symbolic` for a target whose dependencies carry their symbol (`sym`,
+    llvm)."""
     cell = e.call_m(e.v("sipmod"), "sip_cell", e.tup())
     return sip_hash(
         e,
         *args,
         key_id=lv(e, "sip_key_id"),
         fn_id=lv(e, "sip_fn_id"),
-        dep_fields=(*([] if strict is None else [p("strict", e.b(strict))]), p("cell", cell), p("sip", cell)),
+        dep_fields=(
+            *([] if strict is None else [p("strict", e.b(strict))]),
+            *([p("sym", sym_of(e, e.s(SIP_NAME), lv(e, "sip_fn_id")))] if symbolic else []),
+            p("cell", cell),
+            p("sip", cell),
+        ),
         **kw,
     )
 
@@ -5581,59 +6025,60 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv, key_id,
     )
 
 
-# ---- Shared by the libraries with a wasm and an llvm module ----
+# ---- Shared by the llvm libraries ----
 
-WASM = "wasm"
 LLVM = "llvm"
 
 
-class TargetKind:
-    """What differs between a library's wasm and llvm modules: the imports (the target and its allocator, the
-    sibling libraries of the same kind), the allocator and its size argument, null, the trap, the loop, element
-    addresses, byte copies and fills. A library with more of its own subclasses it."""
+def ptr_bytes(e):
+    """Module-level: a pointer's bytes (the triple's address size, `usize`'s), the llvm target bound as `lib`."""
+    return e.mb.operator_div(e.fld(e.v("lib"), "arch", "usize", "bits"), e.int_of(8))
 
-    def __init__(self, kind):
-        self.kind = kind
+
+class TargetLlvm:
+    """What an llvm library's module takes from its target: the imports (the target and its allocator, the sibling
+    libraries), the allocator and its size argument, null, the trap, the loop, element addresses, byte copies and
+    fills. A library with more of its own subclasses it."""
 
     def imports(self, e, out, heap=False, libs=()):
-        """The target module as `lib` (with its allocator as `heap` when `heap`) and each of `libs` (a binding
-        name) from `<name>-<kind>.atz`."""
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-            if heap:
-                out.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-            if heap:
-                out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+        """The target module as `lib` (with the C library's core, its allocator, as `heap` when `heap`) and each of
+        `libs` (a binding name) from `<name>-llvm.atz`."""
+        out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
+        if heap:
+            out.append(e.let("heap", e.import_local("libc", "libc-core.atz")))
         for name in libs:
-            out.append(e.let(name, e.import_local(name, name + "-" + self.kind + ".atz")))
+            out.append(e.let(name, e.import_local(name, name + "-llvm.atz")))
 
     def null(self, e, depth, var="null_v"):
-        """The null pointer in target code: wasm's zero as `pv`, llvm's reference bound as `var` (`depth` up)."""
-        if self.kind == WASM:
-            return e.mb.as_(e.n(0), up(e, e.v("pv"), depth))
+        """The null pointer in target code: the reference bound as `var` (`depth` up)."""
         return up(e, e.v(var), depth)
 
     def size(self, e, n, depth):
-        """`n` (i32) as the allocator's size argument."""
-        if self.kind == WASM:
-            return n
-        return int_as(e, n, up(e, e.fld(e.v("lib"), "u64"), depth))
+        """`n` as a size (`usize`, the triple's `size_t`: the allocator's and the byte operations' argument): a
+        constant cast to it; a runtime value is one already."""
+        if is_const_expr(n):
+            return e.mb.as_(n, up(e, e.fld(e.v("lib"), "usize"), depth))
+        return n
+
+    def size_max(self, e, depth):
+        """The largest size (`usize` with every bit set) in target code: -1 as `isize` wrapped to `usize` (a number
+        literal holds no more than 2^53)."""
+        return e.call(
+            e.fld(e.mb.as_(e.n(-1), self.addr_int(e, depth)), "wrap"),
+            up(e, e.fld(e.v("lib"), "usize"), depth),
+        )
 
     def trap(self, e, depth):
         """A trap statement in target code: the target's trap (a lowering wrapper), called where it arrives lowered."""
         return e.call(up(e, e.fld(e.v("lib"), "trap"), depth), e.tup())
 
     def addr_int(self, e, depth):
-        """The address-sized integer type (module let)."""
-        return up(e, e.v("i32" if self.kind == WASM else "i64"), depth)
+        """The address-sized integer type: `isize` (the triple's)."""
+        return up(e, e.fld(e.v("lib"), "isize"), depth)
 
     def loop(self, e, depth):
         """An infinite loop value: the intrinsic's declaration (a lowering wrapper, made at the module level) lowered
         into the body."""
-        if self.kind == WASM:
-            return up(e, e.call(e.fld(e.v("lib"), "loop_fn"), e.rec()), depth)
         return up(e, e.fld(e.v("lib"), "loop"), depth)
 
     def malloc(self, e, n, depth):
@@ -5657,20 +6102,18 @@ class TargetKind:
 
     def mem_fill(self, e, dst, n, depth):
         """Zeroes `n` bytes at `dst`; a statement."""
-        return self._mem_op(e, "memory_fill_fn", "memset", dst, e.n(0), n, depth)
+        return self._mem_op(e, "memset", dst, e.n(0), n, depth)
 
     def mem_copy(self, e, dst, src, n, depth):
         """Copies `n` bytes from `src` to `dst`; a statement."""
-        return self._mem_op(e, "memory_copy_fn", "memcpy", dst, src, n, depth)
+        return self._mem_op(e, "memcpy", dst, src, n, depth)
 
-    def _mem_op(self, e, intrinsic, heap_fn, dst, mid, n, depth):
-        """The memory operation `(dst, mid, n)`: wasm's `intrinsic` declaration instantiated in the body (its type
-        lowered), llvm's allocator function `heap_fn` with `n` as a size."""
-        if self.kind == WASM:
-            return e.call(
-                up(e, e.call(e.fld(e.v("lib"), intrinsic), e.rec()), depth),
-                e.tup(dst, mid, n),
-            )
+    def mem_move(self, e, dst, src, n, depth):
+        """Copies `n` bytes from `src` to `dst`, the ranges free to overlap; a statement."""
+        return self._mem_op(e, "memmove", dst, src, n, depth)
+
+    def _mem_op(self, e, heap_fn, dst, mid, n, depth):
+        """The memory operation `(dst, mid, n)`: the allocator's function `heap_fn` with `n` as a size."""
         return e.call(
             up(e, e.fld(e.v("heap"), heap_fn), depth),
             e.tup(dst, mid, self.size(e, n, depth)),
@@ -6156,8 +6599,43 @@ def elem_view(e, x):
         """The viewed element's place, as the composite type (with the code of `cv`)."""
         return retag_values(e, cv, in_(e, "under"))
 
-    def values_fn(name, *fields):
-        return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
+    # The view's place is the element's: a reference to it (the compiler's reference aspect) is the under's of the
+    # place, and the under's reference type, read and materialization are the view's. A write through it is the
+    # view's own assignment (`set` below: the element taken out and dropped, the new one put in) over the place the
+    # under reads at the reference: never the under's bare store.
+    ref_i = e.mb.eval_aspect_reference()
+    code_t = e.mb.types_code()
+
+    def under_ref(method, *fields):
+        return bim(e, ref_i, method, lookup_v(e, xx(e), in_(e, "under"), ref_i), e.rec(p("xx", xx(e)), *fields))
+
+    def write_leave(r):
+        return e.ret(
+            e.match_er(r, "__wr", e.eresult_ok(code_t, cve_code(e, e.v("__wr"))), e.eresult_errs(code_t, e.v("__wr")))
+        )
+
+    x.append(
+        e.impl_interface(
+            e.v("eview"),
+            ref_i,
+            p("ref_type", under_ref("ref_type", p("kind", a(e, "kind")))),
+            p("is_place", under_ref("is_place", p("cv", place(a(e, "cv"))))),
+            p("make", under_ref("make", p("loc", loc(e)), p("cv", place(a(e, "cv"))), p("kind", a(e, "kind")))),
+            p("read", under_ref("read", p("loc", loc(e)), p("cv", a(e, "cv")))),
+            p(
+                "write",
+                body(
+                    e,
+                    e.let("__wp", unwrap_m(e, under_ref("read", p("loc", loc(e)), p("cv", a(e, "cv"))), code_t)),
+                    *replace_in_place(e, place(e.v("__wp")), a(e, "value"), leave=write_leave, ret_inner=code_t),
+                ),
+            ),
+            p(
+                "materialize",
+                under_ref("materialize", p("loc", loc(e)), p("cv", a(e, "cv")), p("kind", a(e, "kind"))),
+            ),
+        )
+    )
 
     self_type(
         e,
@@ -6170,6 +6648,14 @@ def elem_view(e, x):
                     (e.eq(a(e, "key"), k), e.opt_some(e.mb.types_aspect(), outer(e)))
                     for k in [asp_id(e, "field"), asp_id(e, "set"), asp_id(e, "bind"), lv(e, "eview_m_id")]
                 ],
+                (
+                    and_b(
+                        e,
+                        e.eq(a(e, "key"), asp_id(e, "reference")),
+                        has_b(e, xx(e), in_(e, "under"), ref_i),
+                    ),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 (
                     and_b(
                         e,
@@ -6226,7 +6712,7 @@ def elem_view(e, x):
                             ),
                         ),
                     ),
-                    e.ret(values_fn("elem_use_fn", p("cv", e.v("fp")))),
+                    e.ret(_values_op(e, "elem_use_fn", p("cv", e.v("fp")))),
                 ),
             ),
         )
@@ -6237,54 +6723,7 @@ def elem_view(e, x):
             e.mb.eval_aspect_set(),
             p(
                 "set",
-                body(
-                    e,
-                    # The target's code, the new value's, the old element's drop (taken out of the place), the store.
-                    e.let("pl", place(a(e, "target"))),
-                    e.let("bare", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("pl")))),
-                    e.let("old", unwrap_cve_m(e, values_fn("elem_take_fn", p("cv", e.v("bare"))))),
-                    e.let(
-                        "dc",
-                        unwrap_m(
-                            e,
-                            e.call(
-                                e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("old")))
-                            ),
-                            e.mb.types_cve(),
-                        ),
-                    ),
-                    e.let(
-                        "put",
-                        unwrap_cve_m(
-                            e,
-                            values_fn(
-                                "elem_put_fn",
-                                p("place", e.v("bare")),
-                                p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value")))),
-                            ),
-                        ),
-                    ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_no(
-                                e,
-                                unwrap_m(
-                                    e,
-                                    code_seq(
-                                        e,
-                                        cve_code(e, e.v("pl")),
-                                        cve_code(e, a(e, "value")),
-                                        cve_code(e, e.v("old")),
-                                        e.v("dc"),
-                                        cve_code(e, e.v("put")),
-                                    ),
-                                    e.mb.types_cve(),
-                                ),
-                            ),
-                        )
-                    ),
-                ),
+                body(e, *replace_in_place(e, place(a(e, "target")), a(e, "value"))),
             ),
         )
     )
@@ -6330,7 +6769,7 @@ def elem_view(e, x):
                             ),
                         ),
                     ),
-                    e.ret(values_fn("elem_use_fn", p("cv", e.v("r")))),
+                    e.ret(_values_op(e, "elem_use_fn", p("cv", e.v("r")))),
                 ),
             ),
         )
@@ -6358,71 +6797,95 @@ def elem_view(e, x):
     )
 
 
-def composite_store_whole(e, xmod):
-    """The end of a composite type's `set` when the target is not a composite binding's use: the value is stored
-    whole (the target's `h_set`, `xmod` its module). When a component drops, the target is a memory place (a
-    dropping composite binds part by part) holding a value: as Rust's `*p = v`, the old value there is dropped first
-    (after the target's and the value's code, before the store); storage that holds no value is filled by the
-    element aspect's `put`, never by an assignment."""
+def _values_op(e, name, *fields):
+    """values.atz's host function `name` (an element operation) on `fields`, with the method's `xx` and `loc`."""
+    return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
 
-    def store(target, value):
-        return as_er(
-            e,
-            hf_rec(
-                e,
-                "h_set",
-                e.p("xx", xx(e)),
-                e.p("loc", loc(e)),
-                e.p("mod", xmod),
-                e.p("ty", outer(e)),
-                e.p("self", target),
-                e.p("value", value),
-            ),
-            cve_t(e),
-        )
 
-    def bare(cv):
-        return cv_of(e, code_none(e, loc(e)), cve_value(e, cv))
-
+def replace_in_place(e, target, value, leave=None, ret_inner=None):
+    """The statements of a `set` aspect (yielding an eresult of cve; the module binds `values`) assigning `value` to
+    `target`, the place of a value of a type that drops which holds one (an element in its container's storage, the
+    place a mutable borrow points at): as Rust's `*p = v`, the target's code, the new value's, the old value taken out
+    of the place (values.atz's `elem_take_fn`) and dropped, the new one put in (`elem_put_fn`, which moves it).
+    `leave(value)` leaves the method with the result (a return by default; `ret_m` inside a statement); the method
+    returns an eresult of `ret_inner` (cve by default), which its errors leave it as."""
+    leave = leave or e.ret
+    ret_inner = ret_inner or e.mb.types_cve()
     return [
-        e.if_only(
-            any_elem_drops(e),
-            e.seq(
-                e.let(
-                    "__dold",
-                    unwrap_m(
-                        e,
-                        e.call(
-                            e.mb.eval_drop_value(),
-                            e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", bare(a(e, "target")))),
-                        ),
-                        e.mb.types_cve(),
-                    ),
-                ),
-                e.let("__st", unwrap_cve_m(e, store(bare(a(e, "target")), bare(a(e, "value"))))),
-                ret_m(
-                    e,
-                    ok_cve(
-                        e,
-                        cv_no(
-                            e,
-                            unwrap_m(
-                                e,
-                                code_seq(
-                                    e,
-                                    cve_code(e, a(e, "target")),
-                                    cve_code(e, a(e, "value")),
-                                    e.v("__dold"),
-                                    cve_code(e, e.v("__st")),
-                                ),
-                                e.mb.types_cve(),
-                            ),
-                        ),
-                    ),
-                ),
+        e.let("__rpl", target),
+        e.let("__rpb", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("__rpl")))),
+        e.let("__rpo", unwrap_m(e, _values_op(e, "elem_take_fn", p("cv", e.v("__rpb"))), ret_inner)),
+        e.let(
+            "__rpd",
+            unwrap_m(
+                e,
+                e.call(e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("__rpo")))),
+                ret_inner,
             ),
         ),
-        e.ret(store(a(e, "target"), a(e, "value"))),
+        e.let(
+            "__rpp",
+            unwrap_m(
+                e,
+                _values_op(
+                    e,
+                    "elem_put_fn",
+                    p("place", e.v("__rpb")),
+                    p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, value))),
+                ),
+                ret_inner,
+            ),
+        ),
+        leave(
+            ok_cve(
+                e,
+                cv_no(
+                    e,
+                    unwrap_m(
+                        e,
+                        code_seq(
+                            e,
+                            cve_code(e, e.v("__rpl")),
+                            cve_code(e, value),
+                            cve_code(e, e.v("__rpo")),
+                            e.v("__rpd"),
+                            cve_code(e, e.v("__rpp")),
+                        ),
+                        ret_inner,
+                    ),
+                ),
+            )
+        ),
+    ]
+
+
+def raw_place_refused(e, typ):
+    """eresult(cve): the refusal of a plain assignment to a raw place (memory reached through a pointer: a pointer's
+    element, a field of one, a global) of the type `typ`, whose values drop: nothing tracks whether the place holds a
+    value, so the assignment can neither drop the old one nor know there is none; values.atz's `elem_take` (the old
+    value out, the caller's to drop) and `elem_put` (the new one into a place holding none) are the operations."""
+    return err_cve(
+        e,
+        loc(e),
+        e.cat(
+            e.s("a value of "),
+            ty_desc(e, typ),
+            e.s(
+                " (which drops) cannot be assigned to a raw place: take the old value out with values.elem_take"
+                " and put the new one in with values.elem_put"
+            ),
+        ),
+    )
+
+
+def composite_store_whole(e, xmod):
+    """The end of a composite type's `set` when the target is not a composite binding's use: the value is stored
+    whole (the target's `h_set`, `xmod` its module). When a component drops, the target is a raw place (a dropping
+    composite binds part by part; an element in its container's storage is its view and a mutable borrow's place is
+    replaced through the borrow, `replace_in_place`): the assignment is refused (`raw_place_refused`)."""
+    return [
+        e.if_only(any_elem_drops(e), ret_m(e, raw_place_refused(e, outer(e)))),
+        e.ret(h_set_whole(e, xmod)),
     ]
 
 
@@ -6540,7 +7003,7 @@ def composite_elem(e, x, obj):
     )
 
 
-def composite_binding(e, x, b, comps_of):
+def composite_binding(e, x, b, comps_of, place_t=None):
     """The binding of a register target's composite whose components drop (`<b>cbinding{ty, parts}` and its setter
     `<b>csetter`): each component is bound through its own type's bind aspect (`parts`, in the composite's component
     order), so an owned component tracks its own moves. A use composes the parts' uses into the composite value
@@ -6548,13 +7011,27 @@ def composite_binding(e, x, b, comps_of):
     part's reference: a borrow of it), consuming the whole consumes every part. A part's setter is a handle through the
     composite's: it reads the composite binding as it is in the context used and replaces its part in it, so several
     parts changing through one use (a whole move) all keep their changes, and a fork's use works on the fork's own
-    binding; drop, fork and merge go part by part (the drops last first)."""
+    binding; drop, fork and merge go part by part (the drops last first). With `place_t` the binding has a `place`
+    (the target's one slot of the composite, its parts places within it) and a use is `comps_of(ty, uses, place)`."""
     binding = b + "cbinding"
     setter = b + "csetter"
     bt = e.mb.eval_binding()
     st = e.mb.builtin("eval", "binding_setter")
     parts_t = e.list_type(bt)
-    def_obj(e, x, binding, "composite binding", e.rec(p("ty", ty(e)), p("parts", parts_t)))
+    place_fields = [] if place_t is None else [p("place", place_t)]
+    def_obj(e, x, binding, "composite binding", e.rec(p("ty", ty(e)), p("parts", parts_t), *place_fields))
+    if place_t is not None:
+        accessor(e, x, binding, "place", place_t)
+
+    def kept_place(of):
+        """The place field of the binding `of` (a binding object expression) carried into a rebuilt one."""
+        return [] if place_t is None else [p("place", e.call_m(of, "place", e.tup()))]
+
+    def use_of(uses):
+        if place_t is None:
+            return comps_of(in_(e, "ty"), uses)
+        return comps_of(in_(e, "ty"), uses, in_(e, "place"))
+
     def_obj(
         e,
         x,
@@ -6611,7 +7088,7 @@ def composite_binding(e, x, b, comps_of):
                             e.incr(e.fld(e.v("ui"), "v")),
                         ),
                     ),
-                    e.ret(e.eresult_ok(cve_t(e), cv_of(e, a(e, "code"), comps_of(in_(e, "ty"), e.v("uses"))))),
+                    e.ret(e.eresult_ok(cve_t(e), cv_of(e, a(e, "code"), use_of(e.v("uses"))))),
                 ),
             ),
             p(
@@ -6640,8 +7117,8 @@ def composite_binding(e, x, b, comps_of):
                 "fork",
                 e.seq(
                     e.let("forked", e.list_new(bt)),
-                    e.foreach(in_(e, "parts"), "pb", e.push(e.v("forked"), bim0(e, bt, "fork", e.v("pb")))),
-                    e.ret(mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("forked")))),
+                    e.foreach(in_(e, "parts"), "pb", e.push(e.v("forked"), fork_inner(e, bt, e.v("pb")))),
+                    e.ret(mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("forked")), *kept_place(outer(e)))),
                 ),
             ),
             p(
@@ -6674,7 +7151,11 @@ def composite_binding(e, x, b, comps_of):
                             e.incr(e.fld(e.v("mi"), "v")),
                         ),
                     ),
-                    e.ret(e.eresult_ok(bt, mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("merged"))))),
+                    e.ret(
+                        e.eresult_ok(
+                            bt, mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("merged")), *kept_place(outer(e)))
+                        )
+                    ),
                 ),
             ),
         )
@@ -6740,7 +7221,13 @@ def composite_binding(e, x, b, comps_of):
                                         rec_xl(
                                             p(
                                                 "new_binding",
-                                                mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("replaced"))),
+                                                mk(
+                                                    e,
+                                                    binding,
+                                                    p("ty", in_(e, "ty")),
+                                                    p("parts", e.v("replaced")),
+                                                    *kept_place(reinterpret(e, e.v("__g"), binding)),
+                                                ),
                                             ),
                                             p("drop_modified", a(e, "drop_modified")),
                                         ),
@@ -6755,60 +7242,10 @@ def composite_binding(e, x, b, comps_of):
     )
 
 
-def composite_part_bind(e, br_t, qcs, elems):
-    """Statements in a composite's bind binding `pbinds` to a binding of every component code value of `qcs` (in
-    order, each of the type at the same position of `elems`) through its type's bind aspect, and `pcodes` to their
-    bind codes; a component type without one is the error (`br_t` the method's result type)."""
-    return [
-        e.let("pbinds", e.list_new(e.mb.eval_binding())),
-        e.let("pcodes", e.list_new(code_t(e))),
-        count_let(e, "pbi"),
-        e.foreach(
-            qcs,
-            "pq",
-            e.seq(
-                e.let("pet", e.call_m(elems, "get", e.fld(e.v("pbi"), "v"))),
-                e.let("pub", lookup(e, xx(e), e.v("pet"), e.mb.eval_aspect_bind())),
-                e.if_only(
-                    e.not_(e.fld(e.v("pub"), "is_some")),
-                    ret_m(
-                        e,
-                        e.eresult_err(
-                            br_t,
-                            loc(e),
-                            e.cat(e.s("composite component "), ty_desc(e, e.v("pet")), e.s(" cannot be bound")),
-                        ),
-                    ),
-                ),
-                e.let(
-                    "pr",
-                    unwrap_m(
-                        e,
-                        bim(
-                            e,
-                            e.mb.eval_aspect_bind(),
-                            "bind",
-                            e.fld(e.v("pub"), "value"),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("cv", unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("pet"), e.v("pq")), br_t)),
-                            ),
-                        ),
-                        br_t,
-                    ),
-                ),
-                e.push(e.v("pbinds"), e.fld(e.v("pr"), "binding")),
-                e.push(e.v("pcodes"), e.fld(e.v("pr"), "code")),
-                e.incr(e.fld(e.v("pbi"), "v")),
-            ),
-        ),
-    ]
-
-
-def comps_drop(e, val):
+def comps_drop(e, val, parts_of):
     """Statements opening a composite's drop: when the composite value `val` (the target's value object) is made of
-    component code values, they drop last first after the value's own code, and the method returns."""
+    component code values (`parts_of(comps)`, `comps` the source's payload), they drop last first after the value's
+    own code, and the method returns."""
     return [
         e.match_of(
             e.call_m(val, "source", e.tup()),
@@ -6819,7 +7256,7 @@ def comps_drop(e, val):
                 e.seq(
                     e.let("dcs", e.list_new(code_t(e))),
                     e.foreach(
-                        e.v("__ds"),
+                        parts_of(e.v("__ds")),
                         "dpc",
                         e.push(
                             e.v("dcs"),
@@ -6859,7 +7296,7 @@ def comps_drop(e, val):
     ]
 
 
-def view_body(e, is_target, val_of, val_ty, comps_of):
+def view_body(e, is_target, val_of, val_ty, comps_of, parts_of):
     """The body of a register target's `h_view{xx, loc, cv}` (values.atz's `view_i` for its composites): a composite
     of component code values comes back with each component viewed through its own type's `view_i` when it has one
     (an owned part's reference reads as its owner-typed value, nothing moves) and as it is otherwise; a materialized
@@ -6878,7 +7315,7 @@ def view_body(e, is_target, val_of, val_ty, comps_of):
                 e.seq(
                     e.let("vparts", e.list_new(cve_t(e))),
                     e.foreach(
-                        e.v("vs"),
+                        parts_of(e.v("vs")),
                         "vpc",
                         e.seq(
                             e.let("vpi", lookup(e, xx(e), cve_type(e, e.v("vpc")), vi)),
@@ -6901,7 +7338,7 @@ def view_body(e, is_target, val_of, val_ty, comps_of):
                             ),
                         ),
                     ),
-                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("vlv")), e.v("vparts")))),
+                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("vlv")), e.v("vparts"), e.v("vs")))),
                 ),
             ),
         ),
@@ -6909,13 +7346,14 @@ def view_body(e, is_target, val_of, val_ty, comps_of):
     )
 
 
-def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
+def settle_body(e, is_target, val_of, val_ty, comps_of, parts_of, tuple_iface):
     """The body of a register target's `h_settle{xx, loc, cv}`: a composite of component code values (a composite
     binding's use holds its parts as they were read: an owned part's reference) comes back with each component cast to
     its component type (an owned reference moves out of its binding) and settled in turn, so it materializes from the
     target's values; any other value comes back as it is. `is_target(cv)` tells the target's values, `val_of(cv)` the
-    value object, `val_ty(v)` its type, `comps_of(ty, parts)` makes the composite, `tuple_iface` names the composite
-    types' interface (its `elems`)."""
+    value object, `val_ty(v)` its type, `parts_of(comps)` a composite's parts (`comps` the source's payload),
+    `comps_of(ty, parts, comps)` makes the composite of new parts as `comps` was (at its place), `tuple_iface` names
+    the composite types' interface (its `elems`)."""
     return body(
         e,
         e.if_only(e.not_(is_target(a(e, "cv"))), ret_m(e, a(e, "cv"))),
@@ -6931,7 +7369,7 @@ def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
                     e.let("sparts", e.list_new(cve_t(e))),
                     count_let(e, "si"),
                     e.foreach(
-                        e.v("ss"),
+                        parts_of(e.v("ss")),
                         "spc",
                         e.seq(
                             e.let(
@@ -6954,285 +7392,9 @@ def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
                             e.incr(e.fld(e.v("si"), "v")),
                         ),
                     ),
-                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("slv")), e.v("sparts")))),
+                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("slv")), e.v("sparts"), e.v("ss")))),
                 ),
             ),
         ),
         e.ret(a(e, "cv")),
-    )
-
-
-# The flattening host functions a shared-slot layout uses (`flat_impls`), exported under these names.
-FLAT_EXPORTS = ["flat_slots", "flat_split", "flat_join"]
-
-# What `flat_defs`/`flat_impls` need of a target: its `fn_def(e, out, name, arg_type, ret)`, its value object
-# (`val`, e.g. "wval"), instruction object (`inst`) and tuple aspect (`tuple`); `comps(e, st, val)`, statements binding
-# `qcs` to the components (code values) of the composite value `val` of type `st`; `part_t(e)`, `part_of(e, v)` and
-# `whole(e, ty, parts)`: the type of a built composite's component, one from the built value `v`, and the composite
-# value of `ty` over them; `leaf(e, cv)`, the leaf code value `cv` as a value its view as another type (a slot type or
-# back) reads the same: a value in a place whose read takes its width from the value's type is read out first (its
-# code after `cv`'s), a target whose leaf and slot types share their representation yields `cv`; `scalars`, the slot
-# types a leaf travels as by its target type's ir name ((name, make(e)) pairs); `ir_named(e, ty)`, whether the type
-# `ty` has an ir name, and `ir_of(e, ty)`, that name.
-FlatTarget = namedtuple(
-    "FlatTarget",
-    ["fn_def", "val", "inst", "tuple", "comps", "part_t", "part_of", "whole", "leaf", "scalars", "ir_named", "ir_of"],
-)
-
-
-def _flat_retyped(e, ft, value, type_):
-    """The target value `value` viewed as `type_` (what its `retag` yields)."""
-    return mk(e, ft.val, p("ty", type_), p("source", e.call_m(value, "source", e.tup())))
-
-
-def _flat_val_of(e, ft, cve_tp):
-    return reinterpret(e, cve_value(e, cve_tp), ft.val)
-
-
-def _flat_code_of(e, insts):
-    return hf(e, "h_code", insts)
-
-
-def flat_defs(e, x, ft):
-    """The flattening host functions (`flat_impls`)."""
-    ft.fn_def(e, x, "h_flat_slot", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), ty(e))
-    ft.fn_def(e, x, "h_flat_slots", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), e.list_type(ty(e)))
-    ft.fn_def(
-        e,
-        x,
-        "h_flat_split",
-        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
-        e.rec(p("code", code_t(e)), p("leaves", e.list_type(cve_t(e)))),
-    )
-    ft.fn_def(
-        e,
-        x,
-        "h_flat_build",
-        e.rec(
-            p("xx", xx_t(e)),
-            p("loc", loc_t(e)),
-            p("ty", ty(e)),
-            p("vals", e.list_type(t(e, ft.val))),
-            p("at", int_t(e)),
-        ),
-        e.rec(p("v", t(e, ft.val)), p("at", int_t(e))),
-    )
-    ft.fn_def(
-        e,
-        x,
-        "h_flat_join",
-        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("ty", ty(e)), p("leaves", e.list_type(cve_t(e)))),
-        cve_t(e),
-    )
-
-
-def flat_impls(e, x, ft):
-    """A value flattened to its scalar leaves, for a shared-slot layout (collections/union.py): `flat_slot{xx, ty}` is
-    the slot type of the leaf type `ty` (the scalar `ft.scalars` names for its ir name, a type with no ir name or none
-    of theirs as itself); `flat_slots{xx, ty}` that of each of `ty`'s leaves in order (the components of a composite,
-    nested); `flat_split{xx, loc, cv}` is `{code, leaves}`, the leaves of the value `cv` (each
-    read out of its place, `ft.leaf`, and viewed as its slot type) and the code of `cv`, of its literal parts and of
-    their extraction, in order; `flat_join{xx, loc, ty, leaves}` is the value of `ty` over leaves of its slot types
-    (each viewed as its leaf type where it is), with the leaves' code in order (`h_flat_build` builds it, consuming
-    the leaves from `at`). Splitting materializes a leaf before its view as the slot type: a place read through a
-    wider view would take the view's width. Joining views the slot in place: the slot holds the leaf's bits at its
-    start (a store of the widened leaf), so a narrower view reads them, and a payload read out of its slots keeps its
-    places (assignable through a mutable borrow of the union)."""
-    fn_impl(
-        e,
-        x,
-        "h_flat_slot",
-        body(
-            e,
-            e.if_only(e.not_(ft.ir_named(e, a(e, "ty"))), ret_m(e, a(e, "ty"))),
-            e.let("ir", ft.ir_of(e, a(e, "ty"))),
-            e.ret(
-                e.mb.if_of(
-                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in ft.scalars], a(e, "ty")
-                )
-            ),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
-        "h_flat_slots",
-        body(
-            e,
-            e.let("fs", e.list_new(ty(e))),
-            e.if_only(
-                has(e, xx(e), a(e, "ty"), ft.tuple),
-                e.seq(
-                    e.foreach(
-                        acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"),
-                        "fe",
-                        e.foreach(
-                            hf_rec(e, "h_flat_slots", p("xx", xx(e)), p("ty", e.v("fe"))),
-                            "ft",
-                            push(e, e.v("fs"), e.v("ft")),
-                        ),
-                    ),
-                    ret_m(e, e.v("fs")),
-                ),
-            ),
-            push(e, e.v("fs"), hf_rec(e, "h_flat_slot", p("xx", xx(e)), p("ty", a(e, "ty")))),
-            e.ret(e.v("fs")),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
-        "h_flat_split",
-        body(
-            e,
-            e.let("fo", e.list_new(lt(e, ft.inst))),
-            append_code(e, e.v("fo"), cve_code(e, a(e, "cv"))),
-            e.let("lv", e.list_new(cve_t(e))),
-            e.let("st", cve_type(e, a(e, "cv"))),
-            e.if_only(
-                has(e, xx(e), e.v("st"), ft.tuple),
-                e.seq(
-                    *ft.comps(e, e.v("st"), _flat_val_of(e, ft, a(e, "cv"))),
-                    e.foreach(
-                        e.v("qcs"),
-                        "pc",
-                        e.seq(
-                            e.let(
-                                "r",
-                                hf_rec(e, "h_flat_split", p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("pc"))),
-                            ),
-                            append_code(e, e.v("fo"), e.fld(e.v("r"), "code")),
-                            e.foreach(e.fld(e.v("r"), "leaves"), "rl", push(e, e.v("lv"), e.v("rl"))),
-                        ),
-                    ),
-                    ret_m(e, e.rec(p("code", _flat_code_of(e, e.v("fo"))), p("leaves", e.v("lv")))),
-                ),
-            ),
-            # `cv`'s code is in `fo` already: the leaf is read out of a place from its bare value
-            e.let("fl", ft.leaf(e, cv_of(e, code_none(e, loc(e)), _flat_val_of(e, ft, a(e, "cv"))))),
-            append_code(e, e.v("fo"), cve_code(e, e.v("fl"))),
-            push(
-                e,
-                e.v("lv"),
-                cv_of(
-                    e,
-                    code_none(e, loc(e)),
-                    _flat_retyped(
-                        e,
-                        ft,
-                        _flat_val_of(e, ft, e.v("fl")),
-                        hf_rec(e, "h_flat_slot", p("xx", xx(e)), p("ty", e.v("st"))),
-                    ),
-                ),
-            ),
-            e.ret(e.rec(p("code", _flat_code_of(e, e.v("fo"))), p("leaves", e.v("lv")))),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
-        "h_flat_build",
-        body(
-            e,
-            e.if_only(
-                has(e, xx(e), a(e, "ty"), ft.tuple),
-                e.seq(
-                    # a composite with no leaves (a zero-field struct) is its zero: a composite of no parts has no value
-                    e.if_only(
-                        e.eq(e.fld(acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"), "len"), e.int_of(0)),
-                        e.seq(
-                            e.let("zi", e.lower(e.fld(e.v("values"), "zero_i"))),
-                            ret_m(
-                                e,
-                                e.rec(
-                                    p(
-                                        "v",
-                                        _flat_val_of(
-                                            e,
-                                            ft,
-                                            e.match_er(
-                                                bim(
-                                                    e,
-                                                    e.v("zi"),
-                                                    "zero",
-                                                    e.fld(lookup(e, xx(e), a(e, "ty"), e.v("zi")), "value"),
-                                                    e.rec(p("xx", xx(e)), p("loc", loc(e))),
-                                                ),
-                                                "__z",
-                                                e.v("__z"),
-                                                e.mb.panic(e.s("flat: the zero of a composite without leaves failed")),
-                                            ),
-                                        ),
-                                    ),
-                                    p("at", a(e, "at")),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let("bparts", e.list_new(ft.part_t(e))),
-                    e.let("bat", e.rec(p("v", a(e, "at")))),
-                    e.foreach(
-                        acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"),
-                        "be",
-                        e.seq(
-                            e.let(
-                                "br",
-                                hf_rec(
-                                    e,
-                                    "h_flat_build",
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p("ty", e.v("be")),
-                                    p("vals", a(e, "vals")),
-                                    p("at", e.fld(e.v("bat"), "v")),
-                                ),
-                            ),
-                            push(e, e.v("bparts"), ft.part_of(e, e.fld(e.v("br"), "v"))),
-                            e.mb.set(e.fld(e.v("bat"), "v"), e.fld(e.v("br"), "at")),
-                        ),
-                    ),
-                    ret_m(
-                        e,
-                        e.rec(p("v", ft.whole(e, a(e, "ty"), e.v("bparts"))), p("at", e.fld(e.v("bat"), "v"))),
-                    ),
-                ),
-            ),
-            e.ret(
-                e.rec(
-                    p("v", _flat_retyped(e, ft, e.call_m(a(e, "vals"), "get", a(e, "at")), a(e, "ty"))),
-                    p("at", e.mb.operator_add(a(e, "at"), e.int_of(1))),
-                )
-            ),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
-        "h_flat_join",
-        body(
-            e,
-            e.let("jo", e.list_new(lt(e, ft.inst))),
-            e.let("jv", e.list_new(lt(e, ft.val))),
-            e.foreach(
-                a(e, "leaves"),
-                "jl",
-                e.seq(
-                    append_code(e, e.v("jo"), cve_code(e, e.v("jl"))),
-                    push(e, e.v("jv"), _flat_val_of(e, ft, e.v("jl"))),
-                ),
-            ),
-            e.let(
-                "jr",
-                hf_rec(
-                    e,
-                    "h_flat_build",
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("ty", a(e, "ty")),
-                    p("vals", e.v("jv")),
-                    p("at", e.int_of(0)),
-                ),
-            ),
-            e.ret(cv_of(e, _flat_code_of(e, e.v("jo")), e.fld(e.v("jr"), "v"))),
-        ),
     )

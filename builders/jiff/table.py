@@ -1,5 +1,5 @@
-"""The jiff test roots' module files, for the registry (which can't import the builders): one root per target, area
-and part. An area's cases are split into `PARTS[area]` parts in order (a root's module has a size limit: the JVM
+"""The jiff test roots' module files, for the registry (which can't import the builders): one root per kit, area
+and part (the llvm kit's roots are built for Linux and WASI, registry.py: a file per triple). An area's cases are split into `PARTS[area]` parts in order (a root's module has a size limit: the JVM
 class of its root); spec.py checks the names agree with spec.AREAS and that no part holds more than `PART_CASES`
 cases."""
 
@@ -43,22 +43,27 @@ AREAS = list(PARTS)
 
 PART_CASES = 400
 
-TARGETS = ["dynamic", "wasm", "llvm", "js"]
+# The kits (spec.KITS): the llvm kit's roots import the llvm target (registry.py), the others' (`KITS_FREE`) none.
+KIT_LLVM = "llvm"
+KITS_FREE = ["dynamic", "js"]
+KITS = ["dynamic", KIT_LLVM, "js"]
+# The now area's check apps (now_roots.py), by kit.
+NOW_ROOTS = {KIT_LLVM: "jiff-llvm-test-now.atz", "js": "jiff-js-test-now.atz"}
 
-# The targets of the areas building on fewer than all (spec.py checks they are the area modules' `KITS`): a
+# The kits of the areas building on fewer than all (spec.py checks they are the area modules' `KITS`): a
 # dynamic-only area's roots are the dynamic target's alone.
-TARGETS_OF = {"zic_compiler": ["dynamic"], "tzdb_compile": ["dynamic"], "now": ["wasm", "llvm", "js"]}
+KITS_OF = {"zic_compiler": ["dynamic"], "tzdb_compile": ["dynamic"], "now": ["llvm", "js"]}
 
 # The root compiling the whole IANA time zone database (zic_db.py): dynamic, as zic_compiler is.
 ZIC_DB_ROOT = "jiff-dynamic-test-zic_compiler-db.atz"
 
 
-def targets_of(area):
-    return TARGETS_OF.get(area, TARGETS)
+def kits_of(area):
+    return KITS_OF.get(area, KITS)
 
 
-def root_file(target, area, part):
-    return "jiff-" + target + "-test-" + area + "-" + str(part + 1) + ".atz"
+def root_file(kit, area, part):
+    return "jiff-" + kit + "-test-" + area + "-" + str(part + 1) + ".atz"
 
 
 def core_entries():
@@ -66,6 +71,8 @@ def core_entries():
     return [("jiff-core-" + a + ".atz", "core", (a,)) for a in AREAS]
 
 
-def entries():
-    roots = [(root_file(t, a, i), "roots", (t, a, i)) for t in TARGETS for a in AREAS for i in range(PARTS[a])]
-    return [r for r in roots if r[2][0] in targets_of(r[2][1])] + [(ZIC_DB_ROOT, "zic_db", ())]
+def entries(kits):
+    """The registry entries of the roots of `kits` (and, with the dynamic kit, the database's root)."""
+    roots = [(root_file(k, a, i), "roots", (k, a, i)) for k in kits for a in AREAS for i in range(PARTS[a])]
+    zic_db = [(ZIC_DB_ROOT, "zic_db", ())] if "dynamic" in kits else []
+    return [r for r in roots if r[2][0] in kits_of(r[2][1])] + zic_db

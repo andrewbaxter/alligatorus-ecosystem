@@ -1,9 +1,10 @@
-"""jiff-<target>-test-<area>-<part>.atz: a part of an area's cases (table.py, cases.py) on one target, checked
-against the oracle (checks.py).
+"""jiff-<kit>-test-<area>-<part>.atz: a part of an area's cases (table.py, cases.py) on one kit, checked against the
+oracle (checks.py).
 
 - dynamic: the checks run as the module compiles; a failed case panics with its index (`at build` fails).
-- wat: a wasi app whose `_start` runs the checks, exiting with the failed case's index through `proc_exit`.
-- llvm: a native app whose `main` returns the failed case's index (0 when every case passes).
+- llvm: an app whose `main` returns the failed case's index (0 when every case passes), built for Linux and for
+  WASI (registry.py: a file per triple, each importing the kit's build for it; the WASI one a command run by
+  wasmtime).
 - js: a node app (kit_js)."""
 
 import functools
@@ -11,11 +12,11 @@ import json
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
 
-# The size (bytes of a statement's expression JSON) of the cases a staged test function holds (wat, llvm, js): a
+# The size (bytes of a statement's expression JSON) of the cases a staged test function holds (llvm, js): a
 # function's staged body is one item of the root's JVM method, which the compiler can't split across its method
 # chunks (32000 bytes of bytecode), so the cases are spread over functions (`jiff_cases_<i>`) the entry calls in
 # order, by size (case sizes differ by orders of magnitude: a span case against an int case).
@@ -99,8 +100,8 @@ class DynamicBody:
     def prim(self, prim):
         if prim == "bool":
             return self.e.mb.types_bool()
-        if prim in ("text", "bytes"):
-            # a list's or option's element (zic_compiler.py): the kit's `list(byte)`
+        if prim in ("text", "bytes", "text_buf", "bytes_buf"):
+            # a list's or option's element (zic_compiler.py, an owned buffer's: spec.BUF_TYPES): the kit's `list(byte)`
             return kit_dynamic.text_t(self.e)
         return self.e.mb.builtin("types", kit_dynamic.PRIMS[prim])
 
@@ -133,6 +134,10 @@ class DynamicBody:
 
     def text_out(self, x):
         return self.e.call(self.fn("text_to_string"), x)
+
+    def borrow(self, ty, x):
+        """The owned `x` itself (checks.py): memory is managed."""
+        return x
 
     def sink(self):
         return None
@@ -180,9 +185,8 @@ class NativeBody:
     """The entry function's view: module bindings one stage up. A text constant is a `cstr_dep` bound at the module
     level (`texts`: {text: binding name}); a printer appends to the chunk function's buffer `out`."""
 
-    def __init__(self, e, kind):
+    def __init__(self, e):
         self.e = e
-        self.kind = kind
         self.texts = {}
         self.fixtures = []
 
@@ -192,7 +196,7 @@ class NativeBody:
         if name not in self.fixtures:
             self.fixtures.append(name)
         e = self.e
-        n = e.mb.as_(e.n(len(spec.FIXTURES[name])), self.prim("i32"))
+        n = e.mb.as_(e.n(len(spec.FIXTURES[name])), e.lower(e.fld(e.v("lib"), "usize")))
         return e.mb.as_(e.tup(e.call(e.lower(e.v("fx_" + name)), e.tup()), n), self._jl("str_of"))
 
     def string(self, value):
@@ -205,6 +209,11 @@ class NativeBody:
 
     def text_out(self, x):
         return self.e.call(self.fn("text_to_string"), x)
+
+    def borrow(self, ty, x):
+        """A borrow of the owned `x` of the type reference `ty` (checks.py): the kit's borrow type of it."""
+        e = self.e
+        return e.mb.as_(x, e.lower(e.fld(e.fld(e.v("jiff"), "setup"), kit_native.ref_name(ty))))
 
     def sink(self):
         return self.e.mb.as_(self.e.v("out"), self._jl("bytes_mut"))
@@ -233,41 +242,24 @@ class NativeBody:
 
     def fail(self, index):
         e = self.e
-        if self.kind == "wasm":
-            return e.call(e.lower(e.v("proc_exit")), e.mb.as_(e.n(index), e.lower(e.fld(e.v("lib"), "u32"))))
         return e.mb.return_to("main", e.mb.as_(e.n(index), e.lower(e.fld(e.v("lib"), "i32"))))
 
 
-def native(e, kind, area):
-    lib = kit_native.LIBS[kind]
-    entry_ret = "void" if kind == "wasm" else "i32"
+def native(e, area):
+    lib = kit_native.LIB
     setup = [e.let("lib", e.import_local("lib", lib)), e.let("m", e.call(e.fld(e.v("lib"), "new"), e.tup()))]
     setup.append(
         e.let(
             "entry_t",
-            e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup()), p("ret", e.fld(e.v("lib"), entry_ret)))),
+            e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup()), p("ret", e.fld(e.v("lib"), "i32")))),
         )
     )
-    setup.append(e.ret(e.rec(p("m", e.v("m")), p("entry_t", e.v("entry_t")))))
-    x = [e.let("lib", e.import_local("lib", lib)), e.let("jiff", e.import_local("jiff", kit_native.FILES[kind]))]
-    if kind == "wasm":
-        x.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        x.append(
-            e.let(
-                "proc_exit",
-                e.call(
-                    e.fld(e.v("lib"), "import_fn"),
-                    e.rec(
-                        p("module", e.fld(e.v("wasi"), "module")),
-                        p("name", e.s("proc_exit")),
-                        p("ty", e.fld(e.v("wasi"), "proc_exit_t")),
-                    ),
-                ),
-            )
-        )
-    x.append(e.let("k", e.lower(e.mb.seq(setup))))
+    setup.append(e.ret(e.rec(p("lib", e.v("lib")), p("m", e.v("m")), p("entry_t", e.v("entry_t")))))
+    # the target is the setup level's (one instance: the module `m` is made by it)
+    x = [e.let("k", e.lower(e.mb.seq(setup))), e.let("lib", e.fld(e.v("k"), "lib"))]
+    x.append(e.let("jiff", e.import_local("jiff", kit_native.FILE)))
     x.append(e.let("m", e.fld(e.v("k"), "m")))
-    body = NativeBody(e, kind)
+    body = NativeBody(e)
 
     def i32(value):
         return e.mb.as_(value, e.lower(e.fld(e.v("lib"), "i32")))
@@ -288,35 +280,29 @@ def native(e, kind, area):
     if any(spec.is_printer(spec.fn_named(c.fn)) for c, _ in part_cases(*area)):
         # the buffer the printers append to, owned by each chunk function
         def out():
-            return e.let("out", e.mb.as_(e.call(body._jl("bytes_new"), e.tup()), body._jl("bytes_own")))
+            return e.let("out", e.call(body._jl("bytes_new"), e.tup()))
 
         chunks = [[out(), *c] for c in chunks]
-    bodies = [e.seq(main_block(c)) if kind == "llvm" else e.seq(*c) for c in chunks]
+    bodies = [e.seq(main_block(c)) for c in chunks]
     names = _chunk_fns(e, x, lambda f: e.fld(e.v("lib"), f), lambda: e.fld(e.v("k"), "entry_t"), bodies)
-    if kind == "llvm":
-        stmts = []
-        for n in names:
-            stmts.append(e.let("r_" + n, e.call(e.lower(e.v(n)), e.tup())))
-            stmts.append(e.if_only(e.mb.operator_ne(e.v("r_" + n), i32(e.n(0))), e.mb.return_to("main", e.v("r_" + n))))
-        stmts = [main_block(stmts)]
-    else:
-        stmts = [e.call(e.lower(e.v(n)), e.tup()) for n in names]
+    stmts = []
+    for n in names:
+        stmts.append(e.let("r_" + n, e.call(e.lower(e.v(n)), e.tup())))
+        stmts.append(e.if_only(e.mb.operator_ne(e.v("r_" + n), i32(e.n(0))), e.mb.return_to("main", e.v("r_" + n))))
+    stmts = [main_block(stmts)]
+    x.append(platform_let(e))
     x.append(
         e.call(
-            e.fld(e.v("lib"), "export_fn"),
+            e.fld(e.v("platform"), "main_fn"),
             e.rec(
                 p("mod", e.v("m")),
-                p("name", e.s("_start" if kind == "wasm" else "main")),
                 p("params", e.tup()),
                 p("ty", e.fld(e.v("k"), "entry_t")),
                 p("body", e.stage(e.seq(*stmts))),
             ),
         )
     )
-    if kind == "wasm":
-        x.append(e.ret(e.call(e.fld(e.v("lib"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-    else:
-        x.append(root_mode_finish(APP, e, e.v("lib"), e.v("m")))
+    x.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
     return x
 
 
@@ -363,6 +349,10 @@ class JsBody:
 
     def text_out(self, x):
         return self.e.call(self.fn("text_to_string"), x)
+
+    def borrow(self, ty, x):
+        """The owned `x` itself (checks.py): memory is managed."""
+        return x
 
     def sink(self):
         return None
@@ -432,10 +422,10 @@ def js(e, area):
     return x
 
 
-def module(e, target, area, part):
+def module(e, kit, area, part):
     root = (area, part)
-    if target == "dynamic":
+    if kit == "dynamic":
         return dynamic(e, root)
-    if target == "js":
+    if kit == "js":
         return js(e, root)
-    return native(e, target, root)
+    return native(e, root)

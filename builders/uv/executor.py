@@ -10,6 +10,15 @@ when a task called `stop()` (0, once the ready tasks have run) or when tasks rem
 number of those); the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so
 streams close and pending operations are cancelled), and `run` returns once libuv is done with what they released.
 `run` may be called again.
+`teardown()` ends the executor's use in the process: libuv's default loop closed (`uv_loop_close`) and libuv's own
+state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
+executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a
+stream or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it
+exits: what libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it).
+Before the loop's first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null
+opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no
+descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: the loop's own would trap
+`teardown`).
 
 Waiting: an operation is awaited like a coroutine frame through `llvm.await_fn{resume, result}`: the resume is a
 readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an
@@ -23,15 +32,28 @@ replaces the deadline. Operations that refer to nothing the caller holds are own
 - `sleep(ms)` (0), `signal(signum)` (the signal, once delivered: one-shot, the default action is back afterwards);
 - `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(signum)`, owned: the signal is
   caught while it lives, deliveries nobody waits for are counted);
-- `write(stream, data, len)`, `write_buf(stream, buf, at, len)` (the bytes are copied, so the source is free at
-  once), `write_own(stream, buf, len)` (the owned buffer moves into the write: nothing is copied), `shutdown(stream)`
-  (the write side, once the pending writes are out); closing the stream completes a pending write with
-  `uv.e_canceled`; `stdout_write(data, len)` and `stdout_buf(buf, at, len)` write to fd 1 (copied; blocking writes
-  on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers see
-  whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
-- `fs_open(path, flags, mode)` (awaited with `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the
-  owned file or `err` the status; a result not taken closes with the operation), `fs_fstat(file)` (the size of a
-  regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, data, len, offset)` (copied).
+- `write(stream, buf, at, len)` (`len` bytes of the borrowed buffer from `at`, copied, so the buffer is free at
+  once), `write_own(stream, buf, len)` (the owned buffer moves into the write, which drops it once libuv is done:
+  nothing is copied), `write_gather(stream, spans)` (the byte ranges of `spans`, in order, as one write: `spans`
+  is a `spans` slice (slice-llvm.atz, `(ptr, n) as spans_of`) of `span`s, each a slice of u8 (`(ptr, len) as
+  span_of`), views of bytes the caller holds; what the stream takes at once is written straight from them, only the
+  rest copied, so they are free once the call returns), `shutdown(stream)` (the write side, once the pending writes
+  are out); closing the stream
+  completes a pending write with `uv.e_canceled`; `stdout_write(buf, at, len)` writes to fd 1 (copied; blocking
+  writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers
+  see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
+- `fs_open(path, flags, mode)` (`path` a text: a borrowed byte vec, `buf_ref`, as every text an operation takes; the
+  executor copies it NUL-terminated for libuv, and one holding a NUL byte is refused with `uv.e_inval`; awaited with
+  `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the owned file or `err` the status; a result not
+  taken closes with the operation), `fs_fstat(file)` (the size of a
+  regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, buf, at, len, offset)` (copied);
+- `resolve(host, port, ms)` (`uv_getaddrinfo` on the thread pool over the text `host`, a name or a numeric address
+  (a NUL byte in it `uv.e_inval`), and the decimal `port` (u16) as the service, stream sockets of any family, within
+  `ms` milliseconds; awaited
+  with `resolve_ready`/`resolve_take`: a `resolved` union, `addrs` holding the owned address list or `err` the
+  status, a `uv.e_ai_*` code when the name does not resolve, `uv.e_timedout` past the deadline (released then, the
+  request is cancelled if the thread pool has not started it; a lookup already running finishes and its list is
+  freed); a list not taken is freed with the operation).
 Operations that use memory or a handle the caller owns are pending values. Each constructor is a lifetime function
 (`lifetimes.call_of`): the resources it is given are borrowed inputs, and the owned pending value it returns holds a
 loan on each (a buffer the operation fills mutably, a stream or event shared) until it is dropped, so the checker
@@ -42,30 +64,54 @@ the end),
 `read_within(stream, buf, at, len, ms)` (with a deadline), `accept(listener, client)` (a connection of `listener`
 accepted into the fresh `client`: 0, or the error), `event_wait(event)` (0, once the event is set; `uv.e_busy` while
 another wait on it is pending), `fs_read(file, buf, at, len, offset)` (the bytes read, 0 at the end),
-`fs_realpath(path, buf)` (the canonical path into `buf`, which must hold it with its NUL: its length, or the error).
+`fs_realpath(path, buf)` (the canonical form of the text `path` (a NUL byte in it `uv.e_inval`) into `buf`, which
+must hold it with its NUL: its length, or the error),
+`tcp_connect(stream, addrs, i, ms)` (the fresh TCP `stream` connected to address `i` of `addrs`, an index past the
+list being a bug, within `ms` milliseconds: 0 once connected, or the error, `uv.e_connrefused` and `uv.e_timedout`
+among them; a failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new()`; the request
+runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`).
 Each is awaited with its `<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills
 an operation-owned buffer and copies into `buf` on completion, so a cancelled one that the thread pool had started
 never writes into released memory. A range `at`/`len` past a buffer's end traps (a bug, not an outcome), as does a
 libuv status the executor cannot report (a handle that fails to initialize) and `run()` called from a task.
 
+Sizes: every length, offset into a buffer, byte count and index (`at`, `len`, `buf_new`'s length, `addrs_len`,
+`tcp_connect`'s `i`) is a `usize`; deadlines and times are u64 milliseconds, file offsets i64 (libuv's `int64_t`) and
+outcomes i64. `count(n)` is an outcome that is a byte count (a read's, a write's, checked non-negative first) as a
+`usize` length: the one conversion from the signed outcome (a negative one traps).
+
 Owned values (destructor.atz): `stream` (`tcp_new()`, `pipe_new()`; set up by `tcp_listen(stream, host, port,
-backlog)` and `pipe_open(stream, fd)`, each a libuv status; dropping one closes it, its memory freed once libuv has
-closed the handle), `file` (dropping one closes the descriptor, after the last fs operation still using it, so a
-descriptor is never reused under one) and `buf` (`buf_new(len)`, heap bytes; dropping one frees it); operations take
-them as borrows (`stream_ref`, `file_ref`, `buf_ref`); `file_fd(file)` is a file's descriptor, `buf_base(buf)` is the bytes (a plain pointer for libc, whose
-holder keeps the buffer alive), `buf_len(buf)` their count. An `event` (owned, counted: `event_new()`, and
-`event_clone(event)` another owner of the same event for another task; the event goes with its last owner) is an
-auto-reset flag: `event_set(event)` completes the pending `event_wait` or, with none, the next one. One read per
-stream and one accept per listener are pending at a time (another is `uv.e_busy`). A listener error with no accept
-pending is reported by the next accept, once. `now()` is the loop's time in milliseconds (for deadlines).
+backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16) and `pipe_open(stream, fd)`,
+each a libuv status; dropping one closes it, its memory freed once libuv has
+closed the handle; `tcp_port(stream)` is the port a bound or connected TCP stream has, or the error), `file`
+(dropping one closes the descriptor, after the last fs operation still using it, so a descriptor is never reused
+under one), `buf` (vec-llvm.atz's byte vec, `vec(u8)`: `buf_new(len)` is one of `len` zero bytes; its own `len`,
+`at(i)`, `data` and growth are the vec's) and `addrs` (what `resolve` yields, an `addrinfo` list freed when dropped;
+`addrs_len(addrs)` counts its addresses); operations take them as borrows (`stream_ref`, `file_ref`, `buf_ref`
+(`buf_mut` for the pending ones filling it), `addrs_ref`); `file_fd(file)` is a file's descriptor. An `event`
+(shared-llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the same event for another
+task; the event goes with its last owner) is an auto-reset flag: `event_set(event)` completes the pending
+`event_wait` or, with none, the next one. One read per stream and one accept per listener are pending at a time
+(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now()` is
+the loop's time in milliseconds (for deadlines).
 """
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
-from ..memory import destructor
+from ..core import values
+from ..memory import box, destructor
+from ..collections import vec
+from .libuv import SOCKADDR_STORAGE
+from .. import target_mb as tm
 from ..target_mb import errs_t, loc_t, module_fail
 
 FILE = "executor-uv.atz"
+# the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
+SERVICE_LEN = 6
+# fcntl's F_GETFD and open's flags (Linux)
+F_GETFD = 1
+O_RDONLY = 0
+O_WRONLY = 1
 
 _TASK = [
     ("resume", "t_pv"),
@@ -90,6 +136,7 @@ _STATE = [
     ("stop", "t_i32"),
     ("stopping", "t_i32"),
     ("detached", "t_i32"),
+    ("stdio_held", "t_i32"),
 ]
 _OP = [
     ("task", "t_pv"),
@@ -101,8 +148,9 @@ _OP = [
     ("ctx", "t_pv"),
     ("timer", "t_pv"),
     ("next", "t_pv"),
-    ("cap", "t_u64"),
-    ("off", "t_u64"),
+    ("ddrop", "t_pv"),
+    ("cap", "t_usize"),
+    ("off", "t_usize"),
     ("done", "t_i32"),
     ("abandoned", "t_i32"),
     ("timed", "t_i32"),
@@ -112,34 +160,48 @@ _STREAM = [
     ("handle", "t_pv"),
     ("rop", "t_pv"),
     ("rbuf", "t_pu8"),
-    ("rlen", "t_u64"),
+    ("rlen", "t_usize"),
     ("aop", "t_pv"),
     ("conns", "t_i32"),
     ("lstatus", "t_i32"),
 ]
-_EVENT = [("flag", "t_i32"), ("op", "t_pv"), ("refs", "t_i32")]
-_BUF = [("base", "t_pu8"), ("len", "t_u64")]
+_EVENT = [("flag", "t_i32"), ("op", "t_pv")]
 _FILE = [("fd", "t_i32"), ("ops", "t_i32"), ("closing", "t_i32")]
 _WATCH = [("handle", "t_pv"), ("op", "t_pv"), ("count", "t_i32"), ("signum", "t_i32"), ("status", "t_i32")]
 
 
-# (name, parameters (name, a resource kind: stream, buf, or a type binding), the pending value's fields (field,
-# parameter), its operation from the parameters): the pending constructors. Every pending value also holds its
-# operation, `o`.
+def _buf_data(k, b):
+    """The bytes of the buffer handle `b` (a vec's: a borrow's under value), a `ptr(u8)`."""
+    return k.cast(k.e.mb.field(b, k.lo("vec_data_key")), "t_pu8")
+
+
+def _buf_n(k, b):
+    """The byte count of the buffer handle `b`, a usize."""
+    return k.num(k.e.fld(b, "len"), "t_usize")
+
+
+def _span(k, b, at, len_):
+    """The bytes of the buffer handle `b` from `at`, `len_` of them: a range past its end traps."""
+    return k.call("ex_buf_span", _buf_data(k, b), _buf_n(k, b), at, len_)
+
+
+# (name, parameters (name, a resource kind: stream, buf, event, addrs; `text`, a borrowed byte vec the operation copies
+# at once, so it holds no loan on it; or a type binding), the pending value's fields (field, parameter), its operation
+# from the parameters): the pending constructors. Every pending value also holds its operation, `o`.
 PENDING_FNS = [
     (
         "read",
-        [("s", "stream"), ("b", "buf"), ("at", "t_u64"), ("len", "t_u64")],
+        [("s", "stream"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize")],
         [("s", "s"), ("b", "b")],
-        lambda k, v: k.call("ex_read_start", v("s"), k.call("ex_buf_span", v("b"), v("at"), v("len")), v("len")),
+        lambda k, v: k.call("ex_read_start", v("s"), _span(k, v("b"), v("at"), v("len")), v("len")),
     ),
     (
         "read_within",
-        [("s", "stream"), ("b", "buf"), ("at", "t_u64"), ("len", "t_u64"), ("ms", "t_u64")],
+        [("s", "stream"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize"), ("ms", "t_u64")],
         [("s", "s"), ("b", "b")],
         lambda k, v: k.call(
             "ex_op_arm",
-            k.call("ex_read_start", v("s"), k.call("ex_buf_span", v("b"), v("at"), v("len")), v("len")),
+            k.call("ex_read_start", v("s"), _span(k, v("b"), v("at"), v("len")), v("len")),
             v("ms"),
         ),
     ),
@@ -157,18 +219,22 @@ PENDING_FNS = [
     ),
     (
         "fs_read",
-        [("file", "file_ref"), ("b", "buf"), ("at", "t_u64"), ("len", "t_u64"), ("offset", "t_i64")],
+        [("file", "file_ref"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize"), ("offset", "t_i64")],
         [("b", "b")],
-        lambda k, v: k.call(
-            "ex_fs_read_start", v("file"), k.call("ex_buf_span", v("b"), v("at"), v("len")), v("len"), v("offset")
-        ),
+        lambda k, v: k.call("ex_fs_read_start", v("file"), _span(k, v("b"), v("at"), v("len")), v("len"), v("offset")),
     ),
     (
         "fs_realpath",
-        [("path", "t_pu8"), ("b", "buf")],
+        [("path", "text"), ("b", "buf")],
         [("b", "b")],
+        lambda k, v: k.call("ex_fs_realpath_start", v("path_in"), _buf_data(k, v("b")), _buf_n(k, v("b"))),
+    ),
+    (
+        "tcp_connect",
+        [("s", "stream"), ("a", "addrs"), ("i", "t_usize"), ("ms", "t_u64")],
+        [("s", "s"), ("a", "a")],
         lambda k, v: k.call(
-            "ex_fs_realpath_start", v("path"), k.call("ex_buf_all", v("b")), k.call("ex_buf_cap", v("b"))
+            "ex_op_arm", k.call("ex_connect_start", v("s"), k.call("ex_addr_at", v("a"), v("i"))), v("ms")
         ),
     ),
 ]
@@ -177,6 +243,7 @@ PENDING_FNS = [
 EXPORTS = [
     ("run", "ex_run"),
     ("stop", "ex_stop"),
+    ("teardown", "ex_teardown"),
     ("timeout", "ex_timeout"),
     ("signal_watch_new", "ex_signal_watch_new"),
     ("signal_next", "ex_signal_next"),
@@ -187,6 +254,7 @@ EXPORTS = [
     ("op_ready", "ex_op_ready"),
     ("op_take", "ex_op_take_ref"),
     ("now", "ex_now"),
+    ("count", "ex_count"),
     ("sleep", "ex_sleep"),
     ("signal", "ex_signal"),
     ("event_new", "ex_event_new"),
@@ -197,18 +265,27 @@ EXPORTS = [
     ("pipe_new", "ex_pipe_new"),
     ("pipe_open", "ex_pipe_open"),
     ("buf_new", "ex_buf_new"),
-    ("buf_base", "ex_buf_base"),
-    ("buf_len", "ex_buf_len"),
     ("write", "ex_write"),
-    ("write_buf", "ex_write_buf"),
     ("write_own", "ex_write_own"),
-    ("stdout_buf", "ex_stdout_buf"),
+    ("write_gather", "ex_write_gather"),
+    ("span", "span_t"),
+    ("span_of", "span_of"),
+    ("spans", "spans_t"),
+    ("spans_of", "spans_of"),
     ("shutdown", "ex_shutdown"),
     ("stdout_write", "ex_stdout_write"),
     ("fs_open", "ex_fs_open"),
     ("fs_open_ready", "ex_fs_open_ready"),
     ("fs_open_take", "ex_fs_open_take"),
     ("opened", "opened_t"),
+    ("resolve", "ex_resolve"),
+    ("resolve_ready", "ex_resolve_ready"),
+    ("resolve_take", "ex_resolve_take"),
+    ("resolved", "resolved_t"),
+    ("addrs", "addrs_t"),
+    ("addrs_ref", "addrs_ref"),
+    ("addrs_len", "ex_addrs_len"),
+    ("tcp_port", "ex_tcp_port"),
     ("fs_fstat", "ex_fs_fstat"),
     ("fs_write", "ex_fs_write"),
     ("op", "op_t"),
@@ -218,6 +295,7 @@ EXPORTS = [
     ("file_ref", "file_ref"),
     ("buf", "buf_t"),
     ("buf_ref", "buf_ref"),
+    ("buf_mut", "buf_mut"),
     ("event", "event_t"),
     ("event_ref", "event_ref"),
 ]
@@ -228,27 +306,67 @@ def module(e):
     top = []
     k.bind(top)
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
+    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
+    top.append(e.let("vec", e.import_local("vec", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec"), "data_key")))
+    top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
+    top.append(e.let("shared", e.import_local("shared", box.FILES[box.SHARED])))
     top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
     top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
     top.append(e.let("t_p_sockaddr_in", e.fld(e.v("uv"), "p_sockaddr_in")))
+    top.append(e.let("t_p_addrinfo", e.fld(e.v("uv"), "p_addrinfo")))
+    top.append(e.let("values", e.import_local("values", values.FILE)))
+    # `getsockname`'s out-parameters, a stack local: the length (first: its address is the struct's), then a block
+    # any socket address fits
+    top.append(
+        e.let(
+            "t_sa_block",
+            e.call(e.fld(e.v("llvm"), "array"), e.rec(p("elem", e.v("t_u8")), p("count", e.n(SOCKADDR_STORAGE)))),
+        )
+    )
+    top.append(e.let("t_sockname", k.struct_t("ex.sockname", [("len", "t_i32"), ("sa", "t_sa_block")])))
     for name, fields in [
         ("task", _TASK),
         ("exec", _STATE),
         ("op", _OP),
         ("stream", _STREAM),
-        ("event", _EVENT),
         ("file", _FILE),
         ("watch", _WATCH),
-        ("buf", _BUF),
     ]:
         top.append(e.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
         top.append(e.let("t_p_" + name, k.ptr_t("t_" + name)))
+    # buffers: byte vecs (their handle and adopting types for the operations holding one)
+    top.append(e.let("buf_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
+    for name, part in [("buf_t", "type"), ("buf_ref", "ref"), ("buf_mut", "mut"), ("buf_new_empty", "new")]:
+        top.append(e.let(name, e.fld(e.v("buf_r"), part)))
+    top.append(e.let("buf_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("buf_t"))))
+    # a gather write's ranges: byte slices (slice-llvm.atz views) and a slice of them
+    for name, elem in [("span", "t_u8"), ("spans", "span_t")]:
+        top.append(e.let(name + "_r", e.call(e.fld(e.v("slice"), "type"), e.v(elem))))
+        top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
+        top.append(e.let(name + "_of", e.fld(e.v(name + "_r"), "of")))
+    top.append(e.let("buf_raw", e.fld(e.v("buf_parts"), "raw")))
+    top.append(e.let("buf_own", e.fld(e.v("buf_parts"), "own")))
+    # events: shared records (shared-llvm.atz's element: values.atz's size and alignment)
+    top.append(e.let("t_event", k.record_t(_EVENT)))
+    top.append(e.let("event_r", e.call(e.fld(e.v("shared"), "type"), e.v("t_event"))))
+    for name, part in [
+        ("event_t", "type"),
+        ("event_ref", "ref"),
+        ("event_new_shared", "new"),
+        ("ex_event_clone", "clone"),
+    ]:
+        top.append(e.let(name, e.fld(e.v("event_r"), part)))
+    top.append(e.let("event_raw", e.fld(e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("event_t")), "raw")))
     top.append(e.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
     top.append(e.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
     top.append(e.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
+    top.append(e.let("ddrop_fn_t", k.fn_t(["t_pv"], "t_void")))
     k.global_(top, "ex_state", "t_exec")
+    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    k.text(top, "s_port_fmt", "%d")
 
     v = e.v
     seq = e.seq
@@ -281,7 +399,7 @@ def module(e):
 
     def raw(owned):
         """The under value of a borrow of an owned value."""
-        return e.call(e.fld(owned, "raw"), e.tup())
+        return tm.sys_raw(e, owned, k.lof("destructor", "raw_key"))
 
     def sizeof(ptr_ty):
         return k.sizeof(k.lo(ptr_ty))
@@ -295,13 +413,14 @@ def module(e):
         return k.if_(k.lt(status, e.n(0)), trap())
 
     def malloc(size):
-        return c("malloc", size)
+        """`size` bytes from libc, or a trap when the allocation fails (target_mb's one allocate-or-trap)."""
+        return tm.alloc_or_trap(e, c("malloc", size), k.lof("llvm", "ptr_to_int"), k.lo("t_isize"), trap())
 
     def free(ptr):
         return c("free", ptr)
 
     def loop():
-        return uv("uv_default_loop", e.tup())
+        return call("ex_loop")
 
     def i32(n):
         return k.num(n, "t_i32")
@@ -321,6 +440,31 @@ def module(e):
     def not_null(ptr):
         return e.not_(k.is_null(ptr))
 
+    # libuv's loop on first use, the standard descriptors held first: one the process was started without is
+    # /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only), so its use still fails with EBADF as a
+    # closed one's does, and no descriptor libuv or the app opens takes its number (libuv refuses to close one)
+    k.text(top, "s_dev_null", "/dev/null")
+    k.dep(
+        top,
+        "ex_loop",
+        [],
+        [],
+        "t_pv",
+        k.if_(
+            k.eq(state("stdio_held"), e.n(0)),
+            k.set(state("stdio_held"), i32(1)),
+            *[
+                k.if_(
+                    k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), e.n(0)),
+                    k.if_(
+                        k.ne(c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), e.n(fd)), trap()
+                    ),
+                )
+                for fd in range(3)
+            ],
+        ),
+        k.ret(uv("uv_default_loop", e.tup())),
+    )
     k.dep(top, "ex_now", [], [], "t_u64", k.ret(uv("uv_now", loop())))
 
     # --- owned types ---
@@ -398,7 +542,7 @@ def module(e):
         top,
         "ex_op_new",
         ["req_size"],
-        ["t_u64"],
+        ["t_usize"],
         "t_p_op",
         let("o", as_op(malloc(sizeof("t_p_op")))),
         k.set(op(v("o"), "task"), k.null()),
@@ -410,8 +554,9 @@ def module(e):
         k.set(op(v("o"), "ctx"), k.null()),
         k.set(op(v("o"), "timer"), k.null()),
         k.set(op(v("o"), "next"), k.null()),
-        k.set(op(v("o"), "cap"), k.num(0, "t_u64")),
-        k.set(op(v("o"), "off"), k.num(0, "t_u64")),
+        k.set(op(v("o"), "ddrop"), k.null()),
+        k.set(op(v("o"), "cap"), k.num(0, "t_usize")),
+        k.set(op(v("o"), "off"), k.num(0, "t_usize")),
         k.set(op(v("o"), "done"), i32(0)),
         k.set(op(v("o"), "abandoned"), i32(0)),
         k.set(op(v("o"), "timed"), i32(0)),
@@ -426,7 +571,12 @@ def module(e):
         "t_void",
         free(op(v("o"), "req")),
         k.if_(not_null(op(v("o"), "aux")), free(op(v("o"), "aux"))),
-        k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
+        # `data` is the operation's: plain bytes, or an owned value it drops through `ddrop`
+        k.if_else(
+            k.is_null(op(v("o"), "ddrop")),
+            k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
+            e.call(k.fn_of(op(v("o"), "ddrop"), "ddrop_fn_t"), op(v("o"), "data")),
+        ),
         free(k.cast(v("o"), "t_pv")),
     )
     k.dep(
@@ -546,47 +696,78 @@ def module(e):
     )
     k.dep(top, "ex_op_ready", ["or"], ["op_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
     k.dep(top, "ex_op_take_ref", ["or"], ["op_ref"], "t_i64", k.ret(call("ex_op_take", raw(v("or")))))
+    # An operation's outcome that is a byte count (a read's, a write's: a libuv `ssize_t` result or the length
+    # written) as a length: the one conversion from the signed outcome, lossless once the errors (negative) are
+    # excluded; a negative one is a bug (the caller checks the outcome first), so it traps.
+    k.dep(
+        top,
+        "ex_count",
+        ["n"],
+        ["t_i64"],
+        "t_usize",
+        k.if_(k.lt(v("n"), e.n(0)), trap()),
+        k.ret(k.wrap(v("n"), "t_usize")),
+    )
 
     def own_op(o):
         return e.mb.as_(o, k.lo("own_op"))
 
-    # A buffer is `{base, len}`: the bytes and their count, so every operation's range into it is checked.
-    k.dep(
-        top,
-        "ex_buf_free",
-        ["b"],
-        ["t_p_buf"],
-        "t_void",
-        free(k.cast(k.fld(v("b"), "base"), "t_pv")),
-        free(k.cast(v("b"), "t_pv")),
-    )
-    owned("buf", "t_p_buf", call("ex_buf_free", v("self")))
+    # A buffer is vec-llvm.atz's byte vec: every range into it is checked against its length. The executor reaches
+    # its bytes through the vec's handle (a borrow's under value, `raw`), never past the call that borrows it but for
+    # a pending value, whose loan keeps the buffer in place.
     k.dep(
         top,
         "ex_buf_new",
         ["len"],
-        ["t_u64"],
+        ["t_usize"],
         "buf_t",
-        let("b", k.cast(malloc(sizeof("t_p_buf")), "t_p_buf")),
-        k.set(k.fld(v("b"), "base"), k.cast(malloc(v("len")), "t_pu8")),
-        k.set(k.fld(v("b"), "len"), v("len")),
-        k.ret(e.mb.as_(v("b"), k.lo("own_buf"))),
+        let("b", e.call(k.lo("buf_new_empty"), e.tup())),
+        k.m(v("b"), "zeroed", v("len")),
+        k.ret(e.call(e.fld(v("b"), "move"), e.tup())),
     )
-    k.dep(top, "ex_buf_base", ["br"], ["buf_ref"], "t_pu8", k.ret(k.fld(raw(v("br")), "base")))
-    k.dep(top, "ex_buf_len", ["br"], ["buf_ref"], "t_u64", k.ret(k.fld(raw(v("br")), "len")))
-    k.dep(top, "ex_buf_cap", ["b"], ["t_p_buf"], "t_u64", k.ret(k.fld(v("b"), "len")))
-    k.dep(top, "ex_buf_all", ["b"], ["t_p_buf"], "t_pu8", k.ret(k.fld(v("b"), "base")))
-    # The bytes of `b` from `at`, `len` of them: a range past the end is a bug.
+    # A text (a borrowed byte vec) copied NUL-terminated for a libuv call, an owned buffer the call's body holds while
+    # libuv copies it (every libuv call taking a text copies it before returning); `ex_text_whole(z)` says whether the
+    # copy reads as all of the text: a NUL byte inside it is refused (`uv.e_inval`) rather than cutting the text.
+    k.dep(
+        top,
+        "ex_text_z",
+        ["br"],
+        ["buf_ref"],
+        "buf_t",
+        let("src", raw(v("br"))),
+        let("n", _buf_n(k, v("src"))),
+        let("z", e.call(k.lo("buf_new_empty"), e.tup())),
+        k.m(v("z"), "zeroed", k.add(v("n"), e.n(1))),
+        # an empty vec may have no data pointer, which memcpy must not be given
+        k.if_(
+            k.gt(v("n"), e.n(0)),
+            c("memcpy", k.cast(_buf_data(k, v("z")), "t_pv"), k.cast(_buf_data(k, v("src")), "t_pv"), v("n")),
+        ),
+        k.ret(e.call(e.fld(v("z"), "move"), e.tup())),
+    )
+    k.dep(
+        top,
+        "ex_text_whole",
+        ["z"],
+        ["buf_ref"],
+        "t_i1",
+        let("zr", raw(v("z"))),
+        k.ret(k.eq(c("strlen", _buf_data(k, v("zr"))), k.sub(_buf_n(k, v("zr")), e.n(1)))),
+    )
+    # The bytes `data` (the `n` of a buffer) from `at`, `len` of them: a range past the end is a bug.
     k.dep(
         top,
         "ex_buf_span",
-        ["b", "at", "len"],
-        ["t_p_buf", "t_u64", "t_u64"],
+        ["data", "n", "at", "len"],
+        ["t_pu8", "t_usize", "t_usize", "t_usize"],
         "t_pu8",
-        k.if_(k.gt(v("at"), k.fld(v("b"), "len")), trap()),
-        k.if_(k.gt(v("len"), k.sub(k.fld(v("b"), "len"), v("at"))), trap()),
-        k.ret(k.add(k.fld(v("b"), "base"), v("at"))),
+        k.if_(k.gt(v("at"), v("n")), trap()),
+        k.if_(k.gt(v("len"), k.sub(v("n"), v("at"))), trap()),
+        k.ret(k.add(v("data"), v("at"))),
     )
+
+    def span(b, at, len_):
+        return _span(k, b, at, len_)
 
     def finish(o, result):
         return call("ex_op_finish", o, k.numc(result, "t_i64"))
@@ -697,48 +878,29 @@ def module(e):
         ),
     )
 
-    # --- events: one flag, as many owners as tasks share it (`refs`); a pending wait holds its waiter's owner at
-    # level 0, so the last owner never drops under a wait ---
-    k.dep(
-        top,
-        "ex_event_drop",
-        ["ev"],
-        ["t_p_event"],
-        "t_void",
-        incr(k.fld(v("ev"), "refs"), -1),
-        k.if_(k.gt(k.fld(v("ev"), "refs"), e.n(0)), k.ret()),
-        free(k.cast(v("ev"), "t_pv")),
-    )
-    owned("event", "t_p_event", call("ex_event_drop", v("self")))
+    # --- events: one flag, as many owners as tasks share it (shared-llvm.atz: the last owner frees it); a pending
+    # wait holds its waiter's owner at level 0, so the last owner never drops under a wait. The flag and the waiting
+    # operation change through any owner: the executor writes the shared element in place (single-threaded). ---
+    def ev(h, name):
+        """The place of the field `name` of the event the handle `h` (a shared block's) holds."""
+        return e.fld(e.call(e.fld(h, "get"), e.tup()), name)
+
     k.dep(
         top,
         "ex_event_new",
         [],
         [],
         "event_t",
-        let("ev", k.cast(malloc(sizeof("t_p_event")), "t_p_event")),
-        k.set(k.fld(v("ev"), "flag"), i32(0)),
-        k.set(k.fld(v("ev"), "op"), k.null()),
-        k.set(k.fld(v("ev"), "refs"), i32(1)),
-        k.ret(e.mb.as_(v("ev"), k.lo("own_event"))),
+        k.ret(e.call(k.lo("event_new_shared"), k.make("t_event", flag=i32(0), op=k.null()))),
     )
-    k.dep(
-        top,
-        "ex_event_clone",
-        ["er"],
-        ["event_ref"],
-        "event_t",
-        let("ev", raw(v("er"))),
-        incr(k.fld(v("ev"), "refs"), 1),
-        k.ret(e.mb.as_(v("ev"), k.lo("own_event"))),
-    )
+    # A pending wait's operation holds the event's handle (`o.ctx`): the waiter's loan keeps the event alive.
     k.dep(
         top,
         "ex_event_cancel",
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.set(k.fld(k.cast(op(v("o"), "ctx"), "t_p_event"), "op"), k.null()),
+        k.set(ev(e.mb.as_(op(v("o"), "ctx"), k.lo("event_raw")), "op"), k.null()),
         finish(v("o"), kon("e_canceled")),
     )
     k.dep(
@@ -747,28 +909,28 @@ def module(e):
         ["er"],
         ["event_ref"],
         "t_void",
-        let("ev", raw(v("er"))),
-        let("o", k.fld(v("ev"), "op")),
-        k.if_(k.is_null(v("o")), k.set(k.fld(v("ev"), "flag"), i32(1)), k.ret()),
-        k.set(k.fld(v("ev"), "op"), k.null()),
+        let("h", raw(v("er"))),
+        let("o", ev(v("h"), "op")),
+        k.if_(k.is_null(v("o")), k.set(ev(v("h"), "flag"), i32(1)), k.ret()),
+        k.set(ev(v("h"), "op"), k.null()),
         finish(as_op(v("o")), k.num(0, "t_i64")),
     )
     k.dep(
         top,
         "ex_event_wait_start",
-        ["ev"],
-        ["t_p_event"],
+        ["h"],
+        ["event_raw"],
         "t_p_op",
-        let("o", call("ex_op_new", k.num(0, "t_u64"))),
-        k.if_(not_null(k.fld(v("ev"), "op")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
+        let("o", call("ex_op_new", k.num(0, "t_usize"))),
+        k.if_(not_null(ev(v("h"), "op")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
         k.if_(
-            k.ne(k.fld(v("ev"), "flag"), e.n(0)),
-            k.set(k.fld(v("ev"), "flag"), i32(0)),
+            k.ne(ev(v("h"), "flag"), e.n(0)),
+            k.set(ev(v("h"), "flag"), i32(0)),
             finish(v("o"), k.num(0, "t_i64")),
             k.ret(v("o")),
         ),
-        k.set(k.fld(v("ev"), "op"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "ctx"), k.cast(v("ev"), "t_pv")),
+        k.set(ev(v("h"), "op"), k.cast(v("o"), "t_pv")),
+        k.set(op(v("o"), "ctx"), v("h")),
         k.set(op(v("o"), "cancel"), k.fn_ptr("ex_event_cancel")),
         k.ret(v("o")),
     )
@@ -855,7 +1017,7 @@ def module(e):
         ["signal_watch_ref"],
         "op_t",
         let("w", raw(v("wr"))),
-        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        let("o", call("ex_op_new", k.num(0, "t_usize"))),
         k.if_(k.lt(watch(v("w"), "status"), e.n(0)), finish(v("o"), watch(v("w"), "status")), k.ret(own_op(v("o")))),
         k.if_(not_null(watch(v("w"), "op")), finish(v("o"), kon("e_busy")), k.ret(own_op(v("o")))),
         k.if_(
@@ -901,13 +1063,13 @@ def module(e):
         top,
         "ex_stream_alloc",
         ["handle_size"],
-        ["t_u64"],
+        ["t_usize"],
         "t_p_stream",
         let("s", as_stream(malloc(sizeof("t_p_stream")))),
         k.set(stream(v("s"), "handle"), malloc(v("handle_size"))),
         k.set(stream(v("s"), "rop"), k.null()),
         k.set(stream(v("s"), "rbuf"), k.null("t_pu8")),
-        k.set(stream(v("s"), "rlen"), k.num(0, "t_u64")),
+        k.set(stream(v("s"), "rlen"), k.num(0, "t_usize")),
         k.set(stream(v("s"), "aop"), k.null()),
         k.set(stream(v("s"), "conns"), i32(0)),
         k.set(stream(v("s"), "lstatus"), i32(0)),
@@ -956,7 +1118,7 @@ def module(e):
         top,
         "ex_write_raw",
         ["s", "data", "len"],
-        ["t_p_stream", "t_pu8", "t_u64"],
+        ["t_p_stream", "t_pu8", "t_usize"],
         "t_p_op",
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
         *copied(v("data"), v("len")),
@@ -977,10 +1139,68 @@ def module(e):
     k.dep(
         top,
         "ex_write",
-        ["sr", "data", "len"],
-        ["stream_ref", "t_pu8", "t_u64"],
+        ["sr", "br", "at", "len"],
+        ["stream_ref", "buf_ref", "t_usize", "t_usize"],
         "op_t",
-        k.ret(own_op(call("ex_write_raw", raw(v("sr")), v("data"), v("len")))),
+        k.ret(own_op(call("ex_write_raw", raw(v("sr")), span(raw(v("br")), v("at"), v("len")), v("len")))),
+    )
+    # A gather write: the ranges' descriptors in `o.aux` (an array of uv_bufs), as much as the stream takes at once
+    # written straight from the caller's bytes (`uv_try_write`: nothing of theirs is kept), the rest (all of it while
+    # earlier writes are queued, `uv.e_again`) copied into `o.data` and written from there, so the ranges are free
+    # once the call returns, as `write`'s buffer is. The outcome is 0 or the error, as a write's.
+    k.dep(
+        top,
+        "ex_write_gather",
+        ["sr", "sp"],
+        ["stream_ref", "spans_t"],
+        "op_t",
+        let("h", stream(raw(v("sr")), "handle")),
+        let("n", k.num(e.fld(v("sp"), "len"), "t_usize")),
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
+        k.if_(k.eq(v("n"), e.n(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        let("b", k.cast(malloc(k.mul(sizeof("t_p_uv_buf"), v("n"))), "t_p_uv_buf")),
+        k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
+        let("total", k.num(0, "t_usize")),
+        k.for_(
+            "i",
+            k.num(0, "t_usize"),
+            v("n"),
+            "spans",
+            let("pt", e.call(e.fld(v("sp"), "at"), v("i"))),
+            k.set(k.fld(k.add(v("b"), v("i")), "base"), e.fld(v("pt"), "data")),
+            k.set(k.fld(k.add(v("b"), v("i")), "len"), k.num(e.fld(v("pt"), "len"), "t_usize")),
+            k.set(v("total"), k.add(v("total"), k.num(e.fld(v("pt"), "len"), "t_usize"))),
+        ),
+        k.if_(k.eq(v("total"), e.n(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        let("w", uv("uv_try_write", v("h"), v("b"), k.wrap(v("n"), "t_u32"))),
+        k.if_(k.eq(v("w"), kon("e_again")), k.set(v("w"), i32(0))),
+        k.if_(k.lt(v("w"), e.n(0)), finish(v("o"), v("w")), k.ret(own_op(v("o")))),
+        let("skip", k.wrap(v("w"), "t_usize")),
+        k.if_(k.eq(v("skip"), v("total")), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        # the rest: each range past what was written, in order
+        *copied_space(k.sub(v("total"), v("skip"))),
+        let("off", k.num(0, "t_usize")),
+        k.for_(
+            "j",
+            k.num(0, "t_usize"),
+            v("n"),
+            "rest",
+            let("bl", k.fld(k.add(v("b"), v("j")), "len")),
+            k.if_(k.ge(v("skip"), v("bl")), k.set(v("skip"), k.sub(v("skip"), v("bl"))), k.cont("rest")),
+            c(
+                "memcpy",
+                k.cast(k.add(k.cast(v("copy"), "t_pu8"), v("off")), "t_pv"),
+                k.cast(k.add(k.fld(k.add(v("b"), v("j")), "base"), v("skip")), "t_pv"),
+                k.sub(v("bl"), v("skip")),
+            ),
+            k.set(v("off"), k.add(v("off"), k.sub(v("bl"), v("skip")))),
+            k.set(v("skip"), k.num(0, "t_usize")),
+        ),
+        k.set(k.fld(v("b"), "base"), k.cast(v("copy"), "t_pu8")),
+        k.set(k.fld(v("b"), "len"), v("off")),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        started(uv("uv_write", op(v("o"), "req"), v("h"), v("b"), k.num(1, "t_u32"), k.fn_ptr("ex_on_write"))),
+        k.ret(own_op(v("o"))),
     )
     # stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time (`out_cur`), the
     # rest queued in order (`out_head`/`out_tail`, `o.next`); a short write continues from where it stopped (`o.off`
@@ -1035,7 +1255,7 @@ def module(e):
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", uv("uv_fs_get_result", v("req"))),
+        let("r", k.numc(uv("uv_fs_get_result", v("req")), "t_i64")),
         uv("uv_fs_req_cleanup", v("req")),
         let("o", as_op(uv("uv_req_get_data", v("req")))),
         k.set(state("out_cur"), k.null()),
@@ -1043,7 +1263,7 @@ def module(e):
             k.lt(v("r"), e.n(0)),
             finish(v("o"), v("r")),
             seq(
-                k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), k.numc(v("r"), "t_u64"))),
+                k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), call("ex_count", v("r")))),
                 k.if_else(
                     k.lt(op(v("o"), "off"), op(v("o"), "cap")),
                     seq(
@@ -1086,9 +1306,9 @@ def module(e):
     )
     k.dep(
         top,
-        "ex_stdout_write",
+        "ex_stdout_raw",
         ["data", "len"],
-        ["t_pu8", "t_u64"],
+        ["t_pu8", "t_usize"],
         "op_t",
         k.set(state("out_cb"), k.fn_ptr("ex_on_stdout")),
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
@@ -1108,35 +1328,33 @@ def module(e):
     )
     k.dep(
         top,
-        "ex_write_buf",
-        ["sr", "br", "at", "len"],
-        ["stream_ref", "buf_ref", "t_u64", "t_u64"],
+        "ex_stdout_write",
+        ["br", "at", "len"],
+        ["buf_ref", "t_usize", "t_usize"],
         "op_t",
-        k.ret(
-            own_op(call("ex_write_raw", raw(v("sr")), call("ex_buf_span", raw(v("br")), v("at"), v("len")), v("len")))
-        ),
+        k.ret(call("ex_stdout_raw", span(raw(v("br")), v("at"), v("len")), v("len"))),
     )
+    # The drop of an owned buffer an operation holds (`o.data`, its `ddrop`): adopted back, dropped.
     k.dep(
         top,
-        "ex_stdout_buf",
-        ["br", "at", "len"],
-        ["buf_ref", "t_u64", "t_u64"],
-        "op_t",
-        k.ret(call("ex_stdout_write", call("ex_buf_span", raw(v("br")), v("at"), v("len")), v("len"))),
+        "ex_buf_drop",
+        ["pb"],
+        ["t_pv"],
+        "t_void",
+        let("__b", e.mb.as_(e.mb.as_(v("pb"), k.lo("buf_raw")), k.lo("buf_own"))),
     )
-    # A write of an owned buffer: the operation takes its bytes (freed once libuv is done), so nothing is copied.
+    # A write of an owned buffer: the operation takes it (dropped once libuv is done), so nothing is copied.
     k.dep(
         top,
         "ex_write_own",
         ["sr", "b", "len"],
-        ["stream_ref", "buf_t", "t_u64"],
+        ["stream_ref", "buf_t", "t_usize"],
         "op_t",
-        let("hb", e.call(e.fld(v("b"), "forget"), e.tup())),
-        k.if_(k.gt(v("len"), k.fld(v("hb"), "len")), trap()),
-        let("base", k.fld(v("hb"), "base")),
-        free(k.cast(v("hb"), "t_pv")),
+        let("hb", tm.sys_forget(e, v("b"), k.lof("destructor", "forget_key"))),
+        let("base", span(v("hb"), k.num(0, "t_usize"), v("len"))),
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
-        k.set(op(v("o"), "data"), k.cast(v("base"), "t_pv")),
+        k.set(op(v("o"), "data"), v("hb")),
+        k.set(op(v("o"), "ddrop"), k.fn_ptr("ex_buf_drop")),
         *buf_aux(v("base"), v("len")),
         uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
         started(
@@ -1228,13 +1446,26 @@ def module(e):
         k.set(state("running"), i32(0)),
         k.ret(v("stuck")),
     )
+    k.dep(
+        top,
+        "ex_teardown",
+        [],
+        [],
+        "t_void",
+        # from inside a task, or with tasks spawned and not run: a bug
+        k.if_(k.ne(state("running"), e.n(0)), trap()),
+        k.if_(k.ne(state("live"), e.n(0)), trap()),
+        # a handle still open (a stream, a signal watch) fails the close: a bug
+        checked(uv("uv_loop_close", loop())),
+        uv("uv_library_shutdown", e.tup()),
+    )
 
     # reads
     k.dep(
         top,
         "ex_on_alloc",
         ["h", "suggested", "buf"],
-        ["t_pv", "t_u64", "t_p_uv_buf"],
+        ["t_pv", "t_usize", "t_p_uv_buf"],
         "t_void",
         let("s", as_stream(uv("uv_handle_get_data", v("h")))),
         k.set(k.fld(v("buf"), "base"), stream(v("s"), "rbuf")),
@@ -1244,7 +1475,7 @@ def module(e):
         top,
         "ex_on_read",
         ["h", "nread", "buf"],
-        ["t_pv", "t_i64", "t_p_uv_buf"],
+        ["t_pv", "t_isize", "t_p_uv_buf"],
         "t_void",
         # Nothing read (EAGAIN): libuv calls again when there is.
         k.if_(k.eq(v("nread"), e.n(0)), k.ret()),
@@ -1269,9 +1500,9 @@ def module(e):
         top,
         "ex_read_start",
         ["s", "base", "len"],
-        ["t_p_stream", "t_pu8", "t_u64"],
+        ["t_p_stream", "t_pu8", "t_usize"],
         "t_p_op",
-        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        let("o", call("ex_op_new", k.num(0, "t_usize"))),
         k.if_(not_null(stream(v("s"), "rop")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
         k.set(stream(v("s"), "rbuf"), v("base")),
         k.set(stream(v("s"), "rlen"), v("len")),
@@ -1326,13 +1557,22 @@ def module(e):
         top,
         "ex_tcp_listen",
         ["sr", "host", "port", "backlog"],
-        ["stream_ref", "t_pu8", "t_i32", "t_i32"],
+        ["stream_ref", "buf_ref", "t_u16", "t_i32"],
         "t_i32",
+        let("hz", call("ex_text_z", v("host"))),
+        k.if_(e.not_(call("ex_text_whole", v("hz"))), k.ret(k.num(kon("e_inval"), "t_i32"))),
         let("h", stream(raw(v("sr")), "handle")),
-        let("addr", k.cast(malloc(sizeof("t_p_sockaddr_in")), "t_p_sockaddr_in")),
-        let("r", uv("uv_ip4_addr", v("host"), v("port"), v("addr"))),
+        # the address, a stack local (as `ex_tcp_port`'s): filled by `uv_ip4_addr`, read by the bind
+        let("sn", e.call(k.lof("values", "zero"), k.lo("t_sockname"))),
+        let(
+            "addr",
+            k.cast(
+                e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.fld(v("sn"), "sa")), p("to", k.lo("t_pv")))),
+                "t_p_sockaddr_in",
+            ),
+        ),
+        let("r", uv("uv_ip4_addr", _buf_data(k, v("hz")), k.numc(v("port"), "t_i32"), v("addr"))),
         k.if_(k.eq(v("r"), e.n(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
-        free(k.cast(v("addr"), "t_pv")),
         k.if_(
             k.eq(v("r"), e.n(0)),
             k.set(v("r"), uv("uv_listen", v("h"), v("backlog"), k.fn_ptr("ex_on_connection"))),
@@ -1354,7 +1594,7 @@ def module(e):
         ["s", "c"],
         ["t_p_stream", "t_p_stream"],
         "t_p_op",
-        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        let("o", call("ex_op_new", k.num(0, "t_usize"))),
         k.set(op(v("o"), "target"), k.cast(v("c"), "t_pv")),
         let("lerr", stream(v("s"), "lstatus")),
         # An error is reported once: the next accept tries again.
@@ -1375,8 +1615,8 @@ def module(e):
     )
 
     # --- files ---
-    # A file is `{fd, ops, closing}`: an operation libuv's thread pool may still be running holds it (`o.ctx`, `ops`), so
-    # the descriptor closes after the last of them and is never reused under one.
+    # A file is `{fd, ops, closing}`: an operation libuv's thread pool may still be running holds it (`o.ctx`,
+    # `ops`), so the descriptor closes after the last of them and is never reused under one.
     k.dep(
         top,
         "ex_fd_close",
@@ -1424,52 +1664,59 @@ def module(e):
         top, "ex_file_new", ["fd"], ["t_i32"], "file_t", k.ret(e.mb.as_(call("ex_file_raw", v("fd")), k.lo("own_file")))
     )
     k.dep(top, "ex_file_fd", ["fr"], ["file_ref"], "t_i32", k.ret(k.fld(raw(v("fr")), "fd")))
-    # `opened`: what `fs_open` yields, the owned file or the status.
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
-    top.append(e.let("opened_d", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("file"), e.s("err")))))
-    top.append(
-        e.let(
-            "opened",
-            e.call(
-                e.fld(e.v("union"), "impl"),
-                e.rec(
-                    p("union", e.fld(e.v("opened_d"), "raw")),
-                    p("payloads", e.rec(p("file", e.v("file_t")), p("err", e.v("t_i32")))),
+
+    def taken(name, union_name, variant, payload, ptr_t, adopt, release_untaken):
+        """The operation `name` whose result waits in the operation (`o.ctx`, a pointer) until taken: the union
+        `union_name` (`variant` holding the owned result, `payload` its type; `err` the status), the owned
+        operation type `<name>_t` (released untaken, `release_untaken(ptr)` lets the result go), `ex_<name>_ready`
+        and `ex_<name>_take` (the result cast to `ptr_t` and adopted as `adopt`, once)."""
+        top.append(e.let(union_name + "_d", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s(variant), e.s("err")))))
+        top.append(
+            e.let(
+                union_name,
+                e.call(
+                    e.fld(e.v("union"), "impl"),
+                    e.rec(
+                        p("union", e.fld(e.v(union_name + "_d"), "raw")),
+                        p("payloads", e.rec(p(variant, e.v(payload)), p("err", e.v("t_i32")))),
+                    ),
                 ),
-            ),
+            )
         )
-    )
-    top.append(e.let("opened_t", e.fld(e.v("opened"), "type")))
-    top.append(e.let("opened_file", e.call_m(e.fld(e.v("opened"), "make"), "get", e.s("file"))))
-    top.append(e.let("opened_err", e.call_m(e.fld(e.v("opened"), "make"), "get", e.s("err"))))
-    # The open's descriptor waits in the operation (`o.ctx`, a file) until taken; released untaken, it closes.
-    k.dep(
-        top,
-        "ex_fs_open_release",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        let("f", op(v("o"), "ctx")),
-        k.if_(not_null(v("f")), k.set(op(v("o"), "ctx"), k.null()), call("ex_file_drop", k.cast(v("f"), "t_p_file"))),
-        call("ex_op_release", v("o")),
-    )
-    owned("fs_open", "t_p_op", call("ex_fs_open_release", v("self")))
-    k.dep(top, "ex_fs_open_ready", ["or"], ["fs_open_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
-    k.dep(
-        top,
-        "ex_fs_open_take",
-        ["or"],
-        ["fs_open_ref"],
-        "opened_t",
-        let("o", raw(v("or"))),
-        let("f", op(v("o"), "ctx")),
-        k.if_(
-            not_null(v("f")),
-            k.set(op(v("o"), "ctx"), k.null()),
-            k.ret(e.call(k.lo("opened_file"), e.mb.as_(k.cast(v("f"), "t_p_file"), k.lo("own_file")))),
-        ),
-        k.ret(e.call(k.lo("opened_err"), k.wrap(call("ex_op_take", v("o")), "t_i32"))),
-    )
+        top.append(e.let(union_name + "_t", e.fld(e.v(union_name), "type")))
+        for vn in [variant, "err"]:
+            top.append(e.let(f"{union_name}_{vn}", e.call_m(e.fld(e.v(union_name), "make"), "get", e.s(vn))))
+        k.dep(
+            top,
+            f"ex_{name}_release",
+            ["o"],
+            ["t_p_op"],
+            "t_void",
+            let("r", op(v("o"), "ctx")),
+            k.if_(not_null(v("r")), k.set(op(v("o"), "ctx"), k.null()), release_untaken(k.cast(v("r"), ptr_t))),
+            call("ex_op_release", v("o")),
+        )
+        owned(name, "t_p_op", call(f"ex_{name}_release", v("self")))
+        k.dep(top, f"ex_{name}_ready", ["or"], [name + "_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
+        k.dep(
+            top,
+            f"ex_{name}_take",
+            ["or"],
+            [name + "_ref"],
+            union_name + "_t",
+            let("o", raw(v("or"))),
+            let("r", op(v("o"), "ctx")),
+            k.if_(
+                not_null(v("r")),
+                k.set(op(v("o"), "ctx"), k.null()),
+                k.ret(e.call(k.lo(f"{union_name}_{variant}"), e.mb.as_(k.cast(v("r"), ptr_t), k.lo(adopt)))),
+            ),
+            k.ret(e.call(k.lo(union_name + "_err"), k.wrap(call("ex_op_take", v("o")), "t_i32"))),
+        )
+
+    # `opened`: what `fs_open` yields, the owned file or the status; released untaken, the descriptor closes.
+    taken("fs_open", "opened", "file", "file_t", "t_p_file", "own_file", lambda f: call("ex_file_drop", f))
     k.dep(
         top,
         "ex_file_op_done",
@@ -1553,13 +1800,13 @@ def module(e):
         ["req"],
         ["t_pv"],
         "t_void",
-        let("r", uv("uv_fs_get_result", v("req"))),
+        let("r", k.numc(uv("uv_fs_get_result", v("req")), "t_i64")),
         uv("uv_fs_req_cleanup", v("req")),
         let("o", as_op(uv("uv_req_get_data", v("req")))),
         # The bytes reach the caller's buffer only while the caller still holds the operation.
         k.if_(
             e.mb.operator_and(k.eq(op(v("o"), "abandoned"), e.n(0)), k.gt(v("r"), e.n(0))),
-            c("memcpy", op(v("o"), "target"), op(v("o"), "data"), k.numc(v("r"), "t_u64")),
+            c("memcpy", op(v("o"), "target"), op(v("o"), "data"), call("ex_count", v("r"))),
         ),
         call("ex_file_op_done", v("o")),
         finish(v("o"), v("r")),
@@ -1590,10 +1837,34 @@ def module(e):
         finish(v("o"), v("r")),
     )
 
-    def fs_dep(name, params, param_types, start, cb="ex_on_fs", pre=(), owns=None, file=None):
+    def fs_dep(name, params, param_types, start, cb="ex_on_fs", pre=(), owns=None, file=None, text=None):
         """An fs operation: a request (data: the operation), `pre` statements, then `start(cb)`; owned as the
         adopting type `owns` when given (it refers to nothing the caller holds), else the raw operation a pending
-        value holds. `file`: the parameter of the file it holds until libuv is done."""
+        value holds. `file`: the parameter of the file it holds until libuv is done. `text`: the parameter that is a
+        text (`buf_ref`), copied NUL-terminated as `<text>_z` for `start` (libuv copies it again before returning);
+        one holding a NUL byte completes the operation with `uv.e_inval` without starting it (the request was never
+        initialized, so nothing of it is cleaned up)."""
+        copy = [let(text + "_z", call("ex_text_z", v(text)))] if text else []
+        if text:
+            undo = [k.set(op(v("o"), "cancel"), k.null()), call("ex_file_op_done", v("o"))]
+
+            def run(cb_):
+                return k.if_else(
+                    call("ex_text_whole", v(text + "_z")),
+                    started(start(cb_), *undo, uv("uv_fs_req_cleanup", op(v("o"), "req"))),
+                    seq(*undo, finish(v("o"), k.num(kon("e_inval"), "t_i32"))),
+                )
+
+        else:
+
+            def run(cb_):
+                return started(
+                    start(cb_),
+                    k.set(op(v("o"), "cancel"), k.null()),
+                    uv("uv_fs_req_cleanup", op(v("o"), "req")),
+                    call("ex_file_op_done", v("o")),
+                )
+
         holds = (
             [
                 let("f", raw(v(file))),
@@ -1611,15 +1882,11 @@ def module(e):
             owns + "_t" if owns else "t_p_op",
             let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
             uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+            *copy,
             *pre,
             *holds,
             k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
-            started(
-                start(k.fn_ptr(cb)),
-                k.set(op(v("o"), "cancel"), k.null()),
-                uv("uv_fs_req_cleanup", op(v("o"), "req")),
-                call("ex_file_op_done", v("o")),
-            ),
+            run(k.fn_ptr(cb)),
             k.ret(e.mb.as_(v("o"), k.lo("own_" + owns)) if owns else v("o")),
         )
 
@@ -1629,10 +1896,11 @@ def module(e):
     fs_dep(
         "ex_fs_open",
         ["path", "flags", "mode"],
-        ["t_pu8", "t_i32", "t_i32"],
-        lambda cb: uv("uv_fs_open", loop(), op(v("o"), "req"), v("path"), v("flags"), v("mode"), cb),
+        ["buf_ref", "t_i32", "t_i32"],
+        lambda cb: uv("uv_fs_open", loop(), op(v("o"), "req"), _buf_data(k, v("path_z")), v("flags"), v("mode"), cb),
         cb="ex_on_fs_open",
         owns="fs_open",
+        text="path",
     )
     fs_dep(
         "ex_fs_fstat",
@@ -1646,7 +1914,7 @@ def module(e):
     fs_dep(
         "ex_fs_read_start",
         ["file", "base", "len", "offset"],
-        ["file_ref", "t_pu8", "t_u64", "t_i64"],
+        ["file_ref", "t_pu8", "t_usize", "t_i64"],
         lambda cb: uv("uv_fs_read", loop(), op(v("o"), "req"), fd(), v("b"), k.num(1, "t_u32"), v("offset"), cb),
         cb="ex_on_fs_read",
         pre=[
@@ -1658,39 +1926,174 @@ def module(e):
     )
     fs_dep(
         "ex_fs_write",
-        ["file", "data", "len", "offset"],
-        ["file_ref", "t_pu8", "t_u64", "t_i64"],
+        ["file", "br", "at", "len", "offset"],
+        ["file_ref", "buf_ref", "t_usize", "t_usize", "t_i64"],
         lambda cb: uv("uv_fs_write", loop(), op(v("o"), "req"), fd(), v("b"), k.num(1, "t_u32"), v("offset"), cb),
-        pre=copied(v("data"), v("len")) + buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        pre=copied(span(raw(v("br")), v("at"), v("len")), v("len")) + buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
         owns="op",
         file="file",
     )
     fs_dep(
         "ex_fs_realpath_start",
         ["path", "base", "cap"],
-        ["t_pu8", "t_pu8", "t_u64"],
-        lambda cb: uv("uv_fs_realpath", loop(), op(v("o"), "req"), v("path"), cb),
+        ["buf_ref", "t_pu8", "t_usize"],
+        lambda cb: uv("uv_fs_realpath", loop(), op(v("o"), "req"), _buf_data(k, v("path_z")), cb),
         cb="ex_on_fs_realpath",
         pre=[k.set(op(v("o"), "target"), k.cast(v("base"), "t_pv")), k.set(op(v("o"), "cap"), v("cap"))],
+        text="path",
+    )
+
+    # --- addresses: `resolve` yields an owned addrinfo list, `tcp_connect` connects a stream to one of its entries ---
+    owned("addrs", "t_pv", uv("uv_freeaddrinfo", v("self")))
+    k.dep(
+        top,
+        "ex_addrs_len",
+        ["ar"],
+        ["addrs_ref"],
+        "t_usize",
+        let("n", k.num(0, "t_usize")),
+        let("a", raw(v("ar"))),
+        k.loop(
+            "count",
+            k.if_(k.is_null(v("a")), k.brk("count")),
+            incr(v("n"), 1),
+            k.set(v("a"), k.fld(k.cast(v("a"), "t_p_addrinfo"), "next")),
+        ),
+        k.ret(v("n")),
+    )
+    # The socket address of entry `i` of the list `a`: an index past its end is a bug.
+    k.dep(
+        top,
+        "ex_addr_at",
+        ["a", "i"],
+        ["t_pv", "t_usize"],
+        "t_pv",
+        let("cur", v("a")),
+        let("n", v("i")),
+        k.loop(
+            "walk",
+            k.if_(k.is_null(v("cur")), trap()),
+            k.if_(k.eq(v("n"), e.n(0)), k.brk("walk")),
+            k.set(v("cur"), k.fld(k.cast(v("cur"), "t_p_addrinfo"), "next")),
+            k.set(v("n"), k.sub(v("n"), e.n(1))),
+        ),
+        k.ret(k.fld(k.cast(v("cur"), "t_p_addrinfo"), "addr")),
+    )
+    # The list reaches the caller only while the caller still holds the operation.
+    k.dep(
+        top,
+        "ex_on_resolve",
+        ["req", "status", "res"],
+        ["t_pv", "t_i32", "t_pv"],
+        "t_void",
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        k.if_(
+            not_null(v("res")),
+            k.if_else(
+                k.ne(op(v("o"), "abandoned"), e.n(0)),
+                uv("uv_freeaddrinfo", v("res")),
+                k.set(op(v("o"), "ctx"), v("res")),
+            ),
+        ),
+        finish(v("o"), v("status")),
+    )
+    # `resolved`: what `resolve` yields, the owned list or the status; released untaken, the list is freed.
+    taken("resolve", "resolved", "addrs", "addrs_t", "t_pv", "own_addrs", lambda a: uv("uv_freeaddrinfo", a))
+    # The hints (`o.aux`: stream sockets, any family) are the operation's; the host (copied NUL-terminated: a NUL
+    # byte inside it is `uv.e_inval`, the operation completing at once) and the service text (the port, decimal, in a
+    # call-local buffer) are copied by libuv before `uv_getaddrinfo` returns, so nothing of the caller's is kept.
+    k.dep(
+        top,
+        "ex_resolve",
+        ["host", "port", "ms"],
+        ["buf_ref", "t_u16", "t_u64"],
+        "resolve_t",
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_getaddrinfo")))),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        let("hints", k.cast(malloc(sizeof("t_p_addrinfo")), "t_p_addrinfo")),
+        c("memset", k.cast(v("hints"), "t_pv"), i32(0), sizeof("t_p_addrinfo")),
+        k.set(k.fld(v("hints"), "family"), k.num(kon("af_unspec"), "t_i32")),
+        k.set(k.fld(v("hints"), "socktype"), k.num(kon("sock_stream"), "t_i32")),
+        k.set(op(v("o"), "aux"), k.cast(v("hints"), "t_pv")),
+        let("hz", call("ex_text_z", v("host"))),
+        let("service", e.call(k.lo("buf_new_empty"), e.tup())),
+        k.m(v("service"), "zeroed", k.num(SERVICE_LEN, "t_usize")),
+        c(
+            "snprintf",
+            _buf_data(k, v("service")),
+            k.num(SERVICE_LEN, "t_usize"),
+            k.cstr("s_port_fmt"),
+            k.numc(v("port"), "t_i32"),
+        ),
+        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
+        started(
+            e.if_else(
+                call("ex_text_whole", v("hz")),
+                uv(
+                    "uv_getaddrinfo",
+                    loop(),
+                    op(v("o"), "req"),
+                    k.fn_ptr("ex_on_resolve"),
+                    _buf_data(k, v("hz")),
+                    _buf_data(k, v("service")),
+                    k.cast(v("hints"), "t_pv"),
+                ),
+                k.num(kon("e_inval"), "t_i32"),
+            ),
+            k.set(op(v("o"), "cancel"), k.null()),
+        ),
+        # past the deadline the resolve is ready with `uv.e_timedout`; releasing it cancels it while still queued
+        k.ret(e.mb.as_(call("ex_op_arm", v("o"), v("ms")), k.lo("own_resolve"))),
+    )
+    # A connect request completes with a status, as a write does (`ex_on_write`); it is never cancelled: released,
+    # it runs on, and closing the stream completes it.
+    k.dep(
+        top,
+        "ex_connect_start",
+        ["s", "addr"],
+        ["t_p_stream", "t_pv"],
+        "t_p_op",
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_connect")))),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        started(uv("uv_tcp_connect", op(v("o"), "req"), stream(v("s"), "handle"), v("addr"), k.fn_ptr("ex_on_write"))),
+        k.ret(v("o")),
+    )
+    # The port of a TCP stream's own address (big endian in the sockaddr, at the same place for IPv4 and IPv6).
+    k.dep(
+        top,
+        "ex_tcp_port",
+        ["sr"],
+        ["stream_ref"],
+        "t_i32",
+        let("sn", e.call(k.lof("values", "zero"), k.lo("t_sockname"))),
+        k.set(e.fld(v("sn"), "len"), k.num(SOCKADDR_STORAGE, "t_i32")),
+        let("sa", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.fld(v("sn"), "sa")), p("to", k.lo("t_pv"))))),
+        let("lenp", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", v("sn")), p("to", k.lo("t_pv"))))),
+        let("r", uv("uv_tcp_getsockname", stream(raw(v("sr")), "handle"), v("sa"), v("lenp"))),
+        k.if_(
+            k.eq(v("r"), e.n(0)),
+            let("be", k.numc(k.fld(k.cast(v("sa"), "t_p_sockaddr_in"), "port"), "t_i32")),
+            k.set(v("r"), k.add(k.div(v("be"), e.n(256)), k.mul(k.rem(v("be"), e.n(256)), e.n(256)))),
+        ),
+        k.ret(v("r")),
     )
 
     # --- pending values: an operation next to raw pointers to the resources it uses, which it borrows ---
     # Each constructor is a lifetime function (lifetimes.call_of): a resource is an input borrow of the function (a
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
-    top.append(e.let("buf_mut", e.fld(e.v("buf_r"), "mut")))
-    unders = {"stream": "t_p_stream", "buf": "t_p_buf", "event": "t_p_event"}
-    borrowed = {"stream": "stream_ref", "buf": "buf_mut", "event": "event_ref"}
+    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
+    unders = {"stream": "t_p_stream", "buf": "buf_raw", "event": "event_raw", "addrs": "t_pv"}
+    borrowed = {"stream": "stream_ref", "buf": "buf_mut", "event": "event_ref", "addrs": "addrs_ref", "text": "buf_ref"}
     for name, params, fields, start in PENDING_FNS:
         pre = "pd_" + name
         kinds = dict(params)
 
         def ptype(pn, kind, pre=pre):
-            return pre + "_in_" + pn if kind in unders else kind
+            return pre + "_in_" + pn if kind in borrowed else kind
 
         for level, (pn, kind) in enumerate(params):
-            if kind in unders:
+            if kind in borrowed:
                 top.append(
                     e.let(
                         ptype(pn, kind),
@@ -1725,7 +2128,7 @@ def module(e):
         k.dep(
             top,
             "ex_" + name,
-            [pn + "_in" if kind in unders else pn for pn, kind in params],
+            [pn + "_in" if kind in borrowed else pn for pn, kind in params],
             [ptype(pn, kind) for pn, kind in params],
             pre,
             *plain,
@@ -1756,6 +2159,7 @@ def module(e):
         p("destroy", e.mb.eval_value()),
         p("result", e.mb.eval_value()),
         p("await", e.mb.eval_value()),
+        p("call", e.mb.eval_value()),
         p("new", e.mb.eval_value()),
         p("throws", e.mb.types_bool()),
         p("returns", e.mb.types_bool()),
@@ -1765,7 +2169,16 @@ def module(e):
     k2 = Kit(e, depth=2)
     fr_ptr_t = k2.host("fr_ptr_t")
     spawn_body = e.seq(
-        let("p", k2.lib("c", "malloc", k2.sizeof(fr_ptr_t))),
+        let(
+            "p",
+            tm.alloc_or_trap(
+                e,
+                k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
+                k2.lof("llvm", "ptr_to_int"),
+                k2.lo("t_isize"),
+                e.call(k2.lof("llvm", "trap"), e.tup()),
+            ),
+        ),
         k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
         k2.call(
             "ex_spawn",
@@ -1837,5 +2250,7 @@ def module(e):
             p("pending_" + name, v("pd_" + name)),
         ]
     fields += [p(name, v(binding)) for name, binding in EXPORTS]
+    # every dependency the module made compiles, used here or not (llvm.atz's `deps_check`)
+    top.append(e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()))
     top.append(e.ret(e.rec(*fields)))
     return top

@@ -6,7 +6,7 @@ target's case scripts (inarybay_formats_test.scripts, the same vectors, values a
 custom nodes' code is the constant functions of the setup module (iby_llvm_fns.LlvmFns: the crate's `quote!`
 closures as llvm snippets).
 
-Error cases check the error's kind, node id and offset (a write error's offset is -1); where the crate asserts only
+Error cases check the error's kind, node id and offset (a write error's offset is `none`); where the crate asserts only
 `is_err`, they are the ones the crate's algorithm gives (the dynamic test's).
 
 Cases depending on themodel-llvm features still being added: `tree`, `dns` (recursive types: a node holding a list of
@@ -28,7 +28,10 @@ def crc32(f, bytes_expr):
     """The crate's crc32 (crate_tests/src/lib.rs) of the borrowed bytes `bytes_expr`, as a valued block."""
     e = f.e
     c, i, bb = e.v("__crc_c"), e.v("__crc_i"), e.v("__crc_b")
-    u32 = lambda x: f.n(x, "u32")
+
+    def u32(x):
+        return f.n(x, "u32")
+
     step = e.mb.set(
         c,
         e.if_else(
@@ -41,13 +44,13 @@ def crc32(f, bytes_expr):
         "__crc",
         e.let("__crc_b", bytes_expr),
         e.let("__crc_c", u32(0xFFFFFFFF)),
-        e.let("__crc_i", f.n(0, "i32")),
+        e.let("__crc_i", f.n(0, "usize")),
         f.while_(
             "__crc_l",
             e.mb.operator_lt(i, e.fld(bb, "len")),
             e.mb.set(c, e.mb.operator_xor(c, f.wrap(e.call(e.fld(bb, "at"), i), "u32"))),
             *[step] * 8,
-            e.mb.set(i, e.mb.operator_add(i, f.n(1, "i32"))),
+            e.mb.set(i, e.mb.operator_add(i, f.n(1, "usize"))),
         ),
         e.mb.operator_xor(c, u32(0xFFFFFFFF)),
     )
@@ -56,8 +59,13 @@ def crc32(f, bytes_expr):
 def functions(e):
     f = LlvmFns(e, QUAL)
     s, v, cx = f.arg("inputs"), f.arg("value"), f.arg("context")
-    u8 = lambda x: f.n(x, "u8")
-    u64 = lambda x: f.n(x, "u64")
+
+    def u8(x):
+        return f.n(x, "u8")
+
+    def u64(x):
+        return f.n(x, "u64")
+
     # tcp / ipv4: the options length from the header length in 32-bit words, and back
     f.func(
         "tcp_opts_len_read",

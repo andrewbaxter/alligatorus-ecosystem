@@ -16,9 +16,10 @@ executor's teardown, over pipes. Four runs:
 The exit status is the failed checks. ERR_PENDING_STREAM moves a stream out while a read on it is pending, which must
 fail to compile."""
 
-from ..llvm.kit import Kit
+from ..collections import vec
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..llvm.kit import Kit
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
 ERR_PENDING_STREAM = "err_pending_stream"
@@ -31,7 +32,12 @@ def module(e, mode=APP):
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     tasks.bind_libs(e, k, top)
     top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
+    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
+    # the pipes' descriptors: an owned i32 vec (`pipe` fills two at a time through its `data`), dropped at the end
+    top.append(e.let("ints_new", e.fld(e.call(e.fld(e.v("vec"), "type"), e.v("t_i32")), "new")))
     top.append(e.let("holder_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
     top.append(e.let("reader_fn_t", k.fn_t(["t_event", "t_i32", "t_i32", "t_i32"], "t_void")))
     top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
@@ -67,6 +73,9 @@ def module(e, mode=APP):
     def u64(n):
         return k.num(n, "t_u64")
 
+    def usize(n):
+        return k.num(n, "t_usize")
+
     def i32(n):
         return k.num(n, "t_i32")
 
@@ -74,7 +83,8 @@ def module(e, mode=APP):
         return [let(name, io.ex("pipe_new", e.tup())), io.ex("pipe_open", v(name), fd)]
 
     def write(stream, text):
-        return io.await_op(io.ex("write", stream, k.cstr(text), u64(1)))
+        """Writes the first byte of the text dependency `text` to `stream` (awaited)."""
+        return e.seq(let("__wb", io.text_buf(text)), io.await_op(io.ex("write", stream, v("__wb"), usize(0), usize(1))))
 
     def move(name):
         return e.call(e.fld(v(name), "move"), e.tup())
@@ -90,9 +100,9 @@ def module(e, mode=APP):
     usr1 = k.lof("uv", "sig_usr1")
     reader = e.seq(
         *pipe_stream("r", v("rfd")),
-        let("buf", io.ex("buf_new", u64(16))),
-        check(k.eq(io.read(v("r"), v("buf"), u64(0), u64(16)), e.n(1))),
-        check(k.eq(io.read(v("r"), v("buf"), u64(0), u64(16)), k.lof("uv", "e_eof"))),
+        let("buf", io.ex("buf_new", usize(16))),
+        check(k.eq(io.read(v("r"), v("buf"), usize(0), usize(16)), e.n(1))),
+        check(k.eq(io.read(v("r"), v("buf"), usize(0), usize(16)), k.lof("uv", "e_eof"))),
         # Dropped while pending: their handles close, so nothing waits for them.
         e.seq(let("s1", io.ex("sleep", u64(60000))), let("s2", io.ex("signal", usr1))),
         e.seq(
@@ -103,20 +113,20 @@ def module(e, mode=APP):
         check(k.eq(io.event_wait(v("ev")), e.n(0))),
         *pipe_stream("r2", v("r2fd")),
         *pipe_stream("w2", v("w2fd")),
-        e.seq(let("held", io.ex("read", v("r2"), v("buf"), u64(0), u64(16)))),
+        e.seq(let("held", io.ex("read", v("r2"), v("buf"), usize(0), usize(16)))),
         *(
             [
                 # The stream moved out while a read on it is pending: a compile error.
-                let("held2", io.ex("read", v("r2"), v("buf"), u64(0), u64(16))),
+                let("held2", io.ex("read", v("r2"), v("buf"), usize(0), usize(16))),
                 let("stolen", move("r2")),
             ]
             if mode == ERR_PENDING_STREAM
             else []
         ),
-        check(k.eq(io.read_within(v("r2"), v("buf"), u64(0), u64(16), u64(50)), k.lof("uv", "e_timedout"))),
+        check(k.eq(io.read_within(v("r2"), v("buf"), usize(0), usize(16), u64(50)), k.lof("uv", "e_timedout"))),
         write(v("w2"), "s_y"),
-        check(k.eq(io.read(v("r2"), v("buf"), u64(0), u64(16)), e.n(1))),
-        check(k.eq(k.at(io.base(v("buf")), 0), e.n(ord("y")))),
+        check(k.eq(io.read(v("r2"), v("buf"), usize(0), usize(16)), e.n(1))),
+        check(k.eq(k.m(v("buf"), "at", usize(0)), e.n(ord("y")))),
         check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", u64(5000)), u64(50))), k.lof("uv", "e_timedout"))),
         check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", u64(10)), u64(1000))), e.n(0))),
         # a later deadline replaces the earlier one
@@ -127,14 +137,18 @@ def module(e, mode=APP):
             )
         ),
         # a write under a deadline that completes
-        check(k.eq(io.await_op(io.ex("timeout", io.ex("write", v("w2"), k.cstr("s_x"), u64(1)), u64(1000))), e.n(0))),
-        check(k.eq(io.read(v("r2"), v("buf"), u64(0), u64(16)), e.n(1))),
+        let("xb", io.text_buf("s_x")),
+        check(
+            k.eq(io.await_op(io.ex("timeout", io.ex("write", v("w2"), v("xb"), usize(0), usize(1)), u64(1000))), e.n(0))
+        ),
+        check(k.eq(io.read(v("r2"), v("buf"), usize(0), usize(16)), e.n(1))),
         # file operations dropped while the thread pool may run them: cancelled, the file closing after them
         e.seq(
+            let("dot", io.text_buf("s_dot")),
             let(
                 "df",
                 e.match_of(
-                    io.open(k.cstr("s_dot"), k.lof("uv", "o_rdonly"), i32(0)),
+                    io.open(v("dot"), k.lof("uv", "o_rdonly"), i32(0)),
                     "f",
                     None,
                     p("file", e.call(e.fld(v("f"), "move"), e.tup())),
@@ -144,25 +158,31 @@ def module(e, mode=APP):
             e.seq(
                 # each fills its own buffer: two operations filling one buffer at once is refused (each loans it
                 # mutably)
-                let("pbuf", io.ex("buf_new", u64(4096))),
-                let("pr", io.ex("fs_read", v("df"), v("buf"), u64(0), u64(16), k.num(0, "t_i64"))),
-                let("pp", io.ex("fs_realpath", k.cstr("s_dot"), v("pbuf"))),
+                let("pbuf", io.ex("buf_new", usize(4096))),
+                let("pr", io.ex("fs_read", v("df"), v("buf"), usize(0), usize(16), k.num(0, "t_i64"))),
+                let("pp", io.ex("fs_realpath", v("dot"), v("pbuf"))),
             ),
         ),
         # an open never taken closes with its operation
-        e.seq(let("un", io.ex("fs_open", k.cstr("s_dot"), k.lof("uv", "o_rdonly"), i32(0)))),
+        e.seq(
+            let("dot2", io.text_buf("s_dot")),
+            let("un", io.ex("fs_open", v("dot2"), k.lof("uv", "o_rdonly"), i32(0))),
+        ),
         # a stdout write never awaited still goes out
-        e.seq(let("sw0", io.ex("stdout_write", k.cstr("s_unawaited"), k.lib("c", "strlen", k.cstr("s_unawaited"))))),
+        e.seq(
+            let("swb", io.text_buf("s_unawaited")),
+            let("sw0", io.ex("stdout_write", v("swb"), usize(0), k.num(k.clen("s_unawaited"), "t_usize"))),
+        ),
         let("sw", io.ex("signal_watch_new", usr1)),
-        k.lib("c", "raise", usr1),
-        k.lib("c", "raise", usr1),
+        k.lib("c_linux", "raise", usr1),
+        k.lib("c_linux", "raise", usr1),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
-        let("ob", io.ex("buf_new", u64(4))),
-        k.set(k.at(io.base(v("ob")), 0), k.num(ord("z"), "t_u8")),
-        check(k.eq(io.await_op(io.ex("write_own", v("w2"), move("ob"), u64(1))), e.n(0))),
-        check(k.eq(io.read(v("r2"), v("buf"), u64(0), u64(16)), e.n(1))),
-        check(k.eq(k.at(io.base(v("buf")), 0), e.n(ord("z")))),
+        let("ob", io.ex("buf_new", usize(4))),
+        k.set(k.m(v("ob"), "at", usize(0)), k.num(ord("z"), "t_u8")),
+        check(k.eq(io.await_op(io.ex("write_own", v("w2"), move("ob"), usize(1))), e.n(0))),
+        check(k.eq(io.read(v("r2"), v("buf"), usize(0), usize(16)), e.n(1))),
+        check(k.eq(k.m(v("buf"), "at", usize(0)), e.n(ord("z")))),
         io.print_("s_reader"),
     )
     tasks.coro(e, k, top, "reader", ["ev", "rfd", "r2fd", "w2fd"], "reader_fn_t", reader)
@@ -181,21 +201,28 @@ def module(e, mode=APP):
     tasks.coro(e, k, top, "forever", ["fd"], "fd_fn_t", forever)
     eof = e.seq(
         *pipe_stream("r", v("fd")),
-        let("buf", io.ex("buf_new", u64(4))),
-        check(k.eq(io.read(v("r"), v("buf"), u64(0), u64(4)), k.lof("uv", "e_eof"))),
+        let("buf", io.ex("buf_new", usize(4))),
+        check(k.eq(io.read(v("r"), v("buf"), usize(0), usize(4)), k.lof("uv", "e_eof"))),
         io.print_("s_done"),
     )
     tasks.coro(e, k, top, "eof", ["fd"], "fd_fn_t", eof)
 
     def fd(i):
-        return k.at(v("fds"), i)
+        return k.m(v("fds"), "at", usize(i))
 
-    body = e.seq(
+    def fds_at(i):
+        """The pointer to descriptor `i` in the vec's storage: a `pipe` call's pair."""
+        return k.cast(k.add(e.mb.field(v("fds"), k.lo("vec_data_key")), e.n(i)), "t_pv")
+
+    body = tasks.main_body(
+        e,
+        k,
         k.set(fails(), i32(0)),
-        let("fds", k.cast(k.lib("c", "malloc", u64(24)), "t_pi32")),
-        k.lib("c", "pipe", k.cast(v("fds"), "t_pv")),
-        k.lib("c", "pipe", k.cast(k.add(v("fds"), e.n(2)), "t_pv")),
-        k.lib("c", "pipe", k.cast(k.add(v("fds"), e.n(4)), "t_pv")),
+        let("fds", k.call("ints_new", e.tup())),
+        k.m(v("fds"), "zeroed", usize(6)),
+        k.lib("c_linux", "pipe", fds_at(0)),
+        k.lib("c_linux", "pipe", fds_at(2)),
+        k.lib("c_linux", "pipe", fds_at(4)),
         let("ev", io.ex("event_new", e.tup())),
         tasks.spawn(e, k, "holder", io.ex("event_clone", v("ev")), fd(1)),
         count(k.eq(io.ex("run", e.tup()), e.n(1))),
@@ -206,16 +233,16 @@ def module(e, mode=APP):
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
         tasks.spawn(e, k, "eof", fd(4)),
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
-        e.ret(fails()),
+        e.mb.return_to("main", fails()),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -223,5 +250,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
     return top

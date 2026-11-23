@@ -39,7 +39,6 @@ from .civil import DATE, ISO_WEEK_DATE, TIME
 from .fmt_temporal import ANNOTATION
 from .fmt_util import DURATION_UNITS, O_PARSED_OFFSET_KIND, PARSED_OFFSET_KIND, byte_of, int_error_of, unescape
 from .fmt_util import zfield, zseparator, zunits
-from .posix import TZ as POSIX_TZ
 from .round import RANK
 from .spec import BOUND, BOUND_ENUM, OFFSET_TOTAL_SECONDS_MAX, Case, enum, error, option, struct
 from .text import TEXT
@@ -836,9 +835,10 @@ zfn(
 # --- time zones (`parse_time_zone`) ---
 
 PARSED_TZ_KIND = enum(
-    "temporal_parsed_time_zone_kind", ("named", TEXT), ("offset", PARSED_OFFSET_KIND), ("posix", POSIX_TZ)
+    "temporal_parsed_time_zone_kind", ("named", TEXT), ("offset", PARSED_OFFSET_KIND), ("posix", TEXT)
 )
-# a parsed time zone and the count of the input's bytes it leaves unparsed (a POSIX zone's drops the input after
+# a parsed time zone (a POSIX zone as its text, parsed again into the zone owning a copy of it: jiff parses into owned
+# data) and the count of the input's bytes it leaves unparsed (a POSIX zone's drops the input after
 # the whitespace ending it, as in jiff)
 struct("temporal_parsed_time_zone", ("kind", PARSED_TZ_KIND), ("unparsed", "i64"))
 
@@ -876,7 +876,7 @@ zfn(
         if (saw_number) {
             match catch(posix_tz_parse_prefix(consumed)) as pr {
                 ok => {
-                    let kind = temporal_parsed_time_zone_kind::posix(pr.tz);
+                    let kind = temporal_parsed_time_zone_kind::posix(text_sub(consumed, 0, pr.len));
                     return temporal_parsed_time_zone{kind: kind, unparsed: p - pr.len};
                 },
                 err => { },
@@ -904,7 +904,7 @@ zfn(
     match r.kind as k {
         named => { return ctx(temporal_failed_tzdb_lookup, time_zone_database_get(db, k)); },
         offset => { return time_zone_fixed(fmt_parsed_offset_kind_to_offset(k)); },
-        posix => { return time_zone::posix(k); },
+        posix => { return time_zone_posix(k); },
     }
     """,
 )

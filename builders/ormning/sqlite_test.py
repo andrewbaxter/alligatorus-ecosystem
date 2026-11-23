@@ -1,7 +1,6 @@
 """good-ormning-sqlite-test.atz: the spec.py cases on good-ormning-sqlite.atz at compile time, logged in the oracle's
 format; tests/ormning/good-ormning-sqlite-test.att compares the log with the crate's output."""
 
-from ..eco_mb import p
 from . import sqlite
 from . import sqlite_spec as spec
 from . import test_common
@@ -72,7 +71,10 @@ class Case:
     def expr(self, x):
         e, mb = self.e, self.mb
         kind = x[0]
-        ex = lambda name, arg: e.call(self.lib("expr", name), arg)
+
+        def ex(name, arg):
+            return e.call(self.lib("expr", name), arg)
+
         if kind in ("i16", "i32", "i64", "u32", "auto", "anyint", "f32", "f64", "anyfloat"):
             return self.lit(kind, x[1])
         if kind == "str":

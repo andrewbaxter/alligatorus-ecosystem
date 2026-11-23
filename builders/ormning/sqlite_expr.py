@@ -57,7 +57,6 @@ from .expr_common import (
     window_case,
     window_frame_build,
 )
-from .sqlite_schema import PRIM_DEBUG
 
 BINOPS = [
     ("and", "And"),
@@ -1065,11 +1064,15 @@ def declare(L):
     def do_bin_op():
         op = L.a(3)
         exprs = L.a(4)
-        n_err = lambda: e.seq(
-            cerr(L, path, "Operator ", L.call("binop_debug", op), " requires exactly 2 operands"),
-            L.ret(empty_built(L)),
-        )
-        bool_res = lambda opt: built(L, one_bt(L, simple(L, "bool", opt)), text(L, e.v("out")))
+
+        def n_err():
+            return e.seq(
+                cerr(L, path, "Operator ", L.call("binop_debug", op), " requires exactly 2 operands"),
+                L.ret(empty_built(L)),
+            )
+
+        def bool_res(opt):
+            return built(L, one_bt(L, simple(L, "bool", opt)), text(L, e.v("out")))
 
         def in_branch():
             return e.seq(

@@ -1,50 +1,82 @@
-"""http-static-uv.atz: a static file web server (HTTP/1.1) on executor-uv.atz that also prints the time (UTC,
-`HH:MM:SS UTC`) to stdout every second.
+"""http-static-uv.atz: a static file web server (HTTP/1.1, over http.atz) on executor-uv.atz that also prints the time
+(UTC, `HH:MM:SS UTC`) to stdout every second.
 
-`main` ignores SIGPIPE (a peer closing early is a failed write, not a signal), resolves the working directory (the
-root), listens on 0.0.0.0 at `$PORT` (8080 without it), spawns `ticker`, `acceptor` (checked spawns: `ex.task`; the
-listener moves into the acceptor) and a `stopper` per SIGTERM and SIGINT (either stops the executor: every task is
-destroyed, closing what it holds, and the process exits 0), then runs the executor; every task prints through the
-executor's stdout. `acceptor` prints `listening on <port>` and accepts each connection into a fresh owned stream it
-moves into a new `handler` task (an accept error is printed and retried after 100 ms). A handler reads the request
-head (up to 8 KiB, else 431), serves `GET` and `HEAD` (any other method is 405) for the path (its query dropped,
-percent-decoded; not starting with `/` or holding a `%00` is 400, a `..` component is 403) relative to the root,
-`index.html` for a path ending in `/`, a 301 to `<path>/` for a directory (the path percent-encoded again in the
-`Location`), 404 for anything missing or not a regular file, 503 when the process is out of descriptors, 403 for a
-file whose resolved path (symbolic links followed) leaves the root; a path holding a control character (decoded or
-not) is 400. A file is sent with its length and a content type from its extension, in 64 KiB chunks, each read
-while the previous one is written (the write takes the chunk's buffer: nothing is copied). A request has one
-deadline (`$HTTP_TIMEOUT_MS` after the connection, 10 s without it): every wait on the peer (a read of the head, a
-write not taken, a peer that does not close) ends there, whatever came before. Every response closes the
-connection (`Connection: close`): the write side shuts once the response is out and what the peer still sends is
-read away (up to 1 MiB) until it closes, so unread request bytes never reset the connection before the peer has the
-response. The connection, the file and the buffers are owned (executor-uv.atz): they close when the handler's
-bindings drop, whichever way it leaves.
+`main` ignores SIGPIPE (a peer closing early is a failed write, not a signal), reads `$PORT` (8080 without it; a value
+that is not a number from 1 to 65535 is a message on stdout and exit status 1) and `$HTTP_TIMEOUT_MS` (10000 without
+it; 1 to 86400000 the same way), listens on 0.0.0.0 at the port (the executor's `tcp_listen` takes an IPv4 address,
+so the server is IPv4-only), spawns `ticker`, `acceptor` (checked spawns: `ex.task`; the listener moves into the
+acceptor) and a `stopper` per SIGTERM and SIGINT (either stops the executor: every task is destroyed, closing what it
+holds, and the process exits 0), then runs the executor; every task prints through the executor's stdout. `acceptor`
+resolves the working directory (the root: the executor's `fs_realpath` of `.`, an owned byte vec; a failure prints a
+message, stops the executor and the process exits 1), prints `listening on <port>` and accepts each connection into a
+fresh owned stream it wraps in a library connection (`conn_new`, a head buffer of 8 KiB) and moves into a new
+`handler` task with its own copy of the root (an accept error is printed and retried after 100 ms).
+
+A handler serves requests on its connection until the peer stops keeping it (`conn_keep_alive`: HTTP/1.1 without
+`Connection: close`, HTTP/1.0 with `keep-alive`), pipelined requests included. The timeout (`$HTTP_TIMEOUT_MS`) is an
+idle timeout: the request's head and body are read under one deadline set when the request starts, and each write of
+a body chunk under its own, set when it starts, so a slow download that keeps taking bytes is not cut while a peer
+that stops reading is dropped. The head is read by the library (`request_read`: the `Host` rule, `Expect:
+100-continue` and the body framing are its), the request body, if any, is read away (`body_discard`: this server
+takes no body), then the request is answered. `GET` and `HEAD` are served (a `HEAD` response is the head alone, with
+the length it would have had); any other method is 405 with `Allow: GET, HEAD`, the connection kept. The target's
+query is dropped and the path percent-decoded; an absolute-form target (`http://authority/path`, the scheme
+case-insensitive; RFC 9112 3.2.2) is its path (the authority alone is `/`); a target not starting with `/` after
+that, an escape that is not two hex digits, a control character in the path, decoded or not, is 400; a `..`
+component, anywhere, is 403. The path is served relative to the root: `index.html` for a path ending in `/`, a 301 to
+`<path>/` for a directory (the path percent-encoded again in the `Location`), 404 for anything missing or not a
+regular file, 503 when the process is out of descriptors, 403 for a file whose resolved path (`/proc/self/fd/<fd>`
+through `fs_realpath`, symbolic links followed) leaves the root. A file is sent with `Content-Length` and a
+`Content-Type` from its extension, in 64 KiB chunks, each read while the previous one is written. Every response
+carries a `Date` (IMF-fixdate, RFC 9110 5.6.7, from `uv_gettimeofday`: the civil date by days since the epoch) and
+`Connection: close` when the connection is not kept (HTTP/1.0 without `keep-alive`, a `Connection: close`), and the
+error statuses have a `text/plain` body naming them. A head the library refuses is answered and the connection
+closed: a well-formed request version other than 1.x (`HTTP/2.0`) 505, anything else malformed (a request line or
+header the codec refuses, a missing or invalid `Host` in HTTP/1.1, conflicting framing) 400, a head over 8 KiB 431 (a
+chunk line or trailers over the buffer 400), a transfer coding the library does not decode 501; a failed read or
+write (the deadline among them) ends the connection unanswered. Once the connection is done, its write side shuts and
+what the peer still sends is read away until it closes (`drain`), so unread bytes never reset the connection before
+the peer has the response.
+
+Deliberately not here: `Range`, `ETag`/conditional requests (`If-*`), directory listings, the `https` scheme in an
+absolute-form target (400: this server has no TLS) and TLS. The connection, the files and the buffers are owned
+(executor-uv.atz, http.atz): they close when the handler's bindings drop, whichever way it leaves. The texts the
+server builds (the `Date`, a `Content-Length`, the time lines, the messages) are byte vecs filled by the vec's own
+operations (uv/tasks.py's `Http`): no formatting into scratch memory, no raw pointer.
 """
 
+from ..core import values
 from ..llvm.kit import Kit
 from ..eco_mb import p
-from ..target_mb import conv
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
+from ..http import http
 from . import tasks
 
 FILE = "http-static-uv.atz"
 
 DEFAULT_PORT = 8080
+PORT_MAX = 65535
 DEFAULT_TIMEOUT_MS = 10000
+# a day: the longest idle timeout
+TIMEOUT_MAX_MS = 86400000
 PATH_MAX = 4096
 BACKLOG = 128
 TICK_MS = 1000
-REQ_MAX = 8192
+# the connection's head buffer: a longer head is 431
+CAP = 8192
 CHUNK = 65536
-HEAD_MAX = 1024
-# A path percent-encoded again: three bytes per byte at most, and its NUL.
-ENC_MAX = 3 * REQ_MAX + 1
-# The response head buffer: a 301's Location holds the whole request path, encoded.
-HBUF = HEAD_MAX + ENC_MAX
 ACCEPT_RETRY_MS = 100
-# What a lingering close reads away at most before closing regardless.
-DRAIN_MAX = 1 << 20
+SECONDS_PER_DAY = 86400
+# the civil date from days since 1970-01-01 (Howard Hinnant's algorithm): days are counted from 0000-03-01, an era is
+# 400 years of 146097 days, and the day of the year of such a year starts in March, so a leap day is its last
+DAYS_TO_UNIX_EPOCH = 719468
+DAYS_PER_ERA = 146097
+# 1970-01-01 was a Thursday (day 4 of a week starting Sunday)
+EPOCH_WEEKDAY = 4
+WEEKDAYS = "SunMonTueWedThuFriSat"
+MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec"
+# the scheme of an absolute-form target this server takes, case-insensitively
+SCHEME = "http://"
 
 CONTENT_TYPES = [
     (".html", "text/html; charset=utf-8"),
@@ -52,33 +84,43 @@ CONTENT_TYPES = [
     (".txt", "text/plain; charset=utf-8"),
     (".css", "text/css; charset=utf-8"),
     (".js", "text/javascript; charset=utf-8"),
+    (".mjs", "text/javascript; charset=utf-8"),
     (".json", "application/json"),
+    (".xml", "application/xml"),
     (".svg", "image/svg+xml"),
     (".png", "image/png"),
     (".jpg", "image/jpeg"),
     (".jpeg", "image/jpeg"),
     (".gif", "image/gif"),
+    (".webp", "image/webp"),
     (".ico", "image/x-icon"),
+    (".woff2", "font/woff2"),
+    (".pdf", "application/pdf"),
     (".wasm", "application/wasm"),
 ]
 CONTENT_TYPE_DEFAULT = "application/octet-stream"
 
-ERRORS = [
-    (400, "Bad Request"),
-    (403, "Forbidden"),
-    (404, "Not Found"),
-    (405, "Method Not Allowed"),
-    (431, "Request Header Fields Too Large"),
-    (503, "Service Unavailable"),
+REASONS = {
+    200: "OK",
+    301: "Moved Permanently",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    503: "Service Unavailable",
+    **tasks.REFUSALS,
+}
+# the statuses answered with a `text/plain` body naming them
+ERRORS = [400, 403, 404, 405, 431, 501, 503, 505]
+# the fields of the library the app binds under the same names (the glue's, then its own)
+LIB_NAMES = tasks.Http.LIB_NAMES + [
+    "conn_new",
+    "conn_keep_alive",
+    "text_eq",
+    "request_read",
+    "body_discard",
+    "shutdown",
+    "drain",
 ]
-
-
-def _error_response(code, reason):
-    body = "%d %s\n" % (code, reason)
-    return (
-        "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
-        % (code, reason, len(body), body)
-    )
 
 
 def module(e, mode=APP):
@@ -87,54 +129,72 @@ def module(e, mode=APP):
     k.bind(top)
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     tasks.bind_libs(e, k, top)
+    top.append(e.let("values", e.import_local("values", values.FILE)))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(e.let("http", e.import_local("http", http.FILE)))
+    top.append(e.let("h", e.call(e.fld(e.v("http"), "lib"), e.call(e.fld(e.v("http"), "setup"), e.tup()))))
+    for name in LIB_NAMES:
+        top.append(e.let(name, e.fld(e.v("h"), name)))
+    # a hex digit's value, when the byte is one
+    top.append(e.let("option_u8", e.call(e.fld(e.v("option"), "type"), e.v("t_u8"))))
+    top.append(e.let("t_option_u8", e.fld(e.v("option_u8"), "type")))
+    top.append(e.let("t_timeval64", e.fld(e.v("uv"), "timeval64")))
     top.append(e.let("t_p_timeval64", e.fld(e.v("uv"), "p_timeval64")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
     top.append(e.let("ticker_fn_t", k.fn_t(["t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_i32", "t_pu8", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("handler_fn_t", k.fn_t(["t_stream", "t_pu8", "t_u64", "t_u64"], "t_void")))
+    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_u64", "t_u64"], "t_void")))
+    top.append(e.let("handler_fn_t", k.fn_t(["conn", "bytes", "t_u64"], "t_void")))
     top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
+    # what the process exits with when a task stops the executor over a failure (the root unresolved)
+    k.global_(top, "exit_status", "t_i32")
     texts = [
         ("s_port_env", "PORT"),
-        ("s_timeout_env", "HTTP_TIMEOUT_MS"),
+        ("s_tmo_env", "HTTP_TIMEOUT_MS"),
+        ("s_port_bad", "PORT must be a number from 1 to %d\n" % PORT_MAX),
+        ("s_tmo_bad", "HTTP_TIMEOUT_MS must be a number from 1 to %d\n" % TIMEOUT_MAX_MS),
         ("s_dot", "."),
         ("s_root_failed", "cannot resolve the working directory\n"),
-        ("s_proc_fd", "/proc/self/fd/%lld"),
-        ("s_dotdot_end", "/.."),
+        ("s_proc_fd", "/proc/self/fd/"),
         ("s_any", "0.0.0.0"),
         ("s_listen_failed", "listen failed: %s\n"),
-        ("s_accept_failed", "accept failed: %s\n"),
-        ("s_listening", "listening on %d\n"),
-        ("s_time", "%02lld:%02lld:%02lld UTC\n"),
-        ("s_get", "GET "),
-        ("s_head", "HEAD "),
-        ("s_head_end", "\r\n\r\n"),
-        ("s_dotdot", "/../"),
+        ("s_accept_failed", "accept failed: "),
+        ("s_listening", "listening on "),
+        ("s_utc", " UTC\n"),
+        ("s_gmt", " GMT"),
+        ("s_weekdays", WEEKDAYS),
+        ("s_months", MONTHS),
+        ("s_get", "GET"),
+        ("s_head", "HEAD"),
         ("s_index", "index.html"),
-        ("s_empty", ""),
-        ("s_file_path", ".%s%s"),
-        ("s_hex", "0123456789ABCDEF"),
-        (
-            "s_ok",
-            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lld\r\nConnection: close\r\n\r\n",
-        ),
-        (
-            "s_moved",
-            "HTTP/1.1 301 Moved Permanently\r\nLocation: %s/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        ),
+        ("s_content_type", "content-type"),
+        ("s_content_length", "content-length"),
+        ("s_connection", "connection"),
+        ("s_close", "close"),
+        ("s_location", "location"),
+        ("s_allow", "allow"),
+        ("s_allowed", "GET, HEAD"),
+        ("s_date", "date"),
+        ("s_zero", "0"),
+        ("s_text_plain", "text/plain; charset=utf-8"),
         ("s_ct_default", CONTENT_TYPE_DEFAULT),
     ]
     for i, (ext, ct) in enumerate(CONTENT_TYPES):
         texts.append(("s_ext_%d" % i, ext))
         texts.append(("s_ct_%d" % i, ct))
-    for code, reason in ERRORS:
-        texts.append(("s_err_%d" % code, _error_response(code, reason)))
-    for name, text in texts:
-        k.text(top, name, text)
+    for code in ERRORS:
+        body = "%d %s\n" % (code, REASONS[code])
+        texts.append(("s_err_%d" % code, body))
+        texts.append(("s_err_len_%d" % code, str(len(body))))
+    for name, text_ in texts:
+        k.text(top, name, text_)
 
     v = e.v
     let = e.let
     io = tasks.Io(e, k)
+    hg = tasks.Http(e, k, io)
+    hg.texts(top, REASONS)
+    hg.deps(top)
 
     def c(name, *args):
         return k.lib("c", name, *args)
@@ -142,419 +202,630 @@ def module(e, mode=APP):
     def u64(n):
         return k.num(n, "t_u64")
 
+    def usize(n):
+        return k.num(n, "t_usize")
+
     def i32(n):
         return k.num(n, "t_i32")
+
+    def u8(n):
+        return k.num(n, "t_u8")
 
     def now():
         return io.ex("now", e.tup())
 
-    def remaining():
-        """What is left of the request's deadline (0 past it: a wait then times out at once)."""
-        return e.if_else(k.ge(now(), v("deadline")), u64(0), k.sub(v("deadline"), now()))
+    lib = hg.lib
+    awaited = hg.awaited
+    blen = hg.blen
+    bat = hg.bat
+    push = hg.push
+    text = hg.text
+    b = hg.b
+    push_header = hg.push_header
 
-    def owned_bytes(name, n):
-        """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes."""
-        return [let(name, io.ex("buf_new", u64(n))), let(name + "p", io.base(v(name)))]
+    def push_byte(dst, ch):
+        return push(dst, u8(ord(ch)))
 
-    def write_bytes(stream, ptr, len_):
-        return io.await_op(timed(io.ex("write", stream, ptr, len_)))
+    def text_span(name):
+        """The text dependency `name`'s bytes as a byte slice."""
+        return io.span(k.cstr(name), usize(len(dict(texts)[name])))
 
-    def write_buf(stream, buf, len_):
-        return io.await_op(timed(io.ex("write_buf", stream, buf, u64(0), len_)))
+    def digit(x):
+        """The hex digit (a u8) for the value `x` (a u8 below 16)."""
+        return k.if_else(k.lt(x, e.n(10)), k.add(x, u8(ord("0"))), k.add(x, u8(ord("A") - 10)))
 
-    def write_text(stream, name):
-        return write_bytes(stream, k.cstr(name), c("strlen", k.cstr(name)))
+    def is_between(ch, lo, hi):
+        return k.and_(k.ge(ch, e.n(ord(lo))), k.le(ch, e.n(ord(hi))))
 
-    def snprintf(buf, size, fmt, *args):
-        return c("snprintf", buf, u64(size), k.cstr(fmt), *args)
+    def control(byte):
+        """Whether the byte (a u8) is a control character (NUL included), which no path holds."""
+        return k.or_(k.lt(byte, e.n(32)), k.eq(byte, e.n(127)))
 
-    def fmt(name, buf, size, fmt_, *args):
-        """Statements: `buf` formatted (at most `size` bytes with the NUL), its length bound as `name`: the bytes
-        written, not the length the text would have had."""
-        return [
-            let(name, snprintf(buf, size, fmt_, *args)),
-            k.if_(k.ge(v(name), e.n(size)), k.set(v(name), i32(size - 1))),
-        ]
+    def lower(x):
+        """The byte `x` (u8) with an ASCII capital made small."""
+        return k.if_else(is_between(x, "A", "Z"), k.add(x, u8(32)), x)
 
-    def timed(op):
-        """The owned operation `op` with the request's deadline."""
-        return io.ex("timeout", op, remaining())
+    def incr(name, by=1):
+        return k.set(v(name), k.add(v(name), e.n(by)))
 
-    # hexval(ch): the value of a hex digit, -1 for anything else.
+    # hexval(ch): the value of a hex digit, `none` for anything else.
     def digit_range(lo, hi, base):
-        return k.if_(
-            e.mb.operator_and(k.ge(v("x"), e.n(ord(lo))), k.le(v("x"), e.n(ord(hi)))),
-            k.ret(k.sub(v("x"), e.n(ord(lo) - base))),
-        )
+        return k.if_(is_between(v("ch"), lo, hi), k.ret(k.some("option_u8", k.sub(v("ch"), u8(ord(lo) - base)))))
 
     k.dep(
         top,
         "hexval",
         ["ch"],
         ["t_u8"],
-        "t_i32",
-        let("x", e.mb.as_(v("ch"), k.lo("t_i32"))),
+        "t_option_u8",
         digit_range("0", "9", 0),
         digit_range("a", "f", 10),
         digit_range("A", "F", 10),
-        k.ret(i32(-1)),
+        k.ret(k.none("option_u8")),
     )
 
-    # urlenc(src, dst, cap): `src` (NUL-terminated) percent-encoded into `dst` (`cap` bytes with the NUL): its
-    # length, or -1 when it does not fit. Unreserved bytes and `/` stay; everything else (a space, `%`, a quote, a
-    # byte beyond ASCII) is `%XX`, so a decoded path goes back into a header as one token.
-    def unreserved(ch):
-        def between(lo, hi):
-            return e.mb.operator_and(k.ge(ch, e.n(ord(lo))), k.le(ch, e.n(ord(hi))))
+    # decode(target, dst): the request target's path (what is before its `?`) percent-decoded onto `dst`: whether it
+    # is a path this server takes (starting with `/`, every escape two hex digits, no control character). An
+    # absolute-form target (`http://`, case-insensitive, then an authority up to the first `/`) is its path; the
+    # authority alone, or with a query, is `/`.
+    def hex_at(i, var):
+        """Statement: `var` the value of the hex digit at `i` of the target, or the decoding refused."""
+        return let(
+            var,
+            e.match_of(
+                k.call("hexval", bat(v("target"), i)), "__d", None, p("some", v("__d")), p("none", k.ret(k.b(False)))
+            ),
+        )
 
-        plain = between("a", "z")
-        for cond in [between("A", "Z"), between("0", "9")] + [k.eq(ch, e.n(ord(x))) for x in "-._~/"]:
-            plain = e.mb.operator_or(plain, cond)
+    scheme_is = k.eq(lower(bat(v("target"), usize(0))), e.n(ord(SCHEME[0])))
+    for j, ch in enumerate(SCHEME[1:], 1):
+        scheme_is = k.and_(scheme_is, k.eq(lower(bat(v("target"), usize(j))), e.n(ord(ch))))
+    k.dep(
+        top,
+        "decode",
+        ["target", "dst"],
+        ["bytes_ref", "bytes_mut"],
+        "t_i1",
+        let("n", blen(v("target"))),
+        let("i", usize(0)),
+        k.if_(
+            k.ge(v("n"), e.n(len(SCHEME))),
+            k.if_(
+                scheme_is,
+                k.set(v("i"), usize(len(SCHEME))),
+                k.loop(
+                    "authority",
+                    k.if_(
+                        k.or_(k.ge(v("i"), v("n")), k.eq(bat(v("target"), v("i")), e.n(ord("?")))),
+                        push_byte(v("dst"), "/"),
+                        k.ret(k.b(True)),
+                    ),
+                    k.if_(k.eq(bat(v("target"), v("i")), e.n(ord("/"))), k.brk("authority")),
+                    incr("i"),
+                ),
+            ),
+        ),
+        k.if_(k.or_(k.ge(v("i"), v("n")), k.ne(bat(v("target"), v("i")), e.n(ord("/")))), k.ret(k.b(False))),
+        k.loop(
+            "dec",
+            k.if_(k.ge(v("i"), v("n")), k.brk("dec")),
+            let("cur", bat(v("target"), v("i"))),
+            k.if_(k.eq(v("cur"), e.n(ord("?"))), k.brk("dec")),
+            k.if_else(
+                k.eq(v("cur"), e.n(ord("%"))),
+                e.seq(
+                    k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.ret(k.b(False))),
+                    hex_at(k.add(v("i"), e.n(1)), "hi"),
+                    hex_at(k.add(v("i"), e.n(2)), "lo"),
+                    let("val", k.add(k.mul(v("hi"), u8(16)), v("lo"))),
+                    k.if_(control(v("val")), k.ret(k.b(False))),
+                    push(v("dst"), v("val")),
+                    incr("i", 3),
+                ),
+                e.seq(
+                    k.if_(control(v("cur")), k.ret(k.b(False))),
+                    push(v("dst"), v("cur")),
+                    incr("i"),
+                ),
+            ),
+        ),
+        k.ret(k.b(True)),
+    )
+
+    # encode(src, dst): `src` percent-encoded onto `dst`. Unreserved bytes and `/` stay; everything else (a space, `%`,
+    # a quote, a byte beyond ASCII) is `%XX`, so a decoded path goes back into a header as one token.
+    def unreserved(ch):
+        plain = is_between(ch, "a", "z")
+        for cond in [is_between(ch, "A", "Z"), is_between(ch, "0", "9")] + [k.eq(ch, e.n(ord(x))) for x in "-._~/"]:
+            plain = k.or_(plain, cond)
         return plain
 
     k.dep(
         top,
-        "urlenc",
-        ["src", "dst", "cap"],
-        ["t_pu8", "t_pu8", "t_u64"],
-        "t_i32",
-        let("i", u64(0)),
-        let("n", u64(0)),
+        "encode",
+        ["src", "dst"],
+        ["bytes_ref", "bytes_mut"],
+        "t_void",
+        let("n", blen(v("src"))),
+        let("i", usize(0)),
         k.loop(
             "enc",
-            let("ch", k.at(v("src"), v("i"))),
-            k.if_(k.eq(v("ch"), e.n(0)), k.brk("enc")),
-            k.if_(k.gt(k.add(v("n"), e.n(4)), v("cap")), k.ret(i32(-1))),
+            k.if_(k.ge(v("i"), v("n")), k.brk("enc")),
+            let("ch", bat(v("src"), v("i"))),
             k.if_else(
-                unreserved(e.mb.as_(v("ch"), k.lo("t_i32"))),
-                e.seq(k.set(k.at(v("dst"), v("n")), v("ch")), k.set(v("n"), k.add(v("n"), e.n(1)))),
+                unreserved(v("ch")),
+                push(v("dst"), v("ch")),
                 e.seq(
-                    k.set(k.at(v("dst"), v("n")), k.num(ord("%"), "t_u8")),
-                    k.set(k.at(v("dst"), k.add(v("n"), e.n(1))), k.at(k.cstr("s_hex"), k.div(v("ch"), e.n(16)))),
-                    k.set(k.at(v("dst"), k.add(v("n"), e.n(2))), k.at(k.cstr("s_hex"), k.rem(v("ch"), e.n(16)))),
-                    k.set(v("n"), k.add(v("n"), e.n(3))),
+                    push_byte(v("dst"), "%"),
+                    push(v("dst"), digit(k.div(v("ch"), u8(16)))),
+                    push(v("dst"), digit(k.rem(v("ch"), u8(16)))),
                 ),
             ),
-            k.set(v("i"), k.add(v("i"), e.n(1))),
+            incr("i"),
         ),
-        k.set(k.at(v("dst"), v("n")), k.num(0, "t_u8")),
-        k.ret(k.wrap(v("n"), "t_i32")),
+        k.ret(),
     )
+
+    # has_dotdot(path): whether the path (starting with `/`) has a `..` component: `/..` followed by `/` or its end.
+    k.dep(
+        top,
+        "has_dotdot",
+        ["path"],
+        ["bytes_ref"],
+        "t_i1",
+        let("n", blen(v("path"))),
+        let("i", usize(0)),
+        k.loop(
+            "scan",
+            k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.brk("scan")),
+            k.if_(
+                k.and_(
+                    k.and_(
+                        k.eq(bat(v("path"), v("i")), e.n(ord("/"))),
+                        k.eq(bat(v("path"), k.add(v("i"), e.n(1))), e.n(ord("."))),
+                    ),
+                    k.and_(
+                        k.eq(bat(v("path"), k.add(v("i"), e.n(2))), e.n(ord("."))),
+                        k.or_(
+                            k.eq(k.add(v("i"), e.n(3)), v("n")),
+                            k.eq(bat(v("path"), k.add(v("i"), e.n(3))), e.n(ord("/"))),
+                        ),
+                    ),
+                ),
+                k.ret(k.b(True)),
+            ),
+            incr("i"),
+        ),
+        k.ret(k.b(False)),
+    )
+
+    # ends_with(a, b): whether the byte vec `a` ends with the bytes of `b`.
+    k.dep(
+        top,
+        "ends_with",
+        ["a", "b"],
+        ["bytes_ref", "bytes_ref"],
+        "t_i1",
+        let("n", blen(v("a"))),
+        let("m", blen(v("b"))),
+        k.if_(k.lt(v("n"), v("m")), k.ret(k.b(False))),
+        let("start", k.sub(v("n"), v("m"))),
+        let("i", usize(0)),
+        k.loop(
+            "cmp",
+            k.if_(k.ge(v("i"), v("m")), k.brk("cmp")),
+            k.if_(k.ne(bat(v("a"), k.add(v("start"), v("i"))), bat(v("b"), v("i"))), k.ret(k.b(False))),
+            incr("i"),
+        ),
+        k.ret(k.b(True)),
+    )
+
+    # within_root(real, n, root): whether the `n` bytes of the resolved path `real` are the root (`/` is the empty
+    # root) or below it: the root, then `/` or the end.
+    k.dep(
+        top,
+        "within_root",
+        ["real", "n", "root"],
+        ["bytes_ref", "t_usize", "bytes_ref"],
+        "t_i1",
+        let("m", blen(v("root"))),
+        k.if_(k.lt(v("n"), v("m")), k.ret(k.b(False))),
+        let("i", usize(0)),
+        k.loop(
+            "cmp",
+            k.if_(k.ge(v("i"), v("m")), k.brk("cmp")),
+            k.if_(k.ne(bat(v("real"), v("i")), bat(v("root"), v("i"))), k.ret(k.b(False))),
+            incr("i"),
+        ),
+        k.ret(k.or_(k.eq(v("n"), v("m")), k.eq(bat(v("real"), v("m")), e.n(ord("/"))))),
+    )
+
+    # push_2d(dst, n): `n` (a u64 below 100) as two decimal digits pushed onto `dst`.
+    k.dep(
+        top,
+        "push_2d",
+        ["dst", "n"],
+        ["bytes_mut", "t_u64"],
+        "t_void",
+        push(v("dst"), k.add(k.wrap(k.div(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
+        push(v("dst"), k.add(k.wrap(k.rem(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
+        k.ret(),
+    )
+
+    # time_now(): the seconds since the epoch (UTC), from libuv's `uv_gettimeofday` into a stack `timeval64`.
+    k.dep(
+        top,
+        "time_now",
+        [],
+        [],
+        "t_u64",
+        let("tv", e.call(k.lof("values", "zero"), k.lo("t_timeval64"))),
+        let("tvp", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", v("tv")), p("to", k.lo("t_p_timeval64"))))),
+        k.lib("uv", "uv_gettimeofday", v("tvp")),
+        k.ret(k.numc(k.fld(v("tvp"), "sec"), "t_u64")),
+    )
+
+    def name_of(names, index):
+        """Statement: entry `index` (a u64) of the three-letter names text `names` pushed onto `dst`."""
+        at = k.numc(k.mul(index, e.n(3)), "t_usize")
+        return k.m(v("dst"), "extend", k.m(text_span(names), "sub", e.tup(at, k.add(at, e.n(3)))))
+
+    # date_push(dst, sec): the IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) of the epoch seconds `sec` pushed onto
+    # `dst`: the weekday from the day count, the civil date by Hinnant's algorithm (all u64: no date before 1970).
+    k.dep(
+        top,
+        "date_push",
+        ["dst", "sec"],
+        ["bytes_mut", "t_u64"],
+        "t_void",
+        let("days", k.div(v("sec"), e.n(SECONDS_PER_DAY))),
+        let("tod", k.rem(v("sec"), e.n(SECONDS_PER_DAY))),
+        name_of("s_weekdays", k.rem(k.add(v("days"), e.n(EPOCH_WEEKDAY)), e.n(7))),
+        push_byte(v("dst"), ","),
+        push_byte(v("dst"), " "),
+        let("z", k.add(v("days"), e.n(DAYS_TO_UNIX_EPOCH))),
+        let("era", k.div(v("z"), e.n(DAYS_PER_ERA))),
+        let("doe", k.sub(v("z"), k.mul(v("era"), e.n(DAYS_PER_ERA)))),
+        let(
+            "yoe",
+            k.div(
+                k.sub(
+                    k.add(k.sub(v("doe"), k.div(v("doe"), e.n(1460))), k.div(v("doe"), e.n(36524))),
+                    k.div(v("doe"), e.n(146096)),
+                ),
+                e.n(365),
+            ),
+        ),
+        let(
+            "doy",
+            k.sub(
+                v("doe"),
+                k.sub(k.add(k.mul(v("yoe"), e.n(365)), k.div(v("yoe"), e.n(4))), k.div(v("yoe"), e.n(100))),
+            ),
+        ),
+        let("mp", k.div(k.add(k.mul(v("doy"), e.n(5)), e.n(2)), e.n(153))),
+        let("d", k.add(k.sub(v("doy"), k.div(k.add(k.mul(v("mp"), e.n(153)), e.n(2)), e.n(5))), e.n(1))),
+        let("m", k.if_else(k.lt(v("mp"), e.n(10)), k.add(v("mp"), e.n(3)), k.sub(v("mp"), e.n(9)))),
+        let("y", k.add(k.add(v("yoe"), k.mul(v("era"), e.n(400))), k.if_else(k.le(v("m"), e.n(2)), u64(1), u64(0)))),
+        k.call("push_2d", v("dst"), v("d")),
+        push_byte(v("dst"), " "),
+        name_of("s_months", k.sub(v("m"), e.n(1))),
+        push_byte(v("dst"), " "),
+        hg.push_u64(v("dst"), v("y")),
+        push_byte(v("dst"), " "),
+        k.call("push_2d", v("dst"), k.div(v("tod"), e.n(3600))),
+        push_byte(v("dst"), ":"),
+        k.call("push_2d", v("dst"), k.rem(k.div(v("tod"), e.n(60)), e.n(60))),
+        push_byte(v("dst"), ":"),
+        k.call("push_2d", v("dst"), k.rem(v("tod"), e.n(60))),
+        hg.push_text(v("dst"), "s_gmt"),
+        k.ret(),
+    )
+
+    def date_now():
+        """A new owned byte vec holding the current IMF-fixdate."""
+        return e.mb.labeled(
+            "__date",
+            e.seq(
+                let("__dt", lib("bytes_new", e.tup())),
+                k.call("date_push", v("__dt"), k.call("time_now", e.tup())),
+                e.mb.return_to("__date", e.call_m0(v("__dt"), "move")),
+            ),
+        )
 
     # ticker(ms): every `ms` milliseconds, the time of day (UTC) on stdout.
     ticker = e.seq(
-        *owned_bytes("line", 64),
-        *owned_bytes("tvb", 16),
-        let("tv", k.cast(v("tvbp"), "t_p_timeval64")),
         k.loop(
             "ticks",
             io.await_op(io.ex("sleep", v("ms"))),
-            k.lib("uv", "uv_gettimeofday", v("tv")),
-            let("day", k.rem(k.fld(v("tv"), "sec"), e.n(86400))),
-            *fmt(
-                "n",
-                v("linep"),
-                64,
-                "s_time",
-                k.div(v("day"), e.n(3600)),
-                k.rem(k.div(v("day"), e.n(60)), e.n(60)),
-                k.rem(v("day"), e.n(60)),
-            ),
-            io.stdout_buf(v("line"), u64(0), k.numc(v("n"), "t_u64")),
+            let("tod", k.rem(k.call("time_now", e.tup()), e.n(SECONDS_PER_DAY))),
+            let("line", lib("bytes_new", e.tup())),
+            k.call("push_2d", v("line"), k.div(v("tod"), e.n(3600))),
+            push_byte(v("line"), ":"),
+            k.call("push_2d", v("line"), k.rem(k.div(v("tod"), e.n(60)), e.n(60))),
+            push_byte(v("line"), ":"),
+            k.call("push_2d", v("line"), k.rem(v("tod"), e.n(60))),
+            hg.push_text(v("line"), "s_utc"),
+            hg.print_("line"),
         ),
     )
     tasks.coro(e, k, top, "ticker", ["ms"], "ticker_fn_t", ticker)
 
-    # handler(conn): one request, one response, then the connection (owned) closes as the task ends.
+    # handler(conn, root, tmo): the requests of one connection, each answered; then the connection (owned) closes as
+    # the task ends.
     def fail(code):
         return e.seq(k.set(v("code"), i32(code)), k.brk("serve"))
 
-    def at(ptr, i):
-        return k.at(ptr, i)
+    def common_headers(hl, length):
+        """Statements: `Date`, `Content-Length` (`length`, an owned byte vec expression) and, for a connection not
+        kept, `Connection: close` pushed onto `hl`."""
+        return [
+            push_header(hl, "s_date", date_now()),
+            push_header(hl, "s_content_length", length),
+            k.if_(v("close"), push_header(hl, "s_connection", text("s_close"))),
+        ]
 
-    def ch(ptr, i, char):
-        return k.eq(at(ptr, i), e.n(ord(char)))
+    def send(status, hl):
+        """Statements: the response `status` with the header list binding `hl` (moved) written."""
+        return hg.send(status, e.call_m0(v(hl), "move"), v("head_only"))
 
-    def control(byte):
-        """Whether the byte (an i32) is a control character (NUL included), which no path holds."""
-        return e.mb.operator_or(k.lt(byte, e.n(32)), k.eq(byte, e.n(127)))
-
-    decode = [
-        let("src", u64(0)),
-        let("dst", u64(0)),
-        k.loop(
-            "dec",
-            let("cur", at(v("path"), v("src"))),
-            k.if_(k.eq(v("cur"), e.n(0)), k.brk("dec")),
-            k.if_else(
-                k.eq(v("cur"), e.n(ord("%"))),
-                e.seq(
-                    let("hi", k.call("hexval", at(v("path"), k.add(v("src"), e.n(1))))),
-                    k.if_(k.lt(v("hi"), e.n(0)), fail(400)),
-                    let("lo", k.call("hexval", at(v("path"), k.add(v("src"), e.n(2))))),
-                    k.if_(k.lt(v("lo"), e.n(0)), fail(400)),
-                    let("val", k.add(k.mul(v("hi"), e.n(16)), v("lo"))),
-                    k.if_(control(v("val")), fail(400)),
-                    k.set(at(v("path"), v("dst")), k.wrap(v("val"), "t_u8")),
-                    k.set(v("src"), k.add(v("src"), e.n(3))),
-                ),
-                e.seq(
-                    k.if_(control(e.mb.as_(v("cur"), k.lo("t_i32"))), fail(400)),
-                    k.set(at(v("path"), v("dst")), v("cur")),
-                    k.set(v("src"), k.add(v("src"), e.n(1))),
-                ),
-            ),
-            k.set(v("dst"), k.add(v("dst"), e.n(1))),
-        ),
-        k.set(at(v("path"), v("dst")), k.num(0, "t_u8")),
-    ]
-
-    content_type = [let("ctype", k.cstr("s_ct_default")), let("ext", c("strrchr", v("fpath"), i32(ord("."))))]
-    for i in range(len(CONTENT_TYPES)):
-        content_type.append(
+    def send_status(code):
+        """Statements: the error status `code` with its `text/plain` body (unless `head_only`) written."""
+        return [
+            let("ehl", lib("headers_new", e.tup())),
+            push_header(v("ehl"), "s_content_type", text("s_text_plain")),
+            *common_headers(v("ehl"), text("s_err_len_%d" % code)),
+            *([push_header(v("ehl"), "s_allow", text("s_allowed"))] if code == 405 else []),
+            *send(code, "ehl"),
             k.if_(
-                e.not_(k.is_null(v("ext"))),
-                k.if_(
-                    k.eq(c("strcmp", v("ext"), k.cstr("s_ext_%d" % i)), e.n(0)),
-                    k.set(v("ctype"), k.cstr("s_ct_%d" % i)),
-                ),
-            )
-        )
+                e.not_(v("head_only")),
+                let("eb", text("s_err_%d" % code)),
+                awaited("body_write", v("conn"), v("eb"), usize(0), blen(v("eb")), v("dl")),
+            ),
+        ]
 
-    serve = k.loop(
+    def last_is_slash(path):
+        return k.eq(bat(path, k.sub(blen(path), e.n(1))), e.n(ord("/")))
+
+    content_type = e.mb.labeled(
+        "ct",
+        e.seq(
+            *[
+                k.if_(k.call("ends_with", v("fpath"), b("ext_%d" % i)), e.mb.return_to("ct", text("s_ct_%d" % i)))
+                for i in range(len(CONTENT_TYPES))
+            ],
+            e.mb.return_to("ct", text("s_ct_default")),
+        ),
+    )
+
+    def fs_read_start(buf):
+        """The pending read of the next chunk into `buf` at the file's `offset`."""
+        return io.ex("fs_read", v("file"), v(buf), usize(0), usize(CHUNK), v("offset"))
+
+    def half(cur, got, nxt, got_nxt):
+        """Statements: the next chunk read into `nxt` while the `got` bytes of `cur` go out, the write under its own
+        deadline (the idle timeout); `got_nxt` its count."""
+        return [
+            k.set(v("offset"), k.add(v("offset"), v(got))),
+            let("pending_" + nxt, fs_read_start(nxt)),
+            k.set(v("dl"), k.add(now(), v("tmo"))),
+            awaited("body_write", v("conn"), v(cur), usize(0), io.count(v(got)), v("dl")),
+            k.set(v(got_nxt), io.await_pending("fs_read", e.call_m0(v("pending_" + nxt), "move"))),
+            k.if_(k.le(v(got_nxt), e.n(0)), k.brk("body")),
+        ]
+
+    # the block answering a GET or HEAD, left (`fail`, `brk("serve")`) with `code` set when the answer is an error
+    # status, else once the response is written
+    serve = e.mb.labeled(
         "serve",
-        # The request head: read until its blank line.
-        k.loop(
-            "fill",
-            k.if_(k.eq(v("used"), e.n(REQ_MAX)), fail(431)),
-            let("n", io.read_within(v("conn"), v("buf"), v("used"), k.sub(u64(REQ_MAX), v("used")), remaining())),
-            k.if_(k.lt(v("n"), e.n(0)), k.set(v("code"), i32(-1)), k.brk("serve")),
-            k.set(v("used"), k.add(v("used"), k.numc(v("n"), "t_u64"))),
-            k.set(at(v("bufp"), v("used")), k.num(0, "t_u8")),
-            k.if_(e.not_(k.is_null(c("strstr", v("bufp"), k.cstr("s_head_end")))), k.brk("fill")),
-        ),
-        let("head_only", i32(0)),
-        # The method, then the path after its space (a pointer libc yields: a plain value into the buffer, which
-        # stays bound and alive while the path is parsed).
-        k.if_(
-            k.eq(c("strncmp", v("bufp"), k.cstr("s_head"), u64(5)), e.n(0)),
-            k.set(v("head_only"), i32(1)),
-        ),
-        k.if_(
-            e.mb.operator_and(
-                k.eq(v("head_only"), e.n(0)), k.ne(c("strncmp", v("bufp"), k.cstr("s_get"), u64(4)), e.n(0))
-            ),
-            k.if_else(k.is_null(c("strchr", v("bufp"), i32(ord(" ")))), fail(400), fail(405)),
-        ),
-        let("path", k.add(c("strchr", v("bufp"), i32(ord(" "))), e.n(1))),
-        let("sp", c("strchr", v("path"), i32(ord(" ")))),
-        k.if_(k.is_null(v("sp")), fail(400)),
-        k.set(at(v("sp"), 0), k.num(0, "t_u8")),
-        let("q", c("strchr", v("path"), i32(ord("?")))),
-        k.if_(e.not_(k.is_null(v("q"))), k.set(at(v("q"), 0), k.num(0, "t_u8"))),
-        k.if_(e.not_(ch(v("path"), 0, "/")), fail(400)),
-        *decode,
-        let("plen", c("strlen", v("path"))),
-        # A `..` component: inside the path, or ending it.
-        k.if_(e.not_(k.is_null(c("strstr", v("path"), k.cstr("s_dotdot")))), fail(403)),
-        k.if_(
-            e.mb.operator_and(
-                k.ge(v("plen"), e.n(3)),
-                k.eq(c("strcmp", k.add(v("path"), k.sub(v("plen"), e.n(3))), k.cstr("s_dotdot_end")), e.n(0)),
-            ),
-            fail(403),
-        ),
-        let("suffix", k.cstr("s_empty")),
-        k.if_(ch(v("path"), k.sub(v("plen"), e.n(1)), "/"), k.set(v("suffix"), k.cstr("s_index"))),
-        *owned_bytes("fpath_b", REQ_MAX + 16),
-        let("fpath", v("fpath_bp")),
-        snprintf(v("fpath"), REQ_MAX + 16, "s_file_path", v("path"), v("suffix")),
-        # The file owned: every way out of `serve` closes it. Out of descriptors: the peer may retry.
-        let(
-            "file",
-            e.match_of(
-                io.open(v("fpath"), k.lof("uv", "o_rdonly"), i32(0)),
-                "f",
-                None,
-                p("file", e.call(e.fld(v("f"), "move"), e.tup())),
-                p(
-                    "err",
-                    e.seq(
-                        k.if_else(k.eq(v("f"), k.lof("uv", "e_mfile")), k.set(v("code"), i32(503)), k.set(v("code"), i32(404))),
-                        k.brk("serve"),
+        e.seq(
+            k.if_(e.not_(k.call("decode", e.fld(v("req"), "target"), v("path"))), fail(400)),
+            k.if_(k.call("has_dotdot", v("path")), fail(403)),
+            # the file's path: the root is the working directory
+            let("fpath", lib("bytes_new", e.tup())),
+            push_byte(v("fpath"), "."),
+            k.m(v("fpath"), "extend", k.m(v("path"), "slice")),
+            let("dir", last_is_slash(v("path"))),
+            k.if_(v("dir"), k.m(v("fpath"), "extend", k.m(b("index"), "slice"))),
+            # The file owned: every way out of `serve` closes it. Out of descriptors: the peer may retry.
+            let(
+                "file",
+                e.match_of(
+                    io.open(v("fpath"), k.lof("uv", "o_rdonly"), i32(0)),
+                    "f",
+                    None,
+                    p("file", e.call_m0(v("f"), "move")),
+                    p(
+                        "err",
+                        e.seq(
+                            k.if_else(
+                                k.eq(v("f"), k.lof("uv", "e_mfile")),
+                                k.set(v("code"), i32(503)),
+                                k.set(v("code"), i32(404)),
+                            ),
+                            k.brk("serve"),
+                        ),
                     ),
                 ),
             ),
-        ),
-        # The content type from the requested name, before `fpath` is reused.
-        *content_type,
-        # Where the descriptor really is (symbolic links followed): inside the root, or refused.
-        snprintf(v("fpath"), REQ_MAX + 16, "s_proc_fd", k.numc(io.ex("file_fd", v("file")), "t_i64")),
-        let("rl", io.realpath(v("fpath"), v("rbuf"))),
-        k.if_(k.lt(v("rl"), e.n(0)), fail(404)),
-        k.if_(
-            e.not_(
-                e.mb.operator_and(
-                    k.eq(c("strncmp", v("rbufp"), v("root"), v("rootlen")), e.n(0)),
-                    e.mb.operator_or(
-                        k.eq(k.at(v("rbufp"), v("rootlen")), e.n(ord("/"))),
-                        k.eq(k.at(v("rbufp"), v("rootlen")), e.n(0)),
-                    ),
-                )
-            ),
-            fail(403),
-        ),
-        let("size", io.fstat(v("file"))),
-        k.if_(
-            k.lt(v("size"), e.n(0)),
+            # Where the descriptor really is (symbolic links followed): inside the root, or refused.
+            let("proc", text("s_proc_fd")),
+            hg.push_u64(v("proc"), k.numc(io.ex("file_fd", v("file")), "t_u64")),
+            let("rl", io.realpath(v("proc"), v("rbuf"))),
+            k.if_(k.lt(v("rl"), e.n(0)), fail(404)),
+            k.if_(e.not_(k.call("within_root", v("rbuf"), io.count(v("rl")), v("root"))), fail(403)),
+            let("size", io.fstat(v("file"))),
             k.if_(
-                e.mb.operator_and(
-                    k.eq(v("size"), k.lof("uv", "e_isdir")), e.not_(ch(v("path"), k.sub(v("plen"), e.n(1)), "/"))
+                k.lt(v("size"), e.n(0)),
+                k.if_(
+                    k.and_(k.eq(v("size"), k.lof("uv", "e_isdir")), e.not_(v("dir"))),
+                    # a directory asked without its slash: moved to the slashed path, encoded again
+                    let("loc", lib("bytes_new", e.tup())),
+                    k.call("encode", v("path"), v("loc")),
+                    push_byte(v("loc"), "/"),
+                    let("mhl", lib("headers_new", e.tup())),
+                    push_header(v("mhl"), "s_location", e.call_m0(v("loc"), "move")),
+                    *common_headers(v("mhl"), text("s_zero")),
+                    *send(301, "mhl"),
+                    k.brk("serve"),
                 ),
-                let("en", k.call("urlenc", v("path"), v("epathp"), u64(ENC_MAX))),
-                k.if_(k.lt(v("en"), e.n(0)), fail(400)),
-                *fmt("mn", v("hbufp"), HBUF, "s_moved", v("epathp")),
-                write_buf(v("conn"), v("hbuf"), k.numc(v("mn"), "t_u64")),
-                k.brk("serve"),
+                fail(404),
             ),
-            fail(404),
-        ),
-        *fmt("hn", v("hbufp"), HBUF, "s_ok", v("ctype"), v("size")),
-        let("sent", write_buf(v("conn"), v("hbuf"), k.numc(v("hn"), "t_u64"))),
-        k.if_(
-            e.mb.operator_and(k.eq(v("head_only"), e.n(0)), k.ge(v("sent"), e.n(0))),
-            # Chunk by chunk: the next read runs while the previous chunk (its buffer moved into the write) goes out.
-            let("fbuf", io.ex("buf_new", u64(CHUNK))),
-            let("offset", k.num(0, "t_i64")),
-            let("got", io.fread(v("file"), v("fbuf"), u64(0), u64(CHUNK), v("offset"))),
-            k.loop(
-                "body",
-                k.if_(k.le(v("got"), e.n(0)), k.brk("body")),
-                let(
-                    "w",
-                    timed(
-                        io.ex(
-                            "write_own", v("conn"), e.call(e.fld(v("fbuf"), "move"), e.tup()), k.numc(v("got"), "t_u64")
-                        )
-                    ),
-                ),
-                k.set(v("offset"), k.add(v("offset"), v("got"))),
-                k.set(v("fbuf"), io.ex("buf_new", u64(CHUNK))),
-                k.set(v("got"), io.fread(v("file"), v("fbuf"), u64(0), u64(CHUNK), v("offset"))),
-                k.if_(k.lt(io.await_op(e.call(e.fld(v("w"), "move"), e.tup())), e.n(0)), k.brk("body")),
-            ),
-        ),
-        k.brk("serve"),
-    )
-    errors = [k.if_(k.eq(v("code"), e.n(code)), write_text(v("conn"), "s_err_%d" % code)) for code, _ in ERRORS]
-    handler = e.seq(
-        let("deadline", k.add(now(), v("tmo"))),
-        *owned_bytes("buf", REQ_MAX + 1),
-        *owned_bytes("hbuf", HBUF),
-        *owned_bytes("rbuf", PATH_MAX),
-        *owned_bytes("epath", ENC_MAX),
-        let("used", u64(0)),
-        let("code", i32(0)),
-        serve,
-        *errors,
-        # A lingering close: the write side shut, then what the peer still sends read away until it closes (closing
-        # with unread bytes would reset the connection, losing the response).
-        k.if_(
-            k.ge(v("code"), e.n(0)),
+            let("ohl", lib("headers_new", e.tup())),
+            push_header(v("ohl"), "s_content_type", content_type),
+            *common_headers(v("ohl"), hg.decimal(k.numc(v("size"), "t_u64"))),
+            *send(200, "ohl"),
             k.if_(
-                k.ge(io.await_op(timed(io.ex("shutdown", v("conn")))), e.n(0)),
-                let("drained", u64(0)),
+                e.not_(v("head_only")),
+                # Chunk by chunk, two buffers: the next read runs while the previous chunk goes out.
+                let("fa", io.ex("buf_new", usize(CHUNK))),
+                let("fb", io.ex("buf_new", usize(CHUNK))),
+                let("offset", k.num(0, "t_i64")),
+                let("got_a", io.fread(v("file"), v("fa"), usize(0), usize(CHUNK), v("offset"))),
+                let("got_b", k.num(0, "t_i64")),
                 k.loop(
-                    "drain",
-                    k.if_(k.ge(v("drained"), e.n(DRAIN_MAX)), k.brk("drain")),
-                    let("dn", io.read_within(v("conn"), v("buf"), u64(0), u64(REQ_MAX), remaining())),
-                    k.if_(k.lt(v("dn"), e.n(0)), k.brk("drain")),
-                    k.set(v("drained"), k.add(v("drained"), k.numc(v("dn"), "t_u64"))),
+                    "body",
+                    k.if_(k.le(v("got_a"), e.n(0)), k.brk("body")),
+                    *half("fa", "got_a", "fb", "got_b"),
+                    *half("fb", "got_b", "fa", "got_a"),
                 ),
             ),
         ),
     )
-    tasks.coro(e, k, top, "handler", ["conn", "root", "rootlen", "tmo"], "handler_fn_t", handler)
+    one_request = e.seq(
+        let("req", awaited("request_read", v("conn"), v("dl"))),
+        # this server takes no body: what the request carries is read away (its `Expect` answered by the library)
+        awaited("body_discard", v("conn"), v("dl")),
+        let("head_only", lib("text_eq", e.fld(v("req"), "method"), b("head"))),
+        let("close", e.not_(lib("conn_keep_alive", v("conn")))),
+        let("code", i32(0)),
+        k.if_else(
+            k.or_(v("head_only"), lib("text_eq", e.fld(v("req"), "method"), b("get"))),
+            e.seq(let("path", lib("bytes_new", e.tup())), serve),
+            k.set(v("code"), i32(405)),
+        ),
+        *[k.if_(k.eq(v("code"), e.n(code)), *send_status(code)) for code in ERRORS],
+        awaited("body_end", v("conn"), v("dl")),
+        k.if_(v("close"), k.brk("requests")),
+    )
 
-    # acceptor(listener, port): a handler task per connection, each owning its connection; an accept that fails is
-    # reported and retried after a pause (a full descriptor table clears as connections close).
-    acceptor = e.seq(
-        *owned_bytes("line", HEAD_MAX),
-        *fmt("n", v("linep"), HEAD_MAX, "s_listening", v("port")),
-        io.stdout_buf(v("line"), u64(0), k.numc(v("n"), "t_u64")),
+    def refused(code):
+        """The statement answering a head the library refused `code` with `Connection: close`, the connection done."""
+        return e.seq(*hg.refused(let("head_only", k.b(False)), let("close", k.b(True)), *send_status(code)))
+
+    handler = e.seq(
+        let("rbuf", io.ex("buf_new", usize(PATH_MAX))),
+        *hg.texts_let("get", "head", "index", *["ext_%d" % i for i in range(len(CONTENT_TYPES))]),
+        k.loop(
+            "requests",
+            let("dl", k.add(now(), v("tmo"))),
+            e.mb.try_catch_finally(one_request, ("err", k.lo("error"), hg.error_arm(refused)), None),
+        ),
+        # the write side shut, then what the peer still sends read away until it closes
+        let("dl", k.add(now(), v("tmo"))),
+        e.mb.try_catch_finally(
+            e.seq(awaited("shutdown", v("conn"), v("dl")), awaited("drain", v("conn"), v("dl"))),
+            ("__e3", k.lo("error"), e.seq()),
+            None,
+        ),
+    )
+    tasks.coro(e, k, top, "handler", ["conn", "root", "tmo"], "handler_fn_t", handler)
+
+    # acceptor(listener, port, tmo): the root resolved (the working directory; a failure stops the server with status
+    # 1), then a handler task per connection, each owning its connection and a copy of the root; an accept that
+    # fails is reported and retried after a pause (a full descriptor table clears as connections close).
+    accepting = e.seq(
+        # the root as an owned byte vec (`/` is the empty root: every path is below it)
+        let("root", lib("bytes_new", e.tup())),
+        k.m(v("root"), "extend", k.m(k.m(v("rbuf"), "slice"), "sub", e.tup(usize(0), io.count(v("rl"))))),
+        k.if_(k.eq(blen(v("root")), e.n(1)), k.m(v("root"), "clear")),
+        let("line", text("s_listening")),
+        hg.push_u64(v("line"), v("port")),
+        push_byte(v("line"), "\n"),
+        hg.print_("line"),
         k.loop(
             "conns",
-            let("conn", io.ex("tcp_new", e.tup())),
-            let("st", io.accept(v("listener"), v("conn"))),
+            let("tcp", io.ex("tcp_new", e.tup())),
+            let("st", io.accept(v("listener"), v("tcp"))),
             k.if_(
                 k.lt(v("st"), e.n(0)),
-                *fmt(
-                    "en", v("linep"), HEAD_MAX, "s_accept_failed", k.lib("uv", "uv_strerror", k.wrap(v("st"), "t_i32"))
-                ),
-                io.stdout_buf(v("line"), u64(0), k.numc(v("en"), "t_u64")),
+                let("msg", text("s_accept_failed")),
+                let("es", k.lib("uv", "uv_strerror", k.wrap(v("st"), "t_i32"))),
+                io.append(v("msg"), v("es"), c("strlen", v("es"))),
+                push_byte(v("msg"), "\n"),
+                hg.print_("msg"),
                 io.await_op(io.ex("sleep", u64(ACCEPT_RETRY_MS))),
                 k.cont("conns"),
             ),
-            tasks.spawn(e, k, "handler", e.call(e.fld(v("conn"), "move"), e.tup()), v("root"), v("rootlen"), v("tmo")),
+            # (a connection over a capacity of zero is refused: this server's would be its own bug)
+            e.mb.try_catch_finally(
+                tasks.spawn(
+                    e,
+                    k,
+                    "handler",
+                    lib("conn_new", e.call_m0(v("tcp"), "move"), usize(CAP)),
+                    hg.copy(v("root")),
+                    v("tmo"),
+                ),
+                ("__e4", k.lo("error"), k.trap()),
+                None,
+            ),
         ),
     )
-    tasks.coro(e, k, top, "acceptor", ["listener", "port", "root", "rootlen", "tmo"], "acceptor_fn_t", acceptor)
+    acceptor = e.seq(
+        let("rbuf", io.ex("buf_new", usize(PATH_MAX))),
+        let("dot", text("s_dot")),
+        let("rl", io.realpath(v("dot"), v("rbuf"))),
+        k.if_else(
+            k.lt(v("rl"), e.n(0)),
+            e.seq(
+                let("msg", text("s_root_failed")),
+                hg.print_("msg"),
+                k.set(k.at(k.gptr("exit_status")), i32(1)),
+                io.ex("stop", e.tup()),
+            ),
+            accepting,
+        ),
+    )
+    tasks.coro(e, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
 
     # stopper(signum): once the signal comes, the executor stops.
     stopper = e.seq(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", e.tup()))
     tasks.coro(e, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
 
-    body = e.mb.labeled(
-        "main",
-        e.seq(
-            # SIGPIPE (13) ignored: SIG_IGN is the handler address 1.
-            c("signal", i32(13), conv(e, k.lof("llvm", "int_to_ptr"), k.num(1, "t_i64"), k.lo("t_pv"))),
-            let("port_s", c("getenv", k.cstr("s_port_env"))),
-            let("port", i32(DEFAULT_PORT)),
-            k.if_(e.not_(k.is_null(v("port_s"))), k.set(v("port"), c("atoi", v("port_s")))),
-            let("tmo_s", c("getenv", k.cstr("s_timeout_env"))),
-            let("tmo", u64(DEFAULT_TIMEOUT_MS)),
-            k.if_(e.not_(k.is_null(v("tmo_s"))), k.set(v("tmo"), k.numc(c("atoi", v("tmo_s")), "t_u64"))),
-            # The root: the working directory resolved (`/` compares as the empty prefix).
-            let("root", c("realpath", k.cstr("s_dot"), k.null("t_pu8"))),
-            k.if_(
-                k.is_null(v("root")),
-                e.call(k.lof("c", "printf"), e.tup(k.cstr("s_root_failed"))),
-                e.mb.return_to("main", i32(1)),
-            ),
-            let("rootlen", c("strlen", v("root"))),
-            k.if_(k.eq(v("rootlen"), e.n(1)), k.set(v("rootlen"), u64(0))),
-            let("listener", io.ex("tcp_new", e.tup())),
-            let("r", io.ex("tcp_listen", v("listener"), k.cstr("s_any"), v("port"), i32(BACKLOG))),
-            k.if_(
-                k.lt(v("r"), e.n(0)),
-                c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
-                e.mb.return_to("main", i32(1)),
-            ),
-            tasks.spawn(e, k, "ticker", u64(TICK_MS)),
-            tasks.spawn(
-                e,
-                k,
-                "acceptor",
-                e.call(e.fld(v("listener"), "move"), e.tup()),
-                v("port"),
-                v("root"),
-                v("rootlen"),
-                v("tmo"),
-            ),
-            tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
-            tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
-            e.mb.return_to("main", io.ex("run", e.tup())),
+    body = tasks.main_body(
+        e,
+        k,
+        hg.sigpipe_ignored(),
+        *hg.env_u64("port", DEFAULT_PORT, 1, PORT_MAX, "s_port_bad"),
+        *hg.env_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
+        let("listener", io.ex("tcp_new", e.tup())),
+        let("any", text("s_any")),
+        let("r", io.ex("tcp_listen", v("listener"), v("any"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
+        k.if_(
+            k.lt(v("r"), e.n(0)),
+            c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
+            e.mb.return_to("main", i32(1)),
+        ),
+        tasks.spawn(e, k, "ticker", u64(TICK_MS)),
+        tasks.spawn(e, k, "acceptor", e.call_m0(v("listener"), "move"), v("port"), v("tmo")),
+        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
+        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
+        let("ran", io.ex("run", e.tup())),
+        # a task that stopped the executor over a failure set the status
+        e.mb.return_to(
+            "main",
+            k.if_else(k.ne(k.at(k.gptr("exit_status")), e.n(0)), k.at(k.gptr("exit_status")), v("ran")),
         ),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -562,5 +833,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
     return top

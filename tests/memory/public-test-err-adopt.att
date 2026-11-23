@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/public-test-err-adopt.atz",
+  "mode": "build_fail"
+}

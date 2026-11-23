@@ -8,8 +8,8 @@ Node>`): `key` the graph id's sortable text, `deps` the keys depended on, `body`
 supplies the node operations as functions of its set:
 - `node_clone(node)`: a copy whose mutable parts are its own;
 - `node_compare((new, old, created))` -> `cmp` (`created`: a `map(str, bool)` of the keys created so far);
-- `node_create_coalesce((root, other))`, `node_delete_coalesce((root, other))` -> option(node): none when `root` absorbed
-  `other`, else `other` back;
+- `node_create_coalesce((root, other))`, `node_delete_coalesce((root, other))` -> option(node): none when `root`
+  absorbed `other`, else `other` back;
 - `node_names((node, old))` -> list(str): the SQL names the node holds (old: in the previous version's naming);
 - `node_renamed_from(node)` -> option(str): the key of the node this one was in the previous version;
 - `node_apply((ctx, ops))`: emits the statements of a group of ops (several when they can't be ordered);

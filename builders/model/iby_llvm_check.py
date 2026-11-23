@@ -1,22 +1,21 @@
 """Test cases over mirror schemas (iby_mirror.py) for the ported crate tests on the llvm target, the counterpart of
-iby_check.py: each case (one of the crate's test functions) is its own llvm app (apps.AppTest) printing nothing
+iby_check.py: each case (one of the crate's test functions) is its own llvm app (llvm.app.AppTest) printing nothing
 when every check holds, `fail N` (N the check's index in the case, from 0) per failed check or `error` when the
 case throws, and exiting with the number of failures; the modules are the setup module (`setup_module`: a constant
 function making the models, schemas, graphs, codecs and the test's node functions: iby_llvm_fns.LlvmFns) and one
 app per case (`Suite`, binding what the setup yields and running the case: `finish_case`).
 
-Values on llvm move: inarybay-llvm.atz's `write` takes the value it writes, a `let` of a binding moves it. So a
+Values on llvm move (a `let` of a binding moves it; inarybay-llvm.atz's `write` lends the value it writes). So a
 case's value variables are recipes (how the value is made: read from bytes, built from a Python mirror value, or a
-copy of another variable modified), materialized into a fresh binding when first used and again whenever a
-consuming use (a write) has taken the live binding; a round trip's write-back is deferred to the end of the case so
-the checks on the value read come first. Byte variables (written output, input data) are owned byte vecs, only ever
-borrowed (reads, comparisons), never consumed; a payload taken out of a value (`part`) is a copy.
+copy of another variable modified), materialized into a fresh binding when first used and again when a modified copy
+has taken the live binding over. Byte variables (written output, input data) are owned byte vecs, only ever borrowed
+(reads, comparisons), never consumed; a payload taken out of a value (`part`) is a copy.
 
 `Case(suite, mirror, label)` mirrors iby_check.Case: `read`, `round_trip`, `check(var, path, expected)` (paths as
 iby_check: field names, list indexes, `("var", name)` a union's variant payload, `"some"` an option's value, `"len"`
 a list's length; a check is one `pass` line), `write`, `modify`, `write_var`, `read_var`, `check_bytes`,
-`bytes_equal`, `write_err`, `write_var_err`, `read_err` (the error's kind, node id and offset are checked: a
-write error's offset is -1), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
+`bytes_equal`, `write_err`, `write_var_err`, `read_err` (the error's kind, node id and offset are checked: a write
+error's offset is `none`), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
 `part`, `wrap_bytes`, `update` (leaves `to`, `append`), `same`, `same_after_read`, `list_`, `find`, `contains`,
 `ints`, `plaintext_handshake`; `Checks` presents them as inarybay_network_test.Checks does (the case first), so the
 dynamic tests' case scripts run over llvm cases. `stmt()` is the case's statement (an unexpected error is one
@@ -25,7 +24,7 @@ its own."""
 
 import itertools
 
-from ..apps import AppTest, lowered
+from ..llvm.app import AppTest
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import bind_value_aspects, body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, xx
@@ -33,7 +32,7 @@ from . import iby_mirror, inarybay, inarybay_llvm, themodel, themodel_llvm
 from .gen import cf_impl
 from .iby_mirror import Rec, Var, data_of
 
-PRIMS = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+PRIMS = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "usize", "f32", "f64"]
 # a byte literal up to this long is pushed byte by byte; longer ones are constant data copied in
 SMALL_LITERAL = 32
 
@@ -49,6 +48,8 @@ def tname(t_):
 def prim_of(t_):
     """The llvm primitive (`t_<prim>`) of a plain mirror type."""
     t_ = data_of(t_)
+    if t_[0] == "usize":
+        return "usize"
     if t_[0] == "int":
         return ("i" if t_[1] else "u") + str(t_[2])
     if t_[0] == "bool":
@@ -206,10 +207,10 @@ class Suite:
 
     def __init__(self, e, cases, fn_names, setup_file):
         self.e = e
-        self.app = AppTest(e, "llvm")
+        self.app = AppTest(e)
         for prim in PRIMS:
             self.app.prim(prim)
-        lowered(e, self.app.top, self.app.setup)
+        self.app.top.extend(self.app.setup)
         self.top = self.app.top
         self.ids = itertools.count()
         self.cases = []
@@ -250,14 +251,13 @@ class Suite:
                     top.append(e.let(f"{name}_{part}_{u}", e.fld(k, f"{name}_{part}_{u}")))
             self.boxed[name] = boxed_types(m)
             top.append(e.let("bytes_" + name, e.call_m0(e.v("g_" + name), "bytes")))
-            for part in ["own", "new", "ref"]:
+            for part in ["new", "ref"]:
                 top.append(e.let(f"bytes_{name}_{part}", e.call_m0(e.v("bytes_" + name), part)))
             lists, options = collect_types(m)
             for et in lists:
                 info = list_info(name, et)
                 top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-                for part in ["own", "new"]:
-                    top.append(e.let(info + "_" + part, e.call_m0(e.v(info), part)))
+                top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
             for et in options:
                 info = option_info(name, et)
                 top.append(e.let(info, e.call_m(e.v("g_" + name), "option", m.ref(("option", et)))))
@@ -369,12 +369,12 @@ class Case:
         self.label = label
         self.checks = itertools.count()
         self.stmts = []
+        self.uncaught = []
         self.recipes = {}
         self.types = {}
         self.live = {}
         self.data = {}
         self.pybytes = {}
-        self.deferred = []
 
     # --- expressions ---
 
@@ -391,8 +391,9 @@ class Case:
             return e.mb.as_(e.b(v), self.lo("t_i1"))
         return e.mb.as_(e.n(v), self.lo("t_" + prim_of(t_)))
 
-    def i32(self, x):
-        return self.e.mb.as_(self.e.n(x), self.lo("t_i32"))
+    def usize(self, x):
+        """The usize constant `x` (an index, a length)."""
+        return self.e.mb.as_(self.e.n(x), self.lo("t_usize"))
 
     def true(self):
         return self.e.mb.as_(self.e.b(True), self.lo("t_i1"))
@@ -411,7 +412,7 @@ class Case:
 
     def bytes_new(self):
         e = self.e
-        return e.mb.as_(e.call(self.lo(f"bytes_{self.m.name}_new"), e.tup()), self.lo(f"bytes_{self.m.name}_own"))
+        return e.call(self.lo(f"bytes_{self.m.name}_new"), e.tup())
 
     def move(self, name):
         return self.e.call(self.e.fld(self.e.v(name), "move"), self.e.tup())
@@ -420,7 +421,7 @@ class Case:
         """`stmts` for `i` (a binding made here) from 0 below `limit`."""
         e = self.e
         return e.seq(
-            e.let(i, self.i32(0)),
+            e.let(i, self.usize(0)),
             e.mb.labeled(
                 label,
                 e.foreach(
@@ -429,7 +430,7 @@ class Case:
                     e.seq(
                         e.if_only(e.not_(e.mb.operator_lt(e.v(i), limit)), e.mb.return_label(label)),
                         *stmts,
-                        e.mb.set(e.v(i), e.mb.operator_add(e.v(i), self.i32(1))),
+                        e.mb.set(e.v(i), e.mb.operator_add(e.v(i), self.usize(1))),
                     ),
                 ),
             ),
@@ -444,7 +445,7 @@ class Case:
         if len(data) <= SMALL_LITERAL:
             out += [e.call(e.fld(e.v(name), "push"), self.lit(("int", False, 8), b)) for b in data]
         else:
-            sl = e.mb.as_(e.tup(self.s.data_ptr(data), self.i32(len(data))), self.lo("sl_u8_of"))
+            sl = e.mb.as_(e.tup(self.s.data_ptr(data), self.usize(len(data))), self.lo("sl_u8_of"))
             out.append(e.call(e.fld(e.v(name), "extend"), sl))
         return out, name
 
@@ -484,7 +485,7 @@ class Case:
 
     def deref(self, expr, t_):
         """The place of the value `expr` of the mirror type `t_` holds: the pointee of a box, else `expr` itself."""
-        return self.at(expr, self.e.n(0)) if self.boxed(t_) else expr
+        return self.e.call(self.e.fld(expr, "get"), self.e.tup()) if self.boxed(t_) else expr
 
     def union_ref(self, expr, t_, mut):
         """The union value `expr` (of the mirror type `t_`) as the one borrow type a match reads it through (the
@@ -511,7 +512,7 @@ class Case:
         if t_[0] == "list":
             info = list_info(m.name, t_[1])
             name = self.fresh("list")
-            stmts = [e.let(name, e.mb.as_(e.call(self.lo(info + "_new"), e.tup()), self.lo(info + "_own")))]
+            stmts = [e.let(name, e.call(self.lo(info + "_new"), e.tup()))]
             for x in v:
                 xs, xv = self.value(t_[1], x, True)
                 stmts += xs
@@ -554,9 +555,17 @@ class Case:
 
     # --- variables ---
 
-    def _run(self, fn, prefix, arg):
+    def _call(self, fn, prefix, arg):
+        """`fn` (`read`: over the byte vec `arg`'s slice; `write`) of the message `prefix`."""
         e = self.e
+        if fn == "read":
+            arg = e.call(e.fld(arg, "slice"), e.tup())
         return e.call(e.lower(e.fld(e.v("ibl"), fn)), e.tup(self.lo("c_" + self.m.name), e.s(prefix), arg))
+
+    def _run(self, fn, prefix, arg):
+        """`_call` outside an expected-error `try`: its error reaches the case's catch (`uncaught` records it)."""
+        self.uncaught.append((fn, prefix))
+        return self._call(fn, prefix, arg)
 
     def _define(self, var, t_, recipe):
         """`var` is made by `recipe(name)` (statements binding `name`); materialized now."""
@@ -572,16 +581,10 @@ class Case:
         return name
 
     def use(self, var):
-        """The live binding of `var` (made again when a write took it)."""
+        """The live binding of `var` (made again when a modified copy took it over)."""
         if self.live[var] is None:
             self._materialize(var)
         return self.e.v(self.live[var])
-
-    def take(self, var):
-        """`use`, the binding consumed."""
-        x = self.use(var)
-        self.live[var] = None
-        return x
 
     def _def_read(self, var, data_name, prefix):
         e = self.e
@@ -632,7 +635,7 @@ class Case:
         for step in path:
             t_ = data_of(t_)
             if step == "len":
-                expr, t_ = self.length(expr), ("int", True, 32)
+                expr, t_ = self.length(expr), ("usize",)
             elif step == "some":
                 info, pv = option_info(m.name, t_[1]), self.fresh("so")
                 ref = self.lo(info + ("_mut" if mut else "_ref"))
@@ -643,7 +646,7 @@ class Case:
                 )
                 expr, t_ = e.v(pv), t_[1]
             elif isinstance(step, int):
-                expr, t_ = self.at(expr, self.i32(step)), ("int", False, 8) if t_[0] == "vec" else t_[1]
+                expr, t_ = self.at(expr, self.usize(step)), ("int", False, 8) if t_[0] == "vec" else t_[1]
             elif isinstance(step, tuple) and step[0] == "var":
                 pv, base = self.fresh("vp"), self.union_ref(expr, t_, mut)
                 wraps.append(lambda inner, x=base, pv=pv, vn=step[1]: e.match_of(x, pv, default, p(vn, inner)))
@@ -691,9 +694,16 @@ class Case:
         self._def_read(var, src, prefix)
 
     def round_trip(self, var, data, prefix=""):
-        """`read`, then (at the case's end) the value written again is `data`."""
+        """`read`, then the value written again is `data`."""
         self.read(var, data, prefix)
-        self.deferred.append((var, self.data[var + "__src"], prefix))
+        self._written_back(var, self.data[var + "__src"], prefix)
+
+    def _written_back(self, var, src, prefix):
+        """The value `var` written by `prefix` is the bytes bound as `src`."""
+        e = self.e
+        out = self.fresh("rt")
+        self.stmts.append(e.let(out, self._run("write", prefix, self.use(var))))
+        self._check(self.bytes_same(e.v(out), e.v(src)))
 
     def check(self, var, path, expected):
         expr, t_, wraps = self.path(*self.start(var), path, self.false())
@@ -708,10 +718,11 @@ class Case:
         self._check(self.wrap(wraps, e.match_of(base, pv, self.false(), p(expected, self.true()))))
 
     def write(self, var, value, prefix=""):
-        """`var` is the bytes the mirror value `value` writes."""
+        """`var` is the bytes the mirror value `value` writes (bound first: the writer lends it)."""
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
-        self.stmts += stmts
-        self._bind_written(var, prefix, x)
+        name = self.fresh("wv")
+        self.stmts += stmts + [self.e.let(name, x)]
+        self._bind_written(var, prefix, self.e.v(name))
 
     def _bind_written(self, var, prefix, x):
         name = self.fresh(var)
@@ -719,7 +730,7 @@ class Case:
         self.data[var] = name
 
     def write_var(self, out, var, prefix=""):
-        self._bind_written(out, prefix, self.take(var))
+        self._bind_written(out, prefix, self.use(var))
 
     def read_var(self, var, data_var, prefix=""):
         self._def_read(var, self.data[data_var], prefix)
@@ -733,7 +744,7 @@ class Case:
 
     def check_bytes(self, var, index, expected):
         e = self.e
-        self._check(e.eq(self.at(e.v(self.data[var]), self.i32(index)), self.lit(("int", False, 8), expected)))
+        self._check(e.eq(self.at(e.v(self.data[var]), self.usize(index)), self.lit(("int", False, 8), expected)))
 
     def bytes_equal(self, var, data):
         stmts, lit = self.bytes_lit(data)
@@ -741,26 +752,36 @@ class Case:
         self._check(self.bytes_same(self.e.v(self.data[var]), self.e.v(lit)))
 
     def _fails(self, fn, prefix, arg_stmts, arg, kind, node, offset):
-        """Running `fn` over `arg` (made by `arg_stmts`, inside the try: a value the call takes must not be a binding
-        from outside it, moved in the body alone) throws the error of `kind` at the node `node`, read at `offset`
-        (None: a write error, offset -1). The body and the catch are sequences (neither yields a value)."""
+        """Running `fn` over `arg` (made by `arg_stmts`, inside the try) throws the error of `kind` at the node `node`,
+        read at `offset` (None: a write error, its offset `none`). The body and the catch are sequences (neither
+        yields a value)."""
         e = self.e
-        err, ek = self.fresh("err"), self.fresh("ek")
+        err, ek, eo = self.fresh("err"), self.fresh("ek"), self.fresh("eo")
+        if offset is None:
+            at = e.match_of(e.fld(e.v(err), "offset"), eo, None, p("some", self.false()), p("none", self.true()))
+        else:
+            at = e.match_of(
+                e.fld(e.v(err), "offset"),
+                eo,
+                None,
+                p("some", e.eq(e.v(eo), self.usize(offset))),
+                p("none", self.false()),
+            )
         ok = self.and_(
             e.match_of(e.fld(e.v(err), "kind"), ek, self.false(), p(kind, self.true())),
             self.and_(
                 e.eq(
                     e.call(e.lower(e.fld(e.v("c"), "strcmp")), e.tup(e.fld(e.v(err), "node"), self.s.cstr(node))),
-                    self.i32(0),
+                    e.mb.as_(e.n(0), self.lo("t_i32")),
                 ),
-                e.eq(e.fld(e.v(err), "offset"), self.i32(-1 if offset is None else offset)),
+                at,
             ),
         )
         index = next(self.checks)
         self.stmts.append(
             e.mb.try_catch_finally(
                 e.seq(
-                    *arg_stmts, e.let(self.fresh("x"), self._run(fn, prefix, arg)), self.s.check(self.false(), index)
+                    *arg_stmts, e.let(self.fresh("x"), self._call(fn, prefix, arg)), self.s.check(self.false(), index)
                 ),
                 (err, self.lo("err_t"), e.seq(self.s.check(ok, index))),
                 None,
@@ -769,13 +790,11 @@ class Case:
 
     def write_err(self, value, kind, node, prefix=""):
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
-        self._fails("write", prefix, stmts, x, kind, node, None)
+        name = self.fresh("wv")
+        self._fails("write", prefix, stmts + [self.e.let(name, x)], self.e.v(name), kind, node, None)
 
     def write_var_err(self, var, kind, node, prefix=""):
-        """`var` made again inside the try (its live binding, if any, is left to drop unused)."""
-        name = self.fresh(var)
-        self.live[var] = None
-        self._fails("write", prefix, self.recipes[var](name), self.e.v(name), kind, node, None)
+        self._fails("write", prefix, [], self.use(var), kind, node, None)
 
     def read_err(self, data, kind, node, offset, prefix=""):
         stmts, lit = self.bytes_lit(data)
@@ -791,9 +810,9 @@ class Case:
         self.pybytes[var] = bytes(data)
 
     def layer(self, var, data_var, prefix):
-        """`var` read by the layer `prefix` from the bytes `data_var`, which it writes again (at the case's end)."""
+        """`var` read by the layer `prefix` from the bytes `data_var`, which it writes again."""
         self.read_var(var, data_var, prefix)
-        self.deferred.append((var, self.data[data_var], prefix))
+        self._written_back(var, self.data[data_var], prefix)
 
     def part(self, new, var, path):
         """`new` is a copy of the bytes at `path` of `var`."""
@@ -950,12 +969,11 @@ class Case:
     # --- the case's statement ---
 
     def stmt(self):
+        """The case's statement: a `try` failing the case on an error, unless every codec call is inside an
+        expected-error `try` (then the catch could never run)."""
         e = self.e
-        for var, src, prefix in self.deferred:
-            out = self.fresh("rt")
-            self.stmts.append(e.let(out, self._run("write", prefix, self.take(var))))
-            self._check(self.bytes_same(e.v(out), e.v(src)))
-        self.deferred = []
+        if not self.uncaught:
+            return e.seq(*self.stmts)
         return e.mb.try_catch_finally(
             e.seq(*self.stmts), (self.fresh("err"), self.lo("err_t"), e.seq(self.s.check(self.false(), None))), None
         )
@@ -971,8 +989,8 @@ def check_labels(suite, spec):
 def shared(c, m, label):
     """A case over the mirror `m` sharing `c`'s statements, bindings and checks."""
     o = Case(c.s, m, label)
-    o.stmts, o.recipes, o.types, o.live, o.data, o.deferred = c.stmts, c.recipes, c.types, c.live, c.data, c.deferred
-    o.pybytes, o.checks = c.pybytes, c.checks
+    o.stmts, o.recipes, o.types, o.live, o.data = c.stmts, c.recipes, c.types, c.live, c.data
+    o.pybytes, o.checks, o.uncaught = c.pybytes, c.checks, c.uncaught
     return o
 
 

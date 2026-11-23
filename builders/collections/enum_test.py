@@ -1,13 +1,13 @@
-"""enum-test-wasm.atz / enum-test.atz: apps exercising enum.atz: an enumeration's constants (`red(())`), read with
-`match` (with and without a fallback), compared with `==`, bound and assigned, passed to and returned from a
-function, and stored in a vec. The wasm app exits with the number of failed checks; the llvm app prints `pass` or
-`fail` per check.
+"""enum-test.atz: an llvm app exercising enum-llvm.atz: an enumeration's constants (`red(())`), read with `match`
+(with and without a fallback), compared with `==`, bound and assigned, passed to and returned from a function, and
+stored in a vec. It prints `fail N` per failed check and exits with the number of failed checks.
 
 enum-test-err-set.atz (mode `err_set`) must fail to build: a runtime i32 assigned to an enumeration binding.
 enum-test-err.atz (mode `err`) must fail to build: a match over an enumeration missing a variant and without a
 fallback."""
 
-from ..apps import LLVM, WASM, AppTest
+from ..llvm.app import AppTest
+from ..root_mode import APP
 
 ERR = "err"
 ERR_SET = "err_set"
@@ -69,9 +69,14 @@ def _err_set_body(e, lo):
     )
 
 
-def module(e, kind):
-    app = AppTest(e, LLVM if kind == LLVM else WASM)
-    app.setup.append(e.let("enum", e.import_local("enum", "enum-" + app.kind + ".atz")))
+def _err_entry(e, app, body):
+    """The entry running `body`, a build error, then returning 0; the module's statements."""
+    return app.entry(e.seq(body, e.ret(e.n(0))))
+
+
+def module(e, mode=APP):
+    app = AppTest(e)
+    app.setup.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
     app.setup.append(e.let("color", e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in NAMES]))))
     app.let("color_t", e.fld(e.v("color"), "type"))
     for n in NAMES:
@@ -80,12 +85,13 @@ def module(e, kind):
     app.sibling("vec")
     check = app.lower()
     app.top.append(e.let("colors", e.call(e.fld(e.v("vec"), "type"), e.v("color_t"))))
-    for f in ["own", "new"]:
-        app.top.append(e.let("colors_" + f, e.fld(e.v("colors"), f)))
+    app.top.append(e.let("colors_new", e.fld(e.v("colors"), "new")))
     lo = app.lo
     app.func("next", ["c"], "next_fn_t", _next_body(e, lo))
-    if kind == ERR:
-        return app.err_entry(_err_body(e, lo))
-    if kind == ERR_SET:
-        return app.err_entry(_err_set_body(e, lo))
-    return app.finish(_checks(e, lo, check, lo("next")))
+    if mode == ERR:
+        return _err_entry(e, app, _err_body(e, lo))
+    if mode == ERR_SET:
+        return _err_entry(e, app, _err_set_body(e, lo))
+    if mode == APP:
+        return app.finish(_checks(e, lo, check, lo("next")))
+    raise AssertionError(mode)

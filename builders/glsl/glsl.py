@@ -640,6 +640,8 @@ def _def_arith(e, x):
             e.let("td", _desc_of(e, xx(e), a(e, "ty"))),
             e.let("elems", _elements(e, a(e, "argument"))),
             e.let("out", insts_new(e)),
+            # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's)
+            _append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
             e.let("exprs", e.list_new(str_(e))),
             e.let(
                 "st",
@@ -2127,6 +2129,12 @@ def _def_refs(e, x):
                                     ),
                                 ),
                             ),
+                            # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's);
+                            # one parameter: the argument is the element, its code travels in the converted operand
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("np"), "v"), num(e, 1))),
+                                _append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
+                            ),
                             count_let(e, "ne"),
                             count_loop(e, "ne", e.v("elems")),
                             e.if_only(
@@ -3067,7 +3075,7 @@ def _def_target(e, x):
             e.p(
                 "initial_bind",
                 e.eresult_err(
-                    e.mb.eval_binding(),
+                    e.mb.types_initial_bind_result(),
                     loc(e),
                     e.s("glsl target: match and catch payloads are not supported"),
                 ),
@@ -3101,9 +3109,21 @@ def _def_target(e, x):
                     ),
                 ),
             ),
+            # A jump to a block's landing (the fall-through of a valueless block with return sites) is an exit of
+            # that block storing nothing, laid out by where the block lands as any exit (h_resolve: nothing where
+            # control falls through anyway, `break`/`continue`/`return` or an outlined body's return otherwise).
             e.p(
                 "jump",
-                e.eresult_err(code_t(e), loc(e), e.s("glsl target: jumps are not supported")),
+                e.eresult_ok(
+                    code_t(e),
+                    _code_of(
+                        e,
+                        e.list_new(
+                            lt(e, "ginst"),
+                            exit_inst(e, e.call_m(in_(e, "mod"), "label_of", a(e, "dest")), e.opt_none(str_(e))),
+                        ),
+                    ),
+                ),
             ),
             # A valued block's result is its variable, named by its label (declared by h_resolve).
             e.p(
@@ -3218,6 +3238,11 @@ def _def_target(e, x):
                 "stage",
                 err_cve(e, loc(e), "glsl target: nested staging is not supported"),
             ),
+            # a condition is consumed as it is evaluated (before any arm): converted to glsl's `bool`
+            e.p(
+                "condition",
+                body(e, e.ret(_operand_er(e, e.mb.as_(_scalar_t(e, "bool"), ty(e)), a(e, "cv")))),
+            ),
             e.p(
                 "if",
                 body(
@@ -3228,36 +3253,19 @@ def _def_target(e, x):
                     count_let(e, "nc"),
                     count_loop(e, "nc", a(e, "conditions")),
                     e.let("ci", e.rec(e.p("v", e.int_of(0)))),
-                    e.let("boolt", e.mb.as_(_scalar_t(e, "bool"), ty(e))),
-                    # every arm's condition and value are converted before any failure leaves: the errors of all
-                    # of them are the if's
+                    # every arm's value is converted before any failure leaves: the errors of all of them are the
+                    # if's (a condition arrives converted to `bool` by the `condition` hook, as it was evaluated)
                     tm.gather_let(e, "__ic"),
                     e.foreach(
                         a(e, "conditions"),
                         "br",
                         e.seq(
-                            e.mb.labeled(
-                                "__icl",
-                                e.seq(
-                                    e.let(
-                                        "c",
-                                        tm.unwrap_or(
-                                            e,
-                                            _operand_er(e, e.v("boolt"), e.fld(e.v("br"), "condition")),
-                                            tm.fail_collect(e, "__ic", e.mb.return_label("__icl")),
-                                        ),
-                                    ),
-                                    _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
-                                    push(
-                                        e,
-                                        e.v("out"),
-                                        ctl_inst(
-                                            e,
-                                            "if",
-                                            e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")),
-                                        ),
-                                    ),
-                                ),
+                            e.let("c", e.fld(e.v("br"), "condition")),
+                            _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
+                            push(
+                                e,
+                                e.v("out"),
+                                ctl_inst(e, "if", e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {"))),
                             ),
                             e.let("bo", insts_new(e)),
                             e.let("b", e.fld(e.v("br"), "body")),
@@ -4254,6 +4262,8 @@ def _def_builtins(e, x):
                     ),
                     e.let("parts", hf(e, "h_split", e.fld(e.v("chosen"), "v", "value"))),
                     e.let("out", insts_new(e)),
+                    # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's)
+                    _append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
                     e.let("exprs", e.list_new(str_(e))),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
                     e.let("rty", e.rec(e.p("v", e.option_type_lowered_none()))),

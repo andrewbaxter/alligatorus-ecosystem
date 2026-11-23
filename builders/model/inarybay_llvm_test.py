@@ -5,7 +5,7 @@ crate expects to fail failing with a `range` error, the others writing their byt
 failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:
 themodel-llvm)."""
 
-from ..apps import AppTest
+from ..llvm.app import AppTest
 from ..core import values
 from ..eco_mb import p
 from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
@@ -58,7 +58,19 @@ WRITES = [
 # (case, bytes, the error's kind, its offset)
 READS = [("int_multibyte_le", [1, 2], "eof", 0), ("enum", [9, 0], "tag", 1)]
 
-PRIMS = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+# Reads over a view into a larger buffer (the message's bytes between other bytes: the reader is given the
+# `sub` slice of them, read in place): (case, the bytes before, the message's bytes (the round trip's), the bytes
+# after). Each checks the position (where the message ends in the view), then overwrites the whole buffer and
+# writes the value read: the same bytes (what the value holds was copied out; the buffer is free to change).
+SLICE_READS = [
+    ("delimited_bytes", [0xEE, 0x0A], "313233343536373839300a0a68656c6f", [0x0A, 0x0A, 0xFF]),
+    ("string", [0x00], "746865206c6173742074657374", [0x41, 0x42]),
+    ("dynamic_bytes", [0x05, 0x05], "0568656c6c6f", [0x01]),
+]
+# An error over a view: the offset is the view's (case, before, bytes, after, kind, offset).
+SLICE_ERRS = [("delimited_bytes", [0x0A, 0x0A], "3132", [0x0A, 0x0A], "unterminated", 0)]
+
+PRIMS = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64", "usize"]
 
 
 class Values:
@@ -77,7 +89,7 @@ class Values:
     def vec(self, info, elems):
         e, lo = self.e, self.lo
         v = self.fresh()
-        self.stmts.append(e.let(v, e.mb.as_(e.call(lo(info + "_new"), e.tup()), lo(info + "_own"))))
+        self.stmts.append(e.let(v, e.call(lo(info + "_new"), e.tup())))
         for x in elems:
             self.stmts.append(e.call(e.fld(e.v(v), "push"), x))
         return e.v(v)
@@ -140,7 +152,11 @@ SETUP_FILE = "inarybay-llvm-test-setup.atz"
 
 
 def _cases():
-    return {name for name, _, _ in ROUND_TRIPS} | {name for name, _, _ in WRITES} | {name for name, *_ in READS}
+    return (
+        {name for name, _, _ in ROUND_TRIPS}
+        | {name for name, _, _ in WRITES}
+        | {name for name, *_ in READS + SLICE_READS + SLICE_ERRS}
+    )
 
 
 def _mirrors(e, cases):
@@ -157,7 +173,7 @@ def module(e, part="test"):
     if part == "setup":
         return setup_module(e, QUAL, {k: v for k, v in CASES.items() if k in _cases()}, LlvmFns(e, QUAL))
     mb = e.mb
-    app = AppTest(e, "llvm")
+    app = AppTest(e)
     for prim in PRIMS:
         app.prim(prim)
     check = app.lower()
@@ -185,12 +201,11 @@ def module(e, part="test"):
         for et in list_types(m):
             info = list_info(name, et)
             top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-            for lp in ["own", "new"]:
-                top.append(e.let(info + "_" + lp, e.call_m0(e.v(info), lp)))
-        for bp in ["own", "new"]:
-            top.append(e.let(f"bytes_{name}_{bp}", e.call_m0(e.v("bytes_" + name), bp)))
+            top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
+        top.append(e.let(f"bytes_{name}_new", e.call_m0(e.v("bytes_" + name), "new")))
 
-    ibl = lambda n: e.lower(e.fld(e.v("ibl"), n))
+    def ibl(n):
+        return e.lower(e.fld(e.v("ibl"), n))
 
     def same(var, hex_):
         """Whether the byte vec `var` holds the bytes of `hex_`."""
@@ -204,7 +219,8 @@ def module(e, part="test"):
         return e.call(ibl("write"), e.tup(lo("c_" + case), e.s(""), v))
 
     def read(case, b):
-        return e.call(ibl("read"), e.tup(lo("c_" + case), e.s(""), b))
+        """The byte vec `b` read through its slice."""
+        return e.call(ibl("read"), e.tup(lo("c_" + case), e.s(""), e.call(e.fld(b, "slice"), e.tup())))
 
     def caught(body_, on_err):
         return mb.try_catch_finally(body_, ("__err", lo("err_t"), on_err), None)
@@ -259,7 +275,7 @@ def module(e, part="test"):
         checks.append(
             caught(
                 e.seq(
-                    e.let(rb, mb.as_(e.call(lo(f"bytes_{case}_new"), e.tup()), lo(f"bytes_{case}_own"))),
+                    e.let(rb, e.call(lo(f"bytes_{case}_new"), e.tup())),
                     *[e.call(e.fld(e.v(rb), "push"), mb.as_(e.n(b), lo("t_u8"))) for b in data],
                     e.let(rr, read(case, e.v(rb))),
                     check(mb.as_(e.b(False), lo("t_i1"))),
@@ -267,7 +283,83 @@ def module(e, part="test"):
                 e.seq(
                     check(
                         e.if_else(
-                            e.eq(e.fld(e.v("__err"), "offset"), e.n(offset)),
+                            e.match_of(
+                                e.fld(e.v("__err"), "offset"),
+                                "__eo",
+                                None,
+                                p("some", e.eq(e.v("__eo"), e.n(offset))),
+                                p("none", mb.as_(e.b(False), lo("t_i1"))),
+                            ),
+                            e.match_of(
+                                e.fld(e.v("__err"), "kind"),
+                                "__ek",
+                                mb.as_(e.b(False), lo("t_i1")),
+                                p(kind, mb.as_(e.b(True), lo("t_i1"))),
+                            ),
+                            mb.as_(e.b(False), lo("t_i1")),
+                        )
+                    )
+                ),
+            )
+        )
+
+    def buffer(name, case, data):
+        """Statements binding `name` to a new byte vec of `data`."""
+        return [
+            e.let(name, e.call(lo(f"bytes_{case}_new"), e.tup())),
+            *[e.call(e.fld(e.v(name), "push"), mb.as_(e.n(b), lo("t_u8"))) for b in data],
+        ]
+
+    def view(name, before, n):
+        """The `n` bytes of the byte vec `name` after the first `before`: a sub-slice."""
+        return e.call(
+            e.fld(e.call(e.fld(e.v(name), "slice"), e.tup()), "sub"),
+            e.tup(mb.as_(e.n(before), lo("t_usize")), mb.as_(e.n(before + n), lo("t_usize"))),
+        )
+
+    def read_view(case, name, before, n):
+        return e.call(ibl("read"), e.tup(lo("c_" + case), e.s(""), view(name, before, n)))
+
+    for i, (case, before, hex_, after) in enumerate(SLICE_READS):
+        msg = bytes.fromhex(hex_)
+        data = before + list(msg) + after
+        sb, sr, sv, sw = f"__sb_{i}", f"__sr_{i}", f"__sv_{i}", f"__sw_{i}"
+        checks.append(
+            caught(
+                e.seq(
+                    *buffer(sb, case, data),
+                    e.let(sr, read_view(case, sb, len(before), len(msg))),
+                    check(e.eq(e.fld(e.v(sr), "pos"), e.n(len(msg)))),
+                    e.let(sv, e.fld(e.v(sr), "value")),
+                    # the buffer overwritten: nothing the value holds is a view of it
+                    e.call(e.fld(e.v(sb), "clear"), e.tup()),
+                    *[e.call(e.fld(e.v(sb), "push"), mb.as_(e.n(0xA5), lo("t_u8"))) for _ in data],
+                    e.let(sw, write(case, e.v(sv))),
+                    check(same(sw, hex_)),
+                ),
+                e.seq(check(mb.as_(e.b(False), lo("t_i1"))), check(mb.as_(e.b(False), lo("t_i1")))),
+            )
+        )
+    for i, (case, before, hex_, after, kind, offset) in enumerate(SLICE_ERRS):
+        msg = bytes.fromhex(hex_)
+        eb, er = f"__eb_{i}", f"__er_{i}"
+        checks.append(
+            caught(
+                e.seq(
+                    *buffer(eb, case, before + list(msg) + after),
+                    e.let(er, read_view(case, eb, len(before), len(msg))),
+                    check(mb.as_(e.b(False), lo("t_i1"))),
+                ),
+                e.seq(
+                    check(
+                        e.if_else(
+                            e.match_of(
+                                e.fld(e.v("__err"), "offset"),
+                                "__eo",
+                                None,
+                                p("some", e.eq(e.v("__eo"), e.n(offset))),
+                                p("none", mb.as_(e.b(False), lo("t_i1"))),
+                            ),
                             e.match_of(
                                 e.fld(e.v("__err"), "kind"),
                                 "__ek",
@@ -283,4 +375,4 @@ def module(e, part="test"):
     return app.finish([e.seq(*checks)])
 
 
-N_CHECKS = 3 * len(ROUND_TRIPS) + len(WRITES) + len(READS)
+N_CHECKS = 3 * len(ROUND_TRIPS) + len(WRITES) + len(READS) + 2 * len(SLICE_READS) + len(SLICE_ERRS)

@@ -181,7 +181,8 @@ def main_rs():
 
 
 # good-ormning 0.8.1 src/mariadb/mod.rs, the per-table checks of `generate` (verbatim)
-VALIDATE = r"""        for (table_id, table) in &version.tables {
+VALIDATE = (
+    r"""        for (table_id, table) in &version.tables {
             let path = path.push_back(format!("Table {}", table_id));
             let unbounded = |field: &Field| match field.type_.variant {
                 Some(
@@ -211,7 +212,8 @@ VALIDATE = r"""        for (table_id, table) in &version.tables {
                         errs.err(
                             &path,
                             format!(
-                                "Field {} is used in {} but has no maximum length; MariaDB needs string and bytes fields to have a maximum length (`max_len`) to be used in keys",
+                                "Field {} is used in {} but has no maximum length; MariaDB needs string and bytes"""
+    r""" fields to have a maximum length (`max_len`) to be used in keys",
                                 f,
                                 what
                             ),
@@ -260,7 +262,8 @@ VALIDATE = r"""        for (table_id, table) in &version.tables {
                                     errs.err(
                                         &path,
                                         format!(
-                                            "Field {} has scale {}, but MariaDB decimal scales must be at most 38 and at most the precision",
+                                            "Field {} has scale {}, but MariaDB decimal scales must be at most 38 and"""
+    r""" at most the precision",
                                             field_id,
                                             scale
                                         ),
@@ -390,7 +393,8 @@ VALIDATE = r"""        for (table_id, table) in &version.tables {
                                         errs.err(
                                             &path,
                                             format!(
-                                                "Foreign key {} references field {}.{} which has no maximum length; MariaDB needs string and bytes fields to have a maximum length (`max_len`) to be used in keys",
+                                                "Foreign key {} references field {}.{} which has no maximum length;"""
+    r""" MariaDB needs string and bytes fields to have a maximum length (`max_len`) to be used in keys",
                                                 c.id,
                                                 x.remote_table,
                                                 r
@@ -416,7 +420,8 @@ VALIDATE = r"""        for (table_id, table) in &version.tables {
                     errs.err(
                         &path,
                         format!(
-                            "MariaDB requires auto increment fields to be the first field in the primary key or an index, but {} isn't",
+                            "MariaDB requires auto increment fields to be the first field in the primary key or an"""
+    r""" index, but {} isn't",
                             f
                         ),
                     );
@@ -424,6 +429,7 @@ VALIDATE = r"""        for (table_id, table) in &version.tables {
             }
         }
 """
+)
 
 
 def camel(s):
@@ -781,7 +787,8 @@ class Q:
         return "{ %s w }" % " ".join(stmts)
 
 
-QUERY_HEAD = r"""
+QUERY_HEAD = (
+    r"""
 fn sb_from(table: NamedSelectSource) -> SelectBodyBuilder {
     return SelectBodyBuilder { q: SelectBody {
         table: table,
@@ -842,7 +849,8 @@ fn query_case(name: &str, version: Version, q: Query) {
         if let Some(index) = part.strip_prefix(PARAM_TABLE) {
             let arg = ctx.query_args[index.parse::<usize>().unwrap()].to_string();
             let (n, vals) =
-                ctx.list_params.iter().map(|(k, v)| (k.clone(), v.1.to_string())).find(|(_, v)| arg.starts_with(v)).unwrap();
+                ctx.list_params.iter().map(|(k, v)| (k.clone(), v.1.to_string())).find(|(_, v)|"""
+    r""" arg.starts_with(v)).unwrap();
             let rest = &arg[vals.len()..];
             let open2 = rest[rest.find(']').unwrap()..].find('[').unwrap() + rest.find(']').unwrap();
             out.push(format!("sql table: {} {}", n, rest.trim_end().ends_with("true")));
@@ -857,7 +865,8 @@ fn query_case(name: &str, version: Version, q: Query) {
         if let Some(index) = part.strip_prefix(PARAM_LIST) {
             let arg = ctx.query_args[index.parse::<usize>().unwrap()].to_string();
             let (n, vals) =
-                ctx.list_params.iter().map(|(k, v)| (k.clone(), v.1.to_string())).find(|(_, v)| arg.starts_with(v)).unwrap();
+                ctx.list_params.iter().map(|(k, v)| (k.clone(), v.1.to_string())).find(|(_, v)|"""
+    r""" arg.starts_with(v)).unwrap();
             let rest = &arg[vals.len()..];
             let width = rest.trim_end().rsplit(' ').next().unwrap().trim_end_matches("usize").to_string();
             out.push(format!("sql list: {} {} {}", n, str_lits(rest)[0], width));
@@ -887,7 +896,8 @@ fn query_case(name: &str, version: Version, q: Query) {
         if !single && !seen.insert(k.id.clone()) {
             errs.err(
                 &path,
-                format!("Result element {} has name {} which is already used by another result element; rename it using `as`", i, k.id),
+                format!("Result element {} has name {} which is already used by another result element; rename it"""
+    r""" using `as`", i, k.id),
             );
             continue;
         }
@@ -907,6 +917,7 @@ fn query_case(name: &str, version: Version, q: Query) {
     }
 }
 """
+)
 
 
 def query_version(ops):

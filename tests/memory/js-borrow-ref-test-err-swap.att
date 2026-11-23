@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/js-borrow-ref-test-err-swap.atz",
+  "mode": "build_fail"
+}

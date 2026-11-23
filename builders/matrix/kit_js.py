@@ -10,30 +10,6 @@ constructor)."""
 
 from . import keys
 
-TARGET = "js"
-
-RUN = "run"
-
-TYPES = {
-    "int": ["bigint"],
-    "uint": [],
-    "float": ["number"],
-}
-
-# A bigint has no bound.
-BITS = {"bigint": None, "number": 64}
-
-# Resources the test's processes hold alone (`at test`).
-EXCLUSIVE = []
-
-EXCLUSIONS = {}
-
-CHECK_EXCLUSIONS = {
-    ("i3_ushr", "bigint"): "js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)",
-}
-
-GAPS = {}
-
 
 def _type(e, name):
     return e.fld(e.v("js"), name)

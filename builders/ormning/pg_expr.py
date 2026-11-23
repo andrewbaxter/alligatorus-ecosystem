@@ -536,25 +536,25 @@ def declare(L):
         ],
     )
 
-    def arr_mismatch(errs_, path_, l, r):
+    def arr_mismatch(errs_, path_, left, r):
         return L.if_(
-            L.not_(L.eq(e.fld(l, "arr"), e.fld(r, "arr"))),
+            L.not_(L.eq(e.fld(left, "arr"), e.fld(r, "arr"))),
             err(
                 L,
                 errs_,
                 path_,
                 "Operator arms types don't match: left is ",
-                an(L, e.fld(l, "arr")),
+                an(L, e.fld(left, "arr")),
                 "an array and right is ",
                 an(L, e.fld(r, "arr")),
                 "an array",
             ),
         )
 
-    def unified_opt(l, r, u):
+    def unified_opt(left, r, u):
         return [
-            e.let("ut", L.call("unified_type", e.tup(l, r, u))),
-            L.ret(L.with_flag(e.v("ut"), "opt", L.or_(e.fld(l, "opt"), e.fld(r, "opt")))),
+            e.let("ut", L.call("unified_type", e.tup(left, r, u))),
+            L.ret(L.with_flag(e.v("ut"), "opt", L.or_(e.fld(left, "opt"), e.fld(r, "opt")))),
         ]
 
     L.func(
@@ -1238,7 +1238,9 @@ def declare(L):
     def do_bin_op():
         v = L.a(3)
         op = e.fld(v, "op")
-        bool_res = lambda opt: built(L, one_bt(L, simple(L, "bool", opt)), text(L, e.v("out")))
+
+        def bool_res(opt):
+            return built(L, one_bt(L, simple(L, "bool", opt)), text(L, e.v("out")))
 
         def len_check(lt_, rt_):
             return cerr(

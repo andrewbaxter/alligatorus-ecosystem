@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/destructor-test-err-plain-x86_64-unknown-linux-gnu.atz",
+  "mode": "build_fail"
+}

@@ -1,15 +1,14 @@
-"""slice-wasm.atz / slice-llvm.atz: bounds-checked views over a run of elements, one module per target from this
-builder.
+"""slice-llvm.atz: bounds-checked views over a run of elements.
 
 `slice.type(elem)` yields `{type, idx, of}` for a constant element type `elem` (which must have values.atz's `size`
-aspect). A slice is the target's tuple `(ptr(elem), i32)` (the data pointer and the length) viewed as its own type,
-so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as of` makes one (`of` is the
-constructing type; the cast's result is the slice type), and nothing else does: a pair never coerces into a slice.
-On a slice value:
+aspect). A slice is the target's tuple `(ptr(elem), usize)` (the data pointer and the length: `usize`, the triple's)
+viewed as its own type, so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as of` makes
+one (`of` is the constructing type; the cast's result is the slice type), and nothing else does: a pair never coerces
+into a slice. On a slice value:
 `len` and `data` are its parts (places; `data`'s places are plain places of the element type, so reading an element
 that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
 values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
-(wasm `unreachable`, llvm `llvm.trap`) when the index or range is out of bounds, through the `slice_idx` and
+(`llvm.trap`) when the index or range is out of bounds, through the `slice_idx` and
 `slice_range` dependencies (`func_dep`), which a module gets when its code first uses them; `idx` is the
 `slice_idx` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
 elements.
@@ -20,7 +19,7 @@ from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    TargetKind,
+    TargetLlvm,
     tuple_elements,
     a,
     acc,
@@ -59,15 +58,12 @@ from ..target_mb import (
 )
 from .vec import size_of
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "slice-wasm.atz", LLVM: "slice-llvm.atz"}
+FILE = "slice-llvm.atz"
 
 METHODS = ["at", "sub"]
-# What a slice type carries: the element, pointer, i32 and tuple types, the two checking dependencies (callable
+# What a slice type carries: the element, pointer, usize and tuple types, the two checking dependencies (callable
 # types) and the element size.
-BASE = ["elem", "pelem", "i32", "pt", "idx", "range", "elem_size"]
+BASE = ["elem", "pelem", "usize", "pt", "idx", "range", "elem_size"]
 
 # Stage depths, as in vec.py: dependency bodies are staged in the const function's host body, two below the module;
 # the setup staged in the caller's context also sits two below the module.
@@ -79,20 +75,18 @@ def _arg(e, i):
 
 
 def _idx_body(e, tg):
-    """slice_idx(i, len) -> i32: `i` when 0 <= i < len, else a trap."""
+    """slice_idx(i, len) -> usize: `i` when i < len, else a trap."""
     d = BODY_MOD
     return e.seq(
-        e.if_only(e.mb.operator_lt(e.v("i"), e.n(0)), tg.trap(e, d)),
         e.if_only(e.mb.operator_ge(e.v("i"), e.v("len")), tg.trap(e, d)),
         e.ret(e.v("i")),
     )
 
 
 def _range_body(e, tg):
-    """slice_range(from, to, len) -> i32: `to - from` when 0 <= from <= to <= len, else a trap."""
+    """slice_range(from, to, len) -> usize: `to - from` when from <= to <= len, else a trap."""
     d = BODY_MOD
     return e.seq(
-        e.if_only(e.mb.operator_lt(e.v("from"), e.n(0)), tg.trap(e, d)),
         e.if_only(e.mb.operator_lt(e.v("to"), e.v("from")), tg.trap(e, d)),
         e.if_only(e.mb.operator_gt(e.v("to"), e.v("len")), tg.trap(e, d)),
         e.ret(e.mb.operator_sub(e.v("to"), e.v("from"))),
@@ -308,14 +302,14 @@ def _objs(e, x, tg):
     )
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
+    x.append(e.let("usize", e.fld(e.v("lib"), "usize")))
     for name, count in [("idx_t", 2), ("range_t", 3)]:
         x.append(
             e.let(
@@ -323,8 +317,8 @@ def module(e, kind):
                 e.call(
                     e.fld(e.v("lib"), "fn"),
                     e.rec(
-                        p("params", e.tup(*[e.v("i32") for _ in range(count)])),
-                        p("ret", e.v("i32")),
+                        p("params", e.tup(*[e.v("usize") for _ in range(count)])),
+                        p("ret", e.v("usize")),
                     ),
                 ),
             )
@@ -340,14 +334,14 @@ def module(e, kind):
         *size_of(e, "slice.type", e.v("elem"), "elem_size"),
     ]
     _deps(e, tg, parts)
-    parts.append(e.let("i32", e.lower(e.v("i32"))))
+    parts.append(e.let("usize", e.lower(e.v("usize"))))
     parts.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
     parts.append(
         e.let(
             "pt",
             e.call(
                 e.lower(e.fld(e.v("lib"), "h_tuple")),
-                e.list_new(e.mb.eval_type(), e.v("pelem"), e.v("i32")),
+                e.list_new(e.mb.eval_type(), e.v("pelem"), e.v("usize")),
             ),
         )
     )

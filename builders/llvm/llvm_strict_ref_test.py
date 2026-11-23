@@ -4,7 +4,7 @@ constrains its division, `plain_half` (`func_dep`) does neither. The app exits w
 `-ir` variant logs the IR (tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
 """
 
-from ..apps import fails_check, llvm_setup
+from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 # (binding, factory): the dependencies taken as values.
@@ -63,10 +63,9 @@ def module(e, mode=APP):
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -74,5 +73,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top

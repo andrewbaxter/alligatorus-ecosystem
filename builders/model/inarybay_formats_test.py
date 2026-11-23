@@ -86,7 +86,10 @@ def _formats_functions(e, f):
     v = e.fld(e.v("arg"), "value")
     cx = e.fld(e.v("arg"), "context")
     L = Lib(e, QUAL, "inarybay_formats_test")
-    n = lambda x, t_: e.mb.as_(e.n(x), t_)
+
+    def n(x, t_):
+        return e.mb.as_(e.n(x), t_)
+
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
     f.func(
         "ws_u16_widen_read",
@@ -337,6 +340,16 @@ def scripts(case):
         "inconsistent",
         "value",
     )
+
+    # not the crate's: a union holding itself (inarybay_formats.expr)
+    c = case("expr", "expr_sum")
+    c.round_trip("x", bytes([1, 3, 0, 5, 1, 1, 0, 7, 0, 9]))
+    x_ = ["expr", ("var", "Sum")]
+    c.check("x", x_ + ["len"], 3)
+    c.check("x", x_ + [0, ("var", "Lit")], 5)
+    c.check("x", x_ + [1, ("var", "Sum"), "len"], 1)
+    c.check("x", x_ + [1, ("var", "Sum"), 0, ("var", "Lit")], 7)
+    c.check("x", x_ + [2, ("var", "Lit")], 9)
 
     c = case("lowheap", "lowheap")
     c.round_trip("l", b"GET / HTTP/1.1\r\nHost: x\r\n")

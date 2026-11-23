@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/escape-test-err-ret-through-param.atz",
+  "mode": "build_fail"
+}

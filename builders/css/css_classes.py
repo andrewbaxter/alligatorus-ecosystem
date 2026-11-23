@@ -48,7 +48,10 @@ def _upper(e):
     x.append(e.let("css", e.import_local("css", "css.atz")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    css_t = lambda name: e.fld(e.v("css"), name)
+
+    def css_t(name):
+        return e.fld(e.v("css"), name)
+
     def_obj(
         e,
         x,

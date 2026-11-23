@@ -14,7 +14,7 @@ number of failed checks.
 """
 
 from .. import target_mb as tm
-from ..apps import fails_check, func, llvm_setup
+from .app import fails_check, frame_dep, func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 
@@ -71,13 +71,7 @@ def module(e, mode=APP):
         return func(e, "llvm", "ll", name, [param], fn_t, body_, kind="coro_fn")
 
     def frame(co):
-        return e.let(
-            co + "_frame",
-            e.call(
-                e.fld(e.v("llvm"), "alloc_dep"),
-                e.rec(e.p("name", e.s(co + "_frame")), e.p("ty", e.fld(e.v(co), "frame_t"))),
-            ),
-        )
+        return frame_dep(e, co)
 
     def try_(body_, name, exc_t, catch_body):
         return e.mb.try_catch_finally(body_, (name, exc_t, catch_body), None)
@@ -188,7 +182,7 @@ def module(e, mode=APP):
     def drops():
         return tm.ptr_at(e, e.call(lo("drops"), e.tup()), e.n(0))
 
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "tok_r",
@@ -514,10 +508,9 @@ def module(e, mode=APP):
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -525,5 +518,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top

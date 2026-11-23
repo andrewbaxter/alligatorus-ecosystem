@@ -1,10 +1,14 @@
-"""web-wiggle.atz: wasm + WebGL2 demo drawing a wiggling square via glsl shaders and a uniform block."""
-
-from .. import target_mb as tm
+"""web-wiggle.atz: a WebGL2 demo on the llvm target (wasm32, browser) drawing a wiggling square via glsl shaders and
+a std140 uniform block (webgl-uniforms.atz: `llvm_fn` lays the block out in memory, `glsl_fn` declares it in the
+fragment shader). The frame callback is a closure (closure-llvm.atz) without captures, owned by its callback handle
+(`callback_of` moves it in); the window, context and callback handles live in the one global, a static block holding
+an option of the owned state record (none until `_start` sets it; the page keeps it for its lifetime)."""
 
 from ..target_mb import int_as
-from ..collections import closure_wasm
-from ..wasm.wat import bind_types
+from ..collections import closure as closure_lib
+from ..collections import record as record_lib
+from ..llvm.kit import Kit
+from ..root_mode import APP, platform_let, root_mode_finish
 
 BLOCK = "u"
 SIZE_CM = 3.0
@@ -211,28 +215,66 @@ def shaders(e, out):
     )
 
 
-def _call(e, hook, *args):
-    return e.call(e.lower(e.v(hook)), args[0] if len(args) == 1 else e.tup(*args))
-
-
-def _some(e, opt, value):
-    return e.call(e.lower(e.fld(e.v(opt), "some")), value)
-
-
-def _none(e, opt):
-    return e.call(e.lower(e.fld(e.v(opt), "none")), e.tup())
-
-
-def _str(e, name, text):
-    return [e.lower(e.v(name)), e.n(len(text.encode()))]
-
-
-def _cell(e, data, index):
-    return tm.ptr_at(e, e.lower(e.v(data)), e.n(index))
-
-
 BODY_STYLE = "margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#808080"
 CANVAS_STYLE = "width:" + str(int(SIZE_CM)) + "cm;height:" + str(int(SIZE_CM)) + "cm"
+
+TEXTS = [
+    ("s_canvas", "canvas"),
+    ("s_style", "style"),
+    ("s_body_style", BODY_STYLE),
+    ("s_canvas_style", CANVAS_STYLE),
+    ("s_webgl2", "webgl2"),
+    ("s_block", BLOCK + "_block"),
+]
+
+HANDLES = [
+    ("prog_h", "WebGLProgram"),
+    ("buf_h", "WebGLBuffer"),
+    ("win_h", "Window"),
+    ("gl_h", "WebGL2RenderingContext"),
+    ("cb_h", "FrameRequestCallback"),
+]
+
+# The state's fields: the window, the context and the frame callback's handle, by their handle types.
+STATE = [("win", "win_h"), ("gl", "gl_h"), ("cb", "cb_h")]
+
+HOOKS = [
+    ("h_document", "get", "Window", "document"),
+    ("h_body", "get", "Document", "body"),
+    ("h_create", "op", "Document", "createElement"),
+    ("h_set_attr", "op", "Element", "setAttribute"),
+    ("h_append", "op", "Node", "appendChild"),
+    ("h_dpr", "get", "Window", "devicePixelRatio"),
+    ("h_client_width", "get", "Element", "clientWidth"),
+    ("h_width", "set", "HTMLCanvasElement", "width"),
+    ("h_height", "set", "HTMLCanvasElement", "height"),
+    ("h_get_context", "op", "HTMLCanvasElement", "getContext"),
+    # the context `getContext` yields (any handle: a union) as the WebGL2 context it is, checked by the JS side
+    ("h_as_gl", "cast", "WebGL2RenderingContext", ""),
+    ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
+    ("h_raf", "op", "Window", "requestAnimationFrame"),
+    ("h_frame_cb", "callback", "FrameRequestCallback", ""),
+    ("h_create_shader", "op", "WebGL2RenderingContext", "createShader"),
+    ("h_shader_source", "op", "WebGL2RenderingContext", "shaderSource"),
+    ("h_compile_shader", "op", "WebGL2RenderingContext", "compileShader"),
+    ("h_create_program", "op", "WebGL2RenderingContext", "createProgram"),
+    ("h_attach", "op", "WebGL2RenderingContext", "attachShader"),
+    ("h_link", "op", "WebGL2RenderingContext", "linkProgram"),
+    ("h_use_program", "op", "WebGL2RenderingContext", "useProgram"),
+    ("h_create_buffer", "op", "WebGL2RenderingContext", "createBuffer"),
+    ("h_bind_buffer", "op", "WebGL2RenderingContext", "bindBuffer"),
+    ("h_bind_buffer_base", "op", "WebGL2RenderingContext", "bindBufferBase"),
+    ("h_block_index", "op", "WebGL2RenderingContext", "getUniformBlockIndex"),
+    ("h_block_binding", "op", "WebGL2RenderingContext", "uniformBlockBinding"),
+    ("h_viewport", "op", "WebGL2RenderingContext", "viewport"),
+    ("h_buffer_data", "op", "WebGL2RenderingContext", "bufferData#1"),
+    ("h_draw_arrays", "op", "WebGL2RenderingContext", "drawArrays"),
+    ("c_vertex", "const", "WebGL2RenderingContext", "VERTEX_SHADER"),
+    ("c_fragment", "const", "WebGL2RenderingContext", "FRAGMENT_SHADER"),
+    ("c_uniform_buffer", "const", "WebGL2RenderingContext", "UNIFORM_BUFFER"),
+    ("c_dynamic_draw", "const", "WebGL2RenderingContext", "DYNAMIC_DRAW"),
+    ("c_triangles", "const", "WebGL2RenderingContext", "TRIANGLES"),
+]
 
 
 def _byte_count(e, text):
@@ -244,155 +286,82 @@ def _byte_count(e, text):
 
 
 def module(e):
-    setup = []
-    setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    setup.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
-    setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-    bind_types(e, setup)
-    setup.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "u8"))))
-    setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    setup.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
-            ),
-        )
-    )
-    setup.append(
+    top = []
+    k = Kit(e)
+    k.bind(top)
+    v = e.v
+    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+    top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
+    top.append(e.let("record", e.import_local("record", record_lib.FILE)))
+    top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
+    top.append(platform_let(e))
+    top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(e.let("start_fn_t", k.fn_t([], "t_void")))
+    top.append(
         e.let(
             "frame_cb_t",
             e.fld(
-                e.call(
-                    e.fld(e.v("closure"), "callable"),
-                    e.rec(e.p("arg", e.v("t_f64")), e.p("ret", e.v("t_void"))),
-                ),
+                e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_f64")), e.p("ret", v("t_void")))),
                 "type",
             ),
         )
     )
-
-    top = setup
-    top.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
-    top.append(e.let("web", e.import_local("web", "web-wasm.atz")))
-    top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
-    top.append(e.let("option", e.import_local("option", "option-wasm.atz")))
-    # the options of the hooks' optional arguments: a text, any handle, the program and buffer handles
-    top.append(
-        e.let(
-            "opt_bytes",
-            e.call(e.fld(e.v("option"), "type"), e.fld(e.v("webidl"), "bytes_t")),
-        )
-    )
-    top.append(e.let("any_h", e.call(e.fld(e.v("webidl"), "handle_any"), e.tup())))
-    for name, iface in [("prog_h", "WebGLProgram"), ("buf_h", "WebGLBuffer")]:
-        top.append(e.let(name, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
+    # the options of the hooks' optional arguments: a text, any handle
+    top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
+    top.append(e.let("any_h", e.call(e.fld(v("webidl"), "handle_any"), e.tup())))
+    for name, iface in HANDLES:
+        top.append(e.let(name, e.call(e.fld(v("webidl"), "handle"), e.s(iface))))
     top.extend(shader_setup(e))
-    top.append(
-        e.let(
-            "u",
-            e.call(
-                e.fld(e.v("uniforms"), "glsl_fn"),
-                e.rec(
-                    e.p("mod", e.v("fs")),
-                    e.p("name", e.s(BLOCK)),
-                    e.p("fields", block_fields(e)),
-                ),
-            ),
-        )
-    )
-    top.append(
-        e.let(
-            "ub",
-            e.call(
-                e.fld(e.v("uniforms"), "wasm_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("name", e.s(BLOCK)),
-                    e.p("fields", block_fields(e)),
-                ),
-            ),
-        )
-    )
-    shaders(e, top)
-    top.append(e.let("vtext", e.fld(e.call_m0(e.v("vs"), "render"), "glsl")))
-    top.append(e.let("ftext", e.fld(e.call_m0(e.v("fs"), "render"), "glsl")))
-    top.append(e.let("vsrc", e.call_m(e.v("m"), "cstr", e.v("vtext"))))
-    top.append(e.let("fsrc", e.call_m(e.v("m"), "cstr", e.v("ftext"))))
-    top.append(e.let("vlen", _byte_count(e, e.v("vtext"))))
-    top.append(e.let("flen", _byte_count(e, e.v("ftext"))))
-    for bind, text in [
-        ("s_canvas", "canvas"),
-        ("s_style", "style"),
-        ("s_body_style", BODY_STYLE),
-        ("s_canvas_style", CANVAS_STYLE),
-        ("s_webgl2", "webgl2"),
-        ("s_block", BLOCK + "_block"),
-    ]:
-        top.append(e.let(bind, e.call_m(e.v("m"), "cstr", e.s(text))))
-    for name, count in [("cells", 3)]:
-        zeros = []
-        for _ in range(count):
-            zeros.append(e.n(0))
+    for bind, fn, mod in [("u", "glsl_fn", "fs"), ("ub", "llvm_fn", "m")]:
         top.append(
             e.let(
-                name,
+                bind,
                 e.call(
-                    e.fld(e.v("wasm"), "data_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s(name)),
-                        e.p("elem", e.v("t_i32")),
-                        e.p("values", e.tup(*zeros)),
-                        e.p(
-                            "relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))
-                        ),
-                    ),
+                    e.fld(v("uniforms"), fn),
+                    e.rec(e.p("mod", v(mod)), e.p("name", e.s(BLOCK)), e.p("fields", block_fields(e))),
                 ),
             )
         )
-    hooks = [
-        ("h_document", "get", "Window", "document"),
-        ("h_body", "get", "Document", "body"),
-        ("h_create", "op", "Document", "createElement"),
-        ("h_set_attr", "op", "Element", "setAttribute"),
-        ("h_append", "op", "Node", "appendChild"),
-        ("h_dpr", "get", "Window", "devicePixelRatio"),
-        ("h_client_width", "get", "Element", "clientWidth"),
-        ("h_width", "set", "HTMLCanvasElement", "width"),
-        ("h_height", "set", "HTMLCanvasElement", "height"),
-        ("h_get_context", "op", "HTMLCanvasElement", "getContext"),
-        ("h_raf", "op", "Window", "requestAnimationFrame"),
-        ("h_frame_cb", "callback", "FrameRequestCallback", ""),
-        ("h_create_shader", "op", "WebGL2RenderingContext", "createShader"),
-        ("h_shader_source", "op", "WebGL2RenderingContext", "shaderSource"),
-        ("h_compile_shader", "op", "WebGL2RenderingContext", "compileShader"),
-        ("h_create_program", "op", "WebGL2RenderingContext", "createProgram"),
-        ("h_attach", "op", "WebGL2RenderingContext", "attachShader"),
-        ("h_link", "op", "WebGL2RenderingContext", "linkProgram"),
-        ("h_use_program", "op", "WebGL2RenderingContext", "useProgram"),
-        ("h_create_buffer", "op", "WebGL2RenderingContext", "createBuffer"),
-        ("h_bind_buffer", "op", "WebGL2RenderingContext", "bindBuffer"),
-        ("h_bind_buffer_base", "op", "WebGL2RenderingContext", "bindBufferBase"),
-        ("h_block_index", "op", "WebGL2RenderingContext", "getUniformBlockIndex"),
-        ("h_block_binding", "op", "WebGL2RenderingContext", "uniformBlockBinding"),
-        ("h_viewport", "op", "WebGL2RenderingContext", "viewport"),
-        ("h_buffer_data", "op", "WebGL2RenderingContext", "bufferData#1"),
-        ("h_draw_arrays", "op", "WebGL2RenderingContext", "drawArrays"),
-        ("c_vertex", "const", "WebGL2RenderingContext", "VERTEX_SHADER"),
-        ("c_fragment", "const", "WebGL2RenderingContext", "FRAGMENT_SHADER"),
-        ("c_uniform_buffer", "const", "WebGL2RenderingContext", "UNIFORM_BUFFER"),
-        ("c_dynamic_draw", "const", "WebGL2RenderingContext", "DYNAMIC_DRAW"),
-        ("c_triangles", "const", "WebGL2RenderingContext", "TRIANGLES"),
-    ]
-    canvas = _str(e, "s_canvas", "canvas")
-    style = _str(e, "s_style", "style")
-    body_style = _str(e, "s_body_style", BODY_STYLE)
-    canvas_style = _str(e, "s_canvas_style", CANVAS_STYLE)
-    webgl2 = _str(e, "s_webgl2", "webgl2")
-    block = _str(e, "s_block", BLOCK + "_block")
-    px = e.v("px")
+    shaders(e, top)
+    for name, shader in [("v", "vs"), ("f", "fs")]:
+        top.append(e.let(name + "text", e.fld(e.call_m0(v(shader), "render"), "glsl")))
+        top.append(
+            e.let(
+                name + "src",
+                e.call(k.llvm("cstr_dep"), e.rec(e.p("name", e.s(name + "src")), e.p("text", v(name + "text")))),
+            )
+        )
+        top.append(e.let(name + "len", _byte_count(e, v(name + "text"))))
+    for bind, text in TEXTS:
+        k.text(top, bind, text)
+    # The state: the window, the context and the frame callback's handle, owned; the global holds an option of it.
+    top.append(
+        e.let(
+            "st_r",
+            e.call(
+                e.fld(v("record"), "type"),
+                e.rec(e.p("fields", e.rec(*[e.p(f, e.fld(v(h), "type")) for f, h in STATE]))),
+            ),
+        )
+    )
+    top.append(e.let("st_new", e.fld(v("st_r"), "new")))
+    top.append(e.let("st_opt", e.call(e.fld(v("option"), "type"), e.fld(v("st_r"), "type"))))
+    top.append(e.let("cell_s", e.call(k.llvm("record"), e.rec(e.p("st", e.fld(v("st_opt"), "type"))))))
+    top.append(e.let("cell_raw", e.fld(e.call(e.fld(v("record"), "over"), v("cell_s")), "raw")))
+    top.append(e.let("cell", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("cell")), e.p("ty", v("cell_s"))))))
+    for bind, kind, iface, member in HOOKS:
+        top.append(
+            e.let(bind, e.call(e.fld(v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
+        )
+
+    def text(name):
+        """The text dependency `name` as a hook's text argument: (ptr(u8), its byte count)."""
+        return [k.cstr(name), e.n(len(dict(TEXTS)[name].encode()))]
+
+    def cell():
+        """The global's place: the option of the state."""
+        return e.fld(e.mb.as_(k.gptr("cell"), k.lo("cell_raw")), "st")
 
     def must(opt, name, *rest):
         """`rest` with `name` bound to the payload of the option `opt` (a nullable result that is never null here;
@@ -402,242 +371,133 @@ def module(e):
             name,
             None,
             e.p("some", e.seq(*rest)),
-            e.p("none", e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())),
+            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
         )
 
-    start_body = e.stage(
-        e.seq(
-            e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
-            e.let("doc", _call(e, "h_document", e.v("win"))),
+    px = v("px")
+    ub = e.lower(v("ub"))
+    start = e.seq(
+        e.let("win", e.call(k.lof("webidl", "global"), e.tup())),
+        e.let("doc", k.call("h_document", v("win"))),
+        must(
+            k.call("h_body", v("doc")),
+            "body",
+            k.call("h_set_attr", v("body"), *text("s_style"), *text("s_body_style")),
+            # `createElement` yields an `Element`: the canvas's handle is its cast
+            e.let("el", k.call("h_create", v("doc"), *text("s_canvas"), k.none("opt_bytes"))),
             must(
-                _call(e, "h_body", e.v("doc")),
-                "body",
-                _call(
-                    e,
-                    "h_set_attr",
-                    e.v("body"),
-                    style[0],
-                    style[1],
-                    body_style[0],
-                    body_style[1],
-                ),
-                e.let(
-                    "canvas",
-                    _call(
-                        e,
-                        "h_create",
-                        e.v("doc"),
-                        canvas[0],
-                        canvas[1],
-                        _none(e, "opt_bytes"),
-                    ),
-                ),
-                _call(
-                    e,
-                    "h_set_attr",
-                    e.v("canvas"),
-                    style[0],
-                    style[1],
-                    canvas_style[0],
-                    canvas_style[1],
-                ),
-                _call(e, "h_append", e.v("body"), e.v("canvas")),
-                e.let("dpr", _call(e, "h_dpr", e.v("win"))),
-                e.let("cw", _call(e, "h_client_width", e.v("canvas"))),
-                e.let(
-                    "px",
-                    e.call(
-                        e.fld(
-                            e.mb.operator_mul(e.mb.as_(e.v("cw"), e.lower(e.v("t_f64"))), e.v("dpr")),
-                            "trunc",
-                        ),
-                        e.lower(e.v("t_i32")),
-                    ),
-                ),
-                _call(e, "h_width", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))),
-                _call(e, "h_height", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))),
+                k.call("h_as_canvas", v("el")),
+                "canvas",
+                k.call("h_set_attr", v("canvas"), *text("s_style"), *text("s_canvas_style")),
+                k.call("h_append", v("body"), v("canvas")),
+                e.let("dpr", k.call("h_dpr", v("win"))),
+                e.let("cw", k.call("h_client_width", v("canvas"))),
+                e.let("px", k.trunc(k.mul(k.to_f64(v("cw")), v("dpr")))),
+                k.call("h_width", v("canvas"), int_as(e, px, k.lo("t_u32"))),
+                k.call("h_height", v("canvas"), int_as(e, px, k.lo("t_u32"))),
                 must(
-                    _call(
-                        e,
-                        "h_get_context",
-                        e.v("canvas"),
-                        webgl2[0],
-                        webgl2[1],
-                        _none(e, "any_h"),
-                    ),
-                    "gl",
+                    k.call("h_get_context", v("canvas"), *text("s_webgl2"), k.none("any_h")),
+                    "gl0",
                     must(
-                        _call(e, "h_create_shader", e.v("gl"), e.lower(e.v("c_vertex"))),
-                        "vsh",
-                        _call(
-                            e,
-                            "h_shader_source",
-                            e.v("gl"),
-                            e.v("vsh"),
-                            e.lower(e.v("vsrc")),
-                            e.lower(e.v("vlen")),
-                        ),
-                        _call(e, "h_compile_shader", e.v("gl"), e.v("vsh")),
+                        k.call("h_as_gl", v("gl0")),
+                        "gl",
                         must(
-                            _call(
-                                e,
-                                "h_create_shader",
-                                e.v("gl"),
-                                e.lower(e.v("c_fragment")),
-                            ),
-                            "fsh",
-                            _call(
-                                e,
-                                "h_shader_source",
-                                e.v("gl"),
-                                e.v("fsh"),
-                                e.lower(e.v("fsrc")),
-                                e.lower(e.v("flen")),
-                            ),
-                            _call(e, "h_compile_shader", e.v("gl"), e.v("fsh")),
-                            e.let("prog", _call(e, "h_create_program", e.v("gl"))),
-                            _call(e, "h_attach", e.v("gl"), e.v("prog"), e.v("vsh")),
-                            _call(e, "h_attach", e.v("gl"), e.v("prog"), e.v("fsh")),
-                            _call(e, "h_link", e.v("gl"), e.v("prog")),
-                            _call(
-                                e,
-                                "h_use_program",
-                                e.v("gl"),
-                                _some(e, "prog_h", e.v("prog")),
-                            ),
-                            e.let("buf", _call(e, "h_create_buffer", e.v("gl"))),
-                            _call(
-                                e,
-                                "h_bind_buffer",
-                                e.v("gl"),
-                                e.lower(e.v("c_uniform_buffer")),
-                                _some(e, "buf_h", e.v("buf")),
-                            ),
-                            _call(
-                                e,
-                                "h_bind_buffer_base",
-                                e.v("gl"),
-                                e.lower(e.v("c_uniform_buffer")),
-                                e.n(0),
-                                _some(e, "buf_h", e.v("buf")),
-                            ),
-                            e.let(
-                                "idx",
-                                _call(
-                                    e,
-                                    "h_block_index",
-                                    e.v("gl"),
-                                    e.v("prog"),
-                                    block[0],
-                                    block[1],
+                            k.call("h_create_shader", v("gl"), k.lo("c_vertex")),
+                            "vsh",
+                            k.call("h_shader_source", v("gl"), v("vsh"), k.cstr("vsrc"), e.lower(v("vlen"))),
+                            k.call("h_compile_shader", v("gl"), v("vsh")),
+                            must(
+                                k.call("h_create_shader", v("gl"), k.lo("c_fragment")),
+                                "fsh",
+                                k.call("h_shader_source", v("gl"), v("fsh"), k.cstr("fsrc"), e.lower(v("flen"))),
+                                k.call("h_compile_shader", v("gl"), v("fsh")),
+                                e.let("prog", k.call("h_create_program", v("gl"))),
+                                k.call("h_attach", v("gl"), v("prog"), v("vsh")),
+                                k.call("h_attach", v("gl"), v("prog"), v("fsh")),
+                                k.call("h_link", v("gl"), v("prog")),
+                                k.call("h_use_program", v("gl"), k.some("prog_h", v("prog"))),
+                                e.let("buf", k.call("h_create_buffer", v("gl"))),
+                                k.call("h_bind_buffer", v("gl"), k.lo("c_uniform_buffer"), k.some("buf_h", v("buf"))),
+                                k.call(
+                                    "h_bind_buffer_base",
+                                    v("gl"),
+                                    k.lo("c_uniform_buffer"),
+                                    e.n(0),
+                                    k.some("buf_h", v("buf")),
                                 ),
-                            ),
-                            _call(
-                                e,
-                                "h_block_binding",
-                                e.v("gl"),
-                                e.v("prog"),
-                                e.v("idx"),
-                                e.n(0),
-                            ),
-                            _call(e, "h_viewport", e.v("gl"), e.n(0), e.n(0), px, px),
-                            e.mb.set(
-                                e.fld(e.lower(e.v("ub")), "resolution"),
-                                e.tup(
-                                    e.call(e.fld(px, "to_float"), e.lower(e.v("t_f32"))),
-                                    e.call(e.fld(px, "to_float"), e.lower(e.v("t_f32"))),
+                                e.let("idx", k.call("h_block_index", v("gl"), v("prog"), *text("s_block"))),
+                                k.call("h_block_binding", v("gl"), v("prog"), v("idx"), e.n(0)),
+                                k.call("h_viewport", v("gl"), e.n(0), e.n(0), px, px),
+                                e.mb.set(
+                                    e.fld(ub, "resolution"),
+                                    e.tup(
+                                        e.call(e.fld(px, "to_float"), k.lo("t_f32")),
+                                        e.call(e.fld(px, "to_float"), k.lo("t_f32")),
+                                    ),
                                 ),
-                            ),
-                            e.let(
-                                "fcb",
-                                e.call(
-                                    e.lower(e.fld(e.v("closure"), "callback_of")),
-                                    e.call(e.lower(e.v("frame_make")), e.rec()),
+                                # The frame closure moves into the callback's handle; the handle, the window and the
+                                # context outlive `_start`: they move into the state the global holds.
+                                e.let("frame", e.call(k.lo("frame_make"), e.rec())),
+                                e.let(
+                                    "cb",
+                                    k.call(
+                                        "h_frame_cb",
+                                        e.call(
+                                            k.lof("closure", "callback_of"), e.call(e.fld(v("frame"), "move"), e.tup())
+                                        ),
+                                    ),
                                 ),
-                            ),
-                            e.let("cb", _call(e, "h_frame_cb", e.v("fcb"))),
-                            _call(e, "h_raf", e.v("win"), e.v("cb")),
-                            # The callback handle outlives `_start`: it leaves ownership into its cell (the window
-                            # and the context below, each where it is bound).
-                            e.mb.set(
-                                _cell(e, "cells", 2),
-                                e.call(e.fld(e.v("cb"), "forget"), e.tup()),
+                                k.call("h_raf", v("win"), v("cb")),
+                                e.let(
+                                    "st",
+                                    e.call(
+                                        k.lo("st_new"),
+                                        e.rec(*[e.p(f, e.call(e.fld(v(f), "move"), e.tup())) for f, _ in STATE]),
+                                    ),
+                                ),
+                                k.set(cell(), e.call(k.lof("st_opt", "some"), e.call(e.fld(v("st"), "move"), e.tup()))),
                             ),
                         ),
                     ),
-                    e.mb.set(
-                        _cell(e, "cells", 1),
-                        e.call(e.fld(e.v("gl"), "forget"), e.tup()),
-                    ),
                 ),
             ),
-            e.mb.set(_cell(e, "cells", 0), e.call(e.fld(e.v("win"), "forget"), e.tup())),
-        )
+        ),
     )
-    frame_body = e.stage(
-        e.seq(
-            e.let("t", e.v("arg")),
-            e.mb.set(
-                e.fld(e.lower(e.v("ub")), "time"),
-                e.call(
-                    e.fld(e.mb.operator_mul(e.v("t"), e.n(0.001)), "to_float"),
-                    e.lower(e.v("t_f32")),
-                ),
-            ),
-            e.let("gl", _cell(e, "cells", 1)),
-            _call(
-                e,
-                "h_buffer_data",
-                e.v("gl"),
-                e.lower(e.v("c_uniform_buffer")),
-                _some(
-                    e,
-                    "opt_bytes",
-                    e.tup(
-                        tm.conv(
-                            e,
-                            e.lower(e.v("ptr_cast")),
-                            e.fld(e.lower(e.v("ub")), "ptr"),
-                            e.lower(e.v("t_pu8")),
-                        ),
-                        e.fld(e.lower(e.v("ub")), "size"),
+    frame = e.seq(
+        e.mb.set(
+            e.fld(ub, "time"),
+            e.call(e.fld(k.mul(v("arg"), e.n(0.001)), "to_float"), k.lo("t_f32")),
+        ),
+        # the state, borrowed from the global (set before the first frame runs)
+        e.match_of(
+            cell(),
+            "st",
+            None,
+            e.p(
+                "some",
+                e.seq(
+                    k.call(
+                        "h_buffer_data",
+                        e.fld(v("st"), "gl"),
+                        k.lo("c_uniform_buffer"),
+                        k.some("opt_bytes", e.tup(k.cast(e.fld(ub, "ptr"), "t_pu8"), e.fld(ub, "size"))),
+                        k.lo("c_dynamic_draw"),
                     ),
+                    k.call("h_draw_arrays", e.fld(v("st"), "gl"), k.lo("c_triangles"), e.n(0), e.n(3)),
+                    k.call("h_raf", e.fld(v("st"), "win"), e.fld(v("st"), "cb")),
                 ),
-                e.lower(e.v("c_dynamic_draw")),
             ),
-            _call(
-                e,
-                "h_draw_arrays",
-                e.v("gl"),
-                e.lower(e.v("c_triangles")),
-                e.n(0),
-                e.n(3),
-            ),
-            _call(e, "h_raf", _cell(e, "cells", 0), _cell(e, "cells", 2)),
-        )
+            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
+        ),
     )
-    for bind, kind, iface, member in hooks:
-        top.append(
-            e.let(
-                bind,
-                e.call(
-                    e.fld(e.v("webidl"), kind),
-                    e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))),
-                ),
-            )
-        )
-    # the frame: a closure without captures (the window and callback handles are in the cells)
+    # the frame: a closure without captures (the window and callback handles are in the global's state)
     top.append(
         e.let(
             "frame_make",
             e.fld(
                 e.call(
-                    e.fld(e.v("closure"), "new"),
-                    e.rec(
-                        e.p("callable", e.v("frame_cb_t")),
-                        e.p("capture", e.rec()),
-                        e.p("body", frame_body),
-                    ),
+                    e.fld(v("closure"), "new"),
+                    e.rec(e.p("callable", v("frame_cb_t")), e.p("capture", e.rec()), e.p("body", e.stage(frame))),
                 ),
                 "make",
             ),
@@ -645,15 +505,14 @@ def module(e):
     )
     top.append(
         e.call(
-            e.fld(e.v("wasm"), "export_fn"),
+            e.fld(e.v("platform"), "main_fn"),
             e.rec(
-                e.p("mod", e.v("m")),
-                e.p("name", e.s("_start")),
+                e.p("mod", v("m")),
                 e.p("params", e.tup()),
-                e.p("ty", e.v("start_fn_t")),
-                e.p("body", start_body),
+                e.p("ty", v("start_fn_t")),
+                e.p("body", e.stage(start)),
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("web"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
     return top

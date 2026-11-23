@@ -1,43 +1,46 @@
-"""editor-json.atz: the editor's JSON over json-wasm.atz (wat target): a writer appending to a `bytes` and a parser
-over a `str` (editor-types.atz), the number conversions the browser provides (webidl-wasm.atz intrinsics) and the
-value-level helpers the components share.
+"""editor-json.atz: the editor's JSON over json-llvm.atz (llvm target): a writer owning the `bytes` it appends to and a
+parser borrowing the `bytes` it reads (editor-types.atz), the number conversions (text-llvm.atz) and the value-level
+helpers the components share.
 
-Writing: `jw_new(buf)` is a writer (owned, `jw_t`; `jw_mut` its borrow, which the `jw_*` take) appending compact JSON
-to the `bytes` `buf`
-(json-wasm's pieces: `object_begin()`, `key(s)`, `string(s)`, `int(n)`, `bool(b)`, `null()`, `array_begin()`,
-`array_end()`, `object_end()`, each with the comma it needs); `jw_num(w, x)` writes an f64 (the shortest text
-reading back as `x`); `jw_key_int(w, n)` writes an integer as a key; `jw_text(w, s)` writes the JSON value in the text
-`s` (parsed and re-emitted: a stored entry into a document).
+Writing: `jw_new(b)` is a writer (owned, json-llvm's `vec_writer`; `jw_mut` its borrow, which the `jw_*` take)
+appending compact JSON to the `bytes` `b`, moved into it; the writer keeps them until it drops: `written(e, w)` in the
+builders is the buffer in place (a borrow, while the writer lives), and `jw_into(w)` consumes the writer and yields
+the `bytes` (moved out: no copy). The pieces are
+json-llvm's, each with the comma it needs: `jw_object_begin(w)`, `jw_key(w, s)`, `jw_string(w, s)` (`s` a `str`),
+`jw_int(w, n)`, `jw_bool(w, b)`, `jw_null(w)`, `jw_array_begin(w)`, `jw_array_end(w)`, `jw_object_end(w)`; `jw_num(w,
+x)` writes an f64 (the shortest text reading back as `x`); `jw_key_int(w, n)` writes an integer as a key; `jw_text(w,
+t)` writes the JSON value in the `bytes` `t` (parsed and re-emitted: a stored entry into a document).
 
-Reading: `jp_new(s)` is a parser (owned, `jp_t`; `jp_mut` its borrow) over the text `s`; its events (json-wasm's
-`event`, read
-with `match`: `key`, `string` and `number` carry a `str` of the content) come from `next_event` in the builders.
-`jr_num(s)` reads a number's text (text-wasm.atz), `jr_int(s)` an integer's and `jr_bool(s)` a
-boolean's; `jp_skip(p)` skips
-the value after a key (one event, or a container
-to its end); `jp_value(p, out)` writes the value after a key into the `bytes` `out` (emptied), and
-`jp_value_or_null(p, out)` the same but false (and `out` empty) for `null`, else true. A malformed document traps where
-read: the editor's documents are its own.
+Reading: `jp_new(t)` is a parser (owned, json-llvm's `bytes_parser`; `jp_mut` its borrow) over the `bytes` `t`,
+which it holds a shared loan on while it lives; its events (json-llvm's `event`, read with `match`: `key`, `string`
+and `number` carry a `str` of the content) come from `jp_next(p)` (`next_event` in the builders). `jr_num(s)` reads a
+number's text (text-llvm.atz) and `jr_int(s)` an integer's (`s` a `str`), `jr_bool(t)` the boolean document in the
+`bytes` `t`; `jp_skip(p)` skips the value after a key (one event, or a container to its end); `jp_value(p)` is the
+value after a key as new `bytes`, and `jp_value_or_null(p)` the same but empty for `null` (a JSON value's text is
+never empty). A malformed document traps where read: the editor's documents are its own.
 """
 
 from ..eco_mb import p
-from .component import imports, record, trap, use
-from ..memory import destructor
+from .component import imports, trap, use
 from . import component, editor_types
-from ..wasm import text_wasm
-from ..wasm.kit import Kit, library
+from ..numeric import text_llvm
+from ..llvm.kit import Kit, library
 
 FILE = "editor-json.atz"
-# The widest text `f64_text` writes (the shortest round-trip form: at most 17 significant digits, a sign, a point
-# and an exponent).
+
+# json-llvm's writer pieces the components write with (each `jw_<piece>`).
+PIECES = ["null", "bool", "int", "string", "key", "object_begin", "object_end", "array_begin", "array_end"]
 
 TYPE_EXPORTS = []
 EXPORTS = [
     "jw_new",
+    *["jw_" + piece for piece in PIECES],
     "jw_num",
     "jw_key_int",
     "jw_text",
+    "jw_into",
     "jp_new",
+    "jp_next",
     "jr_num",
     "jr_int",
     "jr_bool",
@@ -49,7 +52,13 @@ EXPORTS = [
 
 def next_event(k, e, parser):
     """Builders: the next event of the parser `parser` (a `jp_t` value or borrow), for a `match`."""
-    return k.m(e.fld(parser, "p"), "next", e.tup())
+    return k.lib("json", "jp_next", parser)
+
+
+def written(e, w):
+    """Builders: the bytes the writer `w` (a writer or its borrow) wrote into, in place (its buffer's mutable borrow,
+    live while the writer is)."""
+    return e.fld(w, "ctx")
 
 
 def expect(k, e, parser, kind, *then):
@@ -70,7 +79,7 @@ def read_object(k, e, J, parser, cases):
         if not remaining:
             return J("jp_skip", parser)
         key, stmts = remaining[0]
-        return k.ifelse(
+        return k.if_else(
             k.lib("types", "str_eq", e.v("ev"), key),
             e.seq(*stmts),
             dispatch(remaining[1:]),
@@ -120,82 +129,24 @@ def module(e):
     imports(
         e,
         x,
-        ("json", "json-wasm.atz"),
+        ("json", "json-llvm.atz"),
         ("types", editor_types.FILE),
-        ("destructor", destructor.FILE),
-        ("webidl", "webidl-wasm.atz"),
-        ("text", text_wasm.FILE),
-        ("record", component.RECORD_FILE),
+        ("text", text_llvm.FILE),
     )
-    x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
-    use(
-        e,
-        x,
-        "types",
-        ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"],
-    )
-    # the reader over a text and the sink into a byte vec, the parser and the writer over them
-    for f in ["read", "new", "free"]:
-        x.append(e.let("sr_" + f, e.fld(e.fld(e.v("json"), "slice_reader"), f)))
-    x.append(e.let("vw_write", e.fld(e.fld(e.v("json"), "vec_writer"), "write")))
-    x.append(
-        e.let(
-            "jpar",
-            e.call(
-                e.fld(e.v("json"), "parser"),
-                e.rec(p("name", e.s("slice")), p("read", e.v("sr_read"))),
-            ),
-        )
-    )
-    for f in ["type", "raw", "new"]:
-        x.append(e.let("jpar_" + f, e.fld(e.v("jpar"), f)))
-    x.append(
-        e.let(
-            "jwr",
-            e.call(
-                e.fld(e.v("json"), "writer"),
-                e.rec(p("name", e.s("vec")), p("write", e.v("vw_write"))),
-            ),
-        )
-    )
-    x.append(e.let("jw_t", e.fld(e.v("jwr"), "type")))
-    x.append(e.let("jw_raw", e.fld(e.v("jwr"), "raw")))
-    x.append(e.let("jw_mut", e.fld(e.v("jwr"), "mut")))
-    x.append(e.let("jw_make", e.fld(e.v("jwr"), "new")))
-    # the reader's block, owned: freed with the parser over it
-    x.append(
-        e.let(
-            "rd_r",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    p("under", e.v("t_pv")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("sr_free")), e.v("self")))),
-                ),
-            ),
-        )
-    )
-    x.append(e.let("rd_t", e.fld(e.v("rd_r"), "type")))
-    x.append(e.let("rd_own", e.fld(e.v("rd_r"), "own")))
-    record(e, x, "jp", [("p", "jpar_type"), ("rd", "rd_t")])
+    use(e, x, "types", ["str_t", "str_of", "bytes_t", "bytes_ref", "bytes_mut", "bytes_new"])
+    # the parser holding a shared loan on the bytes it reads, the writer owning the bytes it appends to
+    for f in ["type", "mut", "new", "next"]:
+        x.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
+    for f in ["type", "ref", "mut", "new", "into", *PIECES, "number"]:
+        x.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
     v = e.v
 
     def pnext():
-        return k.m(e.fld(v("p"), "p"), "next", e.tup())
+        return k.call("jp_next", v("p"))
 
     def w(piece, *args):
-        return k.m(v("w"), piece, args[0] if len(args) == 1 else e.tup(*args))
+        return k.call("jw_" + piece, v("w"), *args)
 
-    k.dep(
-        x,
-        "jw_new",
-        ["buf"],
-        ["bytes_mut"],
-        "jw_t",
-        # the writer keeps the buffer's raw pointer: the caller keeps the buffer while the writer lives
-        e.ret(e.mb.as_(e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t"))),
-    )
-    # The number's shortest text (text-wasm.atz, in a buffer of the call's own), then the writer's `number`.
     k.dep(
         x,
         "jw_num",
@@ -208,7 +159,7 @@ def module(e):
         ),
     )
 
-    # An integer as a key: text-wasm.atz's digits.
+    # An integer as a key: text-llvm.atz's digits.
     k.dep(
         x,
         "jw_key_int",
@@ -238,7 +189,7 @@ def module(e):
                     None,
                     p("end", trap(e)),
                     p("error", trap(e)),
-                    p("null", w("null", e.tup())),
+                    p("null", w("null")),
                     p("bool", w("bool", v("ev"))),
                     p("number", w("number", v("ev"))),
                     p("string", w("string", v("ev"))),
@@ -246,28 +197,28 @@ def module(e):
                     p(
                         "object_begin",
                         e.seq(
-                            w("object_begin", e.tup()),
+                            w("object_begin"),
                             e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
                         ),
                     ),
                     p(
                         "object_end",
                         e.seq(
-                            w("object_end", e.tup()),
+                            w("object_end"),
                             e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
                         ),
                     ),
                     p(
                         "array_begin",
                         e.seq(
-                            w("array_begin", e.tup()),
+                            w("array_begin"),
                             e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
                         ),
                     ),
                     p(
                         "array_end",
                         e.seq(
-                            w("array_end", e.tup()),
+                            w("array_end"),
                             e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
                         ),
                     ),
@@ -278,44 +229,11 @@ def module(e):
 
     k.dep(
         x,
-        "jp_new",
-        ["s"],
-        ["str_t"],
-        "jp_t",
-        e.seq(
-            e.let(
-                "rd",
-                e.mb.as_(
-                    k.dcall("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")),
-                    k.lo("rd_own"),
-                ),
-            ),
-            # the parser keeps the block's raw pointer; the record made below owns both, the block outliving the parser
-            e.let(
-                "pr",
-                e.mb.as_(
-                    e.call(k.lo("jpar_new"), k.m(v("rd"), "raw", e.tup())),
-                    k.lo("jpar_type"),
-                ),
-            ),
-            e.ret(
-                k.call(
-                    "jp_make",
-                    e.rec(
-                        p("p", k.m(v("pr"), "move", e.tup())),
-                        p("rd", k.m(v("rd"), "move", e.tup())),
-                    ),
-                )
-            ),
-        ),
-    )
-    k.dep(
-        x,
         "jw_text",
-        ["w", "s"],
-        ["jw_mut", "str_t"],
+        ["w", "t"],
+        ["jw_mut", "bytes_ref"],
         "t_void",
-        e.seq(e.let("p", k.dcall("jp_new", v("s"))), *replay("value")),
+        e.seq(e.let("p", k.call("jp_new", v("t"))), *replay("value")),
     )
     k.dep(
         x,
@@ -335,7 +253,7 @@ def module(e):
             e.ret(v("r")),
         ),
     )
-    # An integer's text (a sign and decimal digits) read here (text-wasm.atz): the editor's ids and counts need no
+    # An integer's text (a sign and decimal digits) read here (text-llvm.atz): the editor's ids and counts need no
     # browser; other text is malformed input and traps.
     k.dep(
         x,
@@ -358,13 +276,13 @@ def module(e):
     k.dep(
         x,
         "jr_bool",
-        ["s"],
-        ["str_t"],
+        ["t"],
+        ["bytes_ref"],
         "t_bool",
         e.seq(
-            e.let("p", k.dcall("jp_new", v("s"))),
+            e.let("p", k.call("jp_new", v("t"))),
             e.let("r", k.b(False)),
-            expect(k, e, v("p"), "bool", k.set(v("r"), v("ev"))),
+            e.match_of(pnext(), "ev", trap(e), p("bool", k.set(v("r"), v("ev")))),
             e.ret(v("r")),
         ),
     )
@@ -401,21 +319,25 @@ def module(e):
     k.dep(
         x,
         "jp_value",
-        ["p", "out"],
-        ["jp_mut", "bytes_mut"],
-        "t_void",
-        e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.dcall("jw_new", v("out"))), *replay("value")),
+        ["p"],
+        ["jp_mut"],
+        "bytes_t",
+        e.seq(
+            e.let("w", k.call("jw_new", k.call("bytes_new", e.tup()))),
+            *replay("value"),
+            e.ret(k.call("jw_into", v("w"))),
+        ),
     )
-    # The value's first event decides: `null` is absent; anything else is written after its first piece.
+    # The value's first event decides: `null` is absent (nothing written); anything else is written after its first
+    # piece.
     k.dep(
         x,
         "jp_value_or_null",
-        ["p", "out"],
-        ["jp_mut", "bytes_mut"],
-        "t_bool",
+        ["p"],
+        ["jp_mut"],
+        "bytes_t",
         e.seq(
-            k.m(v("out"), "clear", e.tup()),
-            e.let("w", k.dcall("jw_new", v("out"))),
+            e.let("w", k.call("jw_new", k.call("bytes_new", e.tup()))),
             e.let("depth", k.i32(0)),
             e.match_of(
                 pnext(),
@@ -423,24 +345,24 @@ def module(e):
                 None,
                 p("end", trap(e)),
                 p("error", trap(e)),
-                p("null", k.ret(k.b(False))),
+                p("null", e.seq()),
                 p("bool", w("bool", v("ev"))),
                 p("number", w("number", v("ev"))),
                 p("string", w("string", v("ev"))),
                 p("key", trap(e)),
                 p(
                     "object_begin",
-                    e.seq(w("object_begin", e.tup()), e.mb.set(v("depth"), e.n(1))),
+                    e.seq(w("object_begin"), e.mb.set(v("depth"), e.n(1))),
                 ),
                 p("object_end", trap(e)),
                 p(
                     "array_begin",
-                    e.seq(w("array_begin", e.tup()), e.mb.set(v("depth"), e.n(1))),
+                    e.seq(w("array_begin"), e.mb.set(v("depth"), e.n(1))),
                 ),
                 p("array_end", trap(e)),
             ),
             k.if_(k.gt(v("depth"), e.n(0)), *replay_rest("rest")),
-            e.ret(k.b(True)),
+            e.ret(k.call("jw_into", v("w"))),
         ),
     )
     return library(e, x, TYPE_EXPORTS, EXPORTS)

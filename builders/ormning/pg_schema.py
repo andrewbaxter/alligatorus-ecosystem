@@ -83,35 +83,35 @@ def declare_prim_rules(L):
         return L.ret(L.some("type_prim", x))
 
     def unify_types():
-        l, r = e.v("l"), e.v("r")
+        left, r = e.v("l"), e.v("r")
         return [
             e.let("l", L.a(0)),
             e.let("r", L.a(1)),
-            L.if_(L.call("prim_eq", e.tup(l, r)), some_prim(l)),
+            L.if_(L.call("prim_eq", e.tup(left, r)), some_prim(left)),
             L.if_(
                 L.or_(
-                    L.and_(L.is_tag(l, ["auto"]), L.is_tag(r, ["i64"])),
-                    L.and_(L.is_tag(l, ["i64"]), L.is_tag(r, ["auto"])),
+                    L.and_(L.is_tag(left, ["auto"]), L.is_tag(r, ["i64"])),
+                    L.and_(L.is_tag(left, ["i64"]), L.is_tag(r, ["auto"])),
                 ),
-                some_prim(l),
+                some_prim(left),
             ),
-            L.if_(L.is_tag(l, ["any_null"]), some_prim(r)),
-            L.if_(L.is_tag(r, ["any_null"]), some_prim(l)),
-            L.if_(L.and_(L.is_tag(l, ["any_time"]), L.is_tag(r, TIMES)), some_prim(r)),
-            L.if_(L.and_(L.is_tag(r, ["any_time"]), L.is_tag(l, TIMES)), some_prim(l)),
-            L.if_(L.and_(L.is_tag(l, ["any_float"]), L.is_tag(r, FLOATS)), some_prim(r)),
-            L.if_(L.and_(L.is_tag(r, ["any_float"]), L.is_tag(l, FLOATS)), some_prim(l)),
-            L.if_(L.and_(L.is_tag(l, ["any_int"]), L.is_tag(r, FLOATS)), some_prim(r)),
-            L.if_(L.and_(L.is_tag(r, ["any_int"]), L.is_tag(l, FLOATS)), some_prim(l)),
+            L.if_(L.is_tag(left, ["any_null"]), some_prim(r)),
+            L.if_(L.is_tag(r, ["any_null"]), some_prim(left)),
+            L.if_(L.and_(L.is_tag(left, ["any_time"]), L.is_tag(r, TIMES)), some_prim(r)),
+            L.if_(L.and_(L.is_tag(r, ["any_time"]), L.is_tag(left, TIMES)), some_prim(left)),
+            L.if_(L.and_(L.is_tag(left, ["any_float"]), L.is_tag(r, FLOATS)), some_prim(r)),
+            L.if_(L.and_(L.is_tag(r, ["any_float"]), L.is_tag(left, FLOATS)), some_prim(left)),
+            L.if_(L.and_(L.is_tag(left, ["any_int"]), L.is_tag(r, FLOATS)), some_prim(r)),
+            L.if_(L.and_(L.is_tag(r, ["any_int"]), L.is_tag(left, FLOATS)), some_prim(left)),
             L.if_(
-                L.and_(L.is_tag(l, ["any_int"]), L.is_tag(r, INTS)),
+                L.and_(L.is_tag(left, ["any_int"]), L.is_tag(r, INTS)),
                 L.if_(L.is_tag(r, ["i16"]), some_prim(L.var("type_prim", "i32"))),
                 some_prim(r),
             ),
             L.if_(
-                L.and_(L.is_tag(r, ["any_int"]), L.is_tag(l, INTS)),
-                L.if_(L.is_tag(l, ["i16"]), some_prim(L.var("type_prim", "i32"))),
-                some_prim(l),
+                L.and_(L.is_tag(r, ["any_int"]), L.is_tag(left, INTS)),
+                L.if_(L.is_tag(left, ["i16"]), some_prim(L.var("type_prim", "i32"))),
+                some_prim(left),
             ),
             L.ret(L.none("type_prim")),
         ]

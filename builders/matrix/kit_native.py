@@ -1,21 +1,22 @@
-"""What the wat and llvm matrix kits share: both build an app module whose entry function runs the checks, with
-the types, function types and declared types made in a setup block one stage below the module (as their app
-builders do) and the functions declared, then implemented, at the module's top. A struct is the target's record
-(`lib.record`), a union a union.atz union, an option an option.atz option. An implementation is a named record
+"""The llvm matrix kit's program: an app module whose entry function runs the checks, with the types, function
+types and declared types made in a setup block one stage below the module (as the llvm app builders do) and the
+functions declared, then implemented, at the module's top. A struct is the target's record (`lib.record`), a union
+a union-llvm.atz union, an option an option-llvm.atz option (`Native.libraries`). An implementation is a named record
 (`lib.record_declare`) holding its `inner` value, with a constructor function (`A.new(v)`) and a function per
-method over the record; an interface an iface-tagged-<target>.atz interface over its implementations (`S.m((x))`
-its method reference), declared at the top once the implementations' functions exist (so the setup block's function
-types can't name an interface). `Native` holds what differs."""
+method over the record; an interface an iface-tagged-llvm.atz interface over its implementations (`S.m((x))` its
+method reference), declared at the top once the implementations' functions exist (so the setup block's function
+types can't name an interface). `Native` holds the kit's parts (kit_llvm.py)."""
 
 from collections import namedtuple
 
 from . import keys
 
-# `lib`: the target module's file; `mod`: its module value's binding; `entry`: the entry function's name, `entry_ret`
-# its return prim; `prims`: every prim the kit binds; `option_file`, `union_file`, `iface_file`: the option, union and
-# interface modules;
-# `fail(e, body, index)`: the failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`:
-# module-level imports and host functions; `finish(e)`: the module's last expression.
+# `lib`: the target module's file; `mod`: its module value's binding; `entry(e, fields)`: the entry function's
+# definition from its record fields (`mod`, `params`, `ty`, `body`), `entry_ret` its return prim; `prims`: every prim
+# the kit binds; `libraries`: the module file of each declaration kind a library provides (`option`, `union`,
+# `iface`); `fail(e, body, index)`: the
+# failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`: module-level imports and host
+# functions; `finish(e)`: the module's last expression.
 Native = namedtuple(
     "Native",
     [
@@ -24,20 +25,13 @@ Native = namedtuple(
         "entry",
         "entry_ret",
         "prims",
-        "option_file",
-        "union_file",
-        "iface_file",
+        "libraries",
         "fail",
         "exit_ok",
         "imports",
         "finish",
     ],
 )
-
-
-# The cases a native kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
-# record holding it) would be infinite.
-HEAP = "recursive data types need heap allocation; the native targets express by-value data"
 
 
 def prim(name):
@@ -247,9 +241,9 @@ def program(native, e, matrix_file, decls, fns, stmts):
     lib = native.lib
     setup = [e.let("lib", e.import_local("lib", lib))]
     if any(d.kind == "option" for d in decls):
-        setup.append(e.let("option", e.import_local("option", native.option_file)))
+        setup.append(e.let("option", e.import_local("option", native.libraries["option"])))
     if any(d.kind == "union" for d in decls):
-        setup.append(e.let("union", e.import_local("union", native.union_file)))
+        setup.append(e.let("union", e.import_local("union", native.libraries["union"])))
     setup.append(e.let(native.mod, e.call(e.fld(e.v("lib"), "new"), e.tup())))
     for p_ in native.prims:
         setup.append(e.let("t_" + p_, e.fld(e.v("lib"), p_)))
@@ -269,7 +263,7 @@ def program(native, e, matrix_file, decls, fns, stmts):
     top = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("lib", e.import_local("lib", lib))]
     native.imports(e, top)
     if any(d.kind == "iface" for d in decls):
-        top.append(e.let("iface", e.import_local("iface", native.iface_file)))
+        top.append(e.let("iface", e.import_local("iface", native.libraries["iface"])))
     top.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         top.append(e.let(n, e.fld(e.v("k"), n)))
@@ -302,15 +296,14 @@ def program(native, e, matrix_file, decls, fns, stmts):
             )
         )
     top.append(
-        e.call(
-            e.fld(e.v("lib"), "export_fn"),
-            e.rec(
+        native.entry(
+            e,
+            [
                 e.p("mod", e.v(native.mod)),
-                e.p("name", e.s(native.entry)),
                 e.p("params", e.tup()),
                 e.p("ty", e.v("entry_fn_t")),
                 e.p("body", e.stage(e.seq(*stmts(body), *native.exit_ok(e, body)))),
-            ),
+            ],
         )
     )
     top.append(native.finish(e))

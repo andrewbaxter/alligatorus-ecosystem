@@ -9,7 +9,7 @@ when its code first uses them, once):
   (`sqlite3_close_v2`), so statements and their connection drop in any order. An owned connection or statement
   passes to sqlite-raw's externs as it is, for what this module does not cover.
 - `bytes` is the byte slice type (slice.atz) every text and blob is passed as, in and out: SQL, bound values, paths,
-  parameter names and what is read back; `bytes_of` makes one (`(ptr, len) as bytes_of`).
+  parameter names and what is read back; `bytes_of` makes one (`(ptr, len) as bytes_of`, `len` a `usize`).
 - The functions that can fail throw the SQLite result code (an `i32`, the primary codes: extended result codes stay
   off) as an llvm exception (`llvm.fn_throws`); the message of a connection's last failure is `errmsg(db)`.
 - Misuse SQLite leaves undefined traps (`llvm.trap`): reading a column when no row is ready (before the first
@@ -24,15 +24,16 @@ Functions (`db` a `db_ref`, `s` a statement borrow, `i` an `i32`; statement para
 - `prepare(db, sql)`: the first statement of the SQL text `sql`, as an owned `stmt` (the rest of the text is not
   read); text with no statement in it yields a statement whose `step` throws `result_misuse`.
 - `exec(db, sql)`: runs every statement of `sql` in order to completion, the rows of a query discarded; throws the
-  first failure's code (the statements before it have run).
+  first failure's code (the statements before it have run). SQL text (what is left of it, for `exec`) longer than
+  C's `int` (2147483647 bytes, `sqlite3_prepare_v2`'s length) traps.
 - `step(s)`: runs the statement to its next row: true when a row is ready (read it with the `column_*` functions),
   false when the statement is done (`reset` runs it again); throws the code of a failure.
 - `reset(s)` rewinds the statement, keeping its bindings; `clear_bindings(s)` sets every parameter to NULL.
 - `bind_null(s, i)`, `bind_int64(s, i, v)` (`i64`), `bind_double(s, i, v)` (`f64`), `bind_text(s, i, b)` and
-  `bind_blob(s, i, b)` (`bytes`: SQLite copies them, `SQLITE_TRANSIENT`; an empty one binds the empty text or blob,
-  never NULL) set parameter `i`; each throws `result_range` for an index out of range. `bind_parameter_count(s)` is
-  the number of parameters; `bind_parameter_index(s, name)` the index of the parameter `name` (with its prefix,
-  `:a`), 0 when there is none.
+  `bind_blob(s, i, b)` (`bytes`: SQLite copies them, `SQLITE_TRANSIENT`, through the 64-bit length binds; an empty
+  one binds the empty text or blob, never NULL) set parameter `i`; each throws `result_range` for an index out of
+  range. `bind_parameter_count(s)` is the number of parameters; `bind_parameter_index(s, name)` the index of the
+  parameter `name` (with its prefix, `:a`), 0 when there is none.
 - `column_count(s)`, and for the ready row: `column_type(s, i)` (a `type_*` constant), `column_int64(s, i)` (`i64`),
   `column_double(s, i)` (`f64`), `column_text(s, i)` and `column_blob(s, i)` (`bytes`: the value converted as
   SQLite converts it; valid until the next `step`, `reset` or the statement's drop, or another conversion of the
@@ -51,9 +52,8 @@ make.
 """
 
 from ..eco_mb import p
-from ..llvm.extern import bind_types, llvm_top
-from ..memory import destructor
-from ..target_mb import LLVM, TargetKind, conv, lib_func_dep
+from ..llvm import scratch
+from ..target_mb import TargetLlvm, conv, lib_func_dep
 from . import sqlite_raw
 
 FILE = "sqlite-3.51.atz"
@@ -61,7 +61,9 @@ FILE = "sqlite-3.51.atz"
 # The raw layer's constants this module re-exports.
 CONSTS = [name for name, _ in sqlite_raw.CONSTS if name.split("_")[0] in ("result", "type", "open")]
 
-_TG = TargetKind(LLVM)
+_TG = TargetLlvm()
+# the out-parameter block's bytes: two pointer slots
+BLK_BYTES = 16
 
 # Function bodies are staged one level below the module: module bindings arrive lowered once.
 _D = 1
@@ -82,11 +84,10 @@ def _x(e, name, *args):
     return e.call(e.lower(e.fld(e.v("raw"), name)), arg)
 
 
-# (binding, destroy body over `self`): the connection, the statement and a heap block
+# (binding, destroy body over `self`): the connection and the statement
 _OWNED = [
     ("db", lambda e: _x(e, "sqlite3_close_v2", e.v("self"))),
     ("stmt", lambda e: _x(e, "sqlite3_finalize", e.v("self"))),
-    ("mem", lambda e: _TG.free(e, e.v("self"), _D)),
 ]
 
 
@@ -107,7 +108,7 @@ def _checked(e, call_):
 def _slot_ptr(e, ptr_type, index):
     """The address of slot `index` of the out-parameter block `blk`, as `ptr_type`."""
     return e.mb.operator_add(
-        conv(e, _lo(e, "ptr_cast"), e.call(e.fld(e.v("blk"), "raw"), e.tup()), _lo(e, ptr_type)),
+        conv(e, _lo(e, "ptr_cast"), e.v("blk_p"), _lo(e, ptr_type)),
         e.n(index),
     )
 
@@ -118,53 +119,40 @@ def _raw_at(e, ptr_type, index):
 
 
 def _blk(e):
-    """The out-parameter block (two pointer slots), owned by the call."""
-    return e.let("blk", e.mb.as_(_TG.malloc(e, e.n(16), _D), _lo(e, "own_mem")))
+    """Statements binding the out-parameter block (two pointer slots) `blk`, a stack local of the call, and its
+    address `blk_p`."""
+    return scratch.block(e, "blk", BLK_BYTES)
 
 
 def _bytes(e, ptr, length):
     return e.mb.as_(e.tup(ptr, length), _lo(e, "bytes_of"))
 
 
-def _cstr_len(e, ptr):
-    """The length of the NUL-terminated text at `ptr` (a bound `ptr(u8)`) as `i32`."""
-    return e.call(e.fld(e.call(_lo(e, "strlen"), e.v(ptr)), "wrap"), _lo(e, "t_i32"))
+def _c_int(e, name, n):
+    """Statements binding `name` to the byte count `n` (a `usize`) as the C `int` of `sqlite3_prepare_v2`'s `nByte`:
+    the one conversion to C's int, trapping past its range (2147483647)."""
+    return [
+        e.if_only(e.mb.operator_gt(n, e.n(2147483647)), _TG.trap(e, _D)),
+        e.let(name, e.call(e.fld(n, "wrap"), _lo(e, "t_i32"))),
+    ]
+
+
+def _c_len(e, n):
+    """The byte count `n` SQLite returned as a C `int` (`sqlite3_column_bytes`: never negative) as a `usize`: the one
+    conversion from C's int, lossless there."""
+    return e.call(e.fld(n, "wrap"), _lo(e, "t_usize"))
+
+
+def _u64(e, n):
+    """The byte count `n` (a `usize`) as the `sqlite3_uint64` of SQLite's 64-bit length parameters: lossless."""
+    return e.mb.as_(n, _lo(e, "t_u64"))
 
 
 def _cstr_bytes(e, ptr):
     """Statements returning the NUL-terminated text at `ptr` (a bound name) as bytes; a null pointer traps."""
     return [
         e.if_only(e.eq(e.v(ptr), _lo(e, "null_pu8")), _TG.trap(e, _D)),
-        e.ret(_bytes(e, e.v(ptr), _cstr_len(e, ptr))),
-    ]
-
-
-def _cstr_copy(e, name, b):
-    """Statements binding `name` to a NUL-terminated copy (a `ptr(u8)` into a heap block owned by the call) of the
-    bound bytes `b`, and `<name>_whole` to whether the copy reads as all of them (no NUL byte among them)."""
-    n = e.fld(e.v(b), "len")
-    return [
-        e.let(name + "_m", e.mb.as_(_TG.malloc(e, e.mb.operator_add(n, e.n(1)), _D), _lo(e, "own_mem"))),
-        e.let(name, conv(e, _lo(e, "ptr_cast"), e.call(e.fld(e.v(name + "_m"), "raw"), e.tup()), _lo(e, "t_pu8"))),
-        # an empty slice may have no data pointer, which memcpy must not be given
-        e.if_only(
-            e.not_(e.eq(n, e.n(0))),
-            e.seq(
-                e.let(
-                    name + "_c",
-                    e.call(
-                        _lo(e, "memcpy"),
-                        e.tup(
-                            conv(e, _lo(e, "ptr_cast"), e.v(name), _lo(e, "t_pv")),
-                            conv(e, _lo(e, "ptr_cast"), e.fld(e.v(b), "data"), _lo(e, "t_pv")),
-                            _TG.size(e, n, _D),
-                        ),
-                    ),
-                )
-            ),
-        ),
-        e.mb.set(e.call(e.fld(e.v(name), "at"), n), e.mb.as_(e.n(0), _lo(e, "t_u8"))),
-        e.let(name + "_whole", e.eq(_cstr_len(e, name), n)),
+        e.ret(_bytes(e, e.v(ptr), e.call(_lo(e, "strlen"), e.v(ptr)))),
     ]
 
 
@@ -197,9 +185,9 @@ def _fns(e):
         "db",
         True,
         e.let("pb", e.v("path")),
-        *_cstr_copy(e, "cpath", "pb"),
+        *scratch.cstr_copy(e, "cpath", "pb"),
         e.if_only(e.not_(e.v("cpath_whole")), _throw(e, e.mb.as_(_k(e, "result_cantopen"), _lo(e, "t_i32")))),
-        _blk(e),
+        *_blk(e),
         e.let("rc", _x(e, "sqlite3_open_v2", e.v("cpath"), _slot_ptr(e, "t_ppv", 0), e.v("flags"), _lo(e, "null_pu8"))),
         e.let("h", e.mb.as_(_raw_at(e, "t_ppv", 0), _lo(e, "own_db"))),
         _throw_unless(e, "rc", "result_ok"),
@@ -211,8 +199,9 @@ def _fns(e):
         ["db_ref", "bytes"],
         "stmt",
         True,
-        _blk(e),
+        *_blk(e),
         e.let("q", e.v("sql")),
+        *_c_int(e, "qn", e.fld(e.v("q"), "len")),
         e.let(
             "rc",
             _x(
@@ -220,7 +209,7 @@ def _fns(e):
                 "sqlite3_prepare_v2",
                 e.v("db"),
                 e.fld(e.v("q"), "data"),
-                e.fld(e.v("q"), "len"),
+                e.v("qn"),
                 _slot_ptr(e, "t_ppv", 0),
                 _lo(e, "null_ppu8"),
             ),
@@ -231,7 +220,7 @@ def _fns(e):
     )
 
     def addr(ptr):
-        return conv(e, _lo(e, "ptr_to_int"), ptr, _lo(e, "t_i64"))
+        return conv(e, _lo(e, "ptr_to_int"), ptr, _lo(e, "t_usize"))
 
     fn(
         "exec",
@@ -239,18 +228,19 @@ def _fns(e):
         ["db_ref", "bytes"],
         "t_void",
         True,
-        _blk(e),
+        *_blk(e),
         e.let("q", e.v("sql")),
         e.let("at", e.fld(e.v("q"), "data")),
-        e.let("end", e.mb.operator_add(addr(e.v("at")), e.mb.as_(e.fld(e.v("q"), "len"), _lo(e, "t_i64")))),
+        e.let("end", e.mb.operator_add(addr(e.v("at")), e.fld(e.v("q"), "len"))),
         e.mb.labeled(
             "stmts",
             e.foreach(
                 _TG.loop(e, _D),
                 "_",
                 e.seq(
-                    e.let("n", e.call(e.fld(e.mb.operator_sub(e.v("end"), addr(e.v("at"))), "wrap"), _lo(e, "t_i32"))),
-                    e.if_only(e.eq(e.v("n"), e.n(0)), e.mb.return_label("stmts")),
+                    e.let("rest", e.mb.operator_sub(e.v("end"), addr(e.v("at")))),
+                    e.if_only(e.eq(e.v("rest"), e.n(0)), e.mb.return_label("stmts")),
+                    *_c_int(e, "n", e.v("rest")),
                     e.let(
                         "rc",
                         _x(
@@ -329,7 +319,19 @@ def _fns(e):
             e.eq(e.fld(e.v("v"), "len"), e.n(0)),
             e.mb.set(e.v("data"), e.mb.field(e.call(_lo(e, "empty_text"), e.tup()), e.n(0))),
         ),
-        _checked(e, _x(e, "sqlite3_bind_text", e.v("s"), e.v("i"), e.v("data"), e.fld(e.v("v"), "len"), transient)),
+        _checked(
+            e,
+            _x(
+                e,
+                "sqlite3_bind_text64",
+                e.v("s"),
+                e.v("i"),
+                e.v("data"),
+                _u64(e, e.fld(e.v("v"), "len")),
+                transient,
+                e.mb.as_(_k(e, "enc_utf8"), _lo(e, "t_u8")),
+            ),
+        ),
     )
     fn(
         "bind_blob",
@@ -346,11 +348,11 @@ def _fns(e):
                 e,
                 _x(
                     e,
-                    "sqlite3_bind_blob",
+                    "sqlite3_bind_blob64",
                     e.v("s"),
                     e.v("i"),
                     conv(e, _lo(e, "ptr_cast"), e.fld(e.v("v"), "data"), _lo(e, "t_pv")),
-                    e.fld(e.v("v"), "len"),
+                    _u64(e, e.fld(e.v("v"), "len")),
                     transient,
                 ),
             ),
@@ -371,7 +373,7 @@ def _fns(e):
         "t_i32",
         False,
         e.let("nb", e.v("name")),
-        *_cstr_copy(e, "cname", "nb"),
+        *scratch.cstr_copy(e, "cname", "nb"),
         # a name holding a NUL byte names no parameter
         e.if_only(e.not_(e.v("cname_whole")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32")))),
         e.ret(_x(e, "sqlite3_bind_parameter_index", e.v("s"), e.v("cname"))),
@@ -396,7 +398,7 @@ def _fns(e):
         False,
         *_row_check(e),
         e.let("data", _x(e, "sqlite3_column_text", e.v("s"), e.v("i"))),
-        e.ret(_bytes(e, e.v("data"), _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i")))),
+        e.ret(_bytes(e, e.v("data"), _c_len(e, _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i"))))),
     )
     fn(
         "column_blob",
@@ -406,7 +408,7 @@ def _fns(e):
         False,
         *_row_check(e),
         e.let("data", conv(e, _lo(e, "ptr_cast"), _x(e, "sqlite3_column_blob", e.v("s"), e.v("i")), _lo(e, "t_pu8"))),
-        e.ret(_bytes(e, e.v("data"), _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i")))),
+        e.ret(_bytes(e, e.v("data"), _c_len(e, _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i"))))),
     )
     fn(
         "column_name",
@@ -451,40 +453,14 @@ def _fns(e):
 
 def module(e):
     x = []
-    _TG.imports(e, x, heap=True, libs=("slice",))
-    x.append(e.let("raw", e.import_local("sqlite", sqlite_raw.FILE)))
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    llvm = llvm_top(e)
-    x.append(e.let("llvm", e.v("lib")))
-    bind_types(e, x, llvm)
-    # TargetKind's helpers read these names
-    x.append(e.let("i64", e.v("t_i64")))
-    x.append(e.let("pv", e.v("t_pv")))
-    for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
-        x.append(e.let(name, llvm(name)))
-    for name in ["strlen", "memcpy"]:
-        x.append(e.let(name, e.fld(e.v("heap"), name)))
+    llvm = scratch.prelude(e, x, "sqlite", sqlite_raw.FILE, [BLK_BYTES])
     x.append(e.let("t_ppv", e.call(llvm("ptr"), e.v("t_pv"))))
     x.append(e.let("t_ppu8", e.call(llvm("ptr"), e.v("t_pu8"))))
     for name, ty in [("null_pv", "t_pv"), ("null_pu8", "t_pu8"), ("null_ppu8", "t_ppu8")]:
         x.append(e.let(name, e.call(llvm("ref_fn"), e.rec(p("ref", e.s("null")), p("ty", e.v(ty))))))
     x.append(e.let("empty_text", e.call(llvm("cstr_dep"), e.rec(p("name", e.s("sqlite_empty")), p("text", e.s(""))))))
-    x.append(e.let("bytes_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-    x.append(e.let("bytes", e.fld(e.v("bytes_r"), "type")))
-    x.append(e.let("bytes_of", e.fld(e.v("bytes_r"), "of")))
     for name, destroy in _OWNED:
-        x.append(
-            e.let(
-                name + "_r",
-                e.call(
-                    e.fld(e.v("destructor"), "type"),
-                    e.rec(p("under", e.v("t_pv")), p("destroy", e.stage(e.seq(destroy(e))))),
-                ),
-            )
-        )
-        x.append(e.let(name, e.fld(e.v(name + "_r"), "type")))
-        for part in ["own", "ref", "mut"]:
-            x.append(e.let(part + "_" + name if part == "own" else name + "_" + part, e.fld(e.v(name + "_r"), part)))
+        scratch.owned(e, x, name, "t_pv", lambda destroy=destroy: destroy(e))
     fns = _fns(e)
     for name, params, types, ret, throws, fbody in fns:
         fn_t = e.call(

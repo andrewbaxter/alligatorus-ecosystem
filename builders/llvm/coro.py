@@ -27,14 +27,23 @@ function, then splits its instruction list at every `suspend` into a state machi
 - `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is
   then at -2, so a result is read once.
 
+`llvm.coro_dep{name, params, ty, body}` is the same coroutine as dependencies, for a library: the body compiles at
+the definition into a builder of its own, and each of the five functions is a function dependency over the unit
+`<symbol>.<part>` (its cell), so a module using any of them links it, as a `func_dep` (`dep_defs`). An aggregate
+parameter's part places (addresses over its slot, made with the parameter stores) are made again in `resume` and
+`destroy`, whose bodies and glue use them; `init` alone holds the stores.
+
 The split is done here, not by LLVM's coroutine passes (`llvm.coro.*`): the frame is a named struct type a caller
 sizes at compile time (`alloc_dep` over `frame_t`), and `destroy` runs the compiler's drop glue per suspension,
 which the passes' frame (opaque size, no per-state destroy) does not express.
 
 Nothing schedules anything: a frame and a resume function are the primitive an executor is built on. The frame is
 the executor's: `init` assumes a fresh or finished frame (a suspended one must be destroyed first, since its live
-bindings are dropped by nothing else), and a frame an `await` loop (`lawait_t`) waits on belongs to the awaiter:
-destroying the awaiter drops the awaiter's bindings, not the awaited frame, which the executor destroys itself.
+bindings are dropped by nothing else), and a frame an `await` loop (`lawait_t`) waits on through a pointer is not the
+awaiter's: destroying the awaiter drops the awaiter's bindings, not that frame, which its owner destroys. A frame a
+`call` awaits in place (`lawait_in_t`, in a binding of the caller's) is the caller's: each suspension of that await
+(`lsuspend_in_t`) has the frame's `destroy` first in its glue, so destroying the caller there destroys the frame,
+with whatever it awaits in place in turn, before the caller's own bindings (which it may borrow) drop.
 """
 
 from .. import target_mb
@@ -129,6 +138,7 @@ def _refs_of(e, lv, out):
         p("ssa", push(e, out, e.v("s"))),
         p("mem", push(e, out, e.v("s"))),
         p("comps", e.mb.panic(e.s("llvm: composite not materialized"))),
+        p("slot", e.mb.panic(e.s("llvm: a composite part read before its binding adopts its slot"))),
     )
 
 
@@ -276,6 +286,7 @@ def h_defs(e, x):
                     p("ssa", e.call(e.lower_v("ls_ssa"), sub_ref(e.v("s")))),
                     p("mem", e.call(e.lower_v("ls_mem"), sub_ref(e.v("s")))),
                     p("comps", e.mb.panic(e.s("llvm: composite not materialized"))),
+                    p("slot", e.mb.panic(e.s("llvm: a composite part read before its binding adopts its slot"))),
                 ),
             ),
         )
@@ -461,10 +472,26 @@ def callee_fn_t(e, callee):
 
 def type_defs(e, x):
     """`lsuspend_t` (its call takes the drop glue of the scope there, numbers the suspension and is the `suspend`
-    instruction, no value) and `lawait_t{resume, result}` (over the two function types naming a coroutine's `resume`
-    and `result` symbols, equal to another `await` over the same two: its call on a frame pointer resumes that
-    frame until it completes, suspending after each step, then yields its result; it throws what `resume`
-    throws)."""
+    instruction, no value), `lsuspend_in_t{destroy}` (the suspension of an await in place: its call on the awaited
+    frame's pointer is a suspension whose glue destroys that frame first) and `lawait_t{resume, result}` (over the two
+    function types naming a coroutine's `resume` and `result` symbols, equal to another `await` over the same two:
+    its call on a frame pointer resumes that frame until it completes, suspending after each step, then yields its
+    result; it throws what `resume` throws)."""
+
+    def gv(name):
+        return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
+
+    def suspension(pre, glue):
+        """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
+        instruction, numbered, with `glue` (a code) its drop glue."""
+        return [
+            e.let("mod", li._xmod(e)),
+            e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
+            e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), glue)),
+            push(e, pre, suspend_inst(e, loc(e), e.v("n"))),
+            e.ret(ok_cve(e, cv_no(e, li._code_of(e, pre)))),
+        ]
+
     callable_type(
         e,
         x,
@@ -474,18 +501,40 @@ def type_defs(e, x):
         None,
         "lebinding",
         [
-            e.let("mod", li._xmod(e)),
-            e.let("glue", unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
-            e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
-            e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), e.v("glue"))),
             e.let("out", li._insts_new(e)),
-            push(e, e.v("out"), suspend_inst(e, loc(e), e.v("n"))),
-            e.ret(ok_cve(e, cv_no(e, li._code_of(e, e.v("out"))))),
+            *suspension(e.v("out"), unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
         ],
     )
-
-    def gv(name):
-        return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
+    # The awaited frame is destroyed before the awaiter's bindings drop: it may borrow them (a `call` lends its
+    # arguments for the await).
+    callable_type(
+        e,
+        x,
+        "lsuspend_in_t",
+        e.s("suspend in an await in place"),
+        [("destroy", ty(e))],
+        lambda other: is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lsuspend_in_t_m", "destroy")),
+        "lebinding",
+        [
+            e.let("destroy_v", _empty(e, in_(e, "destroy"))),
+            e.let(
+                "fr_v",
+                cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "argument"))),
+            ),
+            e.let(
+                "dcall",
+                unwrap_cve_m(
+                    e, const_eval_in(e, xx(e), loc(e), e.stage(e.call(gv("destroy_v"), graft(e, e.v("fr_v")))))
+                ),
+            ),
+            e.let("gout", li._insts_new(e)),
+            append_code(e, e.v("gout"), cve_code(e, e.v("dcall"))),
+            append_code(e, e.v("gout"), unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
+            e.let("out", li._insts_new(e)),
+            append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
+            *suspension(e.v("out"), li._code_of(e, e.v("gout"))),
+        ],
+    )
 
     def empty(type_):
         return _empty(e, type_)
@@ -497,6 +546,49 @@ def type_defs(e, x):
             is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lawait_t_m", "result")),
         )
 
+    def values_i(name):
+        return e.lower(e.fld(e.v("values"), name))
+
+    def throws_of(resume):
+        return im0(e, "lfn", "throws", asp(e, xx(e), callee_fn_t(e, resume), "lfn"))
+
+    def await_loop(frame, suspend_arg):
+        """Host statement: the staged loop resuming the frame at the pointer `frame` (a host variable holding a code
+        value; grafted, so never an expression of host code) until it completes,
+        suspending after each step (`suspend_v` called on `suspend_arg`, a staged expression over the pointer `fr`),
+        then its result (`resume_v`, `result_v`, `suspend_v` bound)."""
+        return e.ret(
+            const_eval_in(
+                e,
+                xx(e),
+                loc(e),
+                e.stage(
+                    e.seq(
+                        e.let("fr", graft(e, frame)),
+                        e.mb.labeled(
+                            "aw",
+                            e.mb.loop(
+                                e.seq(
+                                    e.if_only(e.call(gv("resume_v"), e.v("fr")), e.mb.return_label("aw")),
+                                    e.call(gv("suspend_v"), suspend_arg),
+                                )
+                            ),
+                        ),
+                        e.ret(e.call(gv("result_v"), e.v("fr"))),
+                    )
+                ),
+            )
+        )
+
+    def await_vals(suspend):
+        """Host statements binding `resume_v`, `result_v` and `suspend_v` (the empty value of the suspension type
+        `suspend`, a host expression)."""
+        return [
+            e.let("resume_v", empty(in_(e, "resume"))),
+            e.let("result_v", empty(in_(e, "result"))),
+            e.let("suspend_v", empty(e.mb.as_(suspend, ty(e)))),
+        ]
+
     callable_type(
         e,
         x,
@@ -505,37 +597,206 @@ def type_defs(e, x):
         [("resume", ty(e)), ("result", ty(e))],
         same_await,
         "lebinding",
+        [*await_vals(mk_arg(e, "lsuspend_t", e.tup())), await_loop(a(e, "argument"), e.tup())],
+        exception_type=throws_of(in_(e, "resume")),
+    )
+    # `lawait_in_t{resume, result, destroy}`: the same await of a frame given as its place (a binding of the frame by
+    # value, in memory), what a coroutine's `call` awaits the frame it makes with. The frame is the awaiter's: its
+    # suspensions (`lsuspend_in_t`) destroy it with the awaiter, which a destroy of the awaiter reaches there.
+    callable_type(
+        e,
+        x,
+        "lawait_in_t",
+        e.s("await in place"),
+        [("resume", ty(e)), ("result", ty(e)), ("destroy", ty(e))],
+        lambda other: and_b(
+            e,
+            is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lawait_in_t_m", "resume")),
+            and_b(
+                e,
+                is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lawait_in_t_m", "result")),
+                is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lawait_in_t_m", "destroy")),
+            ),
+        ),
+        "lebinding",
         [
-            e.let("resume_v", empty(in_(e, "resume"))),
-            e.let("result_v", empty(in_(e, "result"))),
-            e.let("suspend_v", empty(e.mb.as_(mk_arg(e, "lsuspend_t", e.tup()), ty(e)))),
+            e.let("lv", li._lval_of(e, a(e, "argument"))),
+            e.if_only(
+                e.not_(li._lv_is_mem(e, e.v("lv"))),
+                ret_m(e, err_cve(e, loc(e), "await in place: the frame is not in memory")),
+            ),
+            e.let(
+                "fp_t",
+                e.call_m(
+                    im0(e, "lfn", "params", asp(e, xx(e), callee_fn_t(e, in_(e, "resume")), "lfn")),
+                    "get",
+                    e.int_of(0),
+                ),
+            ),
+            e.let(
+                "fp",
+                cv_of(e, cve_code(e, a(e, "argument")), li._lval_new(e, e.v("fp_t"), li._lv_mem(e, e.v("lv")))),
+            ),
+            *await_vals(mk(e, "lsuspend_in_t", p("destroy", in_(e, "destroy")))),
+            await_loop(e.v("fp"), e.v("fr")),
+        ],
+        exception_type=throws_of(in_(e, "resume")),
+    )
+    # `lcall_t{new, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
+    # argument (as Rust's `f(args).await`): a frame made by `new` in a binding of the caller's, awaited there
+    # (`lawait_in_t`), its result. The arguments convert to the parameters at `new` as a call's do, so a borrow passed
+    # is reborrowed for the call, and the call lasts until the await completes: the caller, suspended meanwhile, has its
+    # borrow back after it. The frame never leaves the call, so nothing it holds outlives it: a destroy of the caller
+    # while the await is suspended destroys the frame first (`lsuspend_in_t`).
+    callable_type(
+        e,
+        x,
+        "lcall_t",
+        e.s("awaited call"),
+        [("new", ty(e)), ("resume", ty(e)), ("result", ty(e)), ("destroy", ty(e))],
+        lambda other: and_b(
+            e,
+            and_b(
+                e,
+                is_equal(e, xx(e), in_(e, "new"), acc(e, xx(e), other, "lcall_t_m", "new")),
+                is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lcall_t_m", "destroy")),
+            ),
+            and_b(
+                e,
+                is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lcall_t_m", "resume")),
+                is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lcall_t_m", "result")),
+            ),
+        ),
+        "lebinding",
+        [
+            e.let("new_v", empty(in_(e, "new"))),
+            e.let(
+                "here_v",
+                empty(
+                    e.mb.as_(
+                        mk(
+                            e,
+                            "lawait_in_t",
+                            p("resume", in_(e, "resume")),
+                            p("result", in_(e, "result")),
+                            p("destroy", in_(e, "destroy")),
+                        ),
+                        ty(e),
+                    )
+                ),
+            ),
             e.ret(
                 const_eval_in(
                     e,
                     xx(e),
                     loc(e),
                     e.stage(
-                        e.seq(
-                            e.let("fr", graft(e, a(e, "argument"))),
-                            e.mb.labeled(
-                                "aw",
-                                e.mb.loop(
-                                    e.seq(
-                                        e.if_only(
-                                            e.call(gv("resume_v"), e.v("fr")),
-                                            e.mb.return_label("aw"),
-                                        ),
-                                        e.call(gv("suspend_v"), e.tup()),
-                                    )
-                                ),
+                        e.mb.labeled(
+                            "__cw",
+                            e.seq(
+                                e.let("__cf", e.call(gv("new_v"), graft(e, a(e, "argument")))),
+                                e.mb.return_to("__cw", e.call(gv("here_v"), e.v("__cf"))),
                             ),
-                            e.ret(e.call(gv("result_v"), e.v("fr"))),
                         )
                     ),
                 )
             ),
         ],
-        exception_type=im0(e, "lfn", "throws", asp(e, xx(e), callee_fn_t(e, in_(e, "resume")), "lfn")),
+        exception_type=throws_of(in_(e, "resume")),
+    )
+    # `lco_in_t{fn}`: a coroutine's `new` or `init` (`fn`), refusing what a reference parameter would keep in the frame
+    # of the caller's: a reference the borrow checker tracks (values.atz's `escape_i` refuses) or the address of a
+    # place (an argument that is no reference: a local, a part of one). A frame by value can be spawned or stored,
+    # outliving what it borrows; `call` lends a borrow for the await instead. A reference without a root (a raw
+    # handle as a borrow) is kept as it is.
+    callable_type(
+        e,
+        x,
+        "lco_in_t",
+        e.s("coroutine frame constructor"),
+        [("fn", ty(e))],
+        lambda other: is_equal(e, xx(e), in_(e, "fn"), acc(e, xx(e), other, "lco_in_t_m", "fn")),
+        "lebinding",
+        [
+            e.let("ps", im0(e, "lfn", "params", asp(e, xx(e), callee_fn_t(e, in_(e, "fn")), "lfn"))),
+            e.let("elems", e.list_new(target_mb.cve_t(e))),
+            e.if_else(
+                e.eq(e.fld(e.v("ps"), "len"), e.int_of(1)),
+                e.push(e.v("elems"), a(e, "argument")),
+                e.seq(
+                    e.let("tk", target_mb.tuple_parts(e, xx(e), loc(e), a(e, "argument"))),
+                    e.if_only(
+                        e.fld(e.v("tk"), "is_some"),
+                        e.foreach(
+                            e.fld(e.v("tk"), "value"),
+                            "er",
+                            e.match_er(e.v("er"), "__ep", e.push(e.v("elems"), e.v("__ep")), e.seq()),
+                        ),
+                    ),
+                ),
+            ),
+            target_mb.gather_let(e, "__esc"),
+            count_let(e, "ei"),
+            e.foreach(
+                e.v("elems"),
+                "ec",
+                e.seq(
+                    e.if_only(
+                        and_b(
+                            e,
+                            e.mb.operator_lt(e.fld(e.v("ei"), "v"), e.fld(e.v("ps"), "len")),
+                            and_b(
+                                e,
+                                cve_has(e, e.v("ec")),
+                                target_mb.has_b(
+                                    e, xx(e), e.call_m(e.v("ps"), "get", e.fld(e.v("ei"), "v")), values_i("under_i")
+                                ),
+                            ),
+                        ),
+                        e.if_else(
+                            target_mb.has_b(e, xx(e), cve_type(e, e.v("ec")), values_i("escape_i")),
+                            e.match_er(
+                                bim(
+                                    e,
+                                    values_i("escape_i"),
+                                    "escape",
+                                    target_mb.lookup_v(e, xx(e), cve_type(e, e.v("ec")), values_i("escape_i")),
+                                    e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                ),
+                                "__eo",
+                                e.seq(),
+                                e.foreach(e.v("__eo"), "__ee", e.push(e.v("__esc"), e.v("__ee"))),
+                            ),
+                            # not a reference: the parameter would take the address of the caller's place
+                            e.if_only(
+                                e.not_(target_mb.has_b(e, xx(e), cve_type(e, e.v("ec")), values_i("under_i"))),
+                                e.seq(
+                                    *target_mb.err_push(
+                                        e,
+                                        "__esc",
+                                        e.cat(
+                                            e.s(
+                                                "borrow: a coroutine frame made by new or init can be spawned or"
+                                                " stored, so it cannot hold the address of the caller's "
+                                            ),
+                                            target_mb.ty_desc(e, cve_type(e, e.v("ec"))),
+                                            e.s(
+                                                ": await the coroutine in place (its call), which lends it for the"
+                                                " await"
+                                            ),
+                                        ),
+                                    )
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.incr(e.fld(e.v("ei"), "v")),
+                ),
+            ),
+            target_mb.fail_gathered(e, "__esc", target_mb.fail_ret(e)),
+            e.let("fn_v", empty(in_(e, "fn"))),
+            e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.call(gv("fn_v"), graft(e, a(e, "argument")))))),
+        ],
     )
 
     await_fn_def(e, x)
@@ -815,6 +1076,7 @@ def split_tail(e, rt):
                 p("allocas", allocas),
                 p("loc", loc_),
                 p("public", e.b(False)),
+                p("attrs", e.dstr("")),
             ),
         )
 
@@ -854,6 +1116,18 @@ def split_tail(e, rt):
             ),
             e.let(stv, fresh()),
             push(e, rout, load(e.v(stv), i32, e.v(stp))),
+        ]
+
+    def param_places(rout, sfx):
+        """Statements: onto `rout`, the registers the parameter stores (`pre`) define: the places of an aggregate
+        parameter's parts, addresses over its slot (which the prologue gives under its own name), that the body and
+        the glue use; `init` alone holds the stores."""
+        return [
+            e.foreach(
+                e.v("pre"),
+                "pp" + sfx,
+                e.if_only(e.fld(def_of(e.v("pp" + sfx)), "is_some"), push(e, rout, e.v("pp" + sfx))),
+            )
         ]
 
     def dispatch(rout, stv, lfinished, lstart, labels, ltrap, sfx):
@@ -1249,6 +1523,7 @@ def split_tail(e, rt):
         # resume: the field addresses, the dispatch, the body.
         e.let("rout", li._insts_new(e)),
         *prologue(e.v("rout"), ""),
+        *param_places(e.v("rout"), "r"),
         e.let("ldone", fresh_label()),
         e.let("l0", fresh_label()),
         e.let("ltrap", fresh_label()),
@@ -1363,6 +1638,7 @@ def split_tail(e, rt):
         # registers the glue reads loaded there, then the state -2; a finished frame needs nothing.
         e.let("dout", li._insts_new(e)),
         *prologue(e.v("dout"), "d"),
+        *param_places(e.v("dout"), "d"),
         e.let("lnothing", fresh_label()),
         e.let("l0d", fresh_label()),
         e.let("ltrapd", fresh_label()),
@@ -1526,6 +1802,163 @@ def split_tail(e, rt):
     ]
 
 
+# The functions a coroutine splits into, each a dependency of its own under `<sym>.<part>`.
+DEP_PARTS = ["init", "resume", "destroy", "result", "new"]
+# The parts storing their arguments in a frame (`lco_in_t`: no tracked borrow is kept there).
+CHECKED_PARTS = ["init", "new"]
+
+
+def co_result_t(e):
+    """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
+    throws and returns, where its body is."""
+    return e.rec(
+        p("frame_t", ty(e)),
+        *[p(part, e.mb.eval_value()) for part in DEP_PARTS],
+        p("await", e.mb.eval_value()),
+        p("call", e.mb.eval_value()),
+        p("throws", bool_t(e)),
+        p("returns", bool_t(e)),
+        p("loc", target_mb.loc_t(e)),
+    )
+
+
+def dep_defs(e, x):
+    """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
+    library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
+    into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
+    splits it; each of its five functions is a function dependency (`lfdep`) over its own cell holding that unit,
+    named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an
+    await, a frame allocation) links that unit and, through its needs, the frame type. The result is `coro_fn`'s
+    record (`co_result_t`); the body's compile errors are the module's (`fn_module_throws`)."""
+    li._fn_def(
+        e,
+        x,
+        "c_coro_dep",
+        e.rec(
+            p("name", str_(e)),
+            p("params", e.list_type(str_(e))),
+            p("ty", ty(e)),
+            p("body", e.mb.types_expr()),
+            p("sip", t(e, "lcell")),
+            p("fails", t(e, "lfails")),
+        ),
+        co_result_t(e),
+    )
+    target_mb.fn_module_throws(e, "c_coro_dep")
+
+    def part_sym(part):
+        return e.cat(e.v("sym"), e.s("." + part))
+
+    def part_name(part):
+        return e.cat(a(e, "name"), e.s("." + part))
+
+    def dep_of(part, params):
+        """Statements binding `d_<part>` to the dependency type over the unit `<sym>.<part>` and `v_<part>` to its
+        value."""
+        cid = "cid_" + part
+        cell = "cell_" + part
+        return [
+            e.let(cid, target_mb.fresh_unique(e)),
+            e.let(cell, target_mb.cell_new(e, "lcell", e.v(cid), part_name(part))),
+            e.foreach(
+                e.v("fs"),
+                "u_" + part,
+                e.if_else(
+                    e.eq(e.call_m(e.v("u_" + part), "sym", e.tup()), part_sym(part)),
+                    e.seq(e.call_m(e.v(cell), "set_unit", target_mb.obj_value(e, "lfunc", e.v("u_" + part))), e.seq()),
+                    e.seq(),
+                ),
+            ),
+            e.let(
+                "d_" + part,
+                mk(
+                    e,
+                    "lfdep",
+                    p("id", e.v(cid)),
+                    p("name", part_name(part)),
+                    p("sym", part_sym(part)),
+                    p("params", params),
+                    p("ty", e.fld(e.v("r"), part + "_t")),
+                    p("strict", e.b(False)),
+                    p("cell", e.v(cell)),
+                    p("sip", a(e, "sip")),
+                    p("fails", a(e, "fails")),
+                ),
+            ),
+            e.let("v_" + part, lower_wrap(e, e.v("d_" + part))),
+        ]
+
+    fn_impl(
+        e,
+        x,
+        "c_coro_dep",
+        body(
+            e,
+            e.let("fid", target_mb.fresh_unique(e)),
+            *li._mod_new_stmts(e, e.v("fid"), a(e, "sip")),
+            e.let("sym", target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
+            e.let(
+                "r",
+                module_must(
+                    e,
+                    e.call_m(
+                        e.v("m"),
+                        "coro_at",
+                        e.rec(p("sym", e.v("sym")), *[p(f, a(e, f)) for f in ["name", "params", "ty", "body"]]),
+                    ),
+                ),
+            ),
+            e.let("fs", e.call_m(e.v("m"), "funcs", e.tup())),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("fs"), "len"), e.int_of(len(DEP_PARTS)))),
+                e.mb.panic(e.s("c_coro_dep: a coroutine's builder holds its five units")),
+            ),
+            e.let("fr_params", e.list_new(str_(e), e.s("fr"))),
+            e.let("init_params", e.list_new(str_(e), e.s("fr"))),
+            e.foreach(a(e, "params"), "pn", push(e, e.v("init_params"), e.v("pn"))),
+            *dep_of("init", e.v("init_params")),
+            *dep_of("resume", e.v("fr_params")),
+            *dep_of("destroy", e.v("fr_params")),
+            *dep_of("result", e.v("fr_params")),
+            *dep_of("new", a(e, "params")),
+            e.ret(
+                e.rec(
+                    p("frame_t", e.fld(e.v("r"), "frame_t")),
+                    *[
+                        (
+                            p(part, lower_wrap(e, mk(e, "lco_in_t", p("fn", e.v("d_" + part)))))
+                            if part in CHECKED_PARTS
+                            else p(part, e.v("v_" + part))
+                        )
+                        for part in DEP_PARTS
+                    ],
+                    p(
+                        "await",
+                        lower_wrap(e, mk(e, "lawait_t", p("resume", e.v("d_resume")), p("result", e.v("d_result")))),
+                    ),
+                    p(
+                        "call",
+                        lower_wrap(
+                            e,
+                            mk(
+                                e,
+                                "lcall_t",
+                                p("new", e.v("d_new")),
+                                p("resume", e.v("d_resume")),
+                                p("result", e.v("d_result")),
+                                p("destroy", e.v("d_destroy")),
+                            ),
+                        ),
+                    ),
+                    p("throws", e.fld(e.v("r"), "throws")),
+                    p("returns", e.fld(e.v("r"), "returns")),
+                    p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
+                )
+            ),
+        ),
+    )
+
+
 def y_defs(e, y, exported, mod_t):
     """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
     await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
@@ -1545,18 +1978,7 @@ def y_defs(e, y, exported, mod_t):
             p("ty", ty(e)),
             p("body", e.mb.types_expr()),
         ),
-        e.rec(
-            p("frame_t", ty(e)),
-            p("init", e.mb.eval_value()),
-            p("resume", e.mb.eval_value()),
-            p("destroy", e.mb.eval_value()),
-            p("result", e.mb.eval_value()),
-            p("await", e.mb.eval_value()),
-            p("new", e.mb.eval_value()),
-            p("throws", bool_t(e)),
-            p("returns", bool_t(e)),
-            p("loc", target_mb.loc_t(e)),
-        ),
+        co_result_t(e),
     )
     fn_module_throws(e, "coro_fn")
     exported.append("coro_fn")
@@ -1568,6 +1990,10 @@ def y_defs(e, y, exported, mod_t):
             e.call(e.fld(e.lower_v("k"), "lt_global_new"), e.rec(p("ref", ref), p("base", base), p("mem", e.b(False)))),
             ty(e),
         )
+
+    def co_in(fn):
+        """Host expression: the checked `new`/`init` over the global `fn` (`lco_in_t`)."""
+        return lower_wrap(e, e.call(e.fld(e.lower_v("k"), "lco_in_t_new"), e.rec(p("fn", e.v(fn)))))
 
     fn_impl(
         e,
@@ -1602,11 +2028,11 @@ def y_defs(e, y, exported, mod_t):
             e.ret(
                 e.rec(
                     p("frame_t", e.fld(e.v("r"), "frame_t")),
-                    p("init", e.call(e.mb.eval_lower_empty(), e.v("init_g"))),
+                    p("init", co_in("init_g")),
                     p("resume", e.call(e.mb.eval_lower_empty(), e.v("resume_g"))),
                     p("destroy", e.call(e.mb.eval_lower_empty(), e.v("destroy_g"))),
                     p("result", e.call(e.mb.eval_lower_empty(), e.v("result_g"))),
-                    p("new", e.call(e.mb.eval_lower_empty(), e.v("new_g"))),
+                    p("new", co_in("new_g")),
                     p("throws", e.fld(e.v("r"), "throws")),
                     p("returns", e.fld(e.v("r"), "returns")),
                     p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
@@ -1617,6 +2043,21 @@ def y_defs(e, y, exported, mod_t):
                             e.call(
                                 e.fld(e.lower_v("k"), "lawait_t_new"),
                                 e.rec(p("resume", e.v("resume_g")), p("result", e.v("result_g"))),
+                            ),
+                        ),
+                    ),
+                    p(
+                        "call",
+                        lower_wrap(
+                            e,
+                            e.call(
+                                e.fld(e.lower_v("k"), "lcall_t_new"),
+                                e.rec(
+                                    p("new", e.v("new_g")),
+                                    p("resume", e.v("resume_g")),
+                                    p("result", e.v("result_g")),
+                                    p("destroy", e.v("destroy_g")),
+                                ),
                             ),
                         ),
                     ),

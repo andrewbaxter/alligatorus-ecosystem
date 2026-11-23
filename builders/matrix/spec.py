@@ -15,9 +15,9 @@ A check runs once per op assignment of the set it runs over (`assignments`), wit
                 whose fields are its methods (`S.m(x)` calls `m` on `x`); an implementation a value with
                 `new(inner)`
 
-A case's functions and declared types are defined once per type `t` a check uses them with. A negative case's checks and functions
-may have a rejected form (`bad`): each assignment of each of its checks makes one module that must fail to build,
-with every rejected form of the case in place of its accepted one; a module of the accepted forms (the case's
+A case's functions and declared types are defined once per type `t` a check uses them with. A negative case's checks and
+functions may have a rejected form (`bad`): each assignment of each of its checks makes one module that must fail to
+build, with every rejected form of the case in place of its accepted one; a module of the accepted forms (the case's
 twin) must pass, so a rejection can't come from anything but the rejected form."""
 
 from collections import namedtuple
@@ -432,9 +432,9 @@ def checks():
 
 
 def assignments(kit, over):
-    """The op assignments, lists of (op, type name or, for `k`, number), a check runs with on `kit` (its TYPES, and
-    BITS: the width of each numeric type, an integer's None when unbounded)."""
-    types = kit.TYPES
+    """The op assignments, lists of (op, type name or, for `k`, number), a check runs with on `kit` (a kits.Kit: its
+    `types`, and `bits`: the width of each numeric type, an integer's None when unbounded)."""
+    types = kit.types
     ints = types["int"] + types["uint"]
     floats = types["float"]
     if over == NUMERIC:
@@ -454,7 +454,7 @@ def assignments(kit, over):
         out = []
         for category, signed in [("int", True), ("uint", False)]:
             for n in types[category]:
-                bits = kit.BITS[n]
+                bits = kit.bits[n]
                 if bits is not None and bits <= 32:
                     out.append([("t", n), ("k", 2 ** (bits - 1 if signed else bits))])
         return out
@@ -493,9 +493,9 @@ def _holds(kit, d, s):
     """Whether the type `d` holds every value of the type `s` (an operation over the two widens to `d`): integers
     of one category, `s` no wider; floats, `s` no wider; an integer into a float of at least twice its width (its
     mantissa holds it: 16 bits into 32, 32 into 64)."""
-    types = kit.TYPES
+    types = kit.types
     floats = types["float"]
-    sb, db = kit.BITS[s], kit.BITS[d]
+    sb, db = kit.bits[s], kit.bits[d]
     if d in floats:
         return sb <= db if s in floats else sb is not None and 2 * sb <= db
     same = any(s in types[c] and d in types[c] for c in ["int", "uint"])

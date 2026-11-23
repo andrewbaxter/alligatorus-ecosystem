@@ -626,17 +626,23 @@ def param_case(L, ctx, path, scope, marker):
     )
 
 
-def field_case(L, ctx, path, scope, qualified):
-    """`qualified(v)`: the statements writing the table-qualified field `v` to `out`."""
+def outer_rev(L, ctx, name, *stmts):
+    """A loop over the context's outer scopes, innermost first, each bound as `name`, running `stmts`."""
     e = L.e
-    v = e.v("v")
-    b = L.mk("binding", p("id", e.fld(v, "field_id")), p("table_id", e.fld(v, "table_id")))
-    outer_rev = lambda name, *stmts: L.range_(
+    return L.range_(
         L.g(ctx, "outer_len"),
         name + "j",
         e.let(name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), e.v(name + "j")))),
         *stmts,
     )
+
+
+def field_case(L, ctx, path, scope, qualified):
+    """`qualified(v)`: the statements writing the table-qualified field `v` to `out`."""
+    e = L.e
+    v = e.v("v")
+    b = L.mk("binding", p("id", e.fld(v, "field_id")), p("table_id", e.fld(v, "table_id")))
+
     return e.seq(
         e.let("name", b),
         L.cell("found", L.call("scope_get", e.tup(scope, e.v("name")))),
@@ -645,6 +651,8 @@ def field_case(L, ctx, path, scope, qualified):
             e.mb.labeled(
                 "os",
                 outer_rev(
+                    L,
+                    ctx,
                     "osc",
                     e.match_of(
                         L.call("scope_get", e.tup(e.v("osc"), e.v("name"))),
@@ -713,6 +721,8 @@ def field_case(L, ctx, path, scope, qualified):
                                 e.mb.labeled(
                                     "os2",
                                     outer_rev(
+                                        L,
+                                        ctx,
                                         "osc2",
                                         L.each(
                                             L.g(e.v("osc2"), "entries"),
@@ -869,7 +879,7 @@ def prefix_case(L, ctx, path, scope, seg):
 
 def in_array_check(L, ctx, path):
     """`in` over an array: the element types `rt` of the array operand `rb` checked against `lb`'s."""
-    e, mb = L.e, L.mb
+    e = L.e
     return [
         e.let("rt", L.new_list("bt")),
         L.each(
@@ -895,7 +905,8 @@ def in_array_check(L, ctx, path):
 
 
 def in_set_check(L, ctx, path, mismatch):
-    """`in` over a list/subquery: `rb`'s types (`rt_`) checked against `lb`'s (`lt_`) whole or per row; `mismatch()` the error otherwise."""
+    """`in` over a list/subquery: `rb`'s types (`rt_`) checked against `lb`'s (`lt_`) whole or per row; `mismatch()` the
+    error otherwise."""
     e, mb = L.e, L.mb
     return [
         e.let("lt_", e.fld(e.v("lb"), "type")),
@@ -946,7 +957,8 @@ def in_set_check(L, ctx, path, mismatch):
 
 
 def chain_body(L, ctx, path, scope, v, simple_, wrap):
-    """An and/or chain `v`'s elements joined by the let `token` (`wrap(x, b)`: the SQL of the element `x` built as `b`), typed an optional-if-any bool."""
+    """An and/or chain `v`'s elements joined by the let `token` (`wrap(x, b)`: the SQL of the element `x` built as
+    `b`), typed an optional-if-any bool."""
     e = L.e
     return [
         e.let("out", tok(L)),

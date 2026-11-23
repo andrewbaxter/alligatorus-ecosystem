@@ -1,7 +1,7 @@
 """Shorthand builders over `Mb` shared by every ecosystem module."""
 
 from .mb import Mb
-from .registry import project_of
+from .registry import ARCH_OF, ARCH_X86_64, SYS_FILES, SYS_IMPORTERS, platform_of, resolve
 
 
 def p(key, value):
@@ -11,11 +11,21 @@ def p(key, value):
 
 class EcoMb:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
-    `import_local` uses to place other modules; None for a builder outside the registry.
+    `import_local` uses to place other modules, None for a builder outside the registry; `build` the build of the
+    module (registry.py: an architecture, a target triple, or None for a module importing no llvm target), whose
+    builds of other modules it imports. `arch` is the build's architecture (the llvm target's), `triple` the build
+    when it is a triple (its platform layer is what `import_platform` imports), else None. `builder` is the building
+    module's builder module (registry.py's name for it: what `SYS_IMPORTERS` admits to the sys-only modules), `name`
+    its registered name (which platform layer of its triple an app runs on: registry.py `platform_of`).
     """
 
-    def __init__(self, project=None):
+    def __init__(self, project, build, builder=None, name=None):
         self.project = project
+        self.builder = builder
+        self.name = name
+        self.build = build
+        self.triple = build if build in ARCH_OF else None
+        self.arch = ARCH_OF.get(build, build)
         self.fn_sigs = {}
         # The result type of each host function by name, and of those that fail (`target_mb.fn_fails`).
         self.fn_ret_types = {}
@@ -194,7 +204,8 @@ class EcoMb:
 
     def import_local(self, key, path):
         """Imports a local file: a registered module by its bare file name (its project's directory comes from the
-        registry, relative to this builder's project), or any other file by a path relative to this module's.
+        registry, relative to this builder's project; a module with several builds by its name, the build this module
+        imports: registry.py `resolve`), or any other file by a path relative to this module's.
         """
         return self.mb.field(
             self.mb.import_record([(self.mb.str(key), self.source_local(path))]),
@@ -202,19 +213,46 @@ class EcoMb:
         )
 
     def source_local(self, path):
-        try:
-            target = project_of(path)
-        except KeyError:
+        """The source of the local file `path` (`import_local`). A sys-only module (registry.py `SYS_FILES`) is
+        refused to every builder but the sys layers (`SYS_IMPORTERS`) by the imported file's name, whatever the
+        path's form (its bare registered name or a relative path to it): the gate is on the file, not on the
+        registration."""
+        file = path.rsplit("/", 1)[-1]
+        if file in SYS_FILES and (self.project, self.builder) not in SYS_IMPORTERS:
+            raise ValueError(
+                f"{self.project}.{self.builder} imports the sys-only module {file}: only the sys layers (registry.py "
+                "SYS_IMPORTERS) may"
+            )
+        registered = resolve(path, self.build)
+        if registered is None:
             return self.mb.source_local(self.mb.str(path))
         if self.project is None:
             raise ValueError("import of the module " + path + " from a builder with no project")
-        rel = path if target == self.project else "../" + target + "/" + path
+        target, file = registered
+        rel = file if target == self.project else "../" + target + "/" + file
         return self.mb.source_local(self.mb.str(rel))
+
+    def import_platform(self, key):
+        """Imports the platform layer this app runs on (registry.py `platform_of`: its triple's, or its test layer)."""
+        return self.import_local(key, platform_of(self.name, self.triple))
 
     def import_git(self, key, url, commit):
         entry = (
             self.mb.str(key),
             self.mb.source_git(self.mb.str(url), self.mb.str(commit)),
+        )
+        return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
+
+    def import_http(self, key, url, sha256):
+        """Imports the remote file at `url` whose SHA-256 digest is `sha256` (hex), under `key`."""
+        digest = bytes.fromhex(sha256)
+        hash_ = self.mb.call(
+            self.mb.builtin("source", "sha256"),
+            self.mb.call(self.mb.builtin("zbase32", "decode"), self.mb.str(_zbase32(digest))),
+        )
+        entry = (
+            self.mb.str(key),
+            self.mb.call(self.mb.builtin("source", "remote", "http"), self.mb.tuple([self.mb.str(url), hash_])),
         )
         return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
 
@@ -323,3 +361,45 @@ class EcoMb:
                 )
             )
         return self.mb.if_of(branches, self.opt_none(self.mb.types_aspect()))
+
+
+# z-base-32 (the compiler's `zbase32`): 5-bit groups, most significant first, the last group padded with zero bits.
+ZBASE32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
+
+
+def _zbase32(data):
+    out, buffer, bits = [], 0, 0
+    for b in data:
+        buffer = (buffer << 8) | b
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            out.append(ZBASE32[(buffer >> bits) & 31])
+    if bits > 0:
+        out.append(ZBASE32[(buffer << (5 - bits)) & 31])
+    return "".join(out)
+
+
+def sys_gate_check():
+    """The sys gate's self-check (`python3 -m builders --check`): a builder outside the sys layers is refused a sys-only
+    module by its registered name and by a relative path to its file alike (`source_local` raises), and a sys layer is
+    admitted either way. The builders named here are registry.py's: a test outside the memory project and the memory
+    surface itself."""
+    outsider = EcoMb("net", ARCH_X86_64, "socket_test", "socket-test.atz")
+    insider = EcoMb("memory", ARCH_X86_64, "lifetimes", "lifetimes.atz")
+    for path in [
+        "lifetimes-sys.atz",
+        "../memory/lifetimes-sys.atz",
+        "destructor-sys.atz",
+        "../memory/destructor-sys.atz",
+        "vec-llvm-sys.atz",
+        "../collections/vec-llvm-sys.atz",
+    ]:
+        try:
+            outsider.source_local(path)
+        except ValueError as err:
+            if "sys-only" not in str(err):
+                raise
+        else:
+            raise AssertionError(f"the sys gate admitted net.socket_test to {path}")
+        insider.source_local(path)

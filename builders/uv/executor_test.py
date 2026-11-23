@@ -5,17 +5,19 @@ tasks interleave: `ticker` prints `tick <i>` every 100 ms three times and sets a
 regular file) and a missing file (`fs_open` yields the owned file or the status; a file closes when dropped). The
 event is owned by `main` and cloned for each task that uses it. All print through the executor's stdout. The exit
 status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
-coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending: each must
-fail to compile."""
+coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending, ERR_BORROW
+spawns a coroutine handed a mutable borrow of a local of `main` (its frame by value, made by `new`, would hold the
+address of the local past it: refused there): each must fail to compile."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
 ERR_RET = "err_ret"
 ERR_THROW = "err_throw"
 ERR_PENDING = "err_pending"
+ERR_BORROW = "err_borrow"
 
 
 def module(e, mode=APP):
@@ -55,11 +57,21 @@ def module(e, mode=APP):
     def u64(n):
         return k.num(n, "t_u64")
 
+    def usize(n):
+        return k.num(n, "t_usize")
+
     def i32(n):
         return k.num(n, "t_i32")
 
     def open_(path, flags):
-        return io.open(k.cstr(path), flags, i32(0o644))
+        """The text dependency `path` opened (the text as an owned buffer bound for the call)."""
+        return e.mb.labeled(
+            "__op",
+            e.seq(
+                let("__opb", io.text_buf(path)),
+                e.mb.return_to("__op", io.open(v("__opb"), flags, i32(0o644))),
+            ),
+        )
 
     def must_open(name, path, flags):
         """Binds `name` to the file `path` opens; an error ends the run (a failed check, then a trap)."""
@@ -80,14 +92,13 @@ def module(e, mode=APP):
 
     ticker = e.seq(
         let("i", i32(0)),
-        let("line", io.ex("buf_new", u64(7))),
-        k.lib("c", "memcpy", k.cast(io.base(v("line")), "t_pv"), k.cast(k.cstr("s_tick"), "t_pv"), u64(7)),
+        let("line", io.text_buf("s_tick")),
         k.loop(
             "ticks",
             k.if_(k.eq(v("i"), v("n")), k.brk("ticks")),
             io.await_op(io.ex("sleep", u64(100))),
-            k.set(k.at(io.base(v("line")), 5), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
-            io.stdout_buf(v("line"), u64(0), u64(7)),
+            k.set(k.m(v("line"), "at", usize(5)), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
+            io.stdout(v("line"), usize(0), usize(7)),
             k.if_(k.eq(v("i"), e.n(0)), io.ex("event_set", v("ev"))),
             k.set(v("i"), k.add(v("i"), e.n(1))),
         ),
@@ -98,7 +109,7 @@ def module(e, mode=APP):
         check(k.eq(io.event_wait(v("ev")), e.n(0))),
         io.print_("s_woken"),
         let("sig", io.ex("signal", k.lof("uv", "sig_usr1"))),
-        k.lib("c", "raise", k.lof("uv", "sig_usr1")),
+        k.lib("c_linux", "raise", k.lof("uv", "sig_usr1")),
         check(k.eq(io.await_op(e.call(e.fld(v("sig"), "move"), e.tup())), k.lof("uv", "sig_usr1"))),
         io.print_("s_signal"),
     )
@@ -109,11 +120,11 @@ def module(e, mode=APP):
         io.await_op(io.ex("sleep", u64(150))),
         io.print_("s_mid"),
         e.seq(
-            must_open("wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))),
-            let(
-                "wrote",
-                io.fwrite(v("wf"), k.cstr("s_content"), u64(content_len), k.num(0, "t_i64")),
+            must_open(
+                "wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))
             ),
+            let("content", io.text_buf("s_content")),
+            let("wrote", io.fwrite(v("wf"), v("content"), usize(0), usize(content_len), k.num(0, "t_i64"))),
             check(k.eq(v("wrote"), e.n(content_len))),
         ),
         must_open("rf", "s_path", k.lof("uv", "o_rdonly")),
@@ -121,21 +132,21 @@ def module(e, mode=APP):
         *(
             [
                 # The buffer moved out while an operation filling it is pending: a compile error.
-                e.let("tmp", io.ex("buf_new", u64(8))),
+                e.let("tmp", io.ex("buf_new", usize(8))),
                 e.let(
                     "held",
-                    io.ex("fs_read", v("rf"), v("tmp"), u64(0), u64(8), k.num(0, "t_i64")),
+                    io.ex("fs_read", v("rf"), v("tmp"), usize(0), usize(8), k.num(0, "t_i64")),
                 ),
                 e.let("stolen", e.call(e.fld(v("tmp"), "move"), e.tup())),
             ]
             if mode == ERR_PENDING
             else []
         ),
-        let("buf", io.ex("buf_new", u64(64))),
-        let("got", io.fread(v("rf"), v("buf"), u64(0), u64(64), k.num(0, "t_i64"))),
+        let("buf", io.ex("buf_new", usize(64))),
+        let("got", io.fread(v("rf"), v("buf"), usize(0), usize(64), k.num(0, "t_i64"))),
         check(k.eq(v("got"), e.n(content_len))),
-        io.stdout_buf(v("buf"), u64(0), k.numc(v("got"), "t_u64")),
-        check(k.eq(io.fread(v("rf"), v("buf"), u64(0), u64(64), v("got")), e.n(0))),
+        io.stdout(v("buf"), usize(0), io.count(v("got"))),
+        check(k.eq(io.fread(v("rf"), v("buf"), usize(0), usize(64), v("got")), e.n(0))),
         # A directory is not a regular file; a missing file does not open.
         must_open("df", "s_dot", k.lof("uv", "o_rdonly")),
         check(k.eq(io.fstat(v("df")), k.lof("uv", "e_isdir"))),
@@ -164,21 +175,29 @@ def module(e, mode=APP):
         )
         tasks.coro(e, k, top, "bad", ["n"], "throw_fn_t", e.seq(e.call(k.lof("llvm", "throw"), v("n"))))
         spawns.append(tasks.spawn(e, k, "bad", i32(1)))
-    body = e.seq(
+    if mode == ERR_BORROW:
+        top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+        top.append(e.let("i32_mut", e.call(e.fld(v("lt"), "mut_type"), v("t_i32"))))
+        top.append(e.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))))
+        spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("q"))])
+    body = tasks.main_body(
+        e,
+        k,
         k.set(fails(), i32(0)),
         let("ev", io.ex("event_new", e.tup())),
         *spawns,
         let("left", io.ex("run", e.tup())),
-        e.ret(k.add(v("left"), fails())),
+        e.mb.return_to("main", k.add(v("left"), fails())),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -186,5 +205,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
     return top

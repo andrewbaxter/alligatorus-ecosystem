@@ -6,13 +6,12 @@ from ..target_mb import (
     a,
     body,
     cast_value,
-    code_none,
     const_eval_in,
     const_fn,
-    cv_of,
     cve_type,
     loc,
     ok_cve,
+    record_target,
     ret_m,
     unwrap_cve_m,
     xx,
@@ -102,7 +101,7 @@ def object_lets(e, graph, type_handle, field_value, empty):
             xx(e),
             loc(e),
             e.call_m(graph, "type", type_handle),
-            cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+            record_target(e, e.v("fields")),
         ),
     )
     made = (

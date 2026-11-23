@@ -1,5 +1,5 @@
 """themodel-llvm.atz: a model's data structures on the llvm target (llvm-ir-22.atz), over the llvm collection
-libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz) and destructor.atz.
+libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz, box-llvm.atz).
 
 `build(model)` is the constant function making a finished themodel.atz model's types (`model` a constant: lowered
 into the caller's code) and yielding a graph (an object, a constant the caller lowers into the code it makes). Its
@@ -15,19 +15,18 @@ and `u8`..`u64` for ints by signedness and width; `f32`/`f64` for floats; for st
 option-llvm.atz's option of the element; for maps map-llvm.atz's owned map (its key type must have values.atz's
 hash and eq aspects); for named refs the declared type, or its box. Collection types are made once per ref text.
 
-Recursion: a type reached again while it is being implemented (it holds itself by value: directly, or through
-other types, options, lists or maps) is boxed, and every named ref to it (`type_of`, so every field, payload,
-option, list and map element naming it) is then its box: an owned pointer (destructor.atz over `ptr(T)`) to a heap
-block holding one value of the type, which the owner's drop destroys (the value taken out and dropped, the block
-freed). Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
-implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`; `A{b: option(B)}`,
-`B{a: option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
+Recursion: a type reached again while it is being implemented (it holds itself by value: directly, or through other
+types, options, lists or maps) is boxed, and every named ref to it (`type_of`, so every field, payload, option, list and
+map element naming it) is then its box: box-llvm.atz's owned box of one value of the type (declared when the type is
+first reached busy, `h_declare`, and defined once it is implemented, `h_define`), whose drop drops the value and frees
+the block. Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
+implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`; `A{b: option(B)}`, `B{a:
+option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
 `g.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `g.boxed(handle)` says
-whether named refs to it are boxed, `g.box(handle)` is the `boxinfo` of a boxed type (`type()` the owned pointer
-type, `own()` its adopting type, `ref()`/`mut()` its borrows, `raw()` the plain `ptr(T)`, whose `at(0)` is the
-value's place: `b.at(0).value`); the pointee is the type's memory form: the record, or a union's declared view (an
-owned union's under). `box((g, handle, value))` is the constant function moving `value` into a fresh block and
-yielding the box (owned); it is a compile error for a type that is not boxed.
+whether named refs to it are boxed, `g.box(handle)` is the declared box of a boxed type (box-llvm.atz's `bdecl`:
+`type()` the box, `ref()`/`mut()` its borrows); a box's `get()` is the value's place (`b.get().value`), as the type's
+memory form: the record, or a union's declared view (an owned union's under). `box((g, handle, value))` is the
+constant function moving `value` into a fresh box (owned); it is a compile error for a type that is not boxed.
 
 A struct with no fields is a declared record with no fields (`{}`): llvm-ir refuses a record literal cast to it (an
 empty composite has no llvm value), so its value is `values.zero(g.type(handle))` (values.atz; the aggregate's
@@ -55,28 +54,22 @@ themodel-dynamic.atz's (for naming the type of a value where no type expression 
 A model this target cannot express (a map whose key has no hash or eq) is a compile error of the `build` call.
 
 Staging: a definition set function's body is host code one stage below the module (`_lib` lowers a module binding
-into it); the target bodies it stages (a box's destroy, `box`'s block) are two below (`BODY_MOD`), one below the
-host locals.
+into it).
 """
 
 from .. import target_mb as tm
-from ..core import values
 from ..eco_mb import p
-from ..memory import destructor
+from ..memory import box
 from ..target_mb import (
     Fail,
-    TargetKind,
     a,
     body,
     const_arg,
     const_eval_in,
     const_fn,
-    conv,
     err_cve,
-    errs_t,
     fail_err,
     fail_errs,
-    fn_type_of,
     graft,
     hf_rec,
     loc,
@@ -90,7 +83,6 @@ from ..target_mb import (
     t,
     unwrap_cve_m,
     unwrap_m,
-    up,
     xx,
 )
 from . import gen, themodel
@@ -98,9 +90,6 @@ from . import gen, themodel
 FILE = "themodel-llvm.atz"
 LLVM_FILE = "llvm-ir-22.atz"
 LIBS = [("vec", "vec-llvm.atz"), ("option", "option-llvm.atz"), ("union", "union-llvm.atz"), ("map", "map-llvm.atz")]
-TG = TargetKind("llvm")
-# a target body staged in a set function's host body: two stages below the module
-BODY_MOD = 2
 
 INT_TYPES = {(True, 8): "i8", (True, 16): "i16", (True, 32): "i32", (True, 64): "i64"}
 INT_TYPES.update({(False, 8): "u8", (False, 16): "u16", (False, 32): "u32", (False, 64): "u64"})
@@ -113,10 +102,8 @@ FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box
 INFOS = {
     "vecinfo": [
         ("type", "eval_type"),
-        ("own", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
-        ("raw", "eval_type"),
         ("new", "types_lower_empty"),
     ],
     "optinfo": [
@@ -129,18 +116,9 @@ INFOS = {
     ],
     "mapinfo": [
         ("type", "eval_type"),
-        ("own", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
-        ("raw", "eval_type"),
         ("new", "types_lower_empty"),
-    ],
-    "boxinfo": [
-        ("type", "eval_type"),
-        ("own", "eval_type"),
-        ("ref", "eval_type"),
-        ("mut", "eval_type"),
-        ("raw", "eval_type"),
     ],
 }
 
@@ -153,16 +131,17 @@ COLLECTIONS = [
     ("map_of", "maps", "map", ["key", "value"], "map", "mapinfo"),
 ]
 
-# The graph's maps: name, key type, value type (builder names on `e.mb`, or an info object). `done` and `busy` are
-# sets of handle ids (the host has no set type: a map to a constant one).
+# The graph's maps: name, key type, value type (builder names on `e.mb`, an info object, or `bdecl`: box-llvm.atz's
+# declared box). `done` and `busy` are sets of handle ids (the host has no set type: a map to a constant one); `boxes`
+# holds the boxed types' declared boxes, `box_news` their constructors once the types are implemented.
 GRAPH_MAPS = [
     ("types", "types_constkey", "eval_type"),
     ("unions", "types_constkey", "eval_type"),
     ("ctors", "types_constkey", "types_lower_empty"),
     ("done", "types_constkey", "types_int_box"),
     ("busy", "types_constkey", "types_int_box"),
-    ("boxes", "types_constkey", "boxinfo"),
-    ("box_destroys", "types_constkey", "eval_value"),
+    ("boxes", "types_constkey", "bdecl"),
+    ("box_news", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
     ("lists", "types_string", "vecinfo"),
     ("options", "types_string", "optinfo"),
@@ -193,9 +172,11 @@ def _ty(e, name):
 
 
 def _mb_t(e, name):
-    """A builder type by its `e.mb` name, or an info object's type (at module level)."""
+    """A builder type by its `e.mb` name, an info object's type or `bdecl` (at module level)."""
     if name in INFOS:
         return t(e, name)
+    if name == "bdecl":
+        return e.v("bdecl_t")
     return getattr(e.mb, name)()
 
 
@@ -203,6 +184,8 @@ def _lmb_t(e, name):
     """`_mb_t` in a body."""
     if name in INFOS:
         return lt(e, name)
+    if name == "bdecl":
+        return e.lower(e.v("bdecl_t"))
     return getattr(e.mb, name)()
 
 
@@ -289,7 +272,7 @@ def _graph_obj(e, top):
         "graph",
         "box",
         _tm(e, "handle", "type"),
-        t(e, "boxinfo"),
+        e.v("bdecl_t"),
         gen.map_lookup(
             e,
             _in(e, "boxes"),
@@ -549,9 +532,9 @@ def _handle_arg_t(e):
 
 
 def _box_of(e, top):
-    """`box_of({xx, loc, graph, handle})`: the `boxinfo` of the type `handle` (made once): the owned pointer to its
-    memory form (the type as declared: a record, or a union's view), whose destroy dependency is declared here and
-    given its body when the type is implemented (`implement`), where its final type is known."""
+    """`box_of({xx, loc, graph, handle})`: the declared box (box-llvm.atz's `h_declare`, made once) of the type
+    `handle`'s memory form (the type as declared: a record, or a union's view); `implement` defines it once the type is
+    implemented (`h_define`, over its final type)."""
     g = a(e, "graph")
     h = a(e, "handle")
     hid = _key(e, e.call_m0(h, "id"))
@@ -561,47 +544,18 @@ def _box_of(e, top):
         "themodel_llvm",
         "box_of",
         _handle_arg_t(e),
-        t(e, "boxinfo"),
+        e.v("bdecl_t"),
         e.seq(
             e.let("__hk", hid),
             e.if_only(
                 e.call_m(_gmap(e, g, "boxes"), "has", e.v("__hk")),
                 e.ret(e.call_m(_gmap(e, g, "boxes"), "get", e.v("__hk"))),
             ),
-            e.let("__pt", e.call(_lib(e, "h_ptr"), e.call_m(g, "type", h))),
-            e.let("__dt", fn_type_of(e, e.lower(e.v("lib")), [e.v("__pt")], e.lower(e.v("void")))),
-            e.let(
-                "__dd",
-                e.call(
-                    _lib(e, "h_func_declare"),
-                    e.rec(
-                        p("name", e.cat(e.s("box_"), e.call_m0(h, "name"), e.s("_destroy"))),
-                        p("params", e.list_new(e.mb.types_string(), e.s("p"))),
-                        p("ty", e.v("__dt")),
-                    ),
-                ),
-            ),
-            e.let(
-                "__ow",
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "owned_of")),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("under", e.v("__pt")),
-                        p("destroy", e.stage(e.call(e.lower(e.v("__dd")), e.v("self")))),
-                    ),
-                ),
-            ),
             e.let(
                 "__new",
-                e.call(
-                    e.lower(e.fld(e.v("boxinfo"), "new")),
-                    e.rec(*[p(f, e.fld(e.v("__ow"), f)) for f in ["type", "own", "ref", "mut"]], p("raw", e.v("__pt"))),
-                ),
+                hf_rec(e, "box_declare", p("xx", xx(e)), p("loc", loc(e)), p("elem", e.call_m(g, "type", h))),
             ),
             e.call_m(_gmap(e, g, "boxes"), "put", e.tup(e.v("__hk"), e.v("__new"))),
-            e.call_m(_gmap(e, g, "box_destroys"), "put", e.tup(e.v("__hk"), e.v("__dd"))),
             e.ret(e.v("__new")),
         ),
         fails=True,
@@ -609,15 +563,10 @@ def _box_of(e, top):
     )
 
 
-def _ptr_cast(e, value, to):
-    """`value` as the pointer type `to`, in a target body (`ptr_cast` the module's binding)."""
-    return conv(e, up(e, e.v("ptr_cast"), BODY_MOD), value, to)
-
-
 def _implement(e, top):
     """`implement({xx, loc, graph, handle})`: implements the declared type `handle` (once) after every type its fields
     or payloads hold by value; a type reached again while it is being implemented is boxed (`box_of`): its holder
-    gets the box from `type_of`. A boxed type's destroy dependency gets its body once the type is implemented."""
+    gets the box from `type_of`. A boxed type's box is defined once the type is implemented."""
     g = a(e, "graph")
     h = a(e, "handle")
     hid = _key(e, e.call_m0(h, "id"))
@@ -705,45 +654,20 @@ def _implement(e, top):
             ),
         ),
     ]
-    # The box's destroy: the value taken out of the block as the final type (its drop runs when the inner block
-    # ends), then the block freed. `h_func_impl` throws its misuse to module-level code: caught, it leaves as this
-    # function's error result.
-    p_final = _ptr_cast(e, e.v("p"), e.lower(e.v("__pf")))
+    # the box defined over the final type (its drop drops the value as that type), its constructor kept for `box`
     box_impl = [
-        e.let("__pf", e.call(_lib(e, "h_ptr"), e.call_m(g, "type", h))),
-        e.mb.try_catch_finally(
-            e.seq(
-                e.let(
-                    "__di",
-                    e.call(
-                        _lib(e, "h_func_impl"),
-                        e.rec(
-                            p("dep", e.call_m(_gmap(e, g, "box_destroys"), "get", hid)),
-                            p(
-                                "body",
-                                e.stage(
-                                    e.seq(
-                                        e.seq(
-                                            e.let(
-                                                "__t",
-                                                e.call(
-                                                    up(e, e.fld(e.v("values"), "elem_take"), BODY_MOD),
-                                                    tm.ptr_at(e, p_final, e.n(0)),
-                                                ),
-                                            )
-                                        ),
-                                        TG.free(e, _ptr_cast(e, e.v("p"), up(e, e.v("pv"), BODY_MOD)), BODY_MOD),
-                                    )
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                e.seq(),
+        e.let(
+            "__bn",
+            hf_rec(
+                e,
+                "box_define",
+                p("xx", xx(e)),
+                p("loc", loc(e)),
+                p("decl", e.call_m(_gmap(e, g, "boxes"), "get", hid)),
+                p("elem", e.call_m(g, "type", h)),
             ),
-            ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
-            None,
         ),
+        e.call_m(_gmap(e, g, "box_news"), "put", e.tup(hid, e.v("__bn"))),
     ]
     set_func(
         e,
@@ -900,8 +824,8 @@ def _build(e, top):
 
 
 def _box(e, top):
-    """`box((g, handle, value))`: `value` moved into a fresh heap block of the type's size (libc's malloc; a failed
-    allocation traps), as the type's box (owned); a type that is not boxed is a compile error."""
+    """`box((g, handle, value))`: `value` moved into a fresh box of the type (its box's `new`: box-llvm.atz), owned; a
+    type that is not boxed is a compile error."""
     label = "themodel_llvm.box"
     g = e.v("__g")
     const_fn(
@@ -938,33 +862,8 @@ def _box(e, top):
                     ),
                 ),
             ),
-            e.let("__bi", e.call_m(_gmap(e, g, "boxes"), "get", e.v("__hk"))),
-            e.let("__ft", e.call_m(g, "type", e.v("__h"))),
-            e.let("__pf", e.call(_lib(e, "h_ptr"), e.v("__ft"))),
-            *tm.layout_of(e, label, e.v("__ft"), "__sz", "size_i", "size", "size"),
-            e.ret(
-                const_eval_in(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.stage(
-                        e.mb.labeled(
-                            "b",
-                            e.seq(
-                                e.let(
-                                    "__p",
-                                    _ptr_cast(e, TG.malloc(e, e.lower(e.v("__sz")), BODY_MOD), e.lower(e.v("__pf"))),
-                                ),
-                                e.call(
-                                    up(e, e.fld(e.v("values"), "elem_put"), BODY_MOD),
-                                    e.tup(tm.ptr_at(e, e.v("__p"), e.n(0)), graft(e, e.v("__v"))),
-                                ),
-                                e.mb.return_to("b", e.mb.as_(e.v("__p"), e.lower(e.call_m0(e.v("__bi"), "own")))),
-                            ),
-                        )
-                    ),
-                )
-            ),
+            e.let("__nw", e.call_m(_gmap(e, g, "box_news"), "get", e.v("__hk"))),
+            e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.call(e.lower(e.v("__nw")), graft(e, e.v("__v")))))),
         ),
     )
 
@@ -1008,15 +907,16 @@ def module(e):
     top = []
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("lib", e.import_local("llvm", LLVM_FILE)))
-    top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    top.append(e.let("values", e.import_local("values", values.FILE)))
     for name, file_ in LIBS:
         top.append(e.let(name, e.import_local(name, file_)))
-    # the pointer pieces the boxes' blocks need (`TargetKind`'s names)
-    for name in ["void", "i64", "ptr_cast", "ptr_to_int"]:
-        top.append(e.let(name, e.fld(e.v("lib"), name)))
-    top.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
+    # the boxes: box-llvm.atz's declared boxes (the failing host functions' results are unwrapped here as the module's
+    # own are)
+    top.append(e.let("box", e.import_local("box", box.FILES[box.BOX])))
+    top.append(e.let("bdecl_t", e.fld(e.v("box"), "bdecl", "type")))
+    for name in ["declare", "define"]:
+        top.append(e.let("box_" + name, e.fld(e.v("box"), "h_" + name)))
+    tm.fails_imported(e, "box_declare", e.v("bdecl_t"))
+    tm.fails_imported(e, "box_define", e.mb.eval_value())
     gen.typeof_fn(e, top, "themodel_llvm")
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())

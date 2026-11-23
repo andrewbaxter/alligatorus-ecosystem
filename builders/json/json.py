@@ -2,7 +2,7 @@
 
 Every export is a const function: called from inside a target function body with a record of ops, values of the
 caller's target, it stages the json code over those ops in the caller's context, so the code it produces belongs
-to whatever target the caller builds for. json-wasm.atz and json-llvm.atz call them once per module, inside the
+to whatever target the caller builds for. json-llvm.atz calls them once per module, inside the
 functions they define, so an app gets one parser and one writer function per reader or sink; nothing here is
 staged per use.
 
@@ -10,6 +10,7 @@ staged per use.
 reader and yields the event for it. The ops:
 
     int                        the target's int type
+    size                       the target's size type: the lengths of and indices into byte buffers
     read                       (ctx) -> int: the next byte of input, or a negative int at its end
     event                      the event constructors (per-target union): end, error, null, bool, number,
                                string, key, object_begin, object_end, array_begin, array_end
@@ -22,8 +23,8 @@ reader and yields the event for it. The ops:
     p.data                     a byte buffer (below): the current token's content
     p.stack                    a byte buffer: one byte per open container (1 object, 0 array)
 
-A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop()`, `len() -> int`,
-`at(i) -> int` and `slice()`, the buffer's bytes as the target's payload for `number`, `string` and `key`.
+A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop()`, `len() -> size`,
+`at(i) -> int` (i a size) and `slice()`, the buffer's bytes as the target's payload for `number`, `string` and `key`.
 
 `next` returns `end` once the document is complete (and at every call after), `error(code)` when the document is
 malformed (and at every call after; the codes are 1 unexpected byte, 2 unexpected end of input, 4 data after the
@@ -39,9 +40,10 @@ value and never touched again by the caller):
     write_null          {write, w}
     write_bool          {write, w, value}       value: the target's boolean
     write_int           {write, w, int, value}  int: the target's int type
-    write_number        {write, w, int, s}      s: the raw bytes of a number (a byte view: len() and at(i))
-    write_string        {write, w, int, s}      s: utf-8 bytes, escaped as json needs
-    write_key           {write, w, int, s}      an object key, with its colon
+    write_number        {write, w, int, size, s}  s: the raw bytes of a number (a byte view: len() -> size and
+                                                  at(i: size) -> int)
+    write_string        {write, w, int, size, s}  s: utf-8 bytes, escaped as json needs
+    write_key           {write, w, int, size, s}  an object key, with its colon
     write_object_begin, write_object_end, write_array_begin, write_array_end   {write, w}
 """
 
@@ -111,7 +113,7 @@ EVENTS = [
     "array_end",
 ]
 
-NEXT_OPS = ["int", "read", "event", "p"]
+NEXT_OPS = ["int", "size", "read", "event", "p"]
 
 WRITE_OPS = ["write", "w"]
 
@@ -342,7 +344,7 @@ def _stack_len(e):
 
 def _stack_top(e):
     """The kind of the innermost container."""
-    return e.call(e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), _int(e, 1)))
+    return e.call(e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), _size(e, 1)))
 
 
 def _stack_pop(e):
@@ -750,6 +752,11 @@ def _int(e, value):
     return e.mb.as_(e.n(value), _op(e, "int"))
 
 
+def _size(e, value):
+    """A number literal as the target's size."""
+    return e.mb.as_(e.n(value), _op(e, "size"))
+
+
 def _write_int(e):
     """The decimal digits of `value`, most significant first, found by a power of ten below it: by integer division,
     so for a target whose int divides as integers (a js number does not: a js writer writes its numbers' own text)."""
@@ -819,14 +826,14 @@ def _each_byte(e, label, then):
     """`then` for each byte `b` of the slice `s`."""
     return e.seq(
         e.let("n", e.call(e.fld(_op(e, "s"), "len"), e.tup())),
-        e.let("i", _int(e, 0)),
+        e.let("i", _size(e, 0)),
         _loop(
             e,
             label,
             e.if_only(e.mb.operator_ge(e.v("i"), e.v("n")), _break(e, label)),
             e.let("b", e.call(e.fld(_op(e, "s"), "at"), e.v("i"))),
             then,
-            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), _int(e, 1))),
+            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), _size(e, 1))),
         ),
     )
 
@@ -858,9 +865,9 @@ def module(e):
         ("write_null", WRITE_OPS, lambda: _write_literal(e, "null")),
         ("write_bool", WRITE_OPS + ["value"], lambda: _write_bool(e)),
         ("write_int", WRITE_OPS + ["int", "value"], lambda: _write_int(e)),
-        ("write_number", WRITE_OPS + ["int", "s"], lambda: _write_number(e)),
-        ("write_string", WRITE_OPS + ["int", "s"], lambda: _write_string(e, False)),
-        ("write_key", WRITE_OPS + ["int", "s"], lambda: _write_string(e, True)),
+        ("write_number", WRITE_OPS + ["int", "size", "s"], lambda: _write_number(e)),
+        ("write_string", WRITE_OPS + ["int", "size", "s"], lambda: _write_string(e, False)),
+        ("write_key", WRITE_OPS + ["int", "size", "s"], lambda: _write_string(e, True)),
         ("write_object_begin", WRITE_OPS, lambda: e.seq(_sep(e), _w(e, "{"), _pending(e, 0))),
         ("write_object_end", WRITE_OPS, lambda: e.seq(_w(e, "}"), _pending(e, 1))),
         ("write_array_begin", WRITE_OPS, lambda: e.seq(_sep(e), _w(e, "["), _pending(e, 0))),

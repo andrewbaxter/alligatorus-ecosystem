@@ -1,25 +1,33 @@
-"""json-two-wasi.atz / json-two-libc.atz: apps parsing two documents at once through one parser definition, one
-per target from this builder.
+"""json-two.atz: an llvm app parsing two documents at once through one parser definition (built for Linux
+and WASI: json-two-x86_64-unknown-linux-gnu.atz, json-two-wasm32-unknown-wasi.atz).
 
-Two parsers read two embedded documents through json-<target>.atz's slice reader, their `next` calls
-interleaved, and two writers collect compact json into two byte vecs through its vec sink; the app then prints
-the vecs, one document per line. The module holds one `next` for the reader and one of each writer piece for the
-sink, shared by both parsers and both writers.
+Two parsers read two embedded documents (each copied into a byte vec) through json-llvm.atz's `bytes_parser`,
+their `next` calls interleaved, and two writers (`vec_writer`) collect compact json into the byte vecs they own; the
+app then takes the vecs out of the writers (`into`, consuming them) and prints them, one document per line. The
+module holds one `next` for the parser and one of each writer piece, shared by both parsers and both writers.
 """
 
-from .. import target_mb as tm
-
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import fn_const_type, int_as
-from ..wasm.wat import bind_types
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "json-two-wasi.atz", LLVM: "json-two-libc.atz"}
-
+PIECES = [
+    "null",
+    "bool",
+    "int",
+    "number",
+    "string",
+    "key",
+    "object_begin",
+    "object_end",
+    "array_begin",
+    "array_end",
+]
+# ERR_<step> builds one step that must fail to compile: a parser carried out of the block holding its text
+# (`parser_escape`: the text drops while the parser's loan on it lives), the text changed while a parser over it lives
+# (`text_mut`), a byte vec used after it moved into a writer (`writer_moved`), and a writer used after `into` consumed
+# it (`writer_into`).
+ERR_STEPS = ["parser_escape", "text_mut", "writer_moved", "writer_into"]
 DOCS = ['{"a": [1, 2, 3], "b": "x"}', '[true, null, {"k": "v"}, -5.5e1]']
-EXPECTED = '{"a":[1,2,3],"b":"x"}\n[true,null,{"k":"v"},-5.5e1]\n'
 
 
 def _lo(e, name):
@@ -31,69 +39,80 @@ def _byte(e, b):
     return int_as(e, b, _lo(e, "t_u8"))
 
 
-def _json_lets(e, top, lib_file, vec_file, t_u8):
-    """The parser over the slice reader, the writer over the vec sink, and the byte vec type."""
+def _json_lets(e, top, lib_file, vec_file, slice_file, t_u8):
+    """The parser over a byte vec and the writer into one, the byte vec type and the byte slice constructor."""
     top.append(e.let("json", e.import_local("json", lib_file)))
     top.append(e.let("vec", e.import_local("vec", vec_file)))
+    top.append(e.let("slice", e.import_local("slice", slice_file)))
     top.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v(t_u8))))
-    for f in ["type", "own", "new"]:
-        top.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
-    top.append(e.let("sr", e.fld(e.v("json"), "slice_reader")))
-    for f in ["read", "new", "free"]:
-        top.append(e.let("sr_" + f, e.fld(e.v("sr"), f)))
-    top.append(e.let("vw_write", e.fld(e.fld(e.v("json"), "vec_writer"), "write")))
-    top.append(
-        e.let(
-            "jp",
-            e.call(
-                e.fld(e.v("json"), "parser"),
-                e.rec(e.p("name", e.s("slice")), e.p("read", e.v("sr_read"))),
-            ),
+    top.append(e.let("bytes_new", e.fld(e.v("bytes"), "new")))
+    top.append(e.let("bytes_of", e.fld(e.call(e.fld(e.v("slice"), "type"), e.v(t_u8)), "of")))
+    for f in ["new", "next"]:
+        top.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
+    for f in ["new", "into"] + PIECES:
+        top.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
+
+
+def _err_step(e, err, doc):
+    """The step of ERR_STEPS `err` (must fail to compile) over the document `doc` (a (pointer, length) pair)."""
+
+    def call(name, *args):
+        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def text(name):
+        return [
+            e.let(name, call("bytes_new", e.tup())),
+            e.call(e.fld(e.v(name), "extend"), e.mb.as_(e.tup(*doc), _lo(e, "bytes_of"))),
+        ]
+
+    if err == "parser_escape":
+        return e.let(
+            "pe",
+            e.mb.labeled("lb", e.seq(*text("t"), e.mb.return_to("lb", call("jp_new", e.v("t"))))),
         )
-    )
-    for f in ["type", "own", "new"]:
-        top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
-    top.append(
-        e.let(
-            "jw",
-            e.call(
-                e.fld(e.v("json"), "writer"),
-                e.rec(e.p("name", e.s("vec")), e.p("write", e.v("vw_write"))),
-            ),
+    if err == "text_mut":
+        return e.seq(*text("t"), e.let("pt", call("jp_new", e.v("t"))), e.call(e.fld(e.v("t"), "clear"), e.tup()))
+    if err == "writer_moved":
+        return e.seq(
+            e.let("b", call("bytes_new", e.tup())),
+            e.let("wb", call("jw_new", e.v("b"))),
+            e.call(e.fld(e.v("b"), "clear"), e.tup()),
         )
-    )
-    for f in ["type", "own", "new"]:
-        top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
+    if err == "writer_into":
+        return e.seq(
+            e.let("wb", call("jw_new", call("bytes_new", e.tup()))),
+            e.let("b", call("jw_into", e.v("wb"))),
+            call("jw_null", e.v("wb")),
+        )
+    raise AssertionError(err)
 
 
-def _text(e, name):
-    """The `(ptr(u8), int)` of the text dependency `name` (a module-level binding), in a body."""
-    d = e.call(e.lower(e.v(name)), e.tup())
-    return e.mb.field(d, e.n(0)), e.mb.field(d, e.n(1))
-
-
-def _body(e, docs, write_byte, t_i32):
-    """The interleaved parse of the two documents into two vecs, then the vecs to stdout."""
+def _body(e, docs, write_byte, t_i32, err=None):
+    """The interleaved parse of the two documents into two vecs, then the vecs to stdout; with `err`, the error step
+    first."""
 
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def call(name, *args):
+        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
 
     def step(i):
         """One event of document `i` into its writer; `done<i>` set at the end (an error is reported there too)."""
         w = f"w{i}"
 
         def piece(name, *args):
-            return e.p(name, method(w, name, *args) if args else method(w, name, e.tup()))
+            return e.p(name, call("jw_" + name, e.v(w), *args))
 
         return e.match_of(
-            method(f"p{i}", "next", e.tup()),
+            call("jp_next", e.v(f"p{i}")),
             "ev",
             None,
             e.p("end", e.mb.set(e.v(f"done{i}"), e.n(1))),
             e.p(
                 "error",
                 e.seq(
-                    method(w, "int", e.mb.operator_sub(e.n(0), e.v("ev"))),
+                    call("jw_int", e.v(w), e.mb.operator_sub(e.n(0), e.v("ev"))),
                     e.mb.set(e.v(f"done{i}"), e.n(1)),
                 ),
             ),
@@ -111,7 +130,7 @@ def _body(e, docs, write_byte, t_i32):
     def print_vec(i):
         return e.seq(
             e.let("n", e.fld(e.v(f"v{i}p"), "len")),
-            e.let("j", e.mb.as_(e.n(0), _lo(e, t_i32))),
+            e.let("j", e.mb.as_(e.n(0), _lo(e, "t_usize"))),
             e.mb.labeled(
                 "out",
                 e.mb.loop(
@@ -128,18 +147,14 @@ def _body(e, docs, write_byte, t_i32):
             write_byte(e.n(ord("\n"))),
         )
 
-    parts = []
+    parts = [] if err is None else [_err_step(e, err, docs[0])]
     for i, (doc_ptr, doc_len) in enumerate(docs):
-        parts.append(e.let(f"r{i}", e.call(_lo(e, "sr_new"), e.tup(doc_ptr, doc_len))))
-        parts.append(e.let(f"p{i}", e.call(_lo(e, "jp_new"), e.v(f"r{i}"))))
-        parts.append(e.let(f"v{i}p", e.call(_lo(e, "bytes_new"), e.tup())))
-        # the writer keeps the buffer's raw pointer; the buffer's binding outlives it
-        parts.append(
-            e.let(
-                f"w{i}",
-                e.call(_lo(e, "jw_new"), e.call(e.fld(e.v(f"v{i}p"), "raw"), e.tup())),
-            )
-        )
+        # the document copied into a byte vec the parser borrows (shared) while it lives
+        parts.append(e.let(f"r{i}", call("bytes_new", e.tup())))
+        parts.append(method(f"r{i}", "extend", e.mb.as_(e.tup(doc_ptr, doc_len), _lo(e, "bytes_of"))))
+        parts.append(e.let(f"p{i}", call("jp_new", e.v(f"r{i}"))))
+        # the writer owns the byte vec it writes into until `into` takes it back at the end
+        parts.append(e.let(f"w{i}", call("jw_new", call("bytes_new", e.tup()))))
         parts.append(e.let(f"done{i}", e.mb.as_(e.n(0), _lo(e, t_i32))))
     parts.append(
         e.mb.labeled(
@@ -156,39 +171,42 @@ def _body(e, docs, write_byte, t_i32):
             ),
         )
     )
+    for i in range(len(docs)):
+        parts.append(e.let(f"v{i}p", call("jw_into", e.v(f"w{i}"))))
     parts.append(print_vec(0))
     parts.append(print_vec(1))
-    for i in range(len(docs)):
-        parts.append(e.call(_lo(e, "sr_free"), e.v(f"r{i}")))
     return e.seq(*parts)
 
 
-def _llvm(e, mode):
+def module(e, mode=APP):
     setup = []
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    for prim in ["i32", "u8", "void"]:
+    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
+    for prim in ["i32", "usize", "u8", "void"]:
         setup.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
     setup.append(e.let("main_fn_t", fn_const_type(e, "llvm", [], "t_i32")))
     top = setup
     for i, doc in enumerate(DOCS):
         top.append(e.let(f"doc{i}", e.call_m(e.v("ll"), "cstr", e.s(doc))))
-    _json_lets(e, top, "json-llvm.atz", "vec-llvm.atz", "t_u8")
+    _json_lets(e, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "t_u8")
 
     def write_byte(b):
         return e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), b), e.seq())
 
     docs = [(_lo(e, f"doc{i}"), e.n(len(doc.encode()))) for i, doc in enumerate(DOCS)]
-    body = e.seq(_body(e, docs, write_byte, "t_i32"), e.ret(e.n(0)))
+    err = mode[4:] if mode.startswith("err_") else None
+    if err is not None:
+        mode = APP
+    body = e.seq(_body(e, docs, write_byte, "t_i32", err), e.ret(e.n(0)))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -196,101 +214,5 @@ def _llvm(e, mode):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top
-
-
-def _wasm(e):
-    setup = []
-    setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-    bind_types(e, setup)
-    setup.append(e.let("start_fn_t", fn_const_type(e, "wasm", [], "t_void")))
-    setup.append(e.let("fd_write_fn_t", e.fld(e.v("wasi"), "fd_write_t")))
-    for name, size in [("ch", 4), ("iov", 8), ("nwritten", 4)]:
-        setup.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(e.p("name", e.s("out_" + name)), e.p("size", e.n(size))),
-                ),
-            )
-        )
-    for i, doc in enumerate(DOCS):
-        setup.append(
-            e.let(
-                f"doc{i}",
-                e.call(
-                    e.fld(e.v("wasm"), "cstr_dep"),
-                    e.rec(e.p("name", e.s(f"doc{i}")), e.p("text", e.s(doc))),
-                ),
-            )
-        )
-    for name in ["ptr_cast", "ptr_to_int"]:
-        setup.append(e.let(name, e.fld(e.v("wasm"), name)))
-    top = setup
-    top.append(
-        e.let(
-            "fd_write",
-            e.call(
-                e.fld(e.v("wasm"), "import_fn"),
-                e.rec(
-                    e.p("module", e.fld(e.v("wasi"), "module")),
-                    e.p("name", e.s("fd_write")),
-                    e.p("ty", e.v("fd_write_fn_t")),
-                ),
-            ),
-        )
-    )
-    _json_lets(e, top, "json-wasm.atz", "vec-wasm.atz", "t_u8")
-
-    def block(name, ptr_type):
-        return tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type))
-
-    def write_byte(b):
-        """One byte to stdout through fd_write (unbuffered: this app prints little)."""
-        return e.seq(
-            e.mb.set(tm.ptr_at(e, block("ch", "t_pu8"), e.n(0)), _byte(e, b)),
-            e.mb.set(
-                tm.ptr_at(e, block("iov", "t_pu32"), e.n(0)),
-                tm.conv(e, _lo(e, "ptr_to_int"), block("ch", "t_pv"), _lo(e, "t_u32")),
-            ),
-            e.mb.set(
-                tm.ptr_at(e, block("iov", "t_pu32"), e.n(1)),
-                e.mb.as_(e.n(1), _lo(e, "t_u32")),
-            ),
-            e.call(
-                _lo(e, "fd_write"),
-                e.tup(e.n(1), block("iov", "t_pv"), e.n(1), block("nwritten", "t_pu32")),
-            ),
-        )
-
-    docs = [_text(e, f"doc{i}") for i in range(len(DOCS))]
-    body = _body(e, docs, write_byte, "t_i32")
-    top.append(
-        e.let(
-            "start",
-            e.call(
-                e.fld(e.v("wasm"), "export_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("name", e.s("_start")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("start_fn_t")),
-                    e.p("body", e.stage(body)),
-                ),
-            ),
-        )
-    )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-    return top
-
-
-def module(e, kind, mode=APP):
-    if kind == WASM:
-        return _wasm(e)
-    if kind == LLVM:
-        return _llvm(e, mode)
-    raise AssertionError(kind)

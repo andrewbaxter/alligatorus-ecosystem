@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/reborrow-test-err-land-mut-use.atz",
+  "mode": "build_fail"
+}

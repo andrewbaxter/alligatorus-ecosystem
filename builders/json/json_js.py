@@ -276,6 +276,7 @@ def _parser(e, js, decl, top):
                 e.fld(e.lower(e.v("json")), "next"),
                 e.rec(
                     e.p("int", e.lower(js.f("number"))),
+                    e.p("size", e.lower(js.f("number"))),
                     e.p("read", _lo(e, "read")),
                     e.p("event", e.rec(*[e.p(k, _lo(e, "ev_" + k)) for k in EVENTS])),
                     e.p("p", e.v("inner")),
@@ -352,7 +353,10 @@ def _writer(e, js, decl, top):
         return e.seq(
             e.let("sb", e.call(e.fld(w, "enc", "encode"), text)),
             e.let("sv", _buf_of(e, e.v("sb"), e.fld(e.v("sb"), "length"), e.fld(w, "dec"))),
-            piece(kind, [e.p("int", e.lower(js.f("number"))), e.p("s", e.v("sv"))]),
+            piece(
+                kind,
+                [e.p("int", e.lower(js.f("number"))), e.p("size", e.lower(js.f("number"))), e.p("s", e.v("sv"))],
+            ),
         )
 
     bodies = []

@@ -1,12 +1,14 @@
-"""editor-ui.atz: the DOM controls of the editor components (wat target; dependencies over webidl-wasm.atz's hooks,
+"""editor-ui.atz: the DOM controls of the editor components (llvm target; dependencies over webidl-llvm.atz's hooks,
 typed with the ecosystem's libraries).
 
 Types (exported): `str` and `bytes` are editor-types.atz's (a text dependency's `str` is `Kit.sconst`); elements are
-webidl-wasm.atz handles, owned (`el_t`, released when the binding holding them drops) or raw (`el_raw`, a borrowed
-use), for `Element`, `HTMLInputElement` (`input_*`), `HTMLSelectElement` (`select_*`), `Event` (`event_*`), `Node`
-(`node_raw`) and `EventTarget` (`target_raw`); `ev_cb` is the callable (closure-wasm.atz) of an event handler,
-`callable(event_t)`: its `call` takes the owned event, released when the handler returns unless moved; `frame_cb` is
-`callable(f64)` (the frame's time).
+webidl-llvm.atz handles, owned (`el_t`, released when the binding holding them drops) or raw (`el_raw`, a borrowed
+use), for `Element`, `HTMLInputElement` (`input_*`), `HTMLSelectElement` (`select_*`), `Event` (`event_*`),
+`KeyboardEvent` (`key_*`), `MouseEvent` (`mouse_*`), `PointerEvent` (`pev_*`), `WheelEvent` (`wheel_*`), `Node`
+(`node_raw`) and `EventTarget` (`target_raw`); `ev_cb`, `key_cb`, `mouse_cb`, `pev_cb` and `wheel_cb` are the
+callables (closure-llvm.atz) of event handlers, `callable(event_t)` (`key_t`, ...): the `call` takes the owned event
+of the handler's interface, released when the handler returns unless moved; `frame_cb` is `callable(f64)` (the
+frame's time).
 
 `init(root)` adds the stylesheet (classes `ed_*`, styled only with the ide's `--merman-*` variables) to `root`;
 `style(parent, css)` adds a component's own stylesheet (a `str`) under `parent`.
@@ -14,9 +16,13 @@ use), for `Element`, `HTMLInputElement` (`input_*`), `HTMLSelectElement` (`selec
 text; `attr(el, name, value)` and `attr_num(el, name, x)` (`x` as its shortest text) set attributes;
 `hide(el, hidden)` (`hidden` a bool); `class(el, s)`
 replaces its classes; `remove(el)` detaches an element, `dup(el)` is another owned handle of it (a JS object is shared
-by its handles). `listen(target, event, cb)` listens for `event` with the callable `cb` (owned: the listener
-keeps it) and yields the listener record (owned; it holds a handle of its own to the target): dropped, it removes
-the listener and releases its JS function, that handle and the callable.
+by its handles). `listen_<event>(target, cb)` listens for `event` (`click`, `input`, `change` with an `ev_cb`,
+`keydown` a `key_cb`, `pointerdown`/`pointermove`/`pointerup`/`pointercancel`/`contextmenu` a `pev_cb`, `dblclick` a
+`mouse_cb`, `wheel` a `wheel_cb`: the event's interface is the spec's, webidl.atz's typed listener hook, so a handler
+never casts its event) with the callable `cb` (owned: the listener keeps it) and yields the listener record (owned;
+it holds a handle of its own to the target): dropped, it removes the listener and releases its JS function, that
+handle and the callable. A synthetic event (`dispatchEvent`) of another interface under the type throws a JS
+TypeError and never reaches the handler.
 
 Bare inputs: `row(parent, label)` appends a labeled row (an owned `Element`), `input(parent, kind)` an input of the
 type `kind` (a `str`: `"text"`, `"color"`, ...; an owned `HTMLInputElement`), `input_range(parent, min, max, step,
@@ -25,11 +31,13 @@ with one such input, take their callable `cb` owned (the listener keeps it) and 
 listener}` (owned: the element and the listener reporting its event, both released when the widget is dropped):
 `button(parent, label, cb)` (no row: the button itself, reporting `click`; `button_t`, `el` an `Element`);
 `range(parent, label, min, max, step, value, cb)` (a slider reporting `input`), `check(parent, label, checked, cb)`
-(a checkbox reporting `change`; `checked` a bool), `textbox(parent, label, cb)` (a text field reporting `change`) and `color(parent,
+(a checkbox reporting `change`; `checked` a bool), `textbox(parent, label, cb)` (a text field reporting `change`) and
+`color(parent,
 label, cb)` (a color picker reporting `input`) (`inputw_t`, `el` an `HTMLInputElement`); `select(parent, label,
 cb)` (a dropdown reporting `change`, its options added with `option(select, text)`; `selectw_t`, `el` an
 `HTMLSelectElement`). Their values: `value(el)` / `set_value(el, x)` (a slider's number),
-`selected(el)` / `set_selected(el, i)`, `checked(el)` / `set_checked(el, on)` (bools), `textbox_get(el, into)` (appends the
+`selected(el)` / `set_selected(el, i)`, `checked(el)` / `set_checked(el, on)` (bools), `textbox_get(el, into)` (appends
+the
 text to the `bytes` vec `into`) / `textbox_set(el, s)`, `color_get(el)` (its color as an `(f64, f64, f64)` tuple,
 0..1) / `color_set(el, rgb)`.
 
@@ -38,17 +46,18 @@ clock (ms).
 
 Frames: the editor draws only when something may have changed. `frame_set(cb)` makes the callable `cb` (`frame_cb`,
 owned: the frame state keeps it until `frame_clear()`) the frame handler; `invalidate()` requests one animation frame
-for it unless one is pending (every listener made with `listen` invalidates after its handler ran, so a DOM event
-redraws; a component doing work over frames invalidates from the frame); the handler calls `frame_begin()` first (the
-request is spent: the handler's own invalidation requests the next); `frame_clear()` cancels a pending frame and
+for it unless one is pending (every listener made with `listen_<event>` invalidates after its handler ran, so a DOM
+event redraws; a component doing work over frames invalidates from the frame); the handler calls `frame_begin()` first
+(the request is spent: the handler's own invalidation requests the next); `frame_clear()` cancels a pending frame and
 forgets the handler."""
 
-from ..collections import closure_wasm
+from ..collections import vec
+from ..collections import closure as closure_lib
 from ..eco_mb import p
 from . import component, editor_types
 from .component import record
-from ..wasm import text_wasm
-from ..wasm.kit import Kit, library
+from ..numeric import text_llvm
+from ..llvm.kit import Kit, library
 
 FILE = "editor-ui.atz"
 
@@ -76,7 +85,11 @@ input[type=text].ed_input, select.ed_input { flex: 1 1 0; min-width: 0; }
 """
 
 HOOKS = [
-    ("h_dup", "intrinsic", "", "handle_dup"),
+    # the checked downcasts: a new handle of the interface (none when the object is not one)
+    ("h_as_el", "cast", "Element", ""),
+    ("h_as_target", "cast", "EventTarget", ""),
+    ("h_as_input", "cast", "HTMLInputElement", ""),
+    ("h_as_select", "cast", "HTMLSelectElement", ""),
     ("h_owner", "get", "Node", "ownerDocument"),
     ("h_create", "op", "Document", "createElement"),
     ("h_append", "op", "Node", "appendChild"),
@@ -88,7 +101,6 @@ HOOKS = [
     ("h_get_attr", "op", "Element", "getAttribute"),
     ("h_del_attr", "op", "Element", "removeAttribute"),
     ("h_listen", "op", "EventTarget", "addEventListener"),
-    ("h_listener", "callback", "EventListener", ""),
     ("h_frame_cb", "callback", "FrameRequestCallback", ""),
     ("h_raf", "op", "Window", "requestAnimationFrame"),
     ("h_caf", "op", "Window", "cancelAnimationFrame"),
@@ -112,9 +124,12 @@ HOOKS = [
 # The handle types bound: (binding prefix, interface; None: `handle_any()`, the handle of anything JS hands over:
 # functions and strings), each under `<prefix>_<field>` (`t` the owned type; `opt`/`some`/`none` the raw handle's
 # option for a hook's optional or nullable argument).
-HANDLE_FIELDS = ["raw", "t", "own", "ref", "mut", "opt", "some", "none"]
+HANDLE_FIELDS = ["raw", "t", "ref", "mut", "opt", "some", "none"]
 HANDLES = [
     ("key", "KeyboardEvent"),
+    ("mouse", "MouseEvent"),
+    ("pev", "PointerEvent"),
+    ("wheel", "WheelEvent"),
     ("node", "Node"),
     ("el", "Element"),
     ("target", "EventTarget"),
@@ -146,9 +161,6 @@ TEXTS = {
     "t_max": "max",
     "t_step": "step",
     "t_hidden": "hidden",
-    "t_click": "click",
-    "t_input_ev": "input",
-    "t_change": "change",
     "t_css": CSS,
     "t_hexdigits": "0123456789abcdef",
     "t_empty": "",
@@ -158,6 +170,33 @@ TEXTS = {
     "c_input": "ed_input",
 }
 
+# The callables (closure-llvm.atz): (name, argument type). An event handler's takes the owned event of its listener's
+# interface (`ev_cb` an `Event`, `key_cb` a `KeyboardEvent`, ...); `frame_cb` the frame's time.
+CALLABLES = [
+    ("ev_cb", "event_t"),
+    ("key_cb", "key_t"),
+    ("mouse_cb", "mouse_t"),
+    ("pev_cb", "pev_t"),
+    ("wheel_cb", "wheel_t"),
+    ("frame_cb", "t_f64"),
+]
+# The events listened for (`listen_<event>`), each with its handler's callable: the event's static interface is the
+# spec's (webidl.atz meets the interfaces webref's event data declares for it; the callback hook of the event refuses
+# a handler of any other interface).
+LISTEN_EVENTS = {
+    "click": "ev_cb",
+    "input": "ev_cb",
+    "change": "ev_cb",
+    "keydown": "key_cb",
+    "pointerdown": "pev_cb",
+    "pointermove": "pev_cb",
+    "pointerup": "pev_cb",
+    "pointercancel": "pev_cb",
+    "contextmenu": "pev_cb",
+    "dblclick": "mouse_cb",
+    "wheel": "wheel_cb",
+}
+
 # The names the module exports beside its widgets: the string, byte vec, handle and callable types.
 SHARED_TYPES = (
     [
@@ -165,29 +204,16 @@ SHARED_TYPES = (
         "str_t",
         "str_of",
         "bytes_t",
-        "bytes_own",
-        "bytes_raw",
         "bytes_ref",
         "bytes_mut",
         "bytes_new",
         "rgb_t",
     ]
-    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "own", "ref", "mut"]]
-    + [
-        "ev_cb_t",
-        "ev_cb_raw",
-        "ev_cb_ref",
-        "frame_cb_t",
-        "frame_cb_raw",
-        "frame_cb_ref",
-    ]
+    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "ref", "mut"]]
+    + [cb + "_" + f for cb, _ in CALLABLES for f in ["t", "ref"]]
 )
 WIDGETS = [("button", "el_t"), ("inputw", "input_t"), ("selectw", "select_t")]
-TYPE_EXPORTS = (
-    SHARED_TYPES
-    + ["listener_t", "listener_own"]
-    + [w + "_" + f for w, _ in WIDGETS for f in ["t", "own", "raw", "ref", "mut"]]
-)
+TYPE_EXPORTS = SHARED_TYPES + ["listener_t"] + [w + "_" + f for w, _ in WIDGETS for f in ["t", "ref", "mut"]]
 EXPORTS = [
     "init",
     "style",
@@ -202,7 +228,7 @@ EXPORTS = [
     "hex_byte",
     "append",
     "insert_before",
-    "listen",
+    *["listen_" + ev for ev in LISTEN_EVENTS],
     "row",
     "input",
     "input_range",
@@ -239,7 +265,7 @@ EXPORTS = [
 
 def hook_options(e, x):
     """Binds the options of a hook's optional text (`opt_bytes_*`, over webidl's `bytes_t`) and boolean (`opt_bool_*`)
-    arguments, in a module with `webidl`, `option` and the wasm types bound."""
+    arguments, in a module with `webidl`, `option` and the llvm types bound."""
     for pre, elem in [
         ("opt_bytes", e.fld(e.v("webidl"), "bytes_t")),
         ("opt_bool", e.v("t_bool")),
@@ -252,10 +278,14 @@ def hook_options(e, x):
 def shared_types(e, k, x):
     """The types every editor module shares, made here: the handles, the callables, the byte vec and the string."""
     k.bind(x)
-    x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
-    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
-    x.append(e.let("textlib", e.import_local("textlib", text_wasm.FILE)))
-    x.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
+    x.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
+    # the hooks' string copy fills vec storage from the host: the sys-only key (registry.py SYS_IMPORTERS)
+    x.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    x.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
+    x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    x.append(e.let("textlib", e.import_local("textlib", text_llvm.FILE)))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+    x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     x.append(e.let("types", e.import_local("types", editor_types.FILE)))
     for n in editor_types.EXPORTS:
         x.append(e.let(n, e.fld(e.v("types"), n)))
@@ -273,7 +303,7 @@ def shared_types(e, k, x):
         for f in HANDLE_FIELDS:
             x.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
     hook_options(e, x)
-    for name, arg in [("ev_cb", "event_t"), ("frame_cb", "t_f64")]:
+    for name, arg in CALLABLES:
         x.append(
             e.let(
                 name + "_r",
@@ -283,7 +313,7 @@ def shared_types(e, k, x):
                 ),
             )
         )
-        for f in ["t", "raw", "ref", "mut"]:
+        for f in ["t", "ref", "mut"]:
             x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
 
 
@@ -307,13 +337,13 @@ def module(e):
         )
     )
     v = e.v
-    # The frame state: a record holding the handler's JS function and the pending request's id (none when no frame
-    # is requested).
+    # The frame state: a record holding the handler's JS function (which owns the handler closure) and the pending
+    # request's id (none when no frame is requested).
     record(
         e,
         x,
         "fstate",
-        [("fn", "frame_fn_t"), ("cb", "frame_cb_t"), ("pending", "opt_i32_t")],
+        [("fn", "frame_fn_t"), ("pending", "opt_i32_t")],
     )
     # the module's one global: a static block holding an option of the owned frame state (none until `frame_set`,
     # none again after `frame_clear`: assigning it drops the state)
@@ -323,7 +353,7 @@ def module(e):
     x.append(
         e.let(
             "fcell_s",
-            e.call(e.fld(e.v("wasm"), "record"), e.rec(p("fs", e.v("fstate_opt_t")))),
+            e.call(e.fld(e.v("llvm"), "record"), e.rec(p("fs", e.v("fstate_opt_t")))),
         )
     )
     x.append(e.let("fcell_lay", e.call(e.fld(e.v("record"), "over"), e.v("fcell_s"))))
@@ -332,27 +362,23 @@ def module(e):
         e.let(
             "ui_frame",
             e.call(
-                e.fld(e.v("wasm"), "alloc_dep"),
-                e.rec(
-                    p("name", e.s("ui_frame")),
-                    p("size", e.fld(e.v("fcell_lay"), "size")),
-                ),
+                e.fld(e.v("llvm"), "alloc_dep"),
+                e.rec(p("name", e.s("ui_frame")), p("ty", e.v("fcell_s"))),
             ),
         )
     )
     # The listener record and its owned type: dropping a listener removes it (`unlisten`, over the record's handle),
-    # then the record's destroy drops its target and function handles and the wrapper (owning the handler it
-    # calls) and frees it.
+    # then the record's destroy drops its target and function handles (the function's owning the wrapper, which owns
+    # the handler it calls) and frees it.
     x.append(
         e.let(
             "lrec_s",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(
                     p("target", e.v("target_t")),
                     p("ev", e.v("bytes_t")),
                     p("fn", e.v("listener_fn_t")),
-                    p("wrap", e.v("ev_cb_t")),
                 ),
             ),
         )
@@ -369,10 +395,9 @@ def module(e):
             k.call(
                 "h_unlisten",
                 e.fld(v("r"), "target"),
-                e.fld(e.fld(v("r"), "ev"), "data"),
-                k.m(e.fld(e.fld(v("r"), "ev"), "len"), "wrap", k.lo("t_u32")),
-                k.some("any", e.fld(v("r"), "fn")),
-                k.none("any"),
+                *k.sargs(k.bytes_str(e.fld(v("r"), "ev"))),
+                k.call("any_some", e.fld(v("r"), "fn")),
+                k.call("any_none"),
             ),
         ),
     )
@@ -388,11 +413,13 @@ def module(e):
         )
     )
     x.append(e.let("listener_t", e.fld(e.v("listener_r"), "type")))
-    x.append(e.let("listener_own", e.fld(e.v("listener_r"), "own")))
     x.append(e.let("lrec_new", e.fld(e.v("listener_r"), "new")))
 
-    # The widget records and the dependencies.
-    for bind, kind, iface, member in HOOKS:
+    # The widget records and the dependencies; a listener's callback hook per event (`h_listener_<event>`: the
+    # event typed as its static interface).
+    for bind, kind, iface, member in HOOKS + [
+        ("h_listener_" + ev, "callback", "EventListener", ev) for ev in LISTEN_EVENTS
+    ]:
         x.append(
             e.let(
                 bind,
@@ -404,6 +431,8 @@ def module(e):
         )
     for name, text in TEXTS.items():
         k.text(x, name, text)
+    for ev in LISTEN_EVENTS:
+        k.text(x, "e_" + ev, ev)
     for w, el_t in WIDGETS:
         x.append(
             e.let(
@@ -419,7 +448,7 @@ def module(e):
                 ),
             )
         )
-        for f in ["t", "own", "raw", "new", "ref", "mut"]:
+        for f in ["t", "new", "ref", "mut"]:
             x.append(e.let(w + "_" + f, e.fld(e.v(w + "_r"), "type" if f == "t" else f)))
 
     def s(value):
@@ -433,6 +462,16 @@ def module(e):
 
     def dep(name, params, types, ret, body_):
         k.dep(x, name, params, types, ret, body_)
+
+    def cast_ret(opt):
+        """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
+        return e.match_of(
+            opt,
+            "c",
+            None,
+            p("some", k.ret(k.m(v("c"), "move", e.tup()))),
+            p("none", component.trap(e)),
+        )
 
     # The owned document of a node (an element in a document has one; a missing one traps).
     dep(
@@ -451,7 +490,7 @@ def module(e):
 
     def with_doc(node, *rest):
         """Statements run with `doc`, the owned document of `node`."""
-        return [e.let("doc", k.dcall("node_doc", node)), *rest]
+        return [e.let("doc", k.call("node_doc", node)), *rest]
 
     dep(
         "style",
@@ -463,14 +502,14 @@ def module(e):
                 v("parent"),
                 e.let(
                     "style",
-                    k.call("h_create", v("doc"), *t("t_style"), k.none("opt_bytes")),
+                    k.call("h_create", v("doc"), *t("t_style"), k.call("opt_bytes_none")),
                 ),
-                k.call("h_text", v("style"), k.some("opt_bytes", e.tup(*s(v("css"))))),
+                k.call("h_text", v("style"), k.call("opt_bytes_some", e.tup(*s(v("css"))))),
                 k.call("h_append", v("parent"), v("style")),
             )
         ),
     )
-    dep("init", ["root"], ["el_ref"], "t_void", k.dcall("style", v("root"), ts("t_css")))
+    dep("init", ["root"], ["el_ref"], "t_void", k.call("style", v("root"), ts("t_css")))
     dep(
         "el",
         ["parent", "tag", "cls"],
@@ -481,7 +520,7 @@ def module(e):
                 v("parent"),
                 e.let(
                     "el",
-                    k.call("h_create", v("doc"), *s(v("tag")), k.none("opt_bytes")),
+                    k.call("h_create", v("doc"), *s(v("tag")), k.call("opt_bytes_none")),
                 ),
                 k.if_(
                     k.gt(e.fld(v("cls"), "len"), e.n(0)),
@@ -494,14 +533,14 @@ def module(e):
     )
 
     def el(parent, tag, cls):
-        return k.dcall("el", parent, ts(tag), ts(cls))
+        return k.call("el", parent, ts(tag), ts(cls))
 
     dep(
         "text",
         ["el", "s"],
         ["node_ref", "str_t"],
         "t_void",
-        k.call("h_text", v("el"), k.some("opt_bytes", e.tup(*s(v("s"))))),
+        k.call("h_text", v("el"), k.call("opt_bytes_some", e.tup(*s(v("s"))))),
     )
     dep(
         "attr",
@@ -512,20 +551,21 @@ def module(e):
     )
 
     def read_string(h, into):
-        """Appends the JS string handle `h` (owned) to the byte vec `into`."""
+        """Appends the JS string handle `h` (owned) to the byte vec `into` (the hooks' u32 byte count is wasm32's
+        `usize`)."""
         return [
-            e.let("n", k.m(k.call("h_string_len", v(h)), "wrap", k.lo("t_i32"))),
-            e.let("at", e.fld(v(into), "len")),
-            k.for_("i", 0, v("n"), "grow", k.m(v(into), "push", e.n(0))),
+            e.let("n", k.call("h_string_len", v(h))),
+            e.let("at", k.num(e.fld(v(into), "len"), "t_usize")),
+            k.for_("i", k.num(0, "t_usize"), v("n"), "grow", k.m(v(into), "push", e.n(0))),
             k.call(
                 "h_string_copy",
                 v(h),
-                k.ptr_of(k.add(k.addr(e.fld(v(into), "data")), v("at")), "t_pu8"),
-                k.m(v("n"), "wrap", k.lo("t_u32")),
+                k.add(e.mb.field(v(into), k.lo("vec_data_key")), v("at")),
+                v("n"),
             ),
         ]
 
-    # a number attribute: the shortest text of the double (text-wasm.atz)
+    # a number attribute: the shortest text of the double (text-llvm.atz)
     dep(
         "attr_num",
         ["el", "name", "x"],
@@ -542,7 +582,7 @@ def module(e):
         ["el", "hidden"],
         ["el_ref", "t_bool"],
         "t_void",
-        k.ifelse(
+        k.if_else(
             v("hidden"),
             k.call("h_set_attr", v("el"), *t("t_hidden"), *t("t_hidden")),
             k.call("h_del_attr", v("el"), *t("t_hidden")),
@@ -556,14 +596,9 @@ def module(e):
         k.call("h_class", v("el"), *s(v("cls"))),
     )
     dep("remove", ["el"], ["el_ref"], "t_void", k.call("h_remove", v("el")))
-    # Another owned handle of an element (a JS object is shared by its handles: each is released on its own).
-    dep(
-        "dup",
-        ["el"],
-        ["el_ref"],
-        "el_t",
-        e.ret(e.mb.as_(k.call("h_dup", v("el")), k.lo("el_own"))),
-    )
+    # Another owned handle of an element (a JS object is shared by its handles: each is released on its own): the
+    # element's cast to its own interface.
+    dep("dup", ["el"], ["el_ref"], "el_t", cast_ret(k.call("h_as_el", v("el"))))
     dep(
         "append",
         ["parent", "el"],
@@ -576,12 +611,12 @@ def module(e):
         ["parent", "el", "ref"],
         ["node_ref", "node_ref", "node_ref"],
         "t_void",
-        k.call("h_insert_before", v("parent"), v("el"), k.some("node", v("ref"))),
+        k.call("h_insert_before", v("parent"), v("el"), k.call("node_some", v("ref"))),
     )
 
     def fplace():
         """The global cell's place: the option of the owned frame state."""
-        return e.fld(k.ptr_of(k.block_addr("ui_frame"), "fcell_raw"), "fs")
+        return e.fld(e.mb.as_(k.gptr("ui_frame"), k.lo("fcell_raw")), "fs")
 
     def with_fstate(*body):
         """A statement running `body` with the frame state borrowed mutably as `fs` when there is one."""
@@ -596,15 +631,15 @@ def module(e):
         ["frame_cb_t"],
         "t_void",
         e.seq(
-            # the JS function calls the handler closure by its pointer: the frame state owns it until `frame_clear`
-            e.let("fn", k.call("h_frame_cb", k.lib("closure", "callback_of", v("cb")))),
+            # the JS function calls the handler closure by its pointer and owns it; the frame state owns the function
+            # until `frame_clear`
+            e.let("fn", k.call("h_frame_cb", k.lib("closure", "callback_of", k.m(v("cb"), "move", e.tup())))),
             e.let(
                 "fs",
                 k.call(
                     "fstate_make",
                     e.rec(
                         p("fn", k.m(v("fn"), "move", e.tup())),
-                        p("cb", k.m(v("cb"), "move", e.tup())),
                         p("pending", k.call("opt_i32_none")),
                     ),
                 ),
@@ -675,77 +710,94 @@ def module(e):
             )
         ),
     )
-    # A listener's wrapper closure: the handler (owned by the wrapper) with the owned event, then a frame request.
-    x.append(
-        e.let(
-            "ev_wrap_make",
-            e.fld(
-                e.call(
-                    e.fld(e.v("closure"), "new"),
-                    e.rec(
-                        p("callable", e.v("ev_cb_t")),
-                        p("capture", e.rec(p("cb", e.v("ev_cb_t")))),
-                        p(
-                            "body",
-                            e.stage(
-                                e.seq(
-                                    k.m(
-                                        e.fld(e.v("self"), "cb"),
-                                        "call",
-                                        k.m(e.v("arg"), "move", e.tup()),
-                                    ),
-                                    k.dcall("invalidate"),
-                                )
+    # A listener's wrapper closure per handler callable: the handler (owned by the wrapper) with the owned event, then
+    # a frame request.
+    for cb in sorted(set(LISTEN_EVENTS.values())):
+        x.append(
+            e.let(
+                cb + "_wrap_make",
+                e.fld(
+                    e.call(
+                        e.fld(e.v("closure"), "new"),
+                        e.rec(
+                            p("callable", e.v(cb + "_t")),
+                            p("capture", e.rec(p("cb", e.v(cb + "_t")))),
+                            p(
+                                "body",
+                                e.stage(
+                                    e.seq(
+                                        k.m(
+                                            e.fld(e.v("self"), "cb"),
+                                            "call",
+                                            k.m(e.v("arg"), "move", e.tup()),
+                                        ),
+                                        k.call("invalidate"),
+                                    )
+                                ),
                             ),
                         ),
                     ),
+                    "make",
                 ),
-                "make",
+            )
+        )
+
+    def listen(ev, cb):
+        """`listen_<ev>(target, cb)`: listens for the event `ev` with the handler `cb` (the callable `cb`, of the
+        event's interface)."""
+        dep(
+            "listen_" + ev,
+            ["target", "cb"],
+            ["target_ref", cb + "_t"],
+            "listener_t",
+            e.seq(
+                e.let("ev", ts("e_" + ev)),
+                # the JS function calls the wrapper (the handler, then a frame request) by its pointer and owns it (the
+                # wrapper owns the handler); the listener owns the function while listening
+                e.let(
+                    "wrap",
+                    e.call(k.lo(cb + "_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup())))),
+                ),
+                e.let(
+                    "fn",
+                    k.call("h_listener_" + ev, k.lib("closure", "callback_of", k.m(v("wrap"), "move", e.tup()))),
+                ),
+                k.call(
+                    "h_listen",
+                    v("target"),
+                    *s(v("ev")),
+                    k.call("any_some", v("fn")),
+                    k.call("any_none"),
+                ),
+                # the record keeps the event's name for the removal
+                e.let("evb", k.call("bytes_new", e.tup())),
+                k.m(v("evb"), "extend", v("ev")),
+                # The listener keeps a handle of its own to the target (the target's cast to its own interface): its
+                # removal does not depend on who else still holds the element.
+                e.match_of(
+                    k.call("h_as_target", v("target")),
+                    "tdup",
+                    None,
+                    p(
+                        "some",
+                        k.ret(
+                            k.call(
+                                "lrec_new",
+                                e.rec(
+                                    p("target", k.m(v("tdup"), "move", e.tup())),
+                                    p("ev", k.m(v("evb"), "move", e.tup())),
+                                    p("fn", k.m(v("fn"), "move", e.tup())),
+                                ),
+                            )
+                        ),
+                    ),
+                    p("none", component.trap(e)),
+                ),
             ),
         )
-    )
-    dep(
-        "listen",
-        ["target", "ev", "cb"],
-        ["target_ref", "str_t", "ev_cb_t"],
-        "listener_t",
-        e.seq(
-            # the JS function calls the wrapper (the handler, then a frame request) by its pointer: the listener owns
-            # the wrapper, which owns the handler, while listening
-            e.let(
-                "wrap",
-                e.call(k.lo("ev_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup())))),
-            ),
-            e.let("fn", k.call("h_listener", k.lib("closure", "callback_of", v("wrap")))),
-            k.call(
-                "h_listen",
-                v("target"),
-                *s(v("ev")),
-                k.some("any", v("fn")),
-                k.none("any"),
-            ),
-            # The listener keeps a handle of its own to the target: its removal does not depend on who else still
-            # holds the element.
-            e.let("tdup", k.call("h_dup", v("target"))),
-            # the record keeps its own copy of the event name: the caller's text may not outlive the listener
-            e.let("evb", k.call("bytes_new", e.tup())),
-            k.m(v("evb"), "extend", v("ev")),
-            e.ret(
-                k.call(
-                    "lrec_new",
-                    e.rec(
-                        p(
-                            "target",
-                            e.mb.as_(k.m(v("tdup"), "move", e.tup()), k.lo("target_own")),
-                        ),
-                        p("ev", k.m(v("evb"), "move", e.tup())),
-                        p("fn", k.m(v("fn"), "move", e.tup())),
-                        p("wrap", k.m(v("wrap"), "move", e.tup())),
-                    ),
-                )
-            ),
-        ),
-    )
+
+    for ev, cb in LISTEN_EVENTS.items():
+        listen(ev, cb)
 
     dep(
         "row",
@@ -755,7 +807,7 @@ def module(e):
         e.seq(
             e.let("row", el(v("parent"), "t_div", "c_row")),
             e.let("lab", el(v("row"), "t_span", "c_label")),
-            k.dcall("text", v("lab"), v("label")),
+            k.call("text", v("lab"), v("label")),
             e.ret(k.m(v("row"), "move", e.tup())),
         ),
     )
@@ -766,18 +818,18 @@ def module(e):
         "input_t",
         e.seq(
             e.let("in0", el(v("parent"), "t_input", "c_input")),
-            k.dcall("attr", v("in0"), ts("t_type"), v("kind")),
-            e.ret(e.mb.as_(k.m(v("in0"), "move", e.tup()), k.lo("input_own"))),
+            k.call("attr", v("in0"), ts("t_type"), v("kind")),
+            cast_ret(k.call("h_as_input", v("in0"))),
         ),
     )
 
     def row(parent, label):
         """A labeled row in `parent`: binds `row`."""
-        return [e.let("row", k.dcall("row", parent, label))]
+        return [e.let("row", k.call("row", parent, label))]
 
     def input_(kind):
         """An input of type `kind` in the row (binds `in`, an owned `HTMLInputElement`)."""
-        return [e.let("in", k.dcall("input", v("row"), ts(kind)))]
+        return [e.let("in", k.call("input", v("row"), ts(kind)))]
 
     dep(
         "input_range",
@@ -785,10 +837,10 @@ def module(e):
         ["node_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
         "input_t",
         e.seq(
-            e.let("in", k.dcall("input", v("parent"), ts("t_range"))),
-            k.dcall("attr_num", v("in"), ts("t_min"), v("min")),
-            k.dcall("attr_num", v("in"), ts("t_max"), v("max")),
-            k.dcall("attr_num", v("in"), ts("t_step"), v("step")),
+            e.let("in", k.call("input", v("parent"), ts("t_range"))),
+            k.call("attr_num", v("in"), ts("t_min"), v("min")),
+            k.call("attr_num", v("in"), ts("t_max"), v("max")),
+            k.call("attr_num", v("in"), ts("t_step"), v("step")),
             k.call("h_set_value_num", v("in"), v("value")),
             e.ret(k.m(v("in"), "move", e.tup())),
         ),
@@ -799,7 +851,7 @@ def module(e):
         ["node_ref", "t_bool"],
         "input_t",
         e.seq(
-            e.let("in", k.dcall("input", v("parent"), ts("t_checkbox"))),
+            e.let("in", k.call("input", v("parent"), ts("t_checkbox"))),
             k.call("h_set_checked", v("in"), v("checked")),
             e.ret(k.m(v("in"), "move", e.tup())),
         ),
@@ -810,7 +862,7 @@ def module(e):
         ["parent"],
         ["node_ref"],
         "input_t",
-        e.ret(k.dcall("input", v("parent"), ts("t_textfield"))),
+        e.ret(k.call("input", v("parent"), ts("t_textfield"))),
     )
     dep(
         "select_el",
@@ -820,7 +872,7 @@ def module(e):
         e.seq(
             *row(v("parent"), v("label")),
             e.let("sel", el(v("row"), "t_select", "c_input")),
-            e.ret(e.mb.as_(k.m(v("sel"), "move", e.tup()), k.lo("select_own"))),
+            cast_ret(k.call("h_as_select", v("sel"))),
         ),
     )
 
@@ -831,10 +883,10 @@ def module(e):
         "button_t",
         e.seq(
             e.let("b", el(v("parent"), "t_button", "c_button")),
-            k.dcall("text", v("b"), v("label")),
+            k.call("text", v("b"), v("label")),
             e.let(
                 "l",
-                k.dcall("listen", v("b"), ts("t_click"), k.m(v("cb"), "move", e.tup())),
+                k.call("listen_click", v("b"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -856,11 +908,11 @@ def module(e):
             *row(v("parent"), v("label")),
             e.let(
                 "in",
-                k.dcall("input_range", v("row"), v("min"), v("max"), v("step"), v("value")),
+                k.call("input_range", v("row"), v("min"), v("max"), v("step"), v("value")),
             ),
             e.let(
                 "l",
-                k.dcall("listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())),
+                k.call("listen_input", v("in"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -879,10 +931,10 @@ def module(e):
         ["node_ref", "str_t", "ev_cb_t"],
         "selectw_t",
         e.seq(
-            e.let("sel", k.dcall("select_el", v("parent"), v("label"))),
+            e.let("sel", k.call("select_el", v("parent"), v("label"))),
             e.let(
                 "l",
-                k.dcall("listen", v("sel"), ts("t_change"), k.m(v("cb"), "move", e.tup())),
+                k.call("listen_change", v("sel"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -901,8 +953,8 @@ def module(e):
         ["select_ref", "str_t"],
         "t_void",
         e.seq(
-            e.let("o", k.dcall("el", v("sel"), ts("t_option"), k.sempty())),
-            k.dcall("text", v("o"), v("s")),
+            e.let("o", k.call("el", v("sel"), ts("t_option"), k.sconst("t_empty"))),
+            k.call("text", v("o"), v("s")),
         ),
     )
     dep(
@@ -912,10 +964,10 @@ def module(e):
         "inputw_t",
         e.seq(
             *row(v("parent"), v("label")),
-            e.let("in", k.dcall("input_check", v("row"), v("checked"))),
+            e.let("in", k.call("input_check", v("row"), v("checked"))),
             e.let(
                 "l",
-                k.dcall("listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())),
+                k.call("listen_change", v("in"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -935,10 +987,10 @@ def module(e):
         "inputw_t",
         e.seq(
             *row(v("parent"), v("label")),
-            e.let("in", k.dcall("input_text", v("row"))),
+            e.let("in", k.call("input_text", v("row"))),
             e.let(
                 "l",
-                k.dcall("listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())),
+                k.call("listen_change", v("in"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -961,7 +1013,7 @@ def module(e):
             *input_("t_color"),
             e.let(
                 "l",
-                k.dcall("listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())),
+                k.call("listen_input", v("in"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -1027,19 +1079,19 @@ def module(e):
     dep(
         "key",
         ["ev"],
-        ["event_ref"],
+        ["key_ref"],
         "bytes_t",
         e.seq(
             e.let("buf", k.call("bytes_new", e.tup())),
-            e.let("h", k.call("h_key", e.mb.as_(v("ev"), k.lo("key_ref")))),
+            e.let("h", k.call("h_key", v("ev"))),
             *read_string("h", "buf"),
-            e.ret(k.m(v("buf"), "move", e.tup())),
+            k.ret(k.m(v("buf"), "move", e.tup())),
         ),
     )
 
     def hexval(c):
         """A hexadecimal digit's value (an ASCII code: '0'-'9', 'a'-'f')."""
-        return k.ifelse(k.le(c, e.n(57)), k.sub(c, e.n(48)), k.sub(c, e.n(87)))
+        return k.if_else(k.le(c, e.n(57)), k.sub(c, e.n(48)), k.sub(c, e.n(87)))
 
     def hexat(buf, i):
         return hexval(e.mb.as_(k.m(buf, "at", e.n(i)), k.lo("t_i32")))
@@ -1050,7 +1102,7 @@ def module(e):
         ["input_ref"],
         "rgb_t",
         e.seq(
-            e.let("buf", k.dcall("textbox_get", v("el"))),
+            e.let("buf", k.call("textbox_get", v("el"))),
             # a color input's value is always `#rrggbb` (the DOM's contract: anything else is a malformed page)
             k.if_(k.ne(e.fld(v("buf"), "len"), e.n(7)), component.trap(e)),
             e.ret(
@@ -1076,7 +1128,7 @@ def module(e):
     )
 
     def hexdigit(n):
-        return e.mb.as_(k.at(k.add(k.addr(k.cstr("t_hexdigits")), n), 0, "t_pu8"), k.lo("t_u8"))
+        return e.mb.as_(k.at(k.cstr("t_hexdigits"), n), k.lo("t_u8"))
 
     # A byte as two lowercase hex digits appended to a byte buffer.
     dep(
@@ -1086,7 +1138,7 @@ def module(e):
         "t_void",
         e.seq(
             k.m(v("buf"), "push", hexdigit(k.shr(v("b"), e.n(4)))),
-            k.m(v("buf"), "push", hexdigit(k.band(v("b"), e.n(15)))),
+            k.m(v("buf"), "push", hexdigit(k.and_(v("b"), e.n(15)))),
         ),
     )
 
@@ -1119,10 +1171,10 @@ def module(e):
                             )
                         ),
                     ),
-                    k.dcall("hex_byte", v("buf"), v("b%d" % i)),
+                    k.call("hex_byte", v("buf"), v("b%d" % i)),
                 ]
             ],
-            k.dcall("textbox_set", v("el"), k.bytes_str(v("buf"))),
+            k.call("textbox_set", v("el"), k.bytes_str(v("buf"))),
         ),
     )
     dep("prevent", ["ev"], ["event_ref"], "t_void", k.call("h_prevent", v("ev")))

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/local-test-err-outlive.atz",
+  "mode": "build_fail"
+}

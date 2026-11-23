@@ -31,7 +31,7 @@ def module(e):
 
     def cvs():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_mut")))
+        return e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_sref")))
 
     def CV(fn, *args):
         return k.lib("canvas", fn, cvs(), *args)
@@ -44,7 +44,6 @@ def module(e):
     app.implement(
         "tool",
         "canvas.cv_child_t",
-        "canvas.cv_child_own",
         [
             *[
                 (

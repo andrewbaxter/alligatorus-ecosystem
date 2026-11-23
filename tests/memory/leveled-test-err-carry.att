@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/leveled-test-err-carry.atz",
+  "mode": "build_fail"
+}

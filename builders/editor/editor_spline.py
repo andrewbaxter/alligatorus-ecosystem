@@ -1,4 +1,4 @@
-"""editor-spline.atz: editing the smoothed strokes' splines (wat target; dependencies over vector-spline.atz, typed
+"""editor-spline.atz: editing the smoothed strokes' splines (llvm target; dependencies over vector-spline.atz, typed
 with the ecosystem's libraries).
 
 The layer shows each stroke's spline: its edit when it has one, else the smoothing layer's fit (editor-smooth.atz).
@@ -8,13 +8,15 @@ fields) and the smoothing
 amount the edit was based on: when the stroke's amount changes the fit changes, and `ed_stale` removes such edits
 (and edits of strokes that are gone) in the same change.
 
-The editor gives the channels to edit as a vec (`chds_t`, `chds_raw`, `chds_new`) of channel
+The editor gives the channels to edit as a vec (`chds_t`, `chds_new`) of channel
 descriptors (`chd_t`; `ed_chd(kind, slot, scale, name)` makes one, owned): `kind` (`chk_t`: `radius`, a circle
 around the node; `angle`, in degrees: a line from it; `point`, a 2D value: a handle, in the slots `slot` and
 `slot` + 1), the channel `slot`, `scale` (mm per unit), and the name (a constant `str`).
 
-The layer is two owned records. Its state (`ed_t`: a record shared by reference count, shared-wasm.atz; `ed_ref`/
-`ed_mut` its borrow types, which the `ed_*` take; an edit record is borrowed through `ed.effs`, `eff_ref`) holds the
+The layer is two owned records. Its state (`ed_t`: component.shared_record, a record in a cell shared by reference
+count; `ed_sref` a borrow of an owner, which the exported `ed_*` take, each holding the state's guard for the call;
+another module borrows an edit record through `ed.effs` under the state's reader, `ed_rguard`, as `ed_ref`,
+`eff_ref`; the editor's callable is shared apart, called by a control's closure with the state released) holds the
 store share, the section, the descriptors, the edits, the selection and drag state, the status label and the
 controls' elements (`geom_sel`, `interp_sel`: the geometry and interpolation selects the handlers read). The component
 (`edc_t`, what `ed_new(st, key, chans, parent, sm, changed)` makes with its controls in `parent` and yields) holds
@@ -26,17 +28,18 @@ editor's callable `changed` (editor-ui.atz `ev_cb`, owned) with the event (when 
 released without a call).
 
 Pointer (`ed_pointer(ed, sm, cv, ptr)`, `ptr` a `pointer_t`, its `kind` a `pkind`; true when an edit is finished:
-the editor commits): pressing a node selects it and drags it; pressing the selected node's active channel handle drags the
+the editor commits): pressing a node selects it and drags it; pressing the selected node's active channel handle drags
+the
 channel; pressing a handle of a Bézier segment of the selected node drags the handle; clicking the selected node
 again makes the next channel active (the others fade). `ed_insert(ed, sm, cv, ptr)` (a double click) adds a node
 where the curve is; `ed_key(ed, sm, ev)` removes the selected node on Delete or Backspace. Along the selected stroke,
 the active channel is drawn every 4 mm, faded.
 
 `ed_sync(ed, sm)` follows the document and the fits. The splines for later layers, in stroke id order: `ed_count(ed)`,
-`ed_id(ed, i)`, `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any does).
-`ed_draw(ed, cv, alpha)`."""
+`ed_id(ed, i)` (a `usize` count and position), `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any
+does). `ed_draw(ed, cv, alpha)`."""
 
-from ..collections import closure_wasm
+from ..collections import closure as closure_lib
 from ..eco_mb import p
 from .component import (
     white,
@@ -49,7 +52,7 @@ from .component import (
     vec,
     with_entry,
 )
-from .editor_json import expect, read_array, read_object
+from .editor_json import expect, read_array, read_object, written
 from . import (
     component,
     editor_canvas,
@@ -61,8 +64,8 @@ from . import (
     editor_ui,
     vector_spline,
 )
-from ..wasm import math_wasm
-from ..wasm.kit import Kit, library
+from ..numeric import math_llvm
+from ..llvm.kit import library
 from .vector_spline import (
     draw_segs,
     NODE_COLUMNS,
@@ -91,7 +94,6 @@ GEOMS = ["Line", "Catmull-Rom", "Bézier", "B-spline", "Natural", "Hobby"]
 INTERPS = ["Step", "Linear", "Smooth", "Catmull-Rom"]
 
 TEXTS = {
-    "t_change": "change",
     "t_delete": "Delete",
     "t_backspace": "Backspace",
     "t_div": "div",
@@ -114,18 +116,14 @@ UI_TYPES = [
     "node_ref",
     "listener_t",
     "el_t",
-    "el_own",
-    "event_raw",
-    "event_ref",
+    "key_ref",
     "select_raw",
     "select_ref",
     "select_t",
-    "select_own",
     "ev_cb_t",
     "button_t",
-    "button_own",
 ]
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "own", "raw", "ref", "mut"]] + [
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "ref", "mut"]] + [
     "pt_t",
     "near_t",
 ]
@@ -134,9 +132,9 @@ SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in 
 NODE_FIXED = [("col", c) for c in NODE_COLUMNS] + [("geom", None)]
 
 TYPE_EXPORTS = (
-    ["ed_t", "ed_ref", "ed_mut", "edc_t", "eff_ref", "chk_t"]
+    ["ed_t", "ed_sref", "ed_ref", "ed_rguard", "edc_t", "eff_ref", "chk_t"]
     + ["chk_" + kind for kind in KINDS]
-    + ["chds_" + f for f in ["t", "raw", "new", "ref", "mut"]]
+    + ["chds_" + f for f in ["t", "new", "ref", "mut"]]
 )
 EXPORTS = [
     "ed_chd",
@@ -155,28 +153,30 @@ EXPORTS = [
 
 
 def module(e):
-    k = Kit(e)
+    k = component.StateKit(e, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
     x = []
     k.bind(x)
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     imports(
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("idmap", "idmap-wasm.atz"),
-        ("enum", "enum-wasm.atz"),
-        ("option", "option-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("idmap", "idmap-llvm.atz"),
+        ("enum", "enum-llvm.atz"),
+        ("option", "option-llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
         ("smooth", editor_smooth.FILE),
         ("spline", vector_spline.FILE),
-        ("webidl", "webidl-wasm.atz"),
+        ("webidl", "webidl-llvm.atz"),
         ("json", editor_json.FILE),
-        ("math", math_wasm.FILE),
-        ("closure", closure_wasm.FILE),
-        ("shared", "shared-wasm.atz"),
+        ("math", math_llvm.FILE),
+        ("closure", closure_lib.FILE),
+        ("shared", "shared-llvm.atz"),
+        ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
@@ -185,8 +185,8 @@ def module(e):
         e.let(
             "sel_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
-                e.rec(p("stroke", e.v("t_i32")), p("node", e.v("t_i32"))),
+                e.fld(e.v("llvm"), "record"),
+                e.rec(p("stroke", e.v("t_i32")), p("node", e.v("t_usize"))),
             ),
         )
     )
@@ -199,17 +199,15 @@ def module(e):
         x,
         "canvas",
         [
-            "cv_raw",
-            "cv_ref",
-            "cv_mut",
+            "cv_sref",
             "rect_t",
             "rect_opt_t",
             "rect_opt_some",
             "rect_opt_none",
         ],
     )
-    use(e, x, "smooth", ["sm_t", "sm_own", "sm_clone", "sm_ref", "sm_mut", "fit_ref"])
-    use(e, x, "state", ["st_t", "st_ref", "st_mut", "sec_t"])
+    use(e, x, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
+    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
     use(e, x, "spline", SPLINE_TYPES)
     enum(e, x, "chk", KINDS)
     enum(e, x, "dragkind", DRAG_KINDS)
@@ -219,7 +217,7 @@ def module(e):
         e.let(
             "dragging_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(*[p(f, e.v(t)) for f, t in DRAGGING_FIELDS]),
             ),
         )
@@ -235,7 +233,7 @@ def module(e):
         e,
         x,
         "chd",
-        [("kind", "chk_t"), ("slot", "t_i32"), ("scale", "t_f64"), ("name", "str_t")],
+        [("kind", "chk_t"), ("slot", "t_usize"), ("scale", "t_f64"), ("name", "str_t")],
     )
     record(
         e,
@@ -261,20 +259,21 @@ def module(e):
             ("sec", "sec_t"),
             ("chans", "chds_t"),
             ("effs", "effs_t"),
-            ("buf", "bytes_t"),
             ("smp", "samples_t"),
             ("sel", "sel_opt_t"),
-            ("active", "t_i32"),
+            ("active", "t_usize"),
             ("drag", "drag_opt_t"),
             ("label", "el_t"),
             ("geom_sel", "select_t"),
             ("interp_sel", "select_t"),
-            ("changed", "ev_cb_t"),
             ("version", "t_i32"),
         ],
     )
+    # the editor's callable, shared apart from the state: a control's closure calls it with the state released
+    # (the editor then reads the layer again)
+    component.shared_cell(e, x, "chg", "ev_cb_t")
     # the component: the controls (dropped first, in order: the geometry and interpolation selects, the reset
-    # button) and the state's owner
+    # button), the state's owner and the editor's callable
     record(
         e,
         x,
@@ -284,7 +283,18 @@ def module(e):
             ("interp_l", "listener_t"),
             ("reset", "button_t"),
             ("state", "ed_t"),
+            ("chg", "chg_t"),
         ],
+    )
+    # the controls as `ed_new` makes them under the state's writer
+    x.append(
+        e.let(
+            "edctl_t",
+            e.call(
+                e.fld(e.v("llvm"), "record"),
+                e.rec(p("geom_l", e.v("listener_t")), p("interp_l", e.v("listener_t")), p("reset", e.v("button_t"))),
+            ),
+        )
     )
     for bind, kind, iface, member in HOOKS:
         x.append(
@@ -336,7 +346,7 @@ def module(e):
         return interp_at(k, e, sp, i, c)
 
     def count(vec_):
-        return e.mb.as_(e.fld(vec_, "len"), k.lo("t_i32"))
+        return e.fld(vec_, "len")
 
     def chd_at(i):
         """Statements binding `ch` to a shared borrow of the channel descriptor `i`."""
@@ -395,7 +405,7 @@ def module(e):
         x,
         "ed_chd",
         ["kind", "slot", "scale", "name"],
-        ["chk_t", "t_i32", "t_f64", "str_t"],
+        ["chk_t", "t_usize", "t_f64", "str_t"],
         "chd_t",
         e.ret(
             k.call(
@@ -426,12 +436,12 @@ def module(e):
         ),
     )
     # The strokes with splines, in id order.
-    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_i32", e.ret(e.fld(ed("effs"), "len")))
+    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_usize", e.ret(k.val(e.fld(ed("effs"), "len"), "t_usize")))
     k.dep(
         x,
         "ed_id",
         ["ed", "i"],
-        ["ed_ref", "t_i32"],
+        ["ed_ref", "t_usize"],
         "t_i32",
         e.ret(k.m(ed("effs"), "id_at", v("i"))),
     )
@@ -450,15 +460,15 @@ def module(e):
             e.let("any", k.b(False)),
             k.for_(
                 "i",
-                0,
-                k.dcall("ed_count", v("ed")),
+                k.num(0, "t_usize"),
+                k.call("ed_count", v("ed")),
                 "strokes",
                 with_sp(
-                    k.dcall("ed_id", v("ed"), v("i")),
+                    k.call("ed_id", v("ed"), v("i")),
                     "ref",
                     k.for_(
                         "n",
-                        0,
+                        k.num(0, "t_usize"),
                         SP("sp_count", v("sp")),
                         "nodes",
                         e.mb.set(v("any"), k.b(True)),
@@ -470,7 +480,7 @@ def module(e):
                 ),
             ),
             e.ret(
-                k.ifelse(
+                k.if_else(
                     v("any"),
                     k.call(
                         "rect_opt_some",
@@ -491,7 +501,7 @@ def module(e):
         x,
         "ed_read",
         ["st", "sec", "id", "sp"],
-        ["st_ref", "sec_t", "t_i32", "spline_mut"],
+        ["st_sref", "sec_t", "t_i32", "spline_mut"],
         "t_bool",
         e.match_of(
             S("st_get", v("st"), v("sec"), v("id")),
@@ -546,7 +556,7 @@ def module(e):
                                     ],
                                     k.for_(
                                         "c",
-                                        0,
+                                        k.num(0, "t_usize"),
                                         nch(v("sp")),
                                         "interps",
                                         expect(
@@ -562,7 +572,7 @@ def module(e):
                                     ),
                                     k.for_(
                                         "c",
-                                        0,
+                                        k.num(0, "t_usize"),
                                         nch(v("sp")),
                                         "values",
                                         expect(
@@ -591,30 +601,28 @@ def module(e):
         x,
         "ed_write",
         ["ed", "sm", "id"],
-        ["ed_mut", "sm_ref", "t_i32"],
+        ["ed_mut", "sm_sref", "t_i32"],
         "t_void",
         with_sp(
             v("id"),
             "ref",
-            e.let("buf", k.mut(ed("buf"), "bytes")),
-            k.m(v("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("buf"))),
-            k.m(v("w"), "object_begin", e.tup()),
-            k.m(v("w"), "key", ts("k_a")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_object_begin", v("w")),
+            J("jw_key", v("w"), ts("k_a")),
             J("jw_num", v("w"), SM("sm_amount", v("sm"), v("id"))),
-            k.m(v("w"), "key", ts("k_n")),
-            k.m(v("w"), "array_begin", e.tup()),
+            J("jw_key", v("w"), ts("k_n")),
+            J("jw_array_begin", v("w")),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 SP("sp_count", v("sp")),
                 "nodes",
-                k.m(v("w"), "array_begin", e.tup()),
+                J("jw_array_begin", v("w")),
                 *[
                     (
-                        k.m(
+                        J(
+                            "jw_string",
                             v("w"),
-                            "string",
                             SP("sp_geom_name", node_value(v("sp"), v("i"), what, c)),
                         )
                         if what == "geom"
@@ -624,27 +632,27 @@ def module(e):
                 ],
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(v("sp")),
                     "interps",
-                    k.m(
+                    J(
+                        "jw_string",
                         v("w"),
-                        "string",
                         SP("sp_interp_name", chani(v("sp"), v("i"), v("c"))),
                     ),
                 ),
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(v("sp")),
                     "values",
                     J("jw_num", v("w"), chan(v("sp"), v("i"), v("c"))),
                 ),
-                k.m(v("w"), "array_end", e.tup()),
+                J("jw_array_end", v("w")),
             ),
-            k.m(v("w"), "array_end", e.tup()),
-            k.m(v("w"), "object_end", e.tup()),
-            S("st_put", ed("st"), ed("sec"), v("id"), v("buf")),
+            J("jw_array_end", v("w")),
+            J("jw_object_end", v("w")),
+            S("st_put", ed("st"), ed("sec"), v("id"), written(e, v("w"))),
         ),
     )
 
@@ -712,18 +720,18 @@ def module(e):
         x,
         "ed_sync",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_void",
         e.seq(
             # edited strokes rebuild
             k.for_(
                 "c",
-                0,
+                k.num(0, "t_usize"),
                 S("st_changed_count", ed("st"), ed("sec")),
                 "changed",
                 e.let("cid", S("st_changed_at", ed("st"), ed("sec"), v("c"))),
                 k.if_(
-                    k.dcall("ed_has", v("ed"), v("cid")),
+                    k.call("ed_has", v("ed"), v("cid")),
                     with_eff(
                         v("cid"),
                         "mut",
@@ -735,7 +743,7 @@ def module(e):
             # strokes the smoothing layer no longer fits go (from the end: the positions shift)
             e.seq(
                 e.let("effs", k.mut(ed("effs"), "effs")),
-                e.let("i", e.mb.as_(e.fld(v("effs"), "len"), k.lo("t_i32"))),
+                e.let("i", k.num(e.fld(v("effs"), "len"), "t_usize")),
                 k.loop(
                     "gone",
                     k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
@@ -750,12 +758,12 @@ def module(e):
             ),
             k.for_(
                 "s",
-                0,
+                k.num(0, "t_usize"),
                 SM("sm_count", v("sm")),
                 "fits",
                 e.let("id", SM("sm_id", v("sm"), v("s"))),
                 k.if_(
-                    k.not_(k.dcall("ed_has", v("ed"), v("id"))),
+                    k.not_(k.call("ed_has", v("ed"), v("id"))),
                     k.m(
                         ed("effs"),
                         "put",
@@ -789,7 +797,7 @@ def module(e):
                     k.set(e.fld(v("ea"), "fit_stamp"), k.call("opt_i32_some", v("fs"))),
                     k.set(
                         e.fld(v("ea"), "own"),
-                        k.dcall(
+                        k.call(
                             "ed_read",
                             ed("st"),
                             ed("sec"),
@@ -799,20 +807,23 @@ def module(e):
                     ),
                     k.if_(
                         k.not_(e.fld(v("ea"), "own")),
-                        # the smoothing layer's fit, borrowed through its map
-                        e.match_of(
-                            k.m(e.fld(v("sm"), "fits"), "get", v("id")),
-                            "fpl",
-                            None,
-                            p(
-                                "some",
-                                SP(
-                                    "sp_copy",
-                                    e.fld(v("ea"), "sp"),
-                                    e.fld(k.ref(k.elem(v("fpl"), 0), "fit"), "sp"),
+                        # the smoothing layer's fit, borrowed through its map (its reader held)
+                        e.seq(
+                            *component.guarded(e, k, "sm", v("sm"), "smr", "ref"),
+                            e.match_of(
+                                k.m(e.fld(v("smr"), "fits"), "get", v("id")),
+                                "fpl",
+                                None,
+                                p(
+                                    "some",
+                                    SP(
+                                        "sp_copy",
+                                        e.fld(v("ea"), "sp"),
+                                        e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                    ),
                                 ),
+                                p("none", trap(e)),
                             ),
-                            p("none", trap(e)),
                         ),
                     ),
                     SP("sp_prepare", e.fld(v("ea"), "sp"), e.fld(v("ea"), "segs")),
@@ -822,11 +833,11 @@ def module(e):
             # the selection follows
             with_sel(
                 e.seq(),
-                k.ifelse(
-                    k.not_(k.dcall("ed_has", v("ed"), v("stroke"))),
+                k.if_else(
+                    k.not_(k.call("ed_has", v("ed"), v("stroke"))),
                     sel_clear(),
                     e.seq(
-                        e.let("sn", k.i32(0)),
+                        e.let("sn", k.num(0, "t_usize")),
                         with_sp(
                             v("stroke"),
                             "ref",
@@ -834,7 +845,7 @@ def module(e):
                         ),
                         k.if_(
                             k.ge(v("node"), v("sn")),
-                            k.ifelse(
+                            k.if_else(
                                 k.eq(v("sn"), e.n(0)),
                                 sel_clear(),
                                 sel_set(v("stroke"), k.sub(v("sn"), e.n(1))),
@@ -843,17 +854,17 @@ def module(e):
                     ),
                 ),
             ),
-            k.dcall("ed_show", v("ed")),
+            k.call("ed_show", v("ed")),
         ),
     )
     k.dep(
         x,
         "ed_stale",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_void",
         e.seq(
-            e.let("i", k.i32(0)),
+            e.let("i", k.num(0, "t_usize")),
             k.loop(
                 "entries",
                 k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
@@ -907,7 +918,7 @@ def module(e):
                 *body,
                 SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
             ),
-            k.dcall("ed_write", v("ed"), v("sm"), v("stroke")),
+            k.call("ed_write", v("ed"), v("sm"), v("stroke")),
             k.ret(k.b(True)),
         )
 
@@ -915,7 +926,7 @@ def module(e):
         x,
         "ed_on_geom",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_bool",
         with_selection(
             k.set(
@@ -928,7 +939,7 @@ def module(e):
         x,
         "ed_on_interp",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_bool",
         with_selection(
             *chd_at(ed("active")),
@@ -958,16 +969,18 @@ def module(e):
     )
 
     # The controls' closures (editor-ui's `ev_cb`): each owns a share of the layer's state (and of the smoothing
-    # layer's, which writing an edit reads) and runs its handler; when it changed the document the editor's
-    # `changed` gets the event, else the event is released.
+    # layer's, which writing an edit reads) and of the editor's callable, and runs its handler (the state's writer
+    # held); when it changed the document the editor's `changed` gets the event (the state released: the editor
+    # reads the layer again), else the event is released.
     for name, handler, with_sm in [
         ("geom_make", "ed_on_geom", True),
         ("interp_make", "ed_on_interp", True),
         ("reset_make", "ed_on_reset", False),
     ]:
         cap = e.fld(e.v("self"), "ed")
-        call = k.dcall(handler, cap, e.fld(e.v("self"), "sm")) if with_sm else k.dcall(handler, cap)
-        captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else [])
+        handled = k.call(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.call(handler, v("ed"))
+        call = e.mb.labeled("__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled)))
+        captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else []) + [p("chg", e.v("chg_t"))]
         x.append(
             e.let(
                 name,
@@ -980,11 +993,10 @@ def module(e):
                             p(
                                 "body",
                                 e.stage(
-                                    k.ifelse(
+                                    k.if_else(
                                         call,
-                                        e.call(
-                                            e.fld(e.fld(cap, "changed"), "call"),
-                                            k.m(e.v("arg"), "move", e.tup()),
+                                        component.notify(
+                                            e, k, "chg", e.fld(e.v("self"), "chg"), k.m(e.v("arg"), "move", e.tup())
                                         ),
                                         e.seq(
                                             e.let(
@@ -1003,11 +1015,10 @@ def module(e):
         )
 
     def closure(name, with_sm=True):
-        """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`)."""
-        captures = [p("ed", component.share(e, k, "ed", v("ed")))]
-        if with_sm:
-            captures.append(p("sm", component.share(e, k, "sm", v("sm"))))
-        return component.closure(e, k, name, e.rec(*captures))
+        """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`) and of the
+        editor's callable (in `ed_new`)."""
+        extra = [("sm", component.share(e, k, "sm", v("sm")))] if with_sm else []
+        return component.notifying_closure(e, k, name, "ed", extra)
 
     def select_el(text, name, options):
         """Statements making the select `name`'s element with `options` in `parent`, bound as `<name>_sel` (the
@@ -1021,22 +1032,23 @@ def module(e):
         """The select `name`'s change listener (its closure), bound as `<name>_l` (the component's)."""
         return e.let(
             name + "_l",
-            U("listen", ed(name + "_sel"), ts("t_change"), closure(name + "_make")),
+            U("listen_change", ed(name + "_sel"), closure(name + "_make")),
         )
 
     k.dep(
         x,
         "ed_new",
         ["st", "key", "chans", "parent", "sm", "changed"],
-        ["st_mut", "str_t", "chds_t", "node_ref", "sm_ref", "ev_cb_t"],
+        ["st_sref", "str_t", "chds_t", "node_ref", "sm_sref", "ev_cb_t"],
         "edc_t",
         e.seq(
             e.let("label", U("el", v("parent"), ts("t_div"), ts("c_status"))),
             *select_el("t_geom", "geom", ["g%d" % i for i in range(len(GEOMS))]),
             *select_el("t_interp", "interp", ["i%d" % i for i in range(len(INTERPS))]),
             e.let("sec", S("st_section", v("st"), v("key"))),
+            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
             e.let(
-                "ed",
+                "ed_o",
                 component.shared_new(
                     e,
                     k,
@@ -1047,38 +1059,41 @@ def module(e):
                         ("sec", v("sec")),
                         ("chans", k.m(v("chans"), "move", e.tup())),
                         ("effs", k.call("effs_new", e.tup())),
-                        ("buf", k.call("bytes_new", e.tup())),
                         ("smp", SP("samples_new")),
                         ("sel", k.call("sel_opt_none")),
-                        ("active", k.i32(0)),
+                        ("active", k.num(0, "t_usize")),
                         ("drag", k.call("drag_opt_none")),
                         ("label", k.m(v("label"), "move", e.tup())),
                         ("geom_sel", k.m(v("geom_sel"), "move", e.tup())),
                         ("interp_sel", k.m(v("interp_sel"), "move", e.tup())),
-                        ("changed", k.m(v("changed"), "move", e.tup())),
                         ("version", k.i32(0)),
                     ],
                 ),
             ),
-            # the controls' listeners and the button, each with a closure sharing the state, then the component
-            # record once
-            select_listener("geom"),
-            select_listener("interp"),
+            # the controls' listeners and the button, each with a closure sharing the state (the selects reached
+            # under the state's writer, which ends with the block), then the component record once
             e.let(
-                "reset",
-                U(
-                    "button",
-                    v("parent"),
-                    ts("t_reset"),
-                    closure("reset_make", with_sm=False),
+                "ctl",
+                component.made_under(
+                    e,
+                    k,
+                    "ed",
+                    v("ed_o"),
+                    "ed",
+                    "edctl_t",
+                    ["geom_l", "interp_l", "reset"],
+                    select_listener("geom"),
+                    select_listener("interp"),
+                    e.let("reset", U("button", v("parent"), ts("t_reset"), closure("reset_make", with_sm=False))),
                 ),
             ),
             e.ret(
                 k.call(
                     "edc_make",
                     e.rec(
-                        *[p(c, k.m(v(c), "move", e.tup())) for c in ["geom_l", "interp_l", "reset"]],
-                        p("state", k.m(v("ed"), "move", e.tup())),
+                        *[p(c, e.fld(v("ctl"), c)) for c in ["geom_l", "interp_l", "reset"]],
+                        p("state", k.m(v("ed_o"), "move", e.tup())),
+                        p("chg", k.m(v("chg_o"), "move", e.tup())),
                     ),
                 )
             ),
@@ -1112,7 +1127,7 @@ def module(e):
                     kind,
                     "_",
                     None,
-                    p("radius", nat(sp, "y", i)),
+                    p("radius", e.mb.as_(nat(sp, "y", i), k.lo("t_f64"))),
                     p("angle", k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale))),
                     p("point", k.add(nat(sp, "y", i), k.mul(val1, scale))),
                 ),
@@ -1144,7 +1159,7 @@ def module(e):
         x,
         "ed_pointer",
         ["ed", "sm", "cv", "ptr"],
-        ["ed_mut", "sm_mut", "cv_ref", "pointer_t"],
+        ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
         e.seq(
             e.let("kind", e.fld(v("ptr"), "kind")),
@@ -1190,13 +1205,13 @@ def module(e):
                 e.let("best", f(1e300)),
                 e.let("found", k.b(False)),
                 e.let("bs", k.i32(0)),
-                e.let("bn", k.i32(0)),
+                e.let("bn", k.num(0, "t_usize")),
                 k.for_(
                     "i",
-                    0,
-                    k.dcall("ed_count", v("ed")),
+                    k.num(0, "t_usize"),
+                    k.call("ed_count", v("ed")),
                     "strokes",
-                    e.let("id", k.dcall("ed_id", v("ed"), v("i"))),
+                    e.let("id", k.call("ed_id", v("ed"), v("i"))),
                     with_sp(
                         v("id"),
                         "ref",
@@ -1248,7 +1263,7 @@ def module(e):
                     sel_set(v("bs"), v("bn")),
                     drag_start("node", v("again")),
                     SM("sm_select", v("sm"), k.call("opt_i32_some", v("bs"))),
-                    k.dcall("ed_show", v("ed")),
+                    k.call("ed_show", v("ed")),
                     k.ret(k.b(False)),
                 ),
                 sel_clear(),
@@ -1455,7 +1470,7 @@ def module(e):
                             v("moved"),
                             with_sel(
                                 e.seq(),
-                                k.dcall("ed_write", v("ed"), v("sm"), v("stroke")),
+                                k.call("ed_write", v("ed"), v("sm"), v("stroke")),
                             ),
                             k.ret(k.b(True)),
                         ),
@@ -1469,10 +1484,10 @@ def module(e):
                                 ed("active"),
                                 k.rem(
                                     k.add(ed("active"), e.n(1)),
-                                    e.mb.as_(e.fld(ed("chans"), "len"), k.lo("t_i32")),
+                                    e.fld(ed("chans"), "len"),
                                 ),
                             ),
-                            k.dcall("ed_show", v("ed")),
+                            k.call("ed_show", v("ed")),
                         ),
                         k.ret(k.b(False)),
                     ),
@@ -1484,7 +1499,7 @@ def module(e):
         x,
         "ed_insert",
         ["ed", "sm", "cv", "ptr"],
-        ["ed_mut", "sm_mut", "cv_ref", "pointer_t"],
+        ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
         e.seq(
             e.let("wx", e.fld(v("ptr"), "x")),
@@ -1494,14 +1509,14 @@ def module(e):
             e.let("best", f(1e300)),
             e.let("found", k.b(False)),
             e.let("bid", k.i32(0)),
-            e.let("bsi", k.i32(0)),
+            e.let("bsi", k.num(0, "t_usize")),
             e.let("bu", f(0)),
             k.for_(
                 "i",
-                0,
-                k.dcall("ed_count", v("ed")),
+                k.num(0, "t_usize"),
+                k.call("ed_count", v("ed")),
                 "strokes",
-                e.let("id", k.dcall("ed_id", v("ed"), v("i"))),
+                e.let("id", k.call("ed_id", v("ed"), v("i"))),
                 with_sp(
                     v("id"),
                     "ref",
@@ -1554,8 +1569,8 @@ def module(e):
                 sel_set(v("bid"), k.add(v("bsi"), e.n(1))),
             ),
             SM("sm_select", v("sm"), k.call("opt_i32_some", v("bid"))),
-            k.dcall("ed_write", v("ed"), v("sm"), v("bid")),
-            k.dcall("ed_show", v("ed")),
+            k.call("ed_write", v("ed"), v("sm"), v("bid")),
+            k.call("ed_show", v("ed")),
             k.ret(k.b(True)),
         ),
     )
@@ -1563,7 +1578,7 @@ def module(e):
         x,
         "ed_key",
         ["ed", "sm", "ev"],
-        ["ed_mut", "sm_mut", "event_ref"],
+        ["ed_mut", "sm_sref", "key_ref"],
         "t_bool",
         e.seq(
             e.let("key", U("key", v("ev"))),
@@ -1590,14 +1605,14 @@ def module(e):
                     ),
                     SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
                 ),
-                k.dcall("ed_write", v("ed"), v("sm"), v("stroke")),
-                k.dcall("ed_show", v("ed")),
+                k.call("ed_write", v("ed"), v("sm"), v("stroke")),
+                k.call("ed_show", v("ed")),
                 U("prevent", v("ev")),
                 k.ret(k.b(True)),
             ),
         ),
     )
-    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", e.ret(ed("version")))
+    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", e.ret(k.val(ed("version"), "t_i32")))
 
     # --- drawing ---
     # A channel's glyph at (x, y) for the values `v0` (the channel's slot) and `v1` (the next).
@@ -1605,7 +1620,7 @@ def module(e):
         x,
         "ed_glyph",
         ["cv", "ch", "x", "y", "v0", "v1"],
-        ["cv_mut", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
+        ["cv_sref", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
             e.let("scale", cd("scale")),
@@ -1656,22 +1671,22 @@ def module(e):
     )
 
     def glyph(ch, x_, y_, v0, v1):
-        return k.dcall("ed_glyph", v("cv"), ch, x_, y_, v0, v1)
+        return k.call("ed_glyph", v("cv"), ch, x_, y_, v0, v1)
 
     k.dep(
         x,
         "ed_draw",
         ["ed", "cv", "alpha"],
-        ["ed_mut", "cv_mut", "t_f64"],
+        ["ed_mut", "cv_sref", "t_f64"],
         "t_void",
         e.seq(
             e.let("px", k.div(e.n(1), C("cv_scale", v("cv")))),
             k.for_(
                 "i",
-                0,
-                k.dcall("ed_count", v("ed")),
+                k.num(0, "t_usize"),
+                k.call("ed_count", v("ed")),
                 "strokes",
-                e.let("id", k.dcall("ed_id", v("ed"), v("i"))),
+                e.let("id", k.call("ed_id", v("ed"), v("i"))),
                 with_sp(
                     v("id"),
                     "ref",
@@ -1684,14 +1699,14 @@ def module(e):
                         "cv_style",
                         v("cv"),
                         white(e, k, v("alpha")),
-                        k.ifelse(v("selected"), f(2), f(1.25)),
+                        k.if_else(v("selected"), f(2), f(1.25)),
                         constant(e, k, "cblend", "normal"),
                     ),
                     draw_segs(e, k, SP, C, v("cv"), v("segs")),
                     C("cv_stroke", v("cv")),
                     k.for_(
                         "n",
-                        0,
+                        k.num(0, "t_usize"),
                         SP("sp_count", v("sp")),
                         "nodes",
                         C(
@@ -1699,7 +1714,7 @@ def module(e):
                             v("cv"),
                             nat(v("sp"), "x", v("n")),
                             nat(v("sp"), "y", v("n")),
-                            k.mul(v("px"), k.ifelse(v("selected"), f(3.5), f(2))),
+                            k.mul(v("px"), k.if_else(v("selected"), f(3.5), f(2))),
                             k.b(True),
                         ),
                     ),
@@ -1716,7 +1731,7 @@ def module(e):
                     ),
                     k.for_(
                         "g",
-                        0,
+                        k.num(0, "t_usize"),
                         count(v("smp")),
                         "glyphs",
                         glyph(
@@ -1733,7 +1748,7 @@ def module(e):
                         e.let("sn", v("node")),
                         k.for_(
                             "c",
-                            0,
+                            k.num(0, "t_usize"),
                             e.fld(ed("chans"), "len"),
                             "chans",
                             e.let("cc", k.ref(k.m(ed("chans"), "at", v("c")), "chd")),
@@ -1744,9 +1759,9 @@ def module(e):
                                 white(
                                     e,
                                     k,
-                                    k.mul(v("alpha"), k.ifelse(v("strong"), f(1), f(0.2))),
+                                    k.mul(v("alpha"), k.if_else(v("strong"), f(1), f(0.2))),
                                 ),
-                                k.ifelse(v("strong"), f(2), f(1)),
+                                k.if_else(v("strong"), f(2), f(1)),
                                 constant(e, k, "cblend", "normal"),
                             ),
                             glyph(
@@ -1824,4 +1839,5 @@ def module(e):
             ),
         ),
     )
+    k.finish(x)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

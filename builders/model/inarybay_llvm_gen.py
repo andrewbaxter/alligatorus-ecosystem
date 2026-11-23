@@ -2,7 +2,7 @@
 of values (see inarybay_llvm.py for the module's description).
 
 Generated code keeps one state per scope run, a local record binding named by the scope's key (`codec.state_key`):
-an option per net the scope owns (the net's value; none until produced), an `i32` per fixed range (reading: where
+an option per net the scope owns (the net's value; none until produced), a `usize` per fixed range (reading: where
 its bytes start in the input) and an option of bytes per serial node (writing: its segment). A node's code reaches
 the state of its own scope and of every scope around it by name, as the blocks nest. Reading, the input is the
 byte pointer `__data` and the end `__end` of the current region (a sized region shadows it), the position `__pos`
@@ -16,8 +16,6 @@ from ..eco_mb import p
 from ..target_mb import (
     a,
     body,
-    cv_of,
-    code_none,
     errs_t,
     fail_errs,
     fail_ret,
@@ -25,6 +23,7 @@ from ..target_mb import (
     hf_rec,
     loc,
     must_ok,
+    record_target,
     unwrap_cve_m,
     unwrap_m,
     xx,
@@ -72,7 +71,13 @@ def LIB(e, name):
 
 
 def i32(e, x):
+    """`x` as an i32 (a bit width)."""
     return e.mb.as_(x, M(e, "t_i32"))
+
+
+def usize(e, x):
+    """`x` as a usize (a position, a length, a byte count)."""
+    return e.mb.as_(x, M(e, "t_usize"))
 
 
 def wrap(e, x, ty_expr):
@@ -99,22 +104,31 @@ def field(e, base, key_var):
 
 def throw(e, kind, fields=(), offset=None):
     """In a snippet: throws the codec's error of `kind` (its payload `fields`, (name, expression) pairs) at the node
-    whose id the host local `nid` holds (a C string dependency), `offset` an i32 expression (none: a write error)."""
+    whose id the host local `nid` holds (a C string dependency), `offset` a usize expression, the input position
+    (None: a write error, its offset `none`)."""
     payload = e.mb.as_(e.rec(*[p(n, x) for n, x in fields]), M(e, "ekp_" + kind)) if ERROR_KINDS[kind] else e.tup()
     err = e.mb.as_(
         e.rec(
             p("kind", e.call(M(e, "ek_" + kind), payload)),
             p("node", e.mb.field(e.call(lo(e, "nid"), e.tup()), e.n(0))),
-            p("offset", i32(e, e.n(-1)) if offset is None else offset),
+            p("offset", position(e, offset)),
         ),
         M(e, "err_t"),
     )
     return e.call(LIB(e, "throw"), err)
 
 
+def position(e, offset):
+    """In a snippet: the input position `offset` (a usize expression) as the error's and a node function's
+    `offset`: `some` of it, `none` for None (writing: a writer has no input position)."""
+    if offset is None:
+        return e.call(M(e, "ou_none"), e.tup())
+    return e.call(M(e, "ou_some"), offset)
+
+
 def bytes_new(e):
-    """In a snippet: an empty owned byte vec of the codec's graph (`bnew`, `bown` host locals)."""
-    return e.mb.as_(e.call(lo(e, "bnew"), e.tup()), lo(e, "bown"))
+    """In a snippet: an empty owned byte vec of the codec's graph (`bnew`, a host local)."""
+    return e.call(lo(e, "bnew"), e.tup())
 
 
 def copy_bytes(e, bind, ptr_expr, n_expr):
@@ -123,7 +137,7 @@ def copy_bytes(e, bind, ptr_expr, n_expr):
         e.let(bind + "_n", n_expr),
         e.let(bind, bytes_new(e)),
         e.call(e.fld(e.v(bind), "zeroed"), e.v(bind + "_n")),
-        RT(e, "iby_copy", e.fld(e.v(bind), "data"), ptr_expr, e.v(bind + "_n")),
+        RT(e, "iby_copy", e.mb.field(e.v(bind), M(e, "vec_data_key")), ptr_expr, e.v(bind + "_n")),
     ]
 
 
@@ -468,7 +482,7 @@ def build(e, top):
         return [
             e.let("__rm", m),
             e.call_m(e.v("__rm"), "put", e.tup(key(e, e.s("value")), rt)),
-            e.call_m(e.v("__rm"), "put", e.tup(key(e, e.s("pos")), e.mb.as_(lib("i32"), e.mb.eval_type()))),
+            e.call_m(e.v("__rm"), "put", e.tup(key(e, e.s("pos")), e.mb.as_(lib("usize"), e.mb.eval_type()))),
         ]
 
     body_ = e.seq(
@@ -585,7 +599,9 @@ def build(e, top):
                     e.call_m0(e.v("__sl"), "ranges"),
                     "__k",
                     e.call_m(
-                        e.v("__fm"), "put", e.tup(slot_key(e, "p", e.v("__k")), e.mb.as_(lib("i32"), e.mb.eval_type()))
+                        e.v("__fm"),
+                        "put",
+                        e.tup(slot_key(e, "p", e.v("__k")), e.mb.as_(lib("usize"), e.mb.eval_type())),
                     ),
                 ),
                 e.foreach(
@@ -624,92 +640,87 @@ def build(e, top):
                 ),
             ),
         ),
-        e.let("bref", e.call_m0(e.call_m0(c, "bytes"), "ref")),
         e.let("btype", e.call_m0(e.call_m0(c, "bytes"), "type")),
         # a procedure's reader `{value, pos}` from the input (`__data`, `__end`) at `__pos0` and writer appending its
         # value to `__out0`, each taking the parameters after those (by name, a borrow of each value). A dependency
         # with a body compiles it at once, and a procedure's body calls procedures (itself included), so every
-        # procedure is declared first (`h_func_declare`, the codec holding the dependency) and given its body after
-        # (`h_func_impl`).
-        e.mb.try_catch_finally(
-            e.seq(
-                e.foreach(
-                    e.fld(e.v("schema"), "procs"),
-                    "s",
-                    e.seq(
-                        e.let("rt", root_type(e.v("s"))),
-                        *res_type(e.v("rt")),
-                        e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
-                        e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
-                        e.let("pnames", e.list_new(e.mb.types_string())),
-                        e.let("ptypes", e.list_new(e.mb.eval_type())),
-                        e.foreach(
-                            e.fld(e.v("s"), "params"),
-                            "pp",
-                            e.seq(
-                                e.let("pnet", ib_call(e, "net_of", e.fld(e.v("pp"), "port"))),
-                                e.push(e.v("pnames"), root_name(e, e.fld(e.v("pnet"), "uid"))),
-                                e.push(e.v("ptypes"), lend(e.v("pnet"))),
-                            ),
+        # procedure is declared first (`h_func_declare`, the codec holding the dependency; declaring cannot fail) and
+        # given its body after (`h_func_impl`, whose misuse is caught below).
+        e.seq(
+            e.foreach(
+                e.fld(e.v("schema"), "procs"),
+                "s",
+                e.seq(
+                    e.let("rt", root_type(e.v("s"))),
+                    *res_type(e.v("rt")),
+                    e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
+                    e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
+                    e.let("pnames", e.list_new(e.mb.types_string())),
+                    e.let("ptypes", e.list_new(e.mb.eval_type())),
+                    e.foreach(
+                        e.fld(e.v("s"), "params"),
+                        "pp",
+                        e.seq(
+                            e.let("pnet", ib_call(e, "net_of", e.fld(e.v("pp"), "port"))),
+                            e.push(e.v("pnames"), root_name(e, e.fld(e.v("pnet"), "uid"))),
+                            e.push(e.v("ptypes"), lend(e.v("pnet"))),
                         ),
-                        e.let("rnames", e.list_new(e.mb.types_string(), e.s("__data"), e.s("__end"), e.s("__pos0"))),
-                        e.let(
-                            "rtypes",
-                            e.list_new(e.mb.eval_type(), e.call(lib("ptr"), lib("u8")), lib("i32"), lib("i32")),
-                        ),
-                        e.let("wnames", e.list_new(e.mb.types_string(), e.s("__iby_v"))),
-                        e.let(
-                            "wtypes",
-                            e.list_new(e.mb.eval_type(), lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
-                        ),
-                        e.foreach(
-                            e.v("pnames"),
-                            "__pn",
-                            e.seq(e.push(e.v("rnames"), e.v("__pn")), e.push(e.v("wnames"), e.v("__pn"))),
-                        ),
-                        e.foreach(
-                            e.v("ptypes"),
-                            "__pt",
-                            e.seq(e.push(e.v("rtypes"), e.v("__pt")), e.push(e.v("wtypes"), e.v("__pt"))),
-                        ),
-                        e.call_m(
-                            e.call_m0(c, "preads"),
-                            "put",
-                            e.tup(
-                                key(e, e.fld(e.v("s"), "uid")),
-                                e.call(
-                                    lib("h_func_declare"),
-                                    e.rec(
-                                        p("name", e.cat(e.s("iby_pread_"), e.fld(e.v("s"), "id"))),
-                                        p("params", e.v("rnames")),
-                                        p("ty", fn_throws_l(e.v("rtypes"), e.v("res_t"))),
-                                    ),
-                                ),
-                            ),
-                        ),
-                        e.call_m(
-                            e.call_m0(c, "pwrites"),
-                            "put",
-                            e.tup(
-                                key(e, e.fld(e.v("s"), "uid")),
-                                e.call(
-                                    lib("h_func_declare"),
-                                    e.rec(
-                                        p("name", e.cat(e.s("iby_pwrite_"), e.fld(e.v("s"), "id"))),
-                                        p("params", e.v("wnames")),
-                                        p("ty", fn_throws_l(e.v("wtypes"), e.v("btype"))),
-                                    ),
+                    ),
+                    e.let("rnames", e.list_new(e.mb.types_string(), e.s("__data"), e.s("__end"), e.s("__pos0"))),
+                    e.let(
+                        "rtypes",
+                        e.list_new(e.mb.eval_type(), e.call(lib("ptr"), lib("u8")), lib("usize"), lib("usize")),
+                    ),
+                    e.let("wnames", e.list_new(e.mb.types_string(), e.s("__iby_v"))),
+                    e.let(
+                        "wtypes",
+                        e.list_new(e.mb.eval_type(), lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
+                    ),
+                    e.foreach(
+                        e.v("pnames"),
+                        "__pn",
+                        e.seq(e.push(e.v("rnames"), e.v("__pn")), e.push(e.v("wnames"), e.v("__pn"))),
+                    ),
+                    e.foreach(
+                        e.v("ptypes"),
+                        "__pt",
+                        e.seq(e.push(e.v("rtypes"), e.v("__pt")), e.push(e.v("wtypes"), e.v("__pt"))),
+                    ),
+                    e.call_m(
+                        e.call_m0(c, "preads"),
+                        "put",
+                        e.tup(
+                            key(e, e.fld(e.v("s"), "uid")),
+                            e.call(
+                                lib("h_func_declare"),
+                                e.rec(
+                                    p("name", e.cat(e.s("iby_pread_"), e.fld(e.v("s"), "id"))),
+                                    p("params", e.v("rnames")),
+                                    p("ty", fn_throws_l(e.v("rtypes"), e.v("res_t"))),
                                 ),
                             ),
                         ),
                     ),
-                )
-            ),
-            ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
-            None,
+                    e.call_m(
+                        e.call_m0(c, "pwrites"),
+                        "put",
+                        e.tup(
+                            key(e, e.fld(e.v("s"), "uid")),
+                            e.call(
+                                lib("h_func_declare"),
+                                e.rec(
+                                    p("name", e.cat(e.s("iby_pwrite_"), e.fld(e.v("s"), "id"))),
+                                    p("params", e.v("wnames")),
+                                    p("ty", fn_throws_l(e.v("wtypes"), e.v("btype"))),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
         ),
-        # the functions: a top level scope's reader `{value, pos}` from a byte vec borrowed from `at` and writer
-        # appending the value to a byte vec; a procedure's reader and writer (parameters after those)
+        # the functions: a top level scope's reader `{value, pos}` from a borrowed byte slice and writer appending the
+        # value to a byte vec; a procedure's reader and writer (parameters after those)
         e.foreach(
             e.fld(e.v("schema"), "tops"),
             "s",
@@ -718,6 +729,8 @@ def build(e, top):
                 *res_type(e.v("rt")),
                 e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
                 e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
+                # the writer borrows the root (its type lent, as a procedure's root is): the value stays the caller's
+                e.let("wlent", lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
                 e.match_of(
                     e.fld(e.v("s"), "config"),
                     "cfg",
@@ -736,9 +749,9 @@ def build(e, top):
                                             e,
                                             lib("h_func_dep"),
                                             e.cat(e.s("iby_read_"), e.fld(e.v("cfg"), "prefix")),
-                                            ["__iby_src", "__iby_at"],
-                                            fn_throws([e.v("bref"), lib("i32")], e.v("res_t")),
-                                            _gen_body(e, "gen_read_top", e.v("__iby_src"), e.v("__iby_at")),
+                                            ["__iby_src"],
+                                            fn_throws([e.lower(e.v("src_t"))], e.v("res_t")),
+                                            _gen_body(e, "gen_read_top", e.v("__iby_src")),
                                         ),
                                     ),
                                 ),
@@ -748,7 +761,7 @@ def build(e, top):
                                 e.call_m(
                                     e.call_m0(c, "wvals"),
                                     "put",
-                                    e.tup(e.fld(e.v("cfg"), "prefix"), e.v("rt")),
+                                    e.tup(e.fld(e.v("cfg"), "prefix"), e.v("wlent")),
                                 ),
                             ),
                             e.if_only(
@@ -763,7 +776,7 @@ def build(e, top):
                                             lib("h_func_dep"),
                                             e.cat(e.s("iby_write_"), e.fld(e.v("cfg"), "prefix")),
                                             ["__iby_v"],
-                                            fn_throws([e.v("rt")], e.v("btype")),
+                                            fn_throws([e.v("wlent")], e.v("btype")),
                                             _gen_body(e, "gen_write_top", e.v("__iby_v")),
                                         ),
                                     ),
@@ -865,7 +878,7 @@ def scopes(e, top):
                             slot_key(e, "s", e.v("__k")),
                             S(
                                 e,
-                                _zeroed_bytes(e, i32(e, lo(e, "len"))),
+                                _zeroed_bytes(e, usize(e, lo(e, "len"))),
                             ),
                         ),
                     ),
@@ -873,7 +886,7 @@ def scopes(e, top):
                 e.foreach(
                     e.call_m0(e.v("sl"), "ranges"),
                     "__k",
-                    put(slot_key(e, "p", e.v("__k")), S(e, i32(e, e.n(0)))),
+                    put(slot_key(e, "p", e.v("__k")), S(e, usize(e, e.n(0)))),
                 ),
             ),
             ret_code(
@@ -889,7 +902,7 @@ def scopes(e, top):
                             e.call_m(e.v("codec"), "wstate", e.v("scope")),
                             e.call_m(e.v("codec"), "state", e.v("scope")),
                         ),
-                        cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+                        record_target(e, e.v("fields")),
                     ),
                 ),
             ),
@@ -977,7 +990,7 @@ def _scope_fns(e, top):
                     RT(
                         e,
                         "iby_fixups_len",
-                        e.fld(e.v("__fx"), "data"),
+                        e.mb.field(e.v("__fx"), M(e, "vec_data_key")),
                         e.fld(e.v("__fx"), "len"),
                         e.fld(e.v("__out"), "len"),
                     ),
@@ -986,9 +999,9 @@ def _scope_fns(e, top):
                 RT(
                     e,
                     "iby_fixups_apply",
-                    e.fld(e.v("__out"), "data"),
+                    e.mb.field(e.v("__out"), M(e, "vec_data_key")),
                     e.v("__fl"),
-                    e.fld(e.v("__fx"), "data"),
+                    e.mb.field(e.v("__fx"), M(e, "vec_data_key")),
                     e.fld(e.v("__fx"), "len"),
                 ),
             ]
@@ -1101,7 +1114,7 @@ def _scope_fns(e, top):
                 is_byte_vec(e, e.v("net")),
                 writing(
                     [
-                        *copy_bytes(e, "__tv", e.fld(tag_val, "data"), e.fld(tag_val, "len")),
+                        *copy_bytes(e, "__tv", e.mb.field(tag_val, M(e, "vec_data_key")), e.fld(tag_val, "len")),
                         assign(e.v("__tv")),
                     ]
                 ),
@@ -1194,11 +1207,10 @@ def and_(e, x, y):
 
 
 def bytes_lets(e):
-    """Host lets in a constant function (`codec` bound): the byte vec's constructor `bnew` and adopting type `bown`
-    (`bytes_new`)."""
+    """Host lets in a constant function (`codec` bound): the byte vec's constructor `bnew` (`bytes_new`) and type
+    `btype`."""
     return [
         e.let("bnew", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "new")),
-        e.let("bown", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "own")),
         e.let("btype", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "type")),
     ]
 
@@ -1284,7 +1296,7 @@ def values(e, top):
         """In a snippet: `use(ptr)` (a snippet expression over the pointer to the segment's first byte: reading, in
         the input; writing, its buffer, a field of the writing state)."""
         if write:
-            return use(e.fld(field(e, state(e, "sgk"), "ssk"), "data"))
+            return use(e.mb.field(field(e, state(e, "sgk"), "ssk"), M(e, "vec_data_key")))
         return use(e.mb.operator_add(e.v("__data"), field(e, state(e, "sgk"), "spk")))
 
     def held(place, raw):
@@ -1320,7 +1332,7 @@ def values(e, top):
                         lambda ptr: e.mb.labeled(
                             "__sv",
                             e.seq(
-                                *copy_bytes(e, "__cb", e.mb.operator_add(ptr, lo(e, "start")), i32(e, lo(e, "len"))),
+                                *copy_bytes(e, "__cb", e.mb.operator_add(ptr, lo(e, "start")), usize(e, lo(e, "len"))),
                                 e.mb.return_to("__sv", taken(e, e.v("__cb"), "btype")),
                             ),
                         ),
@@ -1346,8 +1358,8 @@ def values(e, top):
                                 e,
                                 "iby_bits_get",
                                 ptr,
-                                i32(e, lo(e, "sb")),
-                                i32(e, lo(e, "nb")),
+                                usize(e, lo(e, "sb")),
+                                usize(e, lo(e, "nb")),
                                 e.mb.as_(lo(e, "msb"), M(e, "t_i1")),
                             ),
                             lo(e, "vty"),
@@ -1361,7 +1373,7 @@ def values(e, top):
         """The value `mk()` (a snippet, made once per use), read out of its holder, as the result: a boxed net's
         through its box (the box's one element, in place: a borrow of the box reads as a borrow of the value)."""
         return e.seq(
-            e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "at"), i32(e, e.n(0)))))),
+            e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "get"), e.tup())))),
             ret_code(e, S(e, mk())),
         )
 
@@ -1599,7 +1611,7 @@ def values(e, top):
                                     throw(
                                         e,
                                         "length",
-                                        [("len", e.fld(e.v("__sv"), "len")), ("expected", i32(e, lo(e, "len")))],
+                                        [("len", e.fld(e.v("__sv"), "len")), ("expected", usize(e, lo(e, "len")))],
                                     ),
                                 ),
                                 at_seg(
@@ -1608,8 +1620,8 @@ def values(e, top):
                                         e,
                                         "iby_copy",
                                         e.mb.operator_add(ptr, lo(e, "start")),
-                                        e.fld(e.v("__sv"), "data"),
-                                        i32(e, lo(e, "len")),
+                                        e.mb.field(e.v("__sv"), M(e, "vec_data_key")),
+                                        usize(e, lo(e, "len")),
                                     ),
                                 ),
                             ),
@@ -1656,8 +1668,8 @@ def values(e, top):
                                         e,
                                         "iby_bits_set",
                                         ptr,
-                                        i32(e, lo(e, "sb")),
-                                        i32(e, lo(e, "nb")),
+                                        usize(e, lo(e, "sb")),
+                                        usize(e, lo(e, "nb")),
                                         e.mb.as_(lo(e, "msb"), M(e, "t_i1")),
                                         e.v("__av"),
                                     ),
@@ -1746,9 +1758,9 @@ def values(e, top):
                                 RT(
                                     e,
                                     "iby_bytes_eq",
-                                    e.fld(graft(e, e.v("x")), "data"),
+                                    e.mb.field(graft(e, e.v("x")), M(e, "vec_data_key")),
                                     e.fld(graft(e, e.v("x")), "len"),
-                                    e.fld(graft(e, e.v("y")), "data"),
+                                    e.mb.field(graft(e, e.v("y")), M(e, "vec_data_key")),
                                     e.fld(graft(e, e.v("y")), "len"),
                                 ),
                             ),
@@ -1766,12 +1778,13 @@ def values(e, top):
 
 
 def tops(e, top):
-    """`gen_read_top((codec, scope, src, at))`: a top level scope's reader body: the input the bytes of the borrowed
-    byte vec `src` from `at` (an `eof` error unless `at` is within it), the scope read, `{value, pos}` its value and
-    where it ended; `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a
-    borrow) the root's binding, the scope written into its buffer, which is the result (a new owned byte vec);
-    `gen_proc_read((codec, scope))` a procedure reader's body: the input
-    its parameters `__data`, `__end` and `__pos0` (where it starts), its parameters bound by name (`root_name`)."""
+    """`gen_read_top((codec, scope, src))`: a top level scope's reader body: the input the bytes the borrowed byte
+    slice `src` views (read in place), the scope read from its start, `{value, pos}` its value and where it ended;
+    `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (the root lent: a
+    borrow, the caller's value untouched) the root's binding, the scope written into its buffer, which is the result
+    (a new owned byte vec); `gen_proc_read((codec,
+    scope))` a procedure reader's body: the input its parameters `__data`, `__end` and `__pos0` (where it starts), its
+    parameters bound by name (`root_name`)."""
     cf_impl(
         e,
         top,
@@ -1804,15 +1817,8 @@ def tops(e, top):
         "gen_read_top",
         body(
             e,
-            *args(e, "gen_read_top", [("codec", codec_spec(e)), ("scope", "scope"), ("src", None), ("at", None)]),
+            *args(e, "gen_read_top", [("codec", codec_spec(e)), ("scope", "scope"), ("src", None)]),
             e.let("res_t", e.call_m(e.v("codec"), "result", e.v("scope"))),
-            # a position outside the source is the root node's eof error
-            e.let(
-                "nid",
-                e.call_m(
-                    e.v("codec"), "id_by", key(e, e.fld(e.fld(ib_call(e, "root_port", e.v("scope")), "node"), "uid"))
-                ),
-            ),
             ret_code(
                 e,
                 S(
@@ -1820,20 +1826,12 @@ def tops(e, top):
                     e.mb.labeled(
                         "__top",
                         e.seq(
-                            # the source's parts read straight off the borrowed parameter: binding the borrow
-                            # would hold it for the whole body
+                            # the slice's parts: its data pointer and length (the slice is a view: nothing is
+                            # copied, and the values read copy what they keep)
                             e.let("__srcb", graft(e, e.v("src"))),
                             e.let("__data", e.fld(e.v("__srcb"), "data")),
-                            e.let("__end", e.mb.as_(e.fld(e.v("__srcb"), "len"), M(e, "t_i32"))),
-                            e.let("__pos", e.mb.as_(graft(e, e.v("at")), M(e, "t_i32"))),
-                            e.if_only(
-                                e.if_else(
-                                    e.mb.operator_lt(e.v("__pos"), e.n(0)),
-                                    e.mb.as_(e.b(True), M(e, "t_i1")),
-                                    e.mb.operator_gt(e.v("__pos"), e.v("__end")),
-                                ),
-                                throw(e, "eof", [("needed", e.v("__pos"))], e.v("__pos")),
-                            ),
+                            e.let("__end", usize(e, e.fld(e.v("__srcb"), "len"))),
+                            e.let("__pos", usize(e, e.n(0))),
                             e.let("__rbase", e.v("__pos")),
                             e.let("__x", G(e, "gen_scope", lo(e, "codec"), lo_key(e, "scope"), e.b(False))),
                             e.mb.return_to(
@@ -1873,8 +1871,9 @@ def tops(e, top):
 
 
 def sugar(e, top):
-    """`read((codec, prefix, src))`: the top level scope `prefix` read from the byte vec `src` (borrowed) from its
-    start: the result `{value, pos}` (it throws the codec's error); `write((codec, prefix, v))`: the value `v`
+    """`read((codec, prefix, src))`: the top level scope `prefix` read from the byte slice `src` (slice-llvm.atz's
+    slice of u8, a view: a byte vec's `slice()`, or `(ptr, len) as of` over any bytes) from its start: the result
+    `{value, pos}` (it throws the codec's error); `write((codec, prefix, v))`: the value `v`
     (taken) written: a new owned byte vec."""
     cf_impl(
         e,
@@ -1884,11 +1883,7 @@ def sugar(e, top):
             e,
             *args(e, "inarybay_llvm.read", [("codec", codec_spec(e)), ("prefix", "str"), ("src", None)]),
             e.let("fn", e.call_m(e.v("codec"), "reader", e.v("prefix"))),
-            e.let("bref", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "ref")),
-            ret_code(
-                e,
-                S(e, e.call(lo(e, "fn"), e.tup(e.mb.as_(graft(e, e.v("src")), lo(e, "bref")), i32(e, e.n(0))))),
-            ),
+            ret_code(e, S(e, e.call(lo(e, "fn"), e.mb.as_(graft(e, e.v("src")), M(e, "src_t"))))),
         ),
     )
     cf_impl(

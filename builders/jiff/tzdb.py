@@ -6,7 +6,7 @@ A database is the enum `time_zone_database`: `none` (jiff's `TimeZoneDatabase::n
 or `bundled(tzdb)`, the embedded database, a kit type (spec.KIT_TYPES): its names in jiff's order (ASCII
 case-insensitive, as jiff-tzdb's table) and each name's TZif data (identical data stored once, so a link shares its
 target's), read by the kit functions `tzdb_len`, `tzdb_name` and `tzdb_tzif` (the data itself, never copied: a
-view on wat, llvm and js; on dynamic a copy of the one name or data read). The kit function `tzdb_bundled()` makes
+view on llvm and js; on dynamic a copy of the one name or data read). The kit function `tzdb_bundled()` makes
 the bundled database (the dynamic kit: a fieldless record, the kit functions reading the module's constant lists in
 place; the other kits: the record of views on the kit's data); `tz_db()` (jiff's `tz::db()`)
 is the default database, `bundled` of it, which `time_zone_get` (`TimeZone::get`) and the `in_tz` of `Timestamp`,
@@ -35,7 +35,7 @@ from .text import TEXT
 from .timestamp import TS
 from .tz import TIME_ZONE, TS_MAX, TS_MIN, UTC, WALL_MAX, WALL_MIN
 from .tzif import BYTES
-from .zoned import ZONED, zoned
+from .zoned import ZONED, ZONED_REF, zoned
 from .zicc_lang import zfn
 
 TZDB = "tzdb"
@@ -200,7 +200,7 @@ def _in_tz(name, param, ty, to_zoned):
 
 
 _in_tz("timestamp_in_tz", "timestamp", TS, "timestamp_to_zoned")
-_in_tz("zoned_in_tz", "zoned", ZONED, "zoned_with_time_zone")
+_in_tz("zoned_in_tz", "zoned", ZONED_REF, "zoned_with_time_zone")
 _in_tz("datetime_in_tz", "datetime", DATETIME, "datetime_to_zoned")
 _in_tz("date_in_tz", "date", DATE, "date_to_zoned")
 

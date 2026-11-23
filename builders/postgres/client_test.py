@@ -1,13 +1,13 @@
 """postgres-test.atz: an llvm app checking postgres.atz against a server (tests/postgres/postgres-test.sh makes one:
 the socket file `sock/.s.PGSQL.5432` under the working directory, the superuser `at` trusted, `pwuser` with the
-password `secret`), exiting with the number of failed checks: a trusted connection; a query with three columns (a number,
-a NULL, text) read back as fields, rows and column values, and its tag; a multi-statement query (its last tag, no
-rows); the rows of a query over the table it made; a syntax error thrown as `server` with SQLSTATE 42601, the
+password `secret`), exiting with the number of failed checks: a trusted connection; a query with three columns (a
+number, a NULL, text) read back as fields, rows and column values, and its tag; a multi-statement query (its last tag,
+no rows); the rows of a query over the table it made; a syntax error thrown as `server` with SQLSTATE 42601, the
 connection usable after it; a multi-statement query of two selects, whose result is the last statement's alone (its
-two fields, its one row of two columns, its tag); closing; a cleartext password connection; a wrong password thrown as `server` with
-SQLSTATE 28P01."""
+two fields, its one row of two columns, its tag); closing; a cleartext password connection; a wrong password thrown as
+`server` with SQLSTATE 28P01."""
 
-from ..apps import AppTest
+from ..llvm.app import AppTest
 from ..eco_mb import p
 from . import client
 
@@ -32,7 +32,7 @@ INVALID_PASSWORD = "28P01"
 
 def module(e):
     mb = e.mb
-    app = AppTest(e, "llvm")
+    app = AppTest(e)
     for prim in ["u8", "i1"]:
         app.prim(prim)
     for name, text in TEXTS:
@@ -89,7 +89,7 @@ def module(e):
 
     def server_error(ok, body, sqlstate):
         """Statements: `body` must throw `server` whose field 'C' is `sqlstate`; `ok` (an i1 binding) says so. The
-        fields are adopted from the error and read by popping them (an element holding a struct cannot be bound in
+        fields are moved out of the error and read by popping them (an element holding a struct cannot be bound in
         place)."""
         fields = e.v("__f")
         return [
@@ -100,13 +100,13 @@ def module(e):
                     "__err",
                     pg("error"),
                     e.match_of(
-                        e.v("__err"),
+                        e.call(e.fld(e.v("__err"), "move"), e.tup()),
                         "__p",
                         e.seq(),
                         (
                             "server",
                             e.seq(
-                                e.let("__f", mb.as_(e.fld(e.v("__p"), "fields"), pg("error_fields_own"))),
+                                e.let("__f", e.call(e.fld(e.fld(e.v("__p"), "fields"), "move"), e.tup())),
                                 mb.labeled(
                                     "__pop",
                                     e.foreach(
@@ -198,4 +198,5 @@ def module(e):
         ),
         check(e.v("password")),
     )
-    return app.finish([guarded(trusted), guarded(password), guarded(wrong)])
+    # `wrong` is one expected-error try and a check: nothing in it throws past a catch, so it is not guarded
+    return app.finish([guarded(trusted), guarded(password), wrong])

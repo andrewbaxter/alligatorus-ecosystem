@@ -3,7 +3,8 @@
 # the list shows its layers in order with the first selected; a row's checkbox writes the layer's entry as an undo
 # level; clicking a row selects it; moving and removing layers reorder the rows and keep the selection; undo takes the
 # entry back out and the row follows (removing a layer without an entry changes nothing: no level); adding and
-# removing a layer fifty times leaves no WebIDL handle behind.
+# removing a layer fifty times leaves no WebIDL handle behind; stop leaves no heap block live (`heap_live()`, the test
+# platform layer's, platform-browser-heapcheck.atz).
 # Usage: the check of editor-layers-test.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
@@ -17,7 +18,8 @@ cat > "$W/events.json" <<'JSON'
  {"eval": "host.levels.length"},
  {"eval": "host.undo(); [host.docText(), document.querySelectorAll('.ed_layer input[type=checkbox]')[1].checked].join('|')"},
  {"eval": "document.querySelectorAll('button')[2].click(); [names(), host.logs.join()].join('|')"},
- {"eval": "host.errors.length"}]
+ {"eval": "host.errors.length"},
+ {"eval": "host.stop()"}]
 JSON
 got="$(node "../tools/browser.mjs" "$W" --page editor-host.html --until 'host.idle()' --events "$W/events.json")"
 want='eval: "true|0||A,B,C|100"
@@ -28,6 +30,7 @@ eval: "C,A|10"
 eval: 1
 eval: "{\"layers\":{}}|true"
 eval: "C,A|0"
+eval: 0
 eval: 0'
 if [ "$got" != "$want" ]; then
     echo "FAIL editor-layers-test: '$got'"; exit 1

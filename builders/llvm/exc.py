@@ -9,10 +9,16 @@ compiler's landings (the cleanups of `eval.exc_dest`, a call's exception convers
   exception destination: a store into the landing's slot and a branch, or, past the last landing, the `throw`
   instruction;
 - `exc_cleanup` lands, runs the cleanup, reloads the exception and transfers it on to the parent landing (or out);
-  `cast_exception` lands, converts the callee's exception (bound over the landing's slot) to the caller's and
-  transfers it; `guarded` resolves the `excheck` of a call into a store to the destination's slot and a branch on
-  the flag; `try_catch_finally` lands the catch's handler, moves the exception into the catch binding's slot and
-  runs the arms into one join, the normal-path finally after it;
+  `cast_exception` lands, converts the callee's exception (loaded from the landing's slot: a value, not a binding,
+  so an exception type that drops moves through unchanged) to the caller's and transfers it; `guarded` resolves the
+  `excheck` of a call into a store to the destination's slot and a branch on the flag; `try_catch_finally` lands
+  the catch's handler, moves the exception into the catch binding's slot (the clause's `slot`, the one the target's
+  `initial_bind` made the binding over and handed back with it: whatever the binding's kind, a tracked owned one
+  included, it starts out holding the exception, like a parameter's) and runs the arms into one join, the
+  normal-path finally after it;
+
+An exception in flight is a value moving between slots: only the catch binding owns it (it drops at the catch's end
+unless moved out: rethrown, matched by move), so an exception type that drops is dropped exactly once.
 - the function compile lowers what is left: an `excheck` nobody guarded (the exception leaves the function straight
   away) becomes a branch to a `throw`, and `throw` and `ret` become the ABI aggregate (`h_exc_lower`, `h_fn_exits`).
 
@@ -120,21 +126,14 @@ def _exc_t(e, xx_):
 
 
 def _initial_bind(e, xx_, loc_, type_, slot):
-    """Host expression: the eresult of the binding of `type_` over the parameter slot `slot` (its own
+    """Host expression: the eresult of the binding of `type_` over the parameter slot `slot` (an `lparam`; its own
     `initial_bind`)."""
     return bim(
         e,
         e.mb.eval_aspect_initial_bind(),
         "initial_bind",
         lookup_v(e, xx_, type_, e.mb.eval_aspect_initial_bind()),
-        e.rec(
-            p("xx", xx_),
-            p("loc", loc_),
-            p(
-                "slot",
-                mk(e, "lparam", p("ty", type_), p("ptr", slot), p("parts", e.list_new(target_mb.lt(e, "lparam")))),
-            ),
-        ),
+        e.rec(p("xx", xx_), p("loc", loc_), p("slot", slot)),
     )
 
 
@@ -427,8 +426,32 @@ def target_hooks(e):
             "initial_bind",
             body(
                 e,
-                e.let("s", e.call_m(mod, "slot", a(e, "type"))),
-                e.ret(_initial_bind(e, xx(e), loc(e), a(e, "type"), e.v("s"))),
+                # a fresh slot, handed back with the binding the type's `initial_bind` made over it (the catch's
+                # `try_catch_finally` stores the exception into it)
+                e.let(
+                    "ps",
+                    mk(
+                        e,
+                        "lparam",
+                        p("ty", a(e, "type")),
+                        p("ptr", e.call_m(mod, "slot", a(e, "type"))),
+                        p("parts", e.list_new(target_mb.lt(e, "lparam"))),
+                    ),
+                ),
+                e.let(
+                    "b",
+                    unwrap_m(
+                        e,
+                        _initial_bind(e, xx(e), loc(e), a(e, "type"), e.v("ps")),
+                        e.mb.types_initial_bind_result(),
+                    ),
+                ),
+                e.ret(
+                    e.eresult_ok(
+                        e.mb.types_initial_bind_result(),
+                        e.call(e.mb.eval_initial_bind_result(), e.rec(p("binding", e.v("b")), p("slot", e.v("ps")))),
+                    )
+                ),
             ),
         ),
         p(
@@ -437,26 +460,8 @@ def target_hooks(e):
                 e,
                 e.let("k", label_of(a(e, "key"))),
                 e.let("s", exc_slot(e, mod, e.v("k"), a(e, "callee_exc"))),
-                e.let("b", unwrap_m(e, _initial_bind(e, xx(e), loc(e), a(e, "callee_exc"), e.v("s")), opt_code_t)),
-                e.let(
-                    "used",
-                    unwrap_m(
-                        e,
-                        bim(
-                            e,
-                            e.mb.eval_binding(),
-                            "use",
-                            e.v("b"),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("setter", e.call(e.eval_builtin("binding_setter_consumed"), e.tup())),
-                                p("code", code_none(e, loc(e))),
-                            ),
-                        ),
-                        opt_code_t,
-                    ),
-                ),
+                # the callee's exception as a value (a load of the slot, emitted only with a conversion), converted
+                e.let("r", li._fresh(e, mod)),
                 e.let(
                     "cast",
                     unwrap_m(
@@ -464,7 +469,10 @@ def target_hooks(e):
                         e.call(
                             e.eval_builtin("cast_value"),
                             e.rec(
-                                p("xx", xx(e)), p("loc", loc(e)), p("type", a(e, "caller_exc")), p("cv", e.v("used"))
+                                p("xx", xx(e)),
+                                p("loc", loc(e)),
+                                p("type", a(e, "caller_exc")),
+                                p("cv", cv_of(e, code_none(e, loc(e)), li._lval_new(e, a(e, "callee_exc"), e.v("r")))),
                             ),
                         ),
                         opt_code_t,
@@ -478,6 +486,7 @@ def target_hooks(e):
                 ),
                 e.let("out", li._insts_new(e)),
                 push(e, e.v("out"), li._label_inst(e, e.v("k"))),
+                push(e, e.v("out"), li._load_inst(e, loc(e), e.v("r"), a(e, "callee_exc"), e.v("s"))),
                 append_code(e, e.v("out"), cve_code(e, e.v("cast"))),
                 transfer(e, e.v("out"), a(e, "next"), li._lval_of(e, e.v("cast")), mod, loc(e)),
                 e.ret(e.eresult_ok(opt_code_t, e.opt_some(code_t(e), li._code_of(e, e.v("out"))))),
@@ -557,12 +566,12 @@ def target_hooks(e):
                                         e, loc(e), e.v("r"), e.v("t"), exc_slot(e, e.v("mod"), e.v("k"), e.v("t"))
                                     ),
                                 ),
+                                # the catch binding's slot (made by `initial_bind`)
                                 e.let(
                                     "bptr",
                                     e.call_m(
                                         e.call(
-                                            e.mb.must_reinterpret(),
-                                            e.tup(e.fld(e.v("c"), "binding"), lt(e, "lbinding")),
+                                            e.mb.must_reinterpret(), e.tup(e.fld(e.v("c"), "slot"), lt(e, "lparam"))
                                         ),
                                         "ptr",
                                         e.tup(),

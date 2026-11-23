@@ -120,8 +120,8 @@ def old_field_id(L, table, fkey):
 
 def declare_types(L, prims, prim_debug, sql_type, user_prims, user_prim_tag, declare_prim_rules):
     """The `Type` (sqlite, pg) family: `prims` the prim tags, `prim_debug`/`sql_type` their Debug names and SQL types,
-    `user_prims` the `type_<x>`/`field_<x>` constructors (`user_prim_tag` renaming some), `declare_prim_rules(L)` (or None) the
-    dialect's prim functions declared after `to_sql_type`."""
+    `user_prims` the `type_<x>`/`field_<x>` constructors (`user_prim_tag` renaming some), `declare_prim_rules(L)` (or
+    None) the dialect's prim functions declared after `to_sql_type`."""
     e = L.e
     L.enum("type_prim", prims)
     L.record("type_simple", [("custom", ("opt", "str")), ("type", "type_prim")])
