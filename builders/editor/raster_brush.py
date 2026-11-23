@@ -1,24 +1,25 @@
 """raster-brush.atz: a brush of bristles painting wet ink along sampled strokes, a job done in slices (llvm target;
 dependencies, typed with the ecosystem's libraries).
 
-The brush is an owned record (`brush_t`; `brush_make({...})` makes one, owned, from every
+The brush is an owned record (`brush_type`; `brush_make({...})` makes one, owned, from every
 field): the f64 fields `radius` (mm, at full pressure), `bristle` (a bristle's tip radius, a fraction of the brush's),
 `deposit` (the share of a bristle's ink a fully covered pixel takes per dab), `pickup` (the share of a pixel's wet
 ink a bristle takes per dab), `reload` (how far a bristle's ink moves toward fresh ink per dab), `dry_from`, `dry_to`
 (speeds, mm/s, over which the brush dries out, depositing less), `tilt` (how far tilt pushes the bristles, in radii),
 and the i32 fields `bristles` (count, up to 1024) and `seed` (the bristles' layout).
 
-A job is an owned record (`job_t`; `job_mut` its mutable borrow type, which the `br_*` take):
-`br_new(color, brush, stops)` makes one (owned) in the color model `color` (raster-color.atz, owned: the job takes
-it) with the brush `brush` and the ink colors of the gradient `stops` (an `rgbs_t`, raster-color.atz's
-`rc_gradient`), both borrowed and copied: the job holds its own brush and stops, so it refers to nothing of the
-caller's. `br_stroke(job, dabs)` adds a stroke: a `dabs` vec (owned: the job takes it) of `dab_t` records, one per
-dab, spaced `br_spacing(brush, mmpp)` apart: the position (mm), the direction (a unit vector), the pressure (0..1),
-the speed (mm/ms), the tilts (degrees) and the time (ms); the caller maps its channels to them. `br_reach(brush)` is
-how far (mm) a dab paints around its position. `br_start(job)` lays the bristles out and loads them with the
-gradient's first color; then `br_step(job, img, dabs)` paints up to `dabs` dabs on the image `img` (raster-tiles.atz,
-borrowed for the call) and is the number painted (fewer than asked: every stroke is painted; both `usize`). The run
-position of a dab is the time painted before it over the strokes' total time (each stroke's own span, gaps not counted).
+A job is an owned record (`job_type`; `job_mut` its mutable borrow type, which the `brush_*` take):
+`brush_new(color, brush, stops)` makes one (owned) in the color model `color` (raster-color.atz, owned: the job takes
+it) with the brush `brush` and the ink colors of the gradient `stops` (an `rgbs_type`, raster-color.atz's
+`color_gradient`), both borrowed and copied: the job holds its own brush and stops, so it refers to nothing of the
+caller's. `brush_stroke(job, dabs)` adds a stroke: a `dabs` vec (owned: the job takes it) of `dab_type` records, one per
+dab, spaced `brush_spacing(brush, millimeters_per_pixel)` apart: the position (mm), the direction (a unit vector), the
+pressure (0..1), the speed (mm/ms), the tilts (degrees) and the time (ms); the caller maps its channels to them.
+`brush_reach(brush)` is how far (mm) a dab paints around its position. `brush_start(job)` lays the bristles out and
+loads them with the gradient's first color; then `brush_step(job, image, dabs)` paints up to `dabs` dabs on the image
+`image` (raster-tiles.atz, borrowed for the call) and is the number painted (fewer than asked: every stroke is painted;
+both `usize`). The run position of a dab is the time painted before it over the strokes' total time (each stroke's own
+span, gaps not counted).
 """
 
 from .component import imports, record, import_names, vec
@@ -45,14 +46,15 @@ BRUSH_FIELDS = [
 # The brush's integer fields (the rest are f64).
 BRUSH_INTEGERS = ["bristles", "seed"]
 # A dab's fields (see the module's documentation).
-DAB_FIELDS = ["x", "y", "dx", "dy", "pressure", "speed", "tilt_x", "tilt_y", "t"]
-# A bristle: its offset in the brush (`ox`, `oy`: the unit disk), its length (0.5..1, the longer touch first) and
-# the ink it holds.
-BRISTLE_FIELDS = [("ox", "t_f64"), ("oy", "t_f64"), ("len", "t_f64"), ("ink", "ink_t")]
-# The brush's shape under pressure `pr` (0..1): the contact radius is RADIUS_REST + RADIUS_PRESS * pr of the brush's
-# radius; a bristle's tip is TIP_REST + TIP_PRESS * pr of its radius; a bristle of length `len` (0.5..1) touches when
-# `len` >= 1 - TOUCH * pr; bristles are flattened along the stroke by ALONG and leaned by the tilt in proportion to
-# LEAN - `len`; the dryness from the speed is at most DRY_MAX.
+DAB_FIELDS = ["x", "y", "direction_x", "direction_y", "pressure", "speed", "tilt_x", "tilt_y", "time"]
+# A bristle: its offset in the brush (`offset_x`, `offset_y`: the unit disk), its length (0.5..1, the longer touch
+# first) and the ink it holds.
+BRISTLE_FIELDS = [("offset_x", "t_f64"), ("offset_y", "t_f64"), ("length", "t_f64"), ("ink", "ink_type")]
+# The brush's shape under pressure `clamped_pressure` (0..1): the contact radius is RADIUS_REST + RADIUS_PRESS *
+# clamped_pressure of the brush's radius; a bristle's tip is TIP_REST + TIP_PRESS * clamped_pressure of its radius; a
+# bristle of length `length` (0.5..1) touches when `length` >= 1 - TOUCH * clamped_pressure; bristles are flattened
+# along the stroke by ALONG and leaned by the tilt in proportion to LEAN - `length`; the dryness from the speed is at
+# most DRY_MAX.
 RADIUS_REST, RADIUS_PRESS = 0.3, 0.7
 TIP_REST, TIP_PRESS = 0.6, 0.6
 TOUCH = 1.2
@@ -61,20 +63,20 @@ LEAN = 1.5
 DRY_MAX = 0.85
 
 TYPE_EXPORTS = [
-    "brush_t",
-    "job_t",
+    "brush_type",
+    "job_type",
     "job_mut",
-    "dab_t",
-] + ["dabs_" + part for part in ["t", "ref", "mut"]]
+    "dab_type",
+] + ["dabs_" + part for part in ["type", "ref", "mut"]]
 EXPORTS = [
     "brush_make",
     "dabs_new",
-    "br_new",
-    "br_stroke",
-    "br_start",
-    "br_step",
-    "br_reach",
-    "br_spacing",
+    "brush_new",
+    "brush_stroke",
+    "brush_start",
+    "brush_step",
+    "brush_reach",
+    "brush_spacing",
 ]
 
 
@@ -95,8 +97,10 @@ def module(builder):
         ("math", math_llvm.FILE),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
-    import_names(builder, statements, "color", ["ink_t", "rgb_t", "color_t", "rgbs_t", "rgbs_new", "rgbs_ref"])
-    import_names(builder, statements, "tiles", ["img_mut"])
+    import_names(
+        builder, statements, "color", ["ink_type", "rgb_type", "color_type", "rgbs_type", "rgbs_new", "rgbs_ref"]
+    )
+    import_names(builder, statements, "tiles", ["image_mut"])
     record(
         builder,
         statements,
@@ -105,30 +109,30 @@ def module(builder):
     )
     statements.append(
         builder.let(
-            "dab_t",
+            "dab_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(*[entry(field, builder.use("t_f64")) for field in DAB_FIELDS]),
             ),
         )
     )
-    vec(builder, statements, "dabs", "dab_t")
+    vec(builder, statements, "dabs", "dab_type")
     record(builder, statements, "bristle", BRISTLE_FIELDS)
-    vec(builder, statements, "bristles", "bristle_t")
-    vec(builder, statements, "strokes", "dabs_t")
+    vec(builder, statements, "bristles", "bristle_type")
+    vec(builder, statements, "strokes", "dabs_type")
     record(
         builder,
         statements,
         "job",
         [
-            ("color", "color_t"),
-            ("brush", "brush_t"),
-            ("stops", "rgbs_t"),
-            ("strokes", "strokes_t"),
-            ("bristles", "bristles_t"),
-            ("si", "t_usize"),
-            ("ki", "t_usize"),
-            ("fresh", "ink_t"),
+            ("color", "color_type"),
+            ("brush", "brush_type"),
+            ("stops", "rgbs_type"),
+            ("strokes", "strokes_type"),
+            ("bristles", "bristles_type"),
+            ("stroke_index", "t_usize"),
+            ("dab_index", "t_usize"),
+            ("fresh", "ink_type"),
             ("total", "t_f64"),
             ("before", "t_f64"),
         ],
@@ -155,12 +159,12 @@ def module(builder):
         return builder.module_builder.set(use(name), value)
 
     def element_field(vector, name, i):
-        """The place of the field `name` of element `i` of the vec `vec_` (samples)."""
+        """The place of the field `name` of element `i` of the vec `vector` (samples)."""
         return builder.field(kit.m(vector, "at", i), name)
 
     def current_dabs():
-        """The dabs of the job's current stroke (`si`)."""
-        return kit.m(job_field("strokes"), "at", job_field("si"))
+        """The dabs of the job's current stroke (`stroke_index`)."""
+        return kit.m(job_field("strokes"), "at", job_field("stroke_index"))
 
     def tuple_item(tuple_value, i):
         return builder.module_builder.field(tuple_value, builder.number(i))
@@ -168,19 +172,22 @@ def module(builder):
     def ink(channel_0, channel_1, channel_2, amount):
         return builder.module_builder.as_(
             builder.record(
-                entry("c0", channel_0), entry("c1", channel_1), entry("c2", channel_2), entry("amount", amount)
+                entry("channel_0", channel_0),
+                entry("channel_1", channel_1),
+                entry("channel_2", channel_2),
+                entry("amount", amount),
             ),
-            kit.lo("ink_t"),
+            kit.lo("ink_type"),
         )
 
     def ink_channel(value, channel):
-        """Channel `c` (0..2) of the ink `val`, or its amount (3)."""
-        return builder.field(value, "amount" if channel == 3 else "c%d" % channel)
+        """Channel `channel` (0..2) of the ink `value`, or its amount (3)."""
+        return builder.field(value, "amount" if channel == 3 else "channel_%d" % channel)
 
     # The brush's reach around a dab (mm): the contact radius at full pressure, the bristles' lean, and a margin.
     kit.dep(
         statements,
-        "br_reach",
+        "brush_reach",
         ["brush"],
         ["brush_ref"],
         "t_f64",
@@ -194,11 +201,12 @@ def module(builder):
             )
         ),
     )
-    # The spacing of dabs along a stroke (mm) at `mmpp` mm per pixel: a fraction of a bristle, half a pixel at least.
+    # The spacing of dabs along a stroke (mm) at `millimeters_per_pixel` mm per pixel: a fraction of a bristle, half a
+    # pixel at least.
     kit.dep(
         statements,
-        "br_spacing",
-        ["brush", "mmpp"],
+        "brush_spacing",
+        ["brush", "millimeters_per_pixel"],
         ["brush_ref", "t_f64"],
         "t_f64",
         builder.return_(
@@ -207,16 +215,16 @@ def module(builder):
                     kit.mul(builder.field(use("brush"), "radius"), builder.field(use("brush"), "bristle")),
                     builder.number(0.35),
                 ),
-                kit.mul(use("mmpp"), builder.number(0.5)),
+                kit.mul(use("millimeters_per_pixel"), builder.number(0.5)),
             )
         ),
     )
     kit.dep(
         statements,
-        "br_new",
+        "brush_new",
         ["color", "brush", "stops"],
-        ["color_t", "brush_ref", "rgbs_ref"],
-        "job_t",
+        ["color_type", "brush_ref", "rgbs_ref"],
+        "job_type",
         builder.sequence(
             builder.let("stops_copy", kit.call("rgbs_new", builder.tuple())),
             kit.m(use("stops_copy"), "extend", kit.m(use("stops"), "slice", builder.tuple())),
@@ -237,8 +245,8 @@ def module(builder):
                         entry("stops", kit.m(use("stops_copy"), "move", builder.tuple())),
                         entry("strokes", kit.call("strokes_new", builder.tuple())),
                         entry("bristles", kit.call("bristles_new", builder.tuple())),
-                        entry("si", kit.num(0, "t_usize")),
-                        entry("ki", kit.num(0, "t_usize")),
+                        entry("stroke_index", kit.num(0, "t_usize")),
+                        entry("dab_index", kit.num(0, "t_usize")),
                         entry("fresh", ink(f64(0), f64(0), f64(0), f64(0))),
                         entry("total", f64(0)),
                         entry("before", f64(0)),
@@ -249,21 +257,21 @@ def module(builder):
     )
     kit.dep(
         statements,
-        "br_stroke",
+        "brush_stroke",
         ["job", "dabs"],
-        ["job_mut", "dabs_t"],
+        ["job_mut", "dabs_type"],
         "t_void",
         builder.sequence(
-            builder.let("n", kit.num(builder.field(use("dabs"), "len"), "t_usize")),
+            builder.let("dab_count", kit.num(builder.field(use("dabs"), "len"), "t_usize")),
             kit.if_(
-                kit.gt(use("n"), builder.number(1)),
+                kit.gt(use("dab_count"), builder.number(1)),
                 kit.set(
                     job_field("total"),
                     kit.add(
                         job_field("total"),
                         kit.sub(
-                            element_field(use("dabs"), "t", kit.sub(use("n"), builder.number(1))),
-                            element_field(use("dabs"), "t", builder.number(0)),
+                            element_field(use("dabs"), "time", kit.sub(use("dab_count"), builder.number(1))),
+                            element_field(use("dabs"), "time", builder.number(0)),
                         ),
                     ),
                 ),
@@ -272,15 +280,15 @@ def module(builder):
         ),
     )
 
-    # The fresh ink at run position `t` (0..1) into the job's `fresh`.
+    # The fresh ink at run position `position` (0..1) into the job's `fresh`.
     kit.dep(
         statements,
-        "br_fresh",
-        ["job", "t"],
+        "brush_fresh",
+        ["job", "position"],
         ["job_mut", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("rgb", color_call("rc_gradient", job_field("stops"), use("t"))),
+            builder.let("rgb", color_call("color_gradient", job_field("stops"), use("position"))),
             kit.set(job_field("fresh"), kit.m(job_field("color"), "ink", use("rgb"))),
         ),
     )
@@ -294,17 +302,17 @@ def module(builder):
 
     kit.dep(
         statements,
-        "br_start",
+        "brush_start",
         ["job"],
         ["job_mut"],
         "t_void",
         builder.sequence(
-            kit.set(job_field("si"), builder.number(0)),
-            kit.set(job_field("ki"), builder.number(0)),
+            kit.set(job_field("stroke_index"), builder.number(0)),
+            kit.set(job_field("dab_index"), builder.number(0)),
             kit.set(job_field("before"), f64(0)),
-            kit.call("br_fresh", use("job"), f64(0)),
-            builder.let("brs", kit.mut(job_field("bristles"), "bristles")),
-            kit.m(use("brs"), "clear", builder.tuple()),
+            kit.call("brush_fresh", use("job"), f64(0)),
+            builder.let("all_bristles", kit.mut(job_field("bristles"), "bristles")),
+            kit.m(use("all_bristles"), "clear", builder.tuple()),
             builder.let("state", brush_field("seed")),
             builder.let(
                 "count",
@@ -322,29 +330,29 @@ def module(builder):
                 use("count"),
                 "lay",
                 # a point of the unit disk, by rejection
-                builder.let("ux", f64(0)),
-                builder.let("uy", f64(0)),
+                builder.let("unit_x", f64(0)),
+                builder.let("unit_y", f64(0)),
                 kit.loop(
                     "disk",
-                    assign("ux", kit.sub(kit.mul(next_random(), builder.number(2)), builder.number(1))),
-                    assign("uy", kit.sub(kit.mul(next_random(), builder.number(2)), builder.number(1))),
+                    assign("unit_x", kit.sub(kit.mul(next_random(), builder.number(2)), builder.number(1))),
+                    assign("unit_y", kit.sub(kit.mul(next_random(), builder.number(2)), builder.number(1))),
                     kit.if_(
                         kit.le(
-                            kit.add(kit.mul(use("ux"), use("ux")), kit.mul(use("uy"), use("uy"))),
+                            kit.add(kit.mul(use("unit_x"), use("unit_x")), kit.mul(use("unit_y"), use("unit_y"))),
                             builder.number(1),
                         ),
                         kit.brk("disk"),
                     ),
                 ),
                 kit.m(
-                    use("brs"),
+                    use("all_bristles"),
                     "push",
                     kit.call(
                         "bristle_make",
                         builder.record(
-                            entry("ox", use("ux")),
-                            entry("oy", use("uy")),
-                            entry("len", kit.add(builder.number(0.5), kit.mul(builder.number(0.5), next_random()))),
+                            entry("offset_x", use("unit_x")),
+                            entry("offset_y", use("unit_y")),
+                            entry("length", kit.add(builder.number(0.5), kit.mul(builder.number(0.5), next_random()))),
                             entry("ink", job_field("fresh")),
                         ),
                     ),
@@ -352,21 +360,23 @@ def module(builder):
             ),
         ),
     )
-    # One dab of every bristle on `img`: `dab` of a stroke whose first time is `t0`.
+    # One dab of every bristle on `image`: `dab` of a stroke whose first time is `start_time`.
     kit.dep(
         statements,
-        "br_dab",
-        ["job", "img", "dab", "t0"],
-        ["job_mut", "img_mut", "dab_t", "t_f64"],
+        "brush_dab",
+        ["job", "image", "dab", "start_time"],
+        ["job_mut", "image_mut", "dab_type", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("mmpp", builder.field(use("img"), "mmpp")),
-            builder.let("w", builder.field(use("img"), "w")),
-            builder.let("h", builder.field(use("img"), "h")),
-            builder.let("pr", math_call("m_clamp", builder.field(use("dab"), "pressure"), f64(0), f64(1))),
+            builder.let("millimeters_per_pixel", builder.field(use("image"), "millimeters_per_pixel")),
+            builder.let("width", builder.field(use("image"), "width")),
+            builder.let("height", builder.field(use("image"), "height")),
+            builder.let(
+                "clamped_pressure", math_call("m_clamp", builder.field(use("dab"), "pressure"), f64(0), f64(1))
+            ),
             builder.let("speed", builder.field(use("dab"), "speed")),
-            builder.let("tlx", kit.div(builder.field(use("dab"), "tilt_x"), builder.number(90))),
-            builder.let("tly", kit.div(builder.field(use("dab"), "tilt_y"), builder.number(90))),
+            builder.let("tilt_fraction_x", kit.div(builder.field(use("dab"), "tilt_x"), builder.number(90))),
+            builder.let("tilt_fraction_y", kit.div(builder.field(use("dab"), "tilt_y"), builder.number(90))),
             builder.let(
                 "dry",
                 math_call(
@@ -385,106 +395,117 @@ def module(builder):
                 kit.if_else(
                     kit.gt(job_field("total"), builder.number(0)),
                     kit.div(
-                        kit.add(job_field("before"), kit.sub(builder.field(use("dab"), "t"), use("t0"))),
+                        kit.add(job_field("before"), kit.sub(builder.field(use("dab"), "time"), use("start_time"))),
                         job_field("total"),
                     ),
                     f64(0),
                 ),
             ),
-            kit.call("br_fresh", use("job"), use("run")),
+            kit.call("brush_fresh", use("job"), use("run")),
             # the brush in pixels: its contact radius grows with pressure
             builder.let(
-                "rad",
+                "contact_radius",
                 kit.div(
                     kit.mul(
                         brush_field("radius"),
-                        kit.add(builder.number(RADIUS_REST), kit.mul(builder.number(RADIUS_PRESS), use("pr"))),
+                        kit.add(
+                            builder.number(RADIUS_REST), kit.mul(builder.number(RADIUS_PRESS), use("clamped_pressure"))
+                        ),
                     ),
-                    use("mmpp"),
+                    use("millimeters_per_pixel"),
                 ),
             ),
             builder.let(
-                "cx",
-                kit.div(kit.sub(builder.field(use("dab"), "x"), builder.field(use("img"), "x0")), use("mmpp")),
+                "center_x",
+                kit.div(
+                    kit.sub(builder.field(use("dab"), "x"), builder.field(use("image"), "x0")),
+                    use("millimeters_per_pixel"),
+                ),
             ),
             builder.let(
-                "cy",
-                kit.div(kit.sub(builder.field(use("dab"), "y"), builder.field(use("img"), "y0")), use("mmpp")),
+                "center_y",
+                kit.div(
+                    kit.sub(builder.field(use("dab"), "y"), builder.field(use("image"), "y0")),
+                    use("millimeters_per_pixel"),
+                ),
             ),
-            builder.let("ax", builder.field(use("dab"), "dx")),
-            builder.let("ay", builder.field(use("dab"), "dy")),
+            builder.let("along_x", builder.field(use("dab"), "direction_x")),
+            builder.let("along_y", builder.field(use("dab"), "direction_y")),
             builder.let(
-                "rb",
+                "tip_radius",
                 kit.fmax(
                     kit.mul(
-                        kit.mul(brush_field("bristle"), use("rad")),
-                        kit.add(builder.number(TIP_REST), kit.mul(builder.number(TIP_PRESS), use("pr"))),
+                        kit.mul(brush_field("bristle"), use("contact_radius")),
+                        kit.add(builder.number(TIP_REST), kit.mul(builder.number(TIP_PRESS), use("clamped_pressure"))),
                     ),
                     builder.number(0.5),
                 ),
             ),
-            builder.let("brs", kit.mut(job_field("bristles"), "bristles")),
+            builder.let("all_bristles", kit.mut(job_field("bristles"), "bristles")),
             kit.for_(
-                "q",
+                "bristle_index",
                 kit.num(0, "t_usize"),
-                builder.field(use("brs"), "len"),
+                builder.field(use("all_bristles"), "len"),
                 "bristles",
-                builder.let("br", kit.mut(kit.m(use("brs"), "at", use("q")), "bristle")),
+                builder.let(
+                    "current_bristle", kit.mut(kit.m(use("all_bristles"), "at", use("bristle_index")), "bristle")
+                ),
                 # the longer bristles touch first; more touch as the brush is pressed
                 kit.if_(
                     kit.lt(
-                        builder.field(use("br"), "len"),
-                        kit.sub(builder.number(1), kit.mul(use("pr"), builder.number(TOUCH))),
+                        builder.field(use("current_bristle"), "length"),
+                        kit.sub(builder.number(1), kit.mul(use("clamped_pressure"), builder.number(TOUCH))),
                     ),
                     kit.cont("bristles"),
                 ),
                 # flattened along the stroke, pushed by the tilt (the shorter bristles more)
-                builder.let("along", kit.mul(builder.field(use("br"), "ox"), builder.number(ALONG))),
-                builder.let("across", builder.field(use("br"), "oy")),
+                builder.let("along", kit.mul(builder.field(use("current_bristle"), "offset_x"), builder.number(ALONG))),
+                builder.let("across", builder.field(use("current_bristle"), "offset_y")),
                 builder.let(
                     "lean",
                     kit.mul(
-                        kit.mul(brush_field("tilt"), use("rad")),
-                        kit.sub(builder.number(LEAN), builder.field(use("br"), "len")),
+                        kit.mul(brush_field("tilt"), use("contact_radius")),
+                        kit.sub(builder.number(LEAN), builder.field(use("current_bristle"), "length")),
                     ),
                 ),
                 builder.let(
-                    "bx",
+                    "bristle_x",
                     kit.add(
                         kit.add(
-                            use("cx"),
+                            use("center_x"),
                             kit.mul(
                                 kit.sub(
-                                    kit.mul(use("along"), use("ax")),
-                                    kit.mul(use("across"), use("ay")),
+                                    kit.mul(use("along"), use("along_x")),
+                                    kit.mul(use("across"), use("along_y")),
                                 ),
-                                use("rad"),
+                                use("contact_radius"),
                             ),
                         ),
-                        kit.mul(use("tlx"), use("lean")),
+                        kit.mul(use("tilt_fraction_x"), use("lean")),
                     ),
                 ),
                 builder.let(
-                    "by",
+                    "bristle_y",
                     kit.add(
                         kit.add(
-                            use("cy"),
+                            use("center_y"),
                             kit.mul(
                                 kit.add(
-                                    kit.mul(use("along"), use("ay")),
-                                    kit.mul(use("across"), use("ax")),
+                                    kit.mul(use("along"), use("along_y")),
+                                    kit.mul(use("across"), use("along_x")),
                                 ),
-                                use("rad"),
+                                use("contact_radius"),
                             ),
                         ),
-                        kit.mul(use("tly"), use("lean")),
+                        kit.mul(use("tilt_fraction_y"), use("lean")),
                     ),
                 ),
                 builder.let(
                     "x0",
                     kit.trunc(
                         kit.fmax(
-                            kit.floor(kit.sub(use("bx"), kit.add(use("rb"), builder.number(1)))), builder.number(0)
+                            kit.floor(kit.sub(use("bristle_x"), kit.add(use("tip_radius"), builder.number(1)))),
+                            builder.number(0),
                         )
                     ),
                 ),
@@ -492,7 +513,8 @@ def module(builder):
                     "y0",
                     kit.trunc(
                         kit.fmax(
-                            kit.floor(kit.sub(use("by"), kit.add(use("rb"), builder.number(1)))), builder.number(0)
+                            kit.floor(kit.sub(use("bristle_y"), kit.add(use("tip_radius"), builder.number(1)))),
+                            builder.number(0),
                         )
                     ),
                 ),
@@ -500,8 +522,8 @@ def module(builder):
                     "x1",
                     kit.trunc(
                         kit.fmin(
-                            kit.ceil(kit.add(use("bx"), kit.add(use("rb"), builder.number(1)))),
-                            kit.to_f64(kit.sub(use("w"), builder.number(1))),
+                            kit.ceil(kit.add(use("bristle_x"), kit.add(use("tip_radius"), builder.number(1)))),
+                            kit.to_f64(kit.sub(use("width"), builder.number(1))),
                         )
                     ),
                 ),
@@ -509,8 +531,8 @@ def module(builder):
                     "y1",
                     kit.trunc(
                         kit.fmin(
-                            kit.ceil(kit.add(use("by"), kit.add(use("rb"), builder.number(1)))),
-                            kit.to_f64(kit.sub(use("h"), builder.number(1))),
+                            kit.ceil(kit.add(use("bristle_y"), kit.add(use("tip_radius"), builder.number(1)))),
+                            kit.to_f64(kit.sub(use("height"), builder.number(1))),
                         )
                     ),
                 ),
@@ -519,80 +541,92 @@ def module(builder):
                     kit.cont("bristles"),
                 ),
                 # the bristle's ink, a tuple updated through the dab
-                builder.let("res", builder.field(use("br"), "ink")),
+                builder.let("held_ink", builder.field(use("current_bristle"), "ink")),
                 # the bristle's box tile by tile: each tile's pixels are borrowed once, and a pixel's offset in them
-                # is computed in place (raster-tiles' `rt_local` per pixel would look the tile up again)
+                # is computed in place (raster-tiles' `image_local_index` per pixel would look the tile up again)
                 kit.for_(
-                    "ty",
+                    "tile_y",
                     kit.div(use("y0"), builder.number(TILE)),
                     kit.add(kit.div(use("y1"), builder.number(TILE)), builder.number(1)),
-                    "trows",
-                    builder.let("ty0", kit.mul(use("ty"), builder.number(TILE))),
-                    builder.let("ry0", kit.if_else(kit.gt(use("y0"), use("ty0")), use("y0"), use("ty0"))),
+                    "tiles_down",
+                    builder.let("tile_y0", kit.mul(use("tile_y"), builder.number(TILE))),
+                    builder.let("span_y0", kit.if_else(kit.gt(use("y0"), use("tile_y0")), use("y0"), use("tile_y0"))),
                     builder.let(
-                        "ry1",
+                        "span_y1",
                         kit.if_else(
-                            kit.lt(use("y1"), kit.add(use("ty0"), builder.number(TILE - 1))),
+                            kit.lt(use("y1"), kit.add(use("tile_y0"), builder.number(TILE - 1))),
                             use("y1"),
-                            kit.add(use("ty0"), builder.number(TILE - 1)),
+                            kit.add(use("tile_y0"), builder.number(TILE - 1)),
                         ),
                     ),
                     kit.for_(
-                        "tx",
+                        "tile_x",
                         kit.div(use("x0"), builder.number(TILE)),
                         kit.add(kit.div(use("x1"), builder.number(TILE)), builder.number(1)),
-                        "tcols",
-                        builder.let("tx0", kit.mul(use("tx"), builder.number(TILE))),
-                        builder.let("rx0", kit.if_else(kit.gt(use("x0"), use("tx0")), use("x0"), use("tx0"))),
+                        "tiles_across",
+                        builder.let("tile_x0", kit.mul(use("tile_x"), builder.number(TILE))),
                         builder.let(
-                            "rx1",
+                            "span_x0", kit.if_else(kit.gt(use("x0"), use("tile_x0")), use("x0"), use("tile_x0"))
+                        ),
+                        builder.let(
+                            "span_x1",
                             kit.if_else(
-                                kit.lt(use("x1"), kit.add(use("tx0"), builder.number(TILE - 1))),
+                                kit.lt(use("x1"), kit.add(use("tile_x0"), builder.number(TILE - 1))),
                                 use("x1"),
-                                kit.add(use("tx0"), builder.number(TILE - 1)),
+                                kit.add(use("tile_x0"), builder.number(TILE - 1)),
                             ),
                         ),
                         builder.let(
-                            "ti", to_index(kit, kit.add(kit.mul(use("ty"), builder.field(use("img"), "tx")), use("tx")))
+                            "tile_index",
+                            to_index(
+                                kit,
+                                kit.add(
+                                    kit.mul(use("tile_y"), builder.field(use("image"), "tile_columns")), use("tile_x")
+                                ),
+                            ),
                         ),
-                        builder.let("tw", tiles_call("rt_tile_w", use("img"), use("ti"))),
-                        builder.let("data", tiles_call("rt_data", use("img"), use("ti"))),
+                        builder.let("tile_width", tiles_call("image_tile_width", use("image"), use("tile_index"))),
+                        builder.let("data", tiles_call("image_tile_data", use("image"), use("tile_index"))),
                         kit.for_(
-                            "py",
-                            use("ry0"),
-                            kit.add(use("ry1"), builder.number(1)),
+                            "pixel_y",
+                            use("span_y0"),
+                            kit.add(use("span_y1"), builder.number(1)),
                             "rows",
                             kit.for_(
-                                "px",
-                                use("rx0"),
-                                kit.add(use("rx1"), builder.number(1)),
-                                "cols",
+                                "pixel_x",
+                                use("span_x0"),
+                                kit.add(use("span_x1"), builder.number(1)),
+                                "columns",
                                 builder.let(
-                                    "dist",
+                                    "distance",
                                     math_call(
                                         "m_hypot",
-                                        kit.sub(kit.add(kit.to_f64(use("px")), builder.number(0.5)), use("bx")),
-                                        kit.sub(kit.add(kit.to_f64(use("py")), builder.number(0.5)), use("by")),
+                                        kit.sub(
+                                            kit.add(kit.to_f64(use("pixel_x")), builder.number(0.5)), use("bristle_x")
+                                        ),
+                                        kit.sub(
+                                            kit.add(kit.to_f64(use("pixel_y")), builder.number(0.5)), use("bristle_y")
+                                        ),
                                     ),
                                 ),
                                 builder.let(
-                                    "cov",
+                                    "coverage",
                                     math_call(
                                         "m_clamp",
-                                        kit.sub(kit.add(use("rb"), builder.number(0.5)), use("dist")),
+                                        kit.sub(kit.add(use("tip_radius"), builder.number(0.5)), use("distance")),
                                         f64(0),
                                         f64(1),
                                     ),
                                 ),
-                                kit.if_(kit.le(use("cov"), builder.number(0)), kit.cont("cols")),
+                                kit.if_(kit.le(use("coverage"), builder.number(0)), kit.cont("columns")),
                                 builder.let(
-                                    "pa",
+                                    "pixel_index",
                                     to_index(
                                         kit,
                                         kit.mul(
                                             kit.add(
-                                                kit.mul(kit.sub(use("py"), use("ty0")), use("tw")),
-                                                kit.sub(use("px"), use("tx0")),
+                                                kit.mul(kit.sub(use("pixel_y"), use("tile_y0")), use("tile_width")),
+                                                kit.sub(use("pixel_x"), use("tile_x0")),
                                             ),
                                             builder.number(4),
                                         ),
@@ -600,25 +634,25 @@ def module(builder):
                                 ),
                                 # the bristle takes up some of the wet ink there, then lays some of its own
                                 assign(
-                                    "res",
+                                    "held_ink",
                                     kit.m(
                                         job_field("color"),
                                         "take",
                                         builder.tuple(
                                             use("data"),
-                                            use("pa"),
-                                            kit.mul(brush_field("pickup"), use("cov")),
-                                            use("res"),
+                                            use("pixel_index"),
+                                            kit.mul(brush_field("pickup"), use("coverage")),
+                                            use("held_ink"),
                                         ),
                                     ),
                                 ),
-                                builder.let("have", ink_channel(use("res"), 3)),
+                                builder.let("have", ink_channel(use("held_ink"), 3)),
                                 builder.let(
                                     "amount",
                                     kit.fmin(
                                         kit.mul(
                                             kit.mul(
-                                                kit.mul(brush_field("deposit"), use("cov")),
+                                                kit.mul(brush_field("deposit"), use("coverage")),
                                                 kit.sub(builder.number(1), use("dry")),
                                             ),
                                             use("have"),
@@ -629,19 +663,19 @@ def module(builder):
                                 kit.m(
                                     job_field("color"),
                                     "deposit",
-                                    builder.tuple(use("data"), use("pa"), use("res"), use("amount")),
+                                    builder.tuple(use("data"), use("pixel_index"), use("held_ink"), use("amount")),
                                 ),
                                 kit.if_(
                                     kit.gt(use("have"), builder.number(1e-12)),
                                     builder.let(
-                                        "keepf",
+                                        "keep_fraction",
                                         kit.sub(builder.number(1), kit.div(use("amount"), use("have"))),
                                     ),
                                     assign(
-                                        "res",
+                                        "held_ink",
                                         ink(
                                             *[
-                                                kit.mul(ink_channel(use("res"), channel), use("keepf"))
+                                                kit.mul(ink_channel(use("held_ink"), channel), use("keep_fraction"))
                                                 for channel in range(4)
                                             ]
                                         ),
@@ -651,55 +685,55 @@ def module(builder):
                         ),
                     ),
                 ),
-                tiles_call("rt_mark", use("img"), use("x0"), use("y0"), use("x1"), use("y1")),
+                tiles_call("image_mark", use("image"), use("x0"), use("y0"), use("x1"), use("y1")),
                 # the bristle soaks up fresh ink
-                assign("res", color_call("rc_mix", use("res"), job_field("fresh"), brush_field("reload"))),
-                kit.set(builder.field(use("br"), "ink"), use("res")),
+                assign("held_ink", color_call("color_mix", use("held_ink"), job_field("fresh"), brush_field("reload"))),
+                kit.set(builder.field(use("current_bristle"), "ink"), use("held_ink")),
             ),
         ),
     )
     kit.dep(
         statements,
-        "br_step",
-        ["job", "img", "dabs"],
-        ["job_mut", "img_mut", "t_usize"],
+        "brush_step",
+        ["job", "image", "dabs"],
+        ["job_mut", "image_mut", "t_usize"],
         "t_usize",
-        # The current stroke's dabs are reached through the job each time (no borrow is held: `br_dab` takes the job
+        # The current stroke's dabs are reached through the job each time (no borrow is held: `brush_dab` takes the job
         # mutably, so the dab and its stroke's start time are copied out before the call).
         builder.sequence(
             builder.let("left", use("dabs")),
             kit.loop(
                 "work",
                 kit.if_(
-                    kit.ge(job_field("si"), builder.field(job_field("strokes"), "len")),
+                    kit.ge(job_field("stroke_index"), builder.field(job_field("strokes"), "len")),
                     kit.ret(kit.sub(use("dabs"), use("left"))),
                 ),
                 kit.if_(kit.le(use("left"), builder.number(0)), kit.ret(kit.sub(use("dabs"), use("left")))),
-                builder.let("n", kit.num(builder.field(current_dabs(), "len"), "t_usize")),
+                builder.let("dab_count", kit.num(builder.field(current_dabs(), "len"), "t_usize")),
                 kit.if_(
-                    kit.ge(job_field("ki"), use("n")),
+                    kit.ge(job_field("dab_index"), use("dab_count")),
                     # the stroke is done: its time counts toward the run
                     kit.if_(
-                        kit.gt(use("n"), builder.number(1)),
+                        kit.gt(use("dab_count"), builder.number(1)),
                         kit.set(
                             job_field("before"),
                             kit.add(
                                 job_field("before"),
                                 kit.sub(
-                                    element_field(current_dabs(), "t", kit.sub(use("n"), builder.number(1))),
-                                    element_field(current_dabs(), "t", builder.number(0)),
+                                    element_field(current_dabs(), "time", kit.sub(use("dab_count"), builder.number(1))),
+                                    element_field(current_dabs(), "time", builder.number(0)),
                                 ),
                             ),
                         ),
                     ),
-                    kit.set(job_field("si"), kit.add(job_field("si"), builder.number(1))),
-                    kit.set(job_field("ki"), builder.number(0)),
+                    kit.set(job_field("stroke_index"), kit.add(job_field("stroke_index"), builder.number(1))),
+                    kit.set(job_field("dab_index"), builder.number(0)),
                     kit.cont("work"),
                 ),
-                builder.let("dab", kit.m(current_dabs(), "at", job_field("ki"))),
-                builder.let("t0", element_field(current_dabs(), "t", builder.number(0))),
-                kit.call("br_dab", use("job"), use("img"), use("dab"), use("t0")),
-                kit.set(job_field("ki"), kit.add(job_field("ki"), builder.number(1))),
+                builder.let("dab", kit.m(current_dabs(), "at", job_field("dab_index"))),
+                builder.let("start_time", element_field(current_dabs(), "time", builder.number(0))),
+                kit.call("brush_dab", use("job"), use("image"), use("dab"), use("start_time")),
+                kit.set(job_field("dab_index"), kit.add(job_field("dab_index"), builder.number(1))),
                 assign("left", kit.sub(use("left"), builder.number(1))),
             ),
         ),

@@ -8,11 +8,11 @@ from ..editor.app import App
 from ..editor import editor_canvas, editor_record
 
 TEXTS = {
-    "s_div": "div",
-    "s_app": "ed_app",
-    "s_side": "ed_side",
-    "k_strokes": "strokes",
-    "t_clear": "Remove all strokes",
+    "text_div": "div",
+    "class_app": "ed_app",
+    "class_side": "ed_side",
+    "key_strokes": "strokes",
+    "text_clear": "Remove all strokes",
 }
 
 
@@ -21,8 +21,12 @@ def module(builder):
         builder,
         "stylus-recorder.json",
         "2",
-        [("canvas", editor_canvas.FILE), ("rec", editor_record.FILE)],
-        [("cv", "canvas.cvc_t"), ("rec", "rec.rc_t"), ("b_clear", "button_t")],
+        [("canvas", editor_canvas.FILE), ("recorder", editor_record.FILE)],
+        [
+            ("canvas_component", "canvas.canvas_component_type"),
+            ("recorder", "recorder.recorder_type"),
+            ("clear_button", "button_type"),
+        ],
     )
     kit = app.kit
     use = builder.use
@@ -32,28 +36,28 @@ def module(builder):
     def canvas_state():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
         return builder.module_builder.as_(
-            builder.field(app.field("cv"), "state"), builder.lower(app._type("canvas.cv_sref"))
+            builder.field(app.field("canvas_component"), "state"), builder.lower(app._type("canvas.canvas_shared_ref"))
         )
 
     def canvas_operation(function, *arguments):
         return kit.lib("canvas", function, canvas_state(), *arguments)
 
     def recorder_operation(function, *arguments):
-        return kit.lib("rec", function, app.field("rec"), *arguments)
+        return kit.lib("recorder", function, app.field("recorder"), *arguments)
 
-    refresh = recorder_operation("rec_sync")
+    refresh = recorder_operation("recorder_sync")
     # the canvas's child: the pointer events the canvas did not take record strokes
     app.implement(
         "tool",
-        "canvas.cv_child_t",
+        "canvas.canvas_child_type",
         [
             *[
                 (
                     method,
-                    "ptr",
-                    "pointer_t",
+                    "pointer",
+                    "pointer_type",
                     builder.match_of(
-                        recorder_operation("rec_pointer", use("ptr")),
+                        recorder_operation("recorder_pointer", use("pointer")),
                         "_",
                         None,
                         builder.entry("some", builder.sequence(app.commit(), refresh)),
@@ -62,33 +66,37 @@ def module(builder):
                 )
                 for method in ["down", "move", "up"]
             ],
-            ("dblclick", "ptr", "pointer_t", builder.sequence()),
+            ("dblclick", "pointer", "pointer_type", builder.sequence()),
         ],
     )
     start = builder.sequence(
-        builder.let("main", app.ui_call("el", use("root"), app.string("s_div"), app.string("s_app"))),
+        builder.let("main", app.ui_call("element", use("root"), app.string("text_div"), app.string("class_app"))),
         builder.let(
-            "cv",
+            "canvas_component",
             kit.lib(
                 "canvas",
-                "cv_new",
+                "canvas_new",
                 use("main"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_options(builder, kit, builder.lower(app._type("canvas.cv_opts_t"))),
+                editor_canvas.default_options(builder, kit, builder.lower(app._type("canvas.canvas_options_type"))),
             ),
         ),
-        builder.let("side", app.ui_call("el", use("main"), app.string("s_div"), app.string("s_side"))),
+        builder.let("side", app.ui_call("element", use("main"), app.string("text_div"), app.string("class_side"))),
         builder.let(
-            "b_clear",
-            app.ui_call("button", use("side"), app.string("t_clear"), app.handler("on_clear")),
+            "clear_button",
+            app.ui_call("button", use("side"), app.string("text_clear"), app.handler("on_clear")),
         ),
-        builder.let("rec", kit.lib("rec", "rec_new", use("st"), app.string("k_strokes"))),
+        builder.let("recorder", kit.lib("recorder", "recorder_new", use("store"), app.string("key_strokes"))),
     )
-    fields = {name: kit.m(use(name), "move", builder.tuple()) for name in ["cv", "rec", "b_clear"]}
-    app.event("on_fit", canvas_operation("cv_fit", recorder_operation("rec_extent")))
-    app.event("on_clear", builder.sequence(recorder_operation("rec_clear"), app.commit(), refresh))
+    fields = {
+        name: kit.m(use(name), "move", builder.tuple()) for name in ["canvas_component", "recorder", "clear_button"]
+    }
+    app.event("on_fit", canvas_operation("canvas_fit", recorder_operation("recorder_extent")))
+    app.event("on_clear", builder.sequence(recorder_operation("recorder_clear"), app.commit(), refresh))
     app.frame(
-        builder.sequence(canvas_operation("cv_begin"), recorder_operation("rec_draw", canvas_state(), kit.f64(1)))
+        builder.sequence(
+            canvas_operation("canvas_begin"), recorder_operation("recorder_draw", canvas_state(), kit.f64(1))
+        )
     )
     return app.finish(start, fields, refresh, builder.sequence(), builder.sequence())

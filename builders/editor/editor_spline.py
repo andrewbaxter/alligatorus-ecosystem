@@ -3,41 +3,44 @@ with the ecosystem's libraries).
 
 The layer shows each stroke's spline: its edit when it has one, else the smoothing layer's fit (editor-smooth.atz).
 An edit is an entry of the document's section the layer registers (id: the stroke's): `{"a": amount, "n": [[x, y,
-hix, hiy, hox, hoy, t, geom, i0..i(n-1), c0..c(n-1)], ...]}` for `n` channels, the nodes (vector-spline.atz's node
-fields) and the smoothing
-amount the edit was based on: when the stroke's amount changes the fit changes, and `ed_stale` removes such edits
-(and edits of strokes that are gone) in the same change.
+handle_in_x, handle_in_y, handle_out_x, handle_out_y, t, geometry, i0..i(n-1), c0..c(n-1)], ...]}` for `n` channels, the
+nodes (vector-spline.atz's node fields) and the smoothing
+amount the edit was based on: when the stroke's amount changes the fit changes, and `spline_editor_stale` removes such
+edits (and edits of strokes that are gone) in the same change.
 
-The editor gives the channels to edit as a vec (`chds_t`, `chds_new`) of channel
-descriptors (`chd_t`; `ed_chd(kind, slot, scale, name)` makes one, owned): `kind` (`chk_t`: `radius`, a circle
-around the node; `angle`, in degrees: a line from it; `point`, a 2D value: a handle, in the slots `slot` and
-`slot` + 1), the channel `slot`, `scale` (mm per unit), and the name (a constant `str`).
+The editor gives the channels to edit as a vec (`channel_descriptors_type`, `channel_descriptors_new`) of channel
+descriptors (`channel_descriptor_type`; `spline_editor_channel_descriptor(kind, slot, scale, name)` makes one, owned):
+`kind` (`channel_kind_type`: `radius`, a circle around the node; `angle`, in degrees: a line from it; `point`, a 2D
+value: a handle, in the slots `slot` and `slot` + 1), the channel `slot`, `scale` (mm per unit), and the name (a
+constant `str`).
 
-The layer is two owned records. Its state (`ed_t`: component.shared_record, a record in a cell shared by reference
-count; `ed_sref` a borrow of an owner, which the exported `ed_*` take, each holding the state's guard for the call;
-another module borrows an edit record through `ed.effs` under the state's reader, `ed_rguard`, as `ed_ref`,
-`eff_ref`; the editor's callable is shared apart, called by a control's closure with the state released) holds the
-store share, the section, the descriptors, the edits, the selection and drag state, the status label and the
-controls' elements (`geom_sel`, `interp_sel`: the geometry and interpolation selects the handlers read). The component
-(`edc_t`, what `ed_new(st, key, chans, parent, sm, changed)` makes with its controls in `parent` and yields) holds
-the controls and one owner of the state (`state`); each control's closure owns another share of the state and a
-share of the smoothing layer's state `sm`, so neither holds a bare pointer, and the component's drop removes the
-controls before the state's last owner goes. The controls: the selected node's segment geometry, the active
-channel's interpolation over it, and removing the stroke's edit; each writes the document and then calls the
-editor's callable `changed` (editor-ui.atz `ev_cb`, owned) with the event (when nothing was selected the event is
-released without a call).
+The layer is two owned records. Its state (`spline_editor_type`: component.shared_record, a record in a cell shared by
+reference count; `spline_editor_shared_ref` a borrow of an owner, which the exported `spline_editor_*` take, each
+holding the state's guard for the call; another module borrows an edit record through `spline_editor.effective_splines`
+under the state's reader, `spline_editor_read_guard`, as `spline_editor_ref`, `effective_spline_ref`; the editor's
+callable is shared apart, called by a control's closure with the state released) holds the store share, the section, the
+descriptors, the edits, the selection and drag state, the status label and the controls' elements (`geometry_select`,
+`interpolation_select`: the geometry and interpolation selects the handlers read). The component
+(`spline_editor_component_type`, what `spline_editor_new(store, key, channels, parent, smooth, changed)` makes with its
+controls in `parent` and yields) holds the controls and one owner of the state (`state`); each control's closure owns
+another share of the state and a share of the smoothing layer's state `smooth`, so neither holds a bare pointer, and the
+component's drop removes the controls before the state's last owner goes. The controls: the selected node's segment
+geometry, the active channel's interpolation over it, and removing the stroke's edit; each writes the document and then
+calls the editor's callable `changed` (editor-ui.atz `event_callable`, owned) with the event (when nothing was selected
+the event is released without a call).
 
-Pointer (`ed_pointer(ed, sm, cv, ptr)`, `ptr` a `pointer_t`, its `kind` a `pkind`; true when an edit is finished:
-the editor commits): pressing a node selects it and drags it; pressing the selected node's active channel handle drags
-the
+Pointer (`spline_editor_pointer(spline_editor, smooth, canvas, pointer)`, `pointer` a `pointer_type`, its `kind` a
+`pointer_kind`; true when an edit is finished: the editor commits): pressing a node selects it and drags it; pressing
+the selected node's active channel handle drags the
 channel; pressing a handle of a Bézier segment of the selected node drags the handle; clicking the selected node
-again makes the next channel active (the others fade). `ed_insert(ed, sm, cv, ptr)` (a double click) adds a node
-where the curve is; `ed_key(ed, sm, ev)` removes the selected node on Delete or Backspace. Along the selected stroke,
-the active channel is drawn every 4 mm, faded.
+again makes the next channel active (the others fade). `spline_editor_insert(spline_editor, smooth, canvas, pointer)` (a
+double click) adds a node where the curve is; `spline_editor_key(spline_editor, smooth, event)` removes the selected
+node on Delete or Backspace. Along the selected stroke, the active channel is drawn every 4 mm, faded.
 
-`ed_sync(ed, sm)` follows the document and the fits. The splines for later layers, in stroke id order: `ed_count(ed)`,
-`ed_id(ed, i)` (a `usize` count and position), `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any
-does). `ed_draw(ed, cv, alpha)`."""
+`spline_editor_sync(spline_editor, smooth)` follows the document and the fits. The splines for later layers, in stroke
+id order: `spline_editor_count(spline_editor)`, `spline_editor_id(spline_editor, i)` (a `usize` count and position),
+`spline_editor_extent(spline_editor)` (their extent), `spline_editor_version(spline_editor)` (changes whenever any
+does). `spline_editor_draw(spline_editor, canvas, alpha)`."""
 
 from ..collections import closure as closure_lib
 from ..eco_mb import entry
@@ -79,11 +82,11 @@ FILE = "editor-spline.atz"
 HIT_PIXELS = 8.0
 GLYPH_SPACING = 4.0
 
-# What a drag moves (the enumeration `dragkind`; a drag is `dragging_t`, an option in the state: none between drags)
-# and a channel descriptor's kinds (`chk`: a radius, an angle, a 2D value).
+# What a drag moves (the enumeration `drag_kind`; a drag is `dragging_type`, an option in the state: none between drags)
+# and a channel descriptor's kinds (`channel_kind`: a radius, an angle, a 2D value).
 DRAG_KINDS = ["node", "channel", "handle_in", "handle_out"]
 DRAGGING_FIELDS = [
-    ("kind", "dragkind_t"),
+    ("kind", "drag_kind_type"),
     ("down_x", "t_f64"),
     ("down_y", "t_f64"),
     ("moved", "t_bool"),
@@ -94,66 +97,80 @@ GEOMETRIES = ["Line", "Catmull-Rom", "Bézier", "B-spline", "Natural", "Hobby"]
 INTERPOLATIONS = ["Step", "Linear", "Smooth", "Catmull-Rom"]
 
 TEXTS = {
-    "t_delete": "Delete",
-    "t_backspace": "Backspace",
-    "t_div": "div",
-    "c_status": "ed_status",
-    "t_geom": "Segment",
-    "t_interp": "Interpolation",
-    "t_reset": "Remove this stroke's edits",
-    "k_a": "a",
-    "k_n": "n",
-    **{"g%d" % i: name for i, name in enumerate(GEOMETRIES)},
-    **{"i%d" % i: name for i, name in enumerate(INTERPOLATIONS)},
+    "text_delete": "Delete",
+    "text_backspace": "Backspace",
+    "text_div": "div",
+    "class_status": "ed_status",
+    "text_geometry": "Segment",
+    "text_interpolation": "Interpolation",
+    "text_reset": "Remove this stroke's edits",
+    "key_amount": "a",
+    "key_nodes": "n",
+    **{"geometry_%d" % i: name for i, name in enumerate(GEOMETRIES)},
+    **{"interpolation_%d" % i: name for i, name in enumerate(INTERPOLATIONS)},
 }
 
 HOOKS = [
-    ("h_dup", "intrinsic", "", "handle_dup"),
+    ("host_duplicate", "intrinsic", "", "handle_dup"),
 ]
 HANDLES = []
 UI_TYPES = [
     "node_raw",
     "node_ref",
-    "listener_t",
-    "el_t",
+    "listener_type",
+    "element_type",
     "key_ref",
     "select_raw",
     "select_ref",
-    "select_t",
-    "ev_cb_t",
-    "button_t",
+    "select_type",
+    "event_callable_type",
+    "button_type",
 ]
-SPLINE_TYPES = [prefix + "_" + part for prefix in ["spline", "segs", "samples"] for part in ["t", "ref", "mut"]] + [
-    "pt_t",
-    "near_t",
+SPLINE_TYPES = [
+    prefix + "_" + part for prefix in ["spline", "segments", "samples"] for part in ["type", "ref", "mut"]
+] + [
+    "point_type",
+    "nearest_type",
 ]
 # The fixed node values of an edit's JSON, in order: the columns, the geometry; the interpolations and the channel
 # values (the spline's channel count of each) follow.
-NODE_FIXED = [("col", column) for column in NODE_COLUMNS] + [("geom", None)]
+NODE_FIXED = [("column", column) for column in NODE_COLUMNS] + [("geometry", None)]
 
 TYPE_EXPORTS = (
-    ["ed_t", "ed_sref", "ed_ref", "ed_rguard", "edc_t", "eff_ref", "chk_t"]
-    + ["chk_" + kind for kind in KINDS]
-    + ["chds_" + part for part in ["t", "new", "ref", "mut"]]
+    [
+        "spline_editor_type",
+        "spline_editor_shared_ref",
+        "spline_editor_ref",
+        "spline_editor_read_guard",
+        "spline_editor_component_type",
+        "effective_spline_ref",
+        "channel_kind_type",
+    ]
+    + ["channel_kind_" + kind for kind in KINDS]
+    + ["channel_descriptors_" + part for part in ["type", "new", "ref", "mut"]]
 )
 EXPORTS = [
-    "ed_chd",
-    "ed_new",
-    "ed_sync",
-    "ed_stale",
-    "ed_pointer",
-    "ed_insert",
-    "ed_key",
-    "ed_count",
-    "ed_id",
-    "ed_extent",
-    "ed_version",
-    "ed_draw",
+    "spline_editor_channel_descriptor",
+    "spline_editor_new",
+    "spline_editor_sync",
+    "spline_editor_stale",
+    "spline_editor_pointer",
+    "spline_editor_insert",
+    "spline_editor_key",
+    "spline_editor_count",
+    "spline_editor_id",
+    "spline_editor_extent",
+    "spline_editor_version",
+    "spline_editor_draw",
 ]
 
 
 def module(builder):
-    kit = component.StateKit(builder, "ed", [name for name in EXPORTS if name not in ("ed_chd", "ed_new")])
+    kit = component.StateKit(
+        builder,
+        "spline_editor",
+        [name for name in EXPORTS if name not in ("spline_editor_channel_descriptor", "spline_editor_new")],
+    )
     statements = []
     kit.bind(statements)
     statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
@@ -177,13 +194,13 @@ def module(builder):
         ("closure", closure_lib.FILE),
         ("shared", "shared-llvm.atz"),
         ("cell", "cell-llvm.atz"),
-        ("mem", editor_mem.FILE),
+        ("memory", editor_mem.FILE),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
     # the selection: a stroke id and a node index, none when nothing is selected
     statements.append(
         builder.let(
-            "sel_t",
+            "selection_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(entry("stroke", builder.use("t_i32")), entry("node", builder.use("t_usize"))),
@@ -191,33 +208,43 @@ def module(builder):
         )
     )
     statements.append(
-        builder.let("sel_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("sel_t")))
+        builder.let(
+            "selection_option_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("selection_type")),
+        )
     )
-    for f64, field in [("t", "type"), ("some", "some"), ("none", "none")]:
-        statements.append(builder.let("sel_opt_" + f64, builder.field(builder.use("sel_opt_r"), field)))
+    for f64, field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(
+            builder.let("selection_option_" + f64, builder.field(builder.use("selection_option_definition"), field))
+        )
     import_names(builder, statements, "ui", UI_TYPES)
     import_names(
         builder,
         statements,
         "canvas",
         [
-            "cv_sref",
-            "rect_t",
-            "rect_opt_t",
-            "rect_opt_some",
-            "rect_opt_none",
+            "canvas_shared_ref",
+            "rectangle_type",
+            "rectangle_option_type",
+            "rectangle_option_some",
+            "rectangle_option_none",
         ],
     )
-    import_names(builder, statements, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
-    import_names(builder, statements, "state", ["st_t", "st_sref", "sec_t"])
+    import_names(
+        builder,
+        statements,
+        "smooth",
+        ["smooth_type", "smooth_shared_ref", "smooth_clone", "smooth_ref", "smooth_read_guard", "fit_ref"],
+    )
+    import_names(builder, statements, "state", ["store_type", "store_shared_ref", "section_type"])
     import_names(builder, statements, "spline", SPLINE_TYPES)
-    enum(builder, statements, "chk", KINDS)
-    enum(builder, statements, "dragkind", DRAG_KINDS)
+    enum(builder, statements, "channel_kind", KINDS)
+    enum(builder, statements, "drag_kind", DRAG_KINDS)
     # a drag under way: what it moves, where it started, whether it moved past the tolerance, and whether it began on
     # the already selected node (a click there cycles the channel)
     statements.append(
         builder.let(
-            "dragging_t",
+            "dragging_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(*[entry(field, builder.use(type_name)) for field, type_name in DRAGGING_FIELDS]),
@@ -225,85 +252,91 @@ def module(builder):
         )
     )
     statements.append(
-        builder.let("drag_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("dragging_t")))
+        builder.let(
+            "drag_option_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("dragging_type")),
+        )
     )
-    for f64, field in [("t", "type"), ("some", "some"), ("none", "none")]:
-        statements.append(builder.let("drag_opt_" + f64, builder.field(builder.use("drag_opt_r"), field)))
+    for f64, field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(
+            builder.let("drag_option_" + f64, builder.field(builder.use("drag_option_definition"), field))
+        )
     for prefix, interface in HANDLES:
         statements.append(
             builder.let(
-                "h_" + prefix, builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(interface))
+                "handle_" + prefix,
+                builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(interface)),
             )
         )
         for f64 in ["raw", "ref"]:
-            statements.append(builder.let(prefix + "_" + f64, builder.field(builder.use("h_" + prefix), f64)))
+            statements.append(builder.let(prefix + "_" + f64, builder.field(builder.use("handle_" + prefix), f64)))
     record(
         builder,
         statements,
-        "chd",
-        [("kind", "chk_t"), ("slot", "t_usize"), ("scale", "t_f64"), ("name", "str_t")],
+        "channel_descriptor",
+        [("kind", "channel_kind_type"), ("slot", "t_usize"), ("scale", "t_f64"), ("name", "string_type")],
     )
     record(
         builder,
         statements,
-        "eff",
+        "effective_spline",
         [
             ("id", "t_i32"),
-            ("fit_stamp", "opt_i32_t"),
+            ("fit_stamp", "option_i32_type"),
             ("own", "t_bool"),
-            ("sp", "spline_t"),
-            ("segs", "segs_t"),
+            ("spline", "spline_type"),
+            ("segments", "segments_type"),
         ],
     )
-    vec(builder, statements, "chds", "chd_t")
-    vec(builder, statements, "effs", "eff_t", library="idmap")
+    vec(builder, statements, "channel_descriptors", "channel_descriptor_type")
+    vec(builder, statements, "effective_splines", "effective_spline_type", library="idmap")
     # the controls' elements (the state's: what the handlers read)
     component.shared_record(
         builder,
         statements,
-        "ed",
+        "spline_editor",
         [
-            ("st", "st_t"),
-            ("sec", "sec_t"),
-            ("chans", "chds_t"),
-            ("effs", "effs_t"),
-            ("smp", "samples_t"),
-            ("sel", "sel_opt_t"),
+            ("store", "store_type"),
+            ("section", "section_type"),
+            ("channels", "channel_descriptors_type"),
+            ("effective_splines", "effective_splines_type"),
+            ("samples", "samples_type"),
+            ("selection", "selection_option_type"),
             ("active", "t_usize"),
-            ("drag", "drag_opt_t"),
-            ("label", "el_t"),
-            ("geom_sel", "select_t"),
-            ("interp_sel", "select_t"),
+            ("drag", "drag_option_type"),
+            ("label", "element_type"),
+            ("geometry_select", "select_type"),
+            ("interpolation_select", "select_type"),
             ("version", "t_i32"),
         ],
     )
     # the editor's callable, shared apart from the state: a control's closure calls it with the state released
     # (the editor then reads the layer again)
-    component.shared_cell(builder, statements, "chg", "ev_cb_t")
+    component.shared_cell(builder, statements, "change", "event_callable_type")
     # the component: the controls (dropped first, in order: the geometry and interpolation selects, the reset
     # button), the state's owner and the editor's callable
     record(
         builder,
         statements,
-        "edc",
+        "spline_editor_component",
         [
-            ("geom_l", "listener_t"),
-            ("interp_l", "listener_t"),
-            ("reset", "button_t"),
-            ("state", "ed_t"),
-            ("chg", "chg_t"),
+            ("geometry_listener", "listener_type"),
+            ("interpolation_listener", "listener_type"),
+            ("reset", "button_type"),
+            ("state", "spline_editor_type"),
+            ("change", "change_type"),
         ],
     )
-    # the controls as `ed_new` makes them under the state's writer
+    # the controls as `spline_editor_new` makes them under the state's writer
     statements.append(
         builder.let(
-            "edctl_t",
+            "spline_editor_controls_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    entry("geom_l", builder.use("listener_t")),
-                    entry("interp_l", builder.use("listener_t")),
-                    entry("reset", builder.use("button_t")),
+                    entry("geometry_listener", builder.use("listener_type")),
+                    entry("interpolation_listener", builder.use("listener_type")),
+                    entry("reset", builder.use("button_type")),
                 ),
             ),
         )
@@ -337,21 +370,21 @@ def module(builder):
         return builder.module_builder.as_(value, kit.lo(prefix + "_ref"))
 
     def state_field(name):
-        return builder.field(use("ed"), name)
+        return builder.field(use("spline_editor"), name)
 
     def assign(name, value):
         return builder.module_builder.set(use(name), value)
 
     def element_field(elements, name, i):
-        """The place of the field `name` of element `i` of the vec `vec_` (samples)."""
+        """The place of the field `name` of element `i` of the vec `elements` (samples)."""
         return builder.field(kit.m(elements, "at", i), name)
 
     def node_field(spline, name, i):
-        """The place of the field `name` of node `i` of the spline `sp`."""
+        """The place of the field `name` of node `i` of the spline `spline`."""
         return builder.field(node_at(kit, builder, spline, i), name)
 
     def channel_count(spline):
-        return builder.field(spline, "nch")
+        return builder.field(spline, "channel_count")
 
     def channel_place(spline, i, channel):
         return channel_at(kit, builder, spline, i, channel)
@@ -363,41 +396,43 @@ def module(builder):
         return builder.field(elements, "len")
 
     def descriptor_at(i):
-        """Statements binding `ch` to a shared borrow of the channel descriptor `i`."""
-        return [builder.let("ch", kit.ref(kit.m(state_field("chans"), "at", i), "chd"))]
+        """Statements binding `descriptor` to a shared borrow of the channel descriptor `i`."""
+        return [builder.let("descriptor", kit.ref(kit.m(state_field("channels"), "at", i), "channel_descriptor"))]
 
     def with_effective(id_, kind, *body_):
-        """A statement running `body_` with `ea` a borrow (`kind`: ref or mut) of the edit record of stroke `id_`
+        """A statement running `body_` with `effective` a borrow (`kind`: ref or mut) of the edit record of stroke `id_`
         (one the order lists is in the map: a missing one traps)."""
-        return with_entry(builder, kit, state_field("effs"), id_, "ea", kind, "eff", *body_)
+        return with_entry(
+            builder, kit, state_field("effective_splines"), id_, "effective", kind, "effective_spline", *body_
+        )
 
     def with_spline(id_, kind, *body_):
-        """`with_eff`, with `sp` a borrow of the same kind of the edit's spline too."""
+        """`with_effective`, with `spline` a borrow of the same kind of the edit's spline too."""
         return with_effective(
             id_,
             kind,
-            builder.let("sp", getattr(kit, kind)(builder.field(use("ea"), "sp"), "spline")),
+            builder.let("spline", getattr(kit, kind)(builder.field(use("effective"), "spline"), "spline")),
             *body_,
         )
 
     def descriptor_field(name):
-        return builder.field(use("ch"), name)
+        return builder.field(use("descriptor"), name)
 
     def drag_kind_constant(name):
         """The drag kind constant `name`."""
-        return constant(builder, kit, "dragkind", name)
+        return constant(builder, kit, "drag_kind", name)
 
     def drag_start(kind, again):
-        """Statement: the drag of `kind` begins at the event's world position (`wx`, `wy`)."""
+        """Statement: the drag of `kind` begins at the event's world position (`world_x`, `world_y`)."""
         return kit.set(
             state_field("drag"),
             kit.call(
-                "drag_opt_some",
+                "drag_option_some",
                 kit.make(
-                    "dragging_t",
+                    "dragging_type",
                     kind=drag_kind_constant(kind),
-                    down_x=use("wx"),
-                    down_y=use("wy"),
+                    down_x=use("world_x"),
+                    down_y=use("world_y"),
                     moved=kit.b(False),
                     again=again,
                 ),
@@ -406,14 +441,16 @@ def module(builder):
 
     def channel_kind_constant(name):
         """The channel kind constant `name`."""
-        return constant(builder, kit, "chk", name)
+        return constant(builder, kit, "channel_kind", name)
 
     def bezier():
         """The Bézier geometry constant (vector-spline's enumeration, lowered from the import where used)."""
         return builder.call(
             builder.lower(
                 builder.call_method(
-                    builder.field(builder.field(builder.use("spline"), "geom"), "make"), "get", builder.string("bezier")
+                    builder.field(builder.field(builder.use("spline"), "geometry"), "make"),
+                    "get",
+                    builder.string("bezier"),
                 )
             ),
             builder.tuple(),
@@ -421,13 +458,13 @@ def module(builder):
 
     kit.dep(
         statements,
-        "ed_chd",
+        "spline_editor_channel_descriptor",
         ["kind", "slot", "scale", "name"],
-        ["chk_t", "t_usize", "t_f64", "str_t"],
-        "chd_t",
+        ["channel_kind_type", "t_usize", "t_f64", "string_type"],
+        "channel_descriptor_type",
         builder.return_(
             kit.call(
-                "chd_make",
+                "channel_descriptor_make",
                 builder.record(
                     entry("kind", use("kind")),
                     entry("slot", use("slot")),
@@ -439,13 +476,13 @@ def module(builder):
     )
     kit.dep(
         statements,
-        "ed_has",
-        ["ed", "id"],
-        ["ed_ref", "t_i32"],
+        "spline_editor_has",
+        ["spline_editor", "id"],
+        ["spline_editor_ref", "t_i32"],
         "t_bool",
         builder.return_(
             builder.match_of(
-                kit.m(state_field("effs"), "index_of", use("id")),
+                kit.m(state_field("effective_splines"), "index_of", use("id")),
                 "_",
                 None,
                 entry("some", kit.b(True)),
@@ -456,27 +493,27 @@ def module(builder):
     # The strokes with splines, in id order.
     kit.dep(
         statements,
-        "ed_count",
-        ["ed"],
-        ["ed_ref"],
+        "spline_editor_count",
+        ["spline_editor"],
+        ["spline_editor_ref"],
         "t_usize",
-        builder.return_(kit.val(builder.field(state_field("effs"), "len"), "t_usize")),
+        builder.return_(kit.val(builder.field(state_field("effective_splines"), "len"), "t_usize")),
     )
     kit.dep(
         statements,
-        "ed_id",
-        ["ed", "i"],
-        ["ed_ref", "t_usize"],
+        "spline_editor_id",
+        ["spline_editor", "i"],
+        ["spline_editor_ref", "t_usize"],
         "t_i32",
-        builder.return_(kit.m(state_field("effs"), "id_at", use("i"))),
+        builder.return_(kit.m(state_field("effective_splines"), "id_at", use("i"))),
     )
     # The extent of what a component draws: an accumulating rectangle, none until a point joins it.
     kit.dep(
         statements,
-        "ed_extent",
-        ["ed"],
-        ["ed_ref"],
-        "rect_opt_t",
+        "spline_editor_extent",
+        ["spline_editor"],
+        ["spline_editor_ref"],
+        "rectangle_option_type",
         builder.sequence(
             builder.let("x0", kit.f64(1e300)),
             builder.let("y0", kit.f64(1e300)),
@@ -486,28 +523,28 @@ def module(builder):
             kit.for_(
                 "i",
                 kit.num(0, "t_usize"),
-                kit.call("ed_count", use("ed")),
+                kit.call("spline_editor_count", use("spline_editor")),
                 "strokes",
                 with_spline(
-                    kit.call("ed_id", use("ed"), use("i")),
+                    kit.call("spline_editor_id", use("spline_editor"), use("i")),
                     "ref",
                     kit.for_(
-                        "n",
+                        "node_index",
                         kit.num(0, "t_usize"),
-                        spline_call("sp_count", use("sp")),
+                        spline_call("spline_count", use("spline")),
                         "nodes",
                         builder.module_builder.set(use("any"), kit.b(True)),
                         builder.module_builder.set(
-                            use("x0"), kit.fmin(use("x0"), node_field(use("sp"), "x", use("n")))
+                            use("x0"), kit.fmin(use("x0"), node_field(use("spline"), "x", use("node_index")))
                         ),
                         builder.module_builder.set(
-                            use("x1"), kit.fmax(use("x1"), node_field(use("sp"), "x", use("n")))
+                            use("x1"), kit.fmax(use("x1"), node_field(use("spline"), "x", use("node_index")))
                         ),
                         builder.module_builder.set(
-                            use("y0"), kit.fmin(use("y0"), node_field(use("sp"), "y", use("n")))
+                            use("y0"), kit.fmin(use("y0"), node_field(use("spline"), "y", use("node_index")))
                         ),
                         builder.module_builder.set(
-                            use("y1"), kit.fmax(use("y1"), node_field(use("sp"), "y", use("n")))
+                            use("y1"), kit.fmax(use("y1"), node_field(use("spline"), "y", use("node_index")))
                         ),
                     ),
                 ),
@@ -516,10 +553,10 @@ def module(builder):
                 kit.if_else(
                     use("any"),
                     kit.call(
-                        "rect_opt_some",
-                        kit.make("rect_t", x0=use("x0"), y0=use("y0"), x1=use("x1"), y1=use("y1")),
+                        "rectangle_option_some",
+                        kit.make("rectangle_type", x0=use("x0"), y0=use("y0"), x1=use("x1"), y1=use("y1")),
                     ),
-                    kit.call("rect_opt_none", builder.tuple()),
+                    kit.call("rectangle_option_none", builder.tuple()),
                 )
             ),
         ),
@@ -527,99 +564,99 @@ def module(builder):
 
     def node_value(spline, i, what, field):
         """The place of a fixed node value: a column or the geometry."""
-        return node_field(spline, field if what == "col" else "geom", i)
+        return node_field(spline, field if what == "column" else "geometry", i)
 
-    # The edit of stroke `id` (section `sec` of the store `st`) read into `sp` (1), or 0 when it has none.
+    # The edit of stroke `id` (section `section` of the store `store`) read into `spline` (1), or 0 when it has none.
     kit.dep(
         statements,
-        "ed_read",
-        ["st", "sec", "id", "sp"],
-        ["st_sref", "sec_t", "t_i32", "spline_mut"],
+        "spline_editor_read",
+        ["store", "section", "id", "spline"],
+        ["store_shared_ref", "section_type", "t_i32", "spline_mut"],
         "t_bool",
         builder.match_of(
-            state_call("st_get", use("st"), use("sec"), use("id")),
+            state_call("store_get", use("store"), use("section"), use("id")),
             "text",
             None,
             entry(
                 "some",
                 builder.sequence(
-                    spline_call("sp_clear", use("sp")),
-                    builder.let("p", json_call("jp_new", use("text"))),
+                    spline_call("spline_clear", use("spline")),
+                    builder.let("parser", json_call("json_parser_new", use("text"))),
                     *read_object(
                         kit,
                         builder,
                         json_call,
-                        use("p"),
+                        use("parser"),
                         [
                             (
-                                text_string("k_n"),
+                                text_string("key_nodes"),
                                 read_array(
                                     kit,
                                     builder,
-                                    use("p"),
+                                    use("parser"),
                                     "nodes",
                                     "array_begin",
                                     # a node: the fixed values, the interpolations, the channel values
-                                    builder.let("i", spline_call("sp_push", use("sp"))),
+                                    builder.let("i", spline_call("spline_push", use("spline"))),
                                     *[
                                         (
                                             expect(
                                                 kit,
                                                 builder,
-                                                use("p"),
+                                                use("parser"),
                                                 "string",
                                                 kit.set(
-                                                    node_value(use("sp"), use("i"), what, field),
-                                                    spline_call("sp_geom_of_name", use("ev")),
+                                                    node_value(use("spline"), use("i"), what, field),
+                                                    spline_call("spline_geometry_of_name", use("event")),
                                                 ),
                                             )
-                                            if what == "geom"
+                                            if what == "geometry"
                                             else expect(
                                                 kit,
                                                 builder,
-                                                use("p"),
+                                                use("parser"),
                                                 "number",
                                                 kit.set(
-                                                    node_value(use("sp"), use("i"), what, field),
-                                                    json_call("jr_num", use("ev")),
+                                                    node_value(use("spline"), use("i"), what, field),
+                                                    json_call("json_read_f64", use("event")),
                                                 ),
                                             )
                                         )
                                         for what, field in NODE_FIXED
                                     ],
                                     kit.for_(
-                                        "c",
+                                        "channel",
                                         kit.num(0, "t_usize"),
-                                        channel_count(use("sp")),
-                                        "interps",
+                                        channel_count(use("spline")),
+                                        "interpolations",
                                         expect(
                                             kit,
                                             builder,
-                                            use("p"),
+                                            use("parser"),
                                             "string",
                                             kit.set(
-                                                interpolation_place(use("sp"), use("i"), use("c")),
-                                                spline_call("sp_interp_of_name", use("ev")),
+                                                interpolation_place(use("spline"), use("i"), use("channel")),
+                                                spline_call("spline_interpolation_of_name", use("event")),
                                             ),
                                         ),
                                     ),
                                     kit.for_(
-                                        "c",
+                                        "channel",
                                         kit.num(0, "t_usize"),
-                                        channel_count(use("sp")),
+                                        channel_count(use("spline")),
                                         "values",
                                         expect(
                                             kit,
                                             builder,
-                                            use("p"),
+                                            use("parser"),
                                             "number",
                                             kit.set(
-                                                channel_place(use("sp"), use("i"), use("c")),
-                                                json_call("jr_num", use("ev")),
+                                                channel_place(use("spline"), use("i"), use("channel")),
+                                                json_call("json_read_f64", use("event")),
                                             ),
                                         ),
                                     ),
-                                    expect(kit, builder, use("p"), "array_end"),
+                                    expect(kit, builder, use("parser"), "array_end"),
                                 ),
                             )
                         ],
@@ -632,100 +669,111 @@ def module(builder):
     )
     kit.dep(
         statements,
-        "ed_write",
-        ["ed", "sm", "id"],
-        ["ed_mut", "sm_sref", "t_i32"],
+        "spline_editor_write",
+        ["spline_editor", "smooth", "id"],
+        ["spline_editor_mut", "smooth_shared_ref", "t_i32"],
         "t_void",
         with_spline(
             use("id"),
             "ref",
-            builder.let("w", json_call("jw_new", kit.call("bytes_new", builder.tuple()))),
-            json_call("jw_object_begin", use("w")),
-            json_call("jw_key", use("w"), text_string("k_a")),
-            json_call("jw_num", use("w"), smooth_call("sm_amount", use("sm"), use("id"))),
-            json_call("jw_key", use("w"), text_string("k_n")),
-            json_call("jw_array_begin", use("w")),
+            builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("json_writer_object_begin", use("writer")),
+            json_call("json_writer_key", use("writer"), text_string("key_amount")),
+            json_call("json_writer_f64", use("writer"), smooth_call("smooth_amount", use("smooth"), use("id"))),
+            json_call("json_writer_key", use("writer"), text_string("key_nodes")),
+            json_call("json_writer_array_begin", use("writer")),
             kit.for_(
                 "i",
                 kit.num(0, "t_usize"),
-                spline_call("sp_count", use("sp")),
+                spline_call("spline_count", use("spline")),
                 "nodes",
-                json_call("jw_array_begin", use("w")),
+                json_call("json_writer_array_begin", use("writer")),
                 *[
                     (
                         json_call(
-                            "jw_string",
-                            use("w"),
-                            spline_call("sp_geom_name", node_value(use("sp"), use("i"), what, field)),
+                            "json_writer_string",
+                            use("writer"),
+                            spline_call("spline_geometry_name", node_value(use("spline"), use("i"), what, field)),
                         )
-                        if what == "geom"
-                        else json_call("jw_num", use("w"), node_value(use("sp"), use("i"), what, field))
+                        if what == "geometry"
+                        else json_call(
+                            "json_writer_f64", use("writer"), node_value(use("spline"), use("i"), what, field)
+                        )
                     )
                     for what, field in NODE_FIXED
                 ],
                 kit.for_(
-                    "c",
+                    "channel",
                     kit.num(0, "t_usize"),
-                    channel_count(use("sp")),
-                    "interps",
+                    channel_count(use("spline")),
+                    "interpolations",
                     json_call(
-                        "jw_string",
-                        use("w"),
-                        spline_call("sp_interp_name", interpolation_place(use("sp"), use("i"), use("c"))),
+                        "json_writer_string",
+                        use("writer"),
+                        spline_call(
+                            "spline_interpolation_name", interpolation_place(use("spline"), use("i"), use("channel"))
+                        ),
                     ),
                 ),
                 kit.for_(
-                    "c",
+                    "channel",
                     kit.num(0, "t_usize"),
-                    channel_count(use("sp")),
+                    channel_count(use("spline")),
                     "values",
-                    json_call("jw_num", use("w"), channel_place(use("sp"), use("i"), use("c"))),
+                    json_call("json_writer_f64", use("writer"), channel_place(use("spline"), use("i"), use("channel"))),
                 ),
-                json_call("jw_array_end", use("w")),
+                json_call("json_writer_array_end", use("writer")),
             ),
-            json_call("jw_array_end", use("w")),
-            json_call("jw_object_end", use("w")),
-            state_call("st_put", state_field("st"), state_field("sec"), use("id"), written(builder, use("w"))),
+            json_call("json_writer_array_end", use("writer")),
+            json_call("json_writer_object_end", use("writer")),
+            state_call(
+                "store_put", state_field("store"), state_field("section"), use("id"), written(builder, use("writer"))
+            ),
         ),
     )
 
     def enum_at(option):
-        """The variant a select's index names (`opt`, an enumeration's `of_index`: the select's options are the
+        """The variant a select's index names (`option`, an enumeration's `of_index`: the select's options are the
         variants, in order)."""
-        return builder.match_of(option, "__v", None, entry("some", use("__v")), entry("none", trap(builder)))
+        return builder.match_of(
+            option, "__variant", None, entry("some", use("__variant")), entry("none", trap(builder))
+        )
 
     def select_reference(name):
-        """A select control's element (a reference): the state's `<name>_sel`."""
-        return builder.module_builder.as_(state_field(name + "_sel"), kit.lo("select_ref"))
+        """A select control's element (a reference): the state's `<name>_select`."""
+        return builder.module_builder.as_(state_field(name + "_select"), kit.lo("select_ref"))
 
     def with_selected(none, *body):
         """A statement running `body` with `stroke` and `node` the selection, `none` when there is none."""
         return builder.match_of(
-            state_field("sel"),
-            "__sel",
+            state_field("selection"),
+            "__selection",
             None,
             entry("none", none),
             entry(
                 "some",
                 builder.sequence(
-                    builder.let("stroke", builder.field(use("__sel"), "stroke")),
-                    builder.let("node", builder.field(use("__sel"), "node")),
+                    builder.let("stroke", builder.field(use("__selection"), "stroke")),
+                    builder.let("node", builder.field(use("__selection"), "node")),
                     *body,
                 ),
             ),
         )
 
     def select_node(stroke, node):
-        return kit.set(state_field("sel"), kit.call("sel_opt_some", kit.make("sel_t", stroke=stroke, node=node)))
+        return kit.set(
+            state_field("selection"),
+            kit.call("selection_option_some", kit.make("selection_type", stroke=stroke, node=node)),
+        )
 
     def clear_selection():
-        return kit.set(state_field("sel"), kit.call("sel_opt_none"))
+        return kit.set(state_field("selection"), kit.call("selection_option_none"))
 
     kit.dep(
         statements,
-        "ed_show",
-        ["ed"],
-        ["ed_ref"],
+        "spline_editor_show",
+        ["spline_editor"],
+        ["spline_editor_ref"],
         "t_void",
         builder.sequence(
             *descriptor_at(state_field("active")),
@@ -737,14 +785,15 @@ def module(builder):
                     "ref",
                     ui_call(
                         "set_selected",
-                        select_reference("geom"),
-                        spline_call("sp_geom_index", node_field(use("sp"), "geom", use("node"))),
+                        select_reference("geometry"),
+                        spline_call("spline_geometry_index", node_field(use("spline"), "geometry", use("node"))),
                     ),
                     ui_call(
                         "set_selected",
-                        select_reference("interp"),
+                        select_reference("interpolation"),
                         spline_call(
-                            "sp_interp_index", interpolation_place(use("sp"), use("node"), descriptor_field("slot"))
+                            "spline_interpolation_index",
+                            interpolation_place(use("spline"), use("node"), descriptor_field("slot")),
                         ),
                     ),
                 ),
@@ -753,115 +802,127 @@ def module(builder):
     )
     kit.dep(
         statements,
-        "ed_sync",
-        ["ed", "sm"],
-        ["ed_mut", "sm_sref"],
+        "spline_editor_sync",
+        ["spline_editor", "smooth"],
+        ["spline_editor_mut", "smooth_shared_ref"],
         "t_void",
         builder.sequence(
             # edited strokes rebuild
             kit.for_(
-                "c",
+                "changed_index",
                 kit.num(0, "t_usize"),
-                state_call("st_changed_count", state_field("st"), state_field("sec")),
+                state_call("store_changed_count", state_field("store"), state_field("section")),
                 "changed",
-                builder.let("cid", state_call("st_changed_at", state_field("st"), state_field("sec"), use("c"))),
+                builder.let(
+                    "changed_id",
+                    state_call("store_changed_at", state_field("store"), state_field("section"), use("changed_index")),
+                ),
                 kit.if_(
-                    kit.call("ed_has", use("ed"), use("cid")),
+                    kit.call("spline_editor_has", use("spline_editor"), use("changed_id")),
                     with_effective(
-                        use("cid"),
+                        use("changed_id"),
                         "mut",
-                        kit.set(builder.field(use("ea"), "fit_stamp"), kit.call("opt_i32_none")),
+                        kit.set(builder.field(use("effective"), "fit_stamp"), kit.call("option_i32_none")),
                     ),
                 ),
             ),
-            state_call("st_changed_clear", state_field("st"), state_field("sec")),
+            state_call("store_changed_clear", state_field("store"), state_field("section")),
             # strokes the smoothing layer no longer fits go (from the end: the positions shift)
             builder.sequence(
-                builder.let("effs", kit.mut(state_field("effs"), "effs")),
-                builder.let("i", kit.num(builder.field(use("effs"), "len"), "t_usize")),
+                builder.let("effective_splines", kit.mut(state_field("effective_splines"), "effective_splines")),
+                builder.let("i", kit.num(builder.field(use("effective_splines"), "len"), "t_usize")),
                 kit.loop(
                     "gone",
                     kit.if_(kit.le(use("i"), builder.number(0)), kit.brk("gone")),
                     assign("i", kit.sub(use("i"), builder.number(1))),
-                    builder.let("gid", kit.m(use("effs"), "id_at", use("i"))),
+                    builder.let("stroke_id", kit.m(use("effective_splines"), "id_at", use("i"))),
                     kit.if_(
-                        kit.not_(smooth_call("sm_has", use("sm"), use("gid"))),
-                        builder.sequence(builder.let("was", kit.m(use("effs"), "remove", use("gid")))),
+                        kit.not_(smooth_call("smooth_has", use("smooth"), use("stroke_id"))),
+                        builder.sequence(
+                            builder.let("removed", kit.m(use("effective_splines"), "remove", use("stroke_id")))
+                        ),
                         kit.set(state_field("version"), kit.add(state_field("version"), builder.number(1))),
                     ),
                 ),
             ),
             kit.for_(
-                "s",
+                "fit_index",
                 kit.num(0, "t_usize"),
-                smooth_call("sm_count", use("sm")),
+                smooth_call("smooth_count", use("smooth")),
                 "fits",
-                builder.let("id", smooth_call("sm_id", use("sm"), use("s"))),
+                builder.let("id", smooth_call("smooth_id", use("smooth"), use("fit_index"))),
                 kit.if_(
-                    kit.not_(kit.call("ed_has", use("ed"), use("id"))),
+                    kit.not_(kit.call("spline_editor_has", use("spline_editor"), use("id"))),
                     kit.m(
-                        state_field("effs"),
+                        state_field("effective_splines"),
                         "put",
                         builder.tuple(
                             use("id"),
                             kit.call(
-                                "eff_make",
+                                "effective_spline_make",
                                 builder.record(
                                     entry("id", use("id")),
-                                    entry("fit_stamp", kit.call("opt_i32_none")),
+                                    entry("fit_stamp", kit.call("option_i32_none")),
                                     entry("own", kit.b(False)),
                                     # the channel count is the fit's (a descriptor may span two channels)
-                                    entry("sp", spline_call("sp_new", smooth_call("sm_nch", use("sm")))),
-                                    entry("segs", spline_call("segs_new")),
+                                    entry(
+                                        "spline",
+                                        spline_call("spline_new", smooth_call("smooth_channel_count", use("smooth"))),
+                                    ),
+                                    entry("segments", spline_call("segments_new")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                builder.let("fs", smooth_call("sm_stamp", use("sm"), use("s"))),
+                builder.let("stamp", smooth_call("smooth_stamp", use("smooth"), use("fit_index"))),
                 with_effective(
                     use("id"),
                     "mut",
                     builder.match_of(
-                        builder.field(use("ea"), "fit_stamp"),
-                        "efs",
+                        builder.field(use("effective"), "fit_stamp"),
+                        "known_stamp",
                         None,
-                        entry("some", kit.if_(kit.eq(use("efs"), use("fs")), kit.cont("fits"))),
+                        entry("some", kit.if_(kit.eq(use("known_stamp"), use("stamp")), kit.cont("fits"))),
                         entry("none", builder.sequence()),
                     ),
-                    kit.set(builder.field(use("ea"), "fit_stamp"), kit.call("opt_i32_some", use("fs"))),
+                    kit.set(builder.field(use("effective"), "fit_stamp"), kit.call("option_i32_some", use("stamp"))),
                     kit.set(
-                        builder.field(use("ea"), "own"),
+                        builder.field(use("effective"), "own"),
                         kit.call(
-                            "ed_read",
-                            state_field("st"),
-                            state_field("sec"),
+                            "spline_editor_read",
+                            state_field("store"),
+                            state_field("section"),
                             use("id"),
-                            builder.field(use("ea"), "sp"),
+                            builder.field(use("effective"), "spline"),
                         ),
                     ),
                     kit.if_(
-                        kit.not_(builder.field(use("ea"), "own")),
+                        kit.not_(builder.field(use("effective"), "own")),
                         # the smoothing layer's fit, borrowed through its map (its reader held)
                         builder.sequence(
-                            *component.guarded(builder, kit, "sm", use("sm"), "smr", "ref"),
+                            *component.guarded(builder, kit, "smooth", use("smooth"), "smooth_state", "ref"),
                             builder.match_of(
-                                kit.m(builder.field(use("smr"), "fits"), "get", use("id")),
-                                "fpl",
+                                kit.m(builder.field(use("smooth_state"), "fits"), "get", use("id")),
+                                "fit_payload",
                                 None,
                                 entry(
                                     "some",
                                     spline_call(
-                                        "sp_copy",
-                                        builder.field(use("ea"), "sp"),
-                                        builder.field(kit.ref(kit.at(use("fpl"), 0), "fit"), "sp"),
+                                        "spline_copy",
+                                        builder.field(use("effective"), "spline"),
+                                        builder.field(kit.ref(kit.at(use("fit_payload"), 0), "fit"), "spline"),
                                     ),
                                 ),
                                 entry("none", trap(builder)),
                             ),
                         ),
                     ),
-                    spline_call("sp_prepare", builder.field(use("ea"), "sp"), builder.field(use("ea"), "segs")),
+                    spline_call(
+                        "spline_prepare",
+                        builder.field(use("effective"), "spline"),
+                        builder.field(use("effective"), "segments"),
+                    ),
                 ),
                 kit.set(state_field("version"), kit.add(state_field("version"), builder.number(1))),
             ),
@@ -869,61 +930,64 @@ def module(builder):
             with_selected(
                 builder.sequence(),
                 kit.if_else(
-                    kit.not_(kit.call("ed_has", use("ed"), use("stroke"))),
+                    kit.not_(kit.call("spline_editor_has", use("spline_editor"), use("stroke"))),
                     clear_selection(),
                     builder.sequence(
-                        builder.let("sn", kit.num(0, "t_usize")),
+                        builder.let("node_count", kit.num(0, "t_usize")),
                         with_spline(
                             use("stroke"),
                             "ref",
-                            builder.module_builder.set(use("sn"), spline_call("sp_count", use("sp"))),
+                            builder.module_builder.set(use("node_count"), spline_call("spline_count", use("spline"))),
                         ),
                         kit.if_(
-                            kit.ge(use("node"), use("sn")),
+                            kit.ge(use("node"), use("node_count")),
                             kit.if_else(
-                                kit.eq(use("sn"), builder.number(0)),
+                                kit.eq(use("node_count"), builder.number(0)),
                                 clear_selection(),
-                                select_node(use("stroke"), kit.sub(use("sn"), builder.number(1))),
+                                select_node(use("stroke"), kit.sub(use("node_count"), builder.number(1))),
                             ),
                         ),
                     ),
                 ),
             ),
-            kit.call("ed_show", use("ed")),
+            kit.call("spline_editor_show", use("spline_editor")),
         ),
     )
     kit.dep(
         statements,
-        "ed_stale",
-        ["ed", "sm"],
-        ["ed_mut", "sm_sref"],
+        "spline_editor_stale",
+        ["spline_editor", "smooth"],
+        ["spline_editor_mut", "smooth_shared_ref"],
         "t_void",
         builder.sequence(
             builder.let("i", kit.num(0, "t_usize")),
             kit.loop(
                 "entries",
                 kit.if_(
-                    kit.ge(use("i"), state_call("st_count", state_field("st"), state_field("sec"))), kit.brk("entries")
+                    kit.ge(use("i"), state_call("store_count", state_field("store"), state_field("section"))),
+                    kit.brk("entries"),
                 ),
-                builder.let("id", state_call("st_id_at", state_field("st"), state_field("sec"), use("i"))),
-                builder.let("text", state_call("st_text_at", state_field("st"), state_field("sec"), use("i"))),
-                builder.let("p", json_call("jp_new", use("text"))),
+                builder.let("id", state_call("store_id_at", state_field("store"), state_field("section"), use("i"))),
+                builder.let(
+                    "text", state_call("store_text_at", state_field("store"), state_field("section"), use("i"))
+                ),
+                builder.let("parser", json_call("json_parser_new", use("text"))),
                 builder.let("base", f64(0)),
                 *read_object(
                     kit,
                     builder,
                     json_call,
-                    use("p"),
+                    use("parser"),
                     [
                         (
-                            text_string("k_a"),
+                            text_string("key_amount"),
                             [
                                 expect(
                                     kit,
                                     builder,
-                                    use("p"),
+                                    use("parser"),
                                     "number",
-                                    builder.module_builder.set(use("base"), json_call("jr_num", use("ev"))),
+                                    builder.module_builder.set(use("base"), json_call("json_read_f64", use("event"))),
                                 )
                             ],
                         )
@@ -931,10 +995,10 @@ def module(builder):
                 ),
                 kit.if_(
                     kit.or_(
-                        kit.not_(smooth_call("sm_has", use("sm"), use("id"))),
-                        kit.ne(use("base"), smooth_call("sm_amount", use("sm"), use("id"))),
+                        kit.not_(smooth_call("smooth_has", use("smooth"), use("id"))),
+                        kit.ne(use("base"), smooth_call("smooth_amount", use("smooth"), use("id"))),
                     ),
-                    state_call("st_del", state_field("st"), state_field("sec"), use("id")),
+                    state_call("store_delete", state_field("store"), state_field("section"), use("id")),
                     kit.cont("entries"),
                 ),
                 assign("i", kit.add(use("i"), builder.number(1))),
@@ -944,8 +1008,8 @@ def module(builder):
 
     # --- controls ---
     def edit_selection(*body):
-        """Statements over the selected node (`ea` its edit record, `sp` its spline), then the spline re-prepared and
-        the edit written (over the smoothing layer `sm`); false when nothing is selected, else true.
+        """Statements over the selected node (`effective` its edit record, `spline` its spline), then the spline
+        re-prepared and the edit written (over the smoothing layer `smooth`); false when nothing is selected, else true.
         """
         return with_selected(
             kit.ret(kit.b(False)),
@@ -953,43 +1017,45 @@ def module(builder):
                 use("stroke"),
                 "mut",
                 *body,
-                spline_call("sp_prepare", use("sp"), builder.field(use("ea"), "segs")),
+                spline_call("spline_prepare", use("spline"), builder.field(use("effective"), "segments")),
             ),
-            kit.call("ed_write", use("ed"), use("sm"), use("stroke")),
+            kit.call("spline_editor_write", use("spline_editor"), use("smooth"), use("stroke")),
             kit.ret(kit.b(True)),
         )
 
     kit.dep(
         statements,
-        "ed_on_geom",
-        ["ed", "sm"],
-        ["ed_mut", "sm_sref"],
+        "spline_editor_on_geometry",
+        ["spline_editor", "smooth"],
+        ["spline_editor_mut", "smooth_shared_ref"],
         "t_bool",
         edit_selection(
             kit.set(
-                node_field(use("sp"), "geom", use("node")),
-                enum_at(spline_call("geom_of_index", ui_call("selected", select_reference("geom")))),
+                node_field(use("spline"), "geometry", use("node")),
+                enum_at(spline_call("geometry_of_index", ui_call("selected", select_reference("geometry")))),
             )
         ),
     )
     kit.dep(
         statements,
-        "ed_on_interp",
-        ["ed", "sm"],
-        ["ed_mut", "sm_sref"],
+        "spline_editor_on_interpolation",
+        ["spline_editor", "smooth"],
+        ["spline_editor_mut", "smooth_shared_ref"],
         "t_bool",
         edit_selection(
             *descriptor_at(state_field("active")),
             builder.let(
                 "mode",
-                enum_at(spline_call("interp_of_index", ui_call("selected", select_reference("interp")))),
+                enum_at(spline_call("interpolation_of_index", ui_call("selected", select_reference("interpolation")))),
             ),
-            kit.set(interpolation_place(use("sp"), use("node"), descriptor_field("slot")), use("mode")),
+            kit.set(interpolation_place(use("spline"), use("node"), descriptor_field("slot")), use("mode")),
             # a 2D value's second slot goes along
             kit.if_(
                 kit.eq(descriptor_field("kind"), channel_kind_constant("point")),
                 kit.set(
-                    interpolation_place(use("sp"), use("node"), kit.add(descriptor_field("slot"), builder.number(1))),
+                    interpolation_place(
+                        use("spline"), use("node"), kit.add(descriptor_field("slot"), builder.number(1))
+                    ),
                     use("mode"),
                 ),
             ),
@@ -997,43 +1063,43 @@ def module(builder):
     )
     kit.dep(
         statements,
-        "ed_on_reset",
-        ["ed"],
-        ["ed_mut"],
+        "spline_editor_on_reset",
+        ["spline_editor"],
+        ["spline_editor_mut"],
         "t_bool",
         with_selected(
             kit.ret(kit.b(False)),
-            state_call("st_del", state_field("st"), state_field("sec"), use("stroke")),
+            state_call("store_delete", state_field("store"), state_field("section"), use("stroke")),
             kit.ret(kit.b(True)),
         ),
     )
 
-    # The controls' closures (editor-ui's `ev_cb`): each owns a share of the layer's state (and of the smoothing
-    # layer's, which writing an edit reads) and of the editor's callable, and runs its handler (the state's writer
-    # held); when it changed the document the editor's `changed` gets the event (the state released: the editor
+    # The controls' closures (editor-ui's `event_callable`): each owns a share of the layer's state (and of the
+    # smoothing layer's, which writing an edit reads) and of the editor's callable, and runs its handler (the state's
+    # writer held); when it changed the document the editor's `changed` gets the event (the state released: the editor
     # reads the layer again), else the event is released.
     for name, handler, with_smooth in [
-        ("geom_make", "ed_on_geom", True),
-        ("interp_make", "ed_on_interp", True),
-        ("reset_make", "ed_on_reset", False),
+        ("geometry_make", "spline_editor_on_geometry", True),
+        ("interpolation_make", "spline_editor_on_interpolation", True),
+        ("reset_make", "spline_editor_on_reset", False),
     ]:
-        captured = builder.field(builder.use("self"), "ed")
+        captured = builder.field(builder.use("self"), "spline_editor")
         handled = (
-            kit.call(handler, use("ed"), builder.field(builder.use("self"), "sm"))
+            kit.call(handler, use("spline_editor"), builder.field(builder.use("self"), "smooth"))
             if with_smooth
-            else kit.call(handler, use("ed"))
+            else kit.call(handler, use("spline_editor"))
         )
         handler_call = builder.module_builder.labeled(
-            "__hd",
+            "__handled",
             builder.sequence(
-                *component.guarded(builder, kit, "ed", captured, "ed"),
-                builder.module_builder.return_to("__hd", handled),
+                *component.guarded(builder, kit, "spline_editor", captured, "spline_editor"),
+                builder.module_builder.return_to("__handled", handled),
             ),
         )
         captures = (
-            [entry("ed", builder.use("ed_t"))]
-            + ([entry("sm", builder.use("sm_t"))] if with_smooth else [])
-            + [entry("chg", builder.use("chg_t"))]
+            [entry("spline_editor", builder.use("spline_editor_type"))]
+            + ([entry("smooth", builder.use("smooth_type"))] if with_smooth else [])
+            + [entry("change", builder.use("change_type"))]
         )
         statements.append(
             builder.let(
@@ -1042,7 +1108,7 @@ def module(builder):
                     builder.call(
                         builder.field(builder.use("closure"), "new"),
                         builder.record(
-                            entry("callable", builder.use("ev_cb_t")),
+                            entry("callable", builder.use("event_callable_type")),
                             entry("capture", builder.record(*captures)),
                             entry(
                                 "body",
@@ -1052,8 +1118,8 @@ def module(builder):
                                         component.notify(
                                             builder,
                                             kit,
-                                            "chg",
-                                            builder.field(builder.use("self"), "chg"),
+                                            "change",
+                                            builder.field(builder.use("self"), "change"),
                                             kit.m(builder.use("arg"), "move", builder.tuple()),
                                         ),
                                         builder.sequence(
@@ -1073,59 +1139,71 @@ def module(builder):
         )
 
     def closure(name, with_smooth=True):
-        """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`) and of the
-        editor's callable (in `ed_new`)."""
-        extra = [("sm", component.share(builder, kit, "sm", use("sm")))] if with_smooth else []
-        return component.notifying_closure(builder, kit, name, "ed", extra)
+        """An owned closure owning a share of the layer's state (and of the smoothing layer's, `smooth`) and of the
+        editor's callable (in `spline_editor_new`)."""
+        extra = [("smooth", component.share(builder, kit, "smooth", use("smooth")))] if with_smooth else []
+        return component.notifying_closure(builder, kit, name, "spline_editor", extra)
 
     def select_element(text, name, options):
-        """Statements making the select `name`'s element with `options` in `parent`, bound as `<name>_sel` (the
+        """Statements making the select `name`'s element with `options` in `parent`, bound as `<name>_select` (the
         state's field)."""
         return [
-            builder.let(name + "_sel", ui_call("select_el", use("parent"), text_string(text))),
-            *[ui_call("option", use(name + "_sel"), text_string(option)) for option in options],
+            builder.let(name + "_select", ui_call("select_element", use("parent"), text_string(text))),
+            *[ui_call("option", use(name + "_select"), text_string(option)) for option in options],
         ]
 
     def select_listener(name):
-        """The select `name`'s change listener (its closure), bound as `<name>_l` (the component's)."""
+        """The select `name`'s change listener (its closure), bound as `<name>_listener` (the component's)."""
         return builder.let(
-            name + "_l",
-            ui_call("listen_change", state_field(name + "_sel"), closure(name + "_make")),
+            name + "_listener",
+            ui_call("listen_change", state_field(name + "_select"), closure(name + "_make")),
         )
 
     kit.dep(
         statements,
-        "ed_new",
-        ["st", "key", "chans", "parent", "sm", "changed"],
-        ["st_sref", "str_t", "chds_t", "node_ref", "sm_sref", "ev_cb_t"],
-        "edc_t",
+        "spline_editor_new",
+        ["store", "key", "channels", "parent", "smooth", "changed"],
+        [
+            "store_shared_ref",
+            "string_type",
+            "channel_descriptors_type",
+            "node_ref",
+            "smooth_shared_ref",
+            "event_callable_type",
+        ],
+        "spline_editor_component_type",
         builder.sequence(
-            builder.let("label", ui_call("el", use("parent"), text_string("t_div"), text_string("c_status"))),
-            *select_element("t_geom", "geom", ["g%d" % i for i in range(len(GEOMETRIES))]),
-            *select_element("t_interp", "interp", ["i%d" % i for i in range(len(INTERPOLATIONS))]),
-            builder.let("sec", state_call("st_section", use("st"), use("key"))),
             builder.let(
-                "chg_o", component.shared_value(builder, kit, "chg", kit.m(use("changed"), "move", builder.tuple()))
+                "label", ui_call("element", use("parent"), text_string("text_div"), text_string("class_status"))
+            ),
+            *select_element("text_geometry", "geometry", ["geometry_%d" % i for i in range(len(GEOMETRIES))]),
+            *select_element(
+                "text_interpolation", "interpolation", ["interpolation_%d" % i for i in range(len(INTERPOLATIONS))]
+            ),
+            builder.let("section", state_call("store_section", use("store"), use("key"))),
+            builder.let(
+                "change_owner",
+                component.shared_value(builder, kit, "change", kit.m(use("changed"), "move", builder.tuple())),
             ),
             builder.let(
-                "ed_o",
+                "spline_editor_owner",
                 component.shared_new(
                     builder,
                     kit,
-                    "ed",
+                    "spline_editor",
                     [
                         # the component is an owner of the shared store
-                        ("st", state_call("st_share", use("st"))),
-                        ("sec", use("sec")),
-                        ("chans", kit.m(use("chans"), "move", builder.tuple())),
-                        ("effs", kit.call("effs_new", builder.tuple())),
-                        ("smp", spline_call("samples_new")),
-                        ("sel", kit.call("sel_opt_none")),
+                        ("store", state_call("store_share", use("store"))),
+                        ("section", use("section")),
+                        ("channels", kit.m(use("channels"), "move", builder.tuple())),
+                        ("effective_splines", kit.call("effective_splines_new", builder.tuple())),
+                        ("samples", spline_call("samples_new")),
+                        ("selection", kit.call("selection_option_none")),
                         ("active", kit.num(0, "t_usize")),
-                        ("drag", kit.call("drag_opt_none")),
+                        ("drag", kit.call("drag_option_none")),
                         ("label", kit.m(use("label"), "move", builder.tuple())),
-                        ("geom_sel", kit.m(use("geom_sel"), "move", builder.tuple())),
-                        ("interp_sel", kit.m(use("interp_sel"), "move", builder.tuple())),
+                        ("geometry_select", kit.m(use("geometry_select"), "move", builder.tuple())),
+                        ("interpolation_select", kit.m(use("interpolation_select"), "move", builder.tuple())),
                         ("version", kit.i32(0)),
                     ],
                 ),
@@ -1133,32 +1211,35 @@ def module(builder):
             # the controls' listeners and the button, each with a closure sharing the state (the selects reached
             # under the state's writer, which ends with the block), then the component record once
             builder.let(
-                "ctl",
+                "controls",
                 component.made_under(
                     builder,
                     kit,
-                    "ed",
-                    use("ed_o"),
-                    "ed",
-                    "edctl_t",
-                    ["geom_l", "interp_l", "reset"],
-                    select_listener("geom"),
-                    select_listener("interp"),
+                    "spline_editor",
+                    use("spline_editor_owner"),
+                    "spline_editor",
+                    "spline_editor_controls_type",
+                    ["geometry_listener", "interpolation_listener", "reset"],
+                    select_listener("geometry"),
+                    select_listener("interpolation"),
                     builder.let(
                         "reset",
                         ui_call(
-                            "button", use("parent"), text_string("t_reset"), closure("reset_make", with_smooth=False)
+                            "button", use("parent"), text_string("text_reset"), closure("reset_make", with_smooth=False)
                         ),
                     ),
                 ),
             ),
             builder.return_(
                 kit.call(
-                    "edc_make",
+                    "spline_editor_component_make",
                     builder.record(
-                        *[entry(field, builder.field(use("ctl"), field)) for field in ["geom_l", "interp_l", "reset"]],
-                        entry("state", kit.m(use("ed_o"), "move", builder.tuple())),
-                        entry("chg", kit.m(use("chg_o"), "move", builder.tuple())),
+                        *[
+                            entry(field, builder.field(use("controls"), field))
+                            for field in ["geometry_listener", "interpolation_listener", "reset"]
+                        ],
+                        entry("state", kit.m(use("spline_editor_owner"), "move", builder.tuple())),
+                        entry("change", kit.m(use("change_owner"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -1166,7 +1247,7 @@ def module(builder):
     )
 
     # --- channel widgets ---
-    # The point the channel `ch`'s widget ends at, for node `i` of `sp` (into `hx`, `hy`).
+    # The point the channel `descriptor`'s widget ends at, for node `i` of `spline` (into `widget_x`, `widget_y`).
     def widget_end(spline, i):
         kind = descriptor_field("kind")
         slot = descriptor_field("slot")
@@ -1176,7 +1257,7 @@ def module(builder):
         radians = kit.mul(first_value, builder.number(0.017453292519943295))
         return [
             builder.let(
-                "hx",
+                "widget_x",
                 builder.match_of(
                     kind,
                     "_",
@@ -1187,7 +1268,7 @@ def module(builder):
                 ),
             ),
             builder.let(
-                "hy",
+                "widget_y",
                 builder.match_of(
                     kind,
                     "_",
@@ -1200,44 +1281,46 @@ def module(builder):
         ]
 
     def hit(point_x, point_y):
-        return kit.lt(math_call("m_hypot", kit.sub(point_x, use("wx")), kit.sub(point_y, use("wy"))), use("tol"))
+        return kit.lt(
+            math_call("m_hypot", kit.sub(point_x, use("world_x")), kit.sub(point_y, use("world_y"))), use("tolerance")
+        )
 
     def bezier_before(spline, node):
         """Whether `node` has a segment before it, a Bézier one (`and_` short-circuits: the index is read only when
         there is one)."""
         return kit.and_(
             kit.gt(node, builder.number(0)),
-            kit.eq(node_field(spline, "geom", kit.sub(node, builder.number(1))), bezier()),
+            kit.eq(node_field(spline, "geometry", kit.sub(node, builder.number(1))), bezier()),
         )
 
     def bezier_after(spline, node):
         return kit.and_(
-            kit.lt(node, kit.sub(spline_call("sp_count", spline), builder.number(1))),
-            kit.eq(node_field(spline, "geom", node), bezier()),
+            kit.lt(node, kit.sub(spline_call("spline_count", spline), builder.number(1))),
+            kit.eq(node_field(spline, "geometry", node), bezier()),
         )
 
     def handle(spline, i, which):
-        """The in (`which` "i") or out ("o") handle point of node `i`."""
+        """The in (`which` "in_") or out ("out_") handle point of node `i`."""
         return [
-            kit.add(node_field(spline, "x", i), node_field(spline, "h" + which + "x", i)),
-            kit.add(node_field(spline, "y", i), node_field(spline, "h" + which + "y", i)),
+            kit.add(node_field(spline, "x", i), node_field(spline, "handle_" + which + "x", i)),
+            kit.add(node_field(spline, "y", i), node_field(spline, "handle_" + which + "y", i)),
         ]
 
     kit.dep(
         statements,
-        "ed_pointer",
-        ["ed", "sm", "cv", "ptr"],
-        ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
+        "spline_editor_pointer",
+        ["spline_editor", "smooth", "canvas", "pointer"],
+        ["spline_editor_mut", "smooth_shared_ref", "canvas_shared_ref", "pointer_type"],
         "t_bool",
         builder.sequence(
-            builder.let("kind", builder.field(use("ptr"), "kind")),
-            builder.let("wx", builder.field(use("ptr"), "x")),
-            builder.let("wy", builder.field(use("ptr"), "y")),
-            builder.let("tol", kit.div(builder.number(HIT_PIXELS), canvas_call("cv_scale", use("cv")))),
+            builder.let("kind", builder.field(use("pointer"), "kind")),
+            builder.let("world_x", builder.field(use("pointer"), "x")),
+            builder.let("world_y", builder.field(use("pointer"), "y")),
+            builder.let("tolerance", kit.div(builder.number(HIT_PIXELS), canvas_call("canvas_scale", use("canvas")))),
             kit.if_(
-                kit.eq(use("kind"), constant(builder, kit, "pkind", "down")),
-                kit.if_(kit.ne(builder.field(use("ptr"), "button"), builder.number(0)), kit.ret(kit.b(False))),
-                kit.set(state_field("drag"), kit.call("drag_opt_none")),
+                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "down")),
+                kit.if_(kit.ne(builder.field(use("pointer"), "button"), builder.number(0)), kit.ret(kit.b(False))),
+                kit.set(state_field("drag"), kit.call("drag_option_none")),
                 # the selected node's widgets first
                 with_selected(
                     builder.sequence(),
@@ -1245,24 +1328,24 @@ def module(builder):
                         use("stroke"),
                         "ref",
                         *descriptor_at(state_field("active")),
-                        *widget_end(use("sp"), use("node")),
+                        *widget_end(use("spline"), use("node")),
                         kit.if_(
-                            hit(use("hx"), use("hy")),
+                            hit(use("widget_x"), use("widget_y")),
                             drag_start("channel", kit.b(False)),
                             kit.ret(kit.b(False)),
                         ),
                         kit.if_(
-                            bezier_before(use("sp"), use("node")),
+                            bezier_before(use("spline"), use("node")),
                             kit.if_(
-                                hit(*handle(use("sp"), use("node"), "i")),
+                                hit(*handle(use("spline"), use("node"), "in_")),
                                 drag_start("handle_in", kit.b(False)),
                                 kit.ret(kit.b(False)),
                             ),
                         ),
                         kit.if_(
-                            bezier_after(use("sp"), use("node")),
+                            bezier_after(use("spline"), use("node")),
                             kit.if_(
-                                hit(*handle(use("sp"), use("node"), "o")),
+                                hit(*handle(use("spline"), use("node"), "out_")),
                                 drag_start("handle_out", kit.b(False)),
                                 kit.ret(kit.b(False)),
                             ),
@@ -1272,46 +1355,50 @@ def module(builder):
                 # then the nodes, the selected stroke's first
                 builder.let("best", f64(1e300)),
                 builder.let("found", kit.b(False)),
-                builder.let("bs", kit.i32(0)),
-                builder.let("bn", kit.num(0, "t_usize")),
+                builder.let("best_stroke", kit.i32(0)),
+                builder.let("best_node", kit.num(0, "t_usize")),
                 kit.for_(
                     "i",
                     kit.num(0, "t_usize"),
-                    kit.call("ed_count", use("ed")),
+                    kit.call("spline_editor_count", use("spline_editor")),
                     "strokes",
-                    builder.let("id", kit.call("ed_id", use("ed"), use("i"))),
+                    builder.let("id", kit.call("spline_editor_id", use("spline_editor"), use("i"))),
                     with_spline(
                         use("id"),
                         "ref",
                         builder.match_of(
-                            spline_call("sp_nearest_node", use("sp"), use("wx"), use("wy")),
-                            "ni",
+                            spline_call("spline_nearest_node", use("spline"), use("world_x"), use("world_y")),
+                            "nearest_node",
                             None,
                             entry("none", kit.cont("strokes")),
                             entry(
                                 "some",
                                 builder.sequence(
                                     builder.let(
-                                        "d",
+                                        "distance",
                                         math_call(
                                             "m_hypot",
-                                            kit.sub(node_field(use("sp"), "x", use("ni")), use("wx")),
-                                            kit.sub(node_field(use("sp"), "y", use("ni")), use("wy")),
+                                            kit.sub(
+                                                node_field(use("spline"), "x", use("nearest_node")), use("world_x")
+                                            ),
+                                            kit.sub(
+                                                node_field(use("spline"), "y", use("nearest_node")), use("world_y")
+                                            ),
                                         ),
                                     ),
                                     with_selected(
                                         builder.sequence(),
                                         kit.if_(
                                             kit.eq(use("id"), use("stroke")),
-                                            assign("d", kit.mul(use("d"), builder.number(0.5))),
+                                            assign("distance", kit.mul(use("distance"), builder.number(0.5))),
                                         ),
                                     ),
                                     kit.if_(
-                                        kit.lt(use("d"), use("best")),
-                                        assign("best", use("d")),
+                                        kit.lt(use("distance"), use("best")),
+                                        assign("best", use("distance")),
                                         assign("found", kit.b(True)),
-                                        assign("bs", use("id")),
-                                        assign("bn", use("ni")),
+                                        assign("best_stroke", use("id")),
+                                        assign("best_node", use("nearest_node")),
                                     ),
                                 ),
                             ),
@@ -1319,28 +1406,28 @@ def module(builder):
                     ),
                 ),
                 kit.if_(
-                    kit.and_(use("found"), kit.lt(use("best"), use("tol"))),
+                    kit.and_(use("found"), kit.lt(use("best"), use("tolerance"))),
                     builder.let("again", kit.b(False)),
                     with_selected(
                         builder.sequence(),
                         assign(
                             "again",
-                            kit.and_(kit.eq(use("bs"), use("stroke")), kit.eq(use("bn"), use("node"))),
+                            kit.and_(kit.eq(use("best_stroke"), use("stroke")), kit.eq(use("best_node"), use("node"))),
                         ),
                     ),
-                    select_node(use("bs"), use("bn")),
+                    select_node(use("best_stroke"), use("best_node")),
                     drag_start("node", use("again")),
-                    smooth_call("sm_select", use("sm"), kit.call("opt_i32_some", use("bs"))),
-                    kit.call("ed_show", use("ed")),
+                    smooth_call("smooth_select", use("smooth"), kit.call("option_i32_some", use("best_stroke"))),
+                    kit.call("spline_editor_show", use("spline_editor")),
                     kit.ret(kit.b(False)),
                 ),
                 clear_selection(),
-                smooth_call("sm_select", use("sm"), kit.call("opt_i32_none")),
+                smooth_call("smooth_select", use("smooth"), kit.call("option_i32_none")),
                 kit.ret(kit.b(False)),
             ),
             builder.match_of(
                 state_field("drag"),
-                "dg",
+                "dragging",
                 None,
                 entry("none", kit.ret(kit.b(False))),
                 entry(
@@ -1350,68 +1437,72 @@ def module(builder):
                         builder.let(
                             "moved",
                             kit.or_(
-                                builder.field(use("dg"), "moved"),
+                                builder.field(use("dragging"), "moved"),
                                 kit.gt(
                                     math_call(
                                         "m_hypot",
-                                        kit.sub(use("wx"), builder.field(use("dg"), "down_x")),
-                                        kit.sub(use("wy"), builder.field(use("dg"), "down_y")),
+                                        kit.sub(use("world_x"), builder.field(use("dragging"), "down_x")),
+                                        kit.sub(use("world_y"), builder.field(use("dragging"), "down_y")),
                                     ),
-                                    kit.mul(use("tol"), builder.number(0.25)),
+                                    kit.mul(use("tolerance"), builder.number(0.25)),
                                 ),
                             ),
                         ),
                         kit.if_(
-                            kit.and_(use("moved"), kit.not_(builder.field(use("dg"), "moved"))),
+                            kit.and_(use("moved"), kit.not_(builder.field(use("dragging"), "moved"))),
                             kit.set(
                                 state_field("drag"),
                                 kit.call(
-                                    "drag_opt_some",
+                                    "drag_option_some",
                                     kit.make(
-                                        "dragging_t",
-                                        kind=builder.field(use("dg"), "kind"),
-                                        down_x=builder.field(use("dg"), "down_x"),
-                                        down_y=builder.field(use("dg"), "down_y"),
+                                        "dragging_type",
+                                        kind=builder.field(use("dragging"), "kind"),
+                                        down_x=builder.field(use("dragging"), "down_x"),
+                                        down_y=builder.field(use("dragging"), "down_y"),
                                         moved=kit.b(True),
-                                        again=builder.field(use("dg"), "again"),
+                                        again=builder.field(use("dragging"), "again"),
                                     ),
                                 ),
                             ),
                         ),
                         with_selected(
                             builder.sequence(),
-                            builder.let("n", use("node")),
+                            builder.let("node_index", use("node")),
                             kit.if_(
                                 use("moved"),
                                 with_spline(
                                     use("stroke"),
                                     "mut",
                                     builder.match_of(
-                                        builder.field(use("dg"), "kind"),
+                                        builder.field(use("dragging"), "kind"),
                                         "_",
                                         None,
                                         entry(
                                             "node",
                                             builder.sequence(
-                                                kit.set(node_field(use("sp"), "x", use("n")), use("wx")),
-                                                kit.set(node_field(use("sp"), "y", use("n")), use("wy")),
+                                                kit.set(
+                                                    node_field(use("spline"), "x", use("node_index")), use("world_x")
+                                                ),
+                                                kit.set(
+                                                    node_field(use("spline"), "y", use("node_index")), use("world_y")
+                                                ),
                                             ),
                                         ),
                                         entry(
                                             "handle_in",
                                             builder.sequence(
                                                 kit.set(
-                                                    node_field(use("sp"), "hix", use("n")),
+                                                    node_field(use("spline"), "handle_in_x", use("node_index")),
                                                     kit.sub(
-                                                        use("wx"),
-                                                        node_field(use("sp"), "x", use("n")),
+                                                        use("world_x"),
+                                                        node_field(use("spline"), "x", use("node_index")),
                                                     ),
                                                 ),
                                                 kit.set(
-                                                    node_field(use("sp"), "hiy", use("n")),
+                                                    node_field(use("spline"), "handle_in_y", use("node_index")),
                                                     kit.sub(
-                                                        use("wy"),
-                                                        node_field(use("sp"), "y", use("n")),
+                                                        use("world_y"),
+                                                        node_field(use("spline"), "y", use("node_index")),
                                                     ),
                                                 ),
                                             ),
@@ -1420,17 +1511,17 @@ def module(builder):
                                             "handle_out",
                                             builder.sequence(
                                                 kit.set(
-                                                    node_field(use("sp"), "hox", use("n")),
+                                                    node_field(use("spline"), "handle_out_x", use("node_index")),
                                                     kit.sub(
-                                                        use("wx"),
-                                                        node_field(use("sp"), "x", use("n")),
+                                                        use("world_x"),
+                                                        node_field(use("spline"), "x", use("node_index")),
                                                     ),
                                                 ),
                                                 kit.set(
-                                                    node_field(use("sp"), "hoy", use("n")),
+                                                    node_field(use("spline"), "handle_out_y", use("node_index")),
                                                     kit.sub(
-                                                        use("wy"),
-                                                        node_field(use("sp"), "y", use("n")),
+                                                        use("world_y"),
+                                                        node_field(use("spline"), "y", use("node_index")),
                                                     ),
                                                 ),
                                             ),
@@ -1440,21 +1531,21 @@ def module(builder):
                                             builder.sequence(
                                                 *descriptor_at(state_field("active")),
                                                 builder.let(
-                                                    "dx",
+                                                    "value_x",
                                                     kit.div(
                                                         kit.sub(
-                                                            use("wx"),
-                                                            node_field(use("sp"), "x", use("n")),
+                                                            use("world_x"),
+                                                            node_field(use("spline"), "x", use("node_index")),
                                                         ),
                                                         descriptor_field("scale"),
                                                     ),
                                                 ),
                                                 builder.let(
-                                                    "dy",
+                                                    "value_y",
                                                     kit.div(
                                                         kit.sub(
-                                                            use("wy"),
-                                                            node_field(use("sp"), "y", use("n")),
+                                                            use("world_y"),
+                                                            node_field(use("spline"), "y", use("node_index")),
                                                         ),
                                                         descriptor_field("scale"),
                                                     ),
@@ -1467,14 +1558,14 @@ def module(builder):
                                                         "radius",
                                                         kit.set(
                                                             channel_place(
-                                                                use("sp"),
-                                                                use("n"),
+                                                                use("spline"),
+                                                                use("node_index"),
                                                                 descriptor_field("slot"),
                                                             ),
                                                             math_call(
                                                                 "m_hypot",
-                                                                use("dx"),
-                                                                use("dy"),
+                                                                use("value_x"),
+                                                                use("value_y"),
                                                             ),
                                                         ),
                                                     ),
@@ -1482,15 +1573,15 @@ def module(builder):
                                                         "angle",
                                                         kit.set(
                                                             channel_place(
-                                                                use("sp"),
-                                                                use("n"),
+                                                                use("spline"),
+                                                                use("node_index"),
                                                                 descriptor_field("slot"),
                                                             ),
                                                             kit.mul(
                                                                 math_call(
                                                                     "m_atan2",
-                                                                    use("dy"),
-                                                                    use("dx"),
+                                                                    use("value_y"),
+                                                                    use("value_x"),
                                                                 ),
                                                                 builder.number(57.29577951308232),
                                                             ),
@@ -1501,22 +1592,22 @@ def module(builder):
                                                         builder.sequence(
                                                             kit.set(
                                                                 channel_place(
-                                                                    use("sp"),
-                                                                    use("n"),
+                                                                    use("spline"),
+                                                                    use("node_index"),
                                                                     descriptor_field("slot"),
                                                                 ),
-                                                                use("dx"),
+                                                                use("value_x"),
                                                             ),
                                                             kit.set(
                                                                 channel_place(
-                                                                    use("sp"),
-                                                                    use("n"),
+                                                                    use("spline"),
+                                                                    use("node_index"),
                                                                     kit.add(
                                                                         descriptor_field("slot"),
                                                                         builder.number(1),
                                                                     ),
                                                                 ),
-                                                                use("dy"),
+                                                                use("value_y"),
                                                             ),
                                                         ),
                                                     ),
@@ -1524,38 +1615,40 @@ def module(builder):
                                             ),
                                         ),
                                     ),
-                                    spline_call("sp_prepare", use("sp"), builder.field(use("ea"), "segs")),
+                                    spline_call(
+                                        "spline_prepare", use("spline"), builder.field(use("effective"), "segments")
+                                    ),
                                 ),
                                 kit.set(state_field("version"), kit.add(state_field("version"), builder.number(1))),
                             ),
                         ),
                         kit.if_(
-                            kit.ne(use("kind"), constant(builder, kit, "pkind", "up")),
+                            kit.ne(use("kind"), constant(builder, kit, "pointer_kind", "up")),
                             kit.ret(kit.b(False)),
                         ),
-                        kit.set(state_field("drag"), kit.call("drag_opt_none")),
+                        kit.set(state_field("drag"), kit.call("drag_option_none")),
                         kit.if_(
                             use("moved"),
                             with_selected(
                                 builder.sequence(),
-                                kit.call("ed_write", use("ed"), use("sm"), use("stroke")),
+                                kit.call("spline_editor_write", use("spline_editor"), use("smooth"), use("stroke")),
                             ),
                             kit.ret(kit.b(True)),
                         ),
                         # a click on the selected node: the next channel
                         kit.if_(
                             kit.and_(
-                                kit.eq(builder.field(use("dg"), "kind"), drag_kind_constant("node")),
-                                builder.field(use("dg"), "again"),
+                                kit.eq(builder.field(use("dragging"), "kind"), drag_kind_constant("node")),
+                                builder.field(use("dragging"), "again"),
                             ),
                             kit.set(
                                 state_field("active"),
                                 kit.rem(
                                     kit.add(state_field("active"), builder.number(1)),
-                                    builder.field(state_field("chans"), "len"),
+                                    builder.field(state_field("channels"), "len"),
                                 ),
                             ),
-                            kit.call("ed_show", use("ed")),
+                            kit.call("spline_editor_show", use("spline_editor")),
                         ),
                         kit.ret(kit.b(False)),
                     ),
@@ -1565,97 +1658,101 @@ def module(builder):
     )
     kit.dep(
         statements,
-        "ed_insert",
-        ["ed", "sm", "cv", "ptr"],
-        ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
+        "spline_editor_insert",
+        ["spline_editor", "smooth", "canvas", "pointer"],
+        ["spline_editor_mut", "smooth_shared_ref", "canvas_shared_ref", "pointer_type"],
         "t_bool",
         builder.sequence(
-            builder.let("wx", builder.field(use("ptr"), "x")),
-            builder.let("wy", builder.field(use("ptr"), "y")),
-            builder.let("tol", kit.div(builder.number(HIT_PIXELS), canvas_call("cv_scale", use("cv")))),
+            builder.let("world_x", builder.field(use("pointer"), "x")),
+            builder.let("world_y", builder.field(use("pointer"), "y")),
+            builder.let("tolerance", kit.div(builder.number(HIT_PIXELS), canvas_call("canvas_scale", use("canvas")))),
             # the nearest point of any stroke's curve
             builder.let("best", f64(1e300)),
             builder.let("found", kit.b(False)),
-            builder.let("bid", kit.i32(0)),
-            builder.let("bsi", kit.num(0, "t_usize")),
-            builder.let("bu", f64(0)),
+            builder.let("best_id", kit.i32(0)),
+            builder.let("best_segment", kit.num(0, "t_usize")),
+            builder.let("best_parameter", f64(0)),
             kit.for_(
                 "i",
                 kit.num(0, "t_usize"),
-                kit.call("ed_count", use("ed")),
+                kit.call("spline_editor_count", use("spline_editor")),
                 "strokes",
-                builder.let("id", kit.call("ed_id", use("ed"), use("i"))),
+                builder.let("id", kit.call("spline_editor_id", use("spline_editor"), use("i"))),
                 with_spline(
                     use("id"),
                     "ref",
-                    builder.let("segs", kit.ref(builder.field(use("ea"), "segs"), "segs")),
+                    builder.let("segments", kit.ref(builder.field(use("effective"), "segments"), "segments")),
                     builder.match_of(
-                        spline_call("sp_nearest_seg", use("segs"), use("wx"), use("wy")),
-                        "near",
+                        spline_call("spline_nearest_segment", use("segments"), use("world_x"), use("world_y")),
+                        "nearest",
                         None,
                         entry("none", builder.sequence()),
                         entry(
                             "some",
                             builder.sequence(
                                 builder.let(
-                                    "pt",
+                                    "point",
                                     spline_call(
-                                        "sp_point",
-                                        use("segs"),
-                                        builder.field(use("near"), "seg"),
-                                        builder.field(use("near"), "u"),
+                                        "spline_point",
+                                        use("segments"),
+                                        builder.field(use("nearest"), "segment"),
+                                        builder.field(use("nearest"), "u"),
                                     ),
                                 ),
                                 builder.let(
-                                    "d",
+                                    "distance",
                                     math_call(
                                         "m_hypot",
-                                        kit.sub(builder.field(use("pt"), "x"), use("wx")),
-                                        kit.sub(builder.field(use("pt"), "y"), use("wy")),
+                                        kit.sub(builder.field(use("point"), "x"), use("world_x")),
+                                        kit.sub(builder.field(use("point"), "y"), use("world_y")),
                                     ),
                                 ),
                                 kit.if_(
-                                    kit.lt(use("d"), use("best")),
-                                    builder.module_builder.set(use("best"), use("d")),
+                                    kit.lt(use("distance"), use("best")),
+                                    builder.module_builder.set(use("best"), use("distance")),
                                     builder.module_builder.set(use("found"), kit.b(True)),
-                                    builder.module_builder.set(use("bid"), use("id")),
-                                    builder.module_builder.set(use("bsi"), builder.field(use("near"), "seg")),
-                                    builder.module_builder.set(use("bu"), builder.field(use("near"), "u")),
+                                    builder.module_builder.set(use("best_id"), use("id")),
+                                    builder.module_builder.set(
+                                        use("best_segment"), builder.field(use("nearest"), "segment")
+                                    ),
+                                    builder.module_builder.set(
+                                        use("best_parameter"), builder.field(use("nearest"), "u")
+                                    ),
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-            kit.if_(kit.not_(kit.and_(use("found"), kit.lt(use("best"), use("tol")))), kit.ret(kit.b(False))),
+            kit.if_(kit.not_(kit.and_(use("found"), kit.lt(use("best"), use("tolerance")))), kit.ret(kit.b(False))),
             with_spline(
-                use("bid"),
+                use("best_id"),
                 "mut",
-                builder.let("segs", kit.mut(builder.field(use("ea"), "segs"), "segs")),
-                spline_call("sp_split", use("sp"), use("segs"), use("bsi"), use("bu")),
-                spline_call("sp_prepare", use("sp"), use("segs")),
-                select_node(use("bid"), kit.add(use("bsi"), builder.number(1))),
+                builder.let("segments", kit.mut(builder.field(use("effective"), "segments"), "segments")),
+                spline_call("spline_split", use("spline"), use("segments"), use("best_segment"), use("best_parameter")),
+                spline_call("spline_prepare", use("spline"), use("segments")),
+                select_node(use("best_id"), kit.add(use("best_segment"), builder.number(1))),
             ),
-            smooth_call("sm_select", use("sm"), kit.call("opt_i32_some", use("bid"))),
-            kit.call("ed_write", use("ed"), use("sm"), use("bid")),
-            kit.call("ed_show", use("ed")),
+            smooth_call("smooth_select", use("smooth"), kit.call("option_i32_some", use("best_id"))),
+            kit.call("spline_editor_write", use("spline_editor"), use("smooth"), use("best_id")),
+            kit.call("spline_editor_show", use("spline_editor")),
             kit.ret(kit.b(True)),
         ),
     )
     kit.dep(
         statements,
-        "ed_key",
-        ["ed", "sm", "ev"],
-        ["ed_mut", "sm_sref", "key_ref"],
+        "spline_editor_key",
+        ["spline_editor", "smooth", "event"],
+        ["spline_editor_mut", "smooth_shared_ref", "key_ref"],
         "t_bool",
         builder.sequence(
-            builder.let("key", ui_call("key", use("ev"))),
+            builder.let("key", ui_call("key", use("event"))),
             builder.let("name", kit.bytes_str(use("key"))),
             kit.if_(
                 kit.not_(
                     kit.or_(
-                        kit.lib("types", "str_eq", use("name"), kit.sconst("t_delete")),
-                        kit.lib("types", "str_eq", use("name"), kit.sconst("t_backspace")),
+                        kit.lib("types", "string_equal", use("name"), kit.sconst("text_delete")),
+                        kit.lib("types", "string_equal", use("name"), kit.sconst("text_backspace")),
                     )
                 ),
                 kit.ret(kit.b(False)),
@@ -1665,32 +1762,39 @@ def module(builder):
                 with_spline(
                     use("stroke"),
                     "mut",
-                    kit.if_(kit.le(spline_call("sp_count", use("sp")), builder.number(2)), kit.ret(kit.b(False))),
-                    spline_call("sp_remove", use("sp"), use("node")),
+                    kit.if_(
+                        kit.le(spline_call("spline_count", use("spline")), builder.number(2)), kit.ret(kit.b(False))
+                    ),
+                    spline_call("spline_remove", use("spline"), use("node")),
                     kit.if_(
                         kit.gt(use("node"), builder.number(0)),
                         select_node(use("stroke"), kit.sub(use("node"), builder.number(1))),
                     ),
-                    spline_call("sp_prepare", use("sp"), builder.field(use("ea"), "segs")),
+                    spline_call("spline_prepare", use("spline"), builder.field(use("effective"), "segments")),
                 ),
-                kit.call("ed_write", use("ed"), use("sm"), use("stroke")),
-                kit.call("ed_show", use("ed")),
-                ui_call("prevent", use("ev")),
+                kit.call("spline_editor_write", use("spline_editor"), use("smooth"), use("stroke")),
+                kit.call("spline_editor_show", use("spline_editor")),
+                ui_call("prevent", use("event")),
                 kit.ret(kit.b(True)),
             ),
         ),
     )
     kit.dep(
-        statements, "ed_version", ["ed"], ["ed_ref"], "t_i32", builder.return_(kit.val(state_field("version"), "t_i32"))
+        statements,
+        "spline_editor_version",
+        ["spline_editor"],
+        ["spline_editor_ref"],
+        "t_i32",
+        builder.return_(kit.val(state_field("version"), "t_i32")),
     )
 
     # --- drawing ---
-    # A channel's glyph at (x, y) for the values `v0` (the channel's slot) and `v1` (the next).
+    # A channel's glyph at (x, y) for the values `first_value` (the channel's slot) and `second_value` (the next).
     kit.dep(
         statements,
-        "ed_glyph",
-        ["cv", "ch", "x", "y", "v0", "v1"],
-        ["cv_sref", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
+        "spline_editor_glyph",
+        ["canvas", "descriptor", "x", "y", "first_value", "second_value"],
+        ["canvas_shared_ref", "channel_descriptor_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
             builder.let("scale", descriptor_field("scale")),
@@ -1701,25 +1805,25 @@ def module(builder):
                 entry(
                     "radius",
                     canvas_call(
-                        "cv_circle",
-                        use("cv"),
+                        "canvas_circle",
+                        use("canvas"),
                         use("x"),
                         use("y"),
-                        kit.fmax(kit.mul(kit.fabs(use("v0")), use("scale")), builder.number(0.01)),
+                        kit.fmax(kit.mul(kit.fabs(use("first_value")), use("scale")), builder.number(0.01)),
                         kit.b(False),
                     ),
                 ),
                 entry(
                     "angle",
                     builder.sequence(
-                        builder.let("rad", kit.mul(use("v0"), builder.number(0.017453292519943295))),
+                        builder.let("radians", kit.mul(use("first_value"), builder.number(0.017453292519943295))),
                         canvas_call(
-                            "cv_line",
-                            use("cv"),
+                            "canvas_line",
+                            use("canvas"),
                             use("x"),
                             use("y"),
-                            kit.add(use("x"), kit.mul(math_call("m_cos", use("rad")), use("scale"))),
-                            kit.add(use("y"), kit.mul(math_call("m_sin", use("rad")), use("scale"))),
+                            kit.add(use("x"), kit.mul(math_call("m_cos", use("radians")), use("scale"))),
+                            kit.add(use("y"), kit.mul(math_call("m_sin", use("radians")), use("scale"))),
                         ),
                     ),
                 ),
@@ -1727,12 +1831,12 @@ def module(builder):
                     "point",
                     builder.sequence(
                         canvas_call(
-                            "cv_line",
-                            use("cv"),
+                            "canvas_line",
+                            use("canvas"),
                             use("x"),
                             use("y"),
-                            kit.add(use("x"), kit.mul(use("v0"), use("scale"))),
-                            kit.add(use("y"), kit.mul(use("v1"), use("scale"))),
+                            kit.add(use("x"), kit.mul(use("first_value"), use("scale"))),
+                            kit.add(use("y"), kit.mul(use("second_value"), use("scale"))),
                         ),
                     ),
                 ),
@@ -1741,171 +1845,182 @@ def module(builder):
     )
 
     def glyph(descriptor, x_, y_, first_value, second_value):
-        return kit.call("ed_glyph", use("cv"), descriptor, x_, y_, first_value, second_value)
+        return kit.call("spline_editor_glyph", use("canvas"), descriptor, x_, y_, first_value, second_value)
 
     kit.dep(
         statements,
-        "ed_draw",
-        ["ed", "cv", "alpha"],
-        ["ed_mut", "cv_sref", "t_f64"],
+        "spline_editor_draw",
+        ["spline_editor", "canvas", "alpha"],
+        ["spline_editor_mut", "canvas_shared_ref", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("px", kit.div(builder.number(1), canvas_call("cv_scale", use("cv")))),
+            builder.let("pixel", kit.div(builder.number(1), canvas_call("canvas_scale", use("canvas")))),
             kit.for_(
                 "i",
                 kit.num(0, "t_usize"),
-                kit.call("ed_count", use("ed")),
+                kit.call("spline_editor_count", use("spline_editor")),
                 "strokes",
-                builder.let("id", kit.call("ed_id", use("ed"), use("i"))),
+                builder.let("id", kit.call("spline_editor_id", use("spline_editor"), use("i"))),
                 with_spline(
                     use("id"),
                     "ref",
-                    builder.let("segs", kit.ref(builder.field(use("ea"), "segs"), "segs")),
+                    builder.let("segments", kit.ref(builder.field(use("effective"), "segments"), "segments")),
                     # the sample scratch, written per stroke (the layer is taken mutably for it)
-                    builder.let("smp", kit.mut(state_field("smp"), "samples")),
+                    builder.let("samples", kit.mut(state_field("samples"), "samples")),
                     builder.let("selected", kit.b(False)),
                     with_selected(
                         builder.sequence(),
                         builder.module_builder.set(use("selected"), kit.eq(use("id"), use("stroke"))),
                     ),
                     canvas_call(
-                        "cv_style",
-                        use("cv"),
+                        "canvas_style",
+                        use("canvas"),
                         white(builder, kit, use("alpha")),
                         kit.if_else(use("selected"), f64(2), f64(1.25)),
-                        constant(builder, kit, "cblend", "normal"),
+                        constant(builder, kit, "canvas_blend", "normal"),
                     ),
-                    draw_segments(builder, kit, spline_call, canvas_call, use("cv"), use("segs")),
-                    canvas_call("cv_stroke", use("cv")),
+                    draw_segments(builder, kit, spline_call, canvas_call, use("canvas"), use("segments")),
+                    canvas_call("canvas_stroke", use("canvas")),
                     kit.for_(
-                        "n",
+                        "node_index",
                         kit.num(0, "t_usize"),
-                        spline_call("sp_count", use("sp")),
+                        spline_call("spline_count", use("spline")),
                         "nodes",
                         canvas_call(
-                            "cv_circle",
-                            use("cv"),
-                            node_field(use("sp"), "x", use("n")),
-                            node_field(use("sp"), "y", use("n")),
-                            kit.mul(use("px"), kit.if_else(use("selected"), f64(3.5), f64(2))),
+                            "canvas_circle",
+                            use("canvas"),
+                            node_field(use("spline"), "x", use("node_index")),
+                            node_field(use("spline"), "y", use("node_index")),
+                            kit.mul(use("pixel"), kit.if_else(use("selected"), f64(3.5), f64(2))),
                             kit.b(True),
                         ),
                     ),
                     kit.if_(kit.not_(use("selected")), kit.cont("strokes")),
                     # the active channel along the stroke, faded
                     *descriptor_at(state_field("active")),
-                    spline_call("sp_sample", use("sp"), use("segs"), f64(GLYPH_SPACING), use("smp")),
+                    spline_call("spline_sample", use("spline"), use("segments"), f64(GLYPH_SPACING), use("samples")),
                     canvas_call(
-                        "cv_style",
-                        use("cv"),
+                        "canvas_style",
+                        use("canvas"),
                         white(builder, kit, kit.mul(use("alpha"), builder.number(0.3))),
                         f64(1),
-                        constant(builder, kit, "cblend", "normal"),
+                        constant(builder, kit, "canvas_blend", "normal"),
                     ),
                     kit.for_(
-                        "g",
+                        "sample_index",
                         kit.num(0, "t_usize"),
-                        count(use("smp")),
+                        count(use("samples")),
                         "glyphs",
                         glyph(
-                            use("ch"),
-                            element_field(use("smp"), "x", use("g")),
-                            element_field(use("smp"), "y", use("g")),
-                            sample_channel_at(kit, builder, use("smp"), use("g"), descriptor_field("slot")),
+                            use("descriptor"),
+                            element_field(use("samples"), "x", use("sample_index")),
+                            element_field(use("samples"), "y", use("sample_index")),
                             sample_channel_at(
-                                kit, builder, use("smp"), use("g"), kit.add(descriptor_field("slot"), builder.number(1))
+                                kit, builder, use("samples"), use("sample_index"), descriptor_field("slot")
+                            ),
+                            sample_channel_at(
+                                kit,
+                                builder,
+                                use("samples"),
+                                use("sample_index"),
+                                kit.add(descriptor_field("slot"), builder.number(1)),
                             ),
                         ),
                     ),
                     # the selected node's channels: the active one strong with its handle, the others faint
                     with_selected(
                         kit.cont("strokes"),
-                        builder.let("sn", use("node")),
+                        builder.let("selected_node", use("node")),
                         kit.for_(
-                            "c",
+                            "channel",
                             kit.num(0, "t_usize"),
-                            builder.field(state_field("chans"), "len"),
-                            "chans",
-                            builder.let("cc", kit.ref(kit.m(state_field("chans"), "at", use("c")), "chd")),
-                            builder.let("strong", kit.eq(use("c"), state_field("active"))),
+                            builder.field(state_field("channels"), "len"),
+                            "channels",
+                            builder.let(
+                                "each_descriptor",
+                                kit.ref(kit.m(state_field("channels"), "at", use("channel")), "channel_descriptor"),
+                            ),
+                            builder.let("strong", kit.eq(use("channel"), state_field("active"))),
                             canvas_call(
-                                "cv_style",
-                                use("cv"),
+                                "canvas_style",
+                                use("canvas"),
                                 white(
                                     builder,
                                     kit,
                                     kit.mul(use("alpha"), kit.if_else(use("strong"), f64(1), f64(0.2))),
                                 ),
                                 kit.if_else(use("strong"), f64(2), f64(1)),
-                                constant(builder, kit, "cblend", "normal"),
+                                constant(builder, kit, "canvas_blend", "normal"),
                             ),
                             glyph(
-                                use("cc"),
-                                node_field(use("sp"), "x", use("sn")),
-                                node_field(use("sp"), "y", use("sn")),
-                                channel_place(use("sp"), use("sn"), builder.field(use("cc"), "slot")),
+                                use("each_descriptor"),
+                                node_field(use("spline"), "x", use("selected_node")),
+                                node_field(use("spline"), "y", use("selected_node")),
                                 channel_place(
-                                    use("sp"),
-                                    use("sn"),
-                                    kit.add(builder.field(use("cc"), "slot"), builder.number(1)),
+                                    use("spline"), use("selected_node"), builder.field(use("each_descriptor"), "slot")
+                                ),
+                                channel_place(
+                                    use("spline"),
+                                    use("selected_node"),
+                                    kit.add(builder.field(use("each_descriptor"), "slot"), builder.number(1)),
                                 ),
                             ),
                         ),
-                        *widget_end(use("sp"), use("sn")),
+                        *widget_end(use("spline"), use("selected_node")),
                         canvas_call(
-                            "cv_style",
-                            use("cv"),
+                            "canvas_style",
+                            use("canvas"),
                             white(builder, kit, use("alpha")),
                             f64(1),
-                            constant(builder, kit, "cblend", "normal"),
+                            constant(builder, kit, "canvas_blend", "normal"),
                         ),
                         canvas_call(
-                            "cv_circle",
-                            use("cv"),
-                            use("hx"),
-                            use("hy"),
-                            kit.mul(use("px"), builder.number(4)),
+                            "canvas_circle",
+                            use("canvas"),
+                            use("widget_x"),
+                            use("widget_y"),
+                            kit.mul(use("pixel"), builder.number(4)),
                             kit.b(True),
                         ),
                         # Bézier handles of its segments
                         canvas_call(
-                            "cv_style",
-                            use("cv"),
+                            "canvas_style",
+                            use("canvas"),
                             white(builder, kit, kit.mul(use("alpha"), builder.number(0.6))),
                             f64(1),
-                            constant(builder, kit, "cblend", "normal"),
+                            constant(builder, kit, "canvas_blend", "normal"),
                         ),
                         kit.if_(
-                            bezier_before(use("sp"), use("sn")),
+                            bezier_before(use("spline"), use("selected_node")),
                             canvas_call(
-                                "cv_line",
-                                use("cv"),
-                                node_field(use("sp"), "x", use("sn")),
-                                node_field(use("sp"), "y", use("sn")),
-                                *handle(use("sp"), use("sn"), "i"),
+                                "canvas_line",
+                                use("canvas"),
+                                node_field(use("spline"), "x", use("selected_node")),
+                                node_field(use("spline"), "y", use("selected_node")),
+                                *handle(use("spline"), use("selected_node"), "in_"),
                             ),
                             canvas_call(
-                                "cv_circle",
-                                use("cv"),
-                                *handle(use("sp"), use("sn"), "i"),
-                                kit.mul(use("px"), builder.number(3)),
+                                "canvas_circle",
+                                use("canvas"),
+                                *handle(use("spline"), use("selected_node"), "in_"),
+                                kit.mul(use("pixel"), builder.number(3)),
                                 kit.b(True),
                             ),
                         ),
                         kit.if_(
-                            bezier_after(use("sp"), use("sn")),
+                            bezier_after(use("spline"), use("selected_node")),
                             canvas_call(
-                                "cv_line",
-                                use("cv"),
-                                node_field(use("sp"), "x", use("sn")),
-                                node_field(use("sp"), "y", use("sn")),
-                                *handle(use("sp"), use("sn"), "o"),
+                                "canvas_line",
+                                use("canvas"),
+                                node_field(use("spline"), "x", use("selected_node")),
+                                node_field(use("spline"), "y", use("selected_node")),
+                                *handle(use("spline"), use("selected_node"), "out_"),
                             ),
                             canvas_call(
-                                "cv_circle",
-                                use("cv"),
-                                *handle(use("sp"), use("sn"), "o"),
-                                kit.mul(use("px"), builder.number(3)),
+                                "canvas_circle",
+                                use("canvas"),
+                                *handle(use("spline"), use("selected_node"), "out_"),
+                                kit.mul(use("pixel"), builder.number(3)),
                                 kit.b(True),
                             ),
                         ),

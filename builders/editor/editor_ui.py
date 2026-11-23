@@ -2,18 +2,18 @@
 typed with the ecosystem's libraries).
 
 Types (exported): `str` and `bytes` are editor-types.atz's (a text dependency's `str` is `Kit.sconst`); elements are
-webidl-llvm.atz handles, owned (`el_t`, released when the binding holding them drops) or raw (`el_raw`, a borrowed
-use), for `Element`, `HTMLInputElement` (`input_*`), `HTMLSelectElement` (`select_*`), `Event` (`event_*`),
+webidl-llvm.atz handles, owned (`element_type`, released when the binding holding them drops) or raw (`element_raw`, a
+borrowed use), for `Element`, `HTMLInputElement` (`input_*`), `HTMLSelectElement` (`select_*`), `Event` (`event_*`),
 `KeyboardEvent` (`key_*`), `MouseEvent` (`mouse_*`), `PointerEvent` (`pev_*`), `WheelEvent` (`wheel_*`), `Node`
 (`node_raw`) and `EventTarget` (`target_raw`); `ev_cb`, `key_cb`, `mouse_cb`, `pev_cb` and `wheel_cb` are the
-callables (closure-llvm.atz) of event handlers, `callable(event_t)` (`key_t`, ...): the `call` takes the owned event
-of the handler's interface, released when the handler returns unless moved; `frame_cb` is `callable(f64)` (the
+callables (closure-llvm.atz) of event handlers, `callable(event_type)` (`key_type`, ...): the `call` takes the owned
+event of the handler's interface, released when the handler returns unless moved; `frame_cb` is `callable(f64)` (the
 frame's time).
 
 `init(root)` adds the stylesheet (classes `ed_*`, styled only with the ide's `--merman-*` variables) to `root`;
 `style(parent, css)` adds a component's own stylesheet (a `str`) under `parent`.
 `el(parent, tag, class)` appends an element (an owned `Element` handle); `text(el, s)` sets its
-text; `attr(el, name, value)` and `attr_num(el, name, x)` (`x` as its shortest text) set attributes;
+text; `attribute(el, name, value)` and `attribute_number(el, name, x)` (`x` as its shortest text) set attributes;
 `hide(el, hidden)` (`hidden` a bool); `class(el, s)`
 replaces its classes; `remove(el)` detaches an element, `dup(el)` is another owned handle of it (a JS object is shared
 by its handles). `listen_<event>(target, cb)` listens for `event` (`click`, `input`, `change` with an `ev_cb`,
@@ -29,12 +29,12 @@ type `kind` (a `str`: `"text"`, `"color"`, ...; an owned `HTMLInputElement`), `i
 value)` a slider and `input_check(parent, checked)` a checkbox. Controls, each a labeled row appended to `parent`
 with one such input, take their callable `cb` owned (the listener keeps it) and yield a widget record `{el,
 listener}` (owned: the element and the listener reporting its event, both released when the widget is dropped):
-`button(parent, label, cb)` (no row: the button itself, reporting `click`; `button_t`, `el` an `Element`);
+`button(parent, label, cb)` (no row: the button itself, reporting `click`; `button_type`, `el` an `Element`);
 `range(parent, label, min, max, step, value, cb)` (a slider reporting `input`), `check(parent, label, checked, cb)`
 (a checkbox reporting `change`; `checked` a bool), `textbox(parent, label, cb)` (a text field reporting `change`) and
 `color(parent,
-label, cb)` (a color picker reporting `input`) (`inputw_t`, `el` an `HTMLInputElement`); `select(parent, label,
-cb)` (a dropdown reporting `change`, its options added with `option(select, text)`; `selectw_t`, `el` an
+label, cb)` (a color picker reporting `input`) (`input_widget_type`, `el` an `HTMLInputElement`); `select(parent, label,
+cb)` (a dropdown reporting `change`, its options added with `option(select, text)`; `select_widget_type`, `el` an
 `HTMLSelectElement`). Their values: `value(el)` / `set_value(el, x)` (a slider's number),
 `selected(el)` / `set_selected(el, i)`, `checked(el)` / `set_checked(el, on)` (bools), `textbox_get(el, into)` (appends
 the
@@ -86,145 +86,145 @@ input[type=text].ed_input, select.ed_input { flex: 1 1 0; min-width: 0; }
 
 HOOKS = [
     # the checked downcasts: a new handle of the interface (none when the object is not one)
-    ("h_as_el", "cast", "Element", ""),
-    ("h_as_target", "cast", "EventTarget", ""),
-    ("h_as_input", "cast", "HTMLInputElement", ""),
-    ("h_as_select", "cast", "HTMLSelectElement", ""),
-    ("h_owner", "get", "Node", "ownerDocument"),
-    ("h_create", "op", "Document", "createElement"),
-    ("h_append", "op", "Node", "appendChild"),
-    ("h_insert_before", "op", "Node", "insertBefore"),
-    ("h_remove", "op", "Element", "remove"),
-    ("h_text", "set", "Node", "textContent"),
-    ("h_class", "set", "Element", "className"),
-    ("h_set_attr", "op", "Element", "setAttribute"),
-    ("h_get_attr", "op", "Element", "getAttribute"),
-    ("h_del_attr", "op", "Element", "removeAttribute"),
-    ("h_listen", "op", "EventTarget", "addEventListener"),
-    ("h_frame_cb", "callback", "FrameRequestCallback", ""),
-    ("h_raf", "op", "Window", "requestAnimationFrame"),
-    ("h_caf", "op", "Window", "cancelAnimationFrame"),
-    ("h_performance", "get", "Window", "performance"),
-    ("h_now", "op", "Performance", "now"),
-    ("h_prevent", "op", "Event", "preventDefault"),
-    ("h_stop", "op", "Event", "stopPropagation"),
-    ("h_value_num", "get", "HTMLInputElement", "valueAsNumber"),
-    ("h_set_value_num", "set", "HTMLInputElement", "valueAsNumber"),
-    ("h_checked", "get", "HTMLInputElement", "checked"),
-    ("h_set_checked", "set", "HTMLInputElement", "checked"),
-    ("h_value_str", "get", "HTMLInputElement", "value"),
-    ("h_key", "get", "KeyboardEvent", "key"),
-    ("h_set_value_str", "set", "HTMLInputElement", "value"),
-    ("h_selected", "get", "HTMLSelectElement", "selectedIndex"),
-    ("h_set_selected", "set", "HTMLSelectElement", "selectedIndex"),
-    ("h_string_len", "intrinsic", "", "string_len"),
-    ("h_string_copy", "intrinsic", "", "string_copy"),
+    ("host_as_element", "cast", "Element", ""),
+    ("host_as_target", "cast", "EventTarget", ""),
+    ("host_as_input", "cast", "HTMLInputElement", ""),
+    ("host_as_select", "cast", "HTMLSelectElement", ""),
+    ("host_owner", "get", "Node", "ownerDocument"),
+    ("host_create", "op", "Document", "createElement"),
+    ("host_append", "op", "Node", "appendChild"),
+    ("host_insert_before", "op", "Node", "insertBefore"),
+    ("host_remove", "op", "Element", "remove"),
+    ("host_text", "set", "Node", "textContent"),
+    ("host_class", "set", "Element", "className"),
+    ("host_set_attribute", "op", "Element", "setAttribute"),
+    ("host_get_attribute", "op", "Element", "getAttribute"),
+    ("host_remove_attribute", "op", "Element", "removeAttribute"),
+    ("host_listen", "op", "EventTarget", "addEventListener"),
+    ("host_frame_callback", "callback", "FrameRequestCallback", ""),
+    ("host_request_animation_frame", "op", "Window", "requestAnimationFrame"),
+    ("host_cancel_animation_frame", "op", "Window", "cancelAnimationFrame"),
+    ("host_performance", "get", "Window", "performance"),
+    ("host_now", "op", "Performance", "now"),
+    ("host_prevent", "op", "Event", "preventDefault"),
+    ("host_stop", "op", "Event", "stopPropagation"),
+    ("host_value_number", "get", "HTMLInputElement", "valueAsNumber"),
+    ("host_set_value_number", "set", "HTMLInputElement", "valueAsNumber"),
+    ("host_checked", "get", "HTMLInputElement", "checked"),
+    ("host_set_checked", "set", "HTMLInputElement", "checked"),
+    ("host_value_string", "get", "HTMLInputElement", "value"),
+    ("host_key", "get", "KeyboardEvent", "key"),
+    ("host_set_value_string", "set", "HTMLInputElement", "value"),
+    ("host_selected", "get", "HTMLSelectElement", "selectedIndex"),
+    ("host_set_selected", "set", "HTMLSelectElement", "selectedIndex"),
+    ("host_string_length", "intrinsic", "", "string_len"),
+    ("host_string_copy", "intrinsic", "", "string_copy"),
 ]
 
 # The handle types bound: (binding prefix, interface; None: `handle_any()`, the handle of anything JS hands over:
 # functions and strings), each under `<prefix>_<field>` (`t` the owned type; `opt`/`some`/`none` the raw handle's
 # option for a hook's optional or nullable argument).
-HANDLE_FIELDS = ["raw", "t", "ref", "mut", "opt", "some", "none"]
+HANDLE_FIELDS = ["raw", "type", "ref", "mut", "opt", "some", "none"]
 HANDLES = [
     ("key", "KeyboardEvent"),
     ("mouse", "MouseEvent"),
-    ("pev", "PointerEvent"),
+    ("pointer_event", "PointerEvent"),
     ("wheel", "WheelEvent"),
     ("node", "Node"),
-    ("el", "Element"),
+    ("element", "Element"),
     ("target", "EventTarget"),
-    ("doc", "Document"),
-    ("win", "Window"),
+    ("document", "Document"),
+    ("window", "Window"),
     ("event", "Event"),
     ("input", "HTMLInputElement"),
     ("select", "HTMLSelectElement"),
-    ("perf", "Performance"),
-    ("listener_fn", "EventListener"),
-    ("frame_fn", "FrameRequestCallback"),
+    ("performance", "Performance"),
+    ("listener_function", "EventListener"),
+    ("frame_function", "FrameRequestCallback"),
     ("any", None),
 ]
 
 TEXTS = {
-    "t_style": "style",
-    "t_div": "div",
-    "t_span": "span",
-    "t_button": "button",
-    "t_input": "input",
-    "t_select": "select",
-    "t_option": "option",
-    "t_type": "type",
-    "t_range": "range",
-    "t_checkbox": "checkbox",
-    "t_textfield": "text",
-    "t_color": "color",
-    "t_min": "min",
-    "t_max": "max",
-    "t_step": "step",
-    "t_hidden": "hidden",
-    "t_css": CSS,
-    "t_hexdigits": "0123456789abcdef",
-    "t_empty": "",
-    "c_row": "ed_row",
-    "c_label": "ed_label",
-    "c_button": "ed_button",
-    "c_input": "ed_input",
+    "text_style": "style",
+    "text_div": "div",
+    "text_span": "span",
+    "text_button": "button",
+    "text_input": "input",
+    "text_select": "select",
+    "text_option": "option",
+    "text_type": "type",
+    "text_range": "range",
+    "text_checkbox": "checkbox",
+    "text_text_field": "text",
+    "text_color": "color",
+    "text_min": "min",
+    "text_max": "max",
+    "text_step": "step",
+    "text_hidden": "hidden",
+    "text_css": CSS,
+    "text_hex_digits": "0123456789abcdef",
+    "text_empty": "",
+    "class_row": "ed_row",
+    "class_label": "ed_label",
+    "class_button": "ed_button",
+    "class_input": "ed_input",
 }
 
 # The callables (closure-llvm.atz): (name, argument type). An event handler's takes the owned event of its listener's
 # interface (`ev_cb` an `Event`, `key_cb` a `KeyboardEvent`, ...); `frame_cb` the frame's time.
 CALLABLES = [
-    ("ev_cb", "event_t"),
-    ("key_cb", "key_t"),
-    ("mouse_cb", "mouse_t"),
-    ("pev_cb", "pev_t"),
-    ("wheel_cb", "wheel_t"),
-    ("frame_cb", "t_f64"),
+    ("event_callable", "event_type"),
+    ("key_callable", "key_type"),
+    ("mouse_callable", "mouse_type"),
+    ("pointer_event_callable", "pointer_event_type"),
+    ("wheel_callable", "wheel_type"),
+    ("frame_callable", "t_f64"),
 ]
 # The events listened for (`listen_<event>`), each with its handler's callable: the event's static interface is the
 # spec's (webidl.atz meets the interfaces webref's event data declares for it; the callback hook of the event refuses
 # a handler of any other interface).
 LISTEN_EVENTS = {
-    "click": "ev_cb",
-    "input": "ev_cb",
-    "change": "ev_cb",
-    "keydown": "key_cb",
-    "pointerdown": "pev_cb",
-    "pointermove": "pev_cb",
-    "pointerup": "pev_cb",
-    "pointercancel": "pev_cb",
-    "contextmenu": "pev_cb",
-    "dblclick": "mouse_cb",
-    "wheel": "wheel_cb",
+    "click": "event_callable",
+    "input": "event_callable",
+    "change": "event_callable",
+    "keydown": "key_callable",
+    "pointerdown": "pointer_event_callable",
+    "pointermove": "pointer_event_callable",
+    "pointerup": "pointer_event_callable",
+    "pointercancel": "pointer_event_callable",
+    "contextmenu": "pointer_event_callable",
+    "dblclick": "mouse_callable",
+    "wheel": "wheel_callable",
 }
 
 # The names the module exports beside its widgets: the string, byte vec, handle and callable types.
 SHARED_TYPES = (
     [
         "t_pu8",
-        "str_t",
+        "string_type",
         "str_of",
-        "bytes_t",
+        "bytes_type",
         "bytes_ref",
         "bytes_mut",
         "bytes_new",
-        "rgb_t",
+        "rgb_type",
     ]
-    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "ref", "mut"]]
-    + [cb + "_" + f for cb, _ in CALLABLES for f in ["t", "ref"]]
+    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "type", "ref", "mut"]]
+    + [cb + "_" + f for cb, _ in CALLABLES for f in ["type", "ref"]]
 )
-WIDGETS = [("button", "el_t"), ("inputw", "input_t"), ("selectw", "select_t")]
-TYPE_EXPORTS = SHARED_TYPES + ["listener_t"] + [w + "_" + f for w, _ in WIDGETS for f in ["t", "ref", "mut"]]
+WIDGETS = [("button", "element_type"), ("input_widget", "input_type"), ("select_widget", "select_type")]
+TYPE_EXPORTS = SHARED_TYPES + ["listener_type"] + [w + "_" + f for w, _ in WIDGETS for f in ["type", "ref", "mut"]]
 EXPORTS = [
     "init",
     "style",
-    "el",
+    "element",
     "text",
-    "attr",
-    "attr_num",
+    "attribute",
+    "attribute_number",
     "hide",
     "class",
     "remove",
-    "dup",
+    "duplicate",
     "hex_byte",
     "append",
     "insert_before",
@@ -234,7 +234,7 @@ EXPORTS = [
     "input_range",
     "input_check",
     "input_text",
-    "select_el",
+    "select_element",
     "button",
     "range",
     "select",
@@ -264,17 +264,17 @@ EXPORTS = [
 
 
 def hook_options(builder, statements):
-    """Binds the options of a hook's optional text (`opt_bytes_*`, over webidl's `bytes_t`) and boolean (`opt_bool_*`)
-    arguments, in a module with `webidl`, `option` and the llvm types bound."""
+    """Binds the options of a hook's optional text (`opt_bytes_*`, over webidl's `bytes_type`) and boolean
+    (`opt_bool_*`) arguments, in a module with `webidl`, `option` and the llvm types bound."""
     for prefix, element in [
-        ("opt_bytes", builder.field(builder.use("webidl"), "bytes_t")),
-        ("opt_bool", builder.use("t_bool")),
+        ("option_bytes", builder.field(builder.use("webidl"), "bytes_t")),
+        ("option_bool", builder.use("t_bool")),
     ]:
         statements.append(
-            builder.let(prefix + "_r", builder.call(builder.field(builder.use("option"), "type"), element))
+            builder.let(prefix + "_definition", builder.call(builder.field(builder.use("option"), "type"), element))
         )
-        for part, key in [("t", "type"), ("some", "some"), ("none", "none")]:
-            statements.append(builder.let(prefix + "_" + part, builder.field(builder.use(prefix + "_r"), key)))
+        for part, key in [("type", "type"), ("some", "some"), ("none", "none")]:
+            statements.append(builder.let(prefix + "_" + part, builder.field(builder.use(prefix + "_definition"), key)))
 
 
 def shared_types(builder, kit, statements):
@@ -282,10 +282,10 @@ def shared_types(builder, kit, statements):
     kit.bind(statements)
     statements.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
     # the hooks' string copy fills vec storage from the host: the sys-only key (registry.py SYS_IMPORTERS)
-    statements.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
-    statements.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
+    statements.append(builder.let("vec_system", builder.import_local("vec_system", vec.FILE_SYS)))
+    statements.append(builder.let("vec_data_key", builder.field(builder.use("vec_system"), "data_key")))
     statements.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    statements.append(builder.let("textlib", builder.import_local("textlib", text_llvm.FILE)))
+    statements.append(builder.let("text_library", builder.import_local("text_library", text_llvm.FILE)))
     statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     statements.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
     statements.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
@@ -294,7 +294,7 @@ def shared_types(builder, kit, statements):
     for prefix, interface in HANDLES:
         statements.append(
             builder.let(
-                "h_" + prefix,
+                "handle_" + prefix,
                 (
                     builder.call(builder.field(builder.use("webidl"), "handle_any"), builder.tuple())
                     if interface is None
@@ -305,23 +305,27 @@ def shared_types(builder, kit, statements):
         for part in HANDLE_FIELDS:
             statements.append(
                 builder.let(
-                    prefix + "_" + part, builder.field(builder.use("h_" + prefix), "type" if part == "t" else part)
+                    prefix + "_" + part,
+                    builder.field(builder.use("handle_" + prefix), "type" if part == "type" else part),
                 )
             )
     hook_options(builder, statements)
     for name, argument in CALLABLES:
         statements.append(
             builder.let(
-                name + "_r",
+                name + "_definition",
                 builder.call(
                     builder.field(builder.use("closure"), "callable"),
                     builder.record(entry("arg", builder.use(argument)), entry("ret", builder.use("t_void"))),
                 ),
             )
         )
-        for part in ["t", "ref", "mut"]:
+        for part in ["type", "ref", "mut"]:
             statements.append(
-                builder.let(name + "_" + part, builder.field(builder.use(name + "_r"), "type" if part == "t" else part))
+                builder.let(
+                    name + "_" + part,
+                    builder.field(builder.use(name + "_definition"), "type" if part == "type" else part),
+                )
             )
 
 
@@ -334,7 +338,7 @@ def module(builder):
     statements.append(builder.let("record", builder.import_local("record", component.RECORD_FILE)))
     statements.append(
         builder.let(
-            "h_unlisten",
+            "host_unlisten",
             builder.call(
                 builder.field(builder.use("webidl"), "op"),
                 builder.record(
@@ -350,34 +354,45 @@ def module(builder):
     record(
         builder,
         statements,
-        "fstate",
-        [("fn", "frame_fn_t"), ("pending", "opt_i32_t")],
+        "frame_state",
+        [("function", "frame_function_type"), ("pending", "option_i32_type")],
     )
     # the module's one global: a static block holding an option of the owned frame state (none until `frame_set`,
     # none again after `frame_clear`: assigning it drops the state)
     statements.append(
-        builder.let("fstate_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("fstate_t")))
+        builder.let(
+            "frame_state_option_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("frame_state_type")),
+        )
     )
-    for part, g in [("t", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
-        statements.append(builder.let("fstate_opt_" + part, builder.field(builder.use("fstate_opt_r"), g)))
+    for part, g in [("type", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
+        statements.append(
+            builder.let("frame_state_option_" + part, builder.field(builder.use("frame_state_option_definition"), g))
+        )
     statements.append(
         builder.let(
-            "fcell_s",
+            "frame_cell_struct",
             builder.call(
-                builder.field(builder.use("llvm"), "record"), builder.record(entry("fs", builder.use("fstate_opt_t")))
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(entry("state", builder.use("frame_state_option_type"))),
             ),
         )
     )
     statements.append(
-        builder.let("fcell_lay", builder.call(builder.field(builder.use("record"), "over"), builder.use("fcell_s")))
+        builder.let(
+            "frame_cell_layout",
+            builder.call(builder.field(builder.use("record"), "over"), builder.use("frame_cell_struct")),
+        )
     )
-    statements.append(builder.let("fcell_raw", builder.field(builder.use("fcell_lay"), "raw")))
+    statements.append(builder.let("frame_cell_raw", builder.field(builder.use("frame_cell_layout"), "raw")))
     statements.append(
         builder.let(
             "ui_frame",
             builder.call(
                 builder.field(builder.use("llvm"), "alloc_dep"),
-                builder.record(entry("name", builder.string("ui_frame")), entry("ty", builder.use("fcell_s"))),
+                builder.record(
+                    entry("name", builder.string("ui_frame")), entry("ty", builder.use("frame_cell_struct"))
+                ),
             ),
         )
     )
@@ -386,33 +401,36 @@ def module(builder):
     # the handler it calls) and frees it.
     statements.append(
         builder.let(
-            "lrec_s",
+            "listener_struct",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    entry("target", builder.use("target_t")),
-                    entry("ev", builder.use("bytes_t")),
-                    entry("fn", builder.use("listener_fn_t")),
+                    entry("target", builder.use("target_type")),
+                    entry("event_name", builder.use("bytes_type")),
+                    entry("function", builder.use("listener_function_type")),
                 ),
             ),
         )
     )
     statements.append(
-        builder.let("lrec", builder.call(builder.field(builder.use("record"), "over"), builder.use("lrec_s")))
+        builder.let(
+            "listener_layout",
+            builder.call(builder.field(builder.use("record"), "over"), builder.use("listener_struct")),
+        )
     )
-    statements.append(builder.let("lrec_raw", builder.field(builder.use("lrec"), "raw")))
+    statements.append(builder.let("listener_raw", builder.field(builder.use("listener_layout"), "raw")))
     kit.dep(
         statements,
         "unlisten",
-        ["r"],
-        ["lrec_raw"],
+        ["listener_record"],
+        ["listener_raw"],
         "t_void",
         builder.sequence(
             kit.call(
-                "h_unlisten",
-                builder.field(use("r"), "target"),
-                *kit.sargs(kit.bytes_str(builder.field(use("r"), "ev"))),
-                kit.call("any_some", builder.field(use("r"), "fn")),
+                "host_unlisten",
+                builder.field(use("listener_record"), "target"),
+                *kit.sargs(kit.bytes_str(builder.field(use("listener_record"), "event_name"))),
+                kit.call("any_some", builder.field(use("listener_record"), "function")),
                 kit.call("any_none"),
             ),
         ),
@@ -421,20 +439,20 @@ def module(builder):
     # The listener's owned type over the struct and the dependency.
     statements.append(
         builder.let(
-            "listener_r",
+            "listener_definition",
             builder.call(
                 builder.field(builder.use("record"), "owning"),
-                builder.record(entry("struct", builder.use("lrec_s")), entry("drop", builder.use("unlisten"))),
+                builder.record(entry("struct", builder.use("listener_struct")), entry("drop", builder.use("unlisten"))),
             ),
         )
     )
-    statements.append(builder.let("listener_t", builder.field(builder.use("listener_r"), "type")))
-    statements.append(builder.let("lrec_new", builder.field(builder.use("listener_r"), "new")))
+    statements.append(builder.let("listener_type", builder.field(builder.use("listener_definition"), "type")))
+    statements.append(builder.let("listener_new", builder.field(builder.use("listener_definition"), "new")))
 
     # The widget records and the dependencies; a listener's callback hook per event (`h_listener_<event>`: the
     # event typed as its static interface).
     for bind, kind, iface, member in HOOKS + [
-        ("h_listener_" + event_name, "callback", "EventListener", event_name) for event_name in LISTEN_EVENTS
+        ("host_listener_" + event_name, "callback", "EventListener", event_name) for event_name in LISTEN_EVENTS
     ]:
         statements.append(
             builder.let(
@@ -448,28 +466,30 @@ def module(builder):
     for name, text in TEXTS.items():
         kit.text(statements, name, text)
     for event_name in LISTEN_EVENTS:
-        kit.text(statements, "e_" + event_name, event_name)
+        kit.text(statements, "event_name_" + event_name, event_name)
     for widget, element_type in WIDGETS:
         statements.append(
             builder.let(
-                widget + "_r",
+                widget + "_definition",
                 builder.call(
                     builder.field(builder.use("record"), "type"),
                     builder.record(
                         entry(
                             "fields",
                             builder.record(
-                                entry("el", builder.use(element_type)), entry("listener", builder.use("listener_t"))
+                                entry("element", builder.use(element_type)),
+                                entry("listener", builder.use("listener_type")),
                             ),
                         )
                     ),
                 ),
             )
         )
-        for part in ["t", "new", "ref", "mut"]:
+        for part in ["type", "new", "ref", "mut"]:
             statements.append(
                 builder.let(
-                    widget + "_" + part, builder.field(builder.use(widget + "_r"), "type" if part == "t" else part)
+                    widget + "_" + part,
+                    builder.field(builder.use(widget + "_definition"), "type" if part == "type" else part),
                 )
             )
 
@@ -489,9 +509,9 @@ def module(builder):
         """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
         return builder.match_of(
             option,
-            "c",
+            "cast",
             None,
-            entry("some", kit.ret(kit.m(use("c"), "move", builder.tuple()))),
+            entry("some", kit.ret(kit.m(use("cast"), "move", builder.tuple()))),
             entry("none", component.trap(builder)),
         )
 
@@ -500,152 +520,175 @@ def module(builder):
         "node_doc",
         ["node"],
         ["node_ref"],
-        "doc_t",
+        "document_type",
         builder.match_of(
-            kit.call("h_owner", use("node")),
-            "d",
+            kit.call("host_owner", use("node")),
+            "owner_document",
             None,
-            entry("some", kit.ret(kit.m(use("d"), "move", builder.tuple()))),
+            entry("some", kit.ret(kit.m(use("owner_document"), "move", builder.tuple()))),
             entry("none", component.trap(builder)),
         ),
     )
 
     def with_document(node, *rest):
         """Statements run with `doc`, the owned document of `node`."""
-        return [builder.let("doc", kit.call("node_doc", node)), *rest]
+        return [builder.let("document", kit.call("node_doc", node)), *rest]
 
     dep(
         "style",
         ["parent", "css"],
-        ["node_ref", "str_t"],
+        ["node_ref", "string_type"],
         "t_void",
         builder.sequence(
             *with_document(
                 use("parent"),
                 builder.let(
                     "style",
-                    kit.call("h_create", use("doc"), *text_arguments("t_style"), kit.call("opt_bytes_none")),
+                    kit.call(
+                        "host_create", use("document"), *text_arguments("text_style"), kit.call("option_bytes_none")
+                    ),
                 ),
                 kit.call(
-                    "h_text", use("style"), kit.call("opt_bytes_some", builder.tuple(*string_arguments(use("css"))))
+                    "host_text",
+                    use("style"),
+                    kit.call("option_bytes_some", builder.tuple(*string_arguments(use("css")))),
                 ),
-                kit.call("h_append", use("parent"), use("style")),
+                kit.call("host_append", use("parent"), use("style")),
             )
         ),
     )
-    dep("init", ["root"], ["el_ref"], "t_void", kit.call("style", use("root"), text_string("t_css")))
+    dep("init", ["root"], ["element_ref"], "t_void", kit.call("style", use("root"), text_string("text_css")))
     dep(
-        "el",
-        ["parent", "tag", "cls"],
-        ["node_ref", "str_t", "str_t"],
-        "el_t",
+        "element",
+        ["parent", "tag", "class_name"],
+        ["node_ref", "string_type", "string_type"],
+        "element_type",
         builder.sequence(
             *with_document(
                 use("parent"),
                 builder.let(
-                    "el",
-                    kit.call("h_create", use("doc"), *string_arguments(use("tag")), kit.call("opt_bytes_none")),
+                    "element",
+                    kit.call(
+                        "host_create", use("document"), *string_arguments(use("tag")), kit.call("option_bytes_none")
+                    ),
                 ),
                 kit.if_(
-                    kit.gt(builder.field(use("cls"), "len"), builder.number(0)),
-                    kit.call("h_class", use("el"), *string_arguments(use("cls"))),
+                    kit.gt(builder.field(use("class_name"), "len"), builder.number(0)),
+                    kit.call("host_class", use("element"), *string_arguments(use("class_name"))),
                 ),
-                kit.call("h_append", use("parent"), use("el")),
-                builder.return_(kit.m(use("el"), "move", builder.tuple())),
+                kit.call("host_append", use("parent"), use("element")),
+                builder.return_(kit.m(use("element"), "move", builder.tuple())),
             )
         ),
     )
 
     def el(parent, tag, class_name):
-        return kit.call("el", parent, text_string(tag), text_string(class_name))
+        return kit.call("element", parent, text_string(tag), text_string(class_name))
 
     dep(
         "text",
-        ["el", "s"],
-        ["node_ref", "str_t"],
+        ["element", "text"],
+        ["node_ref", "string_type"],
         "t_void",
-        kit.call("h_text", use("el"), kit.call("opt_bytes_some", builder.tuple(*string_arguments(use("s"))))),
+        kit.call(
+            "host_text", use("element"), kit.call("option_bytes_some", builder.tuple(*string_arguments(use("text"))))
+        ),
     )
     dep(
-        "attr",
-        ["el", "name", "value"],
-        ["el_ref", "str_t", "str_t"],
+        "attribute",
+        ["element", "name", "value"],
+        ["element_ref", "string_type", "string_type"],
         "t_void",
-        kit.call("h_set_attr", use("el"), *string_arguments(use("name")), *string_arguments(use("value"))),
+        kit.call("host_set_attribute", use("element"), *string_arguments(use("name")), *string_arguments(use("value"))),
     )
 
     def read_string(handle, into):
         """Appends the JS string handle `h` (owned) to the byte vec `into` (the hooks' u32 byte count is wasm32's
         `usize`)."""
         return [
-            builder.let("n", kit.call("h_string_len", use(handle))),
-            builder.let("at", kit.num(builder.field(use(into), "len"), "t_usize")),
-            kit.for_("i", kit.num(0, "t_usize"), use("n"), "grow", kit.m(use(into), "push", builder.number(0))),
+            builder.let("length", kit.call("host_string_length", use(handle))),
+            builder.let("offset", kit.num(builder.field(use(into), "len"), "t_usize")),
+            kit.for_("i", kit.num(0, "t_usize"), use("length"), "grow", kit.m(use(into), "push", builder.number(0))),
             kit.call(
-                "h_string_copy",
+                "host_string_copy",
                 use(handle),
-                kit.add(builder.module_builder.field(use(into), kit.lo("vec_data_key")), use("at")),
-                use("n"),
+                kit.add(builder.module_builder.field(use(into), kit.lo("vec_data_key")), use("offset")),
+                use("length"),
             ),
         ]
 
     # a number attribute: the shortest text of the double (text-llvm.atz)
     dep(
-        "attr_num",
-        ["el", "name", "x"],
-        ["el_ref", "str_t", "t_f64"],
+        "attribute_number",
+        ["element", "name", "number"],
+        ["element_ref", "string_type", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("b", kit.call("bytes_new", builder.tuple())),
-            builder.let("t", kit.lib("textlib", "f64_text", kit.mut(use("b"), "bytes"), use("x"))),
-            kit.call("h_set_attr", use("el"), *string_arguments(use("name")), *string_arguments(use("t"))),
+            builder.let("buffer", kit.call("bytes_new", builder.tuple())),
+            builder.let(
+                "formatted", kit.lib("text_library", "f64_text", kit.mut(use("buffer"), "bytes"), use("number"))
+            ),
+            kit.call(
+                "host_set_attribute",
+                use("element"),
+                *string_arguments(use("name")),
+                *string_arguments(use("formatted")),
+            ),
         ),
     )
     dep(
         "hide",
-        ["el", "hidden"],
-        ["el_ref", "t_bool"],
+        ["element", "hidden"],
+        ["element_ref", "t_bool"],
         "t_void",
         kit.if_else(
             use("hidden"),
-            kit.call("h_set_attr", use("el"), *text_arguments("t_hidden"), *text_arguments("t_hidden")),
-            kit.call("h_del_attr", use("el"), *text_arguments("t_hidden")),
+            kit.call(
+                "host_set_attribute", use("element"), *text_arguments("text_hidden"), *text_arguments("text_hidden")
+            ),
+            kit.call("host_remove_attribute", use("element"), *text_arguments("text_hidden")),
         ),
     )
     dep(
         "class",
-        ["el", "cls"],
-        ["el_ref", "str_t"],
+        ["element", "class_name"],
+        ["element_ref", "string_type"],
         "t_void",
-        kit.call("h_class", use("el"), *string_arguments(use("cls"))),
+        kit.call("host_class", use("element"), *string_arguments(use("class_name"))),
     )
-    dep("remove", ["el"], ["el_ref"], "t_void", kit.call("h_remove", use("el")))
+    dep("remove", ["element"], ["element_ref"], "t_void", kit.call("host_remove", use("element")))
     # Another owned handle of an element (a JS object is shared by its handles: each is released on its own): the
     # element's cast to its own interface.
-    dep("dup", ["el"], ["el_ref"], "el_t", return_payload(kit.call("h_as_el", use("el"))))
+    dep(
+        "duplicate",
+        ["element"],
+        ["element_ref"],
+        "element_type",
+        return_payload(kit.call("host_as_element", use("element"))),
+    )
     dep(
         "append",
-        ["parent", "el"],
+        ["parent", "element"],
         ["node_ref", "node_ref"],
         "t_void",
-        kit.call("h_append", use("parent"), use("el")),
+        kit.call("host_append", use("parent"), use("element")),
     )
     dep(
         "insert_before",
-        ["parent", "el", "ref"],
+        ["parent", "element", "ref"],
         ["node_ref", "node_ref", "node_ref"],
         "t_void",
-        kit.call("h_insert_before", use("parent"), use("el"), kit.call("node_some", use("ref"))),
+        kit.call("host_insert_before", use("parent"), use("element"), kit.call("node_some", use("ref"))),
     )
 
     def frame_place():
         """The global cell's place: the option of the owned frame state."""
-        return builder.field(builder.module_builder.as_(kit.gptr("ui_frame"), kit.lo("fcell_raw")), "fs")
+        return builder.field(builder.module_builder.as_(kit.gptr("ui_frame"), kit.lo("frame_cell_raw")), "state")
 
     def with_frame_state(*body):
         """A statement running `body` with the frame state borrowed mutably as `fs` when there is one."""
         return builder.match_of(
-            frame_place(), "fs", None, entry("some", builder.sequence(*body)), entry("none", builder.sequence())
+            frame_place(), "state", None, entry("some", builder.sequence(*body)), entry("none", builder.sequence())
         )
 
     def window():
@@ -653,27 +696,30 @@ def module(builder):
 
     dep(
         "frame_set",
-        ["cb"],
-        ["frame_cb_t"],
+        ["handler"],
+        ["frame_callable_type"],
         "t_void",
         builder.sequence(
             # the JS function calls the handler closure by its pointer and owns it; the frame state owns the function
             # until `frame_clear`
             builder.let(
-                "fn",
-                kit.call("h_frame_cb", kit.lib("closure", "callback_of", kit.m(use("cb"), "move", builder.tuple()))),
+                "function",
+                kit.call(
+                    "host_frame_callback",
+                    kit.lib("closure", "callback_of", kit.m(use("handler"), "move", builder.tuple())),
+                ),
             ),
             builder.let(
-                "fs",
+                "state",
                 kit.call(
-                    "fstate_make",
+                    "frame_state_make",
                     builder.record(
-                        entry("fn", kit.m(use("fn"), "move", builder.tuple())),
-                        entry("pending", kit.call("opt_i32_none")),
+                        entry("function", kit.m(use("function"), "move", builder.tuple())),
+                        entry("pending", kit.call("option_i32_none")),
                     ),
                 ),
             ),
-            kit.set(frame_place(), kit.call("fstate_opt_some", kit.m(use("fs"), "move", builder.tuple()))),
+            kit.set(frame_place(), kit.call("frame_state_option_some", kit.m(use("state"), "move", builder.tuple()))),
         ),
     )
     dep(
@@ -684,21 +730,25 @@ def module(builder):
         builder.sequence(
             with_frame_state(
                 builder.match_of(
-                    builder.field(use("fs"), "pending"),
-                    "__p",
+                    builder.field(use("state"), "pending"),
+                    "__pending",
                     None,
                     entry(
                         "some",
                         builder.sequence(
-                            builder.let("win", window()),
-                            kit.call("h_caf", use("win"), kit.m(use("__p"), "wrap", kit.lo("t_u32"))),
+                            builder.let("window", window()),
+                            kit.call(
+                                "host_cancel_animation_frame",
+                                use("window"),
+                                kit.m(use("__pending"), "wrap", kit.lo("t_u32")),
+                            ),
                         ),
                     ),
                     entry("none", builder.sequence()),
                 ),
             ),
             # the state drops with the value the cell held: its function and handler are released
-            kit.set(frame_place(), kit.call("fstate_opt_none")),
+            kit.set(frame_place(), kit.call("frame_state_option_none")),
         ),
     )
     dep(
@@ -706,7 +756,7 @@ def module(builder):
         [],
         [],
         "t_void",
-        with_frame_state(kit.set(builder.field(use("fs"), "pending"), kit.call("opt_i32_none"))),
+        with_frame_state(kit.set(builder.field(use("state"), "pending"), kit.call("option_i32_none"))),
     )
     dep(
         "invalidate",
@@ -715,19 +765,23 @@ def module(builder):
         "t_void",
         with_frame_state(
             builder.match_of(
-                builder.field(use("fs"), "pending"),
-                "__p",
+                builder.field(use("state"), "pending"),
+                "__pending",
                 None,
                 entry(
                     "none",
                     builder.sequence(
-                        builder.let("win", window()),
+                        builder.let("window", window()),
                         kit.set(
-                            builder.field(use("fs"), "pending"),
+                            builder.field(use("state"), "pending"),
                             kit.call(
-                                "opt_i32_some",
+                                "option_i32_some",
                                 kit.m(
-                                    kit.call("h_raf", use("win"), builder.field(use("fs"), "fn")),
+                                    kit.call(
+                                        "host_request_animation_frame",
+                                        use("window"),
+                                        builder.field(use("state"), "function"),
+                                    ),
                                     "wrap",
                                     kit.lo("t_i32"),
                                 ),
@@ -744,19 +798,19 @@ def module(builder):
     for callable_name in sorted(set(LISTEN_EVENTS.values())):
         statements.append(
             builder.let(
-                callable_name + "_wrap_make",
+                callable_name + "_wrapper_make",
                 builder.field(
                     builder.call(
                         builder.field(builder.use("closure"), "new"),
                         builder.record(
-                            entry("callable", builder.use(callable_name + "_t")),
-                            entry("capture", builder.record(entry("cb", builder.use(callable_name + "_t")))),
+                            entry("callable", builder.use(callable_name + "_type")),
+                            entry("capture", builder.record(entry("handler", builder.use(callable_name + "_type")))),
                             entry(
                                 "body",
                                 builder.stage(
                                     builder.sequence(
                                         kit.m(
-                                            builder.field(builder.use("self"), "cb"),
+                                            builder.field(builder.use("self"), "handler"),
                                             "call",
                                             kit.m(builder.use("arg"), "move", builder.tuple()),
                                         ),
@@ -776,52 +830,52 @@ def module(builder):
         event's interface)."""
         dep(
             "listen_" + event_name,
-            ["target", "cb"],
-            ["target_ref", callable_name + "_t"],
-            "listener_t",
+            ["target", "handler"],
+            ["target_ref", callable_name + "_type"],
+            "listener_type",
             builder.sequence(
-                builder.let("ev", text_string("e_" + event_name)),
+                builder.let("event_name", text_string("event_name_" + event_name)),
                 # the JS function calls the wrapper (the handler, then a frame request) by its pointer and owns it (the
                 # wrapper owns the handler); the listener owns the function while listening
                 builder.let(
                     "wrap",
                     builder.call(
-                        kit.lo(callable_name + "_wrap_make"),
-                        builder.record(entry("cb", kit.m(use("cb"), "move", builder.tuple()))),
+                        kit.lo(callable_name + "_wrapper_make"),
+                        builder.record(entry("handler", kit.m(use("handler"), "move", builder.tuple()))),
                     ),
                 ),
                 builder.let(
-                    "fn",
+                    "function",
                     kit.call(
-                        "h_listener_" + event_name,
+                        "host_listener_" + event_name,
                         kit.lib("closure", "callback_of", kit.m(use("wrap"), "move", builder.tuple())),
                     ),
                 ),
                 kit.call(
-                    "h_listen",
+                    "host_listen",
                     use("target"),
-                    *string_arguments(use("ev")),
-                    kit.call("any_some", use("fn")),
+                    *string_arguments(use("event_name")),
+                    kit.call("any_some", use("function")),
                     kit.call("any_none"),
                 ),
                 # the record keeps the event's name for the removal
-                builder.let("evb", kit.call("bytes_new", builder.tuple())),
-                kit.m(use("evb"), "extend", use("ev")),
+                builder.let("event_name_bytes", kit.call("bytes_new", builder.tuple())),
+                kit.m(use("event_name_bytes"), "extend", use("event_name")),
                 # The listener keeps a handle of its own to the target (the target's cast to its own interface): its
                 # removal does not depend on who else still holds the element.
                 builder.match_of(
-                    kit.call("h_as_target", use("target")),
-                    "tdup",
+                    kit.call("host_as_target", use("target")),
+                    "target_duplicate",
                     None,
                     entry(
                         "some",
                         kit.ret(
                             kit.call(
-                                "lrec_new",
+                                "listener_new",
                                 builder.record(
-                                    entry("target", kit.m(use("tdup"), "move", builder.tuple())),
-                                    entry("ev", kit.m(use("evb"), "move", builder.tuple())),
-                                    entry("fn", kit.m(use("fn"), "move", builder.tuple())),
+                                    entry("target", kit.m(use("target_duplicate"), "move", builder.tuple())),
+                                    entry("event_name", kit.m(use("event_name_bytes"), "move", builder.tuple())),
+                                    entry("function", kit.m(use("function"), "move", builder.tuple())),
                                 ),
                             )
                         ),
@@ -837,24 +891,24 @@ def module(builder):
     dep(
         "row",
         ["parent", "label"],
-        ["node_ref", "str_t"],
-        "el_t",
+        ["node_ref", "string_type"],
+        "element_type",
         builder.sequence(
-            builder.let("row", el(use("parent"), "t_div", "c_row")),
-            builder.let("lab", el(use("row"), "t_span", "c_label")),
-            kit.call("text", use("lab"), use("label")),
+            builder.let("row", el(use("parent"), "text_div", "class_row")),
+            builder.let("label_element", el(use("row"), "text_span", "class_label")),
+            kit.call("text", use("label_element"), use("label")),
             builder.return_(kit.m(use("row"), "move", builder.tuple())),
         ),
     )
     dep(
         "input",
         ["parent", "kind"],
-        ["node_ref", "str_t"],
-        "input_t",
+        ["node_ref", "string_type"],
+        "input_type",
         builder.sequence(
-            builder.let("in0", el(use("parent"), "t_input", "c_input")),
-            kit.call("attr", use("in0"), text_string("t_type"), use("kind")),
-            return_payload(kit.call("h_as_input", use("in0"))),
+            builder.let("input_element", el(use("parent"), "text_input", "class_input")),
+            kit.call("attribute", use("input_element"), text_string("text_type"), use("kind")),
+            return_payload(kit.call("host_as_input", use("input_element"))),
         ),
     )
 
@@ -864,31 +918,31 @@ def module(builder):
 
     def input_(kind):
         """An input of type `kind` in the row (binds `in`, an owned `HTMLInputElement`)."""
-        return [builder.let("in", kit.call("input", use("row"), text_string(kind)))]
+        return [builder.let("input_element", kit.call("input", use("row"), text_string(kind)))]
 
     dep(
         "input_range",
         ["parent", "min", "max", "step", "value"],
         ["node_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
-        "input_t",
+        "input_type",
         builder.sequence(
-            builder.let("in", kit.call("input", use("parent"), text_string("t_range"))),
-            kit.call("attr_num", use("in"), text_string("t_min"), use("min")),
-            kit.call("attr_num", use("in"), text_string("t_max"), use("max")),
-            kit.call("attr_num", use("in"), text_string("t_step"), use("step")),
-            kit.call("h_set_value_num", use("in"), use("value")),
-            builder.return_(kit.m(use("in"), "move", builder.tuple())),
+            builder.let("input_element", kit.call("input", use("parent"), text_string("text_range"))),
+            kit.call("attribute_number", use("input_element"), text_string("text_min"), use("min")),
+            kit.call("attribute_number", use("input_element"), text_string("text_max"), use("max")),
+            kit.call("attribute_number", use("input_element"), text_string("text_step"), use("step")),
+            kit.call("host_set_value_number", use("input_element"), use("value")),
+            builder.return_(kit.m(use("input_element"), "move", builder.tuple())),
         ),
     )
     dep(
         "input_check",
         ["parent", "checked"],
         ["node_ref", "t_bool"],
-        "input_t",
+        "input_type",
         builder.sequence(
-            builder.let("in", kit.call("input", use("parent"), text_string("t_checkbox"))),
-            kit.call("h_set_checked", use("in"), use("checked")),
-            builder.return_(kit.m(use("in"), "move", builder.tuple())),
+            builder.let("input_element", kit.call("input", use("parent"), text_string("text_checkbox"))),
+            kit.call("host_set_checked", use("input_element"), use("checked")),
+            builder.return_(kit.m(use("input_element"), "move", builder.tuple())),
         ),
     )
 
@@ -896,39 +950,39 @@ def module(builder):
         "input_text",
         ["parent"],
         ["node_ref"],
-        "input_t",
-        builder.return_(kit.call("input", use("parent"), text_string("t_textfield"))),
+        "input_type",
+        builder.return_(kit.call("input", use("parent"), text_string("text_text_field"))),
     )
     dep(
-        "select_el",
+        "select_element",
         ["parent", "label"],
-        ["node_ref", "str_t"],
-        "select_t",
+        ["node_ref", "string_type"],
+        "select_type",
         builder.sequence(
             *row(use("parent"), use("label")),
-            builder.let("sel", el(use("row"), "t_select", "c_input")),
-            return_payload(kit.call("h_as_select", use("sel"))),
+            builder.let("select_element_value", el(use("row"), "text_select", "class_input")),
+            return_payload(kit.call("host_as_select", use("select_element_value"))),
         ),
     )
 
     dep(
         "button",
-        ["parent", "label", "cb"],
-        ["node_ref", "str_t", "ev_cb_t"],
-        "button_t",
+        ["parent", "label", "handler"],
+        ["node_ref", "string_type", "event_callable_type"],
+        "button_type",
         builder.sequence(
-            builder.let("b", el(use("parent"), "t_button", "c_button")),
-            kit.call("text", use("b"), use("label")),
+            builder.let("button_element", el(use("parent"), "text_button", "class_button")),
+            kit.call("text", use("button_element"), use("label")),
             builder.let(
-                "l",
-                kit.call("listen_click", use("b"), kit.m(use("cb"), "move", builder.tuple())),
+                "listener_value",
+                kit.call("listen_click", use("button_element"), kit.m(use("handler"), "move", builder.tuple())),
             ),
             builder.return_(
                 kit.call(
                     "button_new",
                     builder.record(
-                        entry("el", kit.m(use("b"), "move", builder.tuple())),
-                        entry("listener", kit.m(use("l"), "move", builder.tuple())),
+                        entry("element", kit.m(use("button_element"), "move", builder.tuple())),
+                        entry("listener", kit.m(use("listener_value"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -936,25 +990,25 @@ def module(builder):
     )
     dep(
         "range",
-        ["parent", "label", "min", "max", "step", "value", "cb"],
-        ["node_ref", "str_t", "t_f64", "t_f64", "t_f64", "t_f64", "ev_cb_t"],
-        "inputw_t",
+        ["parent", "label", "min", "max", "step", "value", "handler"],
+        ["node_ref", "string_type", "t_f64", "t_f64", "t_f64", "t_f64", "event_callable_type"],
+        "input_widget_type",
         builder.sequence(
             *row(use("parent"), use("label")),
             builder.let(
-                "in",
+                "input_element",
                 kit.call("input_range", use("row"), use("min"), use("max"), use("step"), use("value")),
             ),
             builder.let(
-                "l",
-                kit.call("listen_input", use("in"), kit.m(use("cb"), "move", builder.tuple())),
+                "listener_value",
+                kit.call("listen_input", use("input_element"), kit.m(use("handler"), "move", builder.tuple())),
             ),
             builder.return_(
                 kit.call(
-                    "inputw_new",
+                    "input_widget_new",
                     builder.record(
-                        entry("el", kit.m(use("in"), "move", builder.tuple())),
-                        entry("listener", kit.m(use("l"), "move", builder.tuple())),
+                        entry("element", kit.m(use("input_element"), "move", builder.tuple())),
+                        entry("listener", kit.m(use("listener_value"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -962,21 +1016,21 @@ def module(builder):
     )
     dep(
         "select",
-        ["parent", "label", "cb"],
-        ["node_ref", "str_t", "ev_cb_t"],
-        "selectw_t",
+        ["parent", "label", "handler"],
+        ["node_ref", "string_type", "event_callable_type"],
+        "select_widget_type",
         builder.sequence(
-            builder.let("sel", kit.call("select_el", use("parent"), use("label"))),
+            builder.let("select_element_value", kit.call("select_element", use("parent"), use("label"))),
             builder.let(
-                "l",
-                kit.call("listen_change", use("sel"), kit.m(use("cb"), "move", builder.tuple())),
+                "listener_value",
+                kit.call("listen_change", use("select_element_value"), kit.m(use("handler"), "move", builder.tuple())),
             ),
             builder.return_(
                 kit.call(
-                    "selectw_new",
+                    "select_widget_new",
                     builder.record(
-                        entry("el", kit.m(use("sel"), "move", builder.tuple())),
-                        entry("listener", kit.m(use("l"), "move", builder.tuple())),
+                        entry("element", kit.m(use("select_element_value"), "move", builder.tuple())),
+                        entry("listener", kit.m(use("listener_value"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -984,32 +1038,35 @@ def module(builder):
     )
     dep(
         "option",
-        ["sel", "s"],
-        ["select_ref", "str_t"],
+        ["select_element_value", "text"],
+        ["select_ref", "string_type"],
         "t_void",
         builder.sequence(
-            builder.let("o", kit.call("el", use("sel"), text_string("t_option"), kit.sconst("t_empty"))),
-            kit.call("text", use("o"), use("s")),
+            builder.let(
+                "option_element",
+                kit.call("element", use("select_element_value"), text_string("text_option"), kit.sconst("text_empty")),
+            ),
+            kit.call("text", use("option_element"), use("text")),
         ),
     )
     dep(
         "check",
-        ["parent", "label", "checked", "cb"],
-        ["node_ref", "str_t", "t_bool", "ev_cb_t"],
-        "inputw_t",
+        ["parent", "label", "checked", "handler"],
+        ["node_ref", "string_type", "t_bool", "event_callable_type"],
+        "input_widget_type",
         builder.sequence(
             *row(use("parent"), use("label")),
-            builder.let("in", kit.call("input_check", use("row"), use("checked"))),
+            builder.let("input_element", kit.call("input_check", use("row"), use("checked"))),
             builder.let(
-                "l",
-                kit.call("listen_change", use("in"), kit.m(use("cb"), "move", builder.tuple())),
+                "listener_value",
+                kit.call("listen_change", use("input_element"), kit.m(use("handler"), "move", builder.tuple())),
             ),
             builder.return_(
                 kit.call(
-                    "inputw_new",
+                    "input_widget_new",
                     builder.record(
-                        entry("el", kit.m(use("in"), "move", builder.tuple())),
-                        entry("listener", kit.m(use("l"), "move", builder.tuple())),
+                        entry("element", kit.m(use("input_element"), "move", builder.tuple())),
+                        entry("listener", kit.m(use("listener_value"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -1017,22 +1074,22 @@ def module(builder):
     )
     dep(
         "textbox",
-        ["parent", "label", "cb"],
-        ["node_ref", "str_t", "ev_cb_t"],
-        "inputw_t",
+        ["parent", "label", "handler"],
+        ["node_ref", "string_type", "event_callable_type"],
+        "input_widget_type",
         builder.sequence(
             *row(use("parent"), use("label")),
-            builder.let("in", kit.call("input_text", use("row"))),
+            builder.let("input_element", kit.call("input_text", use("row"))),
             builder.let(
-                "l",
-                kit.call("listen_change", use("in"), kit.m(use("cb"), "move", builder.tuple())),
+                "listener_value",
+                kit.call("listen_change", use("input_element"), kit.m(use("handler"), "move", builder.tuple())),
             ),
             builder.return_(
                 kit.call(
-                    "inputw_new",
+                    "input_widget_new",
                     builder.record(
-                        entry("el", kit.m(use("in"), "move", builder.tuple())),
-                        entry("listener", kit.m(use("l"), "move", builder.tuple())),
+                        entry("element", kit.m(use("input_element"), "move", builder.tuple())),
+                        entry("listener", kit.m(use("listener_value"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -1040,87 +1097,87 @@ def module(builder):
     )
     dep(
         "color",
-        ["parent", "label", "cb"],
-        ["node_ref", "str_t", "ev_cb_t"],
-        "inputw_t",
+        ["parent", "label", "handler"],
+        ["node_ref", "string_type", "event_callable_type"],
+        "input_widget_type",
         builder.sequence(
             *row(use("parent"), use("label")),
-            *input_("t_color"),
+            *input_("text_color"),
             builder.let(
-                "l",
-                kit.call("listen_input", use("in"), kit.m(use("cb"), "move", builder.tuple())),
+                "listener_value",
+                kit.call("listen_input", use("input_element"), kit.m(use("handler"), "move", builder.tuple())),
             ),
             builder.return_(
                 kit.call(
-                    "inputw_new",
+                    "input_widget_new",
                     builder.record(
-                        entry("el", kit.m(use("in"), "move", builder.tuple())),
-                        entry("listener", kit.m(use("l"), "move", builder.tuple())),
+                        entry("element", kit.m(use("input_element"), "move", builder.tuple())),
+                        entry("listener", kit.m(use("listener_value"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
-    dep("value", ["el"], ["input_ref"], "t_f64", builder.return_(kit.call("h_value_num", use("el"))))
+    dep("value", ["element"], ["input_ref"], "t_f64", builder.return_(kit.call("host_value_number", use("element"))))
     dep(
         "set_value",
-        ["el", "x"],
+        ["element", "number"],
         ["input_ref", "t_f64"],
         "t_void",
-        kit.call("h_set_value_num", use("el"), use("x")),
+        kit.call("host_set_value_number", use("element"), use("number")),
     )
     dep(
         "selected",
-        ["el"],
+        ["element"],
         ["select_ref"],
         "t_i32",
-        builder.return_(kit.call("h_selected", use("el"))),
+        builder.return_(kit.call("host_selected", use("element"))),
     )
     dep(
         "set_selected",
-        ["el", "i"],
+        ["element", "i"],
         ["select_ref", "t_i32"],
         "t_void",
-        kit.call("h_set_selected", use("el"), use("i")),
+        kit.call("host_set_selected", use("element"), use("i")),
     )
-    dep("checked", ["el"], ["input_ref"], "t_bool", builder.return_(kit.call("h_checked", use("el"))))
+    dep("checked", ["element"], ["input_ref"], "t_bool", builder.return_(kit.call("host_checked", use("element"))))
     dep(
         "set_checked",
-        ["el", "on"],
+        ["element", "enabled"],
         ["input_ref", "t_bool"],
         "t_void",
-        kit.call("h_set_checked", use("el"), use("on")),
+        kit.call("host_set_checked", use("element"), use("enabled")),
     )
     dep(
         "textbox_get",
-        ["el"],
+        ["element"],
         ["input_ref"],
-        "bytes_t",
+        "bytes_type",
         builder.sequence(
-            builder.let("buf", kit.call("bytes_new", builder.tuple())),
-            builder.let("h", kit.call("h_value_str", use("el"))),
-            *read_string("h", "buf"),
-            builder.return_(kit.m(use("buf"), "move", builder.tuple())),
+            builder.let("buffer", kit.call("bytes_new", builder.tuple())),
+            builder.let("handle", kit.call("host_value_string", use("element"))),
+            *read_string("handle", "buffer"),
+            builder.return_(kit.m(use("buffer"), "move", builder.tuple())),
         ),
     )
     dep(
         "textbox_set",
-        ["el", "s"],
-        ["input_ref", "str_t"],
+        ["element", "text"],
+        ["input_ref", "string_type"],
         "t_void",
-        kit.call("h_set_value_str", use("el"), *string_arguments(use("s"))),
+        kit.call("host_set_value_string", use("element"), *string_arguments(use("text"))),
     )
     # a keyboard event's key name (`Delete`, `a`, ...)
     dep(
         "key",
-        ["ev"],
+        ["event"],
         ["key_ref"],
-        "bytes_t",
+        "bytes_type",
         builder.sequence(
-            builder.let("buf", kit.call("bytes_new", builder.tuple())),
-            builder.let("h", kit.call("h_key", use("ev"))),
-            *read_string("h", "buf"),
-            kit.ret(kit.m(use("buf"), "move", builder.tuple())),
+            builder.let("buffer", kit.call("bytes_new", builder.tuple())),
+            builder.let("handle", kit.call("host_key", use("event"))),
+            *read_string("handle", "buffer"),
+            kit.ret(kit.m(use("buffer"), "move", builder.tuple())),
         ),
     )
 
@@ -1135,13 +1192,13 @@ def module(builder):
 
     dep(
         "color_get",
-        ["el"],
+        ["element"],
         ["input_ref"],
-        "rgb_t",
+        "rgb_type",
         builder.sequence(
-            builder.let("buf", kit.call("textbox_get", use("el"))),
+            builder.let("buffer", kit.call("textbox_get", use("element"))),
             # a color input's value is always `#rrggbb` (the DOM's contract: anything else is a malformed page)
-            kit.if_(kit.ne(builder.field(use("buf"), "len"), builder.number(7)), component.trap(builder)),
+            kit.if_(kit.ne(builder.field(use("buffer"), "len"), builder.number(7)), component.trap(builder)),
             builder.return_(
                 builder.module_builder.as_(
                     builder.tuple(
@@ -1149,8 +1206,8 @@ def module(builder):
                             kit.div(
                                 kit.to_f64(
                                     kit.add(
-                                        kit.mul(hex_at(use("buf"), 1 + 2 * i), builder.number(16)),
-                                        hex_at(use("buf"), 2 + 2 * i),
+                                        kit.mul(hex_at(use("buffer"), 1 + 2 * i), builder.number(16)),
+                                        hex_at(use("buffer"), 2 + 2 * i),
                                     )
                                 ),
                                 builder.number(255),
@@ -1158,41 +1215,41 @@ def module(builder):
                             for i in range(3)
                         ]
                     ),
-                    kit.lo("rgb_t"),
+                    kit.lo("rgb_type"),
                 )
             ),
         ),
     )
 
     def hex_digit(value):
-        return builder.module_builder.as_(kit.at(kit.cstr("t_hexdigits"), value), kit.lo("t_u8"))
+        return builder.module_builder.as_(kit.at(kit.cstr("text_hex_digits"), value), kit.lo("t_u8"))
 
     # A byte as two lowercase hex digits appended to a byte buffer.
     dep(
         "hex_byte",
-        ["buf", "b"],
+        ["buffer", "byte"],
         ["bytes_mut", "t_i32"],
         "t_void",
         builder.sequence(
-            kit.m(use("buf"), "push", hex_digit(kit.shr(use("b"), builder.number(4)))),
-            kit.m(use("buf"), "push", hex_digit(kit.and_(use("b"), builder.number(15)))),
+            kit.m(use("buffer"), "push", hex_digit(kit.shr(use("byte"), builder.number(4)))),
+            kit.m(use("buffer"), "push", hex_digit(kit.and_(use("byte"), builder.number(15)))),
         ),
     )
 
     dep(
         "color_set",
-        ["el", "rgb"],
-        ["input_ref", "rgb_t"],
+        ["element", "rgb"],
+        ["input_ref", "rgb_type"],
         "t_void",
         builder.sequence(
-            builder.let("buf", kit.call("bytes_new", builder.tuple())),
-            kit.m(use("buf"), "push", builder.module_builder.as_(builder.number(35), kit.lo("t_u8"))),
+            builder.let("buffer", kit.call("bytes_new", builder.tuple())),
+            kit.m(use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lo("t_u8"))),
             *[
                 stmt
                 for i in range(3)
                 for stmt in [
                     builder.let(
-                        "b%d" % i,
+                        "byte_%d" % i,
                         kit.trunc(
                             kit.fmin(
                                 kit.fmax(
@@ -1211,14 +1268,14 @@ def module(builder):
                             )
                         ),
                     ),
-                    kit.call("hex_byte", use("buf"), use("b%d" % i)),
+                    kit.call("hex_byte", use("buffer"), use("byte_%d" % i)),
                 ]
             ],
-            kit.call("textbox_set", use("el"), kit.bytes_str(use("buf"))),
+            kit.call("textbox_set", use("element"), kit.bytes_str(use("buffer"))),
         ),
     )
-    dep("prevent", ["ev"], ["event_ref"], "t_void", kit.call("h_prevent", use("ev")))
-    dep("stop", ["ev"], ["event_ref"], "t_void", kit.call("h_stop", use("ev")))
+    dep("prevent", ["event"], ["event_ref"], "t_void", kit.call("host_prevent", use("event")))
+    dep("stop", ["event"], ["event_ref"], "t_void", kit.call("host_stop", use("event")))
     dep(
         "now",
         [],
@@ -1226,10 +1283,10 @@ def module(builder):
         "t_f64",
         builder.sequence(
             builder.let(
-                "win", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
+                "window", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
             ),
-            builder.let("perf", kit.call("h_performance", use("win"))),
-            builder.return_(kit.call("h_now", use("perf"))),
+            builder.let("performance", kit.call("host_performance", use("window"))),
+            builder.return_(kit.call("host_now", use("performance"))),
         ),
     )
     return library(builder, statements, TYPE_EXPORTS, EXPORTS)

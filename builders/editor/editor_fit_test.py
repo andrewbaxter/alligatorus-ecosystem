@@ -35,7 +35,7 @@ def module(builder):
             return kit.le(kit.fabs(kit.sub(actual, expected)), builder.number(tolerance))
 
         def field_of(elements, name, i):
-            """The field `name` of element `i` of the vec `vec_` (samples)."""
+            """The field `name` of element `i` of the vec `elements` (samples)."""
             return builder.field(kit.m(elements, "at", i), name)
 
         def node_field(spline, name, i):
@@ -50,7 +50,7 @@ def module(builder):
         def count(elements):
             return builder.field(elements, "len")
 
-        out = [builder.let("segs", spline_call("segs_new")), builder.let("smp", spline_call("samples_new"))]
+        out = [builder.let("segments", spline_call("segments_new")), builder.let("samples", spline_call("samples_new"))]
         # fitting the quarter circle: few nodes, ends near the ends, the curve near the circle, pressure kept and the
         # speed (channel 1, computed into the track: a quarter of a 100 mm circle per second)
         out.append(builder.let("track", fit_call("track_new")))
@@ -63,64 +63,66 @@ def module(builder):
             if i == 0:
                 speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - time)
             out += [
-                builder.let("cs", kit.call("f64s_new", builder.tuple())),
-                *[kit.m(use("cs"), "push", kit.f64(value)) for value in [pressure, speed]],
+                builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
+                *[kit.m(use("channel_values"), "push", kit.f64(value)) for value in [pressure, speed]],
                 kit.m(
                     use("track"),
                     "push",
                     builder.call(
-                        builder.lower(builder.field(builder.use("fit"), "tsample_make")),
+                        builder.lower(builder.field(builder.use("fit"), "track_sample_make")),
                         builder.record(
                             builder.entry("t", kit.f64(time)),
                             builder.entry("x", kit.f64(x)),
                             builder.entry("y", kit.f64(y)),
-                            builder.entry("c", kit.m(use("cs"), "move", builder.tuple())),
+                            builder.entry("channels", kit.m(use("channel_values"), "move", builder.tuple())),
                         ),
                     ),
                 ),
             ]
         out += [
-            builder.let("fit", spline_call("sp_new", builder.number(2))),
-            fit_call("fit_spline", use("track"), builder.number(2), kit.f64(0.5), use("fit")),
-            kit.check(kit.ge(spline_call("sp_count", use("fit")), builder.number(3))),
-            kit.check(kit.le(spline_call("sp_count", use("fit")), builder.number(20))),
-            kit.check(near(node_field(use("fit"), "x", builder.number(0)), builder.number(50), 1.0)),
-            kit.check(near(node_field(use("fit"), "y", builder.number(0)), builder.number(0), 1.0)),
-            spline_call("sp_prepare", use("fit"), use("segs")),
-            kit.check(near(spline_call("sp_length", use("segs")), builder.number(math.pi * 25), 2.0)),
-            spline_call("sp_sample", use("fit"), use("segs"), kit.f64(2), use("smp")),
+            builder.let("fitted", spline_call("spline_new", builder.number(2))),
+            fit_call("fit_spline", use("track"), builder.number(2), kit.f64(0.5), use("fitted")),
+            kit.check(kit.ge(spline_call("spline_count", use("fitted")), builder.number(3))),
+            kit.check(kit.le(spline_call("spline_count", use("fitted")), builder.number(20))),
+            kit.check(near(node_field(use("fitted"), "x", builder.number(0)), builder.number(50), 1.0)),
+            kit.check(near(node_field(use("fitted"), "y", builder.number(0)), builder.number(0), 1.0)),
+            spline_call("spline_prepare", use("fitted"), use("segments")),
+            kit.check(near(spline_call("spline_length", use("segments")), builder.number(math.pi * 25), 2.0)),
+            spline_call("spline_sample", use("fitted"), use("segments"), kit.f64(2), use("samples")),
             builder.let("worst", kit.f64(0)),
             kit.for_(
                 "i",
                 kit.num(0, "t_usize"),
-                count(use("smp")),
+                count(use("samples")),
                 "circle",
                 builder.let(
-                    "off",
+                    "offset",
                     kit.fabs(
                         kit.sub(
                             kit.lib(
                                 "math",
                                 "m_hypot",
-                                field_of(use("smp"), "x", use("i")),
-                                field_of(use("smp"), "y", use("i")),
+                                field_of(use("samples"), "x", use("i")),
+                                field_of(use("samples"), "y", use("i")),
                             ),
                             builder.number(50),
                         )
                     ),
                 ),
-                kit.if_(kit.gt(use("off"), use("worst")), builder.module_builder.set(use("worst"), use("off"))),
+                kit.if_(kit.gt(use("offset"), use("worst")), builder.module_builder.set(use("worst"), use("offset"))),
             ),
             kit.check(kit.lt(use("worst"), builder.number(0.3))),
-            builder.let("mid", kit.div(count(use("smp")), builder.number(2))),
+            builder.let("mid", kit.div(count(use("samples")), builder.number(2))),
             kit.check(
                 near(
-                    sample_channel_at(kit, builder, use("smp"), use("mid"), builder.number(0)), builder.number(0.5), 0.1
+                    sample_channel_at(kit, builder, use("samples"), use("mid"), builder.number(0)),
+                    builder.number(0.5),
+                    0.1,
                 )
             ),
             kit.check(
                 near(
-                    sample_channel_at(kit, builder, use("smp"), use("mid"), builder.number(1)),
+                    sample_channel_at(kit, builder, use("samples"), use("mid"), builder.number(1)),
                     builder.number(math.pi * 25),
                     3.0,
                 )

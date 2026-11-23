@@ -1,11 +1,11 @@
 """editor-mem.atz: raw memory for the editor protocol's buffers the ide hands over and takes back (llvm target;
-dependencies): `mem_alloc(n)` is a pointer to `n` zeroed bytes (libc's `calloc`; an allocation that fails traps),
-`mem_free(a)` frees one.
+dependencies): `memory_allocate(size)` is a pointer to `size` zeroed bytes (libc's `calloc`; an allocation that fails
+traps), `memory_free(pointer)` frees one.
 
 This is a declared sys layer (registry.py `SYS_IMPORTERS`), the editor protocol's raw-buffer boundary: the ide host
-(merman, in JavaScript) calls the module's `alloc(n)` export, writes bytes into the module's memory at the pointer and
-hands it back in a later call (`on_doc`, `on_level`, `on_fs`), so the buffer is raw across calls on the host's side and
-no owned value can hold it for the host; the module side copies it into its own `bytes` and frees it at once (app.py
+(merman, in JavaScript) calls the module's `alloc(size)` export, writes bytes into the module's memory at the pointer
+and hands it back in a later call (`on_doc`, `on_level`, `on_fs`), so the buffer is raw across calls on the host's side
+and no owned value can hold it for the host; the module side copies it into its own `bytes` and frees it at once (app.py
 `host_text`). Every editor and editor test that hands raw buffers across this boundary does so through these two
 functions alone; scratch memory inside a module is an owned vec or box, never this."""
 
@@ -14,7 +14,7 @@ from ..llvm.kit import Kit, library
 
 FILE = "editor-mem.atz"
 
-EXPORTS = ["mem_alloc", "mem_free"]
+EXPORTS = ["memory_allocate", "memory_free"]
 
 
 def module(builder):
@@ -24,15 +24,15 @@ def module(builder):
     statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     kit.dep(
         statements,
-        "mem_alloc",
-        ["n"],
+        "memory_allocate",
+        ["size"],
         ["t_usize"],
         "t_pu8",
         kit.ret(
             kit.cast(
                 tm.allocate_or_trap(
                     builder,
-                    kit.lib("libc", "calloc", builder.use("n"), kit.num(1, "t_usize")),
+                    kit.lib("libc", "calloc", builder.use("size"), kit.num(1, "t_usize")),
                     kit.lof("llvm", "ptr_to_int"),
                     kit.lo("t_isize"),
                     kit.trap(),
@@ -42,6 +42,11 @@ def module(builder):
         ),
     )
     kit.dep(
-        statements, "mem_free", ["a"], ["t_pu8"], "t_void", kit.lib("libc", "free", kit.cast(builder.use("a"), "t_pv"))
+        statements,
+        "memory_free",
+        ["pointer"],
+        ["t_pu8"],
+        "t_void",
+        kit.lib("libc", "free", kit.cast(builder.use("pointer"), "t_pv")),
     )
     return library(builder, statements, [], EXPORTS)

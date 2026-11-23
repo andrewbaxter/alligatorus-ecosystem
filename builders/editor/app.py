@@ -2,22 +2,22 @@
 app on wasm32, its entry `_start` the browser platform layer's `main_fn`), imports merman's host functions and the
 component libraries, and defines the exports merman calls, wired to a document store (editor-state.atz).
 
-The app's state is one owned record (record-llvm.atz): `st` (the store), `root` (the pane's element, owned), then
+The app's state is one owned record (record-llvm.atz): `store` (the store), `root` (the pane's element, owned), then
 the editor's own fields (`fields`: owned component records, widgets, plain values). The module's one global is a
 static block holding an option of that record (none before `_start` and after `stop`); every handler and export
-matches it for its run and sees the app as a mutable borrow (`app.g(name)` is a field's place through it).
+matches it for its run and sees the app as a mutable borrow (`app.field(name)` is a field's place through it).
 `_start(root)` sets up editor-ui.atz in the pane's element, makes the store, runs the editor's `start`
-statements (seeing `root`, an owned `Element`, and `st`), makes the record from the editor's field values, opens the
+statements (seeing `root`, an owned `Element`, and `store`), makes the record from the editor's field values, opens the
 document, hands the frame handler to editor-ui's frame state and requests the first frame; `stop` clears the frame
 handler, runs the editor's `stop` code and drops the record by assigning the global `none` (every listener,
 element, closure and component with it, the store last); `on_doc` loads the document and
 `on_level` applies an undo level, then run the editor's `sync` code (which reads the store's changed lists);
-`doc_ptr` copies the serialized document into the record's own `doc_out` (the copy merman reads: the store's own
+`doc_ptr` copies the serialized document into the record's own `document_copy` (the copy merman reads: the store's own
 bytes stay behind its guard and may change while the host holds the address) and is its address, `doc_len` that copy's
 length (merman calls `doc_ptr` first); `alloc` hands merman zeroed memory (freed after the store copied what was
-delivered); `on_fs(req, status, ptr, len)` runs the editor's `fs` code (seeing `req`, the request as the `fs_req`
-enumeration `requests` declares, and `status`, an `fs_status`: `ok` or `failed`, both converted once here from the
-protocol's integers). The record drops its fields in their order, so a
+delivered); `on_fs(req, status, ptr, len)` runs the editor's `file_reply` code (seeing `request`, the request as the
+`file_request` enumeration `requests` declares, and `status`, a `file_status`: `ok` or `failed`, both converted once
+here from the protocol's integers). The record drops its fields in their order, so a
 listener comes before the element it is on (its drop removes it from the element), and a component before what it
 borrows.
 
@@ -28,9 +28,9 @@ A component taking a child interface (iface-llvm.atz; editor-canvas.atz's `cv_ch
 the app's implementation: `app.implement(name, iface, methods)` defines one dependency per method over the
 cell's address (a plain pointer: the interface values own nothing, the app being the module's) and
 `app.child(name)` (staged) is the interface value over it. Staged code reaches the store as
-`app.st()` and commits a change with `app.commit()` (an undo level when anything changed). Module-level texts
-(`app.text(name, text)`) are `str` values in staged code (`app.s(name)`) or (ptr(u8), usize) pairs (`app.ts(name)`);
-`app.let(name, expr)` binds another module-level constant the staged code lowers.
+`app.store()` and commits a change with `app.commit()` (an undo level when anything changed). Module-level texts
+(`app.text(name, text)`) are `str` values in staged code (`app.string(name)`) or (ptr(u8), usize) pairs
+(`app.text_arguments(name)`); `app.let(name, expr)` binds another module-level constant the staged code lowers.
 
 The module is one level: the types, the libraries' types and the app record, the host imports, the cell, the texts,
 the closures, the method dependencies and the interface implementations (an implementation before the closures
@@ -51,7 +51,7 @@ HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
 
 LIBRARIES = [
     ("math", math_llvm.FILE),
-    ("mem", editor_mem.FILE),
+    ("memory", editor_mem.FILE),
     ("json", editor_json.FILE),
     ("state", editor_state.FILE),
     ("ui", editor_ui.FILE),
@@ -60,14 +60,14 @@ LIBRARIES = [
 ]
 
 FUNCTION_TYPES = {
-    "fn_void_t": ([], "t_void"),
+    "function_void_type": ([], "t_void"),
     # the protocol's byte counts are `usize` (the triple's: wasm32's u32)
-    "fn_alloc_t": (["t_usize"], "t_pu8"),
-    "fn_ret_ptr_t": ([], "t_pu8"),
-    "fn_ret_len_t": ([], "t_usize"),
-    "fn_doc_t": (["t_pu8", "t_usize"], "t_void"),
-    "fn_level_t": (["t_pu8", "t_usize", "t_i32"], "t_void"),
-    "fn_fs_t": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
+    "function_allocate_type": (["t_usize"], "t_pu8"),
+    "function_return_pointer_type": ([], "t_pu8"),
+    "function_return_length_type": ([], "t_usize"),
+    "function_document_type": (["t_pu8", "t_usize"], "t_void"),
+    "function_level_type": (["t_pu8", "t_usize", "t_i32"], "t_void"),
+    "function_file_type": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
 }
 
 # The editor-ui and editor-types names the app and its code bind by name.
@@ -76,8 +76,8 @@ TYPES_NAMES = [n for n in editor_types.EXPORTS if n not in UI_TYPES]
 # The record's own fields before the editor's: the root element and the document's copy for merman (`doc_ptr`);
 # the handlers follow the editor's fields (whose listeners borrow them), and the store comes last (the components
 # borrow it).
-OWN_FIELDS = [("root", "el_t"), ("doc_out", "bytes_t")]
-STORE_FIELD = ("st", "state.st_t")
+OWN_FIELDS = [("root", "element_type"), ("document_copy", "bytes_type")]
+STORE_FIELD = ("store", "state.store_type")
 
 
 class App:
@@ -104,13 +104,15 @@ class App:
         kit.bind(statements)
         statements.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
         statements.append(platform_let(builder))
-        statements.append(builder.let("m", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+        statements.append(
+            builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple()))
+        )
         statements.append(builder.let("editor", builder.import_local("editor", EDITOR_FILE)))
         for name, (parameters, result) in FUNCTION_TYPES.items():
             statements.append(builder.let(name, kit.fn_t(parameters, result)))
         for name in HOST:
             statements.append(
-                builder.let(name + "_t", builder.field(builder.field(builder.use("editor"), "fn_types"), name))
+                builder.let(name + "_type", builder.field(builder.field(builder.use("editor"), "function_types"), name))
             )
         statements.append(builder.let("record", builder.import_local("record", record_lib.FILE)))
         statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE)))
@@ -121,14 +123,14 @@ class App:
         for type_name in TYPES_NAMES:
             statements.append(builder.let(type_name, builder.field(builder.use("types"), type_name)))
         statements.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
-        statements.append(builder.let("iface", builder.import_local("iface", iface_lib.FILE)))
+        statements.append(builder.let("interface", builder.import_local("interface", iface_lib.FILE)))
         # the file protocol's status (`on_fs`)
-        component.enum(builder, statements, "fs_status", ["ok", "failed"])
+        component.enum(builder, statements, "file_status", ["ok", "failed"])
         # `_start` takes the pane's element owned.
-        statements.append(builder.let("fn_start_t", kit.fn_t(["el_t"], "t_void")))
+        statements.append(builder.let("function_start_type", kit.fn_t(["element_type"], "t_void")))
         self.statements = statements
-        self.text("app_doc_name", doc_name)
-        self.text("app_doc_key", doc_key)
+        self.text("app_document_name", doc_name)
+        self.text("app_document_key", doc_key)
 
     def _type(self, type_):
         """A type by its binding name at the level it is used (`t_i32`, an editor-ui type, or `lib.name`)."""
@@ -140,7 +142,7 @@ class App:
 
     def _module(self):
         """The module's statements so far with the app record (whose fields are known once the handlers are), the
-        host imports, the app cell and the editor's own module-level statements (`pre`).
+        host imports, the app cell and the editor's own module-level statements (`module_statements`).
         """
         builder = self.builder
         statements = self.statements
@@ -148,7 +150,7 @@ class App:
         record_fields = OWN_FIELDS + self.fields + [STORE_FIELD]
         statements.append(
             builder.let(
-                "app_r",
+                "app_definition",
                 builder.call(
                     builder.field(builder.use("record"), "type"),
                     builder.record(
@@ -160,9 +162,11 @@ class App:
                 ),
             )
         )
-        for part in ["t", "new", "ref", "mut"]:
+        for part in ["type", "new", "ref", "mut"]:
             statements.append(
-                builder.let("app_" + part, builder.field(builder.use("app_r"), "type" if part == "t" else part))
+                builder.let(
+                    "app_" + part, builder.field(builder.use("app_definition"), "type" if part == "type" else part)
+                )
             )
         statements.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
         for name in HOST:
@@ -174,7 +178,7 @@ class App:
                         builder.record(
                             entry("module", builder.field(builder.use("editor"), "module")),
                             entry("name", builder.string(name)),
-                            entry("ty", builder.use(name + "_t")),
+                            entry("ty", builder.use(name + "_type")),
                         ),
                     ),
                 )
@@ -182,28 +186,36 @@ class App:
         # The one global: a static block holding an option of the owned app record (none until `_start`, none again
         # after `stop`: assigning it drops the app); every handler and export matches it for its run.
         statements.append(
-            builder.let("app_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("app_t")))
+            builder.let(
+                "app_option_definition",
+                builder.call(builder.field(builder.use("option"), "type"), builder.use("app_type")),
+            )
         )
-        for part, key in [("t", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
-            statements.append(builder.let("app_opt_" + part, builder.field(builder.use("app_opt_r"), key)))
+        for part, key in [("type", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
+            statements.append(
+                builder.let("app_option_" + part, builder.field(builder.use("app_option_definition"), key))
+            )
         statements.append(
             builder.let(
-                "cell_s",
+                "cell_struct",
                 builder.call(
-                    builder.field(builder.use("llvm"), "record"), builder.record(entry("app", builder.use("app_opt_t")))
+                    builder.field(builder.use("llvm"), "record"),
+                    builder.record(entry("app", builder.use("app_option_type"))),
                 ),
             )
         )
         statements.append(
-            builder.let("cell_lay", builder.call(builder.field(builder.use("record"), "over"), builder.use("cell_s")))
+            builder.let(
+                "cell_layout", builder.call(builder.field(builder.use("record"), "over"), builder.use("cell_struct"))
+            )
         )
-        statements.append(builder.let("cell_raw", builder.field(builder.use("cell_lay"), "raw")))
+        statements.append(builder.let("cell_raw", builder.field(builder.use("cell_layout"), "raw")))
         statements.append(
             builder.let(
                 "app_cell",
                 builder.call(
                     builder.field(builder.use("llvm"), "alloc_dep"),
-                    builder.record(entry("name", builder.string("app_cell")), entry("ty", builder.use("cell_s"))),
+                    builder.record(entry("name", builder.string("app_cell")), entry("ty", builder.use("cell_struct"))),
                 ),
             )
         )
@@ -228,33 +240,34 @@ class App:
         component.enum(self.builder, self.module_statements, name, variants)
 
     def requests(self, file_requests):
-        """The editor's file requests, `reqs` a list of (name, protocol tag): the enumeration `fs_req` of the names;
-        `fs_req_tag(name)` is a request's tag for `fs_write`, and `fs` (`finish`) sees the request as `req`.
+        """The editor's file requests, `file_requests` a list of (name, protocol tag): the enumeration `file_request` of
+        the names; `file_request_tag(name)` is a request's tag for `fs_write`, and `file_reply` (`finish`) sees the
+        request as `request`.
         """
         self.file_requests = list(file_requests)
-        self.enum("fs_req", [name for name, _ in self.file_requests])
+        self.enum("file_request", [name for name, _ in self.file_requests])
 
     def file_request_tag(self, name):
         """The protocol tag of the request `name`, in staged code."""
         return self.kit.i32(dict(self.file_requests)[name])
 
     def file_request_of(self, tag):
-        """Statements binding `req` to the request of the protocol tag `tag` (another tag traps: the host echoes
+        """Statements binding `request` to the request of the protocol tag `tag` (another tag traps: the host echoes
         what `fs_write` was given)."""
         builder = self.builder
         kit = self.kit
         known = kit.b(False)
         for _, request_tag in self.file_requests:
             known = kit.or_(known, kit.eq(tag, builder.number(request_tag)))
-        out = component.constant(builder, kit, "fs_req", self.file_requests[-1][0])
+        out = component.constant(builder, kit, "file_request", self.file_requests[-1][0])
         for name, request_tag in reversed(self.file_requests[:-1]):
             out = kit.if_else(
-                kit.eq(tag, builder.number(request_tag)), component.constant(builder, kit, "fs_req", name), out
+                kit.eq(tag, builder.number(request_tag)), component.constant(builder, kit, "file_request", name), out
             )
-        return [kit.if_(kit.not_(known), component.trap(builder)), builder.let("req", out)]
+        return [kit.if_(kit.not_(known), component.trap(builder)), builder.let("request", out)]
 
     def implement(self, name, interface, methods):
-        """The app's implementation `name` of the interface `iface` (its declared type, a `lib.name` binding):
+        """The app's implementation `name` of the interface `interface` (its declared type, a `lib.name` binding):
         `methods` lists (method, parameter name, parameter type, body) for every method (results void); each is a
         dependency `<name>_<method>(self, param)` over the cell handle, its body seeing the parameter under its name.
         `child(name)` is the owned interface value."""
@@ -276,7 +289,7 @@ class App:
                 name + "_upcast",
                 builder.field(
                     builder.call(
-                        builder.field(use("iface"), "impl"),
+                        builder.field(use("interface"), "impl"),
                         builder.record(
                             entry("iface", self._type(interface)),
                             # over the cell's address: the implementations own nothing (the app is the cell's)
@@ -305,7 +318,7 @@ class App:
             builder.call(
                 builder.field(builder.use("wasm32"), "export_host_fn"),
                 builder.record(
-                    entry("mod", builder.use("m")),
+                    entry("mod", builder.use("llvm_module")),
                     entry("name", builder.string(name)),
                     *self._function_fields(parameters, function_type, body_),
                 ),
@@ -319,7 +332,7 @@ class App:
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", builder.use("m")), *self._function_fields(parameters, function_type, body_)
+                    entry("mod", builder.use("llvm_module")), *self._function_fields(parameters, function_type, body_)
                 ),
             )
         )
@@ -333,14 +346,14 @@ class App:
         ]
 
     def closure(self, name, callable_type, param, body_, owned):
-        """A closure `name` without captures of the signature `callable_t`, its body seeing the argument as
-        `param` (moved into it when `owned`; labeled `fn`: kit.ret); `cb(name)` is its callable.
+        """A closure `name` without captures of the signature `callable_type`, its body seeing the argument as
+        `param` (moved into it when `owned`; labeled `fn`: kit.ret); `closure(name)` is its callable.
         """
         builder = self.builder
         argument = self.kit.m(builder.use("arg"), "move", builder.tuple()) if owned else builder.use("arg")
         self.module_statements.append(
             builder.let(
-                name + "_cb",
+                name + "_closure",
                 builder.field(
                     builder.call(
                         builder.field(builder.use("closure"), "new"),
@@ -363,18 +376,18 @@ class App:
             )
         )
 
-    def event(self, name, body_, callable_type="ev_cb_t"):
+    def event(self, name, body_, callable_type="event_callable_type"):
         """A handler `name` a control or component calls with the owned event (released when the handler returns),
-        which `body_` sees as `ev` (its reference: a raw handle of the event's interface, an `Event` for
-        editor-ui's `ev_cb_t`, a `KeyboardEvent` for `key_cb_t`, ...: `callable_t` the handler's callable);
-        `handler(name)` makes its closures.
+        which `body_` sees as `event` (its reference: a raw handle of the event's interface, an `Event` for
+        editor-ui's `event_callable_type`, a `KeyboardEvent` for `key_callable_type`, ...: `callable_type` the handler's
+        callable); `handler(name)` makes its closures.
         """
-        self.closure(name, callable_type, "ev", body_, True)
+        self.closure(name, callable_type, "event", body_, True)
 
     def handler(self, name):
         """A fresh owned closure of the handler `name` (`event`), for a control or a component."""
         builder = self.builder
-        return builder.call(self.kit.lo(name + "_cb"), builder.record())
+        return builder.call(self.kit.lo(name + "_closure"), builder.record())
 
     def frame(self, body_):
         """The handler `frame(time)` run on each animation frame editor-ui.atz was asked for (`invalidate`: every
@@ -382,14 +395,16 @@ class App:
         `stop`."""
         builder = self.builder
         self.has_frame = True
-        self.closure("frame", "frame_cb_t", "time", builder.sequence(self.ui_call("frame_begin"), body_), False)
+        self.closure(
+            "frame", "frame_callable_type", "time", builder.sequence(self.ui_call("frame_begin"), body_), False
+        )
 
     def finish(self, start, fields, sync, file_reply, stop):
         """Defines the protocol's exports around the editor's code and returns the module's top level: `start`
-        (statements seeing `root`, the owned `Element` binding `_start` received, and `st`)
+        (statements seeing `root`, the owned `Element` binding `_start` received, and `store`)
         runs before the record is made from `fields` (name → value, owned ones moved: `v.move()`), then the
-        document opens and the first frame runs; `sync` and `fs` (seeing `req`, `status`, `ptr`, `len`) as the
-        protocol says; `stop` runs before the record is dropped."""
+        document opens and the first frame runs; `sync` and `file_reply` (seeing `request`, `status`, `pointer`,
+        `length`) as the protocol says; `stop` runs before the record is dropped."""
         builder = self.builder
         kit = self.kit
         use = builder.use
@@ -398,22 +413,22 @@ class App:
         fin = self._module()
         self.top_level = fin
         own_values = [
-            entry("st", kit.m(use("st"), "move", builder.tuple())),
+            entry("store", kit.m(use("store"), "move", builder.tuple())),
             entry("root", kit.m(use("root"), "move", builder.tuple())),
-            entry("doc_out", kit.call("bytes_new", builder.tuple())),
+            entry("document_copy", kit.call("bytes_new", builder.tuple())),
         ]
         self.entry(
-            ["r"],
-            "fn_start_t",
+            ["root_handle"],
+            "function_start_type",
             builder.sequence(
-                builder.let("root", kit.m(use("r"), "move", builder.tuple())),
+                builder.let("root", kit.m(use("root_handle"), "move", builder.tuple())),
                 self.ui_call("init", use("root")),
-                builder.let("st", kit.lib("state", "st_new")),
-                builder.let("frame_v", builder.call(kit.lo("frame_cb"), builder.record())),
+                builder.let("store", kit.lib("state", "store_new")),
+                builder.let("frame_closure_value", builder.call(kit.lo("frame_closure"), builder.record())),
                 # the editor's statements, in this scope: their bindings are the record's field values
                 *(start["variant"]["seq"] if "seq" in start["variant"] else [start]),
                 builder.let(
-                    "a",
+                    "app_record",
                     kit.call(
                         "app_new",
                         builder.record(
@@ -422,49 +437,56 @@ class App:
                         ),
                     ),
                 ),
-                kit.set(self.cell(), kit.call("app_opt_some", kit.m(use("a"), "move", builder.tuple()))),
-                kit.call("doc_open", *self.text_arguments("app_doc_name"), *self.text_arguments("app_doc_key")),
+                kit.set(self.cell(), kit.call("app_option_some", kit.m(use("app_record"), "move", builder.tuple()))),
+                kit.call(
+                    "doc_open", *self.text_arguments("app_document_name"), *self.text_arguments("app_document_key")
+                ),
                 # the frame handler, owned by editor-ui's frame state until `stop`
-                self.ui_call("frame_set", kit.m(use("frame_v"), "move", builder.tuple())),
+                self.ui_call("frame_set", kit.m(use("frame_closure_value"), "move", builder.tuple())),
                 self.ui_call("invalidate"),
             ),
         )
         self._export(
             "stop",
             [],
-            "fn_void_t",
+            "function_void_type",
             builder.sequence(
                 self.ui_call("frame_clear"),
                 self.with_app(stop),
                 # the app drops with the value the cell held
-                kit.set(self.cell(), kit.call("app_opt_none")),
+                kit.set(self.cell(), kit.call("app_option_none")),
             ),
         )
-        self._export("alloc", ["n"], "fn_alloc_t", builder.return_(kit.lib("mem", "mem_alloc", use("n"))))
+        self._export(
+            "alloc",
+            ["size"],
+            "function_allocate_type",
+            builder.return_(kit.lib("memory", "memory_allocate", use("size"))),
+        )
         self._export(
             "doc_ptr",
             [],
-            "fn_ret_ptr_t",
+            "function_return_pointer_type",
             self.with_app(
-                kit.set(self.field("doc_out"), kit.lib("state", "st_doc", self.store())),
-                kit.ret(kit.val(builder.field(kit.bytes_str(self.field("doc_out")), "data"), "t_pu8")),
+                kit.set(self.field("document_copy"), kit.lib("state", "store_document", self.store())),
+                kit.ret(kit.val(builder.field(kit.bytes_str(self.field("document_copy")), "data"), "t_pu8")),
             ),
         )
         self._export(
             "doc_len",
             [],
-            "fn_ret_len_t",
-            self.with_app(kit.ret(kit.val(builder.field(self.field("doc_out"), "len"), "t_usize"))),
+            "function_return_length_type",
+            self.with_app(kit.ret(kit.val(builder.field(self.field("document_copy"), "len"), "t_usize"))),
         )
         self._export(
             "on_doc",
-            ["ptr", "len"],
-            "fn_doc_t",
+            ["pointer", "length"],
+            "function_document_type",
             self.with_app(
                 *self.host_text("text"),
                 kit.lib(
                     "state",
-                    "st_load",
+                    "store_load",
                     self.store(),
                     use("text"),
                 ),
@@ -474,13 +496,13 @@ class App:
         )
         self._export(
             "on_level",
-            ["ptr", "len", "redo"],
-            "fn_level_t",
+            ["pointer", "length", "redo"],
+            "function_level_type",
             self.with_app(
                 *self.host_text("text"),
                 kit.lib(
                     "state",
-                    "st_level",
+                    "store_level",
                     self.store(),
                     use("text"),
                     kit.ne(use("redo"), builder.number(0)),
@@ -491,13 +513,13 @@ class App:
         )
         self._export(
             "on_fs",
-            ["req_tag", "status_i", "ptr", "len"],
-            "fn_fs_t",
+            ["request_tag", "status_integer", "pointer", "length"],
+            "function_file_type",
             self.with_app(
-                *self.file_status_of(use("status_i")),
-                *(self.file_request_of(use("req_tag")) if self.file_requests else []),
+                *self.file_status_of(use("status_integer")),
+                *(self.file_request_of(use("request_tag")) if self.file_requests else []),
                 file_reply,
-                kit.if_(kit.not_(kit.is_null(use("ptr"))), kit.lib("mem", "mem_free", use("ptr"))),
+                kit.if_(kit.not_(kit.is_null(use("pointer"))), kit.lib("memory", "memory_free", use("pointer"))),
                 self.ui_call("invalidate"),
             ),
         )
@@ -507,7 +529,7 @@ class App:
             builder.return_(
                 builder.call(
                     builder.field(builder.use("editor"), "build"),
-                    tm.module_must(builder, builder.call_method_no_argument(builder.use("m"), "render")),
+                    tm.module_must(builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")),
                 )
             )
         )
@@ -516,23 +538,23 @@ class App:
     # --- staged ---
 
     def host_text(self, name):
-        """Statements binding `name` to new `bytes` holding the host's buffer `ptr` of `len` bytes (copied), then
+        """Statements binding `name` to new `bytes` holding the host's buffer `pointer` of `length` bytes (copied), then
         freeing the buffer (the protocol hands it over)."""
         builder, kit = self.builder, self.kit
         return [
             builder.let(name, kit.call("bytes_new", builder.tuple())),
-            kit.m(builder.use(name), "extend", kit.str_of(builder.use("ptr"), builder.use("len"))),
-            kit.lib("mem", "mem_free", builder.use("ptr")),
+            kit.m(builder.use(name), "extend", kit.str_of(builder.use("pointer"), builder.use("length"))),
+            kit.lib("memory", "memory_free", builder.use("pointer")),
         ]
 
     def file_status_of(self, status_integer):
-        """Statements binding `status` to the `fs_status` of the protocol's integer `status_i` (another value traps:
-        the host's contract)."""
+        """Statements binding `status` to the `file_status` of the protocol's integer `status_integer` (another value
+        traps: the host's contract)."""
         builder = self.builder
         kit = self.kit
 
         def status_constant(variant):
-            return component.constant(builder, kit, "fs_status", variant)
+            return component.constant(builder, kit, "file_status", variant)
 
         return [
             kit.if_(
@@ -553,7 +575,7 @@ class App:
         return self.builder.field(self.builder.module_builder.as_(kit.gptr("app_cell"), kit.lo("cell_raw")), "app")
 
     def with_app(self, *body):
-        """A statement running `body` with the app record borrowed mutably as `__app` (`g`): a handler's or an
+        """A statement running `body` with the app record borrowed mutably as `__app` (`field`): a handler's or an
         export's run; no app (before `_start`, after `stop`) traps."""
         builder = self.builder
         return builder.match_of(
@@ -569,7 +591,7 @@ class App:
         return self.builder.field(self.builder.use("__app"), name)
 
     def store(self):
-        return self.field("st")
+        return self.field("store")
 
     def child(self, name):
         """The owned interface value of the implementation `name` (`implement`) over the app's cell handle, for the
@@ -596,7 +618,7 @@ class App:
         kit = self.kit
         use = builder.use
         return kit.if_(
-            kit.lib("state", "st_commit", self.store()),
-            builder.let("level", kit.lib("state", "st_level_text", self.store())),
+            kit.lib("state", "store_commit", self.store()),
+            builder.let("level", kit.lib("state", "store_level_text", self.store())),
             kit.call("doc_edit", *kit.sargs(kit.bytes_str(use("level")))),
         )

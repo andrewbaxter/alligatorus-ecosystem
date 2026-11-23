@@ -33,10 +33,10 @@ def module(builder):
             return check_utf8(kit, builder, buffer, expected)
 
         def write_piece(piece, *arguments):
-            return json_call("jw_" + piece, use("w"), *arguments)
+            return json_call("json_writer_" + piece, use("writer"), *arguments)
 
         def text_bytes(name, content):
-            """Statements binding `name` to new `bytes` holding the constant text `t`."""
+            """Statements binding `name` to new `bytes` holding the constant text `content`."""
             return [
                 builder.let(name, kit.call("bytes_new", builder.tuple())),
                 kit.m(use(name), "extend", text(content)),
@@ -45,19 +45,19 @@ def module(builder):
         def event_is(kind, inner=None):
             """1 when the parser's next event is `kind` (and `inner(payload)` holds, when given)."""
             return builder.match_of(
-                next_event(kit, builder, use("p")),
-                "ev",
+                next_event(kit, builder, use("parser")),
+                "event",
                 kit.i32(0),
                 entry(
                     kind,
-                    kit.if_else(inner(use("ev")), kit.i32(1), kit.i32(0)) if inner else kit.i32(1),
+                    kit.if_else(inner(use("event")), kit.i32(1), kit.i32(0)) if inner else kit.i32(1),
                 ),
             )
 
         return [
-            builder.let("w", json_call("jw_new", kit.call("bytes_new", builder.tuple()))),
+            builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
             write_piece("object_begin"),
-            json_call("jw_key_int", use("w"), kit.i32(7)),
+            json_call("json_writer_key_int", use("writer"), kit.i32(7)),
             write_piece("array_begin"),
             write_piece("int", kit.i32(1)),
             write_piece("int", kit.i32(-20)),
@@ -68,31 +68,33 @@ def module(builder):
             write_piece("key", text("x")),
             write_piece("null"),
             write_piece("key", text("y")),
-            *text_bytes("tt", "true"),
-            json_call("jw_text", use("w"), use("tt")),
+            *text_bytes("true_text", "true"),
+            json_call("json_writer_text", use("writer"), use("true_text")),
             write_piece("object_end"),
             write_piece("object_end"),
-            builder.let("buf", json_call("jw_into", use("w"))),
-            *same(use("buf"), WRITTEN),
+            builder.let("buffer", json_call("json_writer_into", use("writer"))),
+            *same(use("buffer"), WRITTEN),
             # read back: the events in order
-            builder.let("p", json_call("jp_new", use("buf"))),
+            builder.let("parser", json_call("json_parser_new", use("buffer"))),
             kit.check(kit.ne(event_is("object_begin"), builder.number(0))),
             kit.check(
                 kit.ne(
-                    event_is("key", lambda payload: kit.eq(json_call("jr_int", payload), builder.number(7))),
+                    event_is("key", lambda payload: kit.eq(json_call("json_read_int", payload), builder.number(7))),
                     builder.number(0),
                 )
             ),
             kit.check(kit.ne(event_is("array_begin"), builder.number(0))),
             kit.check(
                 kit.ne(
-                    event_is("number", lambda payload: kit.eq(json_call("jr_int", payload), builder.number(1))),
+                    event_is("number", lambda payload: kit.eq(json_call("json_read_int", payload), builder.number(1))),
                     builder.number(0),
                 )
             ),
             kit.check(
                 kit.ne(
-                    event_is("number", lambda payload: kit.eq(json_call("jr_int", payload), builder.number(-20))),
+                    event_is(
+                        "number", lambda payload: kit.eq(json_call("json_read_int", payload), builder.number(-20))
+                    ),
                     builder.number(0),
                 )
             ),
@@ -110,15 +112,15 @@ def module(builder):
                 )
             ),
             # the inner object copied out as text, then the document ends
-            builder.let("inner", json_call("jp_value", use("p"))),
+            builder.let("inner", json_call("json_parser_value", use("parser"))),
             *same(use("inner"), INNER),
             kit.check(kit.ne(event_is("object_end"), builder.number(0))),
             kit.check(kit.ne(event_is("end"), builder.number(0))),
             # a value skipped: the array of the second parse, then the key after it
-            builder.let("p", json_call("jp_new", use("buf"))),
+            builder.let("parser", json_call("json_parser_new", use("buffer"))),
             kit.check(kit.ne(event_is("object_begin"), builder.number(0))),
             kit.check(kit.ne(event_is("key"), builder.number(0))),
-            json_call("jp_skip", use("p")),
+            json_call("json_parser_skip", use("parser")),
             kit.check(
                 kit.ne(
                     event_is("key", lambda payload: kit.eq(byte(payload, builder.number(0)), builder.number(ord("k")))),
@@ -126,20 +128,20 @@ def module(builder):
                 )
             ),
             # null (nothing) or a value
-            *text_bytes("ti", INNER),
-            builder.let("p", json_call("jp_new", use("ti"))),
+            *text_bytes("inner_text", INNER),
+            builder.let("parser", json_call("json_parser_new", use("inner_text"))),
             kit.check(kit.ne(event_is("object_begin"), builder.number(0))),
             kit.check(kit.ne(event_is("key"), builder.number(0))),
-            builder.let("none_v", json_call("jp_value_or_null", use("p"))),
-            kit.check(kit.eq(builder.field(use("none_v"), "len"), builder.number(0))),
+            builder.let("none_value", json_call("json_parser_value_or_null", use("parser"))),
+            kit.check(kit.eq(builder.field(use("none_value"), "len"), builder.number(0))),
             kit.check(kit.ne(event_is("key"), builder.number(0))),
-            builder.let("some_v", json_call("jp_value_or_null", use("p"))),
-            *same(use("some_v"), "true"),
-            kit.check(json_call("jr_bool", use("some_v"))),
+            builder.let("some_value", json_call("json_parser_value_or_null", use("parser"))),
+            *same(use("some_value"), "true"),
+            kit.check(json_call("json_read_bool", use("some_value"))),
             # a text copied back in through a writer
-            builder.let("w2", json_call("jw_new", kit.call("bytes_new", builder.tuple()))),
-            json_call("jw_text", use("w2"), use("buf")),
-            *same(editor_json.written(builder, use("w2")), WRITTEN),
+            builder.let("second_writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("json_writer_text", use("second_writer"), use("buffer")),
+            *same(editor_json.written(builder, use("second_writer")), WRITTEN),
         ]
 
     return wasi_test.module(builder, [("json", editor_json.FILE)], checks)

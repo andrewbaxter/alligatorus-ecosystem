@@ -10,8 +10,8 @@ from ..numeric.text_test_llvm import app_main, line
 
 
 def module(builder, imports, checks):
-    """`imports`: (binding, file) pairs; `checks(k)`: the list of statements, using `check(cond)` from the kit
-    (`k.check`), `str_const(text)` (the constant text as a `str`) and `print(value)` (an i32 and a newline on
+    """`imports`: (binding, file) pairs; `checks(kit)`: the list of statements, using `check(condition)` from the kit
+    (`kit.check`), `str_const(text)` (the constant text as a `str`) and `print(value)` (an i32 and a newline on
     stdout, for looking at values while a test is being written)."""
     kit = Kit(builder)
     top = []
@@ -34,7 +34,7 @@ def module(builder, imports, checks):
             kit.lib(
                 "text",
                 "int_text",
-                kit.mut(use("print_buf"), "bytes"),
+                kit.mut(use("print_buffer"), "bytes"),
                 builder.module_builder.as_(value, kit.lo("t_i32")),
             ),
         )
@@ -50,7 +50,7 @@ def module(builder, imports, checks):
     kit.print = print_
     kit.str_const = str_const
     body = [
-        builder.let("print_buf", kit.call("bytes_new", builder.tuple())),
+        builder.let("print_buffer", kit.call("bytes_new", builder.tuple())),
         builder.let("fail", kit.i32(0)),
         *checks(kit),
         kit.if_(

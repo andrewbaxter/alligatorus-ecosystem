@@ -44,7 +44,7 @@ def module(builder):
             return kit.lib("spline", function, *arguments)
 
         def node_field(spline, name, i):
-            """The field `name` of node `i` of the spline `sp`."""
+            """The field `name` of node `i` of the spline `spline`."""
             node = builder.module_builder.as_(
                 kit.m(builder.field(spline, "nodes"), "at", i),
                 builder.lower(builder.field(builder.use("spline"), "node_mut")),
@@ -52,48 +52,51 @@ def module(builder):
             return builder.field(node, name)
 
         def stroke(name, points):
-            """Statements binding `name` to an owned samples record of the line through `pts`, sampled a quarter
+            """Statements binding `name` to an owned samples record of the line through `points`, sampled a quarter
             millimetre apart."""
-            out = [builder.let(name + "_n", spline_call("sp_new", builder.number(0)))]
+            out = [builder.let(name + "_spline", spline_call("spline_new", builder.number(0)))]
             for i, (point_x, point_y) in enumerate(points):
                 out += [
-                    builder.let("nd", spline_call("sp_push", use(name + "_n"))),
-                    kit.set(node_field(use(name + "_n"), "x", use("nd")), kit.f64(point_x)),
-                    kit.set(node_field(use(name + "_n"), "y", use("nd")), kit.f64(point_y)),
-                    kit.set(node_field(use(name + "_n"), "t", use("nd")), kit.f64(i * 1000.0)),
+                    builder.let("node", spline_call("spline_push", use(name + "_spline"))),
+                    kit.set(node_field(use(name + "_spline"), "x", use("node")), kit.f64(point_x)),
+                    kit.set(node_field(use(name + "_spline"), "y", use("node")), kit.f64(point_y)),
+                    kit.set(node_field(use(name + "_spline"), "t", use("node")), kit.f64(i * 1000.0)),
                 ]
             out += [
-                builder.let(name + "_s", spline_call("segs_new")),
-                spline_call("sp_prepare", use(name + "_n"), use(name + "_s")),
+                builder.let(name + "_segments", spline_call("segments_new")),
+                spline_call("spline_prepare", use(name + "_spline"), use(name + "_segments")),
                 builder.let(name, spline_call("samples_new")),
-                spline_call("sp_sample", use(name + "_n"), use(name + "_s"), kit.f64(0.25), use(name)),
+                spline_call("spline_sample", use(name + "_spline"), use(name + "_segments"), kit.f64(0.25), use(name)),
             ]
             return out
 
         def color_model_constant(name):
             """The color model constant `name` (`rgb` or `km`)."""
-            return builder.call(builder.lower(builder.field(builder.use("color"), "cmodel_" + name)), builder.tuple())
+            return builder.call(
+                builder.lower(builder.field(builder.use("color"), "color_model_" + name)), builder.tuple()
+            )
 
         def paint(model, stroke_name, color):
             """Paints the stroke `stroke_name` (sampled again: the job takes the samples) in `color` (the model
-            `model`, a name) on `img` with a job of its own."""
+            `model`, a name) on `image` with a job of its own."""
             return [
                 builder.let(
-                    "st", builder.call(builder.lower(builder.field(builder.use("color"), "rgbs_new")), builder.tuple())
+                    "stops",
+                    builder.call(builder.lower(builder.field(builder.use("color"), "rgbs_new")), builder.tuple()),
                 ),
                 kit.m(
-                    use("st"),
+                    use("stops"),
                     "push",
                     builder.module_builder.as_(
                         builder.tuple(*[kit.f64(channel) for channel in color]),
-                        builder.lower(builder.field(builder.use("color"), "rgb_t")),
+                        builder.lower(builder.field(builder.use("color"), "rgb_type")),
                     ),
                 ),
                 builder.let("copy", spline_call("samples_new")),
                 spline_call(
-                    "sp_sample",
-                    use(stroke_name + "_n"),
-                    use(stroke_name + "_s"),
+                    "spline_sample",
+                    use(stroke_name + "_spline"),
+                    use(stroke_name + "_segments"),
                     kit.f64(0.25),
                     use("copy"),
                 ),
@@ -101,10 +104,10 @@ def module(builder):
                     "job",
                     kit.lib(
                         "brush",
-                        "br_new",
-                        kit.lib("color", "rc_model", color_model_constant(model)),
+                        "brush_new",
+                        kit.lib("color", "color_new", color_model_constant(model)),
                         use("brush"),
-                        use("st"),
+                        use("stops"),
                     ),
                 ),
                 # the samples as dabs: full pressure, no speed or tilt
@@ -126,8 +129,8 @@ def module(builder):
                                         [
                                             builder.field(kit.m(use("copy"), "at", use("j")), "x"),
                                             builder.field(kit.m(use("copy"), "at", use("j")), "y"),
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "tx"),
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "ty"),
+                                            builder.field(kit.m(use("copy"), "at", use("j")), "tangent_x"),
+                                            builder.field(kit.m(use("copy"), "at", use("j")), "tangent_y"),
                                             kit.f64(1),
                                             kit.f64(0),
                                             kit.f64(0),
@@ -137,20 +140,22 @@ def module(builder):
                                     )
                                 ]
                             ),
-                            builder.lower(builder.field(builder.use("brush"), "dab_t")),
+                            builder.lower(builder.field(builder.use("brush"), "dab_type")),
                         ),
                     ),
                 ),
-                kit.lib("brush", "br_stroke", use("job"), kit.m(use("dabs"), "move", builder.tuple())),
-                kit.lib("brush", "br_start", use("job")),
+                kit.lib("brush", "brush_stroke", use("job"), kit.m(use("dabs"), "move", builder.tuple())),
+                kit.lib("brush", "brush_start", use("job")),
                 kit.check(
-                    kit.eq(kit.lib("brush", "br_step", use("job"), use("img"), builder.number(3)), builder.number(3))
+                    kit.eq(
+                        kit.lib("brush", "brush_step", use("job"), use("image"), builder.number(3)), builder.number(3)
+                    )
                 ),
                 kit.loop(
                     "paint",
                     kit.if_(
                         kit.lt(
-                            kit.lib("brush", "br_step", use("job"), use("img"), builder.number(50)),
+                            kit.lib("brush", "brush_step", use("job"), use("image"), builder.number(50)),
                             builder.number(50),
                         ),
                         kit.brk("paint"),
@@ -159,10 +164,13 @@ def module(builder):
             ]
 
         def rgb_at(pixel_x, pixel_y):
-            # the tile index first: `rt_data`'s result borrows the image mutably until `rgb` returns
+            # the tile index first: `image_tile_data`'s result borrows the image mutably until `rgb` returns
             return [
                 builder.let(
-                    "local", kit.lib("tiles", "rt_local", use("img"), builder.number(pixel_x), builder.number(pixel_y))
+                    "local",
+                    kit.lib(
+                        "tiles", "image_local_index", use("image"), builder.number(pixel_x), builder.number(pixel_y)
+                    ),
                 ),
                 builder.let(
                     "rgb",
@@ -172,19 +180,23 @@ def module(builder):
                         builder.tuple(
                             kit.lib(
                                 "tiles",
-                                "rt_data",
-                                use("img"),
+                                "image_tile_data",
+                                use("image"),
                                 kit.lib(
-                                    "tiles", "rt_tile_at", use("img"), builder.number(pixel_x), builder.number(pixel_y)
+                                    "tiles",
+                                    "image_tile_at",
+                                    use("image"),
+                                    builder.number(pixel_x),
+                                    builder.number(pixel_y),
                                 ),
                             ),
                             use("local"),
                         ),
                     ),
                 ),
-                builder.let("r", builder.module_builder.field(use("rgb"), builder.number(0))),
-                builder.let("g", builder.module_builder.field(use("rgb"), builder.number(1))),
-                builder.let("b", builder.module_builder.field(use("rgb"), builder.number(2))),
+                builder.let("red", builder.module_builder.field(use("rgb"), builder.number(0))),
+                builder.let("green", builder.module_builder.field(use("rgb"), builder.number(1))),
+                builder.let("blue", builder.module_builder.field(use("rgb"), builder.number(2))),
             ]
 
         def png_byte(i):
@@ -211,19 +223,19 @@ def module(builder):
                     ),
                 ),
             ),
-            *stroke("horiz", [(2, 8), (30, 8)]),
-            *stroke("vert", [(16, 1), (16, 15)]),
+            *stroke("horizontal", [(2, 8), (30, 8)]),
+            *stroke("vertical", [(16, 1), (16, 15)]),
         ]
         blue = (0.1, 0.2, 0.9)
         yellow = (0.95, 0.85, 0.1)
         # Kubelka-Munk: blue, then yellow across it: green where they cross, each color alone elsewhere
         out += [
-            builder.let("color", kit.lib("color", "rc_model", color_model_constant("km"))),
+            builder.let("color", kit.lib("color", "color_new", color_model_constant("km"))),
             builder.let(
-                "img",
+                "image",
                 kit.lib(
                     "tiles",
-                    "rt_new",
+                    "image_new",
                     builder.number(WIDTH),
                     builder.number(HEIGHT),
                     kit.f64(0),
@@ -231,38 +243,38 @@ def module(builder):
                     kit.f64(MILLIMETERS_PER_PIXEL),
                 ),
             ),
-            *paint("km", "horiz", blue),
-            *paint("km", "vert", yellow),
+            *paint("km", "horizontal", blue),
+            *paint("km", "vertical", yellow),
             builder.sequence(
                 *rgb_at(32, 16),
-                kit.check(kit.gt(use("g"), use("r"))),
-                kit.check(kit.gt(use("g"), use("b"))),
+                kit.check(kit.gt(use("green"), use("red"))),
+                kit.check(kit.gt(use("green"), use("blue"))),
             ),
             builder.sequence(
                 *rgb_at(10, 16),
-                kit.check(kit.gt(use("b"), use("r"))),
-                kit.check(kit.gt(use("b"), use("g"))),
+                kit.check(kit.gt(use("blue"), use("red"))),
+                kit.check(kit.gt(use("blue"), use("green"))),
             ),
             builder.sequence(
                 *rgb_at(32, 4),
-                kit.check(kit.gt(use("r"), use("b"))),
-                kit.check(kit.gt(use("g"), use("b"))),
+                kit.check(kit.gt(use("red"), use("blue"))),
+                kit.check(kit.gt(use("green"), use("blue"))),
             ),
             # bare paper is white
             builder.sequence(
                 *rgb_at(60, 30),
-                kit.check(kit.gt(use("r"), builder.number(0.9))),
-                kit.check(kit.gt(use("b"), builder.number(0.9))),
+                kit.check(kit.gt(use("red"), builder.number(0.9))),
+                kit.check(kit.gt(use("blue"), builder.number(0.9))),
             ),
-            kit.check(kit.lib("tiles", "rt_dirty", use("img"), builder.number(0))),
+            kit.check(kit.lib("tiles", "image_tile_dirty", use("image"), builder.number(0))),
             # the strokes touched the one tile of a small image; on a large image, few of its many
-            kit.check(kit.eq(kit.lib("tiles", "rt_used", use("img")), builder.number(1))),
+            kit.check(kit.eq(kit.lib("tiles", "image_allocated_count", use("image")), builder.number(1))),
             builder.sequence(
                 builder.let(
                     "big",
                     kit.lib(
                         "tiles",
-                        "rt_new",
+                        "image_new",
                         builder.number(4000),
                         builder.number(4000),
                         kit.f64(0),
@@ -270,16 +282,16 @@ def module(builder):
                         kit.f64(MILLIMETERS_PER_PIXEL),
                     ),
                 ),
-                kit.check(kit.eq(kit.lib("tiles", "rt_used", use("big")), builder.number(0))),
-                builder.module_builder.set(use("img"), kit.m(use("big"), "move", builder.tuple())),
-                *paint("km", "horiz", blue),
-                kit.check(kit.ge(kit.lib("tiles", "rt_used", use("img")), builder.number(1))),
-                kit.check(kit.lt(kit.lib("tiles", "rt_used", use("img")), builder.number(16))),
+                kit.check(kit.eq(kit.lib("tiles", "image_allocated_count", use("big")), builder.number(0))),
+                builder.module_builder.set(use("image"), kit.m(use("big"), "move", builder.tuple())),
+                *paint("km", "horizontal", blue),
+                kit.check(kit.ge(kit.lib("tiles", "image_allocated_count", use("image")), builder.number(1))),
+                kit.check(kit.lt(kit.lib("tiles", "image_allocated_count", use("image")), builder.number(16))),
                 builder.module_builder.set(
-                    use("img"),
+                    use("image"),
                     kit.lib(
                         "tiles",
-                        "rt_new",
+                        "image_new",
                         builder.number(WIDTH),
                         builder.number(HEIGHT),
                         kit.f64(0),
@@ -287,63 +299,69 @@ def module(builder):
                         kit.f64(MILLIMETERS_PER_PIXEL),
                     ),
                 ),
-                *paint("km", "horiz", blue),
+                *paint("km", "horizontal", blue),
                 # a new tile is dirty whole (uploaded whole); once uploaded and cleaned, one horizontal stroke dirties
                 # a band of it: the rectangle the next upload yields spans the stroke's length but not the tile's height
-                builder.let("tbuf", kit.call("bytes_new", builder.tuple())),
+                builder.let("tile_buffer", kit.call("bytes_new", builder.tuple())),
                 builder.sequence(
                     builder.let(
                         "whole",
                         kit.lib(
                             "tiles",
-                            "rt_tile_rgba",
-                            use("img"),
+                            "image_tile_rgba",
+                            use("image"),
                             builder.number(0),
                             use("color"),
-                            use("tbuf"),
+                            use("tile_buffer"),
                         ),
                     )
                 ),
-                kit.lib("tiles", "rt_clean", use("img"), builder.number(0)),
-                *paint("km", "horiz", blue),
+                kit.lib("tiles", "image_tile_clean", use("image"), builder.number(0)),
+                *paint("km", "horizontal", blue),
                 builder.let(
-                    "drect",
-                    kit.lib("tiles", "rt_tile_rgba", use("img"), builder.number(0), use("color"), use("tbuf")),
+                    "dirty_rectangle",
+                    kit.lib(
+                        "tiles", "image_tile_rgba", use("image"), builder.number(0), use("color"), use("tile_buffer")
+                    ),
                 ),
                 kit.check(
                     kit.gt(
-                        kit.sub(builder.field(use("drect"), "x1"), builder.field(use("drect"), "x0")),
+                        kit.sub(
+                            builder.field(use("dirty_rectangle"), "x1"), builder.field(use("dirty_rectangle"), "x0")
+                        ),
                         builder.number(20),
                     )
                 ),
                 kit.check(
                     kit.lt(
-                        kit.sub(builder.field(use("drect"), "y1"), builder.field(use("drect"), "y0")),
+                        kit.sub(
+                            builder.field(use("dirty_rectangle"), "y1"), builder.field(use("dirty_rectangle"), "y0")
+                        ),
                         builder.number(HEIGHT - 1),
                     )
                 ),
                 # the stroke runs at y = 8 mm, 16 px
-                kit.check(kit.le(builder.field(use("drect"), "y0"), builder.number(16))),
-                kit.check(kit.ge(builder.field(use("drect"), "y1"), builder.number(16))),
-                *paint("km", "vert", yellow),
+                kit.check(kit.le(builder.field(use("dirty_rectangle"), "y0"), builder.number(16))),
+                kit.check(kit.ge(builder.field(use("dirty_rectangle"), "y1"), builder.number(16))),
+                *paint("km", "vertical", yellow),
             ),
             # the PNG of it, row by row
             builder.let("png", kit.call("bytes_new", builder.tuple())),
             builder.let(
-                "pw",
+                "png_writer",
                 kit.lib("png", "png_begin", use("png"), builder.number(WIDTH), builder.number(HEIGHT), kit.f64(300)),
             ),
-            builder.let("rowbuf", kit.call("bytes_new", builder.tuple())),
+            builder.let("row_buffer", kit.call("bytes_new", builder.tuple())),
             kit.for_(
                 "y",
                 0,
                 builder.number(HEIGHT),
                 "rows",
-                kit.lib("tiles", "rt_rgb8_row", use("img"), use("color"), use("y"), use("rowbuf")),
-                kit.check(kit.eq(builder.field(use("rowbuf"), "len"), builder.number(WIDTH * 3))),
-                kit.lib("png", "png_row", use("pw"), use("png"), kit.bytes_str(use("rowbuf"))),
+                kit.lib("tiles", "image_rgb8_row", use("image"), use("color"), use("y"), use("row_buffer")),
+                kit.check(kit.eq(builder.field(use("row_buffer"), "len"), builder.number(WIDTH * 3))),
+                kit.lib("png", "png_row", use("png_writer"), use("png"), kit.bytes_str(use("row_buffer"))),
             ),
-            kit.lib("png", "png_end", kit.m(use("pw"), "move", builder.tuple()), use("png")),
+            kit.lib("png", "png_end", kit.m(use("png_writer"), "move", builder.tuple()), use("png")),
             kit.check(kit.eq(builder.field(use("png"), "len"), builder.number(PNG_LENGTH))),
             *[
                 kit.check(kit.eq(png_byte(builder.number(i)), builder.number(byte)))
@@ -365,10 +383,10 @@ def module(builder):
         # RGB: the yellow covers the blue where they cross (a fresh image, assigned over the old one)
         out += [
             builder.module_builder.set(
-                use("img"),
+                use("image"),
                 kit.lib(
                     "tiles",
-                    "rt_new",
+                    "image_new",
                     builder.number(WIDTH),
                     builder.number(HEIGHT),
                     kit.f64(0),
@@ -376,13 +394,13 @@ def module(builder):
                     kit.f64(MILLIMETERS_PER_PIXEL),
                 ),
             ),
-            builder.module_builder.set(use("color"), kit.lib("color", "rc_model", color_model_constant("rgb"))),
-            *paint("rgb", "horiz", blue),
-            *paint("rgb", "vert", yellow),
+            builder.module_builder.set(use("color"), kit.lib("color", "color_new", color_model_constant("rgb"))),
+            *paint("rgb", "horizontal", blue),
+            *paint("rgb", "vertical", yellow),
             builder.sequence(
                 *rgb_at(32, 16),
-                kit.check(kit.gt(use("r"), use("b"))),
-                kit.check(kit.gt(use("g"), use("b"))),
+                kit.check(kit.gt(use("red"), use("blue"))),
+                kit.check(kit.gt(use("green"), use("blue"))),
             ),
         ]
         return out

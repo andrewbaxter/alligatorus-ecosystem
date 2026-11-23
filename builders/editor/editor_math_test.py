@@ -42,12 +42,12 @@ def module(builder):
         use = builder.use
         return [
             # an allocation is zeroed, usable and freed
-            builder.let("a", kit.lib("mem", "mem_alloc", builder.number(64))),
-            kit.check(kit.not_(kit.is_null(use("a")))),
-            kit.check(kit.eq(kit.at(use("a"), 15), builder.number(0))),
-            kit.set(kit.at(use("a"), 15), builder.number(7)),
-            kit.check(kit.eq(kit.at(use("a"), 15), builder.number(7))),
-            kit.lib("mem", "mem_free", use("a")),
+            builder.let("allocation", kit.lib("memory", "memory_allocate", builder.number(64))),
+            kit.check(kit.not_(kit.is_null(use("allocation")))),
+            kit.check(kit.eq(kit.at(use("allocation"), 15), builder.number(0))),
+            kit.set(kit.at(use("allocation"), 15), builder.number(7)),
+            kit.check(kit.eq(kit.at(use("allocation"), 15), builder.number(7))),
+            kit.lib("memory", "memory_free", use("allocation")),
             kit.check(kit.eq(math_call("m_clamp", kit.f64(5), kit.f64(0), kit.f64(2)), builder.number(2))),
             kit.check(kit.eq(math_call("m_lerp", kit.f64(2), kit.f64(4), kit.f64(0.25)), builder.number(2.5))),
             kit.check(kit.eq(math_call("m_hypot", kit.f64(3), kit.f64(4)), builder.number(5))),
@@ -67,4 +67,4 @@ def module(builder):
             ],
         ]
 
-    return wasi_test.module(builder, [("math", math_llvm.FILE), ("mem", editor_mem.FILE)], checks)
+    return wasi_test.module(builder, [("math", math_llvm.FILE), ("memory", editor_mem.FILE)], checks)

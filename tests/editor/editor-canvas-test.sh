@@ -9,7 +9,7 @@
 # canvas's size and the initial scale); the filled triangle the frame draws under the circle is read back.
 # A middle-button drag pans; a cancelled pointer (pointercancel after the press) ends the pan without moving the view
 # (the picture settles to what it was after the press), and a drag released normally moves it. A texture upload
-# from a byte vec of a length other than w * h * 4 traps (cv_tex_set and cv_tex_sub, through the test's exports).
+# from a byte vec of a length other than w * h * 4 traps (canvas_texture_set and canvas_texture_sub_image, through the test's exports).
 # Usage: the check of editor-canvas-test.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
