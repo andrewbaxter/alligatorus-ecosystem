@@ -359,9 +359,7 @@ def _thread_check(e, top, name):
     tm.fn_fails(e, check)
 
     def part_check(part_type):
-        return e.call(
-            e.lower(e.v(check)), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", part_type))
-        )
+        return e.call(e.lower(e.v(check)), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", part_type)))
 
     fn_impl(
         e,

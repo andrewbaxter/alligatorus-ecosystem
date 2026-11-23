@@ -1067,6 +1067,7 @@ def module(e):
         k.set(k.fld(k.cast(v("n"), "t_p_recv"), "task"), k.null()),
         k.ret(v("n")),
     )
+
     # (a node's header is read as a `recv` struct: two pointers, the first the next node)
     def node_next(n):
         return k.fld(k.cast(n, "t_p_recv"), "chan")

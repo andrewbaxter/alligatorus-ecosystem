@@ -4227,7 +4227,8 @@ def _def_atomic_type(e, x):
         if count > 0:
             out.append(
                 e.if_only(
-                    e.not_(has(e, xx(e), param(0), "lptr")), fail("llvm atomic_fn " + kind + ": parameter 0 is a pointer")
+                    e.not_(has(e, xx(e), param(0), "lptr")),
+                    fail("llvm atomic_fn " + kind + ": parameter 0 is a pointer"),
                 )
             )
         if value_at is None and void_ret:
@@ -4289,9 +4290,7 @@ def _def_atomic_type(e, x):
             fail("llvm atomic_fn ordering must be one of " + ", ".join(ATOMIC_ORDERINGS)),
         ),
         e.if_only(
-            e.not_(
-                e.if_else(kind_is("rmw"), is_one_of(in_(e, "op"), ATOMIC_RMW_OPS), e.eq(in_(e, "op"), e.s("")))
-            ),
+            e.not_(e.if_else(kind_is("rmw"), is_one_of(in_(e, "op"), ATOMIC_RMW_OPS), e.eq(in_(e, "op"), e.s("")))),
             fail("llvm atomic_fn op is one of " + ", ".join(ATOMIC_RMW_OPS) + " for rmw and empty otherwise"),
         ),
         e.if_only(
@@ -5112,7 +5111,6 @@ def _declaration_fns(e, y):
             ),
         ),
     )
-
 
     target_mb.fn_def(
         e,
@@ -12776,7 +12774,9 @@ def module(e):
     # type; a value not in memory (a register) has none.
     def aggregate(ty_):
         return functools.reduce(
-            lambda acc, kind: or_b(e, acc, has(e, xx(e), ty_, kind)), ["larr", "lint", "lfloat", "lptr"], has(e, xx(e), ty_, "lstruct")
+            lambda acc, kind: or_b(e, acc, has(e, xx(e), ty_, kind)),
+            ["larr", "lint", "lfloat", "lptr"],
+            has(e, xx(e), ty_, "lstruct"),
         )
 
     def addr_of(cv, to):

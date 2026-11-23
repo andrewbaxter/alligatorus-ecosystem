@@ -207,9 +207,7 @@ def module(e, mode=APP):
         k.dep(top, "noop", ["x"], ["t_i32"], "t_void", k.ret())
         spawns.append(let("a", e.mb.as_(k.lib("c", "malloc", k.num(16, "t_usize")), k.lo("blk_own"))))
     if mode == ERR_LEVELED:
-        top.append(
-            e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2)))))
-        )
+        top.append(e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2))))))
         top.append(
             e.let(
                 "L0",

@@ -148,7 +148,9 @@ def _count(e, blk):
 
 def _count_ptr(e, blk):
     """The address of the count of the block `blk`, a `pi32` (the atomic operations' operand)."""
-    return conv(e, up(e, e.v("ptr_cast"), BODY_MOD), e.mb.as_(blk, up(e, e.v("pv"), BODY_MOD)), up(e, e.v("pi32"), BODY_MOD))
+    return conv(
+        e, up(e, e.v("ptr_cast"), BODY_MOD), e.mb.as_(blk, up(e, e.v("pv"), BODY_MOD)), up(e, e.v("pi32"), BODY_MOD)
+    )
 
 
 def _atomic(e, name, *args):
@@ -196,7 +198,8 @@ def _new_body(e, tg, variant):
     elif variant == MUTEX:
         count_one = [
             e.if_only(
-                e.not_(e.eq(_uv(e, "uv_mutex_init", e.v("b")), e.n(0))), e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup())
+                e.not_(e.eq(_uv(e, "uv_mutex_init", e.v("b")), e.n(0))),
+                e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup()),
             )
         ]
     else:
@@ -222,7 +225,9 @@ def _free_body(e, tg, variant):
         # last use before another thread's free
         return e.stage(
             e.seq(
-                e.let("n", _atomic(e, "at_sub", _count_ptr(e, e.v("b")), e.mb.as_(e.n(1), up(e, e.v("i32"), BODY_MOD)))),
+                e.let(
+                    "n", _atomic(e, "at_sub", _count_ptr(e, e.v("b")), e.mb.as_(e.n(1), up(e, e.v("i32"), BODY_MOD)))
+                ),
                 e.if_only(e.eq(e.v("n"), e.n(1)), last),
             )
         )
@@ -275,7 +280,10 @@ def _guard_body(e, kind):
         else:
             conflict = e.not_(e.eq(state, e.n(0)))
             taken = e.n(WRITTEN)
-        take = [e.if_only(conflict, e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup())), e.mb.set(state, taken)]
+        take = [
+            e.if_only(conflict, e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup())),
+            e.mb.set(state, taken),
+        ]
         g = "rg" if kind == "read" else "wg"
     return e.seq(
         e.let("b", tm.sys_raw(e, e.v("c"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD))),

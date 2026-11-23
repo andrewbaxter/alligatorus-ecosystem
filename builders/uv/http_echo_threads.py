@@ -65,7 +65,12 @@ def module(e, mode=APP):
         let(
             "st",
             io.ex(
-                "tcp_listen_flags", v("s"), v("any"), v("port"), i32(BACKLOG), k.num(k.lof("uv", "tcp_reuseport"), "t_u32")
+                "tcp_listen_flags",
+                v("s"),
+                v("any"),
+                v("port"),
+                i32(BACKLOG),
+                k.num(k.lof("uv", "tcp_reuseport"), "t_u32"),
             ),
         ),
         k.if_else(

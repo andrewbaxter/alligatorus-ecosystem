@@ -61,7 +61,10 @@ def module(e, mode=APP):
     def recv(ch, rx):
         """Awaits a receive on the receiver binding `rx` of the channel record `ch`: the received option."""
         return e.call(
-            e.call(k.lof("llvm", "await_fn"), e.rec(p("resume", k.lof(ch, "recv_ready")), p("result", k.lof(ch, "recv_take")))),
+            e.call(
+                k.lof("llvm", "await_fn"),
+                e.rec(p("resume", k.lof(ch, "recv_ready")), p("result", k.lof(ch, "recv_take"))),
+            ),
             e.call(k.lof(ch, "recv"), v(rx)),
         )
 
@@ -109,7 +112,9 @@ def module(e, mode=APP):
     tasks.coro(e, k, top, "bumper", ["a", "tx"], "bumper_fn_t", bumper, spawned=False)
     top.append(e.let("bumper_on", e.call(ex("task_on"), e.v("bumper"))))
     # main_task: the four indices summed, the four squares summed, the four done signals, then the count
-    top.append(e.let("main_task_fn_t", k.fn_t(["ch_receiver", "done_receiver", "ar_t"] + ["sq_receiver"] * LOOPS, "t_void")))
+    top.append(
+        e.let("main_task_fn_t", k.fn_t(["ch_receiver", "done_receiver", "ar_t"] + ["sq_receiver"] * LOOPS, "t_void"))
+    )
     main_task = e.seq(
         let("sum", i32(0)),
         k.for_("i", 0, i32(LOOPS), "rxs", k.set(v("sum"), k.add(v("sum"), received(recv("ch", "rx"), i32(0))))),
@@ -130,7 +135,11 @@ def module(e, mode=APP):
     ]
     for i in range(LOOPS):
         spawns.append(
-            k.call("worker_on", i32(i), e.call(k.lof("worker", "new"), e.tup(e.call(k.lof("ch", "sender_of"), v("rx")), i32(i))))
+            k.call(
+                "worker_on",
+                i32(i),
+                e.call(k.lof("worker", "new"), e.tup(e.call(k.lof("ch", "sender_of"), v("rx")), i32(i))),
+            )
         )
         spawns.append(let("j%d" % i, k.call("sq_spawn", i32(i), e.call(k.lof("square", "new"), i32(i)))))
         spawns.append(
@@ -143,9 +152,7 @@ def module(e, mode=APP):
                 ),
             )
         )
-    spawns.append(
-        tasks.spawn(e, k, "main_task", *[move(v(n)) for n in main_params])
-    )
+    spawns.append(tasks.spawn(e, k, "main_task", *[move(v(n)) for n in main_params]))
     if err in ("raw", "shared", "slice"):
         if err == "raw":
             top.append(e.let("bad_t", k.record_t([("p", "t_pv"), ("n", "t_i32")])))

@@ -153,7 +153,9 @@ def module(e, mode=APP):
             "main",
             e.call(
                 e.fld(e.v("platform"), "main_fn"),
-                e.rec(p("mod", v("ll")), p("params", e.tup()), p("ty", v("main_fn_t")), p("body", e.stage(e.seq(*body)))),
+                e.rec(
+                    p("mod", v("ll")), p("params", e.tup()), p("ty", v("main_fn_t")), p("body", e.stage(e.seq(*body)))
+                ),
             ),
         )
     )

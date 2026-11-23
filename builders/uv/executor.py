@@ -419,7 +419,6 @@ def module(e):
     def not_null(ptr):
         return e.not_(k.is_null(ptr))
 
-
     # --- owned types ---
     def owned(name, under, destroy):
         top.append(
@@ -434,7 +433,6 @@ def module(e):
         top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
         top.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
         top.append(e.let(name + "_ref", e.fld(e.v(name + "_r"), "ref")))
-
 
     owned("op", "t_p_op", call("ex_op_release", v("self")))
     k.dep(
@@ -1008,7 +1006,6 @@ def module(e):
         started(uv("uv_shutdown", op(v("o"), "req"), stream(raw(v("sr")), "handle"), k.fn_ptr("ex_on_write"))),
         k.ret(own_op(v("o"))),
     )
-
 
     # reads
     k.dep(
@@ -1861,9 +1858,7 @@ def module(e):
     )
     k.dep(top, "ex_recv_drop", ["r"], ["t_pv"], "t_void", call("ex_recv_free", k.cast(v("r"), "t_p_recv")))
     label = "executor-uv: channel"
-    chan_pub_t = e.rec(
-        *[p(n, e.mb.eval_type()) for n in CHAN_TYPES], *[p(n, e.mb.eval_value()) for n in CHAN_FNS]
-    )
+    chan_pub_t = e.rec(*[p(n, e.mb.eval_type()) for n in CHAN_TYPES], *[p(n, e.mb.eval_value()) for n in CHAN_FNS])
     tm.fn_def(
         e,
         top,
@@ -2255,7 +2250,9 @@ def module(e):
                 v("p"),
                 fn_ptr2("resume"),
                 fn_ptr2("destroy"),
-                e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_end"))), p("to", k2.lo("t_pv")))),
+                e.call(
+                    k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_end"))), p("to", k2.lo("t_pv")))
+                ),
                 e.call(
                     k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_abort"))), p("to", k2.lo("t_pv")))
                 ),
@@ -2360,9 +2357,7 @@ def module(e):
 
     top.append(e.finish(e.v("d")))
 
-    fields = [
-        p(name, e.fld(e.v(name + "_b"), "func")) for name in ["task", "task_on", "spawn_join", "spawn_join_on"]
-    ]
+    fields = [p(name, e.fld(e.v(name + "_b"), "func")) for name in ["task", "task_on", "spawn_join", "spawn_join_on"]]
     fields.append(p("channel", e.fld(e.v("channel_b"), "func")))
     for name, _, _, _ in PENDING_FNS:
         fields += [
