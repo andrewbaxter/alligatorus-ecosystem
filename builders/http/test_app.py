@@ -84,7 +84,16 @@ LIB_NAMES = tasks.Http.LIB_NAMES + [
     "header_value_is",
     "header_value_u64",
 ]
-REASONS = {200: "OK", 204: "No Content", 404: "Not Found", 417: "Expectation Failed", **tasks.REFUSALS}
+# the statuses the server answers, and 99 and 1000: heads the client builds that the library refuses to write
+REASONS = {
+    200: "OK",
+    204: "No Content",
+    404: "Not Found",
+    417: "Expectation Failed",
+    99: "Below the Range",
+    1000: "Past the Range",
+    **tasks.REFUSALS,
+}
 TEXTS = [
     ("s_port_env", "PORT"),
     ("s_peer_env", "PEER_PORT"),

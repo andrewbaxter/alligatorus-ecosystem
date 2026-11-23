@@ -447,8 +447,8 @@ def module(e, mode=APP):
         ["dst", "n"],
         ["bytes_mut", "t_u64"],
         "t_void",
-        k.if_(k.lt(v("n"), e.n(10)), push_byte(v("dst"), "0")),
-        hg.push_u64(v("dst"), v("n")),
+        push(v("dst"), k.add(k.wrap(k.div(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
+        push(v("dst"), k.add(k.wrap(k.rem(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
         k.ret(),
     )
 
@@ -562,7 +562,8 @@ def module(e, mode=APP):
         return [
             push_header(hl, "s_date", date_now()),
             push_header(hl, "s_content_length", length),
-            k.if_(v("close"), push_header(hl, "s_connection", text("s_close"))),
+            # (the push yields a value: an `if` without an `else` yields none, so it is bound and dropped)
+            k.if_(v("close"), let("__closed", push_header(hl, "s_connection", text("s_close")))),
         ]
 
     def send(status, hl):
