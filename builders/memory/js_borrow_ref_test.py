@@ -4,11 +4,11 @@ to a directory and run under node (tests/memory/js-borrow-ref-test.sh checks the
 - `field 5`: an owned local object's (`destructor.local`) field assigned in a function taking a mutable borrow of it;
 - `size 1`: an owned local `Map` grown by a mutating method (`set`) called in a function taking a mutable borrow of it;
 - `shared 3`: an owned local number read in a function taking a shared borrow of it;
-- `level 6`: an object owned through a lifetime set (`lifetimes.own`), a field assigned, read through `L0`.
-The `-gen` variant (tests/memory/js-borrow-ref-test-gen.att) adds functions `js.gen_fn` generates (`jgen` of
+- `level 6`: an object owned through a lifetime set (`lifetimes.own`), a field assigned, read through `point_level_0`.
+The `-gen` variant (tests/memory/js-borrow-ref-test-gen.att) adds functions `js.gen_fn` generates (`generator` of
 js-borrow-ref-test-gen-lib.atz, this builder's `generator_library`, a generator over the parameter code values): `gen 9`
 a field assigned through the generated function's mutable borrow parameter, `genpass 4` that parameter passed on to
-`setx`;
+`set_x`;
 `-err-gen` is a build failure: the generated body keeps a mutable borrow of a number field (bound), which the value
 model refuses as `-err-part` does for a staged body.
 The `-err` variants are build failures (tests/memory/js-borrow-ref-test-err-*.att): a mutable borrow of a slot value (a
@@ -42,9 +42,9 @@ def module(builder, kind):
         return generator_library(builder)
     top = [
         builder.let("js", builder.import_local("js", "js-es2020.atz")),
-        builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")),
+        builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")),
-        builder.let("m", builder.call(_jsf(builder, "new"), builder.tuple())),
+        builder.let("js_module", builder.call(_jsf(builder, "new"), builder.tuple())),
         builder.let("number", _jsf(builder, "number")),
         builder.let("point", _def(builder, "object", builder.entry("name", builder.string("Point")))),
         _def(
@@ -54,16 +54,18 @@ def module(builder, kind):
             entry("fields", builder.record(entry("x", builder.use("number")))),
             entry("methods", builder.record()),
         ),
-        builder.let("map_t", _def(builder, "object", builder.entry("name", builder.string("Map")))),
+        builder.let("map_type", _def(builder, "object", builder.entry("name", builder.string("Map")))),
         _def(
             builder,
             "members",
-            entry("object", builder.use("map_t")),
+            entry("object", builder.use("map_type")),
             entry("fields", builder.record(entry("size", builder.use("number")))),
             entry(
                 "methods",
                 builder.record(
-                    entry("set", _fn(builder, [_jsf(builder, "string"), builder.use("number")], builder.use("map_t")))
+                    entry(
+                        "set", _fn(builder, [_jsf(builder, "string"), builder.use("number")], builder.use("map_type"))
+                    )
                 ),
             ),
         ),
@@ -72,32 +74,40 @@ def module(builder, kind):
     for name, js_name, type_ in [
         ("log", "console.log", _fn(builder, [string], void)),
         ("str", "String", _fn(builder, [builder.use("number")], string)),
-        ("map_new", "Map", _def(builder, "ctor", entry("params", builder.tuple()), entry("ret", builder.use("map_t")))),
+        (
+            "map_new",
+            "Map",
+            _def(builder, "ctor", entry("params", builder.tuple()), entry("ret", builder.use("map_type"))),
+        ),
     ]:
         top.append(
             builder.let(name, _def(builder, "global_fn", entry("name", builder.string(js_name)), entry("ty", type_)))
         )
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
-    for name in ["number", "point", "map_t"]:
+    for name, under in [
+        ("number_owned_local", "number"),
+        ("point_owned_local", "point"),
+        ("map_owned_local", "map_type"),
+    ]:
         top.append(
             builder.let(
-                name + "_own",
+                name,
                 builder.field(
-                    builder.call(builder.field(builder.use("destructor"), "local"), builder.use(name)), "own"
+                    builder.call(builder.field(builder.use("destructor"), "local"), builder.use(under)), "own"
                 ),
             )
         )
     for name, of in [
-        ("point_mut", ("mut_type", "point")),
-        ("map_mut", ("mut_type", "map_t")),
-        ("number_mut", ("mut_type", "number")),
-        ("number_ref", ("ref_type", "number")),
+        ("point_mutable", ("mut_type", "point")),
+        ("map_mutable", ("mut_type", "map_type")),
+        ("number_mutable", ("mut_type", "number")),
+        ("number_reference", ("ref_type", "number")),
     ]:
-        top.append(builder.let(name, builder.call(builder.field(builder.use("lt"), of[0]), builder.use(of[1]))))
+        top.append(builder.let(name, builder.call(builder.field(builder.use("lifetimes"), of[0]), builder.use(of[1]))))
     # the owned handle of the swap check: an object adopted by a destructor type whose destroy does nothing
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -106,33 +116,33 @@ def module(builder, kind):
             ),
         )
     )
-    for field in ["own", "mut"]:
-        top.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
+    for name, field in [("block_owned", "own"), ("block_mutable", "mut")]:
+        top.append(builder.let(name, builder.field(builder.use("block"), field)))
     top.append(
         builder.let(
-            "lset",
+            "lifetime_set",
             builder.call(
-                builder.field(builder.use("lt"), "set"),
+                builder.field(builder.use("lifetimes"), "set"),
                 builder.record(entry("name", builder.string("b")), entry("count", builder.number(1))),
             ),
         )
     )
     top.append(
         builder.let(
-            "lown",
+            "point_owner",
             builder.call(
-                builder.field(builder.use("lt"), "own"),
-                builder.record(entry("set", builder.use("lset")), entry("under", builder.use("point"))),
+                builder.field(builder.use("lifetimes"), "own"),
+                builder.record(entry("set", builder.use("lifetime_set")), entry("under", builder.use("point"))),
             ),
         )
     )
     top.append(
         builder.let(
-            "l0",
+            "point_level_0",
             builder.call(
-                builder.field(builder.use("lt"), "at"),
+                builder.field(builder.use("lifetimes"), "at"),
                 builder.record(
-                    entry("set", builder.use("lset")),
+                    entry("set", builder.use("lifetime_set")),
                     entry("index", builder.number(0)),
                     entry("under", builder.use("point")),
                 ),
@@ -141,15 +151,15 @@ def module(builder, kind):
     )
 
     def function(name, parameters, result_type, body):
-        """A js function `name` over the parameters `params` (name, type variable) returning the type variable `ret`
-        (None: void), its body staged over the parameter names."""
+        """A js function `name` over the parameters `parameters` (name, type variable) returning the type variable
+        `result_type` (None: void), its body staged over the parameter names."""
         top.append(
             builder.let(
                 name,
                 _def(
                     builder,
                     "func_fn",
-                    entry("mod", builder.use("m")),
+                    entry("mod", builder.use("js_module")),
                     entry("name", builder.string(name)),
                     entry(
                         "params", builder.tuple(*[builder.string(parameter_name) for parameter_name, _ in parameters])
@@ -168,55 +178,55 @@ def module(builder, kind):
         )
 
     function(
-        "setx",
-        [("m", "point_mut"), ("v", "number")],
+        "set_x",
+        [("borrow", "point_mutable"), ("replacement", "number")],
         None,
-        builder.module_builder.set(builder.field(builder.use("m"), "x"), builder.use("v")),
+        builder.module_builder.set(builder.field(builder.use("borrow"), "x"), builder.use("replacement")),
     )
     function(
         "put",
-        [("m", "map_mut")],
+        [("borrow", "map_mutable")],
         None,
-        builder.call_method(builder.use("m"), "set", builder.tuple(builder.string("k"), builder.number(1))),
+        builder.call_method(builder.use("borrow"), "set", builder.tuple(builder.string("k"), builder.number(1))),
     )
-    function("getn", [("r", "number_ref")], "number", builder.return_(builder.use("r")))
+    function("get_value", [("reference", "number_reference")], "number", builder.return_(builder.use("reference")))
     if kind == ERR_PASS:
         # a mutable borrow of a number passed: the callee's variable would be a copy
         function(
-            "setn",
-            [("m", "number_mut"), ("v", "number")],
+            "set_value",
+            [("borrow", "number_mutable"), ("replacement", "number")],
             None,
-            builder.module_builder.set(builder.use("m"), builder.use("v")),
+            builder.module_builder.set(builder.use("borrow"), builder.use("replacement")),
         )
     if kind == ERR_RETURN:
         # a mutable borrow of a number returned: the result would be a copy
-        function("keep", [("m", "number_mut")], "number_mut", builder.return_(builder.use("m")))
+        function("keep", [("borrow", "number_mutable")], "number_mutable", builder.return_(builder.use("borrow")))
     if kind == ERR_SET:
         # the object replaced through a mutable borrow of it: the caller's variable would keep the old object
         function(
-            "setp",
-            [("m", "point_mut"), ("v", "point")],
+            "set_point",
+            [("borrow", "point_mutable"), ("replacement", "point")],
             None,
-            builder.module_builder.set(builder.use("m"), builder.use("v")),
+            builder.module_builder.set(builder.use("borrow"), builder.use("replacement")),
         )
     if kind == ERR_SWAP:
         # the handle replaced through a mutable borrow of it: the caller's variable would keep the old handle
         function(
             "swap",
-            [("b", "blk_mut")],
+            [("slot", "block_mutable")],
             None,
             builder.sequence(
                 builder.let(
-                    "nb",
+                    "new_block",
                     builder.module_builder.as_(
                         builder.module_builder.as_(
                             builder.record(entry("x", builder.number(42))), builder.lower(builder.use("point"))
                         ),
-                        builder.lower(builder.use("blk_own")),
+                        builder.lower(builder.use("block_owned")),
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.use("b"), builder.call(builder.field(builder.use("nb"), "move"), builder.tuple())
+                    builder.use("slot"), builder.call(builder.field(builder.use("new_block"), "move"), builder.tuple())
                 ),
             ),
         )
@@ -225,29 +235,30 @@ def module(builder, kind):
         return builder.lower(builder.use(name))
 
     if kind in (GENERATED, ERR_GENERATED):
-        top.append(builder.let("jgl", builder.import_local("jgl", GENERATOR_LIBRARY_FILE)))
+        top.append(builder.let("generator_library", builder.import_local("generator_library", GENERATOR_LIBRARY_FILE)))
 
         def generated_function(name, form):
-            """A js function `name` over (`m`: point_mut, `v`: number) generated by the library's `jgen{form}`."""
+            """A js function `name` over (`borrow`: point_mutable, `replacement`: number) generated by the library's
+            `generator{form}`."""
             top.append(
                 builder.let(
                     name,
                     _def(
                         builder,
                         "gen_fn",
-                        entry("mod", builder.use("m")),
+                        entry("mod", builder.use("js_module")),
                         entry("name", builder.string(name)),
-                        entry("params", builder.tuple(builder.string("m"), builder.string("v"))),
-                        entry("ty", _fn(builder, [builder.use("point_mut"), builder.use("number")], void)),
+                        entry("params", builder.tuple(builder.string("borrow"), builder.string("replacement"))),
+                        entry("ty", _fn(builder, [builder.use("point_mutable"), builder.use("number")], void)),
                         entry("loc", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))),
                         entry(
                             "gen",
                             builder.call(
-                                builder.field(builder.use("jgl"), "gen"),
+                                builder.field(builder.use("generator_library"), "make_generator"),
                                 builder.record(
                                     entry("form", builder.string(form)),
-                                    entry("callee", builder.use("setx")),
-                                    entry("kept", builder.use("number_mut")),
+                                    entry("callee", builder.use("set_x")),
+                                    entry("kept", builder.use("number_mutable")),
                                 ),
                             ),
                         ),
@@ -256,10 +267,10 @@ def module(builder, kind):
             )
 
         if kind == GENERATED:
-            generated_function("gset", "set")
-            generated_function("gpass", "pass")
+            generated_function("generated_set", "set")
+            generated_function("generated_pass", "pass")
         if kind == ERR_GENERATED:
-            generated_function("gkeep", "keep")
+            generated_function("generated_keep", "keep")
 
     def point(value, owned):
         return builder.module_builder.as_(
@@ -268,64 +279,78 @@ def module(builder, kind):
         )
 
     statements = [
-        builder.let("pt", point(1, "point_own")),
-        builder.call(lower_use("setx"), builder.tuple(builder.use("pt"), builder.number(5))),
-        _log(builder, "field", builder.field(builder.use("pt"), "x")),
+        builder.let("owned_point", point(1, "point_owned_local")),
+        builder.call(lower_use("set_x"), builder.tuple(builder.use("owned_point"), builder.number(5))),
+        _log(builder, "field", builder.field(builder.use("owned_point"), "x")),
         builder.let(
-            "mp",
-            builder.module_builder.as_(builder.call(lower_use("map_new"), builder.tuple()), lower_use("map_t_own")),
+            "owned_map",
+            builder.module_builder.as_(
+                builder.call(lower_use("map_new"), builder.tuple()), lower_use("map_owned_local")
+            ),
         ),
-        builder.call(lower_use("put"), builder.use("mp")),
-        _log(builder, "size", builder.field(builder.use("mp"), "size")),
-        builder.let("n", builder.module_builder.as_(builder.number(3), lower_use("number_own"))),
-        _log(builder, "shared", builder.call(lower_use("getn"), builder.use("n"))),
+        builder.call(lower_use("put"), builder.use("owned_map")),
+        _log(builder, "size", builder.field(builder.use("owned_map"), "size")),
+        builder.let("owned_number", builder.module_builder.as_(builder.number(3), lower_use("number_owned_local"))),
+        _log(builder, "shared", builder.call(lower_use("get_value"), builder.use("owned_number"))),
     ]
     if kind == ERR_BIND:
         statements += [
-            builder.let("nm", builder.module_builder.as_(builder.use("n"), lower_use("number_mut"))),
-            builder.module_builder.set(builder.use("nm"), builder.number(2)),
+            builder.let(
+                "number_borrow", builder.module_builder.as_(builder.use("owned_number"), lower_use("number_mutable"))
+            ),
+            builder.module_builder.set(builder.use("number_borrow"), builder.number(2)),
         ]
     if kind == ERR_PASS:
-        statements.append(builder.call(lower_use("setn"), builder.tuple(builder.use("n"), builder.number(7))))
+        statements.append(
+            builder.call(lower_use("set_value"), builder.tuple(builder.use("owned_number"), builder.number(7)))
+        )
     if kind == ERR_RETURN:
-        statements.append(builder.call(lower_use("keep"), builder.use("n")))
+        statements.append(builder.call(lower_use("keep"), builder.use("owned_number")))
     if kind == ERR_PART:
         statements += [
             builder.let(
-                "pm", builder.module_builder.as_(builder.field(builder.use("pt"), "x"), lower_use("number_mut"))
+                "field_borrow",
+                builder.module_builder.as_(builder.field(builder.use("owned_point"), "x"), lower_use("number_mutable")),
             ),
-            builder.module_builder.set(builder.use("pm"), builder.number(2)),
+            builder.module_builder.set(builder.use("field_borrow"), builder.number(2)),
         ]
     if kind == ERR_SET:
         statements.append(
             builder.call(
-                lower_use("setp"),
+                lower_use("set_point"),
                 builder.tuple(
-                    builder.use("pt"),
+                    builder.use("owned_point"),
                     builder.module_builder.as_(builder.record(entry("x", builder.number(8))), lower_use("point")),
                 ),
             )
         )
     if kind == ERR_SWAP:
-        statements += [builder.let("b", point(1, "blk_own")), builder.call(lower_use("swap"), builder.use("b"))]
+        statements += [
+            builder.let("owned", point(1, "block_owned")),
+            builder.call(lower_use("swap"), builder.use("owned")),
+        ]
     if kind == GENERATED:
         statements += [
-            builder.call(lower_use("gset"), builder.tuple(builder.use("pt"), builder.number(9))),
-            _log(builder, "gen", builder.field(builder.use("pt"), "x")),
-            builder.call(lower_use("gpass"), builder.tuple(builder.use("pt"), builder.number(4))),
-            _log(builder, "genpass", builder.field(builder.use("pt"), "x")),
+            builder.call(lower_use("generated_set"), builder.tuple(builder.use("owned_point"), builder.number(9))),
+            _log(builder, "gen", builder.field(builder.use("owned_point"), "x")),
+            builder.call(lower_use("generated_pass"), builder.tuple(builder.use("owned_point"), builder.number(4))),
+            _log(builder, "genpass", builder.field(builder.use("owned_point"), "x")),
         ]
     if kind == ERR_GENERATED:
-        statements.append(builder.call(lower_use("gkeep"), builder.tuple(builder.use("pt"), builder.number(2))))
+        statements.append(
+            builder.call(lower_use("generated_keep"), builder.tuple(builder.use("owned_point"), builder.number(2)))
+        )
     statements += [
-        builder.let("o", point(1, "lown")),
-        builder.module_builder.set(builder.field(builder.use("o"), "x"), builder.number(6)),
-        builder.let("ol", builder.module_builder.as_(builder.use("o"), lower_use("l0"))),
-        _log(builder, "level", builder.field(builder.use("ol"), "x")),
+        builder.let("level_owned", point(1, "point_owner")),
+        builder.module_builder.set(builder.field(builder.use("level_owned"), "x"), builder.number(6)),
+        builder.let(
+            "level_reference", builder.module_builder.as_(builder.use("level_owned"), lower_use("point_level_0"))
+        ),
+        _log(builder, "level", builder.field(builder.use("level_reference"), "x")),
     ]
     top.append(
         target_mb.module_must(
-            builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*statements)))
+            builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*statements)))
         )
     )
     top.append(
@@ -334,7 +359,7 @@ def module(builder, kind):
             target_mb.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"), "render", builder.record(entry("frames", builder.string("frames.json")))
                 ),
             ),
         )
@@ -367,21 +392,22 @@ def module(builder, kind):
 
 def generator_library(builder):
     """js-borrow-ref-test-gen-lib.atz: the generator the `-gen` variants hand `js.gen_fn` (an object is made in staged
-    code, so a library's const function makes it). `gen({form, callee, kept})` yields `jgen{form, callee, kept}`, a
-    callable over the parameter code values of a function over `m` (a mutable borrow of a point) and `v` (a number):
-    its body the staged piece `form` names, `set` (`m.x = v`), `pass` (`callee((m, v))`) or `keep` (a mutable borrow
-    of `m.x`, of type `kept`, bound in the body and assigned `v`). Generators are equal by `form`."""
+    code, so a library's const function makes it). `make_generator({form, callee, kept})` yields `generator{form,
+    callee, kept}`, a callable over the parameter code values of a function over `borrow` (a mutable borrow of a point)
+    and `replacement` (a number): its body the staged piece `form` names, `set` (`borrow.x = replacement`), `pass`
+    (`callee((borrow, replacement))`) or `keep` (a mutable borrow of `borrow.x`, of type `kept`, bound in the body and
+    assigned `replacement`). Generators are equal by `form`."""
     out = [
         builder.let("values", builder.import_local("values", values.FILE)),
         builder.let("d", builder.define()),
         builder.option_type_let(),
     ]
-    target_mb.define_empty_binding(builder, out, "jgebinding", "js-borrow-ref-test generator binding")
+    target_mb.define_empty_binding(builder, out, "generator_binding", "js-borrow-ref-test generator binding")
 
     def take(index):
         return target_mb.unwrap_or(
             builder,
-            builder.call_method(builder.use("els"), "get", target_mb.index_key(builder, builder.int_of(index))),
+            builder.call_method(builder.use("elements"), "get", target_mb.index_key(builder, builder.int_of(index))),
             target_mb.fail_return(builder),
         )
 
@@ -391,8 +417,8 @@ def generator_library(builder):
     def form_is(name):
         return builder.equal(target_mb.inner_field(builder, "form"), builder.string(name))
 
-    borrow_parameter, value_parameter = target_mb.graft(builder, builder.use("pm")), target_mb.graft(
-        builder, builder.use("pv")
+    borrow_parameter, value_parameter = target_mb.graft(builder, builder.use("borrow_parameter")), target_mb.graft(
+        builder, builder.use("value_parameter")
     )
     fields = [
         ("form", target_mb.string_type(builder)),
@@ -402,18 +428,20 @@ def generator_library(builder):
     target_mb.callable_type(
         builder,
         out,
-        "jgen",
+        "generator",
         builder.concatenate(builder.string("js-borrow-ref-test generator "), target_mb.inner_field(builder, "form")),
         fields,
         lambda other: builder.equal(
             target_mb.inner_field(builder, "form"),
-            target_mb.aspect_call(builder, target_mb.xx(builder), other, "jgen_m", "form"),
+            target_mb.aspect_call(builder, target_mb.xx(builder), other, "generator_m", "form"),
         ),
-        "jgebinding",
+        "generator_binding",
         [
-            builder.let("els", target_mb.composite_parts(builder, target_mb.argument(builder, "argument"), "record")),
-            builder.let("pm", take(0)),
-            builder.let("pv", take(1)),
+            builder.let(
+                "elements", target_mb.composite_parts(builder, target_mb.argument(builder, "argument"), "record")
+            ),
+            builder.let("borrow_parameter", take(0)),
+            builder.let("value_parameter", take(1)),
             builder.return_(
                 builder.if_else(
                     form_is("set"),
@@ -429,13 +457,13 @@ def generator_library(builder):
                         piece(
                             builder.sequence(
                                 builder.let(
-                                    "k",
+                                    "kept_borrow",
                                     builder.module_builder.as_(
                                         builder.field(borrow_parameter, "x"),
                                         builder.lower(target_mb.inner_field(builder, "kept")),
                                     ),
                                 ),
-                                builder.module_builder.set(builder.use("k"), value_parameter),
+                                builder.module_builder.set(builder.use("kept_borrow"), value_parameter),
                             )
                         ),
                     ),
@@ -443,10 +471,10 @@ def generator_library(builder):
             ),
         ],
     )
-    out.append(builder.let("gen_b", builder.define_function(builder.use("d"), "gen")))
+    out.append(builder.let("make_generator_b", builder.define_function(builder.use("d"), "make_generator")))
     out.append(
         builder.function_implementation(
-            builder.use("gen_b"),
+            builder.use("make_generator_b"),
             builder.record(*[entry(field, field_type) for field, field_type in fields]),
             builder.option_type_some(builder.module_builder.eval_value()),
             builder.module_builder.option_none_type(),
@@ -459,7 +487,7 @@ def generator_library(builder):
                             builder.module_builder.as_(
                                 target_mb.construct(
                                     builder,
-                                    "jgen",
+                                    "generator",
                                     *[entry(field, target_mb.argument(builder, field)) for field, _ in fields]
                                 ),
                                 target_mb.eval_type(builder),
@@ -471,5 +499,7 @@ def generator_library(builder):
         )
     )
     out.append(builder.finish(builder.use("d")))
-    out.append(builder.return_(builder.record(entry("gen", builder.field(builder.use("gen_b"), "func")))))
+    out.append(
+        builder.return_(builder.record(entry("make_generator", builder.field(builder.use("make_generator_b"), "func"))))
+    )
     return out

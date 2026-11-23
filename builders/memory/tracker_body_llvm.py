@@ -1,9 +1,9 @@
 """tracker-body-test.atz: an llvm app whose `main` loops over owned heap blocks (destructor.atz), borrowing one
-and branching, and calls `mk`, a function with owned blocks and a branch of its own, compiled at that first call,
-inside main's body. The borrow tracker's state is each root binding's own: `mk`'s bindings and branches leave
-main's bindings as they were, so main's next fresh binding and its branch are checked against main's own.
+and branching, and calls `make_blocks`, a function with owned blocks and a branch of its own, compiled at that first
+call, inside main's body. The borrow tracker's state is each root binding's own: `make_blocks`'s bindings and branches
+leave main's bindings as they were, so main's next fresh binding and its branch are checked against main's own.
 Its exit status is 0. ERR_BORROW borrows a block of main's right after that first call and moves the block out
-while the borrow is alive, which must fail to compile: the borrow is main's, on main's binding, whatever `mk`'s
+while the borrow is alive, which must fail to compile: the borrow is main's, on main's binding, whatever `make_blocks`'s
 compile did meanwhile."""
 
 from ..llvm.kit import Kit
@@ -20,12 +20,12 @@ def module(builder, mode=LOOP):
     top = []
     kit.bind(top)
     use = builder.use
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(
         builder.let(
-            "blk_r",
+            "block_parts",
             builder.call(
                 builder.field(use("destructor"), "type"),
                 builder.record(
@@ -34,48 +34,52 @@ def module(builder, mode=LOOP):
             ),
         )
     )
-    top.append(builder.let("own_blk", builder.field(use("blk_r"), "own")))
-    top.append(builder.let("blk_ref", builder.field(use("blk_r"), "ref")))
-    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
+    top.append(builder.let("owned_block", builder.field(use("block_parts"), "own")))
+    top.append(builder.let("block_reference", builder.field(use("block_parts"), "ref")))
+    top.append(builder.let("main_function_type", kit.fn_t([], "t_i32")))
 
     def block():
-        return builder.module_builder.as_(kit.lib("c", "malloc", kit.num(8, "t_usize")), kit.lo("own_blk"))
+        return builder.module_builder.as_(kit.lib("c", "malloc", kit.num(8, "t_usize")), kit.lo("owned_block"))
 
-    kit.dep(top, "peek", ["b"], ["blk_ref"], "t_void", kit.ret())
+    kit.dep(top, "peek", ["block"], ["block_reference"], "t_void", kit.ret())
     kit.dep(
         top,
-        "mk",
-        ["n"],
+        "make_blocks",
+        ["number"],
         ["t_i32"],
         "t_i32",
-        builder.let("c1", block()),
-        kit.if_(kit.gt(use("n"), builder.number(1)), builder.let("c2", block()), kit.call("peek", use("c2"))),
-        kit.call("peek", use("c1")),
-        kit.ret(use("n")),
+        builder.let("first_block", block()),
+        kit.if_(
+            kit.gt(use("number"), builder.number(1)),
+            builder.let("second_block", block()),
+            kit.call("peek", use("second_block")),
+        ),
+        kit.call("peek", use("first_block")),
+        kit.ret(use("number")),
     )
     if mode == ERR_BORROW:
         body = builder.sequence(
-            builder.let("a", block()),
-            builder.let("r", kit.call("mk", kit.num(2, "t_i32"))),
-            builder.let("ra", builder.module_builder.as_(use("a"), kit.lo("blk_ref"))),
-            builder.let("stolen", builder.call(builder.field(use("a"), "move"), builder.tuple())),
-            kit.call("peek", use("ra")),
+            builder.let("outer_block", block()),
+            builder.let("result", kit.call("make_blocks", kit.num(2, "t_i32"))),
+            builder.let("outer_reference", builder.module_builder.as_(use("outer_block"), kit.lo("block_reference"))),
+            builder.let("stolen", builder.call(builder.field(use("outer_block"), "move"), builder.tuple())),
+            kit.call("peek", use("outer_reference")),
             builder.return_(kit.num(0, "t_i32")),
         )
     else:
         body = None
     body = body or builder.sequence(
-        builder.let("a", block()),
+        builder.let("outer_block", block()),
         builder.let("i", kit.num(0, "t_i32")),
         kit.loop(
             "rounds",
-            builder.let("b", block()),
-            builder.let("ra", builder.module_builder.as_(use("a"), kit.lo("blk_ref"))),
-            builder.let("r", kit.call("mk", use("i"))),
-            builder.let("q", block()),
-            kit.if_(kit.ge(use("r"), builder.number(3)), kit.brk("rounds")),
-            kit.call("peek", use("q")),
-            kit.call("peek", use("b")),
+            builder.let("block", block()),
+            builder.let("outer_reference", builder.module_builder.as_(use("outer_block"), kit.lo("block_reference"))),
+            builder.let("result", kit.call("make_blocks", use("i"))),
+            builder.let("other_block", block()),
+            kit.if_(kit.ge(use("result"), builder.number(3)), kit.brk("rounds")),
+            kit.call("peek", use("other_block")),
+            kit.call("peek", use("block")),
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
         builder.return_(kit.num(0, "t_i32")),
@@ -87,13 +91,13 @@ def module(builder, mode=LOOP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("ll")),
+                    entry("mod", use("llvm_module")),
                     entry("params", builder.tuple()),
-                    entry("ty", use("main_fn_t")),
+                    entry("ty", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), use("llvm_module")))
     return top

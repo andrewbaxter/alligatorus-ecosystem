@@ -1,26 +1,28 @@
 """leveled-test.atz: an llvm app owning a heap block (libc's malloc, destructor.atz; its destroy counts into a cell and
 frees it) and keeping a level reference to it in a record (record-llvm.atz) bound as a leveled type
-(`destructor.leveled`); its exit status is the number of destroy calls, expected 1. APP binds the block `a`, a record
-`r` at level 1 holding `a as L0` (the binding `a` takes level 0) and a copy of that reference, and lets them drop in
-order. ERR_DROP (leveled-test-err-drop.atz) moves `a` out while `r` is alive, which must fail to compile (an owner of
-level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-level.atz) declares the record at level
-0, not above its field's level, which must fail to compile. A level reference carries its root's provenance (its view, a
-borrow): ERR_RETURN returns a block-local owner `o` as `L0` from a plain function, ERR_CARRY carries `o as L0` out of
-the labeled block that drops `o`, ERR_FRAME passes `o as L0` to a coroutine's `new` (the frame keeps it past the call);
-each must fail to compile. LAND (leveled-test-land.atz) lands level references of two levels at one `if` (the level
-type's `merge`): two more blocks `o` (level 0) and `s` (level 1, both assigned before the `if`: a level is assigned in
-every
-branch or none), `m0 = if c { o as L0 } else { s as L1 }` and `m1 = if c { s as L1 } else { o as L0 }`, each bound as
-`L1` (a landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status is 3. ERR_LAND
-binds `m0` as the landing yields it and keeps it where level 1 is too short (a record whose field is `L0`), which must
-fail to compile. READONLY (leveled-test-ro.atz) adds a block `o` at level 0 of a second set `u` (`M0`/`M1`) and a level
-1 view of it (`o as M0 as M1`: a level reference converts to a higher level) bound as a read-only type over `M1`
-(readonly.atz: a wrapper binding over the level binding, the only holder of a level of `u`) and runs as APP does (exit
-status 2); ERR_READONLY_DROP moves `o` out while that wrapped level 1 reference is alive, which must fail to compile
-(the wrapper forwards the levels its inner holds). ERR_PART_DROP binds the level 1 view as a part of a tuple (the
-target's
-composite binding, its parts bound part by part) and moves `o` out while it is alive, which must fail to compile (a
-set's release scans the parts of a composite). The ERR modes log the rendered IR instead of building."""
+(`destructor.leveled`); its exit status is the number of destroy calls, expected 1. APP binds the block `owner`, a
+record `holder` at level 1 holding `owner as level_0` (the binding `owner` takes level 0) and a copy of that reference,
+and lets them drop in order. ERR_DROP (leveled-test-err-drop.atz) moves `owner` out while `holder` is alive, which must
+fail to compile (an owner of level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-level.atz)
+declares the record at level 0, not above its field's level, which must fail to compile. A level reference carries its
+root's provenance (its view, a borrow): ERR_RETURN returns a block-local owner `level_0_owner` as `level_0` from a
+plain function, ERR_CARRY carries `level_0_owner as level_0` out of the labeled block that drops `level_0_owner`,
+ERR_FRAME passes `level_0_owner as level_0` to a coroutine's `new` (the frame keeps it past the call); each must fail
+to compile. LAND (leveled-test-land.atz) lands level references of two levels at one `if` (the level type's `merge`):
+two more blocks `level_0_owner` (level 0) and `level_1_owner` (level 1, both assigned before the `if`: a level is
+assigned in every branch or none), `landing_0 = if c { level_0_owner as level_0 } else { level_1_owner as level_1 }`
+and `landing_1 = if c { level_1_owner as level_1 } else { level_0_owner as level_0 }`, each bound as `level_1` (a
+landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status is 3. ERR_LAND binds
+`landing_0` as the landing yields it and keeps it where level 1 is too short (a record whose field is `level_0`), which
+must fail to compile. READONLY (leveled-test-ro.atz) adds a block `level_0_owner` at level 0 of a second set
+`second_lifetime_set` (`second_level_0`/`second_level_1`) and a level 1 view of it (`level_0_owner as second_level_0
+as second_level_1`: a level reference converts to a higher level) bound as a read-only type over `second_level_1`
+(readonly.atz: a wrapper binding over the level binding, the only holder of a level of `second_lifetime_set`) and runs
+as APP does (exit status 2); ERR_READONLY_DROP moves `level_0_owner` out while that wrapped level 1 reference is alive,
+which must fail to compile (the wrapper forwards the levels its inner holds). ERR_PART_DROP binds the level 1 view as a
+part of a tuple (the target's composite binding, its parts bound part by part) and moves `level_0_owner` out while it
+is alive, which must fail to compile (a set's release scans the parts of a composite). The ERR modes log the rendered
+IR instead of building."""
 
 from .. import target_mb
 from ..llvm.app import frame_dep, func, typed_func_dep
@@ -46,20 +48,20 @@ def _lower_use(builder, name):
 def module(builder, mode):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
-        top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("t_pv", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
+        top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
+    top.append(builder.let("type_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("type_void"))))
+    top.append(builder.let("type_pointer_i32", builder.call(builder.field(library, "ptr"), builder.use("type_i32"))))
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
                 builder.field(library, "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("type_i32"))),
             ),
         )
     )
@@ -69,7 +71,7 @@ def module(builder, mode):
             builder.call(
                 builder.field(library, "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("t_i32"))
+                    builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("type_i32"))
                 ),
             ),
         )
@@ -77,22 +79,24 @@ def module(builder, mode):
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
         builder.let(
-            "lt",
+            "lifetime_set",
             builder.call(
                 builder.field(builder.use("lifetimes"), "set"),
-                builder.record(builder.entry("name", builder.string("t")), builder.entry("count", builder.number(2))),
+                builder.record(
+                    builder.entry("name", builder.string("lifetime_set")), builder.entry("count", builder.number(2))
+                ),
             ),
         )
     )
     top.append(
         builder.let(
-            "L0",
+            "level_0",
             builder.call(
                 builder.field(builder.use("lifetimes"), "at"),
                 builder.record(
-                    builder.entry("set", builder.use("lt")),
+                    builder.entry("set", builder.use("lifetime_set")),
                     builder.entry("index", builder.number(0)),
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                 ),
             ),
         )
@@ -100,13 +104,13 @@ def module(builder, mode):
 
     top.append(
         builder.let(
-            "L1",
+            "level_1",
             builder.call(
                 builder.field(builder.use("lifetimes"), "at"),
                 builder.record(
-                    builder.entry("set", builder.use("lt")),
+                    builder.entry("set", builder.use("lifetime_set")),
                     builder.entry("index", builder.number(1)),
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                 ),
             ),
         )
@@ -119,7 +123,7 @@ def module(builder, mode):
                 builder,
                 _lower_use(builder, "ptr_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
-                _lower_use(builder, "t_pi32"),
+                _lower_use(builder, "type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -130,23 +134,23 @@ def module(builder, mode):
             builder,
             library,
             "release",
-            ["p"],
-            ["t_pv"],
-            "t_void",
+            ["pointer"],
+            ["type_pointer_void"],
+            "type_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("p")),
+                builder.call(builder.field(_lower_use(builder, "libc"), "free"), builder.use("pointer")),
             ),
         )
     )
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
-            "owned_r",
+            "owned_parts",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("release")), builder.use("self"))),
@@ -155,43 +159,46 @@ def module(builder, mode):
             ),
         )
     )
-    top.append(builder.let("own_blk", builder.field(builder.use("owned_r"), "own")))
+    top.append(builder.let("owned_block", builder.field(builder.use("owned_parts"), "own")))
     top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
     top.append(
         builder.let(
-            "rec_r",
+            "record_parts",
             builder.call(
                 builder.field(builder.use("record"), "type"),
-                builder.record(builder.entry("fields", builder.record(builder.entry("a", builder.use("L0"))))),
+                builder.record(
+                    builder.entry("fields", builder.record(builder.entry("reference", builder.use("level_0"))))
+                ),
             ),
         )
     )
-    top.append(builder.let("rec_t", builder.field(builder.use("rec_r"), "type")))
-    top.append(builder.let("rec_new", builder.field(builder.use("rec_r"), "new")))
+    top.append(builder.let("record_type", builder.field(builder.use("record_parts"), "type")))
+    top.append(builder.let("record_new", builder.field(builder.use("record_parts"), "new")))
     # The record as an owned type at level 1 (ERR_LEVEL: at level 0, not above its field's level).
     top.append(
         builder.let(
-            "rl",
+            "record_leveled",
             builder.call(
                 builder.field(builder.use("destructor"), "leveled"),
                 builder.record(
-                    builder.entry("type", builder.use("rec_t")),
-                    builder.entry("set", builder.use("lt")),
+                    builder.entry("type", builder.use("record_type")),
+                    builder.entry("set", builder.use("lifetime_set")),
                     builder.entry("level", builder.number(0 if mode == ERR_LEVEL else 1)),
                 ),
             ),
         )
     )
-    top.append(builder.let("rl_t", builder.field(builder.use("rl"), "type")))
+    top.append(builder.let("record_leveled_type", builder.field(builder.use("record_leveled"), "type")))
     if mode in (READONLY, ERR_READONLY_DROP, ERR_PART_DROP):
-        # a second set, `u`: the wrapped reference is its only level 1 holder
+        # a second set, `second_lifetime_set`: the wrapped reference is its only level 1 holder
         top.append(
             builder.let(
-                "lu",
+                "second_lifetime_set",
                 builder.call(
                     builder.field(builder.use("lifetimes"), "set"),
                     builder.record(
-                        builder.entry("name", builder.string("u")), builder.entry("count", builder.number(2))
+                        builder.entry("name", builder.string("second_lifetime_set")),
+                        builder.entry("count", builder.number(2)),
                     ),
                 ),
             )
@@ -199,13 +206,13 @@ def module(builder, mode):
         for i in [0, 1]:
             top.append(
                 builder.let(
-                    "M" + str(i),
+                    "second_level_" + str(i),
                     builder.call(
                         builder.field(builder.use("lifetimes"), "at"),
                         builder.record(
-                            builder.entry("set", builder.use("lu")),
+                            builder.entry("set", builder.use("second_lifetime_set")),
                             builder.entry("index", builder.number(i)),
-                            builder.entry("under", builder.use("t_pv")),
+                            builder.entry("under", builder.use("type_pointer_void")),
                         ),
                     ),
                 )
@@ -213,20 +220,23 @@ def module(builder, mode):
     if mode in (READONLY, ERR_READONLY_DROP):
         top.append(builder.let("readonly", builder.import_local("readonly", "readonly.atz")))
         top.append(
-            builder.let("ro_m1", builder.call(builder.field(builder.use("readonly"), "type"), builder.use("M1")))
+            builder.let(
+                "readonly_second_level_1",
+                builder.call(builder.field(builder.use("readonly"), "type"), builder.use("second_level_1")),
+            )
         )
 
     def owned_block(name):
         return builder.let(
             name,
             builder.module_builder.as_(
-                builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16)),
-                _lower_use(builder, "own_blk"),
+                builder.call(builder.field(_lower_use(builder, "libc"), "malloc"), builder.number(16)),
+                _lower_use(builder, "owned_block"),
             ),
         )
 
     def as_level_0(name):
-        return builder.module_builder.as_(builder.use(name), _lower_use(builder, "L0"))
+        return builder.module_builder.as_(builder.use(name), _lower_use(builder, "level_0"))
 
     if mode == ERR_RETURN:
         top.append(
@@ -236,19 +246,19 @@ def module(builder, mode):
                 "leak",
                 [],
                 [],
-                "L0",
-                builder.sequence(owned_block("o"), builder.return_(as_level_0("o"))),
+                "level_0",
+                builder.sequence(owned_block("level_0_owner"), builder.return_(as_level_0("level_0_owner"))),
             )
         )
     if mode == ERR_FRAME:
         top.append(
             builder.let(
-                "keep_fn_t",
+                "keep_function_type",
                 builder.call(
                     builder.field(library, "fn"),
                     builder.record(
-                        builder.entry("params", builder.tuple(builder.use("L0"))),
-                        builder.entry("ret", builder.use("t_i32")),
+                        builder.entry("params", builder.tuple(builder.use("level_0"))),
+                        builder.entry("ret", builder.use("type_i32")),
                     ),
                 ),
             )
@@ -257,13 +267,13 @@ def module(builder, mode):
             func(
                 builder,
                 "llvm",
-                "ll",
+                "llvm_module",
                 "keep",
-                ["m"],
-                "keep_fn_t",
+                ["held"],
+                "keep_function_type",
                 builder.sequence(
                     builder.call(builder.lower(builder.field(builder.use("llvm"), "suspend")), builder.tuple()),
-                    builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+                    builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
                 ),
                 kind="coro_fn",
             )
@@ -271,91 +281,116 @@ def module(builder, mode):
         top.append(frame_dep(builder, "keep"))
 
     uses = [
-        owned_block("a"),
-        # the record takes a level 0 reference to `a` (its binding becomes a level 0 owner) and is bound at level 1
+        owned_block("owner"),
+        # the record takes a level 0 reference to `owner` (its binding becomes a level 0 owner) and is bound at level 1
         builder.let(
-            "r",
+            "holder",
             builder.module_builder.as_(
                 builder.call(
-                    _lower_use(builder, "rec_new"),
+                    _lower_use(builder, "record_new"),
                     builder.record(
-                        builder.entry("a", builder.module_builder.as_(builder.use("a"), _lower_use(builder, "L0")))
+                        builder.entry(
+                            "reference",
+                            builder.module_builder.as_(builder.use("owner"), _lower_use(builder, "level_0")),
+                        )
                     ),
                 ),
-                _lower_use(builder, "rl_t"),
+                _lower_use(builder, "record_leveled_type"),
             ),
         ),
         # a copy of the reference, read back from the record: live at level 0 until its block ends
-        builder.let("q", builder.field(builder.use("r"), "a")),
+        builder.let("copy", builder.field(builder.use("holder"), "reference")),
     ]
     if mode == ERR_DROP:
-        uses.append(builder.let("b", builder.call(builder.field(builder.use("a"), "move"), builder.tuple())))
+        uses.append(builder.let("moved", builder.call(builder.field(builder.use("owner"), "move"), builder.tuple())))
     if mode in (READONLY, ERR_READONLY_DROP, ERR_PART_DROP):
-        # `o` takes level 0 of `u`; its level 1 view lives behind a wrapper binding: read-only over `M1` (readonly's
-        # binding over the level binding) or a tuple's part (the target's composite binding)
+        # `level_0_owner` takes level 0 of `second_lifetime_set`; its level 1 view lives behind a wrapper binding:
+        # read-only over `second_level_1` (readonly's binding over the level binding) or a tuple's part (the target's
+        # composite binding)
         level_1_view = builder.module_builder.as_(
-            builder.module_builder.as_(builder.use("o"), _lower_use(builder, "M0")), _lower_use(builder, "M1")
+            builder.module_builder.as_(builder.use("level_0_owner"), _lower_use(builder, "second_level_0")),
+            _lower_use(builder, "second_level_1"),
         )
-        uses.append(owned_block("o"))
+        uses.append(owned_block("level_0_owner"))
         if mode == ERR_PART_DROP:
             uses.append(
                 builder.let(
-                    "w",
+                    "tuple_holder",
                     builder.tuple(
-                        level_1_view, builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))
+                        level_1_view, builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))
                     ),
                 )
             )
         else:
-            uses.append(builder.let("om1", builder.module_builder.as_(level_1_view, _lower_use(builder, "ro_m1"))))
+            uses.append(
+                builder.let(
+                    "readonly_view",
+                    builder.module_builder.as_(level_1_view, _lower_use(builder, "readonly_second_level_1")),
+                )
+            )
         if mode != READONLY:
             # the level 0 owner moved out while the wrapped level 1 reference is alive
-            uses.append(builder.let("b", builder.call(builder.field(builder.use("o"), "move"), builder.tuple())))
+            uses.append(
+                builder.let("moved", builder.call(builder.field(builder.use("level_0_owner"), "move"), builder.tuple()))
+            )
     if mode == ERR_RETURN:
-        uses.append(builder.let("z", builder.call(_lower_use(builder, "leak"), builder.tuple())))
+        uses.append(builder.let("leaked", builder.call(_lower_use(builder, "leak"), builder.tuple())))
     if mode == ERR_CARRY:
         uses.append(
             builder.let(
-                "z",
+                "carried",
                 builder.module_builder.labeled(
-                    "blk", builder.sequence(owned_block("o"), builder.module_builder.return_to("blk", as_level_0("o")))
+                    "carry",
+                    builder.sequence(
+                        owned_block("level_0_owner"),
+                        builder.module_builder.return_to("carry", as_level_0("level_0_owner")),
+                    ),
                 ),
             )
         )
     if mode == ERR_FRAME:
-        uses.append(owned_block("o"))
+        uses.append(owned_block("level_0_owner"))
         uses.append(
-            builder.let("f", builder.call(builder.lower(builder.field(builder.use("keep"), "new")), as_level_0("o")))
+            builder.let(
+                "frame",
+                builder.call(builder.lower(builder.field(builder.use("keep"), "new")), as_level_0("level_0_owner")),
+            )
         )
     if mode in (LAND, ERR_LAND):
-        # a runtime condition (no destroy has run yet): either arm may arrive
+        # a dynamic condition (no destroy has run yet): either arm may arrive
         condition = builder.equal(cell(), builder.number(0))
 
         def as_level_1(name):
-            return builder.module_builder.as_(builder.use(name), _lower_use(builder, "L1"))
+            return builder.module_builder.as_(builder.use(name), _lower_use(builder, "level_1"))
 
-        # bound before `r` (level 1), so the level 0 owner `o` drops after it
-        uses[1:1] = [owned_block("o"), owned_block("s")]
+        # bound before `holder` (level 1), so the level 0 owner `level_0_owner` drops after it
+        uses[1:1] = [owned_block("level_0_owner"), owned_block("level_1_owner")]
         # the owners take their levels before the arms (a level is assigned in every branch or none)
-        uses.append(builder.let("ol", as_level_0("o")))
-        uses.append(builder.let("sl", as_level_1("s")))
-        level_0_first = builder.if_else(condition, as_level_0("o"), as_level_1("s"))
+        uses.append(builder.let("level_0_view", as_level_0("level_0_owner")))
+        uses.append(builder.let("level_1_view", as_level_1("level_1_owner")))
+        level_0_first = builder.if_else(condition, as_level_0("level_0_owner"), as_level_1("level_1_owner"))
         if mode == LAND:
-            uses.append(builder.let("m0", builder.module_builder.as_(level_0_first, _lower_use(builder, "L1"))))
+            uses.append(
+                builder.let("landing_0", builder.module_builder.as_(level_0_first, _lower_use(builder, "level_1")))
+            )
             uses.append(
                 builder.let(
-                    "m1",
+                    "landing_1",
                     builder.module_builder.as_(
-                        builder.if_else(condition, as_level_1("s"), as_level_0("o")), _lower_use(builder, "L1")
+                        builder.if_else(condition, as_level_1("level_1_owner"), as_level_0("level_0_owner")),
+                        _lower_use(builder, "level_1"),
                     ),
                 )
             )
         else:
-            uses.append(builder.let("m0", level_0_first))
+            uses.append(builder.let("landing_0", level_0_first))
             uses.append(
                 builder.let(
-                    "k",
-                    builder.call(_lower_use(builder, "rec_new"), builder.record(builder.entry("a", builder.use("m0")))),
+                    "kept",
+                    builder.call(
+                        _lower_use(builder, "record_new"),
+                        builder.record(builder.entry("reference", builder.use("landing_0"))),
+                    ),
                 )
             )
     # the uses' bindings drop at their sequence's end, before the count is read
@@ -366,9 +401,9 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("ty", builder.use("main_function_type")),
                     builder.entry(
                         "body", builder.stage(builder.sequence(builder.sequence(*uses), builder.return_(cell())))
                     ),
@@ -378,7 +413,7 @@ def module(builder, mode):
     )
     top.append(
         root_mode_finish(
-            APP if mode in (APP, LAND, READONLY) else IR, builder, builder.use("platform"), builder.use("ll")
+            APP if mode in (APP, LAND, READONLY) else IR, builder, builder.use("platform"), builder.use("llvm_module")
         )
     )
     return top

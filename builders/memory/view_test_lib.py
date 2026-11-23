@@ -1,8 +1,8 @@
 """view-test-lib-llvm.atz: a test library (loans-test's): `view.of(b)`, for a constant borrow type `b`
 (lifetimes.atz), is a handle type over `b` (target_mb's `handle_type`, made from its representation) whose one place
-`n` is the field `n` of the borrowed record: the shape of a library state handle over a record's mutable borrow
-(json-llvm.atz's parser places). A loaded borrow binding converts to it by its own conversion to `b` first, so the
-reservation its load holds ends there, and the handle ends the one the conversion's borrow holds (loans-test
+`number` is the field `number` of the borrowed record: the shape of a library state handle over a record's mutable
+borrow (json-llvm.atz's parser places). A loaded borrow binding converts to it by its own conversion to `b` first, so
+the reservation its load holds ends there, and the handle ends the one the conversion's borrow holds (loans-test
 `view`)."""
 
 from ..core import values
@@ -38,25 +38,26 @@ def module(builder):
     handle_type(
         builder,
         out,
-        "vw",
-        "vw_m",
+        "view",
+        "view_interface",
         "record view",
-        [entry("rm", eval_type(builder))],
-        {"n": lambda self_as: builder.field(self_as("rm"), "n")},
+        [entry("record_mutable", eval_type(builder))],
+        {"number": lambda self_as: builder.field(self_as("record_mutable"), "number")},
         [],
-        under="rm",
+        under="record_mutable",
     )
     parts = [
-        builder.let("argv", argument(builder, "argument")),
+        builder.let("argument_value", argument(builder, "argument")),
         builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
             return_method(builder, error_code_value(builder, loc(builder), "view.of: argument has no value")),
         ),
-        *const_type_argument(builder, "view.of", builder.use("argv"), "rm"),
+        *const_type_argument(builder, "view.of", builder.use("argument_value"), "record_mutable"),
         builder.let(
-            "vw_t",
+            "view_type",
             builder.module_builder.as_(
-                construct(builder, "vw", entry("rm", builder.use("rm"))), builder.module_builder.eval_type()
+                construct(builder, "view", entry("record_mutable", builder.use("record_mutable"))),
+                builder.module_builder.eval_type(),
             ),
         ),
         builder.return_(
@@ -65,7 +66,7 @@ def module(builder):
                 unwrap_code_value_method(
                     builder,
                     const_eval_in(
-                        builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("vw_t")))
+                        builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("view_type")))
                     ),
                 ),
             )

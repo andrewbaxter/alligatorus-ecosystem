@@ -110,7 +110,7 @@ def _wrapper_casts(builder, under):
                 return_method(builder, error_code_value(builder, loc(builder), "cast source has no value")),
             ),
             builder.let(
-                "v",
+                "retagged",
                 unwrap_method(
                     builder,
                     cast_value(builder, xx(builder), loc(builder), under(), argument(builder, "cv")),
@@ -119,7 +119,7 @@ def _wrapper_casts(builder, under):
             ),
             builder.return_(
                 ok_code_value(
-                    builder, retag_in_method(builder, builder.use("v"), outer(builder), code_value_type(builder))
+                    builder, retag_in_method(builder, builder.use("retagged"), outer(builder), code_value_type(builder))
                 )
             ),
         ),
@@ -146,10 +146,12 @@ def _wrapper_casts(builder, under):
                 is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("v", retag_in_method(builder, argument(builder, "cv"), under(), code_value_type(builder))),
+            builder.let(
+                "retagged", retag_in_method(builder, argument(builder, "cv"), under(), code_value_type(builder))
+            ),
             builder.if_only(
                 is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
-                return_method(builder, ok_code_value(builder, builder.use("v"))),
+                return_method(builder, ok_code_value(builder, builder.use("retagged"))),
             ),
             builder.return_(
                 interface_call(
@@ -158,7 +160,9 @@ def _wrapper_casts(builder, under):
                     "cast_to",
                     under(),
                     record_xx_loc(
-                        builder, entry("cv", builder.use("v")), entry("dest_type", argument(builder, "dest_type"))
+                        builder,
+                        entry("cv", builder.use("retagged")),
+                        entry("dest_type", argument(builder, "dest_type")),
                     ),
                 )
             ),
@@ -195,7 +199,7 @@ def _under_drop(builder, out, object_name):
                 body(
                     builder,
                     builder.let(
-                        "v",
+                        "retagged",
                         retag_in_method(
                             builder, argument(builder, "cv"), inner_field(builder, "under"), code_type(builder)
                         ),
@@ -203,7 +207,7 @@ def _under_drop(builder, out, object_name):
                     builder.return_(
                         builder.call(
                             builder.module_builder.eval_drop_value(),
-                            record_xx_loc(builder, entry("cv", builder.use("v"))),
+                            record_xx_loc(builder, entry("cv", builder.use("retagged"))),
                         )
                     ),
                 ),
@@ -216,7 +220,7 @@ def _holds(builder, inner):
     """Host expression (where the method has a `loc`): whether the binding `inner` holds lifetime levels (lifetimes'
     `holder_m`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
     return builder.field(
-        target_mb.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_m"), "__hb"), "is_some"
+        target_mb.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_m"), "__holder"), "is_some"
     )
 
 
@@ -236,7 +240,7 @@ def _tracker_forwards(builder, out, object_name):
                     lowered_interface_call_no_argument(
                         builder, "holder_m", "levels", reinterpret(builder, inner_field(builder, "inner"), "holder_m")
                     ),
-                    builder.list_new(lower_use(builder, "lvlh_t")),
+                    builder.list_new(lower_use(builder, "level_holder_type")),
                 ),
             ),
         )
@@ -274,7 +278,7 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
                             builder,
                             setter_object_name,
                             entry("setter", argument(builder, "setter")),
-                            entry("ty", wrap_type()),
+                            entry("wrap_type", wrap_type()),
                         ),
                         argument(builder, "code"),
                     ),
@@ -301,16 +305,16 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
                     builder.let("inners", builder.list_new(binding_t(builder))),
                     builder.foreach(
                         argument(builder, "others"),
-                        "o",
+                        "other",
                         builder.push(
                             builder.use("inners"),
                             builder.call_method(
-                                reinterpret(builder, builder.use("o"), object_name), "inner", builder.tuple()
+                                reinterpret(builder, builder.use("other"), object_name), "inner", builder.tuple()
                             ),
                         ),
                     ),
                     builder.let(
-                        "m",
+                        "merged",
                         unwrap_method(
                             builder,
                             interface_call(
@@ -324,7 +328,9 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
                         ),
                     ),
                     builder.return_(
-                        builder.eresult_ok(binding_t(builder), make(builder.use("m"), inner_field(builder, "holder")))
+                        builder.eresult_ok(
+                            binding_t(builder), make(builder.use("merged"), inner_field(builder, "holder"))
+                        )
                     ),
                 ),
             ),
@@ -358,11 +364,15 @@ def _readonly(builder, out):
     def under():
         return inner_field(builder, "under")
 
-    out.append(builder.implement_interface(builder.use("ro"), object_type(builder, "ro_m"), entry("under", under())))
+    out.append(
+        builder.implement_interface(
+            builder.use("readonly"), object_type(builder, "readonly_interface"), entry("under", under())
+        )
+    )
     self_type(
         builder,
         out,
-        "ro",
+        "readonly",
         builder.concatenate(builder.string("read-only "), type_description(builder, under())),
         dispatch(
             builder,
@@ -371,7 +381,7 @@ def _readonly(builder, out):
                 aspect_id(builder, "field"),
                 aspect_id(builder, "bind"),
                 aspect_id(builder, "initial_bind"),
-                lower_use(builder, "ro_m_id"),
+                lower_use(builder, "readonly_interface_id"),
             ],
             _drops_dispatch(builder, under),
         ),
@@ -381,12 +391,12 @@ def _readonly(builder, out):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "ro_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "readonly_interface"),
                     is_equal(
                         builder,
                         xx(builder),
                         under(),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "ro_m", "under"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "readonly_interface", "under"),
                     ),
                 )
             ),
@@ -394,7 +404,7 @@ def _readonly(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("ro"),
+            builder.use("readonly"),
             builder.module_builder.eval_aspect_set(),
             entry(
                 "set",
@@ -410,26 +420,34 @@ def _readonly(builder, out):
             ),
         )
     )
-    delegate_field(builder, out, "ro", under, "the value has no fields")
-    _under_drop(builder, out, "ro")
+    delegate_field(builder, out, "readonly", under, "the value has no fields")
+    _under_drop(builder, out, "readonly")
     borrows.bind_wrapping(
         builder,
         out,
-        "ro",
+        "readonly",
         "readonly",
         inner_field(builder, "under"),
         lambda inner, result_type, initial: construct(
-            builder, "rob", entry("inner", inner), entry("ty", outer(builder)), entry("holder", _holds(builder, inner))
+            builder,
+            "readonly_binding",
+            entry("inner", inner),
+            entry("wrap_type", outer(builder)),
+            entry("holder", _holds(builder, inner)),
         ),
     )
     _plain_binding(
         builder,
         out,
-        "rob",
-        "robsetter",
-        lambda: inner_field(builder, "ty"),
+        "readonly_binding",
+        "readonly_binding_setter",
+        lambda: inner_field(builder, "wrap_type"),
         lambda inner, holder: construct(
-            builder, "rob", entry("inner", inner), entry("ty", inner_field(builder, "ty")), entry("holder", holder)
+            builder,
+            "readonly_binding",
+            entry("inner", inner),
+            entry("wrap_type", inner_field(builder, "wrap_type")),
+            entry("holder", holder),
         ),
     )
 
@@ -439,7 +457,12 @@ def _readonly(builder, out):
 
 def _sealed_binding(builder, inner, sealed, done, holder):
     return construct(
-        builder, "sb", entry("inner", inner), entry("sealed", sealed), entry("done", done), entry("holder", holder)
+        builder,
+        "sealed_binding",
+        entry("inner", inner),
+        entry("sealed", sealed),
+        entry("done", done),
+        entry("holder", holder),
     )
 
 
@@ -448,7 +471,9 @@ def _sealed(builder, out):
         return inner_field(builder, "under")
 
     out.append(
-        builder.implement_interface(builder.use("sealed"), object_type(builder, "sealed_m"), entry("under", under()))
+        builder.implement_interface(
+            builder.use("sealed"), object_type(builder, "sealed_interface"), entry("under", under())
+        )
     )
     self_type(
         builder,
@@ -460,7 +485,7 @@ def _sealed(builder, out):
             [
                 aspect_id(builder, "bind"),
                 aspect_id(builder, "initial_bind"),
-                lower_use(builder, "sealed_m_id"),
+                lower_use(builder, "sealed_interface_id"),
             ],
             _drops_dispatch(builder, under),
         ),
@@ -470,12 +495,12 @@ def _sealed(builder, out):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "sealed_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "sealed_interface"),
                     is_equal(
                         builder,
                         xx(builder),
                         under(),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "sealed_m", "under"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "sealed_interface", "under"),
                     ),
                 )
             ),
@@ -492,11 +517,11 @@ def _sealed(builder, out):
             builder, inner, outer(builder), builder.boolean(False), _holds(builder, inner)
         ),
     )
-    _tracker_forwards(builder, out, "sb")
+    _tracker_forwards(builder, out, "sealed_binding")
     # the binding: loads yield a reference that knows whether the binding is sealed
     out.append(
         builder.implement_interface(
-            builder.use("sb"),
+            builder.use("sealed_binding"),
             binding_t(builder),
             entry(
                 "use",
@@ -507,7 +532,7 @@ def _sealed(builder, out):
                         inner_field(builder, "inner"),
                         construct(
                             builder,
-                            "sbsetter",
+                            "sealed_binding_setter",
                             entry("setter", argument(builder, "setter")),
                             entry("sealed", inner_field(builder, "sealed")),
                             entry("done", inner_field(builder, "done")),
@@ -516,7 +541,7 @@ def _sealed(builder, out):
                     ),
                     construct(
                         builder,
-                        "sref",
+                        "sealed_reference",
                         entry("sealed", inner_field(builder, "sealed")),
                         entry("inner", inner_field(builder, "inner")),
                         entry("setter", argument(builder, "setter")),
@@ -546,12 +571,12 @@ def _sealed(builder, out):
                     builder,
                     # the branches' sealed states and the inner merge are independent: the errors of both (the
                     # first disagreement of the states) are the merge's
-                    target_mb.gather_let(builder, "__smc"),
+                    target_mb.gather_let(builder, "__merge_collector"),
                     borrows.branch_check(
                         builder,
-                        "__smc",
+                        "__merge_collector",
                         argument(builder, "others"),
-                        "sb",
+                        "sealed_binding",
                         lambda other: builder.not_(
                             builder.equal(
                                 builder.call_method(other, "done", builder.tuple()), inner_field(builder, "done")
@@ -559,16 +584,18 @@ def _sealed(builder, out):
                         ),
                         "value sealed in some branches but not others",
                     ),
-                    *borrows.inners_let(builder, argument(builder, "others"), "sb"),
-                    borrows.inner_merge(builder, "__smc"),
-                    target_mb.fail_gathered(builder, "__smc", borrows.fail_result(builder, binding_t(builder))),
-                    target_mb.part_value(builder, "m"),
+                    *borrows.inners_let(builder, argument(builder, "others"), "sealed_binding"),
+                    borrows.inner_merge(builder, "__merge_collector"),
+                    target_mb.fail_gathered(
+                        builder, "__merge_collector", borrows.fail_result(builder, binding_t(builder))
+                    ),
+                    target_mb.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
                             binding_t(builder),
                             _sealed_binding(
                                 builder,
-                                builder.use("m"),
+                                builder.use("merged"),
                                 inner_field(builder, "sealed"),
                                 inner_field(builder, "done"),
                                 inner_field(builder, "holder"),
@@ -581,16 +608,16 @@ def _sealed(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("sbsetter"),
+            builder.use("sealed_binding_setter"),
             setter_type(builder),
-            entry("get", setter_get_inner(builder, inner_field(builder, "setter"), "sb")),
+            entry("get", setter_get_inner(builder, inner_field(builder, "setter"), "sealed_binding")),
             # the binding as it is now keeps its sealed flag (sealed since the reference was taken)
             entry(
                 "set",
                 setter_set_inner(
                     builder,
                     inner_field(builder, "setter"),
-                    "sb",
+                    "sealed_binding",
                     lambda current: _sealed_binding(
                         builder,
                         argument(builder, "new_binding"),
@@ -606,12 +633,12 @@ def _sealed(builder, out):
 
     # the reference: acts as `under`; `set` assigns until sealed; `.seal()` seals the binding
     def reference_under():
-        return aspect_call(builder, xx(builder), inner_field(builder, "sealed"), "sealed_m", "under")
+        return aspect_call(builder, xx(builder), inner_field(builder, "sealed"), "sealed_interface", "under")
 
     out.append(
         builder.implement_interface(
-            builder.use("sref"),
-            object_type(builder, "sref_m"),
+            builder.use("sealed_reference"),
+            object_type(builder, "sealed_reference_interface"),
             entry("sealed", inner_field(builder, "sealed")),
             entry("inner", inner_field(builder, "inner")),
             entry("setter", inner_field(builder, "setter")),
@@ -621,7 +648,7 @@ def _sealed(builder, out):
     self_type(
         builder,
         out,
-        "sref",
+        "sealed_reference",
         builder.concatenate(builder.string("reference to "), type_description(builder, inner_field(builder, "sealed"))),
         dispatch(
             builder,
@@ -630,7 +657,7 @@ def _sealed(builder, out):
                 aspect_id(builder, "field"),
                 drop_aspect_id(builder),
                 aspect_id(builder, "bind"),
-                lower_use(builder, "sref_m_id"),
+                lower_use(builder, "sealed_reference_interface_id"),
             ],
             type_aspect(builder, xx(builder), reference_under(), argument(builder, "key")),
         ),
@@ -651,11 +678,12 @@ def _sealed(builder, out):
         body(
             builder,
             builder.let(
-                "v", retag_in_method(builder, argument(builder, "cv"), reference_under(), code_value_type(builder))
+                "retagged",
+                retag_in_method(builder, argument(builder, "cv"), reference_under(), code_value_type(builder)),
             ),
             builder.if_only(
                 is_equal(builder, xx(builder), reference_under(), argument(builder, "dest_type")),
-                return_method(builder, ok_code_value(builder, builder.use("v"))),
+                return_method(builder, ok_code_value(builder, builder.use("retagged"))),
             ),
             builder.return_(
                 interface_call(
@@ -664,7 +692,9 @@ def _sealed(builder, out):
                     "cast_to",
                     reference_under(),
                     record_xx_loc(
-                        builder, entry("cv", builder.use("v")), entry("dest_type", argument(builder, "dest_type"))
+                        builder,
+                        entry("cv", builder.use("retagged")),
+                        entry("dest_type", argument(builder, "dest_type")),
                     ),
                 )
             ),
@@ -672,7 +702,7 @@ def _sealed(builder, out):
         # equal to another reference to a sealed value of the same under
         and_bool(
             builder,
-            has_aspect(builder, xx(builder), argument(builder, "other"), "sref_m"),
+            has_aspect(builder, xx(builder), argument(builder, "other"), "sealed_reference_interface"),
             is_equal(
                 builder,
                 xx(builder),
@@ -680,8 +710,10 @@ def _sealed(builder, out):
                 aspect_call(
                     builder,
                     xx(builder),
-                    aspect_call(builder, xx(builder), argument(builder, "other"), "sref_m", "sealed"),
-                    "sealed_m",
+                    aspect_call(
+                        builder, xx(builder), argument(builder, "other"), "sealed_reference_interface", "sealed"
+                    ),
+                    "sealed_interface",
                     "under",
                 ),
             ),
@@ -690,7 +722,7 @@ def _sealed(builder, out):
     delegate_field(
         builder,
         out,
-        "sref",
+        "sealed_reference",
         reference_under,
         "the value has no fields",
         prelude=[
@@ -707,7 +739,7 @@ def _sealed(builder, out):
                                 builder.eval_builtin("value_empty"),
                                 construct(
                                     builder,
-                                    "sseal",
+                                    "seal_method",
                                     entry("ref", outer(builder)),
                                     entry("self", argument(builder, "value")),
                                 ),
@@ -720,7 +752,7 @@ def _sealed(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("sref"),
+            builder.use("sealed_reference"),
             builder.module_builder.eval_aspect_set(),
             entry(
                 "set",
@@ -728,10 +760,10 @@ def _sealed(builder, out):
                     builder,
                     # the seal, the under's set, the value and the target are independent: the errors of all of
                     # them are the assignment's
-                    target_mb.gather_let(builder, "__rsc"),
+                    target_mb.gather_let(builder, "__set_collector"),
                     builder.if_only(
                         inner_field(builder, "done"),
-                        target_mb.fail_collect(builder, "__rsc", builder.sequence())(
+                        target_mb.fail_collect(builder, "__set_collector", builder.sequence())(
                             builder.concatenate(
                                 builder.string("sealed "),
                                 type_description(builder, reference_under()),
@@ -740,19 +772,21 @@ def _sealed(builder, out):
                         ),
                     ),
                     builder.let(
-                        "us",
+                        "set_aspect",
                         aspect_lookup(
                             builder, xx(builder), reference_under(), builder.module_builder.eval_aspect_set()
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(builder.use("us"), "is_some")),
-                        target_mb.fail_collect(builder, "__rsc", builder.sequence())("the value is not assignable"),
+                        builder.not_(builder.field(builder.use("set_aspect"), "is_some")),
+                        target_mb.fail_collect(builder, "__set_collector", builder.sequence())(
+                            "the value is not assignable"
+                        ),
                     ),
                     target_mb.part_option(
                         builder,
-                        "__rsc",
-                        "nv",
+                        "__set_collector",
+                        "new_value",
                         code_value_type(builder),
                         lambda fail: [
                             builder.if_only(
@@ -760,7 +794,7 @@ def _sealed(builder, out):
                                 fail("assigned expression has no value"),
                             ),
                             builder.let(
-                                "nv",
+                                "new_value",
                                 target_mb.unwrap_or(
                                     builder,
                                     cast_value(
@@ -777,12 +811,12 @@ def _sealed(builder, out):
                     ),
                     target_mb.part_option(
                         builder,
-                        "__rsc",
-                        "sv",
+                        "__set_collector",
+                        "target_value",
                         code_value_type(builder),
                         lambda fail: [
                             builder.let(
-                                "sv",
+                                "target_value",
                                 target_mb.unwrap_or(
                                     builder,
                                     target_mb.as_eresult(
@@ -795,17 +829,19 @@ def _sealed(builder, out):
                             )
                         ],
                     ),
-                    target_mb.fail_gathered(builder, "__rsc", target_mb.fail_return(builder)),
-                    target_mb.part_value(builder, "nv"),
-                    target_mb.part_value(builder, "sv"),
+                    target_mb.fail_gathered(builder, "__set_collector", target_mb.fail_return(builder)),
+                    target_mb.part_value(builder, "new_value"),
+                    target_mb.part_value(builder, "target_value"),
                     builder.return_(
                         interface_call(
                             builder,
                             builder.module_builder.eval_aspect_set(),
                             "set",
-                            builder.field(builder.use("us"), "value"),
+                            builder.field(builder.use("set_aspect"), "value"),
                             record_xx_loc(
-                                builder, entry("target", builder.use("sv")), entry("value", builder.use("nv"))
+                                builder,
+                                entry("target", builder.use("target_value")),
+                                entry("value", builder.use("new_value")),
                             ),
                         )
                     ),
@@ -815,7 +851,7 @@ def _sealed(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("sref"),
+            builder.use("sealed_reference"),
             builder.module_builder.eval_aspect_bind(),
             entry(
                 "bind",
@@ -829,7 +865,7 @@ def _sealed(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("sref"),
+            builder.use("sealed_reference"),
             builder.use("drop_i"),
             entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
@@ -839,7 +875,7 @@ def _sealed(builder, out):
     self_type(
         builder,
         out,
-        "sseal",
+        "seal_method",
         builder.string("seal"),
         builder.aspect_dispatch(aspect_id(builder, "function")),
         no,
@@ -850,24 +886,47 @@ def _sealed(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("sseal"),
+            builder.use("seal_method"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
-                    builder.let("r", inner_field(builder, "ref")),
+                    builder.let("reference", inner_field(builder, "ref")),
                     builder.let(
-                        "__s",
+                        "__sealed_set",
                         setter_set(
                             builder,
-                            aspect_call(builder, xx(builder), builder.use("r"), "sref_m", "setter"),
+                            aspect_call(
+                                builder, xx(builder), builder.use("reference"), "sealed_reference_interface", "setter"
+                            ),
                             _sealed_binding(
                                 builder,
-                                aspect_call(builder, xx(builder), builder.use("r"), "sref_m", "inner"),
-                                aspect_call(builder, xx(builder), builder.use("r"), "sref_m", "sealed"),
+                                aspect_call(
+                                    builder,
+                                    xx(builder),
+                                    builder.use("reference"),
+                                    "sealed_reference_interface",
+                                    "inner",
+                                ),
+                                aspect_call(
+                                    builder,
+                                    xx(builder),
+                                    builder.use("reference"),
+                                    "sealed_reference_interface",
+                                    "sealed",
+                                ),
                                 builder.boolean(True),
-                                _holds(builder, aspect_call(builder, xx(builder), builder.use("r"), "sref_m", "inner")),
+                                _holds(
+                                    builder,
+                                    aspect_call(
+                                        builder,
+                                        xx(builder),
+                                        builder.use("reference"),
+                                        "sealed_reference_interface",
+                                        "inner",
+                                    ),
+                                ),
                             ),
                             builder.boolean(True),
                         ),
@@ -889,51 +948,53 @@ def module(builder):
     out.append(builder.let("d", builder.define()))
     out.append(builder.option_type_let())
     # The borrow tracker's interfaces (lifetimes.atz) a wrapper binding forwards to its inner: a root's state
-    # (`root_m`) and the levels a binding holds (`holder_m`, one as `lvlh_t`: the set and the level).
+    # (`root_m`) and the levels a binding holds (`holder_m`, one as `level_holder_type`: the set and the level).
     out.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
     for name in ["root_m", "holder_m"]:
         out.append(builder.let(name, builder.record(entry("type", builder.field(builder.use("lifetimes"), name)))))
     out.append(
         builder.let(
-            "lvlh_t",
+            "level_holder_type",
             builder.record(
-                entry("set", builder.field(builder.use("lifetimes"), "set_t")), entry("level", int_type(builder))
+                entry("set", builder.field(builder.use("lifetimes"), "set_type")), entry("level", int_type(builder))
             ),
         )
     )
-    define_interface(builder, out, "ro_m", entry("under", eval_type(builder)))
-    define_interface(builder, out, "sealed_m", entry("under", eval_type(builder)))
+    define_interface(builder, out, "readonly_interface", entry("under", eval_type(builder)))
+    define_interface(builder, out, "sealed_interface", entry("under", eval_type(builder)))
     define_interface(
         builder,
         out,
-        "sref_m",
+        "sealed_reference_interface",
         entry("sealed", eval_type(builder)),
         entry("inner", binding_t(builder)),
         entry("setter", setter_type(builder)),
         entry("done", bool_type(builder)),
     )
-    define_object(builder, out, "ro", "read-only type", builder.record(entry("under", eval_type(builder))))
+    define_object(builder, out, "readonly", "read-only type", builder.record(entry("under", eval_type(builder))))
     define_object(
         builder,
         out,
-        "rob",
+        "readonly_binding",
         "read-only binding",
         builder.record(
-            entry("inner", binding_t(builder)), entry("ty", eval_type(builder)), entry("holder", bool_type(builder))
+            entry("inner", binding_t(builder)),
+            entry("wrap_type", eval_type(builder)),
+            entry("holder", bool_type(builder)),
         ),
     )
     define_object(
         builder,
         out,
-        "robsetter",
+        "readonly_binding_setter",
         "read-only binding setter",
-        builder.record(entry("setter", setter_type(builder)), entry("ty", eval_type(builder))),
+        builder.record(entry("setter", setter_type(builder)), entry("wrap_type", eval_type(builder))),
     )
     define_object(builder, out, "sealed", "sealed type", builder.record(entry("under", eval_type(builder))))
     define_object(
         builder,
         out,
-        "sb",
+        "sealed_binding",
         "sealed binding",
         builder.record(
             entry("inner", binding_t(builder)),
@@ -945,7 +1006,7 @@ def module(builder):
     define_object(
         builder,
         out,
-        "sbsetter",
+        "sealed_binding_setter",
         "sealed binding setter",
         builder.record(
             entry("setter", setter_type(builder)),
@@ -956,7 +1017,7 @@ def module(builder):
     define_object(
         builder,
         out,
-        "sref",
+        "sealed_reference",
         "sealed reference type",
         builder.record(
             entry("sealed", eval_type(builder)),
@@ -968,13 +1029,13 @@ def module(builder):
     define_object(
         builder,
         out,
-        "sseal",
+        "seal_method",
         "seal",
         builder.record(entry("ref", eval_type(builder)), entry("self", code_value_type(builder))),
     )
     out.append(
         builder.method_implementation(
-            builder.use("rob"),
+            builder.use("readonly_binding"),
             "inner",
             builder.tuple(),
             builder.option_type_some(binding_t(builder)),
@@ -989,7 +1050,7 @@ def module(builder):
     ]:
         out.append(
             builder.method_implementation(
-                builder.use("sb"),
+                builder.use("sealed_binding"),
                 field,
                 builder.tuple(),
                 builder.option_type_some(field_type),
@@ -999,7 +1060,7 @@ def module(builder):
         )
     out.append(
         builder.method_implementation(
-            builder.use("rob"),
+            builder.use("readonly_binding"),
             "holder",
             builder.tuple(),
             builder.option_type_some(bool_type(builder)),
@@ -1009,25 +1070,25 @@ def module(builder):
     )
     _readonly(builder, out)
     _sealed(builder, out)
-    function_definition(builder, out, TARGET, "c_ro", eval_type(builder), eval_type(builder))
+    function_definition(builder, out, TARGET, "host_readonly", eval_type(builder), eval_type(builder))
     function_implementation(
         builder,
         out,
-        "c_ro",
+        "host_readonly",
         body(
             builder,
             builder.return_(
                 builder.module_builder.as_(
-                    construct(builder, "ro", entry("under", builder.use("arg"))), eval_type(builder)
+                    construct(builder, "readonly", entry("under", builder.use("arg"))), eval_type(builder)
                 )
             ),
         ),
     )
-    function_definition(builder, out, TARGET, "c_sealed", eval_type(builder), eval_type(builder))
+    function_definition(builder, out, TARGET, "host_sealed", eval_type(builder), eval_type(builder))
     function_implementation(
         builder,
         out,
-        "c_sealed",
+        "host_sealed",
         body(
             builder,
             builder.return_(
@@ -1038,17 +1099,17 @@ def module(builder):
         ),
     )
     # The type factories as const functions (a constant type in, a constant type out); the host functions
-    # (`h_type`, `h_sealed`) are for other libraries' host code.
-    target_mb.const_factory(builder, out, "ro_b", "readonly.type", builder.use("c_ro"), "type")
-    target_mb.const_factory(builder, out, "sealed_b", "readonly.sealed", builder.use("c_sealed"), "type")
+    # (`host_type`, `host_sealed`) are for other libraries' host code.
+    target_mb.const_factory(builder, out, "readonly_b", "readonly.type", builder.use("host_readonly"), "type")
+    target_mb.const_factory(builder, out, "sealed_b", "readonly.sealed", builder.use("host_sealed"), "type")
     out.append(builder.finish(builder.use("d")))
     out.append(
         builder.return_(
             builder.record(
-                entry("type", builder.field(builder.use("ro_b"), "func")),
+                entry("type", builder.field(builder.use("readonly_b"), "func")),
                 entry("sealed", builder.field(builder.use("sealed_b"), "func")),
-                entry("h_type", builder.use("c_ro")),
-                entry("h_sealed", builder.use("c_sealed")),
+                entry("host_type", builder.use("host_readonly")),
+                entry("host_sealed", builder.use("host_sealed")),
             )
         )
     )
