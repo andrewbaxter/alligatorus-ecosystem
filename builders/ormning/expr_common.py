@@ -4,170 +4,195 @@ builders the dialects' `expr.rs` ports have in common, parameterized by the dial
 from functools import partial
 
 from ..eco_mb import entry
-from .common import text, tid, tok, ts
-from .schema_common import SEP
+from .common import text, tokens_push_identifier, new_tokens, tokens_push
+from .schema_common import SEPARATOR
 
-PREFIX_OPS = [("bitwise_not", "BitwiseNot", "~"), ("minus", "Minus", "-"), ("not", "Not", "not")]
-
-
-def bkey(L, b):
-    builder = L.builder
-    return L.cat(builder.field(b, "table_id"), SEP, builder.field(b, "id"))
+PREFIX_OPERATORS = [("bitwise_not", "BitwiseNot", "~"), ("minus", "Minus", "-"), ("not", "Not", "not")]
 
 
-def err(L, ctx_errs, path, *msg):
-    builder = L.builder
-    return L.m(ctx_errs, "err", builder.tuple(path, L.cat(*msg)))
+def binding_key(library, b):
+    builder = library.builder
+    return library.cat(builder.field(b, "table_id"), SEPARATOR, builder.field(b, "id"))
 
 
-def cerr(L, path, *msg):
-    return err(L, L.g(L.a(0), "errs"), path, *msg)
+def err(library, ctx_errs, path, *msg):
+    builder = library.builder
+    return library.m(ctx_errs, "err", builder.tuple(path, library.cat(*msg)))
 
 
-def pp(L, path, *seg):
-    builder = L.builder
-    return L.call("path_push", builder.tuple(path, L.cat(*seg)))
+def context_error(library, path, *msg):
+    return err(library, library.g(library.a(0), "errs"), path, *msg)
 
 
-def prim(L, t):
-    builder = L.builder
+def path_push(library, path, *seg):
+    builder = library.builder
+    return library.call("path_push", builder.tuple(path, library.cat(*seg)))
+
+
+def primitive(library, t):
+    builder = library.builder
     return builder.field(t, "type", "type")
 
 
-def pdebug(L, t):
-    return L.call("prim_debug", prim(L, t))
+def primitive_debug(library, t):
+    return library.call("prim_debug", primitive(library, t))
 
 
-def opt_debug(L, o):
-    builder = L.builder
-    return L.match(
-        o, "od", [("some", L.cat("Some(", L.call("str_debug", builder.use("od")), ")")), ("none", L.s("None"))]
+def option_debug(library, o):
+    builder = library.builder
+    return library.match(
+        o,
+        "od",
+        [
+            ("some", library.cat("Some(", library.call("str_debug", builder.use("od")), ")")),
+            ("none", library.s("None")),
+        ],
     )
 
 
-def an(L, flag):
-    return L.cond(flag, L.s(""), L.s("not "))
+def an(library, flag):
+    return library.cond(flag, library.s(""), library.s("not "))
 
 
-def one_bt(L, t):
-    return L.new_list("bt", L.mk("bt", entry("binding", empty_binding(L)), entry("type", t)))
+def one_binding_type(library, t):
+    return library.new_list("bt", library.mk("bt", entry("binding", empty_binding(library)), entry("type", t)))
 
 
-def empty_binding(L):
-    return L.mk("binding", entry("id", L.s("")), entry("table_id", L.s("")))
+def empty_binding(library):
+    return library.mk("binding", entry("id", library.s("")), entry("table_id", library.s("")))
 
 
-def simple(L, tag, opt=None):
-    return L.mk(
+def simple(library, tag, opt=None):
+    return library.mk(
         "type",
-        entry("arr", L.false()),
-        entry("opt", opt if opt is not None else L.false()),
-        entry("type", L.mk("type_simple", entry("custom", L.none("str")), entry("type", L.var("type_prim", tag)))),
+        entry("arr", library.false()),
+        entry("opt", opt if opt is not None else library.false()),
+        entry(
+            "type",
+            library.mk(
+                "type_simple", entry("custom", library.none("str")), entry("type", library.variant("type_prim", tag))
+            ),
+        ),
     )
 
 
-def build(L, ctx, path, scope, x):
-    builder = L.builder
-    return L.call("expr_build", builder.tuple(ctx, path, scope, x))
+def build(library, ctx, path, scope, x):
+    builder = library.builder
+    return library.call("expr_build", builder.tuple(ctx, path, scope, x))
 
 
-def built(L, type_list, sql):
-    return L.mk("built", entry("type", type_list), entry("sql", sql))
+def built(library, type_list, sql):
+    return library.mk("built", entry("type", type_list), entry("sql", sql))
 
 
-def empty_built(L):
-    return built(L, L.new_list("bt"), L.s(""))
+def empty_built(library):
+    return built(library, library.new_list("bt"), library.s(""))
 
 
-def any_opt(L, *lists):
+def any_optional(library, *lists):
     """Whether any type in the bt lists is optional."""
-    builder = L.builder
-    lbl = L.label("ao")
+    builder = library.builder
+    lbl = library.label("ao")
     return builder.module_builder.labeled(
         lbl,
         builder.sequence(
             *[
-                L.each(
+                library.each(
                     x,
                     "aoe",
-                    L.if_(
+                    library.if_(
                         builder.field(builder.use("aoe"), "type", "opt"),
-                        builder.module_builder.return_to(lbl, L.true()),
+                        builder.module_builder.return_to(lbl, library.true()),
                     ),
                 )
                 for x in lists
             ],
-            builder.module_builder.return_to(lbl, L.false()),
+            builder.module_builder.return_to(lbl, library.false()),
         ),
     )
 
 
-def lit(L, tag, sql):
-    return L.ret(built(L, one_bt(L, simple(L, tag)), sql))
+def literal(library, tag, sql):
+    return library.ret(built(library, one_binding_type(library, simple(library, tag)), sql))
 
 
-def field_ref_debug(L, f):
-    builder = L.builder
-    return L.cat(
+def field_ref_debug(library, f):
+    builder = library.builder
+    return library.cat(
         "FieldRef { field_id: ",
-        L.call("str_debug", builder.field(f, "field_id")),
+        library.call("str_debug", builder.field(f, "field_id")),
         ", table_id: ",
-        L.call("str_debug", builder.field(f, "table_id")),
+        library.call("str_debug", builder.field(f, "table_id")),
         " }",
     )
 
 
-def sub(L, ctx, path, scope, name, x, seg):
+def sub(library, ctx, path, scope, name, x, seg):
     """`let name = build(L, x)` under the path segment `seg` (a string or cat parts tuple)."""
-    builder = L.builder
+    builder = library.builder
     segs = seg if isinstance(seg, tuple) else (seg,)
-    return builder.let(name, build(L, ctx, pp(L, path, *segs), scope, x))
+    return builder.let(name, build(library, ctx, path_push(library, path, *segs), scope, x))
 
 
-def order_list(L, ctx, path, scope, t, list_, seg):
-    builder = L.builder
+def order_list(library, ctx, path, scope, t, list_, seg):
+    builder = library.builder
     return builder.sequence(
-        L.cell("oi", L.int_(0)),
-        L.each(
+        library.cell("oi", library.int_(0)),
+        library.each(
             list_,
             "ob",
-            L.if_(L.lt(L.int_(0), L.cv("oi")), ts(L, t, ",")),
+            library.if_(library.lt(library.int_(0), library.cv("oi")), tokens_push(library, t, ",")),
             builder.let(
                 "obb",
-                build(L, ctx, pp(L, path, seg, L.to_s(L.cv("oi"))), scope, builder.field(builder.use("ob"), "expr")),
+                build(
+                    library,
+                    ctx,
+                    path_push(library, path, seg, library.to_s(library.cv("oi"))),
+                    scope,
+                    builder.field(builder.use("ob"), "expr"),
+                ),
             ),
-            ts(L, t, builder.field(builder.use("obb"), "sql")),
-            ts(L, t, L.call("order_sql", builder.field(builder.use("ob"), "order"))),
-            L.cset("oi", L.add(L.cv("oi"), L.int_(1))),
+            tokens_push(library, t, builder.field(builder.use("obb"), "sql")),
+            tokens_push(library, t, library.call("order_sql", builder.field(builder.use("ob"), "order"))),
+            library.cset("oi", library.add(library.cv("oi"), library.int_(1))),
         ),
     )
 
 
-def call_case(L, ctx, path, scope):
-    builder = L.builder
+def call_case(library, ctx, path, scope):
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        ts(L, builder.use("out"), builder.field(v, "func")),
-        ts(L, builder.use("out"), "("),
-        L.if_(builder.field(v, "distinct"), ts(L, builder.use("out"), "distinct")),
-        builder.let("arg_types", L.new_list(("list", "bt"))),
-        L.cell("i", L.int_(0)),
-        L.each(
+        builder.let("out", new_tokens(library)),
+        tokens_push(library, builder.use("out"), builder.field(v, "func")),
+        tokens_push(library, builder.use("out"), "("),
+        library.if_(builder.field(v, "distinct"), tokens_push(library, builder.use("out"), "distinct")),
+        builder.let("arg_types", library.new_list(("list", "bt"))),
+        library.cell("i", library.int_(0)),
+        library.each(
             builder.field(v, "args"),
             "ca",
-            L.if_(L.lt(L.int_(0), L.cv("i")), ts(L, builder.use("out"), ",")),
-            builder.let("cb", build(L, ctx, pp(L, path, "Call arg ", L.to_s(L.cv("i"))), scope, builder.use("ca"))),
-            ts(L, builder.use("out"), builder.field(builder.use("cb"), "sql")),
-            L.push(builder.use("arg_types"), builder.field(builder.use("cb"), "type")),
-            L.cset("i", L.add(L.cv("i"), L.int_(1))),
+            library.if_(library.lt(library.int_(0), library.cv("i")), tokens_push(library, builder.use("out"), ",")),
+            builder.let(
+                "cb",
+                build(
+                    library,
+                    ctx,
+                    path_push(library, path, "Call arg ", library.to_s(library.cv("i"))),
+                    scope,
+                    builder.use("ca"),
+                ),
+            ),
+            tokens_push(library, builder.use("out"), builder.field(builder.use("cb"), "sql")),
+            library.push(builder.use("arg_types"), builder.field(builder.use("cb"), "type")),
+            library.cset("i", library.add(library.cv("i"), library.int_(1))),
         ),
-        L.if_(
-            L.lt(L.int_(0), L.len_(builder.field(v, "order_by"))),
-            ts(L, builder.use("out"), "order by"),
-            order_list(L, ctx, path, scope, builder.use("out"), builder.field(v, "order_by"), "Call order by "),
+        library.if_(
+            library.lt(library.int_(0), library.len_(builder.field(v, "order_by"))),
+            tokens_push(library, builder.use("out"), "order by"),
+            order_list(library, ctx, path, scope, builder.use("out"), builder.field(v, "order_by"), "Call order by "),
         ),
-        ts(L, builder.use("out"), ")"),
+        tokens_push(library, builder.use("out"), ")"),
         builder.match_of(
             builder.field(v, "filter"),
             "flt",
@@ -175,126 +200,148 @@ def call_case(L, ctx, path, scope):
             (
                 "some",
                 builder.sequence(
-                    ts(L, builder.use("out"), "filter (where"),
-                    builder.let("fb", build(L, ctx, pp(L, path, "Filter"), scope, builder.use("flt"))),
-                    L.call(
-                        "check_bool",
-                        builder.tuple(ctx, pp(L, path, "Filter"), builder.field(builder.use("fb"), "type")),
+                    tokens_push(library, builder.use("out"), "filter (where"),
+                    builder.let(
+                        "fb", build(library, ctx, path_push(library, path, "Filter"), scope, builder.use("flt"))
                     ),
-                    ts(L, builder.use("out"), builder.field(builder.use("fb"), "sql")),
-                    ts(L, builder.use("out"), ")"),
+                    library.call(
+                        "check_bool",
+                        builder.tuple(
+                            ctx, path_push(library, path, "Filter"), builder.field(builder.use("fb"), "type")
+                        ),
+                    ),
+                    tokens_push(library, builder.use("out"), builder.field(builder.use("fb"), "sql")),
+                    tokens_push(library, builder.use("out"), ")"),
                 ),
             ),
         ),
-        L.ret(
+        library.ret(
             built(
-                L,
+                library,
                 builder.call(
-                    builder.field(L.TL("compute_type"), "compute"),
+                    builder.field(library.type_lowered("compute_type"), "compute"),
                     builder.tuple(builder.field(v, "compute_type"), ctx, path, builder.use("arg_types")),
                 ),
-                text(L, builder.use("out")),
+                text(library, builder.use("out")),
             )
         ),
     )
 
 
-def window_case(L, ctx, path, scope):
-    builder = L.builder
+def window_case(library, ctx, path, scope):
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        sub(L, ctx, path, scope, "wb", builder.field(v, "expr"), "Window expr"),
-        ts(L, builder.use("out"), builder.field(builder.use("wb"), "sql")),
-        ts(L, builder.use("out"), "over ("),
-        L.cell("first", L.true()),
-        *window_spec_body(L, ctx, path, scope, v, partial(order_list, L, ctx, path, scope)),
-        ts(L, builder.use("out"), ")"),
-        L.ret(built(L, builder.field(builder.use("wb"), "type"), text(L, builder.use("out")))),
+        builder.let("out", new_tokens(library)),
+        sub(library, ctx, path, scope, "wb", builder.field(v, "expr"), "Window expr"),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("wb"), "sql")),
+        tokens_push(library, builder.use("out"), "over ("),
+        library.cell("first", library.true()),
+        *window_spec_body(library, ctx, path, scope, v, partial(order_list, library, ctx, path, scope)),
+        tokens_push(library, builder.use("out"), ")"),
+        library.ret(built(library, builder.field(builder.use("wb"), "type"), text(library, builder.use("out")))),
     )
 
 
-def select_case(L, ctx, path, scope):
-    builder = L.builder
+def select_case(library, ctx, path, scope):
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        ts(L, builder.use("out"), "("),
-        builder.let("in_set_op", L.is_tag(builder.use("parent"), ["in_list"])),
-        L.m(ctx, "push_outer", L.call("scope_clone", scope)),
+        builder.let("out", new_tokens(library)),
+        tokens_push(library, builder.use("out"), "("),
+        builder.let("in_set_op", library.is_tag(builder.use("parent"), ["in_list"])),
+        library.m(ctx, "push_outer", library.call("scope_clone", scope)),
         builder.let(
-            "sb", L.call("select_build", builder.tuple(v, ctx, pp(L, path, "Subselect"), L.var("res_count", "many")))
+            "sb",
+            library.call(
+                "select_build",
+                builder.tuple(v, ctx, path_push(library, path, "Subselect"), library.variant("res_count", "many")),
+            ),
         ),
-        L.m(ctx, "pop_outer"),
-        ts(L, builder.use("out"), builder.field(builder.use("sb"), "sql")),
-        ts(L, builder.use("out"), ")"),
-        builder.let("t", L.new_list("bt")),
-        L.each(
+        library.m(ctx, "pop_outer"),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("sb"), "sql")),
+        tokens_push(library, builder.use("out"), ")"),
+        builder.let("t", library.new_list("bt")),
+        library.each(
             builder.field(builder.use("sb"), "type"),
             "x",
-            L.push(
+            library.push(
                 builder.use("t"),
-                L.cond(
+                library.cond(
                     builder.use("in_set_op"),
                     builder.use("x"),
-                    L.mk(
+                    library.mk(
                         "bt",
                         entry("binding", builder.field(builder.use("x"), "binding")),
-                        entry("type", L.with_flag(builder.field(builder.use("x"), "type"), "opt", L.true())),
+                        entry(
+                            "type", library.with_flag(builder.field(builder.use("x"), "type"), "opt", library.true())
+                        ),
                     ),
                 ),
             ),
         ),
-        L.ret(built(L, builder.use("t"), text(L, builder.use("out")))),
+        library.ret(built(library, builder.use("t"), text(library, builder.use("out")))),
     )
 
 
-def exists_case(L, ctx, path, scope):
-    builder = L.builder
+def exists_case(library, ctx, path, scope):
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        ts(L, builder.use("out"), "exists ("),
-        L.m(ctx, "push_outer", L.call("scope_clone", scope)),
+        builder.let("out", new_tokens(library)),
+        tokens_push(library, builder.use("out"), "exists ("),
+        library.m(ctx, "push_outer", library.call("scope_clone", scope)),
         builder.let(
-            "sb", L.call("select_build", builder.tuple(v, ctx, pp(L, path, "Exists"), L.var("res_count", "many")))
+            "sb",
+            library.call(
+                "select_build",
+                builder.tuple(v, ctx, path_push(library, path, "Exists"), library.variant("res_count", "many")),
+            ),
         ),
-        L.m(ctx, "pop_outer"),
-        ts(L, builder.use("out"), builder.field(builder.use("sb"), "sql")),
-        ts(L, builder.use("out"), ")"),
-        L.ret(built(L, one_bt(L, simple(L, "bool")), text(L, builder.use("out")))),
+        library.m(ctx, "pop_outer"),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("sb"), "sql")),
+        tokens_push(library, builder.use("out"), ")"),
+        library.ret(
+            built(library, one_binding_type(library, simple(library, "bool")), text(library, builder.use("out")))
+        ),
     )
 
 
-def collate_case(L, ctx, path, scope):
-    builder = L.builder
+def collate_case(library, ctx, path, scope):
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        sub(L, ctx, path, scope, "cb", builder.field(v, "e"), "Collate"),
-        ts(L, builder.use("out"), builder.field(builder.use("cb"), "sql")),
-        ts(L, builder.use("out"), "collate"),
-        ts(
-            L,
+        builder.let("out", new_tokens(library)),
+        sub(library, ctx, path, scope, "cb", builder.field(v, "e"), "Collate"),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("cb"), "sql")),
+        tokens_push(library, builder.use("out"), "collate"),
+        tokens_push(
+            library,
             builder.use("out"),
-            L.cat('"', L.call("str_replace", builder.tuple(builder.field(v, "collation"), L.s('"'), L.s('""'))), '"'),
+            library.cat(
+                '"',
+                library.call(
+                    "str_replace", builder.tuple(builder.field(v, "collation"), library.s('"'), library.s('""'))
+                ),
+                '"',
+            ),
         ),
-        L.ret(built(L, builder.field(builder.use("cb"), "type"), text(L, builder.use("out")))),
+        library.ret(built(library, builder.field(builder.use("cb"), "type"), text(library, builder.use("out")))),
     )
 
 
-def check_str(L, ctx, path, scope, bt_list, seg):
-    builder = L.builder
+def check_string(library, ctx, path, scope, bt_list, seg):
+    builder = library.builder
     return builder.match_of(
-        L.call("assert_scalar", builder.tuple(L.g(ctx, "errs"), pp(L, path, seg), bt_list)),
+        library.call("assert_scalar", builder.tuple(library.g(ctx, "errs"), path_push(library, path, seg), bt_list)),
         "gt",
         None,
         (
             "some",
-            L.drop(
-                L.call(
+            library.drop(
+                library.call(
                     "check_general_same_type",
-                    builder.tuple(ctx, pp(L, path, seg), builder.use("gt"), simple(L, "string")),
+                    builder.tuple(ctx, path_push(library, path, seg), builder.use("gt"), simple(library, "string")),
                 )
             ),
         ),
@@ -302,99 +349,106 @@ def check_str(L, ctx, path, scope, bt_list, seg):
     )
 
 
-def between_case(L, ctx, path, scope, simple_):
+def between_case(library, ctx, path, scope, simple_):
     """`simple_`: the dialect's `simple` (a non-custom type)."""
-    builder = L.builder
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        sub(L, ctx, path, scope, "bx", builder.field(v, "e"), "Between expr"),
-        sub(L, ctx, path, scope, "bl", builder.field(v, "low"), "Between low"),
-        sub(L, ctx, path, scope, "bh", builder.field(v, "high"), "Between high"),
-        L.drop(
-            L.call(
+        builder.let("out", new_tokens(library)),
+        sub(library, ctx, path, scope, "bx", builder.field(v, "e"), "Between expr"),
+        sub(library, ctx, path, scope, "bl", builder.field(v, "low"), "Between low"),
+        sub(library, ctx, path, scope, "bh", builder.field(v, "high"), "Between high"),
+        library.drop(
+            library.call(
                 "check_general_same",
                 builder.tuple(
                     ctx, path, builder.field(builder.use("bx"), "type"), builder.field(builder.use("bl"), "type")
                 ),
             )
         ),
-        L.drop(
-            L.call(
+        library.drop(
+            library.call(
                 "check_general_same",
                 builder.tuple(
                     ctx, path, builder.field(builder.use("bx"), "type"), builder.field(builder.use("bh"), "type")
                 ),
             )
         ),
-        ts(L, builder.use("out"), builder.field(builder.use("bx"), "sql")),
-        L.if_(builder.field(v, "negated"), ts(L, builder.use("out"), "not")),
-        ts(L, builder.use("out"), "between"),
-        ts(L, builder.use("out"), builder.field(builder.use("bl"), "sql")),
-        ts(L, builder.use("out"), "and"),
-        ts(L, builder.use("out"), builder.field(builder.use("bh"), "sql")),
-        L.ret(
+        tokens_push(library, builder.use("out"), builder.field(builder.use("bx"), "sql")),
+        library.if_(builder.field(v, "negated"), tokens_push(library, builder.use("out"), "not")),
+        tokens_push(library, builder.use("out"), "between"),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("bl"), "sql")),
+        tokens_push(library, builder.use("out"), "and"),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("bh"), "sql")),
+        library.ret(
             built(
-                L,
-                one_bt(
-                    L,
+                library,
+                one_binding_type(
+                    library,
                     simple_(
-                        L,
+                        library,
                         "bool",
-                        any_opt(
-                            L,
+                        any_optional(
+                            library,
                             builder.field(builder.use("bx"), "type"),
                             builder.field(builder.use("bl"), "type"),
                             builder.field(builder.use("bh"), "type"),
                         ),
                     ),
                 ),
-                text(L, builder.use("out")),
+                text(library, builder.use("out")),
             )
         ),
     )
 
 
-def case_case(L, ctx, path, scope):
-    builder = L.builder
+def case_case(library, ctx, path, scope):
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        ts(L, builder.use("out"), "case"),
+        builder.let("out", new_tokens(library)),
+        tokens_push(library, builder.use("out"), "case"),
         builder.let(
             "op_type",
-            L.match(
+            library.match(
                 builder.field(v, "operand"),
                 "opnd",
                 [
                     (
                         "some",
-                        L.val(
-                            builder.let("ob", build(L, ctx, pp(L, path, "Case operand"), scope, builder.use("opnd"))),
-                            ts(L, builder.use("out"), builder.field(builder.use("ob"), "sql")),
-                            L.some(("list", "bt"), builder.field(builder.use("ob"), "type")),
+                        library.block_value(
+                            builder.let(
+                                "ob",
+                                build(
+                                    library, ctx, path_push(library, path, "Case operand"), scope, builder.use("opnd")
+                                ),
+                            ),
+                            tokens_push(library, builder.use("out"), builder.field(builder.use("ob"), "sql")),
+                            library.some(("list", "bt"), builder.field(builder.use("ob"), "type")),
                         ),
                     ),
-                    ("none", L.none(("list", "bt"))),
+                    ("none", library.none(("list", "bt"))),
                 ],
             ),
         ),
-        L.cell("res_type", L.none(("list", "bt"))),
-        L.cell("i", L.int_(0)),
-        L.each(
+        library.cell("res_type", library.none(("list", "bt"))),
+        library.cell("i", library.int_(0)),
+        library.each(
             builder.field(v, "conditions"),
             "br",
-            ts(L, builder.use("out"), "when"),
-            builder.let("cpath", pp(L, path, "Case condition ", L.to_s(L.cv("i")))),
-            builder.let("cb", build(L, ctx, builder.use("cpath"), scope, builder.field(builder.use("br"), "cond"))),
+            tokens_push(library, builder.use("out"), "when"),
+            builder.let("cpath", path_push(library, path, "Case condition ", library.to_s(library.cv("i")))),
+            builder.let(
+                "cb", build(library, ctx, builder.use("cpath"), scope, builder.field(builder.use("br"), "cond"))
+            ),
             builder.match_of(
                 builder.use("op_type"),
                 "opt_t",
                 None,
                 (
                     "some",
-                    L.drop(
-                        L.call(
+                    library.drop(
+                        library.call(
                             "check_general_same",
                             builder.tuple(
                                 ctx,
@@ -407,26 +461,28 @@ def case_case(L, ctx, path, scope):
                 ),
                 (
                     "none",
-                    L.call(
+                    library.call(
                         "check_bool", builder.tuple(ctx, builder.use("cpath"), builder.field(builder.use("cb"), "type"))
                     ),
                 ),
             ),
-            ts(L, builder.use("out"), builder.field(builder.use("cb"), "sql")),
-            ts(L, builder.use("out"), "then"),
-            builder.let("rpath", pp(L, path, "Case result ", L.to_s(L.cv("i")))),
-            builder.let("rb", build(L, ctx, builder.use("rpath"), scope, builder.field(builder.use("br"), "res"))),
-            L.cset(
+            tokens_push(library, builder.use("out"), builder.field(builder.use("cb"), "sql")),
+            tokens_push(library, builder.use("out"), "then"),
+            builder.let("rpath", path_push(library, path, "Case result ", library.to_s(library.cv("i")))),
+            builder.let(
+                "rb", build(library, ctx, builder.use("rpath"), scope, builder.field(builder.use("br"), "res"))
+            ),
+            library.cset(
                 "res_type",
-                L.some(
+                library.some(
                     ("list", "bt"),
-                    L.match(
-                        L.cv("res_type"),
+                    library.match(
+                        library.cv("res_type"),
                         "prt",
                         [
                             (
                                 "some",
-                                L.call(
+                                library.call(
                                     "check_general_same",
                                     builder.tuple(
                                         ctx,
@@ -441,8 +497,8 @@ def case_case(L, ctx, path, scope):
                     ),
                 ),
             ),
-            ts(L, builder.use("out"), builder.field(builder.use("rb"), "sql")),
-            L.cset("i", L.add(L.cv("i"), L.int_(1))),
+            tokens_push(library, builder.use("out"), builder.field(builder.use("rb"), "sql")),
+            library.cset("i", library.add(library.cv("i"), library.int_(1))),
         ),
         builder.match_of(
             builder.field(v, "else_"),
@@ -451,23 +507,25 @@ def case_case(L, ctx, path, scope):
             (
                 "some",
                 builder.sequence(
-                    ts(L, builder.use("out"), "else"),
-                    builder.let("eb", build(L, ctx, pp(L, path, "Case else"), scope, builder.use("els"))),
-                    L.cset(
+                    tokens_push(library, builder.use("out"), "else"),
+                    builder.let(
+                        "eb", build(library, ctx, path_push(library, path, "Case else"), scope, builder.use("els"))
+                    ),
+                    library.cset(
                         "res_type",
-                        L.some(
+                        library.some(
                             ("list", "bt"),
-                            L.match(
-                                L.cv("res_type"),
+                            library.match(
+                                library.cv("res_type"),
                                 "prt",
                                 [
                                     (
                                         "some",
-                                        L.call(
+                                        library.call(
                                             "check_general_same",
                                             builder.tuple(
                                                 ctx,
-                                                pp(L, path, "Case else"),
+                                                path_push(library, path, "Case else"),
                                                 builder.use("prt"),
                                                 builder.field(builder.use("eb"), "type"),
                                             ),
@@ -478,86 +536,99 @@ def case_case(L, ctx, path, scope):
                             ),
                         ),
                     ),
-                    ts(L, builder.use("out"), builder.field(builder.use("eb"), "sql")),
+                    tokens_push(library, builder.use("out"), builder.field(builder.use("eb"), "sql")),
                 ),
             ),
         ),
-        ts(L, builder.use("out"), "end"),
+        tokens_push(library, builder.use("out"), "end"),
         builder.match_of(
-            L.cv("res_type"),
+            library.cv("res_type"),
             "rt",
             None,
-            ("some", L.ret(built(L, builder.use("rt"), text(L, builder.use("out"))))),
+            ("some", library.ret(built(library, builder.use("rt"), text(library, builder.use("out"))))),
             (
                 "none",
                 builder.sequence(
-                    cerr(L, path, "Case must have at least one branch"),
-                    L.ret(built(L, L.new_list("bt"), text(L, builder.use("out")))),
+                    context_error(library, path, "Case must have at least one branch"),
+                    library.ret(built(library, library.new_list("bt"), text(library, builder.use("out")))),
                 ),
             ),
         ),
     )
 
 
-def paren_case(L, ctx, path, scope):
-    builder = L.builder
+def parenthesis_case(library, ctx, path, scope):
+    builder = library.builder
     return builder.sequence(
-        builder.let("out", tok(L)),
-        sub(L, ctx, path, scope, "pb", builder.use("v"), "Paren"),
-        ts(L, builder.use("out"), "("),
-        ts(L, builder.use("out"), builder.field(builder.use("pb"), "sql")),
-        ts(L, builder.use("out"), ")"),
-        L.ret(built(L, builder.field(builder.use("pb"), "type"), text(L, builder.use("out")))),
+        builder.let("out", new_tokens(library)),
+        sub(library, ctx, path, scope, "pb", builder.use("v"), "Paren"),
+        tokens_push(library, builder.use("out"), "("),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("pb"), "sql")),
+        tokens_push(library, builder.use("out"), ")"),
+        library.ret(built(library, builder.field(builder.use("pb"), "type"), text(library, builder.use("out")))),
     )
 
 
-def quote_str(L, x):
-    builder = L.builder
-    return L.cat("'", L.call("str_replace", builder.tuple(x, L.s("'"), L.s("''"))), "'")
+def quote_string(library, x):
+    builder = library.builder
+    return library.cat("'", library.call("str_replace", builder.tuple(x, library.s("'"), library.s("''"))), "'")
 
 
-def frame_bound_build(L):
-    builder = L.builder
+def frame_bound_build(library):
+    builder = library.builder
     return [
-        L.ret(
-            L.match(
-                L.a(3),
+        library.ret(
+            library.match(
+                library.a(3),
                 "fb",
                 [
-                    ("unbounded_preceding", L.s("unbounded preceding")),
+                    ("unbounded_preceding", library.s("unbounded preceding")),
                     (
                         "preceding",
-                        L.cat(builder.field(build(L, L.a(0), L.a(1), L.a(2), builder.use("fb")), "sql"), " preceding"),
+                        library.cat(
+                            builder.field(
+                                build(library, library.a(0), library.a(1), library.a(2), builder.use("fb")), "sql"
+                            ),
+                            " preceding",
+                        ),
                     ),
-                    ("current_row", L.s("current row")),
+                    ("current_row", library.s("current row")),
                     (
                         "following",
-                        L.cat(builder.field(build(L, L.a(0), L.a(1), L.a(2), builder.use("fb")), "sql"), " following"),
+                        library.cat(
+                            builder.field(
+                                build(library, library.a(0), library.a(1), library.a(2), builder.use("fb")), "sql"
+                            ),
+                            " following",
+                        ),
                     ),
-                    ("unbounded_following", L.s("unbounded following")),
+                    ("unbounded_following", library.s("unbounded following")),
                 ],
             )
         )
     ]
 
 
-def window_frame_build(L, ctx, path, scope):
-    builder = L.builder
-    fr = L.a(3)
+def window_frame_build(library, ctx, path, scope):
+    builder = library.builder
+    fr = library.a(3)
     return [
-        builder.let("out", tok(L)),
-        ts(
-            L,
+        builder.let("out", new_tokens(library)),
+        tokens_push(
+            library,
             builder.use("out"),
-            L.match(
+            library.match(
                 builder.field(fr, "type"),
                 "_",
-                [("rows", L.s("rows")), ("range", L.s("range")), ("groups", L.s("groups"))],
+                [("rows", library.s("rows")), ("range", library.s("range")), ("groups", library.s("groups"))],
             ),
         ),
         builder.let(
             "start",
-            L.call("frame_bound_build", builder.tuple(ctx, pp(L, path, "Start"), scope, builder.field(fr, "start"))),
+            library.call(
+                "frame_bound_build",
+                builder.tuple(ctx, path_push(library, path, "Start"), scope, builder.field(fr, "start")),
+            ),
         ),
         builder.match_of(
             builder.field(fr, "end"),
@@ -566,17 +637,20 @@ def window_frame_build(L, ctx, path, scope):
             (
                 "some",
                 builder.sequence(
-                    ts(L, builder.use("out"), "between"),
-                    ts(L, builder.use("out"), builder.use("start")),
-                    ts(L, builder.use("out"), "and"),
-                    ts(
-                        L,
+                    tokens_push(library, builder.use("out"), "between"),
+                    tokens_push(library, builder.use("out"), builder.use("start")),
+                    tokens_push(library, builder.use("out"), "and"),
+                    tokens_push(
+                        library,
                         builder.use("out"),
-                        L.call("frame_bound_build", builder.tuple(ctx, pp(L, path, "End"), scope, builder.use("fe"))),
+                        library.call(
+                            "frame_bound_build",
+                            builder.tuple(ctx, path_push(library, path, "End"), scope, builder.use("fe")),
+                        ),
                     ),
                 ),
             ),
-            ("none", ts(L, builder.use("out"), builder.use("start"))),
+            ("none", tokens_push(library, builder.use("out"), builder.use("start"))),
         ),
         builder.match_of(
             builder.field(fr, "exclude"),
@@ -585,134 +659,148 @@ def window_frame_build(L, ctx, path, scope):
             (
                 "some",
                 builder.sequence(
-                    ts(L, builder.use("out"), "exclude"),
-                    ts(
-                        L,
+                    tokens_push(library, builder.use("out"), "exclude"),
+                    tokens_push(
+                        library,
                         builder.use("out"),
-                        L.match(
+                        library.match(
                             builder.use("fx"),
                             "_",
                             [
-                                ("current_row", L.s("current row")),
-                                ("group", L.s("group")),
-                                ("ties", L.s("ties")),
-                                ("no_others", L.s("no others")),
+                                ("current_row", library.s("current row")),
+                                ("group", library.s("group")),
+                                ("ties", library.s("ties")),
+                                ("no_others", library.s("no others")),
                             ],
                         ),
                     ),
                 ),
             ),
         ),
-        L.ret(text(L, builder.use("out"))),
+        library.ret(text(library, builder.use("out"))),
     ]
 
 
-def mkexpr(L, tag, payload=None):
-    return L.new("expr", entry("view", L.var("expr_view", tag, payload)))
+def make_expr(library, tag, payload=None):
+    return library.new("expr", entry("view", library.variant("expr_view", tag, payload)))
 
 
-def call_of(L, name, args, compute, distinct=None):
-    return mkexpr(
-        L,
+def call_of(library, name, args, compute, distinct=None):
+    return make_expr(
+        library,
         "call",
-        L.mk(
+        library.mk(
             "e_call",
             entry("func", name),
             entry("args", args),
-            entry("compute_type", L.up(compute, "compute_type")),
-            entry("filter", L.none("expr")),
-            entry("distinct", distinct if distinct is not None else L.false()),
-            entry("order_by", L.new_list("order_by")),
+            entry("compute_type", library.as_type(compute, "compute_type")),
+            entry("filter", library.none("expr")),
+            entry("distinct", distinct if distinct is not None else library.false()),
+            entry("order_by", library.new_list("order_by")),
         ),
     )
 
 
-def first_type(L, cargs):
+def first_type(library, cargs):
     """`args.first().and_then(|a| a.0.first())`'s type, or return the empty type."""
-    builder = L.builder
+    builder = library.builder
     return [
-        L.if_(L.eq(L.len_(cargs), L.int_(0)), L.ret(L.new_list("bt"))),
-        L.if_(L.eq(L.len_(L.get(cargs, L.int_(0))), L.int_(0)), L.ret(L.new_list("bt"))),
-        builder.let("t", builder.field(L.get(L.get(cargs, L.int_(0)), L.int_(0)), "type")),
+        library.if_(library.eq(library.len_(cargs), library.int_(0)), library.ret(library.new_list("bt"))),
+        library.if_(
+            library.eq(library.len_(library.get(cargs, library.int_(0))), library.int_(0)),
+            library.ret(library.new_list("bt")),
+        ),
+        builder.let("t", builder.field(library.get(library.get(cargs, library.int_(0)), library.int_(0)), "type")),
     ]
 
 
-def ct(L, name, fields, body):
-    L.obj("ct_" + name, fields, getters=False)
-    L.impl_iface("ct_" + name, "compute_type", [("compute", body)])
+def compute_type(library, name, fields, body):
+    library.obj("ct_" + name, fields, getters=False)
+    library.implement_interface("ct_" + name, "compute_type", [("compute", body)])
 
 
-def scalar_arg(L, cargs, then):
+def scalar_argument(library, cargs, then):
     """The first argument's scalar type as `t`, or return the empty type."""
-    builder = L.builder
+    builder = library.builder
     return [
-        L.if_(L.eq(L.len_(cargs), L.int_(0)), L.ret(L.new_list("bt"))),
+        library.if_(library.eq(library.len_(cargs), library.int_(0)), library.ret(library.new_list("bt"))),
         builder.match_of(
-            L.call("assert_scalar", builder.tuple(L.g(L.a(0), "errs"), L.a(1), L.get(cargs, L.int_(0)))),
+            library.call(
+                "assert_scalar",
+                builder.tuple(library.g(library.a(0), "errs"), library.a(1), library.get(cargs, library.int_(0))),
+            ),
             "t",
             None,
-            ("none", L.ret(L.new_list("bt"))),
+            ("none", library.ret(library.new_list("bt"))),
             ("some", builder.sequence(*then())),
         ),
     ]
 
 
-def ct_new(L, name, *pairs):
-    builder = L.builder
-    return L.new("ct_" + name, *(pairs or [entry("x", builder.tuple())]))
+def compute_type_new(library, name, *pairs):
+    builder = library.builder
+    return library.new("ct_" + name, *(pairs or [entry("x", builder.tuple())]))
 
 
-def param_case(L, ctx, path, scope, marker):
+def parameter_case(library, ctx, path, scope, marker):
     """`marker()`: the SQL of the parameter (over the lets `t`, its type, and `n`, its 1-based number)."""
-    builder, mb = L.builder, L.module_builder
+    builder, module_builder = library.builder, library.module_builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("ppath", pp(L, path, "Param (", builder.field(v, "name"), ")")),
+        builder.let("ppath", path_push(library, path, "Param (", builder.field(v, "name"), ")")),
         builder.let("t", builder.field(v, "type")),
-        builder.let("ai", L.g(ctx, "arg_index")),
-        L.cell("i", L.int_(0)),
-        L.ifel(
+        builder.let("ai", library.g(ctx, "arg_index")),
+        library.cell("i", library.int_(0)),
+        library.ifel(
             builder.call_method(builder.use("ai"), "has", builder.field(v, "name")),
             [
-                L.cset(
-                    "i", mb.as_(builder.call_method(builder.use("ai"), "get", builder.field(v, "name")), mb.types_int())
+                library.cset(
+                    "i",
+                    module_builder.as_(
+                        builder.call_method(builder.use("ai"), "get", builder.field(v, "name")),
+                        module_builder.types_int(),
+                    ),
                 ),
-                builder.let("prev_t", builder.field(L.get(L.g(ctx, "args"), L.cv("i")), "type")),
-                L.if_(
-                    L.not_(L.call("type_eq", builder.tuple(builder.use("t"), builder.use("prev_t")))),
-                    cerr(
-                        L,
+                builder.let("prev_t", builder.field(library.get(library.g(ctx, "args"), library.cv("i")), "type")),
+                library.if_(
+                    library.not_(library.call("type_eq", builder.tuple(builder.use("t"), builder.use("prev_t")))),
+                    context_error(
+                        library,
                         builder.use("ppath"),
                         "Parameter ",
                         builder.field(v, "name"),
                         " specified with multiple types: ",
-                        L.call("type_debug", builder.use("t")),
+                        library.call("type_debug", builder.use("t")),
                         ", ",
-                        L.call("type_debug", builder.use("prev_t")),
+                        library.call("type_debug", builder.use("prev_t")),
                     ),
                 ),
             ],
             [
-                L.cset("i", L.len_(L.g(ctx, "args"))),
+                library.cset("i", library.len_(library.g(ctx, "args"))),
                 builder.call_method(
                     builder.use("ai"),
                     "put",
-                    builder.tuple(builder.field(v, "name"), mb.as_(L.cv("i"), L.TL("int_box"))),
+                    builder.tuple(
+                        builder.field(v, "name"), module_builder.as_(library.cv("i"), library.type_lowered("int_box"))
+                    ),
                 ),
-                L.push(L.g(ctx, "args"), v),
+                library.push(library.g(ctx, "args"), v),
             ],
         ),
-        builder.let("n", L.to_s(L.add(L.cv("i"), L.int_(1)))),
-        L.ret(
+        builder.let("n", library.to_s(library.add(library.cv("i"), library.int_(1)))),
+        library.ret(
             built(
-                L,
-                L.new_list(
+                library,
+                library.new_list(
                     "bt",
-                    L.mk(
+                    library.mk(
                         "bt",
                         entry(
                             "binding",
-                            L.mk("binding", entry("id", builder.field(v, "name")), entry("table_id", L.s(""))),
+                            library.mk(
+                                "binding", entry("id", builder.field(v, "name")), entry("table_id", library.s(""))
+                            ),
                         ),
                         entry("type", builder.use("t")),
                     ),
@@ -723,44 +811,50 @@ def param_case(L, ctx, path, scope, marker):
     )
 
 
-def outer_rev(L, ctx, name, *stmts):
+def outer_scopes_reversed(library, ctx, name, *stmts):
     """A loop over the context's outer scopes, innermost first, each bound as `name`, running `stmts`."""
-    builder = L.builder
-    return L.range_(
-        L.g(ctx, "outer_len"),
+    builder = library.builder
+    return library.range_(
+        library.g(ctx, "outer_len"),
         name + "j",
         builder.let(
-            name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), builder.use(name + "j")))
+            name,
+            library.get(
+                library.g(ctx, "outer"),
+                library.sub(library.sub(library.g(ctx, "outer_len"), library.int_(1)), builder.use(name + "j")),
+            ),
         ),
         *stmts,
     )
 
 
-def field_case(L, ctx, path, scope, qualified):
+def field_case(library, ctx, path, scope, qualified):
     """`qualified(v)`: the statements writing the table-qualified field `v` to `out`."""
-    builder = L.builder
+    builder = library.builder
     v = builder.use("v")
-    b = L.mk("binding", entry("id", builder.field(v, "field_id")), entry("table_id", builder.field(v, "table_id")))
+    b = library.mk(
+        "binding", entry("id", builder.field(v, "field_id")), entry("table_id", builder.field(v, "table_id"))
+    )
 
     return builder.sequence(
         builder.let("name", b),
-        L.cell("found", L.call("scope_get", builder.tuple(scope, builder.use("name")))),
-        L.if_(
-            L.not_(L.is_some(L.cv("found"))),
+        library.cell("found", library.call("scope_get", builder.tuple(scope, builder.use("name")))),
+        library.if_(
+            library.not_(library.is_some(library.cv("found"))),
             builder.module_builder.labeled(
                 "os",
-                outer_rev(
-                    L,
+                outer_scopes_reversed(
+                    library,
                     ctx,
                     "osc",
                     builder.match_of(
-                        L.call("scope_get", builder.tuple(builder.use("osc"), builder.use("name"))),
+                        library.call("scope_get", builder.tuple(builder.use("osc"), builder.use("name"))),
                         "ot",
                         None,
                         (
                             "some",
                             builder.sequence(
-                                L.cset("found", L.some("type", builder.use("ot"))),
+                                library.cset("found", library.some("type", builder.use("ot"))),
                                 builder.module_builder.return_label("os"),
                             ),
                         ),
@@ -771,26 +865,28 @@ def field_case(L, ctx, path, scope, qualified):
         ),
         builder.let(
             "t",
-            L.match(
-                L.cv("found"),
+            library.match(
+                library.cv("found"),
                 "ft",
                 [
                     ("some", builder.use("ft")),
                     (
                         "none",
-                        L.val(
-                            L.if_(
-                                L.not_(L.eq(builder.field(v, "table_id"), L.s(""))),
-                                builder.let("avail", L.new_list("str")),
-                                L.each(
-                                    L.g(scope, "entries"),
+                        library.block_value(
+                            library.if_(
+                                library.not_(library.eq(builder.field(v, "table_id"), library.s(""))),
+                                builder.let("avail", library.new_list("str")),
+                                library.each(
+                                    library.g(scope, "entries"),
                                     "se",
-                                    L.push(
+                                    library.push(
                                         builder.use("avail"),
-                                        L.cond(
-                                            L.eq(builder.field(builder.use("se"), "binding", "table_id"), L.s("")),
+                                        library.cond(
+                                            library.eq(
+                                                builder.field(builder.use("se"), "binding", "table_id"), library.s("")
+                                            ),
                                             builder.field(builder.use("se"), "binding", "id"),
-                                            L.cat(
+                                            library.cat(
                                                 builder.field(builder.use("se"), "binding", "table_id"),
                                                 ".",
                                                 builder.field(builder.use("se"), "binding", "id"),
@@ -798,119 +894,121 @@ def field_case(L, ctx, path, scope, qualified):
                                         ),
                                     ),
                                 ),
-                                builder.let("sorted", L.call("strs_sorted", builder.use("avail"))),
-                                builder.let("quoted", L.new_list("str")),
-                                L.each(
+                                builder.let("sorted", library.call("strs_sorted", builder.use("avail"))),
+                                builder.let("quoted", library.new_list("str")),
+                                library.each(
                                     builder.use("sorted"),
                                     "sx",
-                                    L.push(builder.use("quoted"), L.call("str_debug", builder.use("sx"))),
+                                    library.push(builder.use("quoted"), library.call("str_debug", builder.use("sx"))),
                                 ),
-                                cerr(
-                                    L,
+                                context_error(
+                                    library,
                                     path,
                                     "Expression references ",
-                                    field_ref_debug(L, v),
+                                    field_ref_debug(library, v),
                                     " but this field isn't available here (available fields: [",
-                                    L.join(builder.use("quoted"), ", "),
+                                    library.join(builder.use("quoted"), ", "),
                                     "])",
                                 ),
-                                L.ret(empty_built(L)),
+                                library.ret(empty_built(library)),
                             ),
-                            builder.let("found_list", L.new_list("type")),
-                            L.each(
-                                L.g(scope, "entries"),
+                            builder.let("found_list", library.new_list("type")),
+                            library.each(
+                                library.g(scope, "entries"),
                                 "se",
-                                L.if_(
-                                    L.eq(
+                                library.if_(
+                                    library.eq(
                                         builder.field(builder.use("se"), "binding", "id"), builder.field(v, "field_id")
                                     ),
-                                    L.push(builder.use("found_list"), builder.field(builder.use("se"), "type")),
+                                    library.push(builder.use("found_list"), builder.field(builder.use("se"), "type")),
                                 ),
                             ),
-                            L.if_(
-                                L.eq(L.len_(builder.use("found_list")), L.int_(0)),
+                            library.if_(
+                                library.eq(library.len_(builder.use("found_list")), library.int_(0)),
                                 builder.module_builder.labeled(
                                     "os2",
-                                    outer_rev(
-                                        L,
+                                    outer_scopes_reversed(
+                                        library,
                                         ctx,
                                         "osc2",
-                                        L.each(
-                                            L.g(builder.use("osc2"), "entries"),
+                                        library.each(
+                                            library.g(builder.use("osc2"), "entries"),
                                             "se",
-                                            L.if_(
-                                                L.eq(
+                                            library.if_(
+                                                library.eq(
                                                     builder.field(builder.use("se"), "binding", "id"),
                                                     builder.field(v, "field_id"),
                                                 ),
-                                                L.push(
+                                                library.push(
                                                     builder.use("found_list"), builder.field(builder.use("se"), "type")
                                                 ),
                                             ),
                                         ),
-                                        L.if_(
-                                            L.lt(L.int_(0), L.len_(builder.use("found_list"))),
+                                        library.if_(
+                                            library.lt(library.int_(0), library.len_(builder.use("found_list"))),
                                             builder.module_builder.return_label("os2"),
                                         ),
                                     ),
                                 ),
                             ),
-                            L.if_(
-                                L.lt(L.int_(1), L.len_(builder.use("found_list"))),
-                                cerr(
-                                    L,
+                            library.if_(
+                                library.lt(library.int_(1), library.len_(builder.use("found_list"))),
+                                context_error(
+                                    library,
                                     path,
                                     "Field ",
-                                    L.call("str_debug", builder.field(v, "field_id")),
+                                    library.call("str_debug", builder.field(v, "field_id")),
                                     " is ambiguous (found in multiple tables)",
                                 ),
-                                L.ret(empty_built(L)),
+                                library.ret(empty_built(library)),
                             ),
-                            L.if_(
-                                L.eq(L.len_(builder.use("found_list")), L.int_(0)),
-                                cerr(
-                                    L,
+                            library.if_(
+                                library.eq(library.len_(builder.use("found_list")), library.int_(0)),
+                                context_error(
+                                    library,
                                     path,
                                     "Field ",
-                                    L.call("str_debug", builder.field(v, "field_id")),
+                                    library.call("str_debug", builder.field(v, "field_id")),
                                     " not found in any table",
                                 ),
-                                L.ret(empty_built(L)),
+                                library.ret(empty_built(library)),
                             ),
-                            L.get(builder.use("found_list"), L.int_(0)),
+                            library.get(builder.use("found_list"), library.int_(0)),
                         ),
                     ),
                 ],
             ),
         ),
-        builder.let("out", tok(L)),
-        L.ifel(
-            L.eq(builder.field(v, "table_id"), L.s("")),
-            [tid(L, builder.use("out"), builder.field(v, "field_id"))],
+        builder.let("out", new_tokens(library)),
+        library.ifel(
+            library.eq(builder.field(v, "table_id"), library.s("")),
+            [tokens_push_identifier(library, builder.use("out"), builder.field(v, "field_id"))],
             qualified(v),
         ),
-        L.ret(
+        library.ret(
             built(
-                L,
-                L.new_list("bt", L.mk("bt", entry("binding", builder.use("name")), entry("type", builder.use("t")))),
-                text(L, builder.use("out")),
+                library,
+                library.new_list(
+                    "bt", library.mk("bt", entry("binding", builder.use("name")), entry("type", builder.use("t")))
+                ),
+                text(library, builder.use("out")),
             )
         ),
     )
 
 
-def field_sql(L, ctx, v, has_info):
+def field_sql(library, ctx, v, has_info):
     """The SQL name of the field `v` (of the let `real_table`), `has_info` whether its table is known."""
-    builder = L.builder
+    builder = library.builder
     return builder.let(
         "sql_field",
-        L.cond(
+        library.cond(
             has_info,
-            L.match(
-                L.call(
+            library.match(
+                library.call(
                     "table_info_field",
                     builder.tuple(
-                        builder.call_method(L.g(ctx, "tables"), "get", builder.use("real_table")),
+                        builder.call_method(library.g(ctx, "tables"), "get", builder.use("real_table")),
                         builder.field(v, "field_id"),
                     ),
                 ),
@@ -922,64 +1020,71 @@ def field_sql(L, ctx, v, has_info):
     )
 
 
-def cast_case(L, ctx, path, scope, open_, sep, type_sql):
+def cast_case(library, ctx, path, scope, open_, sep, type_sql):
     """The SQL `<open_> <e> <sep> <type_sql(v)> )`."""
-    builder = L.builder
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        sub(L, ctx, path, scope, "cb", builder.field(v, "e"), "Cast"),
+        builder.let("out", new_tokens(library)),
+        sub(library, ctx, path, scope, "cb", builder.field(v, "e"), "Cast"),
         builder.let(
             "got",
-            L.call(
+            library.call(
                 "assert_scalar",
-                builder.tuple(L.g(ctx, "errs"), pp(L, path, "Cast"), builder.field(builder.use("cb"), "type")),
+                builder.tuple(
+                    library.g(ctx, "errs"), path_push(library, path, "Cast"), builder.field(builder.use("cb"), "type")
+                ),
             ),
         ),
-        ts(L, builder.use("out"), open_),
-        ts(L, builder.use("out"), builder.field(builder.use("cb"), "sql")),
-        ts(L, builder.use("out"), sep),
-        ts(L, builder.use("out"), type_sql(v)),
-        ts(L, builder.use("out"), ")"),
+        tokens_push(library, builder.use("out"), open_),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("cb"), "sql")),
+        tokens_push(library, builder.use("out"), sep),
+        tokens_push(library, builder.use("out"), type_sql(v)),
+        tokens_push(library, builder.use("out"), ")"),
         builder.let("ct", builder.field(v, "type")),
-        L.ret(
+        library.ret(
             built(
-                L,
-                one_bt(
-                    L,
-                    L.with_flag(
+                library,
+                one_binding_type(
+                    library,
+                    library.with_flag(
                         builder.use("ct"),
                         "opt",
-                        L.or_(
+                        library.or_(
                             builder.field(builder.use("ct"), "opt"),
-                            L.match(
+                            library.match(
                                 builder.use("got"),
                                 "g",
-                                [("some", builder.field(builder.use("g"), "opt")), ("none", L.false())],
+                                [("some", builder.field(builder.use("g"), "opt")), ("none", library.false())],
                             ),
                         ),
                     ),
                 ),
-                text(L, builder.use("out")),
+                text(library, builder.use("out")),
             )
         ),
     )
 
 
-def like_case(L, ctx, path, scope, flag):
+def like_case(library, ctx, path, scope, flag):
     """`flag`: the `e_like` bool field (and its operator) replacing `like`."""
-    builder = L.builder
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        sub(L, ctx, path, scope, "lx", builder.field(v, "expr"), "Like expr"),
-        sub(L, ctx, path, scope, "lp", builder.field(v, "pattern"), "Like pattern"),
-        check_str(L, ctx, path, scope, builder.field(builder.use("lx"), "type"), "Like expr"),
-        check_str(L, ctx, path, scope, builder.field(builder.use("lp"), "type"), "Like pattern"),
-        L.cell("aopt", any_opt(L, builder.field(builder.use("lx"), "type"), builder.field(builder.use("lp"), "type"))),
-        ts(L, builder.use("out"), builder.field(builder.use("lx"), "sql")),
-        ts(L, builder.use("out"), L.cond(builder.field(v, flag), L.s(flag), L.s("like"))),
-        ts(L, builder.use("out"), builder.field(builder.use("lp"), "sql")),
+        builder.let("out", new_tokens(library)),
+        sub(library, ctx, path, scope, "lx", builder.field(v, "expr"), "Like expr"),
+        sub(library, ctx, path, scope, "lp", builder.field(v, "pattern"), "Like pattern"),
+        check_string(library, ctx, path, scope, builder.field(builder.use("lx"), "type"), "Like expr"),
+        check_string(library, ctx, path, scope, builder.field(builder.use("lp"), "type"), "Like pattern"),
+        library.cell(
+            "aopt",
+            any_optional(library, builder.field(builder.use("lx"), "type"), builder.field(builder.use("lp"), "type")),
+        ),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("lx"), "sql")),
+        tokens_push(
+            library, builder.use("out"), library.cond(builder.field(v, flag), library.s(flag), library.s("like"))
+        ),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("lp"), "sql")),
         builder.match_of(
             builder.field(v, "escape"),
             "esc",
@@ -987,59 +1092,76 @@ def like_case(L, ctx, path, scope, flag):
             (
                 "some",
                 builder.sequence(
-                    builder.let("le", build(L, ctx, pp(L, path, "Like escape"), scope, builder.use("esc"))),
-                    check_str(L, ctx, path, scope, builder.field(builder.use("le"), "type"), "Like escape"),
-                    L.cset("aopt", L.or_(L.cv("aopt"), any_opt(L, builder.field(builder.use("le"), "type")))),
-                    ts(L, builder.use("out"), "escape"),
-                    ts(L, builder.use("out"), builder.field(builder.use("le"), "sql")),
+                    builder.let(
+                        "le", build(library, ctx, path_push(library, path, "Like escape"), scope, builder.use("esc"))
+                    ),
+                    check_string(library, ctx, path, scope, builder.field(builder.use("le"), "type"), "Like escape"),
+                    library.cset(
+                        "aopt",
+                        library.or_(
+                            library.cv("aopt"), any_optional(library, builder.field(builder.use("le"), "type"))
+                        ),
+                    ),
+                    tokens_push(library, builder.use("out"), "escape"),
+                    tokens_push(library, builder.use("out"), builder.field(builder.use("le"), "sql")),
                 ),
             ),
         ),
-        L.ret(built(L, one_bt(L, simple(L, "bool", L.cv("aopt"))), text(L, builder.use("out")))),
+        library.ret(
+            built(
+                library,
+                one_binding_type(library, simple(library, "bool", library.cv("aopt"))),
+                text(library, builder.use("out")),
+            )
+        ),
     )
 
 
-def prefix_case(L, ctx, path, scope, seg):
+def prefix_case(library, ctx, path, scope, seg):
     """`seg(v)`: the operand's path segment."""
-    builder = L.builder
+    builder = library.builder
     v = builder.use("v")
     return builder.sequence(
-        builder.let("out", tok(L)),
-        ts(L, builder.use("out"), L.match(builder.field(v, "op"), "_", [(t, L.s(tk)) for t, _, tk in PREFIX_OPS])),
-        sub(L, ctx, path, scope, "rb", builder.field(v, "right"), seg(v)),
-        L.if_(
-            L.is_tag(builder.field(v, "op"), ["not"]),
-            L.call("check_bool", builder.tuple(ctx, path, builder.field(builder.use("rb"), "type"))),
+        builder.let("out", new_tokens(library)),
+        tokens_push(
+            library,
+            builder.use("out"),
+            library.match(builder.field(v, "op"), "_", [(t, library.s(tk)) for t, _, tk in PREFIX_OPERATORS]),
         ),
-        ts(L, builder.use("out"), builder.field(builder.use("rb"), "sql")),
-        L.ret(built(L, builder.field(builder.use("rb"), "type"), text(L, builder.use("out")))),
+        sub(library, ctx, path, scope, "rb", builder.field(v, "right"), seg(v)),
+        library.if_(
+            library.is_tag(builder.field(v, "op"), ["not"]),
+            library.call("check_bool", builder.tuple(ctx, path, builder.field(builder.use("rb"), "type"))),
+        ),
+        tokens_push(library, builder.use("out"), builder.field(builder.use("rb"), "sql")),
+        library.ret(built(library, builder.field(builder.use("rb"), "type"), text(library, builder.use("out")))),
     )
 
 
-def in_array_check(L, ctx, path):
+def in_array_check(library, ctx, path):
     """`in` over an array: the element types `rt` of the array operand `rb` checked against `lb`'s."""
-    builder = L.builder
+    builder = library.builder
     return [
-        builder.let("rt", L.new_list("bt")),
-        L.each(
+        builder.let("rt", library.new_list("bt")),
+        library.each(
             builder.field(builder.use("rb"), "type"),
             "x",
-            L.push(
+            library.push(
                 builder.use("rt"),
-                L.mk(
+                library.mk(
                     "bt",
                     entry("binding", builder.field(builder.use("x"), "binding")),
-                    entry("type", L.with_flag(builder.field(builder.use("x"), "type"), "arr", L.false())),
+                    entry("type", library.with_flag(builder.field(builder.use("x"), "type"), "arr", library.false())),
                 ),
             ),
         ),
-        L.if_(
-            L.and_(
-                L.lt(L.int_(0), L.len_(builder.field(builder.use("lb"), "type"))),
-                L.lt(L.int_(0), L.len_(builder.use("rt"))),
+        library.if_(
+            library.and_(
+                library.lt(library.int_(0), library.len_(builder.field(builder.use("lb"), "type"))),
+                library.lt(library.int_(0), library.len_(builder.use("rt"))),
             ),
-            L.drop(
-                L.call(
+            library.drop(
+                library.call(
                     "check_general_same",
                     builder.tuple(ctx, path, builder.field(builder.use("lb"), "type"), builder.use("rt")),
                 )
@@ -1048,50 +1170,66 @@ def in_array_check(L, ctx, path):
     ]
 
 
-def in_set_check(L, ctx, path, mismatch):
+def in_set_check(library, ctx, path, mismatch):
     """`in` over a list/subquery: `rb`'s types (`rt_`) checked against `lb`'s (`lt_`) whole or per row; `mismatch()` the
     error otherwise."""
-    builder, mb = L.builder, L.module_builder
+    builder, module_builder = library.builder, library.module_builder
     return [
         builder.let("lt_", builder.field(builder.use("lb"), "type")),
         builder.let("rt_", builder.field(builder.use("rb"), "type")),
-        L.if_(
-            L.and_(L.lt(L.int_(0), L.len_(builder.use("lt_"))), L.lt(L.int_(0), L.len_(builder.use("rt_")))),
-            L.ifel(
-                L.eq(L.len_(builder.use("rt_")), L.len_(builder.use("lt_"))),
+        library.if_(
+            library.and_(
+                library.lt(library.int_(0), library.len_(builder.use("lt_"))),
+                library.lt(library.int_(0), library.len_(builder.use("rt_"))),
+            ),
+            library.ifel(
+                library.eq(library.len_(builder.use("rt_")), library.len_(builder.use("lt_"))),
                 [
-                    L.drop(
-                        L.call("check_general_same", builder.tuple(ctx, path, builder.use("lt_"), builder.use("rt_")))
+                    library.drop(
+                        library.call(
+                            "check_general_same", builder.tuple(ctx, path, builder.use("lt_"), builder.use("rt_"))
+                        )
                     )
                 ],
                 [
-                    L.ifel(
-                        L.eq(mb.operator_mod(L.len_(builder.use("rt_")), L.len_(builder.use("lt_"))), L.int_(0)),
+                    library.ifel(
+                        library.eq(
+                            module_builder.operator_mod(
+                                library.len_(builder.use("rt_")), library.len_(builder.use("lt_"))
+                            ),
+                            library.int_(0),
+                        ),
                         [
-                            L.range_(
-                                mb.operator_div(L.len_(builder.use("rt_")), L.len_(builder.use("lt_"))),
+                            library.range_(
+                                module_builder.operator_div(
+                                    library.len_(builder.use("rt_")), library.len_(builder.use("lt_"))
+                                ),
                                 "si",
-                                builder.let("subr", L.new_list("bt")),
-                                L.range_(
-                                    L.len_(builder.use("lt_")),
+                                builder.let("subr", library.new_list("bt")),
+                                library.range_(
+                                    library.len_(builder.use("lt_")),
                                     "sj",
-                                    L.push(
+                                    library.push(
                                         builder.use("subr"),
-                                        L.get(
+                                        library.get(
                                             builder.use("rt_"),
-                                            L.add(
-                                                mb.operator_mul(builder.use("si"), L.len_(builder.use("lt_"))),
+                                            library.add(
+                                                module_builder.operator_mul(
+                                                    builder.use("si"), library.len_(builder.use("lt_"))
+                                                ),
                                                 builder.use("sj"),
                                             ),
                                         ),
                                     ),
                                 ),
-                                L.drop(
-                                    L.call(
+                                library.drop(
+                                    library.call(
                                         "check_general_same",
                                         builder.tuple(
                                             ctx,
-                                            pp(L, path, "Right set element ", L.to_s(builder.use("si"))),
+                                            path_push(
+                                                library, path, "Right set element ", library.to_s(builder.use("si"))
+                                            ),
                                             builder.use("lt_"),
                                             builder.use("subr"),
                                         ),
@@ -1107,79 +1245,106 @@ def in_set_check(L, ctx, path, mismatch):
     ]
 
 
-def chain_body(L, ctx, path, scope, v, simple_, wrap):
+def chain_body(library, ctx, path, scope, v, simple_, wrap):
     """An and/or chain `v`'s elements joined by the let `token` (`wrap(x, b)`: the SQL of the element `x` built as
     `b`), typed an optional-if-any bool."""
-    builder = L.builder
+    builder = library.builder
     return [
-        builder.let("out", tok(L)),
-        L.cell("aopt", L.false()),
-        L.cell("i", L.int_(0)),
-        L.each(
+        builder.let("out", new_tokens(library)),
+        library.cell("aopt", library.false()),
+        library.cell("i", library.int_(0)),
+        library.each(
             builder.field(v, "exprs"),
             "cx",
-            L.if_(L.lt(L.int_(0), L.cv("i")), ts(L, builder.use("out"), builder.use("token"))),
-            builder.let("cpath", pp(L, path, "Chain element ", L.to_s(L.cv("i")))),
-            builder.let("cb", build(L, ctx, builder.use("cpath"), scope, builder.use("cx"))),
-            L.call("check_bool", builder.tuple(ctx, builder.use("cpath"), builder.field(builder.use("cb"), "type"))),
-            ts(L, builder.use("out"), wrap(builder.use("cx"), builder.use("cb"))),
-            L.cset("aopt", L.or_(L.cv("aopt"), any_opt(L, builder.field(builder.use("cb"), "type")))),
-            L.cset("i", L.add(L.cv("i"), L.int_(1))),
+            library.if_(
+                library.lt(library.int_(0), library.cv("i")),
+                tokens_push(library, builder.use("out"), builder.use("token")),
+            ),
+            builder.let("cpath", path_push(library, path, "Chain element ", library.to_s(library.cv("i")))),
+            builder.let("cb", build(library, ctx, builder.use("cpath"), scope, builder.use("cx"))),
+            library.call(
+                "check_bool", builder.tuple(ctx, builder.use("cpath"), builder.field(builder.use("cb"), "type"))
+            ),
+            tokens_push(library, builder.use("out"), wrap(builder.use("cx"), builder.use("cb"))),
+            library.cset(
+                "aopt", library.or_(library.cv("aopt"), any_optional(library, builder.field(builder.use("cb"), "type")))
+            ),
+            library.cset("i", library.add(library.cv("i"), library.int_(1))),
         ),
-        L.ret(built(L, one_bt(L, simple_(L, "bool", L.cv("aopt"))), text(L, builder.use("out")))),
+        library.ret(
+            built(
+                library,
+                one_binding_type(library, simple_(library, "bool", library.cv("aopt"))),
+                text(library, builder.use("out")),
+            )
+        ),
     ]
 
 
-def row_body(L, ctx, path, scope, v):
+def row_body(library, ctx, path, scope, v):
     """The row (list) `v`: `( <el>, ... )` typed the concatenation of its elements' types."""
-    builder = L.builder
+    builder = library.builder
     return [
-        builder.let("out", tok(L)),
-        ts(L, builder.use("out"), "("),
-        builder.let("types", L.new_list("bt")),
-        L.cell("i", L.int_(0)),
-        L.each(
+        builder.let("out", new_tokens(library)),
+        tokens_push(library, builder.use("out"), "("),
+        builder.let("types", library.new_list("bt")),
+        library.cell("i", library.int_(0)),
+        library.each(
             v,
             "el",
-            L.if_(L.lt(L.int_(0), L.cv("i")), ts(L, builder.use("out"), ",")),
-            L.if_(L.is_tag(builder.use("parent"), ["in_list"]), L.m(ctx, "set_parent", L.var("parent", "comparison"))),
-            builder.let("b", build(L, ctx, path, scope, builder.use("el"))),
-            ts(L, builder.use("out"), builder.field(builder.use("b"), "sql")),
-            L.each(builder.field(builder.use("b"), "type"), "x", L.push(builder.use("types"), builder.use("x"))),
-            L.cset("i", L.add(L.cv("i"), L.int_(1))),
+            library.if_(library.lt(library.int_(0), library.cv("i")), tokens_push(library, builder.use("out"), ",")),
+            library.if_(
+                library.is_tag(builder.use("parent"), ["in_list"]),
+                library.m(ctx, "set_parent", library.variant("parent", "comparison")),
+            ),
+            builder.let("b", build(library, ctx, path, scope, builder.use("el"))),
+            tokens_push(library, builder.use("out"), builder.field(builder.use("b"), "sql")),
+            library.each(
+                builder.field(builder.use("b"), "type"), "x", library.push(builder.use("types"), builder.use("x"))
+            ),
+            library.cset("i", library.add(library.cv("i"), library.int_(1))),
         ),
-        ts(L, builder.use("out"), ")"),
-        L.ret(built(L, builder.use("types"), text(L, builder.use("out")))),
+        tokens_push(library, builder.use("out"), ")"),
+        library.ret(built(library, builder.use("types"), text(library, builder.use("out")))),
     ]
 
 
-def window_spec_body(L, ctx, path, scope, sp, order_into):
+def window_spec_body(library, ctx, path, scope, sp, order_into):
     """A window spec `sp`'s `partition by`, `order by` (`order_into(t, list_, seg)`) and frame SQL into `out`, the cell
     `first` whether nothing was written yet."""
-    builder = L.builder
+    builder = library.builder
     return [
-        L.if_(
-            L.lt(L.int_(0), L.len_(builder.field(sp, "partition_by"))),
-            ts(L, builder.use("out"), "partition by"),
-            L.cell("pi", L.int_(0)),
-            L.each(
+        library.if_(
+            library.lt(library.int_(0), library.len_(builder.field(sp, "partition_by"))),
+            tokens_push(library, builder.use("out"), "partition by"),
+            library.cell("pi", library.int_(0)),
+            library.each(
                 builder.field(sp, "partition_by"),
                 "pb",
-                L.if_(L.lt(L.int_(0), L.cv("pi")), ts(L, builder.use("out"), ",")),
-                builder.let(
-                    "pbb", build(L, ctx, pp(L, path, "Partition by ", L.to_s(L.cv("pi"))), scope, builder.use("pb"))
+                library.if_(
+                    library.lt(library.int_(0), library.cv("pi")), tokens_push(library, builder.use("out"), ",")
                 ),
-                ts(L, builder.use("out"), builder.field(builder.use("pbb"), "sql")),
-                L.cset("pi", L.add(L.cv("pi"), L.int_(1))),
+                builder.let(
+                    "pbb",
+                    build(
+                        library,
+                        ctx,
+                        path_push(library, path, "Partition by ", library.to_s(library.cv("pi"))),
+                        scope,
+                        builder.use("pb"),
+                    ),
+                ),
+                tokens_push(library, builder.use("out"), builder.field(builder.use("pbb"), "sql")),
+                library.cset("pi", library.add(library.cv("pi"), library.int_(1))),
             ),
-            L.cset("first", L.false()),
+            library.cset("first", library.false()),
         ),
-        L.if_(
-            L.lt(L.int_(0), L.len_(builder.field(sp, "order_by"))),
-            L.if_(L.not_(L.cv("first")), ts(L, builder.use("out"), " ")),
-            ts(L, builder.use("out"), "order by"),
+        library.if_(
+            library.lt(library.int_(0), library.len_(builder.field(sp, "order_by"))),
+            library.if_(library.not_(library.cv("first")), tokens_push(library, builder.use("out"), " ")),
+            tokens_push(library, builder.use("out"), "order by"),
             order_into(builder.use("out"), builder.field(sp, "order_by"), "Order by "),
-            L.cset("first", L.false()),
+            library.cset("first", library.false()),
         ),
         builder.match_of(
             builder.field(sp, "frame"),
@@ -1188,12 +1353,13 @@ def window_spec_body(L, ctx, path, scope, sp, order_into):
             (
                 "some",
                 builder.sequence(
-                    L.if_(L.not_(L.cv("first")), ts(L, builder.use("out"), " ")),
-                    ts(
-                        L,
+                    library.if_(library.not_(library.cv("first")), tokens_push(library, builder.use("out"), " ")),
+                    tokens_push(
+                        library,
                         builder.use("out"),
-                        L.call(
-                            "window_frame_build", builder.tuple(ctx, pp(L, path, "Frame"), scope, builder.use("fr"))
+                        library.call(
+                            "window_frame_build",
+                            builder.tuple(ctx, path_push(library, path, "Frame"), scope, builder.use("fr")),
                         ),
                     ),
                 ),

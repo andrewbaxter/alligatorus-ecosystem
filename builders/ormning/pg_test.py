@@ -39,45 +39,46 @@ class Case:
         self.module_builder = builder.module_builder
 
     def expr(self, x):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         kind = x[0]
 
         def ex(name, arg):
             return builder.call(self.lib("expr", name), arg)
 
         nums = {
-            "i16": mb.builtin("types", "short"),
-            "i32": mb.types_int(),
-            "i64": mb.types_long(),
-            "u32": mb.builtin("types", "uint"),
-            "auto": mb.types_long(),
+            "i16": module_builder.builtin("types", "short"),
+            "i32": module_builder.types_int(),
+            "i64": module_builder.types_long(),
+            "u32": module_builder.builtin("types", "uint"),
+            "auto": module_builder.types_long(),
             "f32": builder.types_float(),
             "f64": builder.types_double(),
         }
         if kind in nums:
-            return ex("lit_" + kind, mb.as_(builder.number(x[1]), nums[kind]))
+            return ex("lit_" + kind, module_builder.as_(builder.number(x[1]), nums[kind]))
         if kind == "anyint":
-            return ex("lit_any_int", mb.as_(builder.number(x[1]), mb.types_long()))
+            return ex("lit_any_int", module_builder.as_(builder.number(x[1]), module_builder.types_long()))
         if kind == "anyfloat":
-            return ex("lit_any_float", mb.as_(builder.number(x[1]), builder.types_double()))
+            return ex("lit_any_float", module_builder.as_(builder.number(x[1]), builder.types_double()))
         if kind == "str":
             return ex("lit_string", builder.string_constant(x[1]))
         if kind == "null":
             return ex("lit_null", builder.call(self.lib("types", x[1]), builder.tuple()))
         if kind == "bool":
-            return ex("lit_bool", mb.as_(builder.boolean(x[1]), mb.types_bool()))
+            return ex("lit_bool", module_builder.as_(builder.boolean(x[1]), module_builder.types_bool()))
         if kind == "bytes":
-            ub = mb.builtin("types", "ubyte")
-            return ex("lit_bytes", builder.list_new(ub, *[mb.as_(builder.number(b), ub) for b in x[1]]))
+            ub = module_builder.builtin("types", "ubyte")
+            return ex("lit_bytes", builder.list_new(ub, *[module_builder.as_(builder.number(b), ub) for b in x[1]]))
         if kind == "utc":
-            return ex("lit_utctime", mb.as_(builder.number(x[1]), mb.types_long()))
+            return ex("lit_utctime", module_builder.as_(builder.number(x[1]), module_builder.types_long()))
         if kind == "fixed":
             return ex(
                 "lit_fixed_offset_time",
                 builder.call(
                     self.lib("expr", "fixed_offset"),
                     builder.tuple(
-                        mb.as_(builder.number(x[1]), mb.types_long()), mb.as_(builder.number(x[2]), mb.types_int())
+                        module_builder.as_(builder.number(x[1]), module_builder.types_long()),
+                        module_builder.as_(builder.number(x[2]), module_builder.types_int()),
                     ),
                 ),
             )
@@ -97,14 +98,14 @@ class Case:
         )
 
     def query_expr(self, x):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         kind = x[0]
 
         def ex(name, arg):
             return builder.call(self.lib("expr", name), arg)
 
         def boolv(b):
-            return mb.as_(builder.boolean(b), mb.types_bool())
+            return module_builder.as_(builder.boolean(b), module_builder.types_bool())
 
         if kind == "field":
             return ex("field", self.fv(x[1], x[2]))
@@ -143,9 +144,9 @@ class Case:
                 else builder.option_some(jt, builder.call(self.lib("json_kind", x[3]), builder.tuple()))
             )
             uk = (
-                builder.option_none(mb.types_bool())
+                builder.option_none(module_builder.types_bool())
                 if x[4] is None
-                else builder.option_some(mb.types_bool(), boolv(x[4]))
+                else builder.option_some(module_builder.types_bool(), boolv(x[4]))
             )
             return ex("is_json", builder.tuple(self.expr(x[1]), boolv(x[2]), kind_v, uk))
         if kind == "case":
@@ -165,7 +166,7 @@ class Case:
         if kind == "call":
             _, func, args, rt, filt, distinct, orders = x
             obt = self.lib("expr", "order_by_type")
-            call = mb.as_(
+            call = module_builder.as_(
                 builder.record(
                     entry("func", builder.string_constant(func)),
                     entry("args", self.exprs(args)),
@@ -177,7 +178,7 @@ class Case:
                         builder.list_new(
                             obt,
                             *[
-                                mb.as_(
+                                module_builder.as_(
                                     builder.record(
                                         entry("expr", self.expr(o)),
                                         entry("order", builder.call(self.lib("order", od), builder.tuple())),
@@ -307,7 +308,7 @@ class Case:
 
     def select_value(self, spec):
         """A select object (a labeled block making it)."""
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         _, src, cl = spec
         q = self.fresh("q")
         if cl.get("new"):
@@ -327,7 +328,9 @@ class Case:
                     "fetch",
                     builder.call(
                         self.lib("select", "fetch"),
-                        builder.tuple(self.opt_expr(qty), mb.as_(builder.boolean(ties), mb.types_bool())),
+                        builder.tuple(
+                            self.opt_expr(qty), module_builder.as_(builder.boolean(ties), module_builder.types_bool())
+                        ),
                     ),
                 )
             )
@@ -340,7 +343,7 @@ class Case:
                         self.lib("select", "lock"),
                         builder.tuple(
                             builder.call(self.lib("select", "lock_strength", strength), builder.tuple()),
-                            builder.list_new(mb.types_string(), *[builder.string_constant(o) for o in of]),
+                            builder.list_new(module_builder.types_string(), *[builder.string_constant(o) for o in of]),
                             builder.call(self.lib("select", "lock_wait", wait), builder.tuple()),
                         ),
                     ),
@@ -351,7 +354,7 @@ class Case:
             stmts += ws
             stmts.append(builder.call_method(qv, "with", w))
         lbl = self.fresh("sel")
-        return mb.labeled(lbl, builder.sequence(*stmts, mb.return_to(lbl, qv)))
+        return module_builder.labeled(lbl, builder.sequence(*stmts, module_builder.return_to(lbl, qv)))
 
     def query(self, spec):
         """A query record (a labeled block making it)."""

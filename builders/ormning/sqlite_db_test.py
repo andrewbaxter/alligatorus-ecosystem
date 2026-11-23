@@ -27,18 +27,18 @@ class CaseDb(Case):
 
     def expr(self, x):
         if x == ("null", "any_null"):
-            builder, mb = self.builder, self.module_builder
+            builder, module_builder = self.builder, self.module_builder
             simple = builder.record(
-                entry("custom", builder.option_none(mb.types_string())),
+                entry("custom", builder.option_none(module_builder.types_string())),
                 entry("type", builder.call(self.lib("prims", "any_null"), builder.tuple())),
             )
-            no = mb.as_(builder.boolean(False), mb.types_bool())
-            any_null = mb.as_(
+            no = module_builder.as_(builder.boolean(False), module_builder.types_bool())
+            any_null = module_builder.as_(
                 builder.record(entry("arr", no), entry("opt", no), entry("type", simple)), self.lib("types", "type")
             )
             return builder.call(self.lib("expr", "lit_null"), any_null)
         if x[0] == "agg":
-            builder, mb = self.builder, self.module_builder
+            builder, module_builder = self.builder, self.module_builder
             _, call, filter_, order = x
 
             def c(k):
@@ -48,7 +48,7 @@ class CaseDb(Case):
             order_by = builder.list_new(
                 self.lib("expr", "order_by_type"),
                 *[
-                    mb.as_(
+                    module_builder.as_(
                         builder.record(
                             entry("expr", self.expr(o)),
                             entry("order", builder.call(self.lib("order", od), builder.tuple())),
@@ -58,7 +58,7 @@ class CaseDb(Case):
                     for o, od in order
                 ],
             )
-            changed = mb.as_(
+            changed = module_builder.as_(
                 builder.record(
                     *[entry(k, c(k)) for k in ["func", "args", "compute_type", "distinct"]],
                     entry(

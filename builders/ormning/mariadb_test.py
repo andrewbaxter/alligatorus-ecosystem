@@ -32,23 +32,25 @@ class Case:
         self.module_builder = builder.module_builder
 
     def expr(self, x):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         kind = x[0]
 
         def ex(name, arg):
             return builder.call(self.lib("expr", name), arg)
 
         nums = {
-            "i16": mb.builtin("types", "short"),
-            "i32": mb.types_int(),
-            "i64": mb.types_long(),
-            "u32": mb.builtin("types", "uint"),
-            "anyint": mb.types_long(),
+            "i16": module_builder.builtin("types", "short"),
+            "i32": module_builder.types_int(),
+            "i64": module_builder.types_long(),
+            "u32": module_builder.builtin("types", "uint"),
+            "anyint": module_builder.types_long(),
             "f32": builder.types_float(),
             "f64": builder.types_double(),
         }
         if kind in nums:
-            return ex({"anyint": "lit_any_int"}.get(kind, "lit_" + kind), mb.as_(builder.number(x[1]), nums[kind]))
+            return ex(
+                {"anyint": "lit_any_int"}.get(kind, "lit_" + kind), module_builder.as_(builder.number(x[1]), nums[kind])
+            )
         if kind == "str":
             return ex("lit_string", builder.string_constant(x[1]))
         if kind in ("date", "time", "timestamp"):
@@ -56,10 +58,10 @@ class Case:
         if kind == "decimal":
             return ex("lit_any_decimal", builder.string_constant(x[1]))
         if kind == "bool":
-            return ex("lit_bool", mb.as_(builder.boolean(x[1]), mb.types_bool()))
+            return ex("lit_bool", module_builder.as_(builder.boolean(x[1]), module_builder.types_bool()))
         if kind == "bytes":
-            ub = mb.builtin("types", "ubyte")
-            return ex("lit_bytes", builder.list_new(ub, *[mb.as_(builder.number(b), ub) for b in x[1]]))
+            ub = module_builder.builtin("types", "ubyte")
+            return ex("lit_bytes", builder.list_new(ub, *[module_builder.as_(builder.number(b), ub) for b in x[1]]))
         if kind == "null":
             return ex(
                 "lit_null",
@@ -85,7 +87,7 @@ class Case:
         ]
 
     def field_mod(self, ft, mod):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         if mod == "opt":
             return builder.call(self.lib("fields", "opt"), ft)
         if mod == "auto":
@@ -95,12 +97,12 @@ class Case:
         if mod[0] == "max_len":
             return builder.call(
                 self.lib("fields", "max_len"),
-                builder.tuple(ft, mb.as_(builder.number(mod[1]), mb.builtin("types", "uint"))),
+                builder.tuple(ft, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "uint"))),
             )
         if mod[0] in ("precision", "scale"):
             return builder.call(
                 self.lib("fields", mod[0]),
-                builder.tuple(ft, mb.as_(builder.number(mod[1]), mb.builtin("types", "ubyte"))),
+                builder.tuple(ft, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "ubyte"))),
             )
         raise ValueError(mod)
 
@@ -152,14 +154,14 @@ class Case:
     # ---- query expressions
 
     def long_(self, n):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
 
         def lg(v):
-            return mb.as_(builder.number(v), mb.types_long())
+            return module_builder.as_(builder.number(v), module_builder.types_long())
 
         if -(1 << 53) <= n <= (1 << 53):
             return lg(n)
-        return mb.operator_add(mb.operator_mul(lg(n >> 32), lg(1 << 32)), lg(n & 0xFFFFFFFF))
+        return module_builder.operator_add(module_builder.operator_mul(lg(n >> 32), lg(1 << 32)), lg(n & 0xFFFFFFFF))
 
     def bool_(self, b):
         return self.module_builder.as_(self.builder.boolean(b), self.module_builder.types_bool())
@@ -250,14 +252,14 @@ class Case:
         return self.builder.tuple(self.opt_str(base), self.exprs(part), self.order_pairs(order), self.frame(fr))
 
     def query_expr(self, x):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         kind = x[0]
 
         def ex(name, arg):
             return builder.call(self.lib("expr", name), arg)
 
         if kind == "anyfloat":
-            return ex("lit_any_float", mb.as_(builder.number(x[1]), builder.types_double()))
+            return ex("lit_any_float", module_builder.as_(builder.number(x[1]), builder.types_double()))
         if kind == "u64":
             return ex("lit_u64", self.long_(x[1] - (1 << 64) if x[1] >= 1 << 63 else x[1]))
         if kind == "datetime":
@@ -293,13 +295,13 @@ class Case:
             )
             return ex("e_case", builder.tuple(self.opt_expr(x[1]), conds, self.opt_expr(x[3])))
         if kind == "cast":
-            ut = mb.builtin("types", "uint")
+            ut = module_builder.builtin("types", "uint")
             return ex(
                 "e_cast",
                 builder.tuple(
                     self.expr(x[1]),
                     self.type_(x[2]),
-                    builder.list_new(ut, *[mb.as_(builder.number(a), ut) for a in x[3]]),
+                    builder.list_new(ut, *[module_builder.as_(builder.number(a), ut) for a in x[3]]),
                 ),
             )
         if kind == "collate":
@@ -425,7 +427,7 @@ class Case:
 
     def select_value(self, spec):
         """A select object (a labeled block making it)."""
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         _, src, cl = spec
         q = self.fresh("q")
         if cl.get("new"):
@@ -466,7 +468,7 @@ class Case:
             stmts += ws
             stmts.append(builder.call_method(qv, "with", w))
         lbl = self.fresh("sel")
-        return mb.labeled(lbl, builder.sequence(*stmts, mb.return_to(lbl, qv)))
+        return module_builder.labeled(lbl, builder.sequence(*stmts, module_builder.return_to(lbl, qv)))
 
     def query(self, spec):
         """A query record."""

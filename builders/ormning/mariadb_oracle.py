@@ -6,7 +6,7 @@ import json
 
 from . import mariadb_spec as spec
 from . import oracle_common
-from .mariadb_schema import PRIM_DEBUG
+from .mariadb_schema import PRIMITIVE_DEBUG
 
 
 def rs_str(s):
@@ -14,7 +14,7 @@ def rs_str(s):
 
 
 CHRONO = {"date": "date_chrono", "datetime": "datetime_chrono", "time": "time_chrono", "timestamp": "timestamp_chrono"}
-RUST_PRIM = dict(PRIM_DEBUG, date="DateChrono", datetime="DatetimeChrono", time="TimeChrono")
+RUST_PRIM = dict(PRIMITIVE_DEBUG, date="DateChrono", datetime="DatetimeChrono", time="TimeChrono")
 ACTION = {"cascade": "Cascade", "no_action": "NoAction", "restrict": "Restrict", "set_null": "SetNull"}
 
 

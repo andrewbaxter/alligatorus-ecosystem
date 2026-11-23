@@ -38,20 +38,20 @@ class Case:
         self.module_builder = builder.module_builder
 
     def lit(self, kind, x):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         prim = {
-            "i16": mb.builtin("types", "short"),
-            "i32": mb.types_int(),
-            "i64": mb.types_long(),
-            "u32": mb.builtin("types", "uint"),
-            "auto": mb.types_long(),
-            "anyint": mb.types_long(),
+            "i16": module_builder.builtin("types", "short"),
+            "i32": module_builder.types_int(),
+            "i64": module_builder.types_long(),
+            "u32": module_builder.builtin("types", "uint"),
+            "auto": module_builder.types_long(),
+            "anyint": module_builder.types_long(),
             "f32": builder.types_float(),
             "f64": builder.types_double(),
             "anyfloat": builder.types_double(),
         }[kind]
         name = {"anyint": "lit_any_int", "anyfloat": "lit_any_float"}.get(kind, "lit_" + kind)
-        return builder.call(self.lib("expr", name), mb.as_(builder.number(x), prim))
+        return builder.call(self.lib("expr", name), module_builder.as_(builder.number(x), prim))
 
     def frame_bound(self, kind):
         return self.lib("frame_bound", kind)
@@ -73,7 +73,7 @@ class Case:
         ]
 
     def expr(self, x):
-        builder, mb = self.builder, self.module_builder
+        builder, module_builder = self.builder, self.module_builder
         kind = x[0]
 
         def ex(name, arg):
@@ -84,26 +84,27 @@ class Case:
         if kind == "str":
             return ex("lit_string", builder.string_constant(x[1]))
         if kind == "utcs":
-            return ex("lit_utctime_s", mb.as_(builder.number(x[1]), mb.types_long()))
+            return ex("lit_utctime_s", module_builder.as_(builder.number(x[1]), module_builder.types_long()))
         if kind == "utcms":
-            return ex("lit_utctime_ms", mb.as_(builder.number(x[1]), mb.types_long()))
+            return ex("lit_utctime_ms", module_builder.as_(builder.number(x[1]), module_builder.types_long()))
         if kind == "fot":
             return ex(
                 "lit_fixed_offset_time",
                 builder.call(
                     self.lib("expr", "fixed_offset"),
                     builder.tuple(
-                        mb.as_(builder.number(x[1]), mb.types_long()), mb.as_(builder.number(x[2]), mb.types_int())
+                        module_builder.as_(builder.number(x[1]), module_builder.types_long()),
+                        module_builder.as_(builder.number(x[2]), module_builder.types_int()),
                     ),
                 ),
             )
         if kind == "null":
             return ex("lit_null", builder.call(self.lib("types", x[1]), builder.tuple()))
         if kind == "bool":
-            return ex("lit_bool", mb.as_(builder.boolean(x[1]), mb.types_bool()))
+            return ex("lit_bool", module_builder.as_(builder.boolean(x[1]), module_builder.types_bool()))
         if kind == "bytes":
-            ub = mb.builtin("types", "ubyte")
-            return ex("lit_bytes", builder.list_new(ub, *[mb.as_(builder.number(b), ub) for b in x[1]]))
+            ub = module_builder.builtin("types", "ubyte")
+            return ex("lit_bytes", builder.list_new(ub, *[module_builder.as_(builder.number(b), ub) for b in x[1]]))
         if kind == "field":
             return ex("field", self.fv(x[1], x[2]))
         if kind == "fref":
@@ -131,7 +132,10 @@ class Case:
             return ex(
                 "between",
                 builder.tuple(
-                    self.expr(x[1]), mb.as_(builder.boolean(x[2]), mb.types_bool()), self.expr(x[3]), self.expr(x[4])
+                    self.expr(x[1]),
+                    module_builder.as_(builder.boolean(x[2]), module_builder.types_bool()),
+                    self.expr(x[3]),
+                    self.expr(x[4]),
                 ),
             )
         if kind == "like":
@@ -141,7 +145,7 @@ class Case:
                     self.expr(x[1]),
                     self.expr(x[2]),
                     self.opt_expr(x[3]),
-                    mb.as_(builder.boolean(x[4]), mb.types_bool()),
+                    module_builder.as_(builder.boolean(x[4]), module_builder.types_bool()),
                 ),
             )
         if kind == "case":

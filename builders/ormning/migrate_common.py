@@ -1,91 +1,93 @@
 """Migration-part builders shared by the good-ormning dialects (statement text, graph node descriptions)."""
 
-from .common import tid, tok, ts
-from .schema_common import gid
+from .common import tokens_push_identifier, new_tokens, tokens_push
+from .schema_common import graph_id
 
 
-def comma_ids(L, t, list_, name, id_of):
+def comma_identifiers(library, t, list_, name, id_of):
     """`a, b, c` identifiers (`id_of(x)` of each element) into the tokens `t`."""
-    builder = L.builder
+    builder = library.builder
     return builder.sequence(
-        L.cell(name + "_first", L.true()),
-        L.each(
+        library.cell(name + "_first", library.true()),
+        library.each(
             list_,
             name,
-            L.if_(L.not_(L.cv(name + "_first")), ts(L, t, ",")),
-            L.cset(name + "_first", L.false()),
-            tid(L, t, id_of(builder.use(name))),
+            library.if_(library.not_(library.cv(name + "_first")), tokens_push(library, t, ",")),
+            library.cset(name + "_first", library.false()),
+            tokens_push_identifier(library, t, id_of(builder.use(name))),
         ),
     )
 
 
-def stmt(L, push_stmt, *pieces):
+def statement(library, push_stmt, *pieces):
     """A statement from pieces (pushed by `push_stmt(tokens)`): strings are `s`, ("id", expr) identifiers, ("s",
     expr) computed text."""
-    builder = L.builder
-    out = [builder.let("t", tok(L))]
+    builder = library.builder
+    out = [builder.let("t", new_tokens(library))]
     for x in pieces:
         if isinstance(x, tuple):
-            out.append(L.m(builder.use("t"), x[0], x[1]))
+            out.append(library.m(builder.use("t"), x[0], x[1]))
         else:
-            out.append(ts(L, builder.use("t"), x))
+            out.append(tokens_push(library, builder.use("t"), x))
     out.append(push_stmt(builder.use("t")))
     return builder.sequence(*out)
 
 
-def describe(L, n):
+def describe(library, n):
     """The node `n`'s description in messages."""
-    builder = L.builder
-    return L.match(
+    builder = library.builder
+    return library.match(
         n,
         "dn",
         [
-            ("table", L.cat("table ", L.g(L.g(builder.use("dn"), "def"), "id"))),
+            ("table", library.cat("table ", library.g(library.g(builder.use("dn"), "def"), "id"))),
             (
                 "field",
-                L.cat(
+                library.cat(
                     "field ",
                     builder.field(builder.use("dn"), "table_id"),
                     ".",
-                    L.g(builder.field(builder.use("dn"), "def"), "id"),
+                    library.g(builder.field(builder.use("dn"), "def"), "id"),
                 ),
             ),
             (
                 "constraint",
-                L.cat(
+                library.cat(
                     "constraint ",
                     builder.field(builder.use("dn"), "table_id"),
                     ".",
-                    L.g(builder.field(builder.use("dn"), "def"), "id"),
+                    library.g(builder.field(builder.use("dn"), "def"), "id"),
                 ),
             ),
             (
                 "index",
-                L.cat(
+                library.cat(
                     "index ",
                     builder.field(builder.use("dn"), "table_id"),
                     ".",
-                    L.g(builder.field(builder.use("dn"), "def"), "id"),
+                    library.g(builder.field(builder.use("dn"), "def"), "id"),
                 ),
             ),
         ],
     )
 
 
-def child_renamed(L, n, kind_digit):
+def child_renamed(library, n, kind_digit):
     """The pre-rename graph id of the child node `n` (of the kind `kind_digit`), if it or its table was renamed."""
-    builder = L.builder
+    builder = library.builder
     d = builder.field(n, "def")
-    return L.cond(
-        L.or_(L.is_some(builder.field(n, "table_renamed_from")), L.is_some(L.g(d, "renamed_from"))),
-        L.some(
+    return library.cond(
+        library.or_(
+            library.is_some(builder.field(n, "table_renamed_from")), library.is_some(library.g(d, "renamed_from"))
+        ),
+        library.some(
             "str",
-            gid(
-                L,
+            graph_id(
+                library,
                 kind_digit,
-                L.opt_or(builder.field(n, "table_renamed_from"), "trf", builder.field(n, "table_id")),
-                L.opt_or(L.g(d, "renamed_from"), "drf", L.g(d, "id")),
+                library.option_or(builder.field(n, "table_renamed_from"), "trf", builder.field(n, "table_id")),
+                library.option_or(library.g(d, "renamed_from"), "drf", library.g(d, "id")),
             ),
         ),
-        L.none("str"),
+        library.none("str"),
     )
