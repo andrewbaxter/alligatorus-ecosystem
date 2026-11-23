@@ -3,11 +3,11 @@ by graph ids, each depending on others; migrating from the previous version to t
 orders the creates, deletes and updates so every node exists while something depends on it. Emitted into each dialect
 module (`migrate_graph`), like the crate's generic function is instantiated per dialect.
 
-A version's graph is a list of `gentry` records `{key, deps, body}` in key order (the crate's `BTreeMap<GraphId,
+A version's graph is a list of `graph_entry` records `{key, deps, body}` in key order (the crate's `BTreeMap<GraphId,
 Node>`): `key` the graph id's sortable text, `deps` the keys depended on, `body` the dialect's `node`. The dialect
 supplies the node operations as functions of its set:
 - `node_clone(node)`: a copy whose mutable parts are its own;
-- `node_compare((new, old, created))` -> `cmp` (`created`: a `map(str, bool)` of the keys created so far);
+- `node_compare((new, old, created))` -> `comparison` (`created`: a `map(str, bool)` of the keys created so far);
 - `node_create_coalesce((root, other))`, `node_delete_coalesce((root, other))` -> option(node): none when `root`
   absorbed `other`, else `other` back;
 - `node_names((node, old))` -> list(str): the SQL names the node holds (old: in the previous version's naming);
@@ -23,16 +23,16 @@ from .common import contains
 def declare(library, ordering=False):
     """Records, unions and objects of the algorithm, then the `migrate_graph((ctx, prev, version))` function."""
     builder = library.builder
-    library.record("gentry", [("key", "str"), ("deps", ("list", "str")), ("body", "node")])
-    library.enum("cmp", ["do_nothing", "recreate", "update"])
+    library.record("graph_entry", [("key", "str"), ("deps", ("list", "str")), ("body", "node")])
+    library.enum("comparison", ["do_nothing", "recreate", "update"])
     library.record("op_update", [("new", "node"), ("old", "node")])
     library.union("op", [("create", "node"), ("delete", "node"), ("update", "op_update")])
     library.record("diff_update", [("old", "node"), ("new", "node")])
     library.union("diff", [("create", "node"), ("update", "diff_update")])
     # an int stack: `items` holds `len` live elements
-    library.obj("istack", [("items", ("list", "int")), ("len", "int")], getters=["len"])
+    library.obj("int_stack", [("items", ("list", "int")), ("len", "int")], getters=["len"])
     library.method(
-        "istack",
+        "int_stack",
         "push",
         "int",
         None,
@@ -46,7 +46,7 @@ def declare(library, ordering=False):
         ],
     )
     library.method(
-        "istack",
+        "int_stack",
         "pop",
         "()",
         "int",
@@ -56,23 +56,25 @@ def declare(library, ordering=False):
         ],
     )
     library.method(
-        "istack",
+        "int_stack",
         "top",
         "()",
         "int",
         lambda: [library.ret(library.get(library.inner("items"), library.sub(library.inner("len"), library.int_(1))))],
     )
     library.func(
-        "istack_new",
+        "int_stack_new",
         "()",
-        "istack",
+        "int_stack",
         lambda: [
-            library.ret(library.new("istack", entry("items", library.new_list("int")), entry("len", library.int_(0))))
+            library.ret(
+                library.new("int_stack", entry("items", library.new_list("int")), entry("len", library.int_(0)))
+            )
         ],
     )
 
     # The crate's TopoWalker: visits each node once every node pointing to it has been visited.
-    library.obj("walker", [("dep_counts", ("list", "int")), ("stack", "istack")], getters=False)
+    library.obj("walker", [("dep_counts", ("list", "int")), ("stack", "int_stack")], getters=False)
     library.method(
         "walker",
         "has",
@@ -146,7 +148,7 @@ def declare(library, ordering=False):
                     ),
                 ),
             ),
-            builder.let("stack", library.call("istack_new")),
+            builder.let("stack", library.call("int_stack_new")),
             library.range_(
                 library.len_(builder.use("arg")),
                 "n",
@@ -168,7 +170,7 @@ def declare(library, ordering=False):
             builder.let("edges", library.a(0)),
             *zeros(library.len_(builder.use("edges")), "counts"),
             *zeros(library.len_(builder.use("edges")), "seen"),
-            builder.let("dfs", library.call("istack_new")),
+            builder.let("dfs", library.call("int_stack_new")),
             library.m(builder.use("dfs"), "push", library.a(1)),
             builder.module_builder.labeled(
                 "dfsl",
@@ -198,7 +200,7 @@ def declare(library, ordering=False):
                     )
                 ),
             ),
-            builder.let("stack", library.call("istack_new")),
+            builder.let("stack", library.call("int_stack_new")),
             library.m(builder.use("stack"), "push", library.a(1)),
             library.ret(
                 library.new("walker", entry("dep_counts", builder.use("counts")), entry("stack", builder.use("stack")))
@@ -231,7 +233,7 @@ def declare(library, ordering=False):
             builder.let("dg_data", library.new_list(option_node())),
             builder.let("dg_edges", library.new_list(("list", "int"))),
             builder.let("dg_lookup", library.new_map("str", "int_box")),
-            builder.let("prev_nodes", library.new_list("gentry")),
+            builder.let("prev_nodes", library.new_list("graph_entry")),
             builder.match_of(
                 previous,
                 "pv",
@@ -316,7 +318,7 @@ def declare(library, ordering=False):
                     ),
                 ),
             ),
-            builder.let("version_by_key", library.new_map("str", "gentry")),
+            builder.let("version_by_key", library.new_map("str", "graph_entry")),
             library.each(
                 version,
                 "ent",
@@ -326,7 +328,7 @@ def declare(library, ordering=False):
                     builder.tuple(builder.field(builder.use("ent"), "key"), builder.use("ent")),
                 ),
             ),
-            builder.let("prev_by_key", library.new_map("str", "gentry")),
+            builder.let("prev_by_key", library.new_map("str", "graph_entry")),
             library.each(
                 builder.use("prev_nodes"),
                 "ent",
@@ -425,7 +427,7 @@ def declare(library, ordering=False):
                                     "recreate",
                                     builder.sequence(
                                         builder.module_builder.set(
-                                            builder.field(builder.use("create_it"), "v"), library.true()
+                                            builder.field(builder.use("create_it"), "value"), library.true()
                                         ),
                                         library.push(builder.use("recreated_old"), builder.use("dk")),
                                         library.push(builder.use("recreated_new"), builder.use("k")),
@@ -433,10 +435,10 @@ def declare(library, ordering=False):
                                 ),
                             ),
                         ],
-                        [builder.module_builder.set(builder.field(builder.use("create_it"), "v"), library.true())],
+                        [builder.module_builder.set(builder.field(builder.use("create_it"), "value"), library.true())],
                     ),
                     library.if_(
-                        builder.field(builder.use("create_it"), "v"),
+                        builder.field(builder.use("create_it"), "value"),
                         builder.call_method(
                             builder.use("created"),
                             "put",
@@ -960,9 +962,9 @@ def declare(library, ordering=False):
             return builder.match_of(
                 library.cond(
                     library.eq(index, library.int_(-1)),
-                    library.none("gentry"),
+                    library.none("graph_entry"),
                     library.some(
-                        "gentry",
+                        "graph_entry",
                         library.get(list_, library.cond(library.eq(index, library.int_(-1)), library.int_(0), index)),
                     ),
                 ),
@@ -1116,7 +1118,7 @@ def declare(library, ordering=False):
                 "start",
                 builder.let("seen", library.new_list("bool")),
                 library.range_(builder.use("nops"), "si", library.push(builder.use("seen"), library.false())),
-                builder.let("st", library.call("istack_new")),
+                builder.let("st", library.call("int_stack_new")),
                 library.m(builder.use("st"), "push", builder.use("start")),
                 builder.module_builder.labeled(
                     "rl",
@@ -1300,7 +1302,12 @@ def declare(library, ordering=False):
         ]
         return out
 
-    library.func("migrate_graph", ("tup", "migrate_ctx", ("opt", ("list", "gentry")), ("list", "gentry")), None, body)
+    library.func(
+        "migrate_graph",
+        ("tup", "migrate_context", ("opt", ("list", "graph_entry")), ("list", "graph_entry")),
+        None,
+        body,
+    )
 
 
 def _walk_named(library, walker, name, body_statements):

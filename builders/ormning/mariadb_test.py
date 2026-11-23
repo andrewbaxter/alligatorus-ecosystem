@@ -72,7 +72,7 @@ class Case:
             return expr_call(
                 "lit_null",
                 builder.call(
-                    self.library("types", "simple"), builder.call(self.library("prims", spec[1]), builder.tuple())
+                    self.library("types", "simple"), builder.call(self.library("primitives", spec[1]), builder.tuple())
                 ),
             )
         return self.query_expr(spec)
@@ -86,7 +86,7 @@ class Case:
             base_type = builder.call(self.library("types", mod), base_type)
         return [
             builder.let(
-                "c_" + custom_id,
+                "custom_" + custom_id,
                 builder.call(
                     self.library("version", "custom_type"),
                     builder.tuple(
@@ -127,14 +127,14 @@ class Case:
         field_list = test_common.field_vars(self, table, fields)
         out = [
             builder.let(
-                "c",
+                "constraint",
                 builder.call(
                     self.library("table", "primary_key"),
                     builder.tuple(builder.use(test_common.table_variable(table)), field_list),
                 ),
             )
         ]
-        return out + test_common.renamed(self, "constraint", "c", renamed_from)
+        return out + test_common.renamed(self, "constraint", "constraint", renamed_from)
 
     def operation_fk(self, operation, bind):
         """`("fk", table, name, remote table, field pairs, renamed from, on delete, on update)`."""
@@ -147,11 +147,12 @@ class Case:
                     builder.call(
                         self.library("constraint", which),
                         builder.tuple(
-                            builder.use("c"), builder.call(self.library("fk_action", action), builder.tuple())
+                            builder.use("constraint"),
+                            builder.call(self.library("foreign_key_action", action), builder.tuple()),
                         ),
                     )
                 )
-        return out + test_common.renamed(self, "constraint", "c", renamed_from)
+        return out + test_common.renamed(self, "constraint", "constraint", renamed_from)
 
     def migration_version_log(self, migrated_version):
         """The statements and the migration hash of the migrated version `migrated_version`."""
@@ -243,7 +244,7 @@ class Case:
                 builder.tuple(
                     builder.string_constant(arguments[0]),
                     self.exprs(arguments[1]),
-                    builder.call(self.library("prims", arguments[2]), builder.tuple()),
+                    builder.call(self.library("primitives", arguments[2]), builder.tuple()),
                     self.enum("fn_opt", arguments[3]),
                 ),
             )
@@ -306,37 +307,37 @@ class Case:
         if kind == "datetime":
             return expr_call("lit_datetime", self.long_(spec[1]))
         if kind == "field":
-            return expr_call("e_field", self.field_use(spec[1], spec[2]))
+            return expr_call("expr_field", self.field_use(spec[1], spec[2]))
         if kind == "fref":
             return expr_call(
-                "e_field_ref", builder.tuple(builder.string_constant(spec[1]), builder.string_constant(spec[2]))
+                "expr_field_ref", builder.tuple(builder.string_constant(spec[1]), builder.string_constant(spec[2]))
             )
         if kind == "param":
-            return expr_call("e_param", builder.tuple(builder.string_constant(spec[1]), self.type_(spec[2])))
+            return expr_call("expr_param", builder.tuple(builder.string_constant(spec[1]), self.type_(spec[2])))
         if kind == "plist":
-            return expr_call("e_param_list", builder.tuple(builder.string_constant(spec[1]), self.types(spec[2])))
+            return expr_call("expr_param_list", builder.tuple(builder.string_constant(spec[1]), self.types(spec[2])))
         if kind == "bin":
             return expr_call(
-                "e_bin_op", builder.tuple(self.expr(spec[2]), self.enum("binop", spec[1]), self.expr(spec[3]))
+                "expr_bin_op", builder.tuple(self.expr(spec[2]), self.enum("bin_op", spec[1]), self.expr(spec[3]))
             )
         if kind == "chain":
-            return expr_call("e_bin_op_chain", builder.tuple(self.enum("binop", spec[1]), self.exprs(spec[2])))
+            return expr_call("expr_bin_op_chain", builder.tuple(self.enum("bin_op", spec[1]), self.exprs(spec[2])))
         if kind == "prefix":
-            return expr_call("e_prefix_op", builder.tuple(self.enum("prefix_op", spec[1]), self.expr(spec[2])))
+            return expr_call("expr_prefix_op", builder.tuple(self.enum("prefix_op", spec[1]), self.expr(spec[2])))
         if kind == "array":
             return expr_call("lit_array", self.exprs(spec[1]))
         if kind == "paren":
-            return expr_call("e_paren", self.expr(spec[1]))
+            return expr_call("expr_paren", self.expr(spec[1]))
         if kind == "star":
-            return expr_call("e_star", builder.tuple())
+            return expr_call("expr_star", builder.tuple())
         if kind == "between":
             return expr_call(
-                "e_between",
+                "expr_between",
                 builder.tuple(self.expr(spec[1]), self.boolean(spec[2]), self.expr(spec[3]), self.expr(spec[4])),
             )
         if kind == "like":
             return expr_call(
-                "e_like",
+                "expr_like",
                 builder.tuple(self.expr(spec[1]), self.boolean(spec[2]), self.expr(spec[3]), self.option_expr(spec[4])),
             )
         if kind == "case":
@@ -345,11 +346,13 @@ class Case:
                 builder.tuple(expr_type, expr_type),
                 *[builder.tuple(self.expr(condition), self.expr(result)) for condition, result in spec[2]],
             )
-            return expr_call("e_case", builder.tuple(self.option_expr(spec[1]), conditions, self.option_expr(spec[3])))
+            return expr_call(
+                "expr_case", builder.tuple(self.option_expr(spec[1]), conditions, self.option_expr(spec[3]))
+            )
         if kind == "cast":
             uint_type = module_builder.builtin("types", "uint")
             return expr_call(
-                "e_cast",
+                "expr_cast",
                 builder.tuple(
                     self.expr(spec[1]),
                     self.type_(spec[2]),
@@ -363,17 +366,17 @@ class Case:
                 ),
             )
         if kind == "collate":
-            return expr_call("e_collate", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
+            return expr_call("expr_collate", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
         if kind in ("exists", "subsel"):
-            return expr_call("e_exists" if kind == "exists" else "e_select", self.select_value(spec[1]))
+            return expr_call("expr_exists" if kind == "exists" else "expr_select", self.select_value(spec[1]))
         if kind == "extract":
-            return expr_call("e_extract", builder.tuple(builder.string_constant(spec[1]), self.expr(spec[2])))
+            return expr_call("expr_extract", builder.tuple(builder.string_constant(spec[1]), self.expr(spec[2])))
         if kind == "interval":
-            return expr_call("e_interval", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
+            return expr_call("expr_interval", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
         if kind == "group_concat":
             _, distinct, arguments, orders, separator, limit = spec
             return expr_call(
-                "e_group_concat",
+                "expr_group_concat",
                 builder.tuple(
                     self.boolean(distinct),
                     self.exprs(arguments),
@@ -389,18 +392,18 @@ class Case:
                 if spec[1] is None
                 else builder.option_some(trim_where_type, self.enum("trim_where", spec[1]))
             )
-            return expr_call("e_trim", builder.tuple(trim_where, self.option_expr(spec[2]), self.expr(spec[3])))
+            return expr_call("expr_trim", builder.tuple(trim_where, self.option_expr(spec[2]), self.expr(spec[3])))
         if kind == "window":
             over = spec[2]
             if over[0] == "named":
                 over_value = expr_call("window_over_named", builder.string_constant(over[1]))
             else:
                 over_value = expr_call("window_over_spec", self.window_spec_arguments(*over[1:]))
-            return expr_call("e_window", builder.tuple(self.expr(spec[1]), over_value))
+            return expr_call("expr_window", builder.tuple(self.expr(spec[1]), over_value))
         if kind == "call":
             _, function_name, arguments, result_type, distinct = spec
             return expr_call(
-                "e_call",
+                "expr_call",
                 builder.tuple(
                     builder.string_constant(function_name),
                     self.exprs(arguments),
@@ -418,7 +421,7 @@ class Case:
         builder = self.builder
         kind = source_spec[0]
         if kind == "table":
-            join_source = builder.call(self.library("source", "table"), builder.use("t_" + source_spec[1]))
+            join_source = builder.call(self.library("source", "table"), builder.use("table_" + source_spec[1]))
         elif kind == "table_id":
             join_source = builder.call(self.library("source", "table_id"), builder.string_constant(source_spec[1]))
         elif kind == "empty":
@@ -509,9 +512,9 @@ class Case:
         """A select object (a labeled block making it)."""
         builder, module_builder = self.builder, self.module_builder
         _, source_spec, clauses = spec
-        query_name = self.fresh("q")
+        query_name = self.fresh("query")
         if clauses.get("new"):
-            made = builder.call(self.library("select", "new"), builder.use("t_" + source_spec[1]))
+            made = builder.call(self.library("select", "new"), builder.use("table_" + source_spec[1]))
         else:
             made = builder.call(self.library("select", "new_from"), self.source(source_spec, clauses.get("alias")))
         statements = [builder.let(query_name, made)]
@@ -554,7 +557,7 @@ class Case:
             with_statements, with_clause = self.with_value(clauses["with_"])
             statements += with_statements
             statements.append(builder.call_method(query, "with", with_clause))
-        label = self.fresh("sel")
+        label = self.fresh("select_block")
         return module_builder.labeled(label, builder.sequence(*statements, module_builder.return_to(label, query)))
 
     def query(self, spec):
@@ -578,7 +581,7 @@ class Case:
         """An insert/update/delete object (a labeled block making it)."""
         builder = self.builder
         kind = spec[0]
-        query_name = self.fresh("w")
+        query_name = self.fresh("write")
         query = builder.use(query_name)
         statements = []
         if kind in ("insert", "update"):
@@ -588,14 +591,14 @@ class Case:
                     query_name,
                     builder.call(
                         self.library(kind, "new"),
-                        builder.tuple(builder.use("t_" + table), self.set_values(table, values)),
+                        builder.tuple(builder.use("table_" + table), self.set_values(table, values)),
                     ),
                 )
             )
         elif kind == "delete":
             _, table, clauses = spec[:3]
             statements.append(
-                builder.let(query_name, builder.call(self.library("delete", "new"), builder.use("t_" + table)))
+                builder.let(query_name, builder.call(self.library("delete", "new"), builder.use("table_" + table)))
             )
         else:
             raise ValueError(spec)
@@ -623,7 +626,7 @@ class Case:
         if "limit" in clauses:
             statements.append(builder.call_method(query, "limit", self.expr(clauses["limit"])))
         statements += self.returns(query, clauses.get("returns", []))
-        label = self.fresh("qry")
+        label = self.fresh("query_block")
         return self.module_builder.labeled(
             label, builder.sequence(*statements, self.module_builder.return_to(label, query))
         )
@@ -631,10 +634,11 @@ class Case:
     def query_case(self, name, ops, spec):
         builder = self.builder
         out = [self.log(builder.string_constant("== " + name))]
-        out += self.version(ops, "v")
+        out += self.version(ops, "version")
         out.append(
             builder.let(
-                "qr", builder.call(self.library("build_query"), builder.tuple(builder.use("v"), self.query(spec)))
+                "query_result",
+                builder.call(self.library("build_query"), builder.tuple(builder.use("version"), self.query(spec))),
             )
         )
 
@@ -645,26 +649,26 @@ class Case:
             return builder.call(self.library("type_debug"), type_expression)
 
         part = builder.match_of(
-            builder.use("pt"),
-            "px",
+            builder.use("part"),
+            "part_value",
             None,
-            ("text", line(builder.string_constant("sql: "), builder.use("px"))),
+            ("text", line(builder.string_constant("sql: "), builder.use("part_value"))),
             (
                 "arg",
                 builder.match_of(
-                    builder.use("px"),
-                    "qa",
+                    builder.use("part_value"),
+                    "sql_argument",
                     None,
-                    ("single", line(builder.string_constant("sql arg: "), builder.use("qa"))),
+                    ("single", line(builder.string_constant("sql arg: "), builder.use("sql_argument"))),
                     (
                         "list",
                         line(
                             builder.string_constant("sql list: "),
-                            builder.field(builder.use("qa"), "name"),
+                            builder.field(builder.use("sql_argument"), "name"),
                             builder.string_constant(" "),
-                            builder.field(builder.use("qa"), "template"),
+                            builder.field(builder.use("sql_argument"), "template"),
                             builder.string_constant(" "),
-                            builder.to_string(builder.field(builder.use("qa"), "width")),
+                            builder.to_string(builder.field(builder.use("sql_argument"), "width")),
                         ),
                     ),
                     (
@@ -672,23 +676,23 @@ class Case:
                         builder.sequence(
                             line(
                                 builder.string_constant("sql table: "),
-                                builder.field(builder.use("qa"), "name"),
+                                builder.field(builder.use("sql_argument"), "name"),
                                 builder.string_constant(" "),
                                 builder.if_else(
-                                    builder.field(builder.use("qa"), "with_ordinality"),
+                                    builder.field(builder.use("sql_argument"), "with_ordinality"),
                                     builder.string_constant("true"),
                                     builder.string_constant("false"),
                                 ),
                             ),
                             builder.foreach(
-                                builder.field(builder.use("qa"), "templates"),
-                                "tq",
-                                line(builder.string_constant("sql table template: "), builder.use("tq")),
+                                builder.field(builder.use("sql_argument"), "templates"),
+                                "template",
+                                line(builder.string_constant("sql table template: "), builder.use("template")),
                             ),
                             builder.foreach(
-                                builder.field(builder.use("qa"), "names"),
-                                "tn",
-                                line(builder.string_constant("sql table name: "), builder.use("tn")),
+                                builder.field(builder.use("sql_argument"), "names"),
+                                "table_name",
+                                line(builder.string_constant("sql table name: "), builder.use("table_name")),
                             ),
                         ),
                     ),
@@ -696,44 +700,44 @@ class Case:
             ),
         )
         argument = builder.if_else(
-            builder.field(builder.use("a"), "list"),
+            builder.field(builder.use("argument"), "list"),
             builder.sequence(
-                line(builder.string_constant("arg list: "), builder.field(builder.use("a"), "name")),
+                line(builder.string_constant("arg list: "), builder.field(builder.use("argument"), "name")),
                 builder.foreach(
-                    builder.field(builder.use("a"), "types"),
-                    "at",
-                    line(builder.string_constant("arg list type: "), type_debug(builder.use("at"))),
+                    builder.field(builder.use("argument"), "types"),
+                    "argument_type",
+                    line(builder.string_constant("arg list type: "), type_debug(builder.use("argument_type"))),
                 ),
             ),
             builder.foreach(
-                builder.field(builder.use("a"), "types"),
-                "at",
+                builder.field(builder.use("argument"), "types"),
+                "argument_type",
                 line(
                     builder.string_constant("arg: "),
-                    builder.field(builder.use("a"), "name"),
+                    builder.field(builder.use("argument"), "name"),
                     builder.string_constant(": "),
-                    type_debug(builder.use("at")),
+                    type_debug(builder.use("argument_type")),
                 ),
             ),
         )
         out.append(
             builder.match_of(
-                builder.use("qr"),
-                "r",
+                builder.use("query_result"),
+                "result",
                 None,
                 (
                     "ok",
                     builder.sequence(
-                        builder.foreach(builder.field(builder.use("r"), "parts"), "pt", part),
-                        builder.foreach(builder.field(builder.use("r"), "args"), "a", argument),
+                        builder.foreach(builder.field(builder.use("result"), "parts"), "part", part),
+                        builder.foreach(builder.field(builder.use("result"), "args"), "argument", argument),
                         builder.foreach(
-                            builder.field(builder.use("r"), "returns"),
-                            "c",
+                            builder.field(builder.use("result"), "returns"),
+                            "returned",
                             line(
                                 builder.string_constant("ret: "),
-                                builder.field(builder.use("c"), "name"),
+                                builder.field(builder.use("returned"), "name"),
                                 builder.string_constant(": "),
-                                type_debug(builder.field(builder.use("c"), "type")),
+                                type_debug(builder.field(builder.use("returned"), "type")),
                             ),
                         ),
                     ),
@@ -741,9 +745,9 @@ class Case:
                 (
                     "err",
                     builder.foreach(
-                        builder.use("r"),
-                        "er",
-                        self.log(builder.concatenate(builder.string_constant("err: "), builder.use("er"))),
+                        builder.use("result"),
+                        "error",
+                        self.log(builder.concatenate(builder.string_constant("err: "), builder.use("error"))),
                     ),
                 ),
             )

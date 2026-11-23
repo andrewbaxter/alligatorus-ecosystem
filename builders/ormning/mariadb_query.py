@@ -216,7 +216,7 @@ def declare(library):
         [
             ("name", "str"),
             ("parts", ("list", "query_part")),
-            ("args", ("list", "arg_decl")),
+            ("args", ("list", "argument_declaration")),
             ("returns", ("list", "column")),
             ("res_count", "res_count"),
             ("res_name", ("opt", "str")),
@@ -308,7 +308,7 @@ def put(library, scope, binding, type_):
 def first_where(library, list_, name, condition, value, spec):
     """The option of `value` for the first element `name` of `list_` where `condition` holds."""
     builder = library.builder
-    label = library.label("fw")
+    label = library.label("first_where")
     return builder.module_builder.labeled(
         label,
         builder.sequence(
@@ -487,7 +487,7 @@ def declare_clauses(library):
     def returning_values():
         context, path, scope, out, outputs, result_count = [library.a(i) for i in range(6)]
         return [
-            builder.let("fields", library.new_list("bt")),
+            builder.let("fields", library.new_list("binding_type")),
             counted(
                 library,
                 "ri",
@@ -517,12 +517,20 @@ def declare_clauses(library):
             library.ret(builder.use("fields")),
         ]
 
-    returning_values_arguments = ("tup", "qctx", ("list", "str"), "scope", "tokens", ("list", "returning"), "res_count")
-    library.func("returning_values_build", returning_values_arguments, ("list", "bt"), returning_values)
+    returning_values_arguments = (
+        "tup",
+        "query_context",
+        ("list", "str"),
+        "scope",
+        "tokens",
+        ("list", "returning"),
+        "res_count",
+    )
+    library.func("returning_values_build", returning_values_arguments, ("list", "binding_type"), returning_values)
     library.func(
         "returning_build",
         returning_values_arguments,
-        ("list", "bt"),
+        ("list", "binding_type"),
         lambda: [
             library.if_(
                 library.lt(library.int_(0), library.len_(library.a(4))), tokens_push(library, library.a(3), "returning")
@@ -664,7 +672,10 @@ def declare_clauses(library):
         ]
 
     library.func(
-        "set_build", ("tup", "qctx", ("list", "str"), "scope", "tokens", ("list", "set_pair"), "bool"), None, set_build
+        "set_build",
+        ("tup", "query_context", ("list", "str"), "scope", "tokens", ("list", "set_pair"), "bool"),
+        None,
+        set_build,
     )
 
     def order_limit_build():
@@ -694,7 +705,7 @@ def declare_clauses(library):
 
     library.func(
         "order_limit_build",
-        ("tup", "qctx", ("list", "str"), "scope", "tokens", ("list", "order_by"), ("opt", "expr")),
+        ("tup", "query_context", ("list", "str"), "scope", "tokens", ("list", "order_by"), ("opt", "expr")),
         None,
         order_limit_build,
     )
@@ -836,7 +847,7 @@ def declare_clauses(library):
                         "has_got", library.lt(builder.use("k"), library.len_(builder.field(builder.use("bb"), "type")))
                     ),
                     builder.let(
-                        "ctype",
+                        "constraint_type",
                         library.match(
                             builder.field(builder.use("col"), "type"),
                             "want",
@@ -879,7 +890,7 @@ def declare_clauses(library):
                         ),
                     ),
                     builder.match_of(
-                        builder.use("ctype"),
+                        builder.use("constraint_type"),
                         "ct2",
                         None,
                         ("none", builder.sequence()),
@@ -905,11 +916,11 @@ def declare_clauses(library):
             library.ret(text(library, builder.use("out"))),
         ]
 
-    library.func("with_build", ("tup", "qctx", ("list", "str"), "with"), "str", with_build)
+    library.func("with_build", ("tup", "query_context", ("list", "str"), "with"), "str", with_build)
 
     # every scope entry made optional (a right join)
     library.func(
-        "scope_opt_all",
+        "scope_option_all",
         "scope",
         None,
         lambda: [
@@ -922,7 +933,7 @@ def declare_clauses(library):
                     builder.use("ents"),
                     builder.use("k"),
                     library.mk(
-                        "bt",
+                        "binding_type",
                         entry("binding", builder.field(builder.use("ent"), "binding")),
                         entry(
                             "type",
@@ -945,7 +956,7 @@ def declare_select(library):
 
     def optional_binding_type(binding_type):
         return library.mk(
-            "bt",
+            "binding_type",
             entry("binding", builder.field(binding_type, "binding")),
             entry("type", mariadb_expr.with_optional(library, builder.field(binding_type, "type"), library.true())),
         )
@@ -1184,7 +1195,7 @@ def declare_select(library):
                     (
                         "right",
                         builder.sequence(
-                            library.call("scope_opt_all", scope),
+                            library.call("scope_option_all", scope),
                             library.each(
                                 source_types,
                                 "nf",
@@ -1303,7 +1314,9 @@ def declare_select(library):
             library.ret(text(library, builder.use("out"))),
         ]
 
-    library.func("joins_build", ("tup", "qctx", ("list", "str"), ("list", "join"), "scope"), "str", build_joins)
+    library.func(
+        "joins_build", ("tup", "query_context", ("list", "str"), ("list", "join"), "scope"), "str", build_joins
+    )
 
     def unnest_case():
         context, path = library.a(0), library.a(1)
@@ -1426,14 +1439,14 @@ def declare_select(library):
                 ),
             ),
             tokens_push(library, builder.use("out"), library.cat(MARKER, "T", library.to_s(builder.use("qi")), MARKER)),
-            builder.let("ufields", library.new_list("bt")),
+            builder.let("ufields", library.new_list("binding_type")),
             library.range_(
                 library.len_(builder.use("names")),
                 "k",
                 library.push(
                     builder.use("ufields"),
                     library.mk(
-                        "bt",
+                        "binding_type",
                         entry(
                             "binding",
                             make_binding(library, library.get(builder.use("names"), builder.use("k")), library.s("")),
@@ -1505,14 +1518,14 @@ def declare_select(library):
                                 tokens_push_identifier(
                                     library, builder.use("out"), library.g(builder.use("info"), "sql_name")
                                 ),
-                                builder.let("tfs", library.new_list("bt")),
+                                builder.let("tfs", library.new_list("binding_type")),
                                 library.each(
                                     library.g(builder.use("info"), "fields"),
                                     "tf",
                                     library.push(
                                         builder.use("tfs"),
                                         library.mk(
-                                            "bt",
+                                            "binding_type",
                                             entry(
                                                 "binding",
                                                 make_binding(
@@ -1528,7 +1541,7 @@ def declare_select(library):
                                 builder.use("tfs"),
                             ),
                         ),
-                        ("empty", library.new_list("bt")),
+                        ("empty", library.new_list("binding_type")),
                         ("unnest", unnest_case()),
                     ],
                 ),
@@ -1551,14 +1564,14 @@ def declare_select(library):
                                 builder.tuple(builder.use("al"), builder.use("tkey")),
                             ),
                         ),
-                        builder.let("aliased", library.new_list("bt")),
+                        builder.let("aliased", library.new_list("binding_type")),
                         library.each(
                             builder.use("fields"),
                             "af",
                             library.push(
                                 builder.use("aliased"),
                                 library.mk(
-                                    "bt",
+                                    "binding_type",
                                     entry(
                                         "binding",
                                         make_binding(
@@ -1577,7 +1590,9 @@ def declare_select(library):
             ),
         ]
 
-    library.func("named_source_build", ("tup", "qctx", ("list", "str"), "named_source"), "built", named_source_build)
+    library.func(
+        "named_source_build", ("tup", "query_context", ("list", "str"), "named_source"), "built", named_source_build
+    )
 
     def limit_offset(query, context, path, out, scope, getter, select):
         """`limit`/`offset`: the select checks the limit type, the select body compares with i64."""
@@ -1657,7 +1672,7 @@ def declare_select(library):
             ),
             builder.let("out", new_tokens(library)),
             builder.let("scope", library.call("scope_new")),
-            library.cell("ot", library.new_list("bt")),
+            library.cell("ot", library.new_list("binding_type")),
             builder.match_of(
                 getter("first"),
                 "first",
@@ -1870,7 +1885,9 @@ def declare_select(library):
             ),
         ]
 
-    library.func("select_build", ("tup", "select", "qctx", ("list", "str"), "res_count"), "built", select_build)
+    library.func(
+        "select_build", ("tup", "select", "query_context", ("list", "str"), "res_count"), "built", select_build
+    )
     # `s.returning.len() == 1 && is_computed(&s.returning[0].e)`
     library.func(
         "select_computed",
@@ -1968,7 +1985,7 @@ def declare_select(library):
 
     library.func(
         "select_body_build_internal",
-        ("tup", "select_body", "qctx", "scope", ("list", "str"), "res_count"),
+        ("tup", "select_body", "query_context", "scope", ("list", "str"), "res_count"),
         "built",
         select_body_build_internal,
     )
@@ -2491,7 +2508,9 @@ def declare_statements(library):
             library.ret(built(library, builder.use("out_type"), text(library, out))),
         ]
 
-    library.func("insert_build", ("tup", "insert", "qctx", ("list", "str"), "res_count"), "built", insert_build)
+    library.func(
+        "insert_build", ("tup", "insert", "query_context", ("list", "str"), "res_count"), "built", insert_build
+    )
 
     def aliased(query, context):
         return [
@@ -2614,10 +2633,12 @@ def declare_statements(library):
                     library.g(query, "get_limit"),
                 ),
             ),
-            library.ret(built(library, library.new_list("bt"), text(library, out))),
+            library.ret(built(library, library.new_list("binding_type"), text(library, out))),
         ]
 
-    library.func("update_build", ("tup", "update", "qctx", ("list", "str"), "res_count"), "built", update_build)
+    library.func(
+        "update_build", ("tup", "update", "query_context", ("list", "str"), "res_count"), "built", update_build
+    )
 
     def delete_build():
         query, context, path, result_count = library.a(0), library.a(1), library.a(2), library.a(3)
@@ -2730,11 +2751,13 @@ def declare_statements(library):
             library.ret(built(library, builder.use("out_type"), text(library, out))),
         ]
 
-    library.func("delete_build", ("tup", "delete", "qctx", ("list", "str"), "res_count"), "built", delete_build)
+    library.func(
+        "delete_build", ("tup", "delete", "query_context", ("list", "str"), "res_count"), "built", delete_build
+    )
 
     library.func(
         "query_body_build",
-        ("tup", "query_body", "qctx", ("list", "str"), "res_count"),
+        ("tup", "query_body", "query_context", ("list", "str"), "res_count"),
         "built",
         lambda: [
             library.ret(
@@ -3405,7 +3428,7 @@ def declare_generate(library):
                 builder.let(
                     "qc",
                     library.call(
-                        "qctx_new",
+                        "query_context_new",
                         builder.tuple(library.call("errs_new"), library.call("version_tables_info", library.a(1))),
                     ),
                 ),
@@ -3431,7 +3454,7 @@ def exports(library):
     builder = library.builder
 
     def function(name):
-        return builder.field(builder.use("F_" + name), "func")
+        return builder.field(builder.use("function_" + name), "func")
 
     def type_(name):
         return library.type_(name)
@@ -3491,14 +3514,14 @@ def exports(library):
             "types",
             builder.record(
                 entry("type", type_("type")),
-                entry("prim", type_("type_prim")),
+                entry("primitive", type_("type_prim")),
                 entry("opt", function("type_opt")),
                 entry("simple", function("type_simple_of")),
                 entry("simple_type", type_("type_simple")),
                 *[entry(name, function("type_" + name)) for name in TYPE_FUNCTIONS],
             ),
         ),
-        entry("prims", builder.record(*[entry(tag, function("prim_" + tag)) for tag in PRIMITIVES])),
+        entry("primitives", builder.record(*[entry(tag, function("primitive_" + tag)) for tag in PRIMITIVES])),
         entry(
             "fields",
             builder.record(
@@ -3514,10 +3537,10 @@ def exports(library):
             ),
         ),
         entry(
-            "fk_action",
+            "foreign_key_action",
             builder.record(
-                entry("type", type_("fk_action")),
-                *[entry(tag, function("fk_action_" + tag)) for tag, _, _ in FOREIGN_KEY_ACTIONS],
+                entry("type", type_("foreign_key_action")),
+                *[entry(tag, function("foreign_key_action_" + tag)) for tag, _, _ in FOREIGN_KEY_ACTIONS],
             ),
         ),
         entry("expr", builder.record(*mariadb_expr.export_pairs(library))),
@@ -3632,10 +3655,15 @@ def exports(library):
 
 
 def declare_constructors(library):
-    """Nullary constructors of the enums the exports name (`prim_<tag>`, `fk_action_<tag>`)."""
+    """Nullary constructors of the enums the exports name (`primitive_<tag>`, `foreign_key_action_<tag>`)."""
     for tag in PRIMITIVES:
-        library.func("prim_" + tag, "()", "type_prim", lambda tag=tag: [library.ret(library.variant("type_prim", tag))])
+        library.func(
+            "primitive_" + tag, "()", "type_prim", lambda tag=tag: [library.ret(library.variant("type_prim", tag))]
+        )
     for tag, _, _ in FOREIGN_KEY_ACTIONS:
         library.func(
-            "fk_action_" + tag, "()", "fk_action", lambda tag=tag: [library.ret(library.variant("fk_action", tag))]
+            "foreign_key_action_" + tag,
+            "()",
+            "foreign_key_action",
+            lambda tag=tag: [library.ret(library.variant("foreign_key_action", tag))],
         )

@@ -77,7 +77,9 @@ USER_PRIMITIVE_TAG = {"str": "string"}
 def declare_primitive_rules(library):
     builder = library.builder
     for tag in PRIMITIVES:
-        library.func("prim_" + tag, "()", "type_prim", lambda tag=tag: [library.ret(library.variant("type_prim", tag))])
+        library.func(
+            "primitive_" + tag, "()", "type_prim", lambda tag=tag: [library.ret(library.variant("type_prim", tag))]
+        )
 
     def some_primitive(primitive):
         return library.ret(library.some("type_prim", primitive))
@@ -87,7 +89,7 @@ def declare_primitive_rules(library):
         return [
             builder.let("l", library.a(0)),
             builder.let("r", library.a(1)),
-            library.if_(library.call("prim_eq", builder.tuple(left, right)), some_primitive(left)),
+            library.if_(library.call("primitive_equal", builder.tuple(left, right)), some_primitive(left)),
             library.if_(
                 library.or_(
                     library.and_(library.is_tag(left, ["auto"]), library.is_tag(right, ["i64"])),
@@ -153,7 +155,7 @@ def foreign_key_remote_keys(library):
                     "primary_key",
                     library.if_(
                         library.call(
-                            "str_set_eq",
+                            "string_set_equal",
                             builder.tuple(builder.field(builder.use("rpk"), "fields"), builder.use("remote_fields")),
                         ),
                         library.push(
@@ -173,7 +175,7 @@ def foreign_key_remote_keys(library):
                 library.and_(
                     library.g(builder.use("ri"), "unique"),
                     library.call(
-                        "str_set_eq",
+                        "string_set_equal",
                         builder.tuple(library.g(builder.use("ri"), "fields"), builder.use("remote_fields")),
                     ),
                 ),
@@ -196,7 +198,7 @@ def declare(library):
     schema_common.declare_nodes(library, [("remote_keys", ("list", "str"))])
     # whether two lists hold the same strings (a `BTreeSet` comparison)
     library.func(
-        "str_set_eq",
+        "string_set_equal",
         ("tup", ("list", "str"), ("list", "str")),
         "bool",
         lambda: [

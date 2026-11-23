@@ -13,7 +13,7 @@ def context_error(library, context, path, *message):
 
 
 def table_ref_debug(library, table_reference):
-    return library.cat("TableRef(", library.call("str_debug", table_reference), ")")
+    return library.cat("TableRef(", library.call("string_debug", table_reference), ")")
 
 
 def binding_of_reference(library, field_reference):
@@ -29,7 +29,7 @@ def returning_values(library):
     builder = library.builder
     context, path, scope, out, outputs, result_count = [library.a(i) for i in range(6)]
     return [
-        builder.let("fields", library.new_list("bt")),
+        builder.let("fields", library.new_list("binding_type")),
         library.cell("i", library.int_(0)),
         library.each(
             outputs,
@@ -85,14 +85,14 @@ def field_info_of(library, context, field_reference):
 def table_fields(library, info):
     builder = library.builder
     return library.block_value(
-        builder.let("tfs", library.new_list("bt")),
+        builder.let("tfs", library.new_list("binding_type")),
         library.each(
             library.g(info, "fields"),
             "tf",
             library.push(
                 builder.use("tfs"),
                 library.mk(
-                    "bt",
+                    "binding_type",
                     entry(
                         "binding",
                         library.mk(
@@ -230,7 +230,7 @@ def returning(library, expr, rename):
 
 
 def returning_field(library, field):
-    return returning(library, library.call("e_field", field), library.some("str", library.g(field, "id")))
+    return returning(library, library.call("expr_field", field), library.some("str", library.g(field, "id")))
 
 
 def add_returns(library, object_name, field="returning"):
@@ -306,7 +306,7 @@ def duplicate_check(library, kind, pair_key):
             builder.let("fid", library.g(library.tuple_element(builder.use("pv"), 0), pair_key)),
             library.if_(
                 contains(library, builder.use("seen"), lambda element: element, builder.use("fid")),
-                library.panic("Duplicate field ", library.call("str_debug", builder.use("fid")), " in " + kind),
+                library.panic("Duplicate field ", library.call("string_debug", builder.use("fid")), " in " + kind),
             ),
             library.push(builder.use("seen"), builder.use("fid")),
         ),
@@ -1017,7 +1017,8 @@ def query_head(library, query):
         builder.let(
             "qc",
             library.call(
-                "qctx_new", builder.tuple(builder.use("errs"), library.call("version_tables_info", library.a(0)))
+                "query_context_new",
+                builder.tuple(builder.use("errs"), library.call("version_tables_info", library.a(0))),
             ),
         ),
         builder.let("qpath", library.new_list("str", library.cat("Query ", builder.field(query, "name")))),
@@ -1199,7 +1200,7 @@ def exports_schema(library, function_of, type_of, group, user_primitives, table_
             "types",
             builder.record(
                 entry("type", type_of("type")),
-                entry("prim", type_of("type_prim")),
+                entry("primitive", type_of("type_prim")),
                 entry("opt", function_of("type_opt")),
                 entry("arr", function_of("type_arr")),
                 *[entry(name, function_of("type_" + name)) for name in user_primitives],
@@ -1305,7 +1306,7 @@ def exports_version(library, function_of, type_of, group):
 def exports_operators(library, function_of, type_of, group, binary_operators, orders, prefix_operators):
     """`exports` entries: the operator and order enums."""
     return [
-        entry("binop", group("binop", [tag for tag, _ in binary_operators])),
+        entry("bin_op", group("bin_op", [tag for tag, _ in binary_operators])),
         entry("prefix_op", group("prefix_op", [tag for tag, _, _ in prefix_operators])),
         entry("order", group("order", [tag for tag, _ in orders])),
     ]
@@ -1341,7 +1342,9 @@ def returning_one(library, context, scope, out, errors_of, field_binding):
                     returning_name(library, out, field_binding),
                     library.push(
                         builder.use("fields"),
-                        library.mk("bt", entry("binding", builder.use("name")), entry("type", builder.use("t"))),
+                        library.mk(
+                            "binding_type", entry("binding", builder.use("name")), entry("type", builder.use("t"))
+                        ),
                     ),
                 ),
             ),

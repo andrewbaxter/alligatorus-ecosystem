@@ -2,19 +2,19 @@
 (bound as a class attribute: `self` is the dialect's case, providing `builder`, `module_builder` and the
 dialect-specific methods the helpers use: `expr`, `source`, `select_value`, `write_value`, `frame_bound`,
 `field_modifier`, `migration_version_log`, `operation_<kind>` for the version op kinds). The library module is bound as
-`S`; a table `t` as `t_<t>`, its field `f` as `f_<t>_<f>`, a custom type `c` as `c_<c>`."""
+`library`; a table `t` as `table_<t>`, its field `f` as `field_<t>_<f>`, a custom type `c` as `custom_<c>`."""
 
 
 def table_variable(table):
-    return "t_" + table
+    return "table_" + table
 
 
 def field_variable(table, field):
-    return "f_" + table + "_" + field
+    return "field_" + table + "_" + field
 
 
 def library(self, *keys):
-    return self.builder.field(self.builder.use("S"), *keys)
+    return self.builder.field(self.builder.use("library"), *keys)
 
 
 def log(self, message):
@@ -51,7 +51,7 @@ def type_(self, spec):
     builder = self.builder
     if spec[0].startswith("ct:"):
         type_expression = builder.field(
-            builder.call(self.library("custom_type", "field_type"), builder.use("c_" + spec[0][3:])), "type"
+            builder.call(self.library("custom_type", "field_type"), builder.use("custom_" + spec[0][3:])), "type"
         )
     else:
         type_expression = builder.call(self.library("types", spec[0]), builder.tuple())
@@ -140,7 +140,9 @@ def function(self, name, arguments):
             builder.tuple(
                 builder.string_constant(arguments[0]),
                 self.exprs(arguments[1]),
-                builder.call(self.library("prims", {"str": "string"}.get(arguments[2], arguments[2])), builder.tuple()),
+                builder.call(
+                    self.library("primitives", {"str": "string"}.get(arguments[2], arguments[2])), builder.tuple()
+                ),
                 builder.call(self.library("fns", "opt", arguments[3]), builder.tuple()),
             ),
         )
@@ -158,15 +160,15 @@ def select_body_value(self, spec):
     """A select body object (a labeled block making it), pg and mariadb."""
     builder = self.builder
     _, source, clauses = spec
-    query_name = self.fresh("sb")
+    query_name = self.fresh("select_body")
     query = builder.use(query_name)
     if clauses.get("new"):
-        made = builder.call(self.library("select_body", "new"), builder.use("t_" + source[1]))
+        made = builder.call(self.library("select_body", "new"), builder.use("table_" + source[1]))
     else:
         made = builder.call(self.library("select_body", "new_from"), self.source(source, clauses.get("alias")))
     statements = [builder.let(query_name, made)]
     statements += self.common_clauses(query, clauses)
-    label = self.fresh("sbv")
+    label = self.fresh("select_body_block")
     return self.module_builder.labeled(
         label, builder.sequence(*statements, self.module_builder.return_to(label, query))
     )
@@ -319,7 +321,7 @@ def operation_custom(self, operation, bind):
     custom_id, rust_name, base = operation[1:4]
     out = [
         builder.let(
-            "c_" + custom_id,
+            "custom_" + custom_id,
             builder.call(
                 self.library("version", "custom_type"),
                 builder.tuple(
@@ -335,7 +337,7 @@ def operation_custom(self, operation, bind):
         out.append(
             builder.call(
                 self.library("custom_type", "renamed_from"),
-                builder.tuple(builder.use("c_" + custom_id), builder.string_constant(operation[4])),
+                builder.tuple(builder.use("custom_" + custom_id), builder.string_constant(operation[4])),
             )
         )
     return out
@@ -368,7 +370,7 @@ def operation_field(self, operation, bind):
     builder = self.builder
     _, table, name, type_ = operation
     if type_[0].startswith("ct:"):
-        field_type = builder.call(self.library("custom_type", "field_type"), builder.use("c_" + type_[0][3:]))
+        field_type = builder.call(self.library("custom_type", "field_type"), builder.use("custom_" + type_[0][3:]))
     else:
         field_type = builder.call(self.library("fields", type_[0]), builder.tuple())
     renamed = None
@@ -448,18 +450,18 @@ def table_fields_let(self, var, method, table, name, fields_, kind, renamed_from
 def operation_index(self, operation, bind):
     _, table, name, fields_, unique, renamed_from = operation
     return table_fields_let(
-        self, "ix", "unique_index" if unique else "index", table, name, fields_, "index", renamed_from
+        self, "index", "unique_index" if unique else "index", table, name, fields_, "index", renamed_from
     )
 
 
 def operation_pk(self, operation, bind):
     """`("pk", table, name, fields, renamed from)` (sqlite, pg)."""
     _, table, name, fields_, renamed_from = operation
-    return table_fields_let(self, "c", "primary_key", table, name, fields_, "constraint", renamed_from)
+    return table_fields_let(self, "constraint", "primary_key", table, name, fields_, "constraint", renamed_from)
 
 
 def foreign_key_let(self, table, name, remote, pairs):
-    """`let c = table.foreign_key(...)` of the `(local, remote)` field name pairs."""
+    """`let constraint = table.foreign_key(...)` of the `(local, remote)` field name pairs."""
     builder = self.builder
     field_type = self.library("field", "type")
     field_pairs = builder.list_new(
@@ -472,7 +474,7 @@ def foreign_key_let(self, table, name, remote, pairs):
         ],
     )
     return builder.let(
-        "c",
+        "constraint",
         builder.call(
             self.library("table", "foreign_key"),
             builder.tuple(builder.use(table_variable(table)), builder.string_constant(name), field_pairs),
@@ -483,7 +485,7 @@ def foreign_key_let(self, table, name, remote, pairs):
 def operation_fk(self, operation, bind):
     """`("fk", table, name, remote table, field pairs, renamed from)` (sqlite, pg)."""
     _, table, name, remote, pairs, renamed_from = operation
-    return [foreign_key_let(self, table, name, remote, pairs), *renamed(self, "constraint", "c", renamed_from)]
+    return [foreign_key_let(self, table, name, remote, pairs), *renamed(self, "constraint", "constraint", renamed_from)]
 
 
 def migration_statement_logs(self, migrated_version):
@@ -491,13 +493,13 @@ def migration_statement_logs(self, migrated_version):
     builder = self.builder
     return builder.foreach(
         builder.field(migrated_version(), "statements"),
-        "st",
+        "statement",
         self.log(
             builder.concatenate(
                 builder.string_constant("v"),
                 builder.to_string(builder.field(migrated_version(), "version")),
                 builder.string_constant(": "),
-                builder.use("st"),
+                builder.use("statement"),
             )
         ),
     )
@@ -509,40 +511,42 @@ def migration(self, name, versions):
     out = [self.log(builder.string_constant("== " + name))]
     out.append(
         builder.let(
-            "vs", builder.list_new(builder.tuple(self.module_builder.types_long(), self.library("version", "type")))
+            "versions",
+            builder.list_new(builder.tuple(self.module_builder.types_long(), self.library("version", "type"))),
         )
     )
     for i, ops in enumerate(versions):
         out.append(
             builder.sequence(
-                *self.version(ops, "v"),
+                *self.version(ops, "version"),
                 builder.push(
-                    builder.use("vs"),
+                    builder.use("versions"),
                     builder.tuple(
-                        self.module_builder.as_(builder.number(i), self.module_builder.types_long()), builder.use("v")
+                        self.module_builder.as_(builder.number(i), self.module_builder.types_long()),
+                        builder.use("version"),
                     ),
                 ),
             )
         )
     out.append(
         builder.match_of(
-            builder.call(self.library("migrate"), builder.use("vs")),
-            "r",
+            builder.call(self.library("migrate"), builder.use("versions")),
+            "result",
             None,
             (
                 "ok",
                 builder.foreach(
-                    builder.field(builder.use("r"), "versions"),
-                    "mv",
-                    self.migration_version_log(lambda: builder.use("mv")),
+                    builder.field(builder.use("result"), "versions"),
+                    "migrated_version",
+                    self.migration_version_log(lambda: builder.use("migrated_version")),
                 ),
             ),
             (
                 "err",
                 builder.foreach(
-                    builder.use("r"),
-                    "er",
-                    self.log(builder.concatenate(builder.string_constant("err: "), builder.use("er"))),
+                    builder.use("result"),
+                    "error",
+                    self.log(builder.concatenate(builder.string_constant("err: "), builder.use("error"))),
                 ),
             ),
         )
@@ -551,8 +555,8 @@ def migration(self, name, versions):
 
 
 def module(builder, case, library_file, spec):
-    """The test module: the library as `S`, then the spec's migrations and queries on the case `case`."""
-    top = [builder.let("S", builder.import_local("S", library_file))]
+    """The test module: the library as `library`, then the spec's migrations and queries on the case `case`."""
+    top = [builder.let("library", builder.import_local("library", library_file))]
     for name, versions in spec.migrations():
         top.append(case.migration(name, versions))
     for name, ops, query in spec.QUERIES:

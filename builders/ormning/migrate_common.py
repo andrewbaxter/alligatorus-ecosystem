@@ -23,13 +23,13 @@ def statement(library, push_statement, *pieces):
     """A statement from pieces (pushed by `push_statement(tokens)`): strings are `s`, ("id", expr) identifiers, ("s",
     expr) computed text."""
     builder = library.builder
-    out = [builder.let("t", new_tokens(library))]
+    out = [builder.let("tokens", new_tokens(library))]
     for piece in pieces:
         if isinstance(piece, tuple):
-            out.append(library.m(builder.use("t"), piece[0], piece[1]))
+            out.append(library.m(builder.use("tokens"), piece[0], piece[1]))
         else:
-            out.append(tokens_push(library, builder.use("t"), piece))
-    out.append(push_statement(builder.use("t")))
+            out.append(tokens_push(library, builder.use("tokens"), piece))
+    out.append(push_statement(builder.use("tokens")))
     return builder.sequence(*out)
 
 
@@ -38,34 +38,34 @@ def describe(library, node):
     builder = library.builder
     return library.match(
         node,
-        "dn",
+        "described",
         [
-            ("table", library.cat("table ", library.g(library.g(builder.use("dn"), "def"), "id"))),
+            ("table", library.cat("table ", library.g(library.g(builder.use("described"), "def"), "id"))),
             (
                 "field",
                 library.cat(
                     "field ",
-                    builder.field(builder.use("dn"), "table_id"),
+                    builder.field(builder.use("described"), "table_id"),
                     ".",
-                    library.g(builder.field(builder.use("dn"), "def"), "id"),
+                    library.g(builder.field(builder.use("described"), "def"), "id"),
                 ),
             ),
             (
                 "constraint",
                 library.cat(
                     "constraint ",
-                    builder.field(builder.use("dn"), "table_id"),
+                    builder.field(builder.use("described"), "table_id"),
                     ".",
-                    library.g(builder.field(builder.use("dn"), "def"), "id"),
+                    library.g(builder.field(builder.use("described"), "def"), "id"),
                 ),
             ),
             (
                 "index",
                 library.cat(
                     "index ",
-                    builder.field(builder.use("dn"), "table_id"),
+                    builder.field(builder.use("described"), "table_id"),
                     ".",
-                    library.g(builder.field(builder.use("dn"), "def"), "id"),
+                    library.g(builder.field(builder.use("described"), "def"), "id"),
                 ),
             ),
         ],
@@ -86,8 +86,10 @@ def child_renamed(library, node, kind_digit):
             graph_id(
                 library,
                 kind_digit,
-                library.option_or(builder.field(node, "table_renamed_from"), "trf", builder.field(node, "table_id")),
-                library.option_or(library.g(definition, "renamed_from"), "drf", library.g(definition, "id")),
+                library.option_or(
+                    builder.field(node, "table_renamed_from"), "table_renamed_from", builder.field(node, "table_id")
+                ),
+                library.option_or(library.g(definition, "renamed_from"), "renamed_from", library.g(definition, "id")),
             ),
         ),
         library.none("str"),

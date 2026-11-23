@@ -128,14 +128,14 @@ class Case:
                 "bin_op",
                 builder.tuple(
                     self.expr(spec[2]),
-                    builder.call(self.library("binop", spec[1]), builder.tuple()),
+                    builder.call(self.library("bin_op", spec[1]), builder.tuple()),
                     self.expr(spec[3]),
                 ),
             )
         if kind == "chain":
             return expr_call(
                 "bin_op_chain",
-                builder.tuple(builder.call(self.library("binop", spec[1]), builder.tuple()), self.exprs(spec[2])),
+                builder.tuple(builder.call(self.library("bin_op", spec[1]), builder.tuple()), self.exprs(spec[2])),
             )
         if kind == "prefix":
             return expr_call(
@@ -259,7 +259,7 @@ class Case:
         builder = self.builder
         kind = source_spec[0]
         if kind == "table":
-            join_source = builder.call(self.library("source", "table"), builder.use("t_" + source_spec[1]))
+            join_source = builder.call(self.library("source", "table"), builder.use("table_" + source_spec[1]))
         elif kind == "table_id":
             join_source = builder.call(self.library("source", "table_id"), builder.string_constant(source_spec[1]))
         elif kind == "empty":
@@ -351,9 +351,9 @@ class Case:
         """A select object (a labeled block making it)."""
         builder, module_builder = self.builder, self.module_builder
         _, source_spec, clauses = spec
-        query_name = self.fresh("q")
+        query_name = self.fresh("query")
         if clauses.get("new"):
-            made = builder.call(self.library("select", "new"), builder.use("t_" + source_spec[1]))
+            made = builder.call(self.library("select", "new"), builder.use("table_" + source_spec[1]))
         else:
             made = builder.call(self.library("select", "new_from"), self.source(source_spec, clauses.get("alias")))
         statements = [builder.let(query_name, made)]
@@ -398,7 +398,7 @@ class Case:
             with_statements, with_clause = self.with_value(clauses["with_"])
             statements += with_statements
             statements.append(builder.call_method(query, "with", with_clause))
-        label = self.fresh("sel")
+        label = self.fresh("select_block")
         return module_builder.labeled(label, builder.sequence(*statements, module_builder.return_to(label, query)))
 
     def query(self, spec):
@@ -419,7 +419,7 @@ class Case:
         """An insert/update/delete object (a labeled block making it)."""
         builder = self.builder
         kind = spec[0]
-        query_name = self.fresh("w")
+        query_name = self.fresh("write")
         query = builder.use(query_name)
         statements = []
         if kind == "insert":
@@ -429,7 +429,7 @@ class Case:
                     query_name,
                     builder.call(
                         self.library("insert", "new"),
-                        builder.tuple(builder.use("t_" + table), self.set_values(table, values)),
+                        builder.tuple(builder.use("table_" + table), self.set_values(table, values)),
                     ),
                 )
             )
@@ -442,7 +442,7 @@ class Case:
                     query_name,
                     builder.call(
                         self.library("update", "new"),
-                        builder.tuple(builder.use("t_" + table), self.set_values(table, values)),
+                        builder.tuple(builder.use("table_" + table), self.set_values(table, values)),
                     ),
                 )
             )
@@ -450,7 +450,7 @@ class Case:
         elif kind == "delete":
             _, table, clauses = spec[:3]
             statements.append(
-                builder.let(query_name, builder.call(self.library("delete", "new"), builder.use("t_" + table)))
+                builder.let(query_name, builder.call(self.library("delete", "new"), builder.use("table_" + table)))
             )
             statements += test_common.alias_sources(self, query, clauses, "using")
             if "with_" in clauses:
@@ -462,7 +462,7 @@ class Case:
         if "where" in clauses:
             statements.append(builder.call_method(query, "where_", self.expr(clauses["where"])))
         statements += self.returns(query, clauses.get("returns", []))
-        label = self.fresh("qry")
+        label = self.fresh("query_block")
         return self.module_builder.labeled(
             label, builder.sequence(*statements, self.module_builder.return_to(label, query))
         )
@@ -470,10 +470,11 @@ class Case:
     def query_case(self, name, ops, spec):
         builder = self.builder
         out = [self.log(builder.string_constant("== " + name))]
-        out += self.version(ops, "v")
+        out += self.version(ops, "version")
         out.append(
             builder.let(
-                "qr", builder.call(self.library("build_query"), builder.tuple(builder.use("v"), self.query(spec)))
+                "query_result",
+                builder.call(self.library("build_query"), builder.tuple(builder.use("version"), self.query(spec))),
             )
         )
 
@@ -489,27 +490,31 @@ class Case:
 
         out.append(
             builder.match_of(
-                builder.use("qr"),
-                "r",
+                builder.use("query_result"),
+                "result",
                 None,
                 (
                     "ok",
                     builder.sequence(
                         self.log(
                             builder.concatenate(
-                                builder.string_constant("sql: "), builder.field(builder.use("r"), "sql")
+                                builder.string_constant("sql: "), builder.field(builder.use("result"), "sql")
                             )
                         ),
-                        builder.foreach(builder.field(builder.use("r"), "args"), "a", typed("arg: ", "a")),
-                        builder.foreach(builder.field(builder.use("r"), "returns"), "c", typed("ret: ", "c")),
+                        builder.foreach(
+                            builder.field(builder.use("result"), "args"), "argument", typed("arg: ", "argument")
+                        ),
+                        builder.foreach(
+                            builder.field(builder.use("result"), "returns"), "returned", typed("ret: ", "returned")
+                        ),
                     ),
                 ),
                 (
                     "err",
                     builder.foreach(
-                        builder.use("r"),
-                        "er",
-                        self.log(builder.concatenate(builder.string_constant("err: "), builder.use("er"))),
+                        builder.use("result"),
+                        "error",
+                        self.log(builder.concatenate(builder.string_constant("err: "), builder.use("error"))),
                     ),
                 ),
             )

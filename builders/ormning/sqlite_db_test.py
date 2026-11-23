@@ -30,7 +30,7 @@ class CaseDb(Case):
             builder, module_builder = self.builder, self.module_builder
             simple = builder.record(
                 entry("custom", builder.option_none(module_builder.types_string())),
-                entry("type", builder.call(self.library("prims", "any_null"), builder.tuple())),
+                entry("type", builder.call(self.library("primitives", "any_null"), builder.tuple())),
             )
             false_constant = module_builder.as_(builder.boolean(False), module_builder.types_bool())
             any_null = module_builder.as_(
@@ -102,7 +102,7 @@ def _parameters(spec, out):
 
 
 class Texts:
-    """The case's host texts: each gets an index in the host list `qs_<case>` and a constant text binding."""
+    """The case's host texts: each gets an index in the host list `texts_<case>` and a constant text binding."""
 
     def __init__(self, case):
         self.case = case
@@ -114,15 +114,15 @@ class Texts:
         return i
 
     def binding(self, i):
-        return "c_" + self.case + "_" + str(i)
+        return "text_" + self.case + "_" + str(i)
 
 
 def _host(builder, renderer, case, texts):
-    """Top-level statements building the case's versions and queries and filling `qs_<case>`; returns the per-step
+    """Top-level statements building the case's versions and queries and filling `texts_<case>`; returns the per-step
     text indices: {("query", step index): (sql index, {param: index})} and the migration indices."""
     name = case["name"]
-    texts_list = "qs_" + name
-    versions_list = "vs_" + name
+    texts_list = "texts_" + name
+    versions_list = "versions_" + name
     out = [
         builder.let(texts_list, builder.list_new(builder.module_builder.types_string())),
         builder.let(
@@ -132,13 +132,13 @@ def _host(builder, renderer, case, texts):
     ]
     queries = {}
     for number, ops in case["versions"]:
-        block = renderer.version(ops, "v")
+        block = renderer.version(ops, "version")
         block.append(
             builder.push(
                 builder.use(versions_list),
                 builder.tuple(
                     builder.module_builder.as_(builder.number(number), builder.module_builder.types_long()),
-                    builder.use("v"),
+                    builder.use("version"),
                 ),
             )
         )
@@ -152,39 +152,43 @@ def _host(builder, renderer, case, texts):
             queries[step_index] = (sql_index, parameter_indices)
             block.append(
                 builder.let(
-                    "qr",
+                    "query_result",
                     builder.call(
-                        renderer.library("build_query"), builder.tuple(builder.use("v"), renderer.query(step[2]))
+                        renderer.library("build_query"), builder.tuple(builder.use("version"), renderer.query(step[2]))
                     ),
                 )
             )
-            ok_statements = [builder.push(builder.use(texts_list), builder.field(builder.use("r"), "sql"))]
+            ok_statements = [builder.push(builder.use(texts_list), builder.field(builder.use("result"), "sql"))]
             for parameter_name in names:
                 ok_statements.append(
                     builder.push(
                         builder.use(texts_list),
                         builder.module_builder.labeled(
-                            "pi",
+                            "parameter_index",
                             builder.sequence(
-                                builder.let("pic", builder.record(builder.entry("v", builder.int_of(1)))),
+                                builder.let(
+                                    "parameter_counter", builder.record(builder.entry("value", builder.int_of(1)))
+                                ),
                                 builder.foreach(
-                                    builder.field(builder.use("r"), "args"),
-                                    "a",
+                                    builder.field(builder.use("result"), "args"),
+                                    "argument",
                                     builder.sequence(
                                         builder.if_only(
                                             builder.equal(
-                                                builder.field(builder.use("a"), "name"),
+                                                builder.field(builder.use("argument"), "name"),
                                                 builder.string_constant(parameter_name),
                                             ),
                                             builder.module_builder.return_to(
-                                                "pi",
+                                                "parameter_index",
                                                 builder.concatenate(
                                                     builder.string_constant("?"),
-                                                    builder.to_string(builder.field(builder.use("pic"), "v")),
+                                                    builder.to_string(
+                                                        builder.field(builder.use("parameter_counter"), "value")
+                                                    ),
                                                 ),
                                             ),
                                         ),
-                                        builder.increment(builder.field(builder.use("pic"), "v")),
+                                        builder.increment(builder.field(builder.use("parameter_counter"), "value")),
                                     ),
                                 ),
                                 builder.module_builder.panic(
@@ -196,15 +200,15 @@ def _host(builder, renderer, case, texts):
                 )
             block.append(
                 builder.match_of(
-                    builder.use("qr"),
-                    "r",
+                    builder.use("query_result"),
+                    "result",
                     None,
                     ("ok", builder.sequence(*ok_statements)),
                     (
                         "err",
                         builder.module_builder.panic(
                             builder.concatenate(
-                                builder.string_constant(name + ": "), builder.join(builder.use("r"), "\n")
+                                builder.string_constant(name + ": "), builder.join(builder.use("result"), "\n")
                             )
                         ),
                     ),
@@ -219,25 +223,27 @@ def _host(builder, renderer, case, texts):
         return builder.join(statements, ";\n")
 
     ok_statements = [
-        builder.push(builder.use(texts_list), script(builder.field(builder.use("m"), "init"))),
-        builder.push(builder.use(texts_list), builder.field(builder.use("m"), "set_version")),
-        builder.push(builder.use(texts_list), builder.field(builder.use("m"), "get_version")),
+        builder.push(builder.use(texts_list), script(builder.field(builder.use("migration"), "initialize"))),
+        builder.push(builder.use(texts_list), builder.field(builder.use("migration"), "set_version")),
+        builder.push(builder.use(texts_list), builder.field(builder.use("migration"), "get_version")),
         builder.foreach(
-            builder.field(builder.use("m"), "versions"),
-            "mv",
-            builder.push(builder.use(texts_list), script(builder.field(builder.use("mv"), "statements"))),
+            builder.field(builder.use("migration"), "versions"),
+            "migrated_version",
+            builder.push(builder.use(texts_list), script(builder.field(builder.use("migrated_version"), "statements"))),
         ),
     ]
     out.append(
         builder.match_of(
             builder.call(renderer.library("migrate"), builder.use(versions_list)),
-            "m",
+            "migration",
             None,
             ("ok", builder.sequence(*ok_statements)),
             (
                 "err",
                 builder.module_builder.panic(
-                    builder.concatenate(builder.string_constant(name + ": "), builder.join(builder.use("m"), "\n"))
+                    builder.concatenate(
+                        builder.string_constant(name + ": "), builder.join(builder.use("migration"), "\n")
+                    )
                 ),
             ),
         )
@@ -262,14 +268,16 @@ def module(builder, case_name):
     renderer = CaseDb(builder)
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("sq", builder.import_local("sqlite", SQLITE_FILE)))
-    top.append(builder.let("S", builder.import_local("S", sqlite.FILE)))
+    top.append(builder.let("sqlite", builder.import_local("sqlite", SQLITE_FILE)))
+    top.append(builder.let("library", builder.import_local("library", sqlite.FILE)))
     top.append(builder.let("rarray", builder.import_local("sqlite", RARRAY_FILE)))
-    top.append(builder.let("ra", builder.call(builder.field(builder.use("rarray"), "module"), builder.use("ll"))))
-    top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
+    top.append(
+        builder.let("rarray_module", builder.call(builder.field(builder.use("rarray"), "module"), builder.use("ll")))
+    )
+    top.append(builder.let("type_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(
         builder.let(
-            "case_fn_t",
+            "case_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
@@ -281,7 +289,7 @@ def module(builder, case_name):
     def literal(text):
         """A constant text of the spec (labels, bound text values)."""
         if text not in literals:
-            binding = "l_" + str(len(literals))
+            binding = "literal_" + str(len(literals))
             literals[text] = binding
             top.append(
                 builder.let(
@@ -300,13 +308,13 @@ def module(builder, case_name):
         return builder.lower(builder.use(name))
 
     def sqlite_function(name):
-        return builder.lower(builder.field(builder.use("sq"), name))
+        return builder.lower(builder.field(builder.use("sqlite"), name))
 
     def i32(number):
         return builder.module_builder.as_(builder.number(number), lowered("t_i32"))
 
     def i64(number):
-        return builder.module_builder.as_(builder.number(number), lowered("t_i64"))
+        return builder.module_builder.as_(builder.number(number), lowered("type_i64"))
 
     def text(name):
         return builder.module_builder.as_(builder.call(lowered(name), builder.tuple()), sqlite_function("bytes_of"))
@@ -322,7 +330,7 @@ def module(builder, case_name):
 
     def rarray_module_call(name, *arguments):
         return builder.call(
-            builder.lower(builder.field(builder.use("ra"), name)),
+            builder.lower(builder.field(builder.use("rarray_module"), name)),
             arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
@@ -376,7 +384,7 @@ def module(builder, case_name):
                 ]
             is_blob = isinstance(value, tuple)
             raw = (value[1] if is_blob else value).encode()
-            got = "col_" + str(column_index)
+            got = "column_" + str(column_index)
             out = [builder.let(got, call("column_blob" if is_blob else "column_text", statement, i32(column_index)))]
             out.append(
                 check(
@@ -397,7 +405,7 @@ def module(builder, case_name):
             return out
 
         def push(array, value):
-            """Appends `value` (a spec value) to the array elements `arr`."""
+            """Appends `value` (a spec value) to the array elements `array`."""
             if value is None:
                 return rarray_call("push_null", array)
             if isinstance(value, bool) or isinstance(value, int):
@@ -415,7 +423,7 @@ def module(builder, case_name):
             return rarray_call("push_text", array, text(literal(value)))
 
         def bind(statement, index, value, array_name):
-            """Statements binding `value` (a spec value; an array made as `arr`) to the parameter `idx`."""
+            """Statements binding `value` (a spec value; an array made as `array_name`) to the parameter `index`."""
             if value is None:
                 return [call("bind_null", statement, index)]
             if isinstance(value, bool) or isinstance(value, int):
@@ -433,12 +441,13 @@ def module(builder, case_name):
                 ]
             if isinstance(value, tuple) and value[0] == "array":
                 return [
-                    builder.let(array_name + "_v", rarray_call("values_new", builder.tuple())),
-                    *[push(builder.use(array_name + "_v"), element) for element in value[1]],
+                    builder.let(array_name + "_values", rarray_call("values_new", builder.tuple())),
+                    *[push(builder.use(array_name + "_values"), element) for element in value[1]],
                     builder.let(
                         array_name,
                         rarray_call(
-                            "new", builder.call(builder.field(builder.use(array_name + "_v"), "move"), builder.tuple())
+                            "new",
+                            builder.call(builder.field(builder.use(array_name + "_values"), "move"), builder.tuple()),
                         ),
                     ),
                     rarray_module_call("bind_array", statement, index, builder.use(array_name)),
@@ -448,24 +457,28 @@ def module(builder, case_name):
             return [call("bind_text", statement, index, text(literal(value)))]
 
         statements = [
-            builder.let("db", call("open", text(literal(":memory:")), sqlite_function("open_readwrite"))),
-            rarray_module_call("register", builder.use("db")),
+            builder.let("database", call("open", text(literal(":memory:")), sqlite_function("open_readwrite"))),
+            rarray_module_call("register", builder.use("database")),
         ]
         applied = []
         for step_index, step in enumerate(case["steps"]):
             kind = step[0]
             if kind == "migrate":
                 if not applied:
-                    statements.append(call("exec", builder.use("db"), text(texts.binding(migration_indices["init"]))))
+                    statements.append(
+                        call("exec", builder.use("database"), text(texts.binding(migration_indices["init"])))
+                    )
                 for number, _ in case["versions"]:
                     if number in applied:
                         continue
-                    statements.append(call("exec", builder.use("db"), text(texts.binding(migration_indices[number]))))
-                    set_version = "sv_" + str(step_index) + "_" + str(number)
+                    statements.append(
+                        call("exec", builder.use("database"), text(texts.binding(migration_indices[number])))
+                    )
+                    set_version = "set_version_" + str(step_index) + "_" + str(number)
                     statements.append(
                         builder.let(
                             set_version,
-                            call("prepare", builder.use("db"), text(texts.binding(migration_indices["set"]))),
+                            call("prepare", builder.use("database"), text(texts.binding(migration_indices["set"]))),
                         )
                     )
                     statements.append(call("bind_int64", builder.use(set_version), i32(1), i64(number)))
@@ -476,12 +489,13 @@ def module(builder, case_name):
                     if number == step[1]:
                         break
             elif kind == "version":
-                get_version = "gv_" + str(step_index)
+                get_version = "get_version_" + str(step_index)
                 stored = -1 if step[1] is None else step[1]
-                statements.append(call("exec", builder.use("db"), text(texts.binding(migration_indices["init"]))))
+                statements.append(call("exec", builder.use("database"), text(texts.binding(migration_indices["init"]))))
                 statements.append(
                     builder.let(
-                        get_version, call("prepare", builder.use("db"), text(texts.binding(migration_indices["get"])))
+                        get_version,
+                        call("prepare", builder.use("database"), text(texts.binding(migration_indices["get"]))),
                     )
                 )
                 statements.append(check(call("step", builder.use(get_version)), "version row"))
@@ -494,13 +508,15 @@ def module(builder, case_name):
             elif kind == "query":
                 _, number, _, parameters, expect = step
                 sql_index, parameter_indices = queries[step_index]
-                statement_name = "st_" + str(step_index)
+                statement_name = "statement_" + str(step_index)
                 where = "step " + str(step_index)
                 statements.append(
-                    builder.let(statement_name, call("prepare", builder.use("db"), text(texts.binding(sql_index))))
+                    builder.let(
+                        statement_name, call("prepare", builder.use("database"), text(texts.binding(sql_index)))
+                    )
                 )
                 for parameter_name, parameter_text_index in parameter_indices.items():
-                    index_name = "ix_" + str(step_index) + "_" + parameter_name
+                    index_name = "index_" + str(step_index) + "_" + parameter_name
                     statements.append(
                         builder.let(
                             index_name,
@@ -521,7 +537,7 @@ def module(builder, case_name):
                         builder.use(statement_name),
                         builder.use(index_name),
                         parameters[parameter_name],
-                        "arr_" + str(step_index) + "_" + parameter_name,
+                        "array_" + str(step_index) + "_" + parameter_name,
                     )
                 if expect == "fail":
                     statements.append(
@@ -563,7 +579,7 @@ def module(builder, case_name):
             builder.return_(builder.use("fails")),
         )
         function_name = "case_" + name
-        top.append(func(builder, "llvm", "ll", function_name, [], "case_fn_t", body))
+        top.append(func(builder, "llvm", "ll", function_name, [], "case_function_type", body))
         case_names.append(function_name)
     main_body = builder.sequence(
         builder.let("fails", i32(0)),
@@ -578,6 +594,6 @@ def module(builder, case_name):
         ],
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "ll", "case_fn_t", main_body))
+    top.append(main_func(builder, "ll", "case_function_type", main_body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

@@ -283,7 +283,7 @@ def declare(library):
     library.enum("temporal", TEMPORAL_KINDS)
     library.enum("numeric_class", NUMERIC_CLASSES)
     library.enum("type_variant", VARIANTS)
-    library.enum("fk_action", [tag for tag, _, _ in FOREIGN_KEY_ACTIONS])
+    library.enum("foreign_key_action", [tag for tag, _, _ in FOREIGN_KEY_ACTIONS])
     library.record("type_simple", [("custom", ("opt", "str")), ("type", "type_prim")])
     library.record("type", [("opt", "bool"), ("type", "type_simple")])
     library.record("int_width", [("signed", "bool"), ("bits", "int")])
@@ -303,7 +303,7 @@ def declare(library):
     # ---- types
 
     library.func(
-        "prim_eq",
+        "primitive_equal",
         ("tup", "type_prim", "type_prim"),
         "bool",
         lambda: [
@@ -313,7 +313,7 @@ def declare(library):
         ],
     )
     library.func(
-        "prim_debug",
+        "primitive_debug",
         "type_prim",
         "str",
         lambda: [
@@ -348,7 +348,7 @@ def declare(library):
         ],
     )
     library.func(
-        "opt_variant_debug",
+        "option_variant_debug",
         ("opt", "type_variant"),
         "str",
         lambda: [
@@ -365,8 +365,8 @@ def declare(library):
         ],
     )
     library.func(
-        "fk_action_sql",
-        "fk_action",
+        "foreign_key_action_sql",
+        "foreign_key_action",
         "str",
         lambda: [
             library.ret(
@@ -375,8 +375,8 @@ def declare(library):
         ],
     )
     library.func(
-        "fk_action_eq",
-        ("tup", ("opt", "fk_action"), ("opt", "fk_action")),
+        "foreign_key_action_equal",
+        ("tup", ("opt", "foreign_key_action"), ("opt", "foreign_key_action")),
         "bool",
         lambda: [
             library.ret(
@@ -510,7 +510,7 @@ def declare(library):
     )
 
     library.func(
-        "opt_str_eq",
+        "option_string_equal",
         ("tup", ("opt", "str"), ("opt", "str")),
         "bool",
         lambda: [library.ret(schema_common.option_string_equal(library, library.a(0), library.a(1)))],
@@ -521,7 +521,7 @@ def declare(library):
             custom,
             "c",
             [
-                ("some", library.cat("Some(", library.call("str_debug", builder.use("c")), ")")),
+                ("some", library.cat("Some(", library.call("string_debug", builder.use("c")), ")")),
                 ("none", library.s("None")),
             ],
         )
@@ -541,7 +541,7 @@ def declare(library):
                     ", type_: SimpleType { custom: ",
                     opt_custom_debug(library.arg("type", "custom")),
                     ", type_: ",
-                    library.call("prim_debug", library.arg("type", "type")),
+                    library.call("primitive_debug", library.arg("type", "type")),
                     " } }",
                 )
             )
@@ -632,9 +632,9 @@ def declare(library):
                                 library.a(1),
                                 library.cat(
                                     "Expression has type ",
-                                    library.call("prim_debug", builder.use("rp")),
+                                    library.call("primitive_debug", builder.use("rp")),
                                     " which is not assignable to ",
-                                    library.call("prim_debug", builder.use("lp")),
+                                    library.call("primitive_debug", builder.use("lp")),
                                     "; use `cast` to convert it",
                                 ),
                             ),
@@ -648,9 +648,9 @@ def declare(library):
                                 library.a(1),
                                 library.cat(
                                     "Expression has type ",
-                                    library.call("prim_debug", builder.use("rp")),
+                                    library.call("primitive_debug", builder.use("rp")),
                                     " which is not assignable to ",
-                                    library.call("prim_debug", builder.use("lp")),
+                                    library.call("primitive_debug", builder.use("lp")),
                                     " without losing values",
                                 ),
                             ),
@@ -662,7 +662,7 @@ def declare(library):
                 library.and_(
                     library.not_(
                         library.call(
-                            "opt_str_eq",
+                            "option_string_equal",
                             builder.tuple(
                                 builder.field(library.a(2), "type", "custom"),
                                 builder.field(library.a(3), "type", "custom"),
@@ -971,7 +971,9 @@ def declare(library):
         "str",
         lambda: [
             builder.let("fd", library.call("float_digits", builder.use("arg"))),
-            builder.let("sign", library.cond(builder.field(builder.use("fd"), "neg"), library.s("-"), library.s(""))),
+            builder.let(
+                "sign", library.cond(builder.field(builder.use("fd"), "negative"), library.s("-"), library.s(""))
+            ),
             library.if_(
                 library.not_(library.eq(builder.field(builder.use("fd"), "special"), library.s(""))),
                 library.ret(library.cat(builder.use("sign"), builder.field(builder.use("fd"), "special"))),
@@ -1012,17 +1014,17 @@ def declare(library):
 
     # ---- schema
 
-    library.record("pk", [("fields", ("list", "str"))])
+    library.record("primary_key", [("fields", ("list", "str"))])
     library.record(
-        "fk",
+        "foreign_key",
         [
             ("fields", ("list", ("tup", "str", "str"))),
-            ("on_delete", ("opt", "fk_action")),
-            ("on_update", ("opt", "fk_action")),
+            ("on_delete", ("opt", "foreign_key_action")),
+            ("on_update", ("opt", "foreign_key_action")),
             ("remote_table", "str"),
         ],
     )
-    library.union("ctype", [("foreign_key", "fk"), ("primary_key", "pk")])
+    library.union("constraint_type", [("foreign_key", "foreign_key"), ("primary_key", "primary_key")])
     library.obj(
         "version",
         [("tables", ("list", "table")), ("custom_types", ("list", "custom_type")), ("built", "bool")],
@@ -1050,7 +1052,9 @@ def declare(library):
             ("unique", "bool"),
         ],
     )
-    library.obj("constraint", [("table", "table"), ("id", "str"), ("renamed_from", ("opt", "str")), ("type", "ctype")])
+    library.obj(
+        "constraint", [("table", "table"), ("id", "str"), ("renamed_from", ("opt", "str")), ("type", "constraint_type")]
+    )
     library.obj(
         "custom_type",
         [
@@ -1152,7 +1156,7 @@ def declare(library):
     library.method(
         "constraint",
         "set_type",
-        "ctype",
+        "constraint_type",
         None,
         lambda: [builder.module_builder.set(library.inner("type"), builder.use("arg"))],
     )
@@ -1174,8 +1178,8 @@ def declare(library):
                 values = {
                     key: builder.field(foreign_key, key) for key in ["fields", "on_delete", "on_update", "remote_table"]
                 }
-                values[which] = library.some("fk_action", library.a(1))
-                return library.mk("fk", *[entry(key, value) for key, value in values.items()])
+                values[which] = library.some("foreign_key_action", library.a(1))
+                return library.mk("foreign_key", *[entry(key, value) for key, value in values.items()])
 
             return [
                 check_open(library, version_of(library, "constraint", library.a(0))),
@@ -1188,13 +1192,13 @@ def declare(library):
                         library.m(
                             library.a(0),
                             "set_type",
-                            library.variant("ctype", "foreign_key", foreign_key_with(builder.use("ct"))),
+                            library.variant("constraint_type", "foreign_key", foreign_key_with(builder.use("ct"))),
                         ),
                     ),
                 ),
             ]
 
-        library.func("constraint_" + which, ("tup", "constraint", "fk_action"), None, set_action)
+        library.func("constraint_" + which, ("tup", "constraint", "foreign_key_action"), None, set_action)
     library.func(
         "custom_type_field_type",
         "custom_type",
@@ -1291,7 +1295,9 @@ def declare(library):
             *field_ids(library.a(1)),
             *put_constraint(
                 library.s("PRIMARY"),
-                library.variant("ctype", "primary_key", library.mk("pk", entry("fields", builder.use("ids")))),
+                library.variant(
+                    "constraint_type", "primary_key", library.mk("primary_key", entry("fields", builder.use("ids")))
+                ),
             ),
         ],
     )
@@ -1322,13 +1328,13 @@ def declare(library):
             *put_constraint(
                 library.a(1),
                 library.variant(
-                    "ctype",
+                    "constraint_type",
                     "foreign_key",
                     library.mk(
-                        "fk",
+                        "foreign_key",
                         entry("fields", builder.use("pairs")),
-                        entry("on_delete", library.none("fk_action")),
-                        entry("on_update", library.none("fk_action")),
+                        entry("on_delete", library.none("foreign_key_action")),
+                        entry("on_update", library.none("foreign_key_action")),
                         entry("remote_table", builder.use("remote")),
                     ),
                 ),
@@ -1363,7 +1369,7 @@ def declare(library):
             ("def", "constraint"),
             ("table_id", "str"),
             ("table_renamed_from", ("opt", "str")),
-            ("type_old_ids", "ctype"),
+            ("type_old_ids", "constraint_type"),
             ("remote_keys", ("list", "str")),
             ("column_types", ("list", "str")),
         ],
@@ -1394,7 +1400,7 @@ def declare(library):
         lambda: [sorted_put(library, library.inner("indices"), builder.use("arg"), lambda i: library.g(i, "id"))],
     )
     library.obj(
-        "migrate_ctx",
+        "migrate_context",
         [
             ("errs", "errs"),
             ("statements", ("list", "str")),
@@ -1470,7 +1476,7 @@ def declare(library):
         return library.option_or(library.g(field_of(table, field_id), "renamed_from"), "ofr", field_id)
 
     library.func(
-        "strs_set_eq",
+        "strings_set_equal",
         ("tup", ("list", "str"), ("list", "str")),
         "bool",
         lambda: [
@@ -1513,7 +1519,7 @@ def declare(library):
             library,
             builder.use("out"),
             library.mk(
-                "gentry",
+                "graph_entry",
                 entry("key", key),
                 entry("deps", dependencies),
                 entry("body", library.variant("node", tag, body)),
@@ -1570,7 +1576,7 @@ def declare(library):
                         "primary_key",
                         library.if_(
                             library.call(
-                                "strs_set_eq",
+                                "strings_set_equal",
                                 builder.tuple(
                                     builder.field(builder.use("rpk"), "fields"), builder.use("remote_fields")
                                 ),
@@ -1595,7 +1601,7 @@ def declare(library):
                     library.and_(
                         library.g(builder.use("ri"), "unique"),
                         library.call(
-                            "strs_set_eq",
+                            "strings_set_equal",
                             builder.tuple(library.g(builder.use("ri"), "fields"), builder.use("remote_fields")),
                         ),
                     ),
@@ -1635,10 +1641,10 @@ def declare(library):
                 ),
             ),
             library.variant(
-                "ctype",
+                "constraint_type",
                 "foreign_key",
                 library.mk(
-                    "fk",
+                    "foreign_key",
                     entry("fields", builder.use("old_pairs")),
                     entry("on_delete", builder.field(foreign_key, "on_delete")),
                     entry("on_update", builder.field(foreign_key, "on_update")),
@@ -1655,9 +1661,9 @@ def declare(library):
     library.func(
         "to_migrate_nodes",
         "version",
-        ("list", "gentry"),
+        ("list", "graph_entry"),
         lambda: [
-            builder.let("out", library.new_list("gentry")),
+            builder.let("out", library.new_list("graph_entry")),
             library.each(
                 library.g(builder.use("arg"), "tables"),
                 "t",
@@ -1743,9 +1749,9 @@ def declare(library):
                                             ),
                                         ),
                                         library.variant(
-                                            "ctype",
+                                            "constraint_type",
                                             "primary_key",
-                                            library.mk("pk", entry("fields", builder.use("old_ids"))),
+                                            library.mk("primary_key", entry("fields", builder.use("old_ids"))),
                                         ),
                                     ),
                                 ),

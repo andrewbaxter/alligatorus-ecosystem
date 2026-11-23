@@ -160,7 +160,7 @@ def declare_types(
     # ---- types
 
     library.func(
-        "prim_eq",
+        "primitive_equal",
         ("tup", "type_prim", "type_prim"),
         "bool",
         lambda: [
@@ -174,7 +174,7 @@ def declare_types(
         ],
     )
     library.func(
-        "prim_debug",
+        "primitive_debug",
         "type_prim",
         "str",
         lambda: [
@@ -195,13 +195,13 @@ def declare_types(
         declare_primitive_rules(library)
 
     library.func(
-        "opt_str_eq",
+        "option_string_equal",
         ("tup", ("opt", "str"), ("opt", "str")),
         "bool",
         lambda: [library.ret(option_string_equal(library, library.a(0), library.a(1)))],
     )
     library.func(
-        "type_eq",
+        "type_equal",
         ("tup", "type", "type"),
         "bool",
         lambda: [
@@ -210,13 +210,13 @@ def declare_types(
                     library.eq(builder.field(library.a(0), "arr"), builder.field(library.a(1), "arr")),
                     library.eq(builder.field(library.a(0), "opt"), builder.field(library.a(1), "opt")),
                     library.call(
-                        "opt_str_eq",
+                        "option_string_equal",
                         builder.tuple(
                             builder.field(library.a(0), "type", "custom"), builder.field(library.a(1), "type", "custom")
                         ),
                     ),
                     library.call(
-                        "prim_eq",
+                        "primitive_equal",
                         builder.tuple(
                             builder.field(library.a(0), "type", "type"), builder.field(library.a(1), "type", "type")
                         ),
@@ -242,12 +242,12 @@ def declare_types(
                         library.arg("type", "custom"),
                         "c",
                         [
-                            ("some", library.cat("Some(", library.call("str_debug", builder.use("c")), ")")),
+                            ("some", library.cat("Some(", library.call("string_debug", builder.use("c")), ")")),
                             ("none", library.s("None")),
                         ],
                     ),
                     ", type_: ",
-                    library.call("prim_debug", library.arg("type", "type")),
+                    library.call("primitive_debug", library.arg("type", "type")),
                     " } }",
                 )
             )
@@ -314,9 +314,9 @@ def declare_versions(library):
     """The version builder up to `table_field`."""
     builder = library.builder
 
-    library.record("pk", [("fields", ("list", "str"))])
-    library.record("fk", [("fields", ("list", ("tup", "str", "str"))), ("remote_table", "str")])
-    library.union("ctype", [("foreign_key", "fk"), ("primary_key", "pk")])
+    library.record("primary_key", [("fields", ("list", "str"))])
+    library.record("foreign_key", [("fields", ("list", ("tup", "str", "str"))), ("remote_table", "str")])
+    library.union("constraint_type", [("foreign_key", "foreign_key"), ("primary_key", "primary_key")])
     library.obj(
         "version",
         [("tables", ("list", "table")), ("custom_types", ("list", "custom_type")), ("built", "bool")],
@@ -347,7 +347,9 @@ def declare_versions(library):
             ("unique", "bool"),
         ],
     )
-    library.obj("constraint", [("table", "table"), ("id", "str"), ("renamed_from", ("opt", "str")), ("type", "ctype")])
+    library.obj(
+        "constraint", [("table", "table"), ("id", "str"), ("renamed_from", ("opt", "str")), ("type", "constraint_type")]
+    )
     library.obj(
         "custom_type",
         [("version", "version"), ("id", "str"), ("renamed_from", ("opt", "str")), ("custom", "str"), ("base", "type")],
@@ -545,7 +547,9 @@ def declare_nodes(library, node_constraint_extra):
             *put_constraint(
                 library,
                 lambda: library.a(1),
-                library.variant("ctype", "primary_key", library.mk("pk", entry("fields", builder.use("keys")))),
+                library.variant(
+                    "constraint_type", "primary_key", library.mk("primary_key", entry("fields", builder.use("keys")))
+                ),
             ),
         ],
     )
@@ -577,10 +581,12 @@ def declare_nodes(library, node_constraint_extra):
                 library,
                 lambda: library.a(1),
                 library.variant(
-                    "ctype",
+                    "constraint_type",
                     "foreign_key",
                     library.mk(
-                        "fk", entry("fields", builder.use("pairs")), entry("remote_table", builder.use("remote"))
+                        "foreign_key",
+                        entry("fields", builder.use("pairs")),
+                        entry("remote_table", builder.use("remote")),
                     ),
                 ),
             ),
@@ -614,7 +620,7 @@ def declare_nodes(library, node_constraint_extra):
             ("def", "constraint"),
             ("table_id", "str"),
             ("table_renamed_from", ("opt", "str")),
-            ("type_old_ids", "ctype"),
+            ("type_old_ids", "constraint_type"),
             *node_constraint_extra,
         ],
     )
@@ -644,7 +650,7 @@ def declare_nodes(library, node_constraint_extra):
         lambda: [sorted_put(library, library.inner("indices"), builder.use("arg"), lambda i: library.g(i, "id"))],
     )
     library.obj(
-        "migrate_ctx",
+        "migrate_context",
         [
             ("errs", "errs"),
             ("statements", ("list", "str")),
@@ -718,9 +724,9 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
     library.func(
         "to_migrate_nodes",
         "version",
-        ("list", "gentry"),
+        ("list", "graph_entry"),
         lambda: [
-            builder.let("out", library.new_list("gentry")),
+            builder.let("out", library.new_list("graph_entry")),
             library.each(
                 library.g(builder.use("arg"), "tables"),
                 "t",
@@ -731,7 +737,7 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
                     library,
                     builder.use("out"),
                     library.mk(
-                        "gentry",
+                        "graph_entry",
                         entry("key", builder.use("tkey")),
                         entry("deps", library.new_list("str")),
                         entry(
@@ -747,7 +753,7 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
                         library,
                         builder.use("out"),
                         library.mk(
-                            "gentry",
+                            "graph_entry",
                             entry(
                                 "key",
                                 graph_id(
@@ -792,7 +798,7 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
                         library,
                         builder.use("out"),
                         library.mk(
-                            "gentry",
+                            "graph_entry",
                             entry(
                                 "key",
                                 graph_id(
@@ -848,9 +854,9 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
                                             ),
                                         ),
                                         library.variant(
-                                            "ctype",
+                                            "constraint_type",
                                             "primary_key",
-                                            library.mk("pk", entry("fields", builder.use("old_ids"))),
+                                            library.mk("primary_key", entry("fields", builder.use("old_ids"))),
                                         ),
                                     ),
                                 ),
@@ -915,10 +921,10 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
                                         ),
                                         *([] if foreign_key_remote_keys is None else foreign_key_remote_keys(library)),
                                         library.variant(
-                                            "ctype",
+                                            "constraint_type",
                                             "foreign_key",
                                             library.mk(
-                                                "fk",
+                                                "foreign_key",
                                                 entry("fields", builder.use("old_pairs")),
                                                 entry(
                                                     "remote_table",
@@ -939,7 +945,7 @@ def declare_to_migrate_nodes(library, foreign_key_remote_keys):
                         library,
                         builder.use("out"),
                         library.mk(
-                            "gentry",
+                            "graph_entry",
                             entry(
                                 "key",
                                 graph_id(
