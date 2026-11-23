@@ -18,16 +18,16 @@ Default expressions: `("str", s)`, `("i16"|"i32"|"i64"|"u32"|"anyint", n)`, `("f
 from .spec_common import rename_versions
 
 
-def S(name, n=100):
+def bounded_string(name, length=100):
     """A string field with a maximum length (keys need one)."""
-    return ("str", ("max_len", n))
+    return ("str", ("max_len", length))
 
 
-def auto_case(name, a, b):
-    return (name, [[("table", "t"), *a], [("table", "t"), *b]])
+def auto_case(name, first, second):
+    return (name, [[("table", "t"), *first], [("table", "t"), *second]])
 
 
-I64A = ("i64", "auto")
+I64_AUTO = ("i64", "auto")
 MIGRATIONS = [
     # ---- the crate's graph/test.rs
     (
@@ -141,41 +141,53 @@ MIGRATIONS = [
     auto_case(
         "auto_index_to_pk",
         [
-            ("field", "t", "id", I64A),
+            ("field", "t", "id", I64_AUTO),
             ("field", "t", "other", ("i32",)),
             ("pk", "t", ["other"], None),
             ("index", "t", "t_id", ["id"], False, None),
         ],
-        [("field", "t", "id", I64A), ("field", "t", "other", ("i32",)), ("pk", "t", ["id"], None)],
+        [("field", "t", "id", I64_AUTO), ("field", "t", "other", ("i32",)), ("pk", "t", ["id"], None)],
     ),
     auto_case(
         "auto_same_name",
-        [("field", "t", "id", I64A), ("field", "t", "other", ("i32",)), ("index", "t", "t_key", ["id"], False, None)],
         [
-            ("field", "t", "id", I64A),
+            ("field", "t", "id", I64_AUTO),
+            ("field", "t", "other", ("i32",)),
+            ("index", "t", "t_key", ["id"], False, None),
+        ],
+        [
+            ("field", "t", "id", I64_AUTO),
             ("field", "t", "other", ("i32",)),
             ("index", "t", "t_key", ["id", "other"], False, None),
         ],
     ),
     auto_case(
         "auto_drop_auto",
-        [("field", "t", "id", I64A), ("field", "t", "other", ("i32",)), ("index", "t", "t_id", ["id"], False, None)],
+        [
+            ("field", "t", "id", I64_AUTO),
+            ("field", "t", "other", ("i32",)),
+            ("index", "t", "t_id", ["id"], False, None),
+        ],
         [("field", "t", "id", ("i64",)), ("field", "t", "other", ("i32",))],
     ),
     auto_case(
         "auto_drop_column",
-        [("field", "t", "id", I64A), ("field", "t", "other", ("i32",)), ("index", "t", "t_id", ["id"], False, None)],
+        [
+            ("field", "t", "id", I64_AUTO),
+            ("field", "t", "other", ("i32",)),
+            ("index", "t", "t_id", ["id"], False, None),
+        ],
         [("field", "t", "other", ("i32",))],
     ),
     auto_case(
         "auto_new_column",
         [("field", "t", "other", ("i32",))],
-        [("field", "t", "id", I64A), ("field", "t", "other", ("i32",)), ("pk", "t", ["id"], None)],
+        [("field", "t", "id", I64_AUTO), ("field", "t", "other", ("i32",)), ("pk", "t", ["id"], None)],
     ),
     auto_case(
         "auto_add_auto_new_key",
         [("field", "t", "id", ("i64",)), ("field", "t", "other", ("i32",))],
-        [("field", "t", "id", I64A), ("field", "t", "other", ("i32",)), ("index", "t", "t_id", ["id"], True, None)],
+        [("field", "t", "id", I64_AUTO), ("field", "t", "other", ("i32",)), ("index", "t", "t_id", ["id"], True, None)],
     ),
     ("rename_chain_good", ("rename", False, False)),
     ("rename_chain_reverse_good", ("rename", False, True)),
@@ -191,15 +203,23 @@ MIGRATIONS = [
     (
         "add_constraint_good",
         [
-            [("table", "bananna"), ("field", "bananna", "hizat", S("hizat"))],
-            [("table", "bananna"), ("field", "bananna", "hizat", S("hizat")), ("pk", "bananna", ["hizat"], None)],
+            [("table", "bananna"), ("field", "bananna", "hizat", bounded_string("hizat"))],
+            [
+                ("table", "bananna"),
+                ("field", "bananna", "hizat", bounded_string("hizat")),
+                ("pk", "bananna", ["hizat"], None),
+            ],
         ],
     ),
     (
         "remove_constraint_good",
         [
-            [("table", "bananna"), ("field", "bananna", "hizat", S("hizat")), ("pk", "bananna", ["hizat"], None)],
-            [("table", "bananna"), ("field", "bananna", "hizat", S("hizat"))],
+            [
+                ("table", "bananna"),
+                ("field", "bananna", "hizat", bounded_string("hizat")),
+                ("pk", "bananna", ["hizat"], None),
+            ],
+            [("table", "bananna"), ("field", "bananna", "hizat", bounded_string("hizat"))],
         ],
     ),
     (
@@ -207,23 +227,23 @@ MIGRATIONS = [
         [
             [
                 ("table", "bananna"),
-                ("field", "bananna", "hizat", S("hizat")),
+                ("field", "bananna", "hizat", bounded_string("hizat")),
                 ("field", "bananna", "zomzom", ("i32",)),
                 ("pk", "bananna", ["hizat"], None),
             ],
             [
                 ("table", "bananna"),
-                ("field", "bananna", "hizat", S("hizat")),
+                ("field", "bananna", "hizat", bounded_string("hizat")),
                 ("field", "bananna", "zomzom", ("i32",)),
                 ("pk", "bananna", ["hizat"], None),
                 ("table", "bananna_new"),
-                ("field", "bananna_new", "hizat", S("hizat")),
+                ("field", "bananna_new", "hizat", bounded_string("hizat")),
                 ("field", "bananna_new", "zomzom", ("i32",)),
                 ("pk", "bananna_new", ["zomzom"], None),
             ],
             [
                 ("table", "bananna", "bananna_new"),
-                ("field", "bananna", "hizat", S("hizat")),
+                ("field", "bananna", "hizat", bounded_string("hizat")),
                 ("field", "bananna", "zomzom", ("i32",)),
                 ("pk", "bananna", ["zomzom"], None),
             ],
@@ -563,7 +583,7 @@ def migrations():
 # ("delete", t, clauses, res_count) clauses where, alias, joins, order, limit, returns, targets, res_name.
 # A select used as an expression or source is the 3-tuple ("select", source, clauses).
 
-QV = [
+QUERY_VERSION = [
     ("table", "users"),
     ("field", "users", "id", ("i64", "auto")),
     ("field", "users", "name", ("str", ("max_len", 100))),
@@ -595,244 +615,290 @@ QV = [
 ]
 
 
-def F(t, f):
-    return ("field", t, f)
+def field(table, name):
+    return ("field", table, name)
 
 
-U_ID = F("users", "id")
-U_NAME = F("users", "name")
-U_POINTS = F("users", "points")
-U_NICK = F("users", "nick")
-U_SCORE = F("users", "score")
-U_DATA = F("users", "data")
-U_SMALL = F("users", "small")
-U_FLAG = F("users", "flag")
-U_CREATED = F("users", "created")
-U_PRICE = F("users", "price")
-U_DAY = F("users", "day")
-U_AT = F("users", "at")
-U_TINY = F("users", "tiny")
-U_BIG = F("users", "big")
-U_RATIO = F("users", "ratio")
-P_ID = F("posts", "id")
-P_AUTHOR = F("posts", "author")
-P_TITLE = F("posts", "title")
-P_LIKES = F("posts", "likes")
-P_BODY = F("posts", "body")
-O_X = F("one", "x")
+USERS_ID = field("users", "id")
+USERS_NAME = field("users", "name")
+USERS_POINTS = field("users", "points")
+USERS_NICK = field("users", "nick")
+USERS_SCORE = field("users", "score")
+USERS_DATA = field("users", "data")
+USERS_SMALL = field("users", "small")
+USERS_FLAG = field("users", "flag")
+USERS_CREATED = field("users", "created")
+USERS_PRICE = field("users", "price")
+USERS_DAY = field("users", "day")
+USERS_AT = field("users", "at")
+USERS_TINY = field("users", "tiny")
+USERS_BIG = field("users", "big")
+USERS_RATIO = field("users", "ratio")
+POSTS_ID = field("posts", "id")
+POSTS_AUTHOR = field("posts", "author")
+POSTS_TITLE = field("posts", "title")
+POSTS_LIKES = field("posts", "likes")
+POSTS_BODY = field("posts", "body")
+ONE_X = field("one", "x")
 USERS = ("table", "users")
 POSTS = ("table", "posts")
 ONE = ("table", "one")
 EMPTY = ("empty",)
 
 
-def sel(source, **clauses):
+def inner_select(source, **clauses):
     return ("select", source, clauses)
 
 
-def sb(source, **clauses):
+def select_body(source, **clauses):
     return ("select_body", source, clauses)
 
 
-def q_sel(source, res_count="many", **clauses):
-    return ("select", source, clauses, res_count)
+def query_select(source, result_count="many", **clauses):
+    return ("select", source, clauses, result_count)
 
 
 def named(*pairs):
-    return [("named", n, x) for n, x in pairs]
+    return [("named", name, expression) for name, expression in pairs]
 
 
-def letters(*xs):
-    return named(*[(chr(ord("a") + i), x) for i, x in enumerate(xs)])
+def letters(*expressions):
+    return named(*[(chr(ord("a") + i), expression) for i, expression in enumerate(expressions)])
 
 
-def u_sel(*xs, **clauses):
+def users_select(*expressions, **clauses):
     """A select over users (aliased) returning the expressions as a, b, ..."""
-    return q_sel(USERS, alias="users", returns=letters(*xs), **clauses)
+    return query_select(USERS, alias="users", returns=letters(*expressions), **clauses)
 
 
-def e_sel(*xs):
+def empty_select(*expressions):
     """A select without a source returning the expressions as a, b, ..."""
-    return q_sel(EMPTY, "one", returns=letters(*xs))
+    return query_select(EMPTY, "one", returns=letters(*expressions))
 
 
-def p_(name, *t):
-    return ("param", name, t)
+def parameter(name, *type_):
+    return ("param", name, type_)
 
 
 QUERIES = [
     # ---- selects
     (
         "select_basic",
-        QV,
-        q_sel(USERS, alias="users", returns=[U_NAME, U_POINTS], where=("fn", "eq_field", "name_p", "users", "name")),
-    ),
-    ("select_new", QV, q_sel(USERS, new=True, returns=[U_ID, U_NAME], where=("bin", "equals", U_ID, ("i64", 3)))),
-    ("select_unaliased", QV, q_sel(USERS, returns=[U_NAME], order=[(U_ID, "asc"), (U_POINTS, "desc")])),
-    (
-        "select_single_one",
-        QV,
-        q_sel(USERS, "one", new=True, returns=[U_NAME], where=("fn", "field_param", "id", "users", "id")),
-    ),
-    ("select_maybe_one", QV, q_sel(USERS, "maybe_one", new=True, returns=[U_NICK], limit=("i64", 1))),
-    ("select_return_fields", QV, q_sel(USERS, new=True, returns=[("fields", "users", ["id", "name", "nick"])])),
-    (
-        "select_return_expr_unnamed_single",
-        QV,
-        q_sel(USERS, new=True, returns=[("expr", ("bin", "plus", U_POINTS, ("i64", 1)))]),
-    ),
-    ("select_named_res", QV, q_sel(USERS, new=True, returns=[U_ID], res_name="UserId")),
-    (
-        "select_clauses",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             alias="users",
-            returns=[("named", "total", ("bin", "plus", U_POINTS, ("i64", 1))), U_NICK],
-            order=[(U_POINTS, "desc"), (U_NAME, "asc")],
-            limit=p_("lim", "i64"),
+            returns=[USERS_NAME, USERS_POINTS],
+            where=("fn", "eq_field", "name_p", "users", "name"),
+        ),
+    ),
+    (
+        "select_new",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID, USERS_NAME], where=("bin", "equals", USERS_ID, ("i64", 3))),
+    ),
+    (
+        "select_unaliased",
+        QUERY_VERSION,
+        query_select(USERS, returns=[USERS_NAME], order=[(USERS_ID, "asc"), (USERS_POINTS, "desc")]),
+    ),
+    (
+        "select_single_one",
+        QUERY_VERSION,
+        query_select(USERS, "one", new=True, returns=[USERS_NAME], where=("fn", "field_param", "id", "users", "id")),
+    ),
+    (
+        "select_maybe_one",
+        QUERY_VERSION,
+        query_select(USERS, "maybe_one", new=True, returns=[USERS_NICK], limit=("i64", 1)),
+    ),
+    (
+        "select_return_fields",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[("fields", "users", ["id", "name", "nick"])]),
+    ),
+    (
+        "select_return_expr_unnamed_single",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[("expr", ("bin", "plus", USERS_POINTS, ("i64", 1)))]),
+    ),
+    ("select_named_res", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], res_name="UserId")),
+    (
+        "select_clauses",
+        QUERY_VERSION,
+        query_select(
+            USERS,
+            alias="users",
+            returns=[("named", "total", ("bin", "plus", USERS_POINTS, ("i64", 1))), USERS_NICK],
+            order=[(USERS_POINTS, "desc"), (USERS_NAME, "asc")],
+            limit=parameter("lim", "i64"),
             offset=("i64", 10),
             distinct=True,
         ),
     ),
-    ("select_offset_only", QV, q_sel(USERS, new=True, returns=[U_ID], offset=("anyint", 5))),
-    ("select_limit_u32", QV, q_sel(USERS, new=True, returns=[U_ID], limit=("u32", 5))),
+    ("select_offset_only", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], offset=("anyint", 5))),
+    ("select_limit_u32", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], limit=("u32", 5))),
     (
         "select_group_having",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             POSTS,
             new=True,
-            returns=[P_AUTHOR, ("named", "n", ("fn", "count", ("star",))), ("named", "s", ("fn", "sum", P_LIKES))],
-            group=[P_AUTHOR],
+            returns=[
+                POSTS_AUTHOR,
+                ("named", "n", ("fn", "count", ("star",))),
+                ("named", "s", ("fn", "sum", POSTS_LIKES)),
+            ],
+            group=[POSTS_AUTHOR],
             having=("bin", "greater_than", ("fn", "count", ("star",)), ("anyint", 1)),
             order=[(("fref", "", "n"), "desc")],
         ),
     ),
     (
         "select_order_by_output",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[("named", "p2", ("bin", "multiply", U_POINTS, ("i64", 2)))],
+            returns=[("named", "p2", ("bin", "multiply", USERS_POINTS, ("i64", 2)))],
             order=[(("fref", "", "p2"), "asc")],
         ),
     ),
-    ("err_chain_plus", QV, u_sel(("chain", "plus", [U_POINTS, ("i64", 1), ("i64", 2)]))),
-    ("err_cast_u32", QV, u_sel(("cast", U_POINTS, ("u32",), []))),
-    ("err_cast_bool", QV, u_sel(("cast", U_POINTS, ("bool",), []))),
+    ("err_chain_plus", QUERY_VERSION, users_select(("chain", "plus", [USERS_POINTS, ("i64", 1), ("i64", 2)]))),
+    ("err_cast_u32", QUERY_VERSION, users_select(("cast", USERS_POINTS, ("u32",), []))),
+    ("err_cast_bool", QUERY_VERSION, users_select(("cast", USERS_POINTS, ("bool",), []))),
     (
         "divide_literals",
-        QV,
-        u_sel(
-            ("bin", "divide", U_PRICE, ("decimal", "0.5")),
-            ("bin", "divide", U_PRICE, ("decimal", "1e-400")),
-            ("bin", "divide", U_POINTS, ("anyint", 3)),
-            ("bin", "mod", U_POINTS, ("i64", -2)),
-            ("bin", "divide", U_SCORE, ("anyfloat", 0.25)),
-            ("bin", "int_divide", U_POINTS, ("u32", 2)),
+        QUERY_VERSION,
+        users_select(
+            ("bin", "divide", USERS_PRICE, ("decimal", "0.5")),
+            ("bin", "divide", USERS_PRICE, ("decimal", "1e-400")),
+            ("bin", "divide", USERS_POINTS, ("anyint", 3)),
+            ("bin", "mod", USERS_POINTS, ("i64", -2)),
+            ("bin", "divide", USERS_SCORE, ("anyfloat", 0.25)),
+            ("bin", "int_divide", USERS_POINTS, ("u32", 2)),
         ),
     ),
-    ("divide_zero_int", QV, u_sel(("bin", "divide", U_POINTS, ("anyint", 0)))),
-    ("divide_zero_decimal", QV, u_sel(("bin", "divide", U_PRICE, ("decimal", "0.000")))),
-    ("divide_zero_float", QV, u_sel(("bin", "divide", U_SCORE, ("anyfloat", 0.0)))),
-    ("mod_zero", QV, u_sel(("bin", "mod", U_POINTS, ("i64", 0)))),
-    ("int_divide_zero", QV, u_sel(("bin", "int_divide", U_POINTS, ("i32", 0)))),
-    ("divide_decimal_abc", QV, u_sel(("bin", "divide", U_PRICE, ("decimal", "abc")))),
-    ("divide_decimal_tiny", QV, u_sel(("bin", "divide", U_PRICE, ("decimal", "1e-330")))),
-    ("err_unknown_field_quoted", QV, q_sel(USERS, new=True, returns=[("fref", "users", 'a"b\\c')])),
-    ("err_unknown_local_quoted", QV, q_sel(USERS, new=True, returns=[("fref", "", "q'x\"y")])),
-    ("err_assign_u64_big_to_i64", QV, ("update", "users", [("points", ("u64", 18446744073709551615))], {})),
-    ("assign_u64_big", QV, ("update", "users", [("big", ("u64", 9223372036854775808))], {})),
-    ("err_assign_any_int_u8_negative", QV, ("update", "users", [("tiny", ("anyint", -1))], {})),
-    ("err_star_return", QV, q_sel(ONE, new=True, returns=[("star",)])),
-    ("select_empty_source", QV, e_sel(("i32", 1), ("str", "x"))),
-    ("select_table_id", QV, q_sel(("table_id", "one"), alias="o", returns=[("fref", "o", "x")])),
+    ("divide_zero_int", QUERY_VERSION, users_select(("bin", "divide", USERS_POINTS, ("anyint", 0)))),
+    ("divide_zero_decimal", QUERY_VERSION, users_select(("bin", "divide", USERS_PRICE, ("decimal", "0.000")))),
+    ("divide_zero_float", QUERY_VERSION, users_select(("bin", "divide", USERS_SCORE, ("anyfloat", 0.0)))),
+    ("mod_zero", QUERY_VERSION, users_select(("bin", "mod", USERS_POINTS, ("i64", 0)))),
+    ("int_divide_zero", QUERY_VERSION, users_select(("bin", "int_divide", USERS_POINTS, ("i32", 0)))),
+    ("divide_decimal_abc", QUERY_VERSION, users_select(("bin", "divide", USERS_PRICE, ("decimal", "abc")))),
+    ("divide_decimal_tiny", QUERY_VERSION, users_select(("bin", "divide", USERS_PRICE, ("decimal", "1e-330")))),
+    ("err_unknown_field_quoted", QUERY_VERSION, query_select(USERS, new=True, returns=[("fref", "users", 'a"b\\c')])),
+    ("err_unknown_local_quoted", QUERY_VERSION, query_select(USERS, new=True, returns=[("fref", "", "q'x\"y")])),
+    ("err_assign_u64_big_to_i64", QUERY_VERSION, ("update", "users", [("points", ("u64", 18446744073709551615))], {})),
+    ("assign_u64_big", QUERY_VERSION, ("update", "users", [("big", ("u64", 9223372036854775808))], {})),
+    ("err_assign_any_int_u8_negative", QUERY_VERSION, ("update", "users", [("tiny", ("anyint", -1))], {})),
+    ("err_star_return", QUERY_VERSION, query_select(ONE, new=True, returns=[("star",)])),
+    ("select_empty_source", QUERY_VERSION, empty_select(("i32", 1), ("str", "x"))),
+    ("select_table_id", QUERY_VERSION, query_select(("table_id", "one"), alias="o", returns=[("fref", "o", "x")])),
     (
         "select_subsel_source",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             (
                 "subsel",
-                sel(USERS, new=True, returns=[U_ID, U_NAME], where=("bin", "greater_than", U_POINTS, ("anyint", 0))),
+                inner_select(
+                    USERS,
+                    new=True,
+                    returns=[USERS_ID, USERS_NAME],
+                    where=("bin", "greater_than", USERS_POINTS, ("anyint", 0)),
+                ),
             ),
             alias="s",
             returns=[("fref", "s", "id"), ("fref", "s", "name")],
         ),
     ),
-    ("select_fetch", QV, q_sel(USERS, new=True, returns=[U_ID], order=[(U_ID, "asc")], fetch=(("i64", 5), False))),
+    (
+        "select_fetch",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], order=[(USERS_ID, "asc")], fetch=(("i64", 5), False)),
+    ),
     (
         "select_fetch_ties",
-        QV,
-        q_sel(USERS, new=True, returns=[U_ID], order=[(U_POINTS, "desc")], fetch=(("anyint", 3), True)),
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], order=[(USERS_POINTS, "desc")], fetch=(("anyint", 3), True)),
     ),
-    ("select_fetch_no_quantity", QV, q_sel(USERS, new=True, returns=[U_ID], fetch=(None, False))),
-    ("select_lock_update", QV, q_sel(USERS, new=True, returns=[U_ID], lock="for_update")),
+    ("select_fetch_no_quantity", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], fetch=(None, False))),
+    ("select_lock_update", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], lock="for_update")),
     (
         "select_lock_nowait",
-        QV,
-        q_sel(
-            USERS, new=True, returns=[U_ID], where=("bin", "equals", U_ID, p_("id", "i64")), lock="for_update_nowait"
+        QUERY_VERSION,
+        query_select(
+            USERS,
+            new=True,
+            returns=[USERS_ID],
+            where=("bin", "equals", USERS_ID, parameter("id", "i64")),
+            lock="for_update_nowait",
         ),
     ),
-    ("select_lock_skip", QV, q_sel(USERS, new=True, returns=[U_ID], lock="for_update_skip_locked")),
+    (
+        "select_lock_skip",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], lock="for_update_skip_locked"),
+    ),
     (
         "select_first",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             EMPTY,
-            first=sel(USERS, new=True, returns=[U_ID], order=[(U_ID, "asc")], limit=("i64", 2)),
-            junctions=[("union", sel(POSTS, new=True, returns=[P_AUTHOR]))],
+            first=inner_select(USERS, new=True, returns=[USERS_ID], order=[(USERS_ID, "asc")], limit=("i64", 2)),
+            junctions=[("union", inner_select(POSTS, new=True, returns=[POSTS_AUTHOR]))],
             order=[(("fref", "", "id"), "desc")],
         ),
     ),
     (
         "select_windows",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             alias="users",
             returns=letters(
                 ("window", ("fn", "row_number"), ("named", "w")),
                 (
                     "window",
-                    ("fn", "sum", U_POINTS),
+                    ("fn", "sum", USERS_POINTS),
                     ("spec", "w", [], [], ("rows", ("unbounded_preceding",), ("current_row",))),
                 ),
-                ("window", ("fn", "rank"), ("spec", None, [U_FLAG], [(U_SCORE, "desc")], None)),
+                ("window", ("fn", "rank"), ("spec", None, [USERS_FLAG], [(USERS_SCORE, "desc")], None)),
             ),
             windows=[
-                ("w", None, [U_NAME], [(U_ID, "asc")], None),
+                ("w", None, [USERS_NAME], [(USERS_ID, "asc")], None),
                 ("w2", "w", [], [], ("range", ("preceding", ("anyint", 1)), ("following", ("anyint", 2)))),
             ],
         ),
     ),
     (
         "window_frames",
-        QV,
-        u_sel(
-            ("window", ("fn", "dense_rank"), ("spec", None, [], [(U_ID, "asc")], ("rows", ("current_row",), None))),
+        QUERY_VERSION,
+        users_select(
+            ("window", ("fn", "dense_rank"), ("spec", None, [], [(USERS_ID, "asc")], ("rows", ("current_row",), None))),
             (
                 "window",
-                ("fn", "max", U_SCORE),
+                ("fn", "max", USERS_SCORE),
                 (
                     "spec",
                     None,
-                    [U_FLAG, U_SMALL],
-                    [(U_ID, "desc")],
+                    [USERS_FLAG, USERS_SMALL],
+                    [(USERS_ID, "desc")],
                     ("rows", ("preceding", ("anyint", 3)), ("unbounded_following",)),
                 ),
             ),
             (
                 "window",
-                ("fn", "window_value", "lag", [U_POINTS, ("anyint", 1)]),
-                ("spec", None, [], [(U_ID, "asc")], None),
+                ("fn", "window_value", "lag", [USERS_POINTS, ("anyint", 1)]),
+                ("spec", None, [], [(USERS_ID, "asc")], None),
             ),
-            ("window", ("fn", "window_value", "first_value", [U_NICK]), ("spec", None, [], [(U_ID, "asc")], None)),
             (
                 "window",
-                ("fn", "avg", U_POINTS),
+                ("fn", "window_value", "first_value", [USERS_NICK]),
+                ("spec", None, [], [(USERS_ID, "asc")], None),
+            ),
+            (
+                "window",
+                ("fn", "avg", USERS_POINTS),
                 ("spec", None, [], [], ("range", ("unbounded_preceding",), ("unbounded_following",))),
             ),
         ),
@@ -840,8 +906,8 @@ QUERIES = [
     # ---- joins
     (
         "join_kinds",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             alias="u",
             returns=[
@@ -859,8 +925,8 @@ QUERIES = [
     ),
     (
         "join_comma_cross",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             alias="u",
             returns=[("fref", "u", "id"), ("named", "pid", ("fref", "p", "id")), ("named", "ox", ("fref", "o", "x"))],
@@ -869,70 +935,70 @@ QUERIES = [
     ),
     (
         "join_unaliased",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_NAME, P_TITLE],
-            joins=[("inner", POSTS, None, ("on", ("bin", "equals", P_AUTHOR, U_ID)))],
+            returns=[USERS_NAME, POSTS_TITLE],
+            joins=[("inner", POSTS, None, ("on", ("bin", "equals", POSTS_AUTHOR, USERS_ID)))],
         ),
     ),
     (
         "join_subsel",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             alias="users",
-            returns=[U_NAME, ("named", "c", ("fref", "pc", "c"))],
+            returns=[USERS_NAME, ("named", "c", ("fref", "pc", "c"))],
             joins=[
                 (
                     "left",
                     (
                         "subsel",
-                        sel(
+                        inner_select(
                             POSTS,
                             new=True,
-                            returns=[P_AUTHOR, ("named", "c", ("fn", "count", ("star",)))],
-                            group=[P_AUTHOR],
+                            returns=[POSTS_AUTHOR, ("named", "c", ("fn", "count", ("star",)))],
+                            group=[POSTS_AUTHOR],
                         ),
                     ),
                     "pc",
-                    ("on", ("bin", "equals", ("fref", "pc", "author"), U_ID)),
+                    ("on", ("bin", "equals", ("fref", "pc", "author"), USERS_ID)),
                 )
             ],
         ),
     ),
     (
         "join_using_one",
-        QV,
-        q_sel(ONE, alias="a", returns=[("fref", "a", "x")], joins=[("inner", ONE, "b", ("using", ["x"]))]),
+        QUERY_VERSION,
+        query_select(ONE, alias="a", returns=[("fref", "a", "x")], joins=[("inner", ONE, "b", ("using", ["x"]))]),
     ),
     (
         "join_natural_one",
-        QV,
-        q_sel(ONE, alias="a", returns=[("fref", "", "x")], joins=[("inner", ONE, "b", ("natural",))]),
+        QUERY_VERSION,
+        query_select(ONE, alias="a", returns=[("fref", "", "x")], joins=[("inner", ONE, "b", ("natural",))]),
     ),
     (
         "join_unnest",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             alias="users",
-            returns=[U_NAME, ("named", "v", ("fref", "ids", "ids"))],
+            returns=[USERS_NAME, ("named", "v", ("fref", "ids", "ids"))],
             joins=[
                 (
                     "inner",
                     ("unnest", "ids", [("i64",)], False, []),
                     "ids",
-                    ("on", ("bin", "equals", ("fref", "ids", "ids"), U_ID)),
+                    ("on", ("bin", "equals", ("fref", "ids", "ids"), USERS_ID)),
                 )
             ],
         ),
     ),
     (
         "unnest_multi",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("unnest", "rows", [("i64",), ("str",)], True, ["k", "v"]),
             alias="r",
             returns=[("fref", "r", "k"), ("fref", "r", "v"), ("fref", "r", "ordinality")],
@@ -940,8 +1006,8 @@ QUERIES = [
     ),
     (
         "unnest_decimal",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("unnest", "ds", [("decimal",), ("i32",)], False, ["a", "b"]),
             alias="d",
             returns=[("fref", "d", "a"), ("fref", "d", "b")],
@@ -950,18 +1016,18 @@ QUERIES = [
     # ---- junctions and bodies
     (
         "junctions_all",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             junctions=[
-                ("union", sel(POSTS, new=True, returns=[P_AUTHOR])),
-                ("union_all", sb(POSTS, new=True, returns=[P_ID])),
-                ("intersect", sb(ONE, new=True, returns=[("named", "id", ("cast", O_X, ("i64",), []))])),
-                ("intersect_all", sel(POSTS, new=True, returns=[P_ID])),
-                ("except", sel(POSTS, new=True, returns=[P_AUTHOR])),
-                ("except_all", sel(POSTS, new=True, returns=[P_AUTHOR])),
+                ("union", inner_select(POSTS, new=True, returns=[POSTS_AUTHOR])),
+                ("union_all", select_body(POSTS, new=True, returns=[POSTS_ID])),
+                ("intersect", select_body(ONE, new=True, returns=[("named", "id", ("cast", ONE_X, ("i64",), []))])),
+                ("intersect_all", inner_select(POSTS, new=True, returns=[POSTS_ID])),
+                ("except", inner_select(POSTS, new=True, returns=[POSTS_AUTHOR])),
+                ("except_all", inner_select(POSTS, new=True, returns=[POSTS_AUTHOR])),
             ],
             order=[(("fref", "", "id"), "asc")],
             limit=("i64", 10),
@@ -969,22 +1035,22 @@ QUERIES = [
     ),
     (
         "select_body_clauses",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             junctions=[
                 (
                     "union",
-                    sb(
+                    select_body(
                         POSTS,
                         new=True,
-                        returns=[("named", "id", P_AUTHOR)],
-                        where=("bin", "greater_than", P_LIKES, ("anyint", 3)),
-                        group=[P_AUTHOR],
+                        returns=[("named", "id", POSTS_AUTHOR)],
+                        where=("bin", "greater_than", POSTS_LIKES, ("anyint", 3)),
+                        group=[POSTS_AUTHOR],
                         having=("bin", "greater_than", ("fn", "count", ("star",)), ("anyint", 1)),
-                        order=[(P_AUTHOR, "desc")],
+                        order=[(POSTS_AUTHOR, "desc")],
                         limit=("i64", 3),
                         offset=("i64", 1),
                         distinct=True,
@@ -995,20 +1061,20 @@ QUERIES = [
     ),
     (
         "select_body_junction_nested",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             junctions=[
                 (
                     "union",
-                    sb(
+                    select_body(
                         POSTS,
                         new=True,
-                        returns=[P_ID],
-                        junctions=[("except", sb(POSTS, new=True, returns=[P_AUTHOR]))],
-                        order=[(P_ID, "asc")],
+                        returns=[POSTS_ID],
+                        junctions=[("except", select_body(POSTS, new=True, returns=[POSTS_AUTHOR]))],
+                        order=[(POSTS_ID, "asc")],
                     ),
                 )
             ],
@@ -1016,15 +1082,15 @@ QUERIES = [
     ),
     (
         "select_body_joined",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ONE,
             new=True,
-            returns=[("named", "id", ("cast", O_X, ("i64",), []))],
+            returns=[("named", "id", ("cast", ONE_X, ("i64",), []))],
             junctions=[
                 (
                     "union",
-                    sb(
+                    select_body(
                         USERS,
                         alias="u",
                         returns=[("fref", "u", "id")],
@@ -1044,8 +1110,8 @@ QUERIES = [
     # ---- ctes
     (
         "cte_basic",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("table_id", "top"),
             alias="top",
             returns=[("fref", "top", "id"), ("fref", "top", "n")],
@@ -1055,7 +1121,7 @@ QUERIES = [
                     (
                         "top",
                         [("id", ("i64",)), ("n", None)],
-                        sel(USERS, new=True, returns=[U_ID, ("named", "n", U_NAME)], limit=("i64", 3)),
+                        inner_select(USERS, new=True, returns=[USERS_ID, ("named", "n", USERS_NAME)], limit=("i64", 3)),
                     )
                 ],
             ),
@@ -1063,8 +1129,8 @@ QUERIES = [
     ),
     (
         "cte_recursive",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("table_id", "nums"),
             alias="nums",
             returns=[("fref", "nums", "n")],
@@ -1074,13 +1140,13 @@ QUERIES = [
                     (
                         "nums",
                         [("n", ("i64",))],
-                        sel(
+                        inner_select(
                             EMPTY,
                             returns=[("named", "n", ("i64", 1))],
                             junctions=[
                                 (
                                     "union_all",
-                                    sb(
+                                    select_body(
                                         ("table_id", "nums"),
                                         alias="nums",
                                         returns=[("named", "n", ("bin", "plus", ("fref", "nums", "n"), ("i64", 1)))],
@@ -1096,8 +1162,8 @@ QUERIES = [
     ),
     (
         "cte_two",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("table_id", "a"),
             alias="a",
             returns=[("fref", "a", "x"), ("named", "y", ("fref", "b", "y"))],
@@ -1107,11 +1173,11 @@ QUERIES = [
             with_=(
                 False,
                 [
-                    ("a", [("x", None)], sel(ONE, new=True, returns=[O_X])),
+                    ("a", [("x", None)], inner_select(ONE, new=True, returns=[ONE_X])),
                     (
                         "b",
                         [("y", ("i32",))],
-                        sb(("table_id", "a"), alias="a", returns=[("named", "y", ("fref", "a", "x"))]),
+                        select_body(("table_id", "a"), alias="a", returns=[("named", "y", ("fref", "a", "x"))]),
                     ),
                 ],
             ),
@@ -1120,8 +1186,8 @@ QUERIES = [
     # ---- literals
     (
         "literals",
-        QV,
-        e_sel(
+        QUERY_VERSION,
+        empty_select(
             ("anyfloat", 1.5),
             ("anyfloat", 1e20),
             ("anyfloat", 0.00001),
@@ -1151,253 +1217,285 @@ QUERIES = [
             ("datetime", 0),
         ),
     ),
-    ("literals_null", QV, e_sel(("null", "i32"), ("null", "string"), ("null", "any_null"), ("null", "date"))),
-    ("literals_float_special", QV, e_sel(("f64", 1e-7), ("f32", 3.0), ("anyfloat", 123456789.0), ("f64", -2.5e300))),
-    ("literal_str_unicode", QV, e_sel(("str", "héllo 世"), ("str", "a\nb\tc"), ("str", 'q"uote'))),
+    (
+        "literals_null",
+        QUERY_VERSION,
+        empty_select(("null", "i32"), ("null", "string"), ("null", "any_null"), ("null", "date")),
+    ),
+    (
+        "literals_float_special",
+        QUERY_VERSION,
+        empty_select(("f64", 1e-7), ("f32", 3.0), ("anyfloat", 123456789.0), ("f64", -2.5e300)),
+    ),
+    ("literal_str_unicode", QUERY_VERSION, empty_select(("str", "héllo 世"), ("str", "a\nb\tc"), ("str", 'q"uote'))),
     # ---- operators
     (
         "binops_arith",
-        QV,
-        u_sel(
-            ("bin", "plus", U_POINTS, ("i64", 1)),
-            ("bin", "minus", U_POINTS, ("anyint", 1)),
-            ("bin", "multiply", U_SCORE, ("anyfloat", 2.0)),
-            ("bin", "divide", U_SCORE, ("f64", 3.0)),
-            ("bin", "int_divide", U_POINTS, ("anyint", 2)),
-            ("bin", "mod", U_POINTS, ("i64", 7)),
-            ("bin", "plus", U_SMALL, ("anyint", 1)),
-            ("bin", "plus", ("anyint", 1), U_SMALL),
-            ("bin", "plus", ("bin", "multiply", U_POINTS, ("i64", 2)), ("bin", "minus", U_POINTS, ("i64", 1))),
+        QUERY_VERSION,
+        users_select(
+            ("bin", "plus", USERS_POINTS, ("i64", 1)),
+            ("bin", "minus", USERS_POINTS, ("anyint", 1)),
+            ("bin", "multiply", USERS_SCORE, ("anyfloat", 2.0)),
+            ("bin", "divide", USERS_SCORE, ("f64", 3.0)),
+            ("bin", "int_divide", USERS_POINTS, ("anyint", 2)),
+            ("bin", "mod", USERS_POINTS, ("i64", 7)),
+            ("bin", "plus", USERS_SMALL, ("anyint", 1)),
+            ("bin", "plus", ("anyint", 1), USERS_SMALL),
+            ("bin", "plus", ("bin", "multiply", USERS_POINTS, ("i64", 2)), ("bin", "minus", USERS_POINTS, ("i64", 1))),
             ("bin", "plus", ("anyint", 1), ("anyfloat", 0.5)),
-            ("bin", "multiply", U_RATIO, U_SCORE),
-            ("bin", "plus", U_PRICE, ("decimal", "1.5")),
-            ("bin", "plus", U_PRICE, ("anyint", 1)),
-            ("bin", "plus", U_TINY, ("anyint", 1)),
-            ("bin", "plus", U_BIG, U_TINY),
-            ("bin", "plus", U_FLAG, ("anyint", 1)),
-            ("bin", "divide", U_POINTS, U_SMALL),
+            ("bin", "multiply", USERS_RATIO, USERS_SCORE),
+            ("bin", "plus", USERS_PRICE, ("decimal", "1.5")),
+            ("bin", "plus", USERS_PRICE, ("anyint", 1)),
+            ("bin", "plus", USERS_TINY, ("anyint", 1)),
+            ("bin", "plus", USERS_BIG, USERS_TINY),
+            ("bin", "plus", USERS_FLAG, ("anyint", 1)),
+            ("bin", "divide", USERS_POINTS, USERS_SMALL),
         ),
     ),
     (
         "binops_bitwise",
-        QV,
-        u_sel(
-            ("bin", "bitwise_and", U_POINTS, ("i64", 3)),
-            ("bin", "bitwise_or", U_POINTS, ("anyint", 4)),
-            ("bin", "bitwise_xor", U_POINTS, ("i64", 5)),
-            ("bin", "bitwise_shift_left", U_POINTS, ("anyint", 1)),
-            ("bin", "bitwise_shift_right", U_BIG, ("anyint", 2)),
-            ("prefix", "bitwise_not", U_POINTS),
-            ("prefix", "minus", U_SCORE),
+        QUERY_VERSION,
+        users_select(
+            ("bin", "bitwise_and", USERS_POINTS, ("i64", 3)),
+            ("bin", "bitwise_or", USERS_POINTS, ("anyint", 4)),
+            ("bin", "bitwise_xor", USERS_POINTS, ("i64", 5)),
+            ("bin", "bitwise_shift_left", USERS_POINTS, ("anyint", 1)),
+            ("bin", "bitwise_shift_right", USERS_BIG, ("anyint", 2)),
+            ("prefix", "bitwise_not", USERS_POINTS),
+            ("prefix", "minus", USERS_SCORE),
             ("prefix", "minus", ("anyint", 3)),
         ),
     ),
     (
         "binops_compare",
-        QV,
-        u_sel(
-            ("bin", "equals", U_POINTS, ("i64", 1)),
-            ("bin", "not_equals", U_NAME, ("str", "x")),
-            ("bin", "less_than", U_POINTS, ("anyint", 2)),
-            ("bin", "less_than_equal_to", U_SCORE, ("anyfloat", 2.5)),
-            ("bin", "greater_than", U_NICK, ("str", "m")),
-            ("bin", "greater_than_equal_to", U_SMALL, ("i16", 2)),
-            ("bin", "null_safe_equals", U_NICK, ("null", "string")),
-            ("bin", "is", U_NICK, ("null", "string")),
-            ("bin", "is_not", U_NICK, ("null", "string")),
-            ("bin", "is", U_FLAG, ("bool", True)),
-            ("bin", "is_not", U_FLAG, ("bool", False)),
-            ("bin", "like", U_NAME, ("str", "a%")),
-            ("bin", "regexp", U_NAME, ("str", "^a")),
-            ("bin", "not_regexp", U_NAME, ("str", "^b")),
-            ("bin", "equals", U_CREATED, ("timestamp", "2024-01-01 00:00:00")),
-            ("bin", "less_than", U_DAY, ("date", "2024-01-01")),
-            ("bin", "greater_than", U_AT, ("time", "10:00:00")),
-            ("bin", "equals", U_CREATED, ("datetime", 1700000000000000)),
-            ("bin", "equals", U_DATA, ("bytes", [0, 1])),
-            ("bin", "equals", U_PRICE, ("decimal", "3.25")),
+        QUERY_VERSION,
+        users_select(
+            ("bin", "equals", USERS_POINTS, ("i64", 1)),
+            ("bin", "not_equals", USERS_NAME, ("str", "x")),
+            ("bin", "less_than", USERS_POINTS, ("anyint", 2)),
+            ("bin", "less_than_equal_to", USERS_SCORE, ("anyfloat", 2.5)),
+            ("bin", "greater_than", USERS_NICK, ("str", "m")),
+            ("bin", "greater_than_equal_to", USERS_SMALL, ("i16", 2)),
+            ("bin", "null_safe_equals", USERS_NICK, ("null", "string")),
+            ("bin", "is", USERS_NICK, ("null", "string")),
+            ("bin", "is_not", USERS_NICK, ("null", "string")),
+            ("bin", "is", USERS_FLAG, ("bool", True)),
+            ("bin", "is_not", USERS_FLAG, ("bool", False)),
+            ("bin", "like", USERS_NAME, ("str", "a%")),
+            ("bin", "regexp", USERS_NAME, ("str", "^a")),
+            ("bin", "not_regexp", USERS_NAME, ("str", "^b")),
+            ("bin", "equals", USERS_CREATED, ("timestamp", "2024-01-01 00:00:00")),
+            ("bin", "less_than", USERS_DAY, ("date", "2024-01-01")),
+            ("bin", "greater_than", USERS_AT, ("time", "10:00:00")),
+            ("bin", "equals", USERS_CREATED, ("datetime", 1700000000000000)),
+            ("bin", "equals", USERS_DATA, ("bytes", [0, 1])),
+            ("bin", "equals", USERS_PRICE, ("decimal", "3.25")),
         ),
     ),
     (
         "binops_logic",
-        QV,
-        u_sel(
-            ("bin", "and", U_FLAG, ("bin", "equals", U_POINTS, ("anyint", 1))),
-            ("bin", "or", U_FLAG, ("bool", False)),
-            ("bin", "xor", U_FLAG, ("bool", True)),
-            ("prefix", "not", U_FLAG),
-            ("chain", "and", [U_FLAG, ("bool", True), ("bin", "less_than", U_ID, ("anyint", 3))]),
-            ("chain", "or", [U_FLAG]),
+        QUERY_VERSION,
+        users_select(
+            ("bin", "and", USERS_FLAG, ("bin", "equals", USERS_POINTS, ("anyint", 1))),
+            ("bin", "or", USERS_FLAG, ("bool", False)),
+            ("bin", "xor", USERS_FLAG, ("bool", True)),
+            ("prefix", "not", USERS_FLAG),
+            ("chain", "and", [USERS_FLAG, ("bool", True), ("bin", "less_than", USERS_ID, ("anyint", 3))]),
+            ("chain", "or", [USERS_FLAG]),
             ("chain", "and", []),
-            ("fn", "and", [U_FLAG, ("bool", True)]),
-            ("fn", "or", [U_FLAG, ("prefix", "not", U_FLAG)]),
+            ("fn", "and", [USERS_FLAG, ("bool", True)]),
+            ("fn", "or", [USERS_FLAG, ("prefix", "not", USERS_FLAG)]),
             ("fn", "and", []),
-            ("fn", "or", [U_FLAG]),
+            ("fn", "or", [USERS_FLAG]),
         ),
     ),
     (
         "in_lists",
-        QV,
-        u_sel(
-            ("bin", "in", U_ID, ("array", [("i64", 1), ("i64", 2)])),
-            ("bin", "not_in", U_NAME, ("array", [("str", "a")])),
-            ("bin", "in", U_ID, ("plist", "ids", [("i64",)])),
-            ("bin", "in", ("array", [U_ID, U_NAME]), ("plist", "pairs", [("i64",), ("str",)])),
-            ("bin", "in", U_ID, ("subsel", sel(POSTS, new=True, returns=[P_AUTHOR]))),
-            ("bin", "equals", ("array", [U_ID, U_POINTS]), ("array", [("i64", 1), ("anyint", 2)])),
+        QUERY_VERSION,
+        users_select(
+            ("bin", "in", USERS_ID, ("array", [("i64", 1), ("i64", 2)])),
+            ("bin", "not_in", USERS_NAME, ("array", [("str", "a")])),
+            ("bin", "in", USERS_ID, ("plist", "ids", [("i64",)])),
+            ("bin", "in", ("array", [USERS_ID, USERS_NAME]), ("plist", "pairs", [("i64",), ("str",)])),
+            ("bin", "in", USERS_ID, ("subsel", inner_select(POSTS, new=True, returns=[POSTS_AUTHOR]))),
+            ("bin", "equals", ("array", [USERS_ID, USERS_POINTS]), ("array", [("i64", 1), ("anyint", 2)])),
             (
                 "bin",
                 "in",
-                ("array", [U_ID, U_POINTS]),
+                ("array", [USERS_ID, USERS_POINTS]),
                 ("array", [("array", [("i64", 1), ("i64", 2)]), ("array", [("i64", 3), ("i64", 4)])]),
             ),
-            ("bin", "in", U_PRICE, ("plist", "prices", [("decimal",)])),
-            ("bin", "in", U_ID, ("plist", "ids", [("i64",)])),
+            ("bin", "in", USERS_PRICE, ("plist", "prices", [("decimal",)])),
+            ("bin", "in", USERS_ID, ("plist", "ids", [("i64",)])),
             ("fn", "in_field", "names", "users", "name"),
         ),
     ),
     (
         "between_like_case",
-        QV,
-        u_sel(
-            ("between", U_POINTS, False, ("anyint", 1), ("i64", 10)),
-            ("between", U_SCORE, True, p_("lo", "f64"), p_("hi", "f64")),
-            ("between", U_CREATED, False, ("timestamp", "2024-01-01 00:00:00"), ("timestamp", "2025-01-01 00:00:00")),
-            ("like", U_NAME, False, ("str", "a%"), None),
-            ("like", U_NICK, True, p_("pat", "str"), ("str", "!")),
+        QUERY_VERSION,
+        users_select(
+            ("between", USERS_POINTS, False, ("anyint", 1), ("i64", 10)),
+            ("between", USERS_SCORE, True, parameter("lo", "f64"), parameter("hi", "f64")),
+            (
+                "between",
+                USERS_CREATED,
+                False,
+                ("timestamp", "2024-01-01 00:00:00"),
+                ("timestamp", "2025-01-01 00:00:00"),
+            ),
+            ("like", USERS_NAME, False, ("str", "a%"), None),
+            ("like", USERS_NICK, True, parameter("pat", "str"), ("str", "!")),
             (
                 "case",
                 None,
-                [(U_FLAG, ("str", "y")), (("bin", "less_than", U_POINTS, ("anyint", 0)), ("str", "n"))],
+                [(USERS_FLAG, ("str", "y")), (("bin", "less_than", USERS_POINTS, ("anyint", 0)), ("str", "n"))],
                 ("str", "z"),
             ),
-            ("case", U_POINTS, [(("i64", 1), ("i32", 10)), (("anyint", 2), ("anyint", 20))], None),
-            ("case", None, [(U_FLAG, U_NICK)], ("null", "string")),
-            ("case", U_NAME, [(("str", "a"), U_SCORE)], ("anyint", 0)),
+            ("case", USERS_POINTS, [(("i64", 1), ("i32", 10)), (("anyint", 2), ("anyint", 20))], None),
+            ("case", None, [(USERS_FLAG, USERS_NICK)], ("null", "string")),
+            ("case", USERS_NAME, [(("str", "a"), USERS_SCORE)], ("anyint", 0)),
         ),
     ),
     (
         "casts",
-        QV,
-        u_sel(
-            ("cast", U_POINTS, ("str",), []),
-            ("cast", U_NAME, ("i64",), []),
-            ("cast", U_SCORE, ("decimal",), [10, 2]),
-            ("cast", U_NAME, ("str",), [20]),
-            ("cast", U_POINTS, ("f32",), []),
-            ("cast", U_POINTS, ("f64",), []),
-            ("cast", U_NAME, ("bytes",), [4]),
-            ("cast", U_NAME, ("datetime",), []),
-            ("cast", U_NAME, ("date",), []),
-            ("cast", U_NAME, ("time",), []),
-            ("cast", U_NICK, ("i64", "opt"), []),
-            ("cast", U_FLAG, ("i64",), []),
-            ("cast", U_CREATED, ("datetime",), [3]),
+        QUERY_VERSION,
+        users_select(
+            ("cast", USERS_POINTS, ("str",), []),
+            ("cast", USERS_NAME, ("i64",), []),
+            ("cast", USERS_SCORE, ("decimal",), [10, 2]),
+            ("cast", USERS_NAME, ("str",), [20]),
+            ("cast", USERS_POINTS, ("f32",), []),
+            ("cast", USERS_POINTS, ("f64",), []),
+            ("cast", USERS_NAME, ("bytes",), [4]),
+            ("cast", USERS_NAME, ("datetime",), []),
+            ("cast", USERS_NAME, ("date",), []),
+            ("cast", USERS_NAME, ("time",), []),
+            ("cast", USERS_NICK, ("i64", "opt"), []),
+            ("cast", USERS_FLAG, ("i64",), []),
+            ("cast", USERS_CREATED, ("datetime",), [3]),
         ),
     ),
     (
         "misc_exprs",
-        QV,
-        u_sel(
-            ("collate", U_NAME, "utf8mb4_bin"),
-            ("paren", ("bin", "plus", U_POINTS, ("i64", 1))),
-            ("extract", "year", U_CREATED),
-            ("extract", "day", U_DAY),
-            ("bin", "plus", U_CREATED, ("interval", ("anyint", 1), "day")),
-            ("bin", "minus", U_DAY, ("interval", p_("days", "i32"), "month")),
-            ("trim", None, None, U_NAME),
-            ("trim", "both", ("str", "x"), U_NAME),
-            ("trim", "leading", None, U_NICK),
-            ("trim", "trailing", ("str", " "), U_NAME),
-            ("exists", sel(POSTS, new=True, returns=[P_ID], where=("bin", "equals", P_AUTHOR, U_ID))),
-            ("subsel", sel(POSTS, new=True, returns=[("fn", "max", P_LIKES)], where=("bin", "equals", P_AUTHOR, U_ID))),
+        QUERY_VERSION,
+        users_select(
+            ("collate", USERS_NAME, "utf8mb4_bin"),
+            ("paren", ("bin", "plus", USERS_POINTS, ("i64", 1))),
+            ("extract", "year", USERS_CREATED),
+            ("extract", "day", USERS_DAY),
+            ("bin", "plus", USERS_CREATED, ("interval", ("anyint", 1), "day")),
+            ("bin", "minus", USERS_DAY, ("interval", parameter("days", "i32"), "month")),
+            ("trim", None, None, USERS_NAME),
+            ("trim", "both", ("str", "x"), USERS_NAME),
+            ("trim", "leading", None, USERS_NICK),
+            ("trim", "trailing", ("str", " "), USERS_NAME),
+            (
+                "exists",
+                inner_select(POSTS, new=True, returns=[POSTS_ID], where=("bin", "equals", POSTS_AUTHOR, USERS_ID)),
+            ),
+            (
+                "subsel",
+                inner_select(
+                    POSTS,
+                    new=True,
+                    returns=[("fn", "max", POSTS_LIKES)],
+                    where=("bin", "equals", POSTS_AUTHOR, USERS_ID),
+                ),
+            ),
             ("call", "uuid", [], ("str",), False),
-            ("call", "char_length", [U_NAME], ("i64", "opt"), True),
+            ("call", "char_length", [USERS_NAME], ("i64", "opt"), True),
         ),
     ),
     (
         "group_concat",
-        QV,
-        u_sel(
-            ("group_concat", False, [U_NAME], [], None, None),
-            ("group_concat", True, [U_NAME, U_NICK], [(U_ID, "desc"), (U_NAME, "asc")], ", ", ("anyint", 3)),
-            ("group_concat", False, [U_NAME], [], "a'b\\c", None),
-            ("group_concat", False, [U_POINTS], [], "", p_("gl", "i64")),
+        QUERY_VERSION,
+        users_select(
+            ("group_concat", False, [USERS_NAME], [], None, None),
+            (
+                "group_concat",
+                True,
+                [USERS_NAME, USERS_NICK],
+                [(USERS_ID, "desc"), (USERS_NAME, "asc")],
+                ", ",
+                ("anyint", 3),
+            ),
+            ("group_concat", False, [USERS_NAME], [], "a'b\\c", None),
+            ("group_concat", False, [USERS_POINTS], [], "", parameter("gl", "i64")),
         ),
     ),
     # ---- helpers
     (
         "fns_aggregate",
-        QV,
-        u_sel(
-            ("fn", "avg", U_POINTS),
-            ("fn", "avg", U_SCORE),
-            ("fn", "sum", U_SMALL),
-            ("fn", "sum", U_SCORE),
-            ("fn", "sum", U_PRICE),
-            ("fn", "sum", U_BIG),
-            ("fn", "max", U_NAME),
-            ("fn", "min", U_CREATED),
-            ("fn", "count", U_ID),
+        QUERY_VERSION,
+        users_select(
+            ("fn", "avg", USERS_POINTS),
+            ("fn", "avg", USERS_SCORE),
+            ("fn", "sum", USERS_SMALL),
+            ("fn", "sum", USERS_SCORE),
+            ("fn", "sum", USERS_PRICE),
+            ("fn", "sum", USERS_BIG),
+            ("fn", "max", USERS_NAME),
+            ("fn", "min", USERS_CREATED),
+            ("fn", "count", USERS_ID),
             ("fn", "count", ("star",)),
-            ("fn", "count_distinct", U_NAME),
-            ("fn", "avg", U_PRICE),
+            ("fn", "count_distinct", USERS_NAME),
+            ("fn", "avg", USERS_PRICE),
         ),
     ),
     (
         "fns_scalar",
-        QV,
-        u_sel(
-            ("fn", "coalesce", [U_NICK, U_NAME]),
-            ("fn", "coalesce", [U_NICK, ("null", "string")]),
-            ("fn", "nullif", U_NAME, ("str", "")),
-            ("fn", "str_to_str", "lower", U_NAME),
-            ("fn", "str_to_str", "upper", U_NICK),
-            ("fn", "length", U_NAME),
-            ("fn", "length", U_DATA),
-            ("fn", "abs", U_POINTS),
-            ("fn", "abs", U_RATIO),
-            ("fn", "abs", U_PRICE),
-            ("fn", "if", U_FLAG, U_POINTS, ("anyint", 0)),
-            ("fn", "if", U_FLAG, U_NICK, U_NAME),
-            ("fn", "mod", [U_POINTS, ("anyint", 3)]),
-            ("fn", "mod", [U_SCORE, ("anyfloat", 1.5)]),
-            ("fn", "greatest_least", "greatest", [U_POINTS, U_SMALL, ("anyint", 3)]),
-            ("fn", "greatest_least", "least", [U_NAME, U_NICK]),
-            ("fn", "same_as_first", "round", [U_SCORE, ("anyint", 2)]),
+        QUERY_VERSION,
+        users_select(
+            ("fn", "coalesce", [USERS_NICK, USERS_NAME]),
+            ("fn", "coalesce", [USERS_NICK, ("null", "string")]),
+            ("fn", "nullif", USERS_NAME, ("str", "")),
+            ("fn", "str_to_str", "lower", USERS_NAME),
+            ("fn", "str_to_str", "upper", USERS_NICK),
+            ("fn", "length", USERS_NAME),
+            ("fn", "length", USERS_DATA),
+            ("fn", "abs", USERS_POINTS),
+            ("fn", "abs", USERS_RATIO),
+            ("fn", "abs", USERS_PRICE),
+            ("fn", "if", USERS_FLAG, USERS_POINTS, ("anyint", 0)),
+            ("fn", "if", USERS_FLAG, USERS_NICK, USERS_NAME),
+            ("fn", "mod", [USERS_POINTS, ("anyint", 3)]),
+            ("fn", "mod", [USERS_SCORE, ("anyfloat", 1.5)]),
+            ("fn", "greatest_least", "greatest", [USERS_POINTS, USERS_SMALL, ("anyint", 3)]),
+            ("fn", "greatest_least", "least", [USERS_NAME, USERS_NICK]),
+            ("fn", "same_as_first", "round", [USERS_SCORE, ("anyint", 2)]),
         ),
     ),
     (
         "fns_fixed_string",
-        QV,
-        u_sel(
+        QUERY_VERSION,
+        users_select(
             ("fn", "fixed", "rand", [], "f64", "never"),
-            ("fn", "fixed", "char_length", [U_NICK], "i64", "any_arg"),
-            ("fn", "fixed", "inet_aton", [U_NAME], "u32", "always"),
-            ("fn", "fixed", "ascii", [U_NICK, U_NAME], "i32", "first_arg"),
-            ("fn", "fixed", "str_to_date", [U_NAME, ("str", "%Y")], "date", "any_arg_or_parsed"),
-            ("fn", "string", "concat", [U_NAME, U_NICK], "any_arg"),
-            ("fn", "string", "replace", [U_NAME, ("str", "a"), ("str", "b")], "never"),
-            ("fn", "string", "substring", [U_NICK, ("anyint", 1), ("anyint", 2)], "first_arg"),
+            ("fn", "fixed", "char_length", [USERS_NICK], "i64", "any_arg"),
+            ("fn", "fixed", "inet_aton", [USERS_NAME], "u32", "always"),
+            ("fn", "fixed", "ascii", [USERS_NICK, USERS_NAME], "i32", "first_arg"),
+            ("fn", "fixed", "str_to_date", [USERS_NAME, ("str", "%Y")], "date", "any_arg_or_parsed"),
+            ("fn", "string", "concat", [USERS_NAME, USERS_NICK], "any_arg"),
+            ("fn", "string", "replace", [USERS_NAME, ("str", "a"), ("str", "b")], "never"),
+            ("fn", "string", "substring", [USERS_NICK, ("anyint", 1), ("anyint", 2)], "first_arg"),
         ),
     ),
     (
         "fns_date",
-        QV,
-        u_sel(
-            ("fn", "date_add", "date_add", [U_CREATED, ("interval", ("anyint", 1), "day")]),
-            ("fn", "date_add", "date_sub", [U_DAY, ("interval", ("anyint", 2), "month")]),
-            ("fn", "date_add", "adddate", [U_CREATED, ("interval", ("anyint", 3), "hour")]),
+        QUERY_VERSION,
+        users_select(
+            ("fn", "date_add", "date_add", [USERS_CREATED, ("interval", ("anyint", 1), "day")]),
+            ("fn", "date_add", "date_sub", [USERS_DAY, ("interval", ("anyint", 2), "month")]),
+            ("fn", "date_add", "adddate", [USERS_CREATED, ("interval", ("anyint", 3), "hour")]),
             ("fn", "date_add", "date_add", [("date", "2024-01-01"), ("interval", ("anyint", 1), "week")]),
         ),
     ),
     (
         "param_helpers",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             where=(
                 "fn",
                 "and",
@@ -1407,91 +1505,102 @@ QUERIES = [
                     ("fn", "gte_field", "p2", "users", "points"),
                     ("fn", "lt_field", "s1", "users", "score"),
                     ("fn", "lte_field", "s2", "users", "score"),
-                    ("bin", "equals", U_NICK, ("fn", "field_param", "nick", "users", "nick")),
+                    ("bin", "equals", USERS_NICK, ("fn", "field_param", "nick", "users", "nick")),
                 ],
             ),
         ),
     ),
     (
         "params_types",
-        QV,
-        e_sel(
-            p_("a", "bool"),
-            p_("b", "bytes"),
-            p_("c", "date"),
-            p_("d", "datetime"),
-            p_("e", "decimal"),
-            p_("f", "f32"),
-            p_("g", "f64"),
-            p_("h", "i8"),
-            p_("i", "i16"),
-            p_("j", "i32"),
-            p_("k", "i64"),
-            p_("l", "str"),
-            p_("m", "time"),
-            p_("n", "u8"),
-            p_("o", "u16"),
-            p_("p", "u32"),
-            p_("q", "u64"),
-            p_("r", "i64", "opt"),
-            p_("s", "decimal", "opt"),
+        QUERY_VERSION,
+        empty_select(
+            parameter("a", "bool"),
+            parameter("b", "bytes"),
+            parameter("c", "date"),
+            parameter("d", "datetime"),
+            parameter("e", "decimal"),
+            parameter("f", "f32"),
+            parameter("g", "f64"),
+            parameter("h", "i8"),
+            parameter("i", "i16"),
+            parameter("j", "i32"),
+            parameter("k", "i64"),
+            parameter("l", "str"),
+            parameter("m", "time"),
+            parameter("n", "u8"),
+            parameter("o", "u16"),
+            parameter("p", "u32"),
+            parameter("q", "u64"),
+            parameter("r", "i64", "opt"),
+            parameter("s", "decimal", "opt"),
         ),
     ),
     (
         "params_reused",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
-            where=("bin", "or", ("bin", "equals", U_ID, p_("x", "i64")), ("bin", "equals", U_POINTS, p_("x", "i64"))),
+            returns=[USERS_ID],
+            where=(
+                "bin",
+                "or",
+                ("bin", "equals", USERS_ID, parameter("x", "i64")),
+                ("bin", "equals", USERS_POINTS, parameter("x", "i64")),
+            ),
         ),
     ),
     (
         "params_list_reused",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             where=(
                 "bin",
                 "or",
-                ("bin", "in", U_ID, ("plist", "ids", [("i64",)])),
-                ("bin", "in", U_POINTS, ("plist", "ids", [("i64",)])),
+                ("bin", "in", USERS_ID, ("plist", "ids", [("i64",)])),
+                ("bin", "in", USERS_POINTS, ("plist", "ids", [("i64",)])),
             ),
         ),
     ),
     # ---- inserts
     (
         "insert_basic",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
-            [("author", ("i64", 1)), ("title", p_("title", "str")), ("likes", ("null", "i32"))],
+            [("author", ("i64", 1)), ("title", parameter("title", "str")), ("likes", ("null", "i32"))],
             {},
             "none",
         ),
     ),
     (
         "insert_set_field",
-        QV,
+        QUERY_VERSION,
         ("insert", "posts", [("set_field", "a", "author"), ("set_field", "t", "title")], {}, "none"),
     ),
     (
         "insert_returning",
-        QV,
-        ("insert", "posts", [("author", ("i64", 1)), ("title", ("str", "x"))], {"returns": [P_ID, P_TITLE]}, "one"),
+        QUERY_VERSION,
+        (
+            "insert",
+            "posts",
+            [("author", ("i64", 1)), ("title", ("str", "x"))],
+            {"returns": [POSTS_ID, POSTS_TITLE]},
+            "one",
+        ),
     ),
     (
         "insert_ignore",
-        QV,
+        QUERY_VERSION,
         ("insert", "posts", [("author", ("i64", 1)), ("title", ("str", "x"))], {"ignore": True}, "none"),
     ),
     (
         "insert_replace",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
@@ -1502,15 +1611,15 @@ QUERIES = [
     ),
     (
         "insert_dku",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
-            [("author", ("i64", 1)), ("title", p_("t", "str")), ("likes", ("i32", 1))],
+            [("author", ("i64", 1)), ("title", parameter("t", "str")), ("likes", ("i32", 1))],
             {
                 "dku": [
-                    ("likes", ("bin", "plus", P_LIKES, ("fn", "values", P_LIKES))),
-                    ("author", ("fn", "values", P_AUTHOR)),
+                    ("likes", ("bin", "plus", POSTS_LIKES, ("fn", "values", POSTS_LIKES))),
+                    ("author", ("fn", "values", POSTS_AUTHOR)),
                 ]
             },
             "none",
@@ -1518,40 +1627,45 @@ QUERIES = [
     ),
     (
         "insert_rows",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
             [],
-            {"rows": (["author", "title"], [[("i64", 1), ("str", "a")], [p_("a2", "i64"), p_("t2", "str")]])},
+            {
+                "rows": (
+                    ["author", "title"],
+                    [[("i64", 1), ("str", "a")], [parameter("a2", "i64"), parameter("t2", "str")]],
+                )
+            },
             "none",
         ),
     ),
     (
         "insert_select",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
             [],
-            {"select": (["author", "title"], sel(USERS, new=True, returns=[U_ID, U_NAME]))},
+            {"select": (["author", "title"], inner_select(USERS, new=True, returns=[USERS_ID, USERS_NAME]))},
             "none",
         ),
     ),
     (
         "insert_named_res",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
             [("author", ("i64", 1)), ("title", ("str", "x"))],
-            {"returns": [P_ID, P_AUTHOR], "res_name": "NewPost"},
+            {"returns": [POSTS_ID, POSTS_AUTHOR], "res_name": "NewPost"},
             "one",
         ),
     ),
     (
         "insert_values_types",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "users",
@@ -1575,17 +1689,17 @@ QUERIES = [
     # ---- updates
     (
         "update_basic",
-        QV,
+        QUERY_VERSION,
         (
             "update",
             "users",
-            [("points", ("bin", "plus", U_POINTS, ("i64", 1))), ("nick", p_("nick", "str", "opt"))],
+            [("points", ("bin", "plus", USERS_POINTS, ("i64", 1))), ("nick", parameter("nick", "str", "opt"))],
             {"where": ("fn", "eq_field", "id", "users", "id")},
         ),
     ),
     (
         "update_alias_order_limit",
-        QV,
+        QUERY_VERSION,
         (
             "update",
             "users",
@@ -1600,35 +1714,39 @@ QUERIES = [
     ),
     (
         "update_join",
-        QV,
+        QUERY_VERSION,
         (
             "update",
             "posts",
             [("title", ("fref", "u", "name"))],
             {
-                "joins": [("inner", USERS, "u", ("on", ("bin", "equals", ("fref", "u", "id"), P_AUTHOR)))],
+                "joins": [("inner", USERS, "u", ("on", ("bin", "equals", ("fref", "u", "id"), POSTS_AUTHOR)))],
                 "where": ("bin", "greater_than", ("fref", "u", "points"), ("anyint", 3)),
             },
         ),
     ),
-    ("update_set_field", QV, ("update", "users", [("set_field", "nm", "name")], {})),
+    ("update_set_field", QUERY_VERSION, ("update", "users", [("set_field", "nm", "name")], {})),
     # ---- deletes
-    ("delete_basic", QV, ("delete", "users", {"where": ("fn", "eq_field", "id", "users", "id")}, "none")),
-    ("delete_all", QV, ("delete", "one", {}, "none")),
+    ("delete_basic", QUERY_VERSION, ("delete", "users", {"where": ("fn", "eq_field", "id", "users", "id")}, "none")),
+    ("delete_all", QUERY_VERSION, ("delete", "one", {}, "none")),
     (
         "delete_returning",
-        QV,
+        QUERY_VERSION,
         (
             "delete",
             "users",
-            {"where": ("bin", "less_than", U_POINTS, ("anyint", 0)), "returns": [U_ID, U_NAME]},
+            {"where": ("bin", "less_than", USERS_POINTS, ("anyint", 0)), "returns": [USERS_ID, USERS_NAME]},
             "many",
         ),
     ),
-    ("delete_order_limit", QV, ("delete", "users", {"order": [(U_POINTS, "asc")], "limit": ("i64", 3)}, "none")),
+    (
+        "delete_order_limit",
+        QUERY_VERSION,
+        ("delete", "users", {"order": [(USERS_POINTS, "asc")], "limit": ("i64", 3)}, "none"),
+    ),
     (
         "delete_join_targets",
-        QV,
+        QUERY_VERSION,
         (
             "delete",
             "posts",
@@ -1645,222 +1763,320 @@ QUERIES = [
     ),
     (
         "delete_alias",
-        QV,
+        QUERY_VERSION,
         ("delete", "users", {"alias": "x", "where": ("bin", "equals", ("fref", "x", "id"), ("i64", 1))}, "none"),
     ),
     # ---- statements as bodies
     (
         "cte_insert_body",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ONE,
             new=True,
-            returns=[O_X],
-            with_=(False, [("ins", [("x", None)], ("insert", "one", [("x", ("i32", 1))], {"returns": [O_X]}, "none"))]),
+            returns=[ONE_X],
+            with_=(
+                False,
+                [("ins", [("x", None)], ("insert", "one", [("x", ("i32", 1))], {"returns": [ONE_X]}, "none"))],
+            ),
         ),
     ),
     # ---- errors
-    ("err_no_returns", QV, q_sel(USERS, new=True)),
-    ("err_unknown_table", QV, q_sel(("table_id", "nope"), alias="n", returns=[("fref", "nope", "x")])),
-    ("err_unknown_field", QV, q_sel(USERS, new=True, returns=[("fref", "users", "nope")])),
-    ("err_ambiguous_field", QV, q_sel(ONE, alias="a", returns=[("fref", "", "x")], joins=[("inner", ONE, "b", None)])),
-    ("err_where_not_bool", QV, q_sel(USERS, new=True, returns=[U_ID], where=U_NAME)),
-    ("err_having_not_bool", QV, q_sel(USERS, new=True, returns=[U_ID], group=[U_ID], having=("str", "x"))),
-    ("err_type_mismatch", QV, u_sel(("bin", "equals", U_POINTS, U_NAME))),
-    ("err_arith_string", QV, u_sel(("bin", "plus", U_NAME, ("anyint", 1)))),
-    ("err_not_number", QV, u_sel(("prefix", "minus", U_NAME))),
-    ("err_not_bool", QV, u_sel(("prefix", "not", U_NAME))),
-    ("err_and_not_bool", QV, u_sel(("bin", "and", U_NAME, U_FLAG))),
-    ("err_array_outside", QV, u_sel(("array", [("i64", 1)]))),
-    ("err_array_empty", QV, u_sel(("bin", "in", U_ID, ("array", [])))),
-    ("err_plist_outside", QV, u_sel(("bin", "equals", U_ID, ("plist", "ids", [("i64",)])))),
-    ("err_plist_empty", QV, u_sel(("bin", "in", U_ID, ("plist", "ids", [])))),
+    ("err_no_returns", QUERY_VERSION, query_select(USERS, new=True)),
+    (
+        "err_unknown_table",
+        QUERY_VERSION,
+        query_select(("table_id", "nope"), alias="n", returns=[("fref", "nope", "x")]),
+    ),
+    ("err_unknown_field", QUERY_VERSION, query_select(USERS, new=True, returns=[("fref", "users", "nope")])),
+    (
+        "err_ambiguous_field",
+        QUERY_VERSION,
+        query_select(ONE, alias="a", returns=[("fref", "", "x")], joins=[("inner", ONE, "b", None)]),
+    ),
+    ("err_where_not_bool", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], where=USERS_NAME)),
+    (
+        "err_having_not_bool",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], group=[USERS_ID], having=("str", "x")),
+    ),
+    ("err_type_mismatch", QUERY_VERSION, users_select(("bin", "equals", USERS_POINTS, USERS_NAME))),
+    ("err_arith_string", QUERY_VERSION, users_select(("bin", "plus", USERS_NAME, ("anyint", 1)))),
+    ("err_not_number", QUERY_VERSION, users_select(("prefix", "minus", USERS_NAME))),
+    ("err_not_bool", QUERY_VERSION, users_select(("prefix", "not", USERS_NAME))),
+    ("err_and_not_bool", QUERY_VERSION, users_select(("bin", "and", USERS_NAME, USERS_FLAG))),
+    ("err_array_outside", QUERY_VERSION, users_select(("array", [("i64", 1)]))),
+    ("err_array_empty", QUERY_VERSION, users_select(("bin", "in", USERS_ID, ("array", [])))),
+    ("err_plist_outside", QUERY_VERSION, users_select(("bin", "equals", USERS_ID, ("plist", "ids", [("i64",)])))),
+    ("err_plist_empty", QUERY_VERSION, users_select(("bin", "in", USERS_ID, ("plist", "ids", [])))),
     (
         "err_param_types",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
-            where=("bin", "and", ("bin", "equals", U_ID, p_("x", "i64")), ("bin", "equals", U_NAME, p_("x", "str"))),
+            returns=[USERS_ID],
+            where=(
+                "bin",
+                "and",
+                ("bin", "equals", USERS_ID, parameter("x", "i64")),
+                ("bin", "equals", USERS_NAME, parameter("x", "str")),
+            ),
         ),
     ),
     (
         "err_param_list_and_single",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             where=(
                 "bin",
                 "and",
-                ("bin", "in", U_ID, ("plist", "x", [("i64",)])),
-                ("bin", "equals", U_ID, p_("x", "i64")),
+                ("bin", "in", USERS_ID, ("plist", "x", [("i64",)])),
+                ("bin", "equals", USERS_ID, parameter("x", "i64")),
             ),
         ),
     ),
     (
         "err_param_single_and_list",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             where=(
                 "bin",
                 "and",
-                ("bin", "equals", U_ID, p_("x", "i64")),
-                ("bin", "in", U_ID, ("plist", "x", [("i64",)])),
+                ("bin", "equals", USERS_ID, parameter("x", "i64")),
+                ("bin", "in", USERS_ID, ("plist", "x", [("i64",)])),
             ),
         ),
     ),
     (
         "err_param_list_types",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             USERS,
             new=True,
-            returns=[U_ID],
+            returns=[USERS_ID],
             where=(
                 "bin",
                 "and",
-                ("bin", "in", U_ID, ("plist", "x", [("i64",)])),
-                ("bin", "in", U_NAME, ("plist", "x", [("str",)])),
+                ("bin", "in", USERS_ID, ("plist", "x", [("i64",)])),
+                ("bin", "in", USERS_NAME, ("plist", "x", [("str",)])),
             ),
         ),
     ),
-    ("err_limit_type", QV, q_sel(USERS, new=True, returns=[U_ID], limit=("str", "x"))),
-    ("limit_negative", QV, q_sel(USERS, new=True, returns=[U_ID], limit=("anyint", -1))),
-    ("err_limit_expr", QV, q_sel(USERS, new=True, returns=[U_ID], limit=("bin", "plus", ("i64", 1), ("i64", 2)))),
-    ("err_offset_type", QV, q_sel(USERS, new=True, returns=[U_ID], limit=("i64", 1), offset=("f64", 1.0))),
-    ("err_fetch_and_limit", QV, q_sel(USERS, new=True, returns=[U_ID], limit=("i64", 1), fetch=(("i64", 1), False))),
-    ("err_fetch_ties_no_order", QV, q_sel(USERS, new=True, returns=[U_ID], fetch=(("i64", 1), True))),
-    ("err_first_with_source", QV, q_sel(USERS, new=True, returns=[U_ID], first=sel(USERS, new=True, returns=[U_ID]))),
+    ("err_limit_type", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], limit=("str", "x"))),
+    ("limit_negative", QUERY_VERSION, query_select(USERS, new=True, returns=[USERS_ID], limit=("anyint", -1))),
+    (
+        "err_limit_expr",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], limit=("bin", "plus", ("i64", 1), ("i64", 2))),
+    ),
+    (
+        "err_offset_type",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], limit=("i64", 1), offset=("f64", 1.0)),
+    ),
+    (
+        "err_fetch_and_limit",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], limit=("i64", 1), fetch=(("i64", 1), False)),
+    ),
+    (
+        "err_fetch_ties_no_order",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], fetch=(("i64", 1), True)),
+    ),
+    (
+        "err_first_with_source",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID], first=inner_select(USERS, new=True, returns=[USERS_ID])),
+    ),
     (
         "err_junction_mismatch",
-        QV,
-        q_sel(USERS, new=True, returns=[U_ID], junctions=[("union", sel(USERS, new=True, returns=[U_NAME]))]),
+        QUERY_VERSION,
+        query_select(
+            USERS,
+            new=True,
+            returns=[USERS_ID],
+            junctions=[("union", inner_select(USERS, new=True, returns=[USERS_NAME]))],
+        ),
     ),
     (
         "err_junction_width",
-        QV,
-        q_sel(USERS, new=True, returns=[U_ID], junctions=[("union", sel(USERS, new=True, returns=[U_ID, U_NAME]))]),
+        QUERY_VERSION,
+        query_select(
+            USERS,
+            new=True,
+            returns=[USERS_ID],
+            junctions=[("union", inner_select(USERS, new=True, returns=[USERS_ID, USERS_NAME]))],
+        ),
     ),
-    ("err_result_no_name", QV, q_sel(USERS, new=True, returns=[U_ID, ("expr", ("bin", "plus", U_POINTS, ("i64", 1)))])),
-    ("err_result_dup_name", QV, q_sel(USERS, new=True, returns=[U_ID, ("named", "id", U_POINTS)])),
-    ("err_result_named_res_empty", QV, q_sel(USERS, new=True, returns=[("expr", ("i64", 1))], res_name="R")),
-    ("err_subsel_no_alias", QV, q_sel(("subsel", sel(USERS, new=True, returns=[U_ID])), returns=[("fref", "", "id")])),
-    ("err_unnest_no_alias", QV, q_sel(("unnest", "ids", [("i64",)], False, []), returns=[("fref", "", "ids")])),
+    (
+        "err_result_no_name",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID, ("expr", ("bin", "plus", USERS_POINTS, ("i64", 1)))]),
+    ),
+    (
+        "err_result_dup_name",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[USERS_ID, ("named", "id", USERS_POINTS)]),
+    ),
+    (
+        "err_result_named_res_empty",
+        QUERY_VERSION,
+        query_select(USERS, new=True, returns=[("expr", ("i64", 1))], res_name="R"),
+    ),
+    (
+        "err_subsel_no_alias",
+        QUERY_VERSION,
+        query_select(("subsel", inner_select(USERS, new=True, returns=[USERS_ID])), returns=[("fref", "", "id")]),
+    ),
+    (
+        "err_unnest_no_alias",
+        QUERY_VERSION,
+        query_select(("unnest", "ids", [("i64",)], False, []), returns=[("fref", "", "ids")]),
+    ),
     (
         "err_unnest_columns",
-        QV,
-        q_sel(("unnest", "ids", [("i64",)], False, ["a", "b"]), alias="u", returns=[("fref", "u", "a")]),
+        QUERY_VERSION,
+        query_select(("unnest", "ids", [("i64",)], False, ["a", "b"]), alias="u", returns=[("fref", "u", "a")]),
     ),
     (
         "err_unnest_dup_columns",
-        QV,
-        q_sel(("unnest", "ids", [("i64",), ("str",)], False, ["a", "a"]), alias="u", returns=[("fref", "u", "a")]),
+        QUERY_VERSION,
+        query_select(
+            ("unnest", "ids", [("i64",), ("str",)], False, ["a", "a"]), alias="u", returns=[("fref", "u", "a")]
+        ),
     ),
     (
         "err_join_using_missing",
-        QV,
-        q_sel(ONE, alias="a", returns=[("fref", "a", "x")], joins=[("inner", POSTS, "b", ("using", ["x"]))]),
+        QUERY_VERSION,
+        query_select(ONE, alias="a", returns=[("fref", "a", "x")], joins=[("inner", POSTS, "b", ("using", ["x"]))]),
     ),
     (
         "err_join_on_not_bool",
-        QV,
-        q_sel(ONE, alias="a", returns=[("fref", "a", "x")], joins=[("inner", ONE, "b", ("on", ("str", "x")))]),
+        QUERY_VERSION,
+        query_select(ONE, alias="a", returns=[("fref", "a", "x")], joins=[("inner", ONE, "b", ("on", ("str", "x")))]),
     ),
     (
         "err_cte_type",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("table_id", "c"),
             alias="c",
             returns=[("fref", "c", "v")],
-            with_=(False, [("c", [("v", ("str",))], sel(ONE, new=True, returns=[O_X]))]),
+            with_=(False, [("c", [("v", ("str",))], inner_select(ONE, new=True, returns=[ONE_X]))]),
         ),
     ),
     (
         "err_cte_columns",
-        QV,
-        q_sel(
+        QUERY_VERSION,
+        query_select(
             ("table_id", "c"),
             alias="c",
             returns=[("fref", "c", "v")],
-            with_=(False, [("c", [("v", None), ("w", None)], sel(ONE, new=True, returns=[O_X]))]),
+            with_=(False, [("c", [("v", None), ("w", None)], inner_select(ONE, new=True, returns=[ONE_X]))]),
         ),
     ),
-    ("err_case_mismatch", QV, u_sel(("case", None, [(U_FLAG, ("str", "y"))], ("anyint", 1)))),
-    ("err_case_cond", QV, u_sel(("case", None, [(U_NAME, ("str", "y"))], None))),
-    ("err_between_types", QV, u_sel(("between", U_POINTS, False, ("str", "a"), ("anyint", 3)))),
-    ("err_like_type", QV, u_sel(("like", U_POINTS, False, ("str", "a%"), None))),
-    ("err_cast_args", QV, u_sel(("cast", U_POINTS, ("i64",), [3]))),
-    ("err_cast_decimal_args", QV, u_sel(("cast", U_POINTS, ("decimal",), [1, 2, 3]))),
-    ("unchecked_extract_unit", QV, u_sel(("extract", "fortnight", U_CREATED))),
-    ("unchecked_extract_type", QV, u_sel(("extract", "year", U_NAME))),
-    ("err_interval_outside", QV, u_sel(("interval", ("anyint", 1), "day"))),
-    ("unchecked_interval_unit", QV, u_sel(("bin", "plus", U_CREATED, ("interval", ("anyint", 1), "eon")))),
-    ("unchecked_trim_type", QV, u_sel(("trim", None, None, U_POINTS))),
-    ("unchecked_window_unknown", QV, u_sel(("window", ("fn", "rank"), ("named", "nope")))),
+    ("err_case_mismatch", QUERY_VERSION, users_select(("case", None, [(USERS_FLAG, ("str", "y"))], ("anyint", 1)))),
+    ("err_case_cond", QUERY_VERSION, users_select(("case", None, [(USERS_NAME, ("str", "y"))], None))),
+    ("err_between_types", QUERY_VERSION, users_select(("between", USERS_POINTS, False, ("str", "a"), ("anyint", 3)))),
+    ("err_like_type", QUERY_VERSION, users_select(("like", USERS_POINTS, False, ("str", "a%"), None))),
+    ("err_cast_args", QUERY_VERSION, users_select(("cast", USERS_POINTS, ("i64",), [3]))),
+    ("err_cast_decimal_args", QUERY_VERSION, users_select(("cast", USERS_POINTS, ("decimal",), [1, 2, 3]))),
+    ("unchecked_extract_unit", QUERY_VERSION, users_select(("extract", "fortnight", USERS_CREATED))),
+    ("unchecked_extract_type", QUERY_VERSION, users_select(("extract", "year", USERS_NAME))),
+    ("err_interval_outside", QUERY_VERSION, users_select(("interval", ("anyint", 1), "day"))),
+    (
+        "unchecked_interval_unit",
+        QUERY_VERSION,
+        users_select(("bin", "plus", USERS_CREATED, ("interval", ("anyint", 1), "eon"))),
+    ),
+    ("unchecked_trim_type", QUERY_VERSION, users_select(("trim", None, None, USERS_POINTS))),
+    ("unchecked_window_unknown", QUERY_VERSION, users_select(("window", ("fn", "rank"), ("named", "nope")))),
     (
         "unchecked_window_frame_type",
-        QV,
-        u_sel(
-            ("window", ("fn", "rank"), ("spec", None, [], [(U_ID, "asc")], ("rows", ("preceding", ("str", "x")), None)))
+        QUERY_VERSION,
+        users_select(
+            (
+                "window",
+                ("fn", "rank"),
+                ("spec", None, [], [(USERS_ID, "asc")], ("rows", ("preceding", ("str", "x")), None)),
+            )
         ),
     ),
-    ("err_fn_sum_string", QV, u_sel(("fn", "sum", U_NAME))),
-    ("err_fn_abs_string", QV, u_sel(("fn", "abs", U_NAME))),
-    ("err_fn_length_number", QV, u_sel(("fn", "length", U_POINTS))),
-    ("err_fn_coalesce_mismatch", QV, u_sel(("fn", "coalesce", [U_NICK, U_POINTS]))),
-    ("err_fn_coalesce_empty", QV, u_sel(("fn", "coalesce", []))),
-    ("err_fn_if_cond", QV, u_sel(("fn", "if", U_NAME, U_POINTS, U_POINTS))),
-    ("unchecked_fn_mod_args", QV, u_sel(("fn", "mod", [U_POINTS]))),
-    ("err_fn_values_outside", QV, u_sel(("fn", "values", U_POINTS))),
+    ("err_fn_sum_string", QUERY_VERSION, users_select(("fn", "sum", USERS_NAME))),
+    ("err_fn_abs_string", QUERY_VERSION, users_select(("fn", "abs", USERS_NAME))),
+    ("err_fn_length_number", QUERY_VERSION, users_select(("fn", "length", USERS_POINTS))),
+    ("err_fn_coalesce_mismatch", QUERY_VERSION, users_select(("fn", "coalesce", [USERS_NICK, USERS_POINTS]))),
+    ("err_fn_coalesce_empty", QUERY_VERSION, users_select(("fn", "coalesce", []))),
+    ("err_fn_if_cond", QUERY_VERSION, users_select(("fn", "if", USERS_NAME, USERS_POINTS, USERS_POINTS))),
+    ("unchecked_fn_mod_args", QUERY_VERSION, users_select(("fn", "mod", [USERS_POINTS]))),
+    ("err_fn_values_outside", QUERY_VERSION, users_select(("fn", "values", USERS_POINTS))),
     (
         "unchecked_fn_date_add_type",
-        QV,
-        u_sel(("fn", "date_add", "date_add", [U_POINTS, ("interval", ("anyint", 1), "day")])),
+        QUERY_VERSION,
+        users_select(("fn", "date_add", "date_add", [USERS_POINTS, ("interval", ("anyint", 1), "day")])),
     ),
     (
         "err_fn_window_value_args",
-        QV,
-        u_sel(("window", ("fn", "window_value", "lag", []), ("spec", None, [], [], None))),
+        QUERY_VERSION,
+        users_select(("window", ("fn", "window_value", "lag", []), ("spec", None, [], [], None))),
     ),
-    ("err_group_concat_limit", QV, u_sel(("group_concat", False, [U_NAME], [], None, ("str", "x")))),
-    ("unchecked_decimal_literal", QV, e_sel(("decimal", "abc"))),
-    ("unchecked_date_literal", QV, e_sel(("date", "2024-13-01"))),
-    ("unchecked_time_literal", QV, e_sel(("time", "25:00"))),
-    ("unchecked_timestamp_literal", QV, e_sel(("timestamp", "yesterday"))),
-    ("err_param_mismatch", QV, u_sel(("bin", "equals", U_NAME, ("param", "c", ("i64",))))),
+    (
+        "err_group_concat_limit",
+        QUERY_VERSION,
+        users_select(("group_concat", False, [USERS_NAME], [], None, ("str", "x"))),
+    ),
+    ("unchecked_decimal_literal", QUERY_VERSION, empty_select(("decimal", "abc"))),
+    ("unchecked_date_literal", QUERY_VERSION, empty_select(("date", "2024-13-01"))),
+    ("unchecked_time_literal", QUERY_VERSION, empty_select(("time", "25:00"))),
+    ("unchecked_timestamp_literal", QUERY_VERSION, empty_select(("timestamp", "yesterday"))),
+    ("err_param_mismatch", QUERY_VERSION, users_select(("bin", "equals", USERS_NAME, ("param", "c", ("i64",))))),
     (
         "err_insert_unknown_field",
-        QV,
+        QUERY_VERSION,
         ("insert", "posts", [("author", ("fref", "posts", "nope")), ("title", ("str", "x"))], {}, "none"),
     ),
-    ("err_insert_type", QV, ("insert", "posts", [("author", ("str", "x")), ("title", ("str", "x"))], {}, "none")),
-    ("err_insert_missing", QV, ("insert", "posts", [("title", ("str", "x"))], {}, "none")),
+    (
+        "err_insert_type",
+        QUERY_VERSION,
+        ("insert", "posts", [("author", ("str", "x")), ("title", ("str", "x"))], {}, "none"),
+    ),
+    ("err_insert_missing", QUERY_VERSION, ("insert", "posts", [("title", ("str", "x"))], {}, "none")),
     (
         "err_insert_null_required",
-        QV,
+        QUERY_VERSION,
         ("insert", "posts", [("author", ("null", "i64")), ("title", ("str", "x"))], {}, "none"),
     ),
-    ("err_insert_rows_width", QV, ("insert", "posts", [], {"rows": (["author", "title"], [[("i64", 1)]])}, "none")),
+    (
+        "err_insert_rows_width",
+        QUERY_VERSION,
+        ("insert", "posts", [], {"rows": (["author", "title"], [[("i64", 1)]])}, "none"),
+    ),
     (
         "err_insert_select_width",
-        QV,
-        ("insert", "posts", [], {"select": (["author", "title"], sel(USERS, new=True, returns=[U_ID]))}, "none"),
+        QUERY_VERSION,
+        (
+            "insert",
+            "posts",
+            [],
+            {"select": (["author", "title"], inner_select(USERS, new=True, returns=[USERS_ID]))},
+            "none",
+        ),
     ),
     (
         "err_insert_returning_count",
-        QV,
+        QUERY_VERSION,
         ("insert", "posts", [("author", ("i64", 1)), ("title", ("str", "x"))], {}, "one"),
     ),
     (
         "unchecked_insert_dku_and_replace",
-        QV,
+        QUERY_VERSION,
         (
             "insert",
             "posts",
@@ -1871,27 +2087,27 @@ QUERIES = [
     ),
     (
         "err_values_outside_dku",
-        QV,
-        ("insert", "posts", [("author", ("fn", "values", P_AUTHOR)), ("title", ("str", "x"))], {}, "none"),
+        QUERY_VERSION,
+        ("insert", "posts", [("author", ("fn", "values", POSTS_AUTHOR)), ("title", ("str", "x"))], {}, "none"),
     ),
-    ("err_update_unknown_field", QV, ("update", "users", [("points", ("fref", "users", "nope"))], {})),
-    ("err_update_type", QV, ("update", "users", [("points", ("str", "x"))], {})),
-    ("err_update_where", QV, ("update", "users", [("points", ("i64", 1))], {"where": ("str", "x")})),
-    ("err_update_limit", QV, ("update", "users", [("points", ("i64", 1))], {"limit": ("str", "x")})),
-    ("err_delete_where_type", QV, ("delete", "users", {"where": ("str", "x")}, "none")),
-    ("err_delete_target", QV, ("delete", "users", {"targets": ["zz"]}, "none")),
-    ("err_delete_returning_count", QV, ("delete", "users", {}, "one")),
-    ("err_assign_u8_overflow", QV, ("update", "users", [("tiny", ("anyint", 300))], {})),
-    ("err_assign_unsigned_negative", QV, ("update", "users", [("big", ("anyint", -1))], {})),
+    ("err_update_unknown_field", QUERY_VERSION, ("update", "users", [("points", ("fref", "users", "nope"))], {})),
+    ("err_update_type", QUERY_VERSION, ("update", "users", [("points", ("str", "x"))], {})),
+    ("err_update_where", QUERY_VERSION, ("update", "users", [("points", ("i64", 1))], {"where": ("str", "x")})),
+    ("err_update_limit", QUERY_VERSION, ("update", "users", [("points", ("i64", 1))], {"limit": ("str", "x")})),
+    ("err_delete_where_type", QUERY_VERSION, ("delete", "users", {"where": ("str", "x")}, "none")),
+    ("err_delete_target", QUERY_VERSION, ("delete", "users", {"targets": ["zz"]}, "none")),
+    ("err_delete_returning_count", QUERY_VERSION, ("delete", "users", {}, "one")),
+    ("err_assign_u8_overflow", QUERY_VERSION, ("update", "users", [("tiny", ("anyint", 300))], {})),
+    ("err_assign_unsigned_negative", QUERY_VERSION, ("update", "users", [("big", ("anyint", -1))], {})),
     (
         "unchecked_assign_small_computed",
-        QV,
-        ("update", "users", [("small", ("bin", "plus", U_POINTS, ("i64", 1)))], {}),
+        QUERY_VERSION,
+        ("update", "users", [("small", ("bin", "plus", USERS_POINTS, ("i64", 1)))], {}),
     ),
-    ("err_assign_opt_to_required", QV, ("update", "users", [("name", U_NICK)], {})),
+    ("err_assign_opt_to_required", QUERY_VERSION, ("update", "users", [("name", USERS_NICK)], {})),
 ]
 
-CV = [
+CUSTOM_VERSION = [
     ("custom", "status", "Status", ("i32",)),
     ("custom", "level", "Level", ("i64", "opt")),
     ("custom", "stamp", "Stamp", ("datetime",)),
@@ -1905,75 +2121,97 @@ CV = [
     ("field", "t", "ts", ("timestamp",)),
     ("field", "t", "st", ("ct:stamp",)),
 ]
-T_S = F("t", "s")
-T_L = F("t", "l")
-T_N = F("t", "n")
-T_AT = F("t", "at")
-T_D = F("t", "d")
-T_TM = F("t", "tm")
-T_TS = F("t", "ts")
-T_ST = F("t", "st")
-TT = ("table", "t")
+CUSTOM_STATUS = field("t", "s")
+CUSTOM_LEVEL = field("t", "l")
+CUSTOM_NUMBER = field("t", "n")
+CUSTOM_AT = field("t", "at")
+CUSTOM_DATE = field("t", "d")
+CUSTOM_TIME = field("t", "tm")
+CUSTOM_TIMESTAMP = field("t", "ts")
+CUSTOM_STAMP = field("t", "st")
+CUSTOM_TABLE = ("table", "t")
 
 QUERIES += [
     (
         "custom_types",
-        CV,
-        q_sel(
-            TT,
+        CUSTOM_VERSION,
+        query_select(
+            CUSTOM_TABLE,
             alias="t",
             returns=[
-                T_S,
-                T_L,
-                T_ST,
-                ("named", "a", ("bin", "plus", T_S, ("i32", 1))),
-                ("named", "b", ("cast", T_N, ("ct:level",), [])),
-                ("named", "c", ("fn", "coalesce", [T_L, ("param", "dl", ("ct:level",))])),
-                ("named", "e", ("fn", "max", T_S)),
+                CUSTOM_STATUS,
+                CUSTOM_LEVEL,
+                CUSTOM_STAMP,
+                ("named", "a", ("bin", "plus", CUSTOM_STATUS, ("i32", 1))),
+                ("named", "b", ("cast", CUSTOM_NUMBER, ("ct:level",), [])),
+                ("named", "c", ("fn", "coalesce", [CUSTOM_LEVEL, ("param", "dl", ("ct:level",))])),
+                ("named", "e", ("fn", "max", CUSTOM_STATUS)),
             ],
             where=(
                 "chain",
                 "and",
-                [("bin", "equals", T_S, ("param", "ps", ("ct:status",))), ("bin", "equals", T_L, ("anyint", 2))],
+                [
+                    ("bin", "equals", CUSTOM_STATUS, ("param", "ps", ("ct:status",))),
+                    ("bin", "equals", CUSTOM_LEVEL, ("anyint", 2)),
+                ],
             ),
         ),
     ),
     (
         "custom_in_list",
-        CV,
-        q_sel(TT, alias="t", returns=[T_N], where=("bin", "in", T_S, ("plist", "ss", [("ct:status",)]))),
-    ),
-    ("err_custom_mismatch", CV, q_sel(TT, alias="t", returns=[T_N], where=("bin", "equals", T_S, T_L))),
-    ("err_custom_assign", CV, ("update", "t", [("s", ("param", "x", ("ct:level",)))], {})),
-    ("err_custom_plain", CV, ("update", "t", [("s", ("param", "x", ("i32",)))], {})),
-    (
-        "time_types",
-        CV,
-        q_sel(
-            TT,
+        CUSTOM_VERSION,
+        query_select(
+            CUSTOM_TABLE,
             alias="t",
-            returns=[
-                T_AT,
-                T_D,
-                T_TM,
-                T_TS,
-                ("named", "a", ("bin", "less_than", T_AT, ("timestamp", "2024-01-01 00:00:00"))),
-                ("named", "b", ("bin", "greater_than", T_TS, ("param", "since", ("datetime",)))),
-                ("named", "c", ("fn", "max", T_AT)),
-                ("named", "e", ("bin", "equals", T_ST, ("param", "st", ("ct:stamp",)))),
-                ("named", "f", ("bin", "equals", T_D, ("date", "2024-02-29"))),
-                ("named", "g", ("bin", "less_than", T_TM, ("time", "838:59:59"))),
-                ("named", "h", ("bin", "equals", T_AT, T_TS)),
-                ("named", "i", ("bin", "less_than", T_AT, T_D)),
-                ("named", "j", ("fn", "date_add", "date_add", [T_TS, ("interval", ("anyint", 1), "second")])),
-            ],
-            where=("between", T_AT, False, ("datetime", 0), ("param", "until", ("datetime",))),
+            returns=[CUSTOM_NUMBER],
+            where=("bin", "in", CUSTOM_STATUS, ("plist", "ss", [("ct:status",)])),
         ),
     ),
-    ("err_time_mismatch", CV, q_sel(TT, alias="t", returns=[T_N], where=("bin", "equals", T_AT, T_TM))),
+    (
+        "err_custom_mismatch",
+        CUSTOM_VERSION,
+        query_select(
+            CUSTOM_TABLE, alias="t", returns=[CUSTOM_NUMBER], where=("bin", "equals", CUSTOM_STATUS, CUSTOM_LEVEL)
+        ),
+    ),
+    ("err_custom_assign", CUSTOM_VERSION, ("update", "t", [("s", ("param", "x", ("ct:level",)))], {})),
+    ("err_custom_plain", CUSTOM_VERSION, ("update", "t", [("s", ("param", "x", ("i32",)))], {})),
+    (
+        "time_types",
+        CUSTOM_VERSION,
+        query_select(
+            CUSTOM_TABLE,
+            alias="t",
+            returns=[
+                CUSTOM_AT,
+                CUSTOM_DATE,
+                CUSTOM_TIME,
+                CUSTOM_TIMESTAMP,
+                ("named", "a", ("bin", "less_than", CUSTOM_AT, ("timestamp", "2024-01-01 00:00:00"))),
+                ("named", "b", ("bin", "greater_than", CUSTOM_TIMESTAMP, ("param", "since", ("datetime",)))),
+                ("named", "c", ("fn", "max", CUSTOM_AT)),
+                ("named", "e", ("bin", "equals", CUSTOM_STAMP, ("param", "st", ("ct:stamp",)))),
+                ("named", "f", ("bin", "equals", CUSTOM_DATE, ("date", "2024-02-29"))),
+                ("named", "g", ("bin", "less_than", CUSTOM_TIME, ("time", "838:59:59"))),
+                ("named", "h", ("bin", "equals", CUSTOM_AT, CUSTOM_TIMESTAMP)),
+                ("named", "i", ("bin", "less_than", CUSTOM_AT, CUSTOM_DATE)),
+                (
+                    "named",
+                    "j",
+                    ("fn", "date_add", "date_add", [CUSTOM_TIMESTAMP, ("interval", ("anyint", 1), "second")]),
+                ),
+            ],
+            where=("between", CUSTOM_AT, False, ("datetime", 0), ("param", "until", ("datetime",))),
+        ),
+    ),
+    (
+        "err_time_mismatch",
+        CUSTOM_VERSION,
+        query_select(CUSTOM_TABLE, alias="t", returns=[CUSTOM_NUMBER], where=("bin", "equals", CUSTOM_AT, CUSTOM_TIME)),
+    ),
     (
         "time_insert",
-        CV,
+        CUSTOM_VERSION,
         (
             "insert",
             "t",

@@ -1,143 +1,157 @@
 """Spec-to-call helpers shared by the good-ormning-<dialect>-test.atz builders. Each is a method of the dialects' `Case`
-(bound as a class attribute: `self` is the dialect's case, providing `e`, `mb` and the dialect-specific methods the
-helpers use: `expr`, `source`, `select_value`, `write_value`, `frame_bound`, `field_mod`, `migration_version_log`,
-`op_<kind>` for the version op kinds). The library module is bound as `S`; a table `t` as `t_<t>`, its field `f`
-as `f_<t>_<f>`, a custom type `c` as `c_<c>`."""
+(bound as a class attribute: `self` is the dialect's case, providing `builder`, `module_builder` and the
+dialect-specific methods the helpers use: `expr`, `source`, `select_value`, `write_value`, `frame_bound`,
+`field_modifier`, `migration_version_log`, `operation_<kind>` for the version op kinds). The library module is bound as
+`library`; a table `t` as `table_<t>`, its field `f` as `field_<t>_<f>`, a custom type `c` as `custom_<c>`."""
 
 
-def tvar(t):
-    return "t_" + t
+def table_variable(table):
+    return "table_" + table
 
 
-def fvar(t, f):
-    return "f_" + t + "_" + f
+def field_variable(table, field):
+    return "field_" + table + "_" + field
 
 
-def lib(self, *keys):
-    return self.builder.field(self.builder.use("S"), *keys)
+def library(self, *keys):
+    return self.builder.field(self.builder.use("library"), *keys)
 
 
-def log(self, x):
-    return self.builder.call(self.module_builder.log(), x)
+def log(self, message):
+    return self.builder.call(self.module_builder.log(), message)
 
 
-def fv(self, t, f):
-    return self.builder.use(fvar(t, f))
+def field_use(self, table, field):
+    return self.builder.use(field_variable(table, field))
 
 
-def exprs(self, xs):
-    return self.builder.list_new(self.lib("expr", "type"), *[self.expr(x) for x in xs])
+def exprs(self, specs):
+    return self.builder.list_new(self.library("expr", "type"), *[self.expr(spec) for spec in specs])
 
 
-def opt_expr(self, x):
+def option_expr(self, spec):
     builder = self.builder
-    if x is None:
-        return builder.option_none(self.lib("expr", "type"))
-    return builder.option_some(self.lib("expr", "type"), self.expr(x))
+    if spec is None:
+        return builder.option_none(self.library("expr", "type"))
+    return builder.option_some(self.library("expr", "type"), self.expr(spec))
 
 
-def fields(self, t, names):
-    return self.builder.list_new(self.lib("field", "type"), *[self.fv(t, f) for f in names])
+def fields(self, table, names):
+    return self.builder.list_new(
+        self.library("field", "type"), *[self.field_use(table, field_name) for field_name in names]
+    )
 
 
 def fresh(self, stem):
-    self.n = getattr(self, "n", 0) + 1
-    return stem + str(self.n)
+    self.fresh_count = getattr(self, "fresh_count", 0) + 1
+    return stem + str(self.fresh_count)
 
 
 def type_(self, spec):
     builder = self.builder
     if spec[0].startswith("ct:"):
-        t = builder.field(builder.call(self.lib("custom_type", "field_type"), builder.use("c_" + spec[0][3:])), "type")
+        type_expression = builder.field(
+            builder.call(self.library("custom_type", "field_type"), builder.use("custom_" + spec[0][3:])), "type"
+        )
     else:
-        t = builder.call(self.lib("types", spec[0]), builder.tuple())
-    for mod in spec[1:]:
-        t = builder.call(self.lib("types", mod), t)
-    return t
+        type_expression = builder.call(self.library("types", spec[0]), builder.tuple())
+    for modifier in spec[1:]:
+        type_expression = builder.call(self.library("types", modifier), type_expression)
+    return type_expression
 
 
-def set_values(self, t, values):
+def set_values(self, table, values):
     """`(field, expr)` pairs; a value `(_, param, field)` is the crate's `set_field(param, field)`."""
     builder = self.builder
-    ft = builder.tuple(self.lib("field", "type"), self.lib("expr", "type"))
+    pair_type = builder.tuple(self.library("field", "type"), self.library("expr", "type"))
     out = []
-    for v in values:
-        if len(v) == 3:
+    for value in values:
+        if len(value) == 3:
             out.append(
                 builder.call(
-                    self.lib("expr", "set_field"), builder.tuple(builder.string_constant(v[1]), self.fv(t, v[2]))
+                    self.library("expr", "set_field"),
+                    builder.tuple(builder.string_constant(value[1]), self.field_use(table, value[2])),
                 )
             )
         else:
-            out.append(builder.tuple(self.fv(t, v[0]), self.expr(v[1])))
-    return builder.list_new(ft, *out)
+            out.append(builder.tuple(self.field_use(table, value[0]), self.expr(value[1])))
+    return builder.list_new(pair_type, *out)
 
 
-def returns(self, q, rets):
+def returns(self, query, specs):
     builder = self.builder
     out = []
-    for r in rets:
-        if r[0] == "field":
-            out.append(builder.call_method(q, "return_field", self.fv(r[1], r[2])))
-        elif r[0] == "fields":
+    for spec in specs:
+        if spec[0] == "field":
+            out.append(builder.call_method(query, "return_field", self.field_use(spec[1], spec[2])))
+        elif spec[0] == "fields":
             out.append(
                 builder.call_method(
-                    q, "return_fields", builder.list_new(self.lib("field", "type"), *[self.fv(r[1], f) for f in r[2]])
+                    query,
+                    "return_fields",
+                    builder.list_new(
+                        self.library("field", "type"), *[self.field_use(spec[1], field_name) for field_name in spec[2]]
+                    ),
                 )
             )
-        elif r[0] == "expr":
-            out.append(builder.call_method(q, "return_", self.expr(r[1])))
-        elif r[0] == "named":
+        elif spec[0] == "expr":
+            out.append(builder.call_method(query, "return_", self.expr(spec[1])))
+        elif spec[0] == "named":
             out.append(
-                builder.call_method(q, "return_named", builder.tuple(builder.string_constant(r[1]), self.expr(r[2])))
+                builder.call_method(
+                    query, "return_named", builder.tuple(builder.string_constant(spec[1]), self.expr(spec[2]))
+                )
             )
         else:
-            out.append(builder.call_method(q, "return_", self.expr(r)))
+            out.append(builder.call_method(query, "return_", self.expr(spec)))
     return out
 
 
-def bound(self, b):
+def bound(self, frame_bound):
     """A window frame bound."""
     builder = self.builder
-    if b[0] in ("preceding", "following"):
-        return builder.call(self.frame_bound(b[0]), self.expr(b[1]))
-    return builder.call(self.frame_bound(b[0]), builder.tuple())
+    if frame_bound[0] in ("preceding", "following"):
+        return builder.call(self.frame_bound(frame_bound[0]), self.expr(frame_bound[1]))
+    return builder.call(self.frame_bound(frame_bound[0]), builder.tuple())
 
 
-def fn(self, name, args):
+def function(self, name, arguments):
     """A call of a helpers.rs function (sqlite, pg)."""
     builder = self.builder
 
-    def f():
-        return self.lib("fns", name)
+    def helper():
+        return self.library("fns", name)
 
     if name in ("max", "min", "sum", "avg", "count", "count_distinct", "length", "abs", "as_utc"):
-        return builder.call(f(), self.expr(args[0]))
+        return builder.call(helper(), self.expr(arguments[0]))
     if name in ("row_number", "rank", "dense_rank"):
-        return builder.call(f(), builder.tuple())
+        return builder.call(helper(), builder.tuple())
     if name in ("and", "or"):
-        return builder.call(self.lib("expr", name), self.exprs(args[0]))
+        return builder.call(self.library("expr", name), self.exprs(arguments[0]))
     if name == "coalesce":
-        return builder.call(f(), self.exprs(args[0]))
+        return builder.call(helper(), self.exprs(arguments[0]))
     if name == "nullif":
-        return builder.call(f(), builder.tuple(self.expr(args[0]), self.expr(args[1])))
+        return builder.call(helper(), builder.tuple(self.expr(arguments[0]), self.expr(arguments[1])))
     if name == "str_to_str":
-        return builder.call(f(), builder.tuple(builder.string_constant(args[0]), self.expr(args[1])))
+        return builder.call(helper(), builder.tuple(builder.string_constant(arguments[0]), self.expr(arguments[1])))
     if name == "fixed":
         return builder.call(
-            f(),
+            helper(),
             builder.tuple(
-                builder.string_constant(args[0]),
-                self.exprs(args[1]),
-                builder.call(self.lib("prims", {"str": "string"}.get(args[2], args[2])), builder.tuple()),
-                builder.call(self.lib("fns", "opt", args[3]), builder.tuple()),
+                builder.string_constant(arguments[0]),
+                self.exprs(arguments[1]),
+                builder.call(
+                    self.library("primitives", {"str": "string"}.get(arguments[2], arguments[2])), builder.tuple()
+                ),
+                builder.call(self.library("fns", "opt", arguments[3]), builder.tuple()),
             ),
         )
     if name == "same_as_first":
-        return builder.call(f(), builder.tuple(builder.string_constant(args[0]), self.exprs(args[1])))
+        return builder.call(helper(), builder.tuple(builder.string_constant(arguments[0]), self.exprs(arguments[1])))
     if name in ("field_eq", "field_gt", "field_gte", "field_lt", "field_lte", "field_param"):
         return builder.call(
-            self.lib("expr", name), builder.tuple(builder.string_constant(args[0]), self.fv(args[1], args[2]))
+            self.library("expr", name),
+            builder.tuple(builder.string_constant(arguments[0]), self.field_use(arguments[1], arguments[2])),
         )
     raise ValueError(name)
 
@@ -145,308 +159,347 @@ def fn(self, name, args):
 def select_body_value(self, spec):
     """A select body object (a labeled block making it), pg and mariadb."""
     builder = self.builder
-    _, src, cl = spec
-    q = self.fresh("sb")
-    qv = builder.use(q)
-    if cl.get("new"):
-        made = builder.call(self.lib("select_body", "new"), builder.use("t_" + src[1]))
+    _, source, clauses = spec
+    query_name = self.fresh("select_body")
+    query = builder.use(query_name)
+    if clauses.get("new"):
+        made = builder.call(self.library("select_body", "new"), builder.use("table_" + source[1]))
     else:
-        made = builder.call(self.lib("select_body", "new_from"), self.source(src, cl.get("alias")))
-    stmts = [builder.let(q, made)]
-    stmts += self.common_clauses(qv, cl)
-    lbl = self.fresh("sbv")
-    return self.module_builder.labeled(lbl, builder.sequence(*stmts, self.module_builder.return_to(lbl, qv)))
+        made = builder.call(self.library("select_body", "new_from"), self.source(source, clauses.get("alias")))
+    statements = [builder.let(query_name, made)]
+    statements += self.common_clauses(query, clauses)
+    label = self.fresh("select_body_block")
+    return self.module_builder.labeled(
+        label, builder.sequence(*statements, self.module_builder.return_to(label, query))
+    )
 
 
 def body(self, spec):
     """A query body of a select, select body or statement spec."""
     builder = self.builder
     if spec[0] == "select_body":
-        return builder.call(self.lib("select_body", "body"), self.select_body_value(spec))
+        return builder.call(self.library("select_body", "body"), self.select_body_value(spec))
     if spec[0] in ("insert", "update", "delete"):
-        return builder.call(self.lib(spec[0], "body"), self.write_value(spec))
-    return builder.call(self.lib("select", "body"), self.select_value(spec))
+        return builder.call(self.library(spec[0], "body"), self.write_value(spec))
+    return builder.call(self.library("select", "body"), self.select_value(spec))
 
 
-def with_value(self, w):
+def with_value(self, with_clause):
     """The statements making the CTEs of `w` and the `with` value over them."""
     builder = self.builder
-    rec, ctes = w
-    stmts = []
-    cte_vals = []
-    for cid, cols, body in ctes:
-        c = self.fresh("cte")
-        stmts.append(
+    recursive, ctes = with_clause
+    statements = []
+    cte_values = []
+    for cte_id, columns, body in ctes:
+        cte_name = self.fresh("cte")
+        statements.append(
             builder.let(
-                c, builder.call(self.lib("cte", "new"), builder.tuple(builder.string_constant(cid), self.body(body)))
+                cte_name,
+                builder.call(
+                    self.library("cte", "new"), builder.tuple(builder.string_constant(cte_id), self.body(body))
+                ),
             )
         )
-        for cname, ctype in cols:
-            if ctype is None:
-                stmts.append(builder.call_method(builder.use(c), "column_inferred", builder.string_constant(cname)))
+        for column_name, column_type in columns:
+            if column_type is None:
+                statements.append(
+                    builder.call_method(builder.use(cte_name), "column_inferred", builder.string_constant(column_name))
+                )
             else:
-                stmts.append(
+                statements.append(
                     builder.call_method(
-                        builder.use(c), "column", builder.tuple(builder.string_constant(cname), self.type_(ctype))
+                        builder.use(cte_name),
+                        "column",
+                        builder.tuple(builder.string_constant(column_name), self.type_(column_type)),
                     )
                 )
-        cte_vals.append(builder.use(c))
-    w = builder.call(
-        self.lib("with"),
+        cte_values.append(builder.use(cte_name))
+    with_clause = builder.call(
+        self.library("with"),
         builder.tuple(
-            builder.list_new(self.lib("cte", "type"), *cte_vals),
-            self.module_builder.as_(builder.boolean(rec), self.module_builder.types_bool()),
+            builder.list_new(self.library("cte", "type"), *cte_values),
+            self.module_builder.as_(builder.boolean(recursive), self.module_builder.types_bool()),
         ),
     )
-    return stmts, w
+    return statements, with_clause
 
 
-def insert_sources(self, qv, t, cl):
-    """The insert `qv`'s "rows" and "select" sources (into the table `t`)."""
+def insert_sources(self, query, table, clauses):
+    """The insert `query`'s "rows" and "select" sources (into the table `table`)."""
     builder = self.builder
-    stmts = []
-    if "rows" in cl:
-        cols, rows = cl["rows"]
-        et = self.lib("expr", "type")
-        stmts.append(
+    statements = []
+    if "rows" in clauses:
+        columns, rows = clauses["rows"]
+        expr_type = self.library("expr", "type")
+        statements.append(
             builder.call_method(
-                qv,
+                query,
                 "source",
                 builder.call(
-                    self.lib("insert_source", "rows"),
+                    self.library("insert_source", "rows"),
                     builder.tuple(
-                        self.fields(t, cols), builder.list_new(builder.list_type(et), *[self.exprs(r) for r in rows])
+                        self.fields(table, columns),
+                        builder.list_new(builder.list_type(expr_type), *[self.exprs(row) for row in rows]),
                     ),
                 ),
             )
         )
-    if "select" in cl:
-        cols, s_ = cl["select"]
-        stmts.append(
+    if "select" in clauses:
+        columns, select = clauses["select"]
+        statements.append(
             builder.call_method(
-                qv,
+                query,
                 "source",
                 builder.call(
-                    self.lib("insert_source", "select"), builder.tuple(self.fields(t, cols), self.select_value(s_))
+                    self.library("insert_source", "select"),
+                    builder.tuple(self.fields(table, columns), self.select_value(select)),
                 ),
             )
         )
-    return stmts
+    return statements
 
 
-def alias_sources(self, qv, cl, key):
-    """The update/delete `qv`'s "alias" and its `key` ("from" or "using") sources."""
+def alias_sources(self, query, clauses, key):
+    """The update/delete `query`'s "alias" and its `key` ("from" or "using") sources."""
     builder = self.builder
-    stmts = []
-    if "alias" in cl:
-        stmts.append(builder.call_method(qv, "alias", builder.string_constant(cl["alias"])))
-    for src, al in cl.get(key, []):
-        stmts.append(builder.call_method(qv, key, self.source(src, al)))
-    return stmts
+    statements = []
+    if "alias" in clauses:
+        statements.append(builder.call_method(query, "alias", builder.string_constant(clauses["alias"])))
+    for source, alias in clauses.get(key, []):
+        statements.append(builder.call_method(query, key, self.source(source, alias)))
+    return statements
 
 
-def insert_conflict(self, qv, t, cl):
-    """The insert `qv`'s "conflict" clause (sqlite, pg): `do_update`, `do_nothing`, `do_nothing_on` or another
+def insert_conflict(self, query, table, clauses):
+    """The insert `query`'s "conflict" clause (sqlite, pg): `do_update`, `do_nothing`, `do_nothing_on` or another
     field-less `insert_conflict` constructor."""
     builder = self.builder
-    if "conflict" not in cl:
+    if "conflict" not in clauses:
         return []
-    c = cl["conflict"]
-    if c[0] == "do_update":
+    conflict = clauses["conflict"]
+    if conflict[0] == "do_update":
         return [
             builder.call_method(
-                qv, "on_conflict_do_update", builder.tuple(self.fields(t, c[1]), self.set_values(t, c[2]))
+                query,
+                "on_conflict_do_update",
+                builder.tuple(self.fields(table, conflict[1]), self.set_values(table, conflict[2])),
             )
         ]
-    if c[0] == "do_nothing":
-        return [builder.call_method(qv, "on_conflict_do_nothing", builder.tuple())]
-    if c[0] == "do_nothing_on":
+    if conflict[0] == "do_nothing":
+        return [builder.call_method(query, "on_conflict_do_nothing", builder.tuple())]
+    if conflict[0] == "do_nothing_on":
         return [
             builder.call_method(
-                qv, "on_conflict", builder.call(self.lib("insert_conflict", "do_nothing_on"), self.fields(t, c[1]))
+                query,
+                "on_conflict",
+                builder.call(self.library("insert_conflict", "do_nothing_on"), self.fields(table, conflict[1])),
             )
         ]
-    return [builder.call_method(qv, "on_conflict", builder.call(self.lib("insert_conflict", c[0]), builder.tuple()))]
+    return [
+        builder.call_method(
+            query, "on_conflict", builder.call(self.library("insert_conflict", conflict[0]), builder.tuple())
+        )
+    ]
 
 
 # ---- versions and migrations
 
 
 def version(self, ops, bind):
-    """The statements making the version `bind` of the ops (each by the case's `op_<kind>(op, bind)`)."""
+    """The statements making the version `bind` of the ops (each by the case's `operation_<kind>(operation, bind)`)."""
     builder = self.builder
-    out = [builder.let(bind, builder.call(self.lib("version", "new"), builder.tuple()))]
-    for op in ops:
-        out += getattr(self, "op_" + op[0])(op, bind)
-    out.append(builder.call(self.lib("version", "build"), builder.use(bind)))
+    out = [builder.let(bind, builder.call(self.library("version", "new"), builder.tuple()))]
+    for operation in ops:
+        out += getattr(self, "operation_" + operation[0])(operation, bind)
+    out.append(builder.call(self.library("version", "build"), builder.use(bind)))
     return out
 
 
-def op_custom(self, op, bind):
+def operation_custom(self, operation, bind):
     """`("custom", id, rust name, base[, renamed from])` (sqlite, pg)."""
     builder = self.builder
-    cid, cname, base = op[1:4]
+    custom_id, rust_name, base = operation[1:4]
     out = [
         builder.let(
-            "c_" + cid,
+            "custom_" + custom_id,
             builder.call(
-                self.lib("version", "custom_type"),
+                self.library("version", "custom_type"),
                 builder.tuple(
                     builder.use(bind),
-                    builder.string_constant(cid),
-                    builder.string_constant(cname),
-                    builder.call(self.lib("types", base), builder.tuple()),
+                    builder.string_constant(custom_id),
+                    builder.string_constant(rust_name),
+                    builder.call(self.library("types", base), builder.tuple()),
                 ),
             ),
         )
     ]
-    if len(op) > 4:
+    if len(operation) > 4:
         out.append(
             builder.call(
-                self.lib("custom_type", "renamed_from"),
-                builder.tuple(builder.use("c_" + cid), builder.string_constant(op[4])),
+                self.library("custom_type", "renamed_from"),
+                builder.tuple(builder.use("custom_" + custom_id), builder.string_constant(operation[4])),
             )
         )
     return out
 
 
-def op_table(self, op, bind):
+def operation_table(self, operation, bind):
     builder = self.builder
     out = [
         builder.let(
-            tvar(op[1]),
+            table_variable(operation[1]),
             builder.call(
-                self.lib("version", "table"), builder.tuple(builder.use(bind), builder.string_constant(op[1]))
+                self.library("version", "table"),
+                builder.tuple(builder.use(bind), builder.string_constant(operation[1])),
             ),
         )
     ]
-    if len(op) > 2:
+    if len(operation) > 2:
         out.append(
             builder.call(
-                self.lib("table", "renamed_from"),
-                builder.tuple(builder.use(tvar(op[1])), builder.string_constant(op[2])),
+                self.library("table", "renamed_from"),
+                builder.tuple(builder.use(table_variable(operation[1])), builder.string_constant(operation[2])),
             )
         )
     return out
 
 
-def op_field(self, op, bind):
+def operation_field(self, operation, bind):
     """`("field", table, name, (prim or "ct:<custom>", mods...))`: each mod but `("renamed", from)` applied by the
-    case's `field_mod(field_type, mod)`."""
+    case's `field_modifier(field_type, modifier)`."""
     builder = self.builder
-    _, t, name, type_ = op
+    _, table, name, type_ = operation
     if type_[0].startswith("ct:"):
-        ft = builder.call(self.lib("custom_type", "field_type"), builder.use("c_" + type_[0][3:]))
+        field_type = builder.call(self.library("custom_type", "field_type"), builder.use("custom_" + type_[0][3:]))
     else:
-        ft = builder.call(self.lib("fields", type_[0]), builder.tuple())
+        field_type = builder.call(self.library("fields", type_[0]), builder.tuple())
     renamed = None
-    for mod in type_[1:]:
-        if mod[0] == "renamed":
-            renamed = mod[1]
+    for modifier in type_[1:]:
+        if modifier[0] == "renamed":
+            renamed = modifier[1]
         else:
-            ft = self.field_mod(ft, mod)
+            field_type = self.field_modifier(field_type, modifier)
     out = [
         builder.let(
-            fvar(t, name),
+            field_variable(table, name),
             builder.call(
-                self.lib("table", "field"), builder.tuple(builder.use(tvar(t)), builder.string_constant(name), ft)
+                self.library("table", "field"),
+                builder.tuple(builder.use(table_variable(table)), builder.string_constant(name), field_type),
             ),
         )
     ]
     if renamed is not None:
         out.append(
             builder.call(
-                self.lib("field", "renamed_from"),
-                builder.tuple(builder.use(fvar(t, name)), builder.string_constant(renamed)),
+                self.library("field", "renamed_from"),
+                builder.tuple(builder.use(field_variable(table, name)), builder.string_constant(renamed)),
             )
         )
     return out
 
 
-def field_mod(self, ft, mod):
+def field_modifier(self, field_type, modifier):
     """sqlite, pg: `"opt"` or `("fill", expr)`."""
     builder = self.builder
-    if mod == "opt":
-        return builder.call(self.lib("fields", "opt"), ft)
-    if mod[0] == "fill":
-        return builder.call(self.lib("fields", "migrate_fill"), builder.tuple(ft, self.expr(mod[1])))
-    raise ValueError(mod)
+    if modifier == "opt":
+        return builder.call(self.library("fields", "opt"), field_type)
+    if modifier[0] == "fill":
+        return builder.call(self.library("fields", "migrate_fill"), builder.tuple(field_type, self.expr(modifier[1])))
+    raise ValueError(modifier)
 
 
-def field_vars(self, t, names):
+def field_vars(self, table, names):
     """The list of the fields `names` of the table `t`."""
-    return self.builder.list_new(self.lib("field", "type"), *[self.builder.use(fvar(t, f)) for f in names])
+    return self.builder.list_new(
+        self.library("field", "type"), *[self.builder.use(field_variable(table, field_name)) for field_name in names]
+    )
 
 
-def renamed(self, kind, var, rf):
-    """`<kind>.renamed_from(var, rf)` when `rf`."""
+def renamed(self, kind, var, renamed_from):
+    """`<kind>.renamed_from(var, renamed_from)` when `renamed_from`."""
     builder = self.builder
     return (
-        [builder.call(self.lib(kind, "renamed_from"), builder.tuple(builder.use(var), builder.string_constant(rf)))]
-        if rf
+        [
+            builder.call(
+                self.library(kind, "renamed_from"),
+                builder.tuple(builder.use(var), builder.string_constant(renamed_from)),
+            )
+        ]
+        if renamed_from
         else []
     )
 
 
-def table_fields_let(self, var, method, t, name, fields_, kind, rf):
-    """`let var = table.<method>(t, name, fields)`, then `<kind>.renamed_from(var, rf)` when `rf`."""
+def table_fields_let(self, var, method, table, name, fields_, kind, renamed_from):
+    """`let var = table.<method>(table, name, fields)`, then `<kind>.renamed_from(var, renamed_from)` when
+    `renamed_from`."""
     builder = self.builder
-    fl = field_vars(self, t, fields_)
+    field_list = field_vars(self, table, fields_)
     return [
         builder.let(
             var,
             builder.call(
-                self.lib("table", method), builder.tuple(builder.use(tvar(t)), builder.string_constant(name), fl)
+                self.library("table", method),
+                builder.tuple(builder.use(table_variable(table)), builder.string_constant(name), field_list),
             ),
         ),
-        *renamed(self, kind, var, rf),
+        *renamed(self, kind, var, renamed_from),
     ]
 
 
-def op_index(self, op, bind):
-    _, t, name, fields_, unique, rf = op
-    return table_fields_let(self, "ix", "unique_index" if unique else "index", t, name, fields_, "index", rf)
+def operation_index(self, operation, bind):
+    _, table, name, fields_, unique, renamed_from = operation
+    return table_fields_let(
+        self, "index", "unique_index" if unique else "index", table, name, fields_, "index", renamed_from
+    )
 
 
-def op_pk(self, op, bind):
+def operation_pk(self, operation, bind):
     """`("pk", table, name, fields, renamed from)` (sqlite, pg)."""
-    _, t, name, fields_, rf = op
-    return table_fields_let(self, "c", "primary_key", t, name, fields_, "constraint", rf)
+    _, table, name, fields_, renamed_from = operation
+    return table_fields_let(self, "constraint", "primary_key", table, name, fields_, "constraint", renamed_from)
 
 
-def fk_let(self, t, name, remote, pairs):
-    """`let c = table.foreign_key(...)` of the `(local, remote)` field name pairs."""
+def foreign_key_let(self, table, name, remote, pairs):
+    """`let constraint = table.foreign_key(...)` of the `(local, remote)` field name pairs."""
     builder = self.builder
-    ft = self.lib("field", "type")
-    fl = builder.list_new(
-        builder.tuple(ft, ft), *[builder.tuple(builder.use(fvar(t, a)), builder.use(fvar(remote, b))) for a, b in pairs]
+    field_type = self.library("field", "type")
+    field_pairs = builder.list_new(
+        builder.tuple(field_type, field_type),
+        *[
+            builder.tuple(
+                builder.use(field_variable(table, local_field)), builder.use(field_variable(remote, remote_field))
+            )
+            for local_field, remote_field in pairs
+        ],
     )
     return builder.let(
-        "c",
+        "constraint",
         builder.call(
-            self.lib("table", "foreign_key"), builder.tuple(builder.use(tvar(t)), builder.string_constant(name), fl)
+            self.library("table", "foreign_key"),
+            builder.tuple(builder.use(table_variable(table)), builder.string_constant(name), field_pairs),
         ),
     )
 
 
-def op_fk(self, op, bind):
+def operation_fk(self, operation, bind):
     """`("fk", table, name, remote table, field pairs, renamed from)` (sqlite, pg)."""
-    _, t, name, remote, pairs, rf = op
-    return [fk_let(self, t, name, remote, pairs), *renamed(self, "constraint", "c", rf)]
+    _, table, name, remote, pairs, renamed_from = operation
+    return [foreign_key_let(self, table, name, remote, pairs), *renamed(self, "constraint", "constraint", renamed_from)]
 
 
-def migration_statement_logs(self, mv):
-    """A log line per statement of the migrated version `mv` (the expr of the variable)."""
+def migration_statement_logs(self, migrated_version):
+    """A log line per statement of the migrated version `migrated_version` (the expr of the variable)."""
     builder = self.builder
     return builder.foreach(
-        builder.field(mv(), "statements"),
-        "st",
+        builder.field(migrated_version(), "statements"),
+        "statement",
         self.log(
             builder.concatenate(
                 builder.string_constant("v"),
-                builder.to_string(builder.field(mv(), "version")),
+                builder.to_string(builder.field(migrated_version(), "version")),
                 builder.string_constant(": "),
-                builder.use("st"),
+                builder.use("statement"),
             )
         ),
     )
@@ -458,40 +511,42 @@ def migration(self, name, versions):
     out = [self.log(builder.string_constant("== " + name))]
     out.append(
         builder.let(
-            "vs", builder.list_new(builder.tuple(self.module_builder.types_long(), self.lib("version", "type")))
+            "versions",
+            builder.list_new(builder.tuple(self.module_builder.types_long(), self.library("version", "type"))),
         )
     )
     for i, ops in enumerate(versions):
         out.append(
             builder.sequence(
-                *self.version(ops, "v"),
+                *self.version(ops, "version"),
                 builder.push(
-                    builder.use("vs"),
+                    builder.use("versions"),
                     builder.tuple(
-                        self.module_builder.as_(builder.number(i), self.module_builder.types_long()), builder.use("v")
+                        self.module_builder.as_(builder.number(i), self.module_builder.types_long()),
+                        builder.use("version"),
                     ),
                 ),
             )
         )
     out.append(
         builder.match_of(
-            builder.call(self.lib("migrate"), builder.use("vs")),
-            "r",
+            builder.call(self.library("migrate"), builder.use("versions")),
+            "result",
             None,
             (
                 "ok",
                 builder.foreach(
-                    builder.field(builder.use("r"), "versions"),
-                    "mv",
-                    self.migration_version_log(lambda: builder.use("mv")),
+                    builder.field(builder.use("result"), "versions"),
+                    "migrated_version",
+                    self.migration_version_log(lambda: builder.use("migrated_version")),
                 ),
             ),
             (
                 "err",
                 builder.foreach(
-                    builder.use("r"),
-                    "er",
-                    self.log(builder.concatenate(builder.string_constant("err: "), builder.use("er"))),
+                    builder.use("result"),
+                    "error",
+                    self.log(builder.concatenate(builder.string_constant("err: "), builder.use("error"))),
                 ),
             ),
         )
@@ -499,11 +554,11 @@ def migration(self, name, versions):
     return builder.sequence(*out)
 
 
-def module(builder, c, lib_file, spec):
-    """The test module: the library as `S`, then the spec's migrations and queries on the case `c`."""
-    top = [builder.let("S", builder.import_local("S", lib_file))]
+def module(builder, case, library_file, spec):
+    """The test module: the library as `library`, then the spec's migrations and queries on the case `case`."""
+    top = [builder.let("library", builder.import_local("library", library_file))]
     for name, versions in spec.migrations():
-        top.append(c.migration(name, versions))
-    for name, ops, q in spec.QUERIES:
-        top.append(c.query_case(name, ops, q))
+        top.append(case.migration(name, versions))
+    for name, ops, query in spec.QUERIES:
+        top.append(case.query_case(name, ops, query))
     return top
