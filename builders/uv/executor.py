@@ -1,24 +1,52 @@
-"""executor-uv.atz: a single-threaded executor for llvm coroutines (`llvm.coro_fn`), the typed layer over
-libuv-1.52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
+"""executor-uv.atz: an executor for llvm coroutines (`llvm.coro_fn`) over libuv, the typed layer: owned values,
+borrows and the compile-time checks, over executor-uv-core.atz (the scheduler: loops, threads, tasks, operations and
+channel primitives on raw pointers, which imports no safety library; this module is the one place the checks live)
+and libuv-1.52.atz (the sys layer: externs, C callbacks).
+
+Loops and threads: the executor runs a group of libuv loops, each on a thread of its own (thread-per-core: a task
+runs on its loop's thread from its spawn to its end, so nothing of a task migrates; libuv handles belong to their
+loop's thread). `group(n)` makes the group of `n` loops before any task is spawned (one group at a time; without it,
+the first spawn or `run()` makes a group of one loop: the single-threaded form, with nothing else to say). The calling
+thread runs loop 0; `run()` starts the other loops' threads, runs loop 0 until the group ends and joins them.
 
 Tasks: `task(co)` checks the coroutine `co` (a `coro_fn` result) can run detached, neither throwing nor returning a
-value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
-(`co.new(args)`, never resumed) and moving it into a heap task. `run()` resumes ready tasks in FIFO order, each until
-it suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run`
-once: it blocks for I/O, timers and signals, whose callbacks wake tasks). It ends when every task has completed (0),
-when a task called `stop()` (0, once the ready tasks have run) or when tasks remain but nothing can wake them (the
-number of those); the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so
-streams close and pending operations are cancelled), and `run` returns once libuv is done with what they released.
-`run` may be called again.
-`teardown()` ends the executor's use in the process: libuv's default loop closed (`uv_loop_close`) and libuv's own
-state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
-executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a
-stream or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it
-exits: what libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it).
-Before the loop's first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null
-opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no
-descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: the loop's own would trap
-`teardown`).
+value (else a compile error at the coroutine), and that every declared parameter type passes values.atz's `detach`
+walk (nothing in the frame refers to a binding of the spawning function: no borrow, no lifetime level, no loan, since
+the task outlives it), and yields its `spawn`: a function taking a frame by value (`co.new(args)`, never resumed)
+and moving it into a heap task on the current loop. `task_on(co)` is the same onto the loop at an index, `spawn(i,
+frame)`: its parameter types must also pass the `send` walk (the frame runs on that loop's thread: no raw pointer, no
+non-atomic shared value, no owned type not declared `send`). Each loop resumes its ready tasks in FIFO order, each
+until it suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration
+(`uv_run` once: it blocks for I/O, timers and signals, whose callbacks wake tasks). The group ends when a task called
+`stop()` (`run` yields 0, once each loop's ready tasks have run) or when every loop has nothing ready, nothing pending
+in libuv and no message from another loop in flight (the tasks left wait for what never comes: `run` yields their
+number; with every task completed, 0); the tasks still there are then destroyed (their frames' drop glue: what they
+hold is dropped, so streams close and pending operations are cancelled), and `run` returns once libuv is done with
+what they released. `run` may be called again.
+`spawn_join(co)` and `spawn_join_on(co)` take a coroutine returning a value (not throwing; its parameters checked as
+above, its result type passing `detach` and `send`) and yield `{spawn, channel}`: `spawn(frame)` (`spawn(i, frame)`)
+spawns it and yields the receiver of a channel of its result type (`channel`, the record `channel(T)` yields for it),
+which receives the result once the task completes, or closes without one when the task is destroyed first.
+`channel(T)` (a constant element type passing `detach` and `send`) yields `{sender, sender_ref, receiver,
+receiver_ref, pending, received, new, sender_of, sender_clone, send, recv, recv_ready, recv_take}`: `new()` is the
+owned `receiver` (the channel's one receiving end; with no sender alive the channel reads as closed), `sender_of(ref
+receiver)` and `sender_clone(ref sender)` owned `sender`s (any thread's: senders and receivers move to other threads
+and are never shared), `send(ref sender, x)` moves `x` in (0; `uv.e_canceled` once the receiver is gone, `x` dropped),
+`recv(ref receiver)` is a pending value (`pending`, a lifetime function's result holding a loan on the receiver)
+awaited with `recv_ready`/`recv_take` yielding `received`, option-llvm.atz's option of `T`: `some(x)` the first
+element waiting, `none` once every sender is gone and nothing waits; dropping the receiver drops what still waits.
+Shared state between threads is a mutex (mutex-uv.atz) behind an atomic shared pointer (shared-atomic-llvm.atz).
+`teardown()` ends the executor's use in the process: every loop closed (`uv_loop_close`) and libuv's own state
+released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the executor may
+be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a stream or a
+signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it exits: what
+libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it). Before the
+group's first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null opened the
+other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no descriptor
+libuv opens takes its number (libuv refuses to close a standard descriptor: a loop's own would trap `teardown`).
+Mutable plain globals (`llvm.global_def`) are checked by nothing here: they are the unsafe boundary, like the sys
+layer. The executor's own owned values (`stream`, `file`, `buf`, `op`, the pending values, `event`) are of one
+loop's thread: none is `send`.
 
 Waiting: an operation is awaited like a coroutine frame through `llvm.await_fn{resume, result}`: the resume is a
 readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an
@@ -81,8 +109,9 @@ outcomes i64. `count(n)` is an outcome that is a byte count (a read's, a write's
 `usize` length: the one conversion from the signed outcome (a negative one traps).
 
 Owned values (destructor.atz): `stream` (`tcp_new()`, `pipe_new()`; set up by `tcp_listen(stream, host, port,
-backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16) and `pipe_open(stream, fd)`,
-each a libuv status; dropping one closes it, its memory freed once libuv has
+backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16; `tcp_listen_flags` takes the
+`uv_tcp_bind` flags too: `uv.tcp_reuseport` lets every loop bind its own listener to one port) and `pipe_open(stream,
+fd)`, each a libuv status; dropping one closes it, its memory freed once libuv has
 closed the handle; `tcp_port(stream)` is the port a bound or connected TCP stream has, or the error), `file`
 (dropping one closes the descriptor, after the last fs operation still using it, so a descriptor is never reused
 under one), `buf` (vec-llvm.atz's byte vec, `vec(u8)`: `buf_new(len)` is one of `len` zero bytes; its own `len`,
