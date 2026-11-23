@@ -35,9 +35,10 @@ Types:
   refused; `reason` a union, `malformed_reason`: `syntax {offset}` a head or chunk line the codec refuses (see
   http-proto.atz: a method or header name not a token, a control byte in a target, value or reason, a status not
   three digits or below 100, ...) or one it is short of bytes for once the terminator has arrived, `offset` (usize)
-  where in it; `version` a request line whose version is `HTTP/` followed by anything but `1.<digit>` (what a
-  server answers 505 to: the codec refuses it as syntax, and the library then classifies the request line itself:
-  the bytes after its second space up to CR beginning `HTTP/`); `host` a request's `Host` value that is not a
+  where in it; `version` a request line whose version is well-formed, `HTTP/<digit>.<digit>`, with a major version
+  other than 1 (what a server answers 505 to, RFC 9110 15.6.6: the codec refuses it as syntax, and the library then
+  classifies the request line itself: the bytes after its second space up to CR); a version token that is not
+  well-formed (`HTTP/1.`, `HTTP/11`, `HTTP/1.1x`, `http/1.1`) stays `syntax`; `host` a request's `Host` value that is not a
   `uri-host [":" port]` (RFC 9112 3.2, RFC 3986 3.2.2: an IP-literal of hex digits, `:` and `.` in brackets, or a
   reg-name of unreserved, sub-delims and pct-encoded bytes, then an optional `:` and digits); `framing` the framing
   the library refuses: a `Content-Length` that is not a decimal number fitting a u64 or a list of differing ones, a
@@ -214,9 +215,11 @@ CRLF_LEN = 2
 # U64_MAX_LAST_DIGIT (18446744073709551615 = U64_MAX_DIV_10 * 10 + 5)
 U64_MAX_DIV_10 = 1844674407370955161
 U64_MAX_LAST_DIGIT = 5
-# a version as the codec reads it: `HTTP/1.<digit>`, its minor digit at VERSION_MINOR_AT
+# a version as the codec reads it: `HTTP/1.<digit>`; a well-formed one is `HTTP/<digit>.<digit>`, its major digit at
+# VERSION_MAJOR_AT and its minor at VERSION_MINOR_AT
 VERSION_PREFIX = "HTTP/"
 VERSION_LEN = 8
+VERSION_MAJOR_AT = 5
 VERSION_MINOR_AT = 7
 # the heads the application reads and writes (the codec's chunk lines and trailers are the library's own)
 PUBLIC_MODEL_TYPES = ["Request", "Response", "Header"]
@@ -1243,7 +1246,7 @@ def lib_body(e, instrumented):
         the connection's `scan`): until it has arrived the head is read further (`more` set and the loop `again`
         next: this one, starting with `more_read`, or an enclosing one that does), so a head arriving a byte at a
         time costs each byte one look. Whatever the codec refuses of the bytes up to the terminator is
-        `malformed` (`syntax`, its offset where in the head; a request line whose version is not `HTTP/1.<digit>`
+        `malformed` (`syntax`, its offset where in the head; a request line whose well-formed version is not 1.x
         `version`: `version_bad`). A request's empty lines before it are dropped first. The local `what` names the
         message to `too_large`."""
         return k.loop(
@@ -1326,8 +1329,8 @@ def lib_body(e, instrumented):
         ]
 
     # version_bad(head): whether the request line starting the byte slice `head` (what the codec refused) has a
-    # version (the bytes after its second space up to CR) beginning `HTTP/` that is not `HTTP/1.<digit>`: what a
-    # server answers 505 to (RFC 9110 15.6.6); anything else about the line is syntax
+    # well-formed version (the bytes after its second space up to CR: `HTTP/<digit>.<digit>`) whose major version is
+    # not 1: what a server answers 505 to (RFC 9110 15.6.6); a version token not of that form is syntax
     dep(
         "version_bad",
         ["head"],
@@ -1344,23 +1347,19 @@ def lib_body(e, instrumented):
             k.if_(k.eq(at(v("head"), v("i")), e.n(ord("\r"))), k.brk("version")),
             incr("i"),
         ),
-        k.if_(k.lt(k.sub(v("i"), v("from")), e.n(len(VERSION_PREFIX))), k.ret(false())),
+        k.if_(k.ne(k.sub(v("i"), v("from")), e.n(VERSION_LEN)), k.ret(false())),
         *[
             k.if_(k.ne(at(v("head"), k.add(v("from"), e.n(j))), e.n(ord(ch))), k.ret(false()))
             for j, ch in enumerate(VERSION_PREFIX)
         ],
+        let("major", at(v("head"), k.add(v("from"), e.n(VERSION_MAJOR_AT)))),
         k.ret(
-            e.not_(
+            both(
+                both(digit(v("major")), k.ne(v("major"), e.n(ord("1")))),
                 both(
-                    k.eq(k.sub(v("i"), v("from")), e.n(VERSION_LEN)),
-                    both(
-                        k.eq(at(v("head"), k.add(v("from"), e.n(len(VERSION_PREFIX)))), e.n(ord("1"))),
-                        both(
-                            k.eq(at(v("head"), k.add(v("from"), e.n(len(VERSION_PREFIX) + 1))), e.n(ord("."))),
-                            digit(at(v("head"), k.add(v("from"), e.n(VERSION_MINOR_AT)))),
-                        ),
-                    ),
-                )
+                    k.eq(at(v("head"), k.add(v("from"), e.n(VERSION_MAJOR_AT + 1))), e.n(ord("."))),
+                    digit(at(v("head"), k.add(v("from"), e.n(VERSION_MINOR_AT)))),
+                ),
             )
         ),
     )
