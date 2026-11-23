@@ -4,7 +4,7 @@ and whose first i32 is a mark the tests read and assign through borrows. The ado
 (`v as own`) is the sys surface's (destructor-sys.atz): this module is the one place the memory and collection tests
 do it, and they are registry.py `SYS_IMPORTERS` for it. Every helper is a staged expression or statement in a test
 module binding `c` (libc), `destructor` (destructor-sys.atz), `blk_own` (the test's adopting type over `ptr(void)`),
-`ptr_cast` and `t_pi32`; `lo(name)` lowers a module binding."""
+`ptr_cast` and `t_pi32`; `lower_use(name)` lowers a module binding."""
 
 from .. import target_mb
 
@@ -12,39 +12,39 @@ from .. import target_mb
 SIZE = 16
 
 
-def malloc_block(builder, lo):
+def malloc_block(builder, lower_use):
     """The raw pointer of a new block (`SIZE` bytes from libc's `malloc`): a resource nothing owns yet."""
     return builder.call(builder.lower(builder.field(builder.use("c"), "malloc")), builder.number(SIZE))
 
 
-def adopt_block(builder, lo, ptr):
-    """The raw block pointer `ptr` as the test's owned block (`blk_own`): the destroy runs when the owner drops."""
-    return builder.module_builder.as_(ptr, lo("blk_own"))
+def adopt_block(builder, lower_use, pointer):
+    """The raw block pointer `pointer` as the test's owned block (`blk_own`): the destroy runs when the owner drops."""
+    return builder.module_builder.as_(pointer, lower_use("blk_own"))
 
 
-def owned_block(builder, lo):
+def owned_block(builder, lower_use):
     """A new owned block: `malloc_block` adopted."""
-    return adopt_block(builder, lo, malloc_block(builder, lo))
+    return adopt_block(builder, lower_use, malloc_block(builder, lower_use))
 
 
-def block_marker(builder, lo, b):
-    """The first i32 of the owned block `b` (an owner or a borrow of it), read through its raw pointer
+def block_marker(builder, lower_use, block):
+    """The first i32 of the owned block `block` (an owner or a borrow of it), read through its raw pointer
     (destructor-sys's `raw` key): a place, read and assigned."""
     return target_mb.pointer_at(
         builder,
         target_mb.convert(
             builder,
-            lo("ptr_cast"),
-            target_mb.sys_raw(builder, b, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
-            lo("t_pi32"),
+            lower_use("ptr_cast"),
+            target_mb.sys_raw(builder, block, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
+            lower_use("t_pi32"),
         ),
         builder.number(0),
     )
 
 
-def marked_block(builder, lo, name, mark):
+def marked_block(builder, lower_use, name, mark):
     """Statements: an owned block bound as `name`, its first i32 set to `mark`."""
     return [
-        builder.let(name, owned_block(builder, lo)),
-        builder.module_builder.set(block_marker(builder, lo, builder.use(name)), mark),
+        builder.let(name, owned_block(builder, lower_use)),
+        builder.module_builder.set(block_marker(builder, lower_use, builder.use(name)), mark),
     ]
