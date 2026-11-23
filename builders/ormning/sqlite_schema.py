@@ -82,7 +82,7 @@ def declare(library):
         lambda: [
             check_open(library, library.g(library.a(0), "version")),
             builder.let(
-                "f",
+                "field",
                 new_field(
                     library,
                     library.a(0),
@@ -96,9 +96,9 @@ def declare(library):
                 ),
             ),
             sorted_put(
-                library, library.g(library.a(0), "fields"), builder.use("f"), lambda field: library.g(field, "key")
+                library, library.g(library.a(0), "fields"), builder.use("field"), lambda field: library.g(field, "key")
             ),
-            library.ret(builder.use("f")),
+            library.ret(builder.use("field")),
         ],
     )
     schema_common.declare_nodes(library, [])

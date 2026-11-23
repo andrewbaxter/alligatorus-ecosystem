@@ -337,18 +337,20 @@ def declare(library):
         ("tup", "scope", "binding", "type"),
         None,
         lambda: [
-            builder.let("k", binding_key(library, library.a(1))),
-            builder.let("ent", library.mk("binding_type", entry("binding", library.a(1)), entry("type", library.a(2)))),
+            builder.let("key", binding_key(library, library.a(1))),
+            builder.let(
+                "new_entry", library.mk("binding_type", entry("binding", library.a(1)), entry("type", library.a(2)))
+            ),
             library.ifel(
-                builder.call_method(library.g(library.a(0), "index"), "has", builder.use("k")),
+                builder.call_method(library.g(library.a(0), "index"), "has", builder.use("key")),
                 [
                     library.list_set(
                         library.g(library.a(0), "entries"),
                         module_builder.as_(
-                            builder.call_method(library.g(library.a(0), "index"), "get", builder.use("k")),
+                            builder.call_method(library.g(library.a(0), "index"), "get", builder.use("key")),
                             module_builder.types_int(),
                         ),
-                        builder.use("ent"),
+                        builder.use("new_entry"),
                     )
                 ],
                 [
@@ -356,13 +358,13 @@ def declare(library):
                         library.g(library.a(0), "index"),
                         "put",
                         builder.tuple(
-                            builder.use("k"),
+                            builder.use("key"),
                             module_builder.as_(
                                 library.len_(library.g(library.a(0), "entries")), library.type_lowered("int_box")
                             ),
                         ),
                     ),
-                    library.push(library.g(library.a(0), "entries"), builder.use("ent")),
+                    library.push(library.g(library.a(0), "entries"), builder.use("new_entry")),
                 ],
             ),
         ],
@@ -372,9 +374,9 @@ def declare(library):
         ("tup", "scope", "binding"),
         ("opt", "type"),
         lambda: [
-            builder.let("k", binding_key(library, library.a(1))),
+            builder.let("key", binding_key(library, library.a(1))),
             library.if_(
-                builder.call_method(library.g(library.a(0), "index"), "has", builder.use("k")),
+                builder.call_method(library.g(library.a(0), "index"), "has", builder.use("key")),
                 library.ret(
                     library.some(
                         "type",
@@ -382,7 +384,7 @@ def declare(library):
                             library.get(
                                 library.g(library.a(0), "entries"),
                                 module_builder.as_(
-                                    builder.call_method(library.g(library.a(0), "index"), "get", builder.use("k")),
+                                    builder.call_method(library.g(library.a(0), "index"), "get", builder.use("key")),
                                     module_builder.types_int(),
                                 ),
                             ),
@@ -399,20 +401,20 @@ def declare(library):
         "scope",
         "scope",
         lambda: [
-            builder.let("s", library.call("scope_new")),
+            builder.let("scope", library.call("scope_new")),
             library.each(
                 library.g(builder.use("arg"), "entries"),
-                "x",
+                "scope_entry",
                 library.call(
                     "scope_put",
                     builder.tuple(
-                        builder.use("s"),
-                        builder.field(builder.use("x"), "binding"),
-                        builder.field(builder.use("x"), "type"),
+                        builder.use("scope"),
+                        builder.field(builder.use("scope_entry"), "binding"),
+                        builder.field(builder.use("scope_entry"), "type"),
                     ),
                 ),
             ),
-            library.ret(builder.use("s")),
+            library.ret(builder.use("scope")),
         ],
     )
     library.func(
@@ -423,15 +425,16 @@ def declare(library):
             library.range_(
                 library.len_(library.g(builder.use("arg"), "entries")),
                 "i",
-                builder.let("x", library.get(library.g(builder.use("arg"), "entries"), builder.use("i"))),
+                builder.let("scope_entry", library.get(library.g(builder.use("arg"), "entries"), builder.use("i"))),
                 library.list_set(
                     library.g(builder.use("arg"), "entries"),
                     builder.use("i"),
                     library.mk(
                         "binding_type",
-                        entry("binding", builder.field(builder.use("x"), "binding")),
+                        entry("binding", builder.field(builder.use("scope_entry"), "binding")),
                         entry(
-                            "type", library.with_flag(builder.field(builder.use("x"), "type"), "opt", library.true())
+                            "type",
+                            library.with_flag(builder.field(builder.use("scope_entry"), "type"), "opt", library.true()),
                         ),
                     ),
                 ),
@@ -447,10 +450,10 @@ def declare(library):
         lambda: [
             library.each(
                 library.g(library.a(0), "fields"),
-                "f",
+                "field",
                 library.if_(
-                    library.eq(builder.field(builder.use("f"), "field_id"), library.a(1)),
-                    library.ret(library.some("field_info", builder.use("f"))),
+                    library.eq(builder.field(builder.use("field"), "field_id"), library.a(1)),
+                    library.ret(library.some("field_info", builder.use("field"))),
                 ),
             ),
             library.ret(library.none("field_info")),
@@ -546,48 +549,66 @@ def declare(library):
         ("tup", "type_prim", "type_prim"),
         ("opt", "type_prim"),
         lambda: [
-            builder.let("l", library.a(0)),
-            builder.let("r", library.a(1)),
+            builder.let("left", library.a(0)),
+            builder.let("right", library.a(1)),
             library.if_(
-                library.call("primitive_equal", builder.tuple(builder.use("l"), builder.use("r"))),
-                library.ret(library.some("type_prim", builder.use("l"))),
+                library.call("primitive_equal", builder.tuple(builder.use("left"), builder.use("right"))),
+                library.ret(library.some("type_prim", builder.use("left"))),
             ),
             library.if_(
                 library.or_(
-                    library.and_(library.is_tag(builder.use("l"), ["auto"]), library.is_tag(builder.use("r"), ["i64"])),
-                    library.and_(library.is_tag(builder.use("l"), ["i64"]), library.is_tag(builder.use("r"), ["auto"])),
+                    library.and_(
+                        library.is_tag(builder.use("left"), ["auto"]), library.is_tag(builder.use("right"), ["i64"])
+                    ),
+                    library.and_(
+                        library.is_tag(builder.use("left"), ["i64"]), library.is_tag(builder.use("right"), ["auto"])
+                    ),
                 ),
-                library.ret(library.some("type_prim", builder.use("l"))),
+                library.ret(library.some("type_prim", builder.use("left"))),
             ),
             library.if_(
-                library.is_tag(builder.use("l"), ["any_null"]), library.ret(library.some("type_prim", builder.use("r")))
+                library.is_tag(builder.use("left"), ["any_null"]),
+                library.ret(library.some("type_prim", builder.use("right"))),
             ),
             library.if_(
-                library.is_tag(builder.use("r"), ["any_null"]), library.ret(library.some("type_prim", builder.use("l")))
+                library.is_tag(builder.use("right"), ["any_null"]),
+                library.ret(library.some("type_prim", builder.use("left"))),
             ),
             library.if_(
-                library.and_(library.is_tag(builder.use("l"), ["any_float"]), library.is_tag(builder.use("r"), FLOATS)),
-                library.ret(library.some("type_prim", builder.use("r"))),
+                library.and_(
+                    library.is_tag(builder.use("left"), ["any_float"]), library.is_tag(builder.use("right"), FLOATS)
+                ),
+                library.ret(library.some("type_prim", builder.use("right"))),
             ),
             library.if_(
-                library.and_(library.is_tag(builder.use("r"), ["any_float"]), library.is_tag(builder.use("l"), FLOATS)),
-                library.ret(library.some("type_prim", builder.use("l"))),
+                library.and_(
+                    library.is_tag(builder.use("right"), ["any_float"]), library.is_tag(builder.use("left"), FLOATS)
+                ),
+                library.ret(library.some("type_prim", builder.use("left"))),
             ),
             library.if_(
-                library.and_(library.is_tag(builder.use("l"), ["any_int"]), library.is_tag(builder.use("r"), FLOATS)),
-                library.ret(library.some("type_prim", builder.use("r"))),
+                library.and_(
+                    library.is_tag(builder.use("left"), ["any_int"]), library.is_tag(builder.use("right"), FLOATS)
+                ),
+                library.ret(library.some("type_prim", builder.use("right"))),
             ),
             library.if_(
-                library.and_(library.is_tag(builder.use("r"), ["any_int"]), library.is_tag(builder.use("l"), FLOATS)),
-                library.ret(library.some("type_prim", builder.use("l"))),
+                library.and_(
+                    library.is_tag(builder.use("right"), ["any_int"]), library.is_tag(builder.use("left"), FLOATS)
+                ),
+                library.ret(library.some("type_prim", builder.use("left"))),
             ),
             library.if_(
-                library.and_(library.is_tag(builder.use("l"), ["any_int"]), library.is_tag(builder.use("r"), INTEGERS)),
-                library.ret(library.some("type_prim", builder.use("r"))),
+                library.and_(
+                    library.is_tag(builder.use("left"), ["any_int"]), library.is_tag(builder.use("right"), INTEGERS)
+                ),
+                library.ret(library.some("type_prim", builder.use("right"))),
             ),
             library.if_(
-                library.and_(library.is_tag(builder.use("r"), ["any_int"]), library.is_tag(builder.use("l"), INTEGERS)),
-                library.ret(library.some("type_prim", builder.use("l"))),
+                library.and_(
+                    library.is_tag(builder.use("right"), ["any_int"]), library.is_tag(builder.use("left"), INTEGERS)
+                ),
+                library.ret(library.some("type_prim", builder.use("left"))),
             ),
             library.ret(library.none("type_prim")),
         ],
@@ -627,14 +648,14 @@ def declare(library):
         ("tup", "query_context", ("list", "str"), "type", "type"),
         "type",
         lambda: [
-            builder.let("l", library.a(2)),
-            builder.let("r", library.a(3)),
+            builder.let("left", library.a(2)),
+            builder.let("right", library.a(3)),
             builder.match_of(
                 library.call(
                     "unify_types",
-                    builder.tuple(primitive(library, builder.use("l")), primitive(library, builder.use("r"))),
+                    builder.tuple(primitive(library, builder.use("left")), primitive(library, builder.use("right"))),
                 ),
-                "u",
+                "unified",
                 None,
                 (
                     "none",
@@ -643,37 +664,39 @@ def declare(library):
                             library,
                             library.a(1),
                             "Operator arms types don't match: left has type ",
-                            primitive_debug(library, builder.use("l")),
+                            primitive_debug(library, builder.use("left")),
                             " and right has ",
-                            primitive_debug(library, builder.use("r")),
+                            primitive_debug(library, builder.use("right")),
                         ),
-                        library.ret(builder.use("l")),
+                        library.ret(builder.use("left")),
                     ),
                 ),
                 (
                     "some",
                     builder.sequence(
                         builder.match_of(
-                            builder.field(builder.use("l"), "type", "custom"),
-                            "lc",
+                            builder.field(builder.use("left"), "type", "custom"),
+                            "left_custom",
                             builder.sequence(),
                             (
                                 "some",
                                 builder.match_of(
-                                    builder.field(builder.use("r"), "type", "custom"),
-                                    "rc",
+                                    builder.field(builder.use("right"), "type", "custom"),
+                                    "right_custom",
                                     builder.sequence(),
                                     (
                                         "some",
                                         library.if_(
-                                            library.not_(library.eq(builder.use("lc"), builder.use("rc"))),
+                                            library.not_(
+                                                library.eq(builder.use("left_custom"), builder.use("right_custom"))
+                                            ),
                                             context_error(
                                                 library,
                                                 library.a(1),
                                                 "Operator arms custom types don't match: left has type ",
-                                                builder.use("lc"),
+                                                builder.use("left_custom"),
                                                 " and right has ",
-                                                builder.use("rc"),
+                                                builder.use("right_custom"),
                                             ),
                                         ),
                                     ),
@@ -683,16 +706,17 @@ def declare(library):
                         library.if_(
                             library.not_(
                                 library.eq(
-                                    builder.field(builder.use("l"), "arr"), builder.field(builder.use("r"), "arr")
+                                    builder.field(builder.use("left"), "arr"),
+                                    builder.field(builder.use("right"), "arr"),
                                 )
                             ),
                             context_error(
                                 library,
                                 library.a(1),
                                 "Operator arms types don't match: left is ",
-                                negation_unless(library, builder.field(builder.use("l"), "arr")),
+                                negation_unless(library, builder.field(builder.use("left"), "arr")),
                                 "an array and right is ",
-                                negation_unless(library, builder.field(builder.use("r"), "arr")),
+                                negation_unless(library, builder.field(builder.use("right"), "arr")),
                                 "an array",
                             ),
                         ),
@@ -701,27 +725,27 @@ def declare(library):
                             library.cond(
                                 library.call(
                                     "primitive_equal",
-                                    builder.tuple(builder.use("u"), primitive(library, builder.use("l"))),
+                                    builder.tuple(builder.use("unified"), primitive(library, builder.use("left"))),
                                 ),
-                                builder.use("l"),
-                                builder.use("r"),
+                                builder.use("left"),
+                                builder.use("right"),
                             ),
                         ),
                         builder.let(
                             "custom",
                             library.match(
                                 builder.field(builder.use("base"), "type", "custom"),
-                                "bc",
+                                "base_custom",
                                 [
-                                    ("some", library.some("str", builder.use("bc"))),
+                                    ("some", library.some("str", builder.use("base_custom"))),
                                     (
                                         "none",
                                         library.match(
-                                            builder.field(builder.use("l"), "type", "custom"),
-                                            "lc2",
+                                            builder.field(builder.use("left"), "type", "custom"),
+                                            "left_custom",
                                             [
-                                                ("some", library.some("str", builder.use("lc2"))),
-                                                ("none", builder.field(builder.use("r"), "type", "custom")),
+                                                ("some", library.some("str", builder.use("left_custom"))),
+                                                ("none", builder.field(builder.use("right"), "type", "custom")),
                                             ],
                                         ),
                                     ),
@@ -735,7 +759,8 @@ def declare(library):
                                 entry(
                                     "opt",
                                     library.or_(
-                                        builder.field(builder.use("l"), "opt"), builder.field(builder.use("r"), "opt")
+                                        builder.field(builder.use("left"), "opt"),
+                                        builder.field(builder.use("right"), "opt"),
                                     ),
                                 ),
                                 entry(
@@ -758,31 +783,33 @@ def declare(library):
         ("tup", "query_context", ("list", "str"), ("list", "binding_type"), ("list", "binding_type")),
         ("list", "binding_type"),
         lambda: [
-            builder.let("l", library.a(2)),
-            builder.let("r", library.a(3)),
+            builder.let("left", library.a(2)),
+            builder.let("right", library.a(3)),
             library.if_(
-                library.not_(library.eq(library.len_(builder.use("l")), library.len_(builder.use("r")))),
+                library.not_(library.eq(library.len_(builder.use("left")), library.len_(builder.use("right")))),
                 context_error(
                     library,
                     library.a(1),
                     "Operator arms record type lengths don't match: left has ",
-                    library.to_s(library.len_(builder.use("l"))),
+                    library.to_s(library.len_(builder.use("left"))),
                     " fields and right has ",
-                    library.to_s(library.len_(builder.use("r"))),
+                    library.to_s(library.len_(builder.use("right"))),
                 ),
-                library.ret(builder.use("l")),
+                library.ret(builder.use("left")),
             ),
             library.if_(
                 library.and_(
-                    library.eq(library.len_(builder.use("l")), library.int_(1)),
-                    library.eq(library.len_(builder.use("r")), library.int_(1)),
+                    library.eq(library.len_(builder.use("left")), library.int_(1)),
+                    library.eq(library.len_(builder.use("right")), library.int_(1)),
                 ),
                 library.ret(
                     library.new_list(
                         "binding_type",
                         library.mk(
                             "binding_type",
-                            entry("binding", builder.field(library.get(builder.use("l"), library.int_(0)), "binding")),
+                            entry(
+                                "binding", builder.field(library.get(builder.use("left"), library.int_(0)), "binding")
+                            ),
                             entry(
                                 "type",
                                 library.call(
@@ -790,8 +817,8 @@ def declare(library):
                                     builder.tuple(
                                         library.a(0),
                                         library.a(1),
-                                        builder.field(library.get(builder.use("l"), library.int_(0)), "type"),
-                                        builder.field(library.get(builder.use("r"), library.int_(0)), "type"),
+                                        builder.field(library.get(builder.use("left"), library.int_(0)), "type"),
+                                        builder.field(library.get(builder.use("right"), library.int_(0)), "type"),
                                     ),
                                 ),
                             ),
@@ -801,13 +828,13 @@ def declare(library):
             ),
             builder.let("out", library.new_list("binding_type")),
             library.range_(
-                library.len_(builder.use("l")),
+                library.len_(builder.use("left")),
                 "i",
                 library.push(
                     builder.use("out"),
                     library.mk(
                         "binding_type",
-                        entry("binding", builder.field(library.get(builder.use("l"), builder.use("i")), "binding")),
+                        entry("binding", builder.field(library.get(builder.use("left"), builder.use("i")), "binding")),
                         entry(
                             "type",
                             library.call(
@@ -815,8 +842,8 @@ def declare(library):
                                 builder.tuple(
                                     library.a(0),
                                     path_push(library, library.a(1), "Record pair ", library.to_s(builder.use("i"))),
-                                    builder.field(library.get(builder.use("l"), builder.use("i")), "type"),
-                                    builder.field(library.get(builder.use("r"), builder.use("i")), "type"),
+                                    builder.field(library.get(builder.use("left"), builder.use("i")), "type"),
+                                    builder.field(library.get(builder.use("right"), builder.use("i")), "type"),
                                 ),
                             ),
                         ),
@@ -831,14 +858,17 @@ def declare(library):
         ("tup", "errs", ("list", "str"), "type", "type", "bool"),
         None,
         lambda: [
-            builder.let("l", library.a(2)),
-            builder.let("r", library.a(3)),
+            builder.let("destination_type", library.a(2)),
+            builder.let("expression_type", library.a(3)),
             library.if_(
                 library.not_(
                     library.is_some(
                         library.call(
                             "unify_types",
-                            builder.tuple(primitive(library, builder.use("l")), primitive(library, builder.use("r"))),
+                            builder.tuple(
+                                primitive(library, builder.use("destination_type")),
+                                primitive(library, builder.use("expression_type")),
+                            ),
                         )
                     )
                 ),
@@ -847,27 +877,30 @@ def declare(library):
                     library.a(0),
                     library.a(1),
                     "Expression has type ",
-                    primitive_debug(library, builder.use("r")),
+                    primitive_debug(library, builder.use("expression_type")),
                     " which is not assignable to ",
-                    primitive_debug(library, builder.use("l")),
+                    primitive_debug(library, builder.use("destination_type")),
                 ),
             ),
-            builder.let("r_null", library.is_tag(primitive(library, builder.use("r")), ["any_null"])),
+            builder.let(
+                "expression_null", library.is_tag(primitive(library, builder.use("expression_type")), ["any_null"])
+            ),
             library.if_(
                 library.and_(
                     library.not_(
                         library.call(
                             "option_string_equal",
                             builder.tuple(
-                                builder.field(builder.use("l"), "type", "custom"),
-                                builder.field(builder.use("r"), "type", "custom"),
+                                builder.field(builder.use("destination_type"), "type", "custom"),
+                                builder.field(builder.use("expression_type"), "type", "custom"),
                             ),
                         )
                     ),
-                    library.not_(builder.use("r_null")),
+                    library.not_(builder.use("expression_null")),
                     library.not_(
                         library.and_(
-                            library.a(4), library.is_tag(builder.field(builder.use("r"), "type", "custom"), ["none"])
+                            library.a(4),
+                            library.is_tag(builder.field(builder.use("expression_type"), "type", "custom"), ["none"]),
                         )
                     ),
                 ),
@@ -876,32 +909,36 @@ def declare(library):
                     library.a(0),
                     library.a(1),
                     "Expression has custom type ",
-                    option_debug(library, builder.field(builder.use("r"), "type", "custom")),
+                    option_debug(library, builder.field(builder.use("expression_type"), "type", "custom")),
                     " which is not assignable to custom type ",
-                    option_debug(library, builder.field(builder.use("l"), "type", "custom")),
+                    option_debug(library, builder.field(builder.use("destination_type"), "type", "custom")),
                 ),
             ),
             library.if_(
                 library.and_(
                     library.not_(
-                        library.eq(builder.field(builder.use("l"), "arr"), builder.field(builder.use("r"), "arr"))
+                        library.eq(
+                            builder.field(builder.use("destination_type"), "arr"),
+                            builder.field(builder.use("expression_type"), "arr"),
+                        )
                     ),
-                    library.not_(builder.use("r_null")),
+                    library.not_(builder.use("expression_null")),
                 ),
                 error(
                     library,
                     library.a(0),
                     library.a(1),
                     "Expression is ",
-                    negation_unless(library, builder.field(builder.use("r"), "arr")),
+                    negation_unless(library, builder.field(builder.use("expression_type"), "arr")),
                     "an array but destination is ",
-                    negation_unless(library, builder.field(builder.use("l"), "arr")),
+                    negation_unless(library, builder.field(builder.use("destination_type"), "arr")),
                     "an array",
                 ),
             ),
             library.if_(
                 library.and_(
-                    library.not_(builder.field(builder.use("l"), "opt")), builder.field(builder.use("r"), "opt")
+                    library.not_(builder.field(builder.use("destination_type"), "opt")),
+                    builder.field(builder.use("expression_type"), "opt"),
                 ),
                 error(library, library.a(0), library.a(1), "Expression is optional but destination is not"),
             ),
@@ -916,29 +953,29 @@ def declare(library):
             library.ret(
                 library.match(
                     library.g(builder.use("arg"), "view"),
-                    "v",
+                    "payload",
                     [
                         *[(tag, library.true()) for tag in literal_tags],
                         (
                             "lit_array",
                             library.block_value(
                                 library.each(
-                                    builder.use("v"),
-                                    "el",
+                                    builder.use("payload"),
+                                    "element",
                                     library.if_(
-                                        library.not_(library.call("is_sql_literal", builder.use("el"))),
+                                        library.not_(library.call("is_sql_literal", builder.use("element"))),
                                         library.ret(library.false()),
                                     ),
                                 ),
                                 library.true(),
                             ),
                         ),
-                        ("paren", library.call("is_sql_literal", builder.use("v"))),
+                        ("paren", library.call("is_sql_literal", builder.use("payload"))),
                         (
                             "prefix_op",
                             library.cond(
-                                library.is_tag(builder.field(builder.use("v"), "op"), ["minus"]),
-                                library.call("is_sql_literal", builder.field(builder.use("v"), "right")),
+                                library.is_tag(builder.field(builder.use("payload"), "op"), ["minus"]),
+                                library.call("is_sql_literal", builder.field(builder.use("payload"), "right")),
                                 library.false(),
                             ),
                         ),
@@ -955,7 +992,7 @@ def declare(library):
         lambda: [
             builder.match_of(
                 library.call("assert_scalar", builder.tuple(library.a(0), library.a(1), library.a(3))),
-                "r",
+                "scalar_type",
                 None,
                 ("none", builder.sequence()),
                 (
@@ -966,12 +1003,12 @@ def declare(library):
                             library.a(0),
                             library.a(1),
                             library.a(2),
-                            builder.use("r"),
+                            builder.use("scalar_type"),
                             library.match(
                                 library.a(4),
-                                "src",
+                                "expression",
                                 [
-                                    ("some", library.call("is_sql_literal", builder.use("src"))),
+                                    ("some", library.call("is_sql_literal", builder.use("expression"))),
                                     ("none", library.false()),
                                 ],
                             ),
@@ -1055,7 +1092,7 @@ def declare(library):
             library.cell("i", library.int_(0)),
             library.each(
                 payload,
-                "el",
+                "element",
                 library.if_(
                     library.lt(library.int_(0), library.cv("i")), tokens_push(library, builder.use("out"), ",")
                 ),
@@ -1063,11 +1100,11 @@ def declare(library):
                     library.is_tag(builder.use("parent"), ["in_list"]),
                     library.m(context, "set_parent", library.variant("parent", "comparison")),
                 ),
-                builder.let("b", build(library, context, path, scope, builder.use("el"))),
-                tokens_push(library, builder.use("out"), builder.field(builder.use("b"), "sql")),
+                builder.let("element_built", build(library, context, path, scope, builder.use("element"))),
+                tokens_push(library, builder.use("out"), builder.field(builder.use("element_built"), "sql")),
                 library.each(
-                    builder.field(builder.use("b"), "type"),
-                    "x",
+                    builder.field(builder.use("element_built"), "type"),
+                    "element_binding",
                     library.push(
                         builder.use("types"),
                         library.mk(
@@ -1075,16 +1112,21 @@ def declare(library):
                             entry(
                                 "binding",
                                 library.cond(
-                                    library.eq(builder.field(builder.use("x"), "binding", "id"), library.s("")),
+                                    library.eq(
+                                        builder.field(builder.use("element_binding"), "binding", "id"), library.s("")
+                                    ),
                                     library.mk(
                                         "binding",
                                         entry("id", library.cat("_", library.to_s(library.cv("i")))),
-                                        entry("table_id", builder.field(builder.use("x"), "binding", "table_id")),
+                                        entry(
+                                            "table_id",
+                                            builder.field(builder.use("element_binding"), "binding", "table_id"),
+                                        ),
                                     ),
-                                    builder.field(builder.use("x"), "binding"),
+                                    builder.field(builder.use("element_binding"), "binding"),
                                 ),
                             ),
-                            entry("type", builder.field(builder.use("x"), "type")),
+                            entry("type", builder.field(builder.use("element_binding"), "type")),
                         ),
                     ),
                 ),
@@ -1262,29 +1304,34 @@ def declare(library):
             builder.let("out", library.new_list("str")),
             library.each(
                 builder.use("arg"),
-                "x",
-                library.push(builder.use("out"), builder.use("x")),
+                "inserted",
+                library.push(builder.use("out"), builder.use("inserted")),
                 library.cell("j", library.sub(library.len_(builder.use("out")), library.int_(1))),
                 builder.module_builder.labeled(
-                    "ins",
+                    "insertion",
                     builder.module_builder.loop(
                         builder.sequence(
                             library.if_(
                                 library.not_(library.lt(library.int_(0), library.cv("j"))),
-                                builder.module_builder.return_label("ins"),
+                                builder.module_builder.return_label("insertion"),
                             ),
                             builder.let(
-                                "prev", library.get(builder.use("out"), library.sub(library.cv("j"), library.int_(1)))
+                                "previous",
+                                library.get(builder.use("out"), library.sub(library.cv("j"), library.int_(1))),
                             ),
                             library.if_(
                                 library.not_(
-                                    library.call("string_less", builder.tuple(builder.use("x"), builder.use("prev")))
+                                    library.call(
+                                        "string_less", builder.tuple(builder.use("inserted"), builder.use("previous"))
+                                    )
                                 ),
-                                builder.module_builder.return_label("ins"),
+                                builder.module_builder.return_label("insertion"),
                             ),
-                            library.list_set(builder.use("out"), library.cv("j"), builder.use("prev")),
+                            library.list_set(builder.use("out"), library.cv("j"), builder.use("previous")),
                             library.list_set(
-                                builder.use("out"), library.sub(library.cv("j"), library.int_(1)), builder.use("x")
+                                builder.use("out"),
+                                library.sub(library.cv("j"), library.int_(1)),
+                                builder.use("inserted"),
                             ),
                             library.cset("j", library.sub(library.cv("j"), library.int_(1))),
                         )
@@ -1336,7 +1383,7 @@ def declare(library):
                 ),
                 library.m(context, "set_parent", library.variant("parent", "comparison")),
                 builder.let(
-                    "lb",
+                    "left_built",
                     build(
                         library,
                         context,
@@ -1345,35 +1392,35 @@ def declare(library):
                         library.get(operands, library.int_(0)),
                     ),
                 ),
-                builder.let("rx", library.get(operands, library.int_(1))),
+                builder.let("right_operand", library.get(operands, library.int_(1))),
                 builder.let(
-                    "arr_param",
+                    "array_parameter",
                     library.match(
-                        library.g(builder.use("rx"), "view"),
-                        "rv",
+                        library.g(builder.use("right_operand"), "view"),
+                        "right_view",
                         [
                             (
                                 "param",
                                 library.cond(
-                                    builder.field(builder.use("rv"), "type", "arr"),
-                                    library.some("expr", builder.use("rx")),
+                                    builder.field(builder.use("right_view"), "type", "arr"),
+                                    library.some("expr", builder.use("right_operand")),
                                     library.none("expr"),
                                 ),
                             ),
                             (
                                 "lit_array",
                                 library.cond(
-                                    library.eq(library.len_(builder.use("rv")), library.int_(1)),
+                                    library.eq(library.len_(builder.use("right_view")), library.int_(1)),
                                     library.match(
-                                        library.g(library.get(builder.use("rv"), library.int_(0)), "view"),
-                                        "rv0",
+                                        library.g(library.get(builder.use("right_view"), library.int_(0)), "view"),
+                                        "first_view",
                                         [
                                             (
                                                 "param",
                                                 library.cond(
-                                                    builder.field(builder.use("rv0"), "type", "arr"),
+                                                    builder.field(builder.use("first_view"), "type", "arr"),
                                                     library.some(
-                                                        "expr", library.get(builder.use("rv"), library.int_(0))
+                                                        "expr", library.get(builder.use("right_view"), library.int_(0))
                                                     ),
                                                     library.none("expr"),
                                                 ),
@@ -1390,26 +1437,30 @@ def declare(library):
                 ),
                 builder.let("out", new_tokens(library)),
                 builder.match_of(
-                    builder.use("arr_param"),
-                    "ap",
+                    builder.use("array_parameter"),
+                    "parameter",
                     None,
                     (
                         "some",
                         builder.sequence(
                             builder.let(
-                                "rb",
+                                "right_built",
                                 build(
-                                    library, context, path_push(library, path, "Operand 1"), scope, builder.use("ap")
+                                    library,
+                                    context,
+                                    path_push(library, path, "Operand 1"),
+                                    scope,
+                                    builder.use("parameter"),
                                 ),
                             ),
                             *in_array_check(library, context, path),
-                            tokens_push(library, builder.use("out"), builder.field(builder.use("lb"), "sql")),
+                            tokens_push(library, builder.use("out"), builder.field(builder.use("left_built"), "sql")),
                             tokens_push(library, builder.use("out"), builder.use("token")),
                             tokens_push(library, builder.use("out"), "(select value from"),
-                            tokens_push(library, builder.use("out"), builder.field(builder.use("rb"), "sql")),
+                            tokens_push(library, builder.use("out"), builder.field(builder.use("right_built"), "sql")),
                             tokens_push(library, builder.use("out"), ")"),
                             library.ret(
-                                boolean_result(any_optional(library, builder.field(builder.use("lb"), "type")))
+                                boolean_result(any_optional(library, builder.field(builder.use("left_built"), "type")))
                             ),
                         ),
                     ),
@@ -1417,7 +1468,8 @@ def declare(library):
                 ),
                 library.m(context, "set_parent", library.variant("parent", "in_list")),
                 builder.let(
-                    "rb", build(library, context, path_push(library, path, "Operand 1"), scope, builder.use("rx"))
+                    "right_built",
+                    build(library, context, path_push(library, path, "Operand 1"), scope, builder.use("right_operand")),
                 ),
                 *in_set_check(
                     library,
@@ -1434,9 +1486,9 @@ def declare(library):
                         library.to_s(library.len_(builder.use("right_types"))),
                     ),
                 ),
-                tokens_push(library, builder.use("out"), builder.field(builder.use("lb"), "sql")),
+                tokens_push(library, builder.use("out"), builder.field(builder.use("left_built"), "sql")),
                 tokens_push(library, builder.use("out"), builder.use("token")),
-                tokens_push(library, builder.use("out"), builder.field(builder.use("rb"), "sql")),
+                tokens_push(library, builder.use("out"), builder.field(builder.use("right_built"), "sql")),
                 library.ret(
                     boolean_result(any_optional(library, builder.use("left_types"), builder.use("right_types")))
                 ),
@@ -1453,7 +1505,7 @@ def declare(library):
                 ),
                 library.m(context, "set_parent", library.variant("parent", "comparison")),
                 builder.let(
-                    "lb",
+                    "left_built",
                     build(
                         library,
                         context,
@@ -1464,7 +1516,7 @@ def declare(library):
                 ),
                 library.m(context, "set_parent", library.variant("parent", "comparison")),
                 builder.let(
-                    "rb",
+                    "right_built",
                     build(
                         library,
                         context,
@@ -1473,8 +1525,8 @@ def declare(library):
                         library.get(operands, library.int_(1)),
                     ),
                 ),
-                builder.let("left_types", builder.field(builder.use("lb"), "type")),
-                builder.let("right_types", builder.field(builder.use("rb"), "type")),
+                builder.let("left_types", builder.field(builder.use("left_built"), "type")),
+                builder.let("right_types", builder.field(builder.use("right_built"), "type")),
                 library.if_(
                     library.and_(
                         library.lt(library.int_(0), library.len_(builder.use("left_types"))),
@@ -1528,9 +1580,9 @@ def declare(library):
                     ],
                 ),
                 builder.let("out", new_tokens(library)),
-                tokens_push(library, builder.use("out"), builder.field(builder.use("lb"), "sql")),
+                tokens_push(library, builder.use("out"), builder.field(builder.use("left_built"), "sql")),
                 tokens_push(library, builder.use("out"), builder.use("token")),
-                tokens_push(library, builder.use("out"), builder.field(builder.use("rb"), "sql")),
+                tokens_push(library, builder.use("out"), builder.field(builder.use("right_built"), "sql")),
                 library.ret(
                     boolean_result(
                         library.and_(
@@ -1555,28 +1607,35 @@ def declare(library):
                     ),
                 ),
                 builder.let("out", new_tokens(library)),
-                library.cell("out_t", library.none("type")),
-                library.cell("aopt", library.false()),
+                library.cell("unified_type", library.none("type")),
+                library.cell("any_optional", library.false()),
                 library.cell("i", library.int_(0)),
                 library.each(
                     operands,
-                    "ox",
+                    "operand",
                     builder.module_builder.labeled(
-                        "opnd",
+                        "operand_iteration",
                         builder.sequence(
                             library.if_(
                                 library.lt(library.int_(0), library.cv("i")),
                                 tokens_push(library, builder.use("out"), builder.use("token")),
                             ),
-                            builder.let("opath", path_push(library, path, "Operand ", library.to_s(library.cv("i")))),
-                            library.cset("i", library.add(library.cv("i"), library.int_(1))),
-                            builder.let("ob", build(library, context, builder.use("opath"), scope, builder.use("ox"))),
                             builder.let(
-                                "osql",
+                                "operand_path", path_push(library, path, "Operand ", library.to_s(library.cv("i")))
+                            ),
+                            library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                            builder.let(
+                                "operand_built",
+                                build(library, context, builder.use("operand_path"), scope, builder.use("operand")),
+                            ),
+                            builder.let(
+                                "operand_sql",
                                 library.cond(
-                                    library.is_tag(library.g(builder.use("ox"), "view"), ["bin_op", "bin_op_chain"]),
-                                    library.cat("( ", builder.field(builder.use("ob"), "sql"), " )"),
-                                    builder.field(builder.use("ob"), "sql"),
+                                    library.is_tag(
+                                        library.g(builder.use("operand"), "view"), ["bin_op", "bin_op_chain"]
+                                    ),
+                                    library.cat("( ", builder.field(builder.use("operand_built"), "sql"), " )"),
+                                    builder.field(builder.use("operand_built"), "sql"),
                                 ),
                             ),
                             builder.match_of(
@@ -1584,19 +1643,22 @@ def declare(library):
                                     "assert_scalar",
                                     builder.tuple(
                                         library.g(context, "errs"),
-                                        builder.use("opath"),
-                                        builder.field(builder.use("ob"), "type"),
+                                        builder.use("operand_path"),
+                                        builder.field(builder.use("operand_built"), "type"),
                                     ),
                                 ),
-                                "got",
+                                "operand_type",
                                 None,
-                                ("none", builder.module_builder.return_label("opnd")),
+                                ("none", builder.module_builder.return_label("operand_iteration")),
                                 (
                                     "some",
                                     builder.sequence(
                                         library.cset(
-                                            "aopt",
-                                            library.or_(library.cv("aopt"), builder.field(builder.use("got"), "opt")),
+                                            "any_optional",
+                                            library.or_(
+                                                library.cv("any_optional"),
+                                                builder.field(builder.use("operand_type"), "opt"),
+                                            ),
                                         ),
                                         library.if_(
                                             library.is_tag(operator, ARITHMETIC_OPERATORS),
@@ -1605,7 +1667,7 @@ def declare(library):
                                                     library.and_(
                                                         library.not_(
                                                             library.is_tag(
-                                                                primitive(library, builder.use("got")),
+                                                                primitive(library, builder.use("operand_type")),
                                                                 ["any_null", "any_int", "i32", "i64", "auto"],
                                                             )
                                                         ),
@@ -1619,7 +1681,7 @@ def declare(library):
                                                 library.if_(
                                                     library.not_(
                                                         library.is_tag(
-                                                            primitive(library, builder.use("got")),
+                                                            primitive(library, builder.use("operand_type")),
                                                             [
                                                                 "any_null",
                                                                 "any_int",
@@ -1634,11 +1696,11 @@ def declare(library):
                                                     ),
                                                     context_error(
                                                         library,
-                                                        builder.use("opath"),
+                                                        builder.use("operand_path"),
                                                         "Arithmetic/Bitwise operator ",
                                                         library.call("bin_op_debug", operator),
                                                         " not supported for type ",
-                                                        primitive_debug(library, builder.use("got")),
+                                                        primitive_debug(library, builder.use("operand_type")),
                                                     ),
                                                 ),
                                             ),
@@ -1648,42 +1710,46 @@ def declare(library):
                                                 library.is_tag(operator, ["and", "or"]),
                                                 library.not_(
                                                     library.is_tag(
-                                                        primitive(library, builder.use("got")), ["any_null", "bool"]
+                                                        primitive(library, builder.use("operand_type")),
+                                                        ["any_null", "bool"],
                                                     )
                                                 ),
                                             ),
                                             context_error(
                                                 library,
-                                                builder.use("opath"),
+                                                builder.use("operand_path"),
                                                 "Logical operator ",
                                                 library.call("bin_op_debug", operator),
                                                 " not supported for type ",
-                                                primitive_debug(library, builder.use("got")),
+                                                primitive_debug(library, builder.use("operand_type")),
                                             ),
                                         ),
                                         library.cset(
-                                            "out_t",
+                                            "unified_type",
                                             library.some(
                                                 "type",
                                                 library.match(
-                                                    library.cv("out_t"),
-                                                    "pt",
+                                                    library.cv("unified_type"),
+                                                    "previous_type",
                                                     [
                                                         (
                                                             "some",
                                                             library.call(
                                                                 "check_general_same_type",
                                                                 builder.tuple(
-                                                                    context, path, builder.use("pt"), builder.use("got")
+                                                                    context,
+                                                                    path,
+                                                                    builder.use("previous_type"),
+                                                                    builder.use("operand_type"),
                                                                 ),
                                                             ),
                                                         ),
-                                                        ("none", builder.use("got")),
+                                                        ("none", builder.use("operand_type")),
                                                     ],
                                                 ),
                                             ),
                                         ),
-                                        tokens_push(library, builder.use("out"), builder.use("osql")),
+                                        tokens_push(library, builder.use("out"), builder.use("operand_sql")),
                                     ),
                                 ),
                             ),
@@ -1691,23 +1757,27 @@ def declare(library):
                     ),
                 ),
                 builder.let(
-                    "res_t",
+                    "result_type",
                     library.cond(
                         library.is_tag(operator, ["like", "glob", "regexp", "match"]),
-                        simple(library, "bool", library.cv("aopt")),
+                        simple(library, "bool", library.cv("any_optional")),
                         library.cond(
                             library.is_tag(operator, ["string_concat"]),
-                            simple(library, "string", library.cv("aopt")),
+                            simple(library, "string", library.cv("any_optional")),
                             library.match(
-                                library.cv("out_t"),
-                                "ot",
-                                [("some", builder.use("ot")), ("none", simple(library, "i32"))],
+                                library.cv("unified_type"),
+                                "unified",
+                                [("some", builder.use("unified")), ("none", simple(library, "i32"))],
                             ),
                         ),
                     ),
                 ),
                 library.ret(
-                    built(library, one_binding_type(library, builder.use("res_t")), text(library, builder.use("out")))
+                    built(
+                        library,
+                        one_binding_type(library, builder.use("result_type")),
+                        text(library, builder.use("out")),
+                    )
                 ),
             )
 
@@ -1858,16 +1928,16 @@ def declare(library):
         ("tup", ("opt", "expr"), ("list", ("tup", "expr", "expr")), ("opt", "expr")),
         "expr",
         lambda: [
-            builder.let("conds", library.new_list("case_branch")),
+            builder.let("conditions", library.new_list("case_branch")),
             library.each(
                 library.a(1),
-                "c",
+                "branch",
                 library.push(
-                    builder.use("conds"),
+                    builder.use("conditions"),
                     library.mk(
                         "case_branch",
-                        entry("cond", library.tuple_element(builder.use("c"), 0)),
-                        entry("res", library.tuple_element(builder.use("c"), 1)),
+                        entry("cond", library.tuple_element(builder.use("branch"), 0)),
+                        entry("res", library.tuple_element(builder.use("branch"), 1)),
                     ),
                 ),
             ),
@@ -1878,7 +1948,7 @@ def declare(library):
                     library.mk(
                         "expr_case",
                         entry("operand", library.a(0)),
-                        entry("conditions", builder.use("conds")),
+                        entry("conditions", builder.use("conditions")),
                         entry("else_", library.a(2)),
                     ),
                 )
@@ -1942,7 +2012,7 @@ def declare(library):
         ("tup", "expr", ("list", "expr"), ("list", ("tup", "expr", "order")), ("opt", "window_frame")),
         "expr",
         lambda: [
-            builder.let("obs", library.call("order_bys", library.a(2))),
+            builder.let("order_bys", library.call("order_bys", library.a(2))),
             library.ret(
                 make_expr(
                     library,
@@ -1951,7 +2021,7 @@ def declare(library):
                         "expr_window",
                         entry("expr", library.a(0)),
                         entry("partition_by", library.a(1)),
-                        entry("order_by", builder.use("obs")),
+                        entry("order_by", builder.use("order_bys")),
                         entry("frame", library.a(3)),
                     ),
                 )
@@ -1974,13 +2044,13 @@ def declare(library):
             builder.let("out", library.new_list("order_by")),
             library.each(
                 builder.use("arg"),
-                "o",
+                "expression_order",
                 library.push(
                     builder.use("out"),
                     library.mk(
                         "order_by",
-                        entry("expr", library.tuple_element(builder.use("o"), 0)),
-                        entry("order", library.tuple_element(builder.use("o"), 1)),
+                        entry("expr", library.tuple_element(builder.use("expression_order"), 0)),
+                        entry("order", library.tuple_element(builder.use("expression_order"), 1)),
                     ),
                 ),
             ),
@@ -2099,37 +2169,40 @@ def declare(library):
         "coalesce",
         [("x", "()")],
         lambda: [
-            library.cell("out_t", library.none("type")),
-            library.cell("all_opt", library.true()),
+            library.cell("unified_type", library.none("type")),
+            library.cell("all_optional", library.true()),
             library.range_(
                 library.len_(argument_types),
                 "i",
-                builder.let("apath", path_push(library, library.a(1), "Arg ", library.to_s(builder.use("i")))),
+                builder.let("argument_path", path_push(library, library.a(1), "Arg ", library.to_s(builder.use("i")))),
                 builder.match_of(
                     library.call(
                         "assert_scalar",
                         builder.tuple(
                             library.g(library.a(0), "errs"),
-                            builder.use("apath"),
+                            builder.use("argument_path"),
                             library.get(argument_types, builder.use("i")),
                         ),
                     ),
-                    "at",
+                    "argument_type",
                     None,
                     ("none", builder.sequence()),
                     (
                         "some",
                         builder.sequence(
                             library.cset(
-                                "all_opt", library.and_(library.cv("all_opt"), builder.field(builder.use("at"), "opt"))
+                                "all_optional",
+                                library.and_(
+                                    library.cv("all_optional"), builder.field(builder.use("argument_type"), "opt")
+                                ),
                             ),
                             library.cset(
-                                "out_t",
+                                "unified_type",
                                 library.some(
                                     "type",
                                     library.match(
-                                        library.cv("out_t"),
-                                        "pt",
+                                        library.cv("unified_type"),
+                                        "previous_type",
                                         [
                                             (
                                                 "some",
@@ -2137,13 +2210,13 @@ def declare(library):
                                                     "check_general_same_type",
                                                     builder.tuple(
                                                         library.a(0),
-                                                        builder.use("apath"),
-                                                        builder.use("pt"),
-                                                        builder.use("at"),
+                                                        builder.use("argument_path"),
+                                                        builder.use("previous_type"),
+                                                        builder.use("argument_type"),
                                                     ),
                                                 ),
                                             ),
-                                            ("none", builder.use("at")),
+                                            ("none", builder.use("argument_type")),
                                         ],
                                     ),
                                 ),
@@ -2153,8 +2226,8 @@ def declare(library):
                 ),
             ),
             builder.match_of(
-                library.cv("out_t"),
-                "ot",
+                library.cv("unified_type"),
+                "unified",
                 None,
                 (
                     "none",
@@ -2166,7 +2239,9 @@ def declare(library):
                 (
                     "some",
                     library.ret(
-                        one_binding_type(library, library.with_flag(builder.use("ot"), "opt", library.cv("all_opt")))
+                        one_binding_type(
+                            library, library.with_flag(builder.use("unified"), "opt", library.cv("all_optional"))
+                        )
                     ),
                 ),
             ),
@@ -2191,7 +2266,7 @@ def declare(library):
                         library.get(argument_types, library.int_(0)),
                     ),
                 ),
-                "na",
+                "first_type",
                 None,
                 ("none", library.ret(library.new_list("binding_type"))),
                 (
@@ -2205,7 +2280,7 @@ def declare(library):
                                 library.get(argument_types, library.int_(1)),
                             ),
                         ),
-                        "nb",
+                        "second_type",
                         None,
                         ("none", library.ret(library.new_list("binding_type"))),
                         (
@@ -2214,12 +2289,17 @@ def declare(library):
                                 library.drop(
                                     library.call(
                                         "check_general_same_type",
-                                        builder.tuple(library.a(0), library.a(1), builder.use("na"), builder.use("nb")),
+                                        builder.tuple(
+                                            library.a(0),
+                                            library.a(1),
+                                            builder.use("first_type"),
+                                            builder.use("second_type"),
+                                        ),
                                     )
                                 ),
                                 library.ret(
                                     one_binding_type(
-                                        library, library.with_flag(builder.use("na"), "opt", library.true())
+                                        library, library.with_flag(builder.use("first_type"), "opt", library.true())
                                     )
                                 ),
                             ),
@@ -2317,7 +2397,7 @@ def declare(library):
         "fixed",
         [("ret", "type_prim"), ("opt", "fn_opt")],
         lambda: [
-            library.cell("aopt", library.false()),
+            library.cell("any_optional", library.false()),
             library.range_(
                 library.len_(argument_types),
                 "i",
@@ -2330,11 +2410,14 @@ def declare(library):
                             library.get(argument_types, builder.use("i")),
                         ),
                     ),
-                    "at",
+                    "argument_type",
                     None,
                     (
                         "some",
-                        library.cset("aopt", library.or_(library.cv("aopt"), builder.field(builder.use("at"), "opt"))),
+                        library.cset(
+                            "any_optional",
+                            library.or_(library.cv("any_optional"), builder.field(builder.use("argument_type"), "opt")),
+                        ),
                     ),
                     ("none", builder.sequence()),
                 ),
@@ -2352,7 +2435,7 @@ def declare(library):
                                 "_",
                                 [
                                     ("never", library.false()),
-                                    ("any_arg", library.cv("aopt")),
+                                    ("any_arg", library.cv("any_optional")),
                                     ("always", library.true()),
                                 ],
                             ),
@@ -2373,7 +2456,7 @@ def declare(library):
         "same_as_first",
         [("x", "()")],
         lambda: [
-            library.cell("aopt", library.false()),
+            library.cell("any_optional", library.false()),
             library.cell("first", library.none("type")),
             library.range_(
                 library.len_(argument_types),
@@ -2387,17 +2470,20 @@ def declare(library):
                             library.get(argument_types, builder.use("i")),
                         ),
                     ),
-                    "at",
+                    "argument_type",
                     None,
                     (
                         "some",
                         builder.sequence(
                             library.cset(
-                                "aopt", library.or_(library.cv("aopt"), builder.field(builder.use("at"), "opt"))
+                                "any_optional",
+                                library.or_(
+                                    library.cv("any_optional"), builder.field(builder.use("argument_type"), "opt")
+                                ),
                             ),
                             library.if_(
                                 library.not_(library.is_some(library.cv("first"))),
-                                library.cset("first", library.some("type", builder.use("at"))),
+                                library.cset("first", library.some("type", builder.use("argument_type"))),
                             ),
                         ),
                     ),
@@ -2406,7 +2492,7 @@ def declare(library):
             ),
             builder.match_of(
                 library.cv("first"),
-                "ft",
+                "first_type",
                 None,
                 (
                     "none",
@@ -2420,7 +2506,9 @@ def declare(library):
                 (
                     "some",
                     library.ret(
-                        one_binding_type(library, library.with_flag(builder.use("ft"), "opt", library.cv("aopt")))
+                        one_binding_type(
+                            library, library.with_flag(builder.use("first_type"), "opt", library.cv("any_optional"))
+                        )
                     ),
                 ),
             ),
@@ -2431,14 +2519,17 @@ def declare(library):
         "as_utc",
         [("x", "()")],
         lambda: [
-            builder.let("arg1", library.get(argument_types, library.int_(1))),
+            builder.let("second_argument_types", library.get(argument_types, library.int_(1))),
             library.if_(
-                library.lt(library.int_(0), library.len_(builder.use("arg1"))),
+                library.lt(library.int_(0), library.len_(builder.use("second_argument_types"))),
                 library.if_(
                     library.not_(
                         library.is_tag(
                             primitive(
-                                library, builder.field(library.get(builder.use("arg1"), library.int_(0)), "type")
+                                library,
+                                builder.field(
+                                    library.get(builder.use("second_argument_types"), library.int_(0)), "type"
+                                ),
                             ),
                             ["fixed_offset_time"],
                         )
@@ -2448,7 +2539,8 @@ def declare(library):
                         library.a(1),
                         "This method only operates on fixed-offset timestamps, but the argument is of type ",
                         primitive_debug(
-                            library, builder.field(library.get(builder.use("arg1"), library.int_(0)), "type")
+                            library,
+                            builder.field(library.get(builder.use("second_argument_types"), library.int_(0)), "type"),
                         ),
                     ),
                 ),

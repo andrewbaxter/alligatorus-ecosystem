@@ -6,13 +6,12 @@ A `Lib` collects the declarations of one definition set and emits them in an ord
 declared (records, unions, objects, interfaces) and every function declared before any body is defined, so bodies may
 refer to anything; record fields, union variants, object fields and interface methods follow, then the bodies.
 
-Names: the definition set is bound as `definitions`; a record `x` as `record_x`, a union `union_x` (its variants
-`variant_x_<tag>`), an object `object_x`, an interface `interface_x`, a function `function_x` (its value
-`function_x.func`). Type specs (`type_`) are strings naming a primitive (`str`, `int`, `long`,
-`bool`, `double`, `float`, `short`, `uint`, `ubyte`, `byte`, `unique`), `()` for the empty tuple, a declared name, or
-tuples `("list", s)`, `("opt", s)`, `("map", k, v)`, `("tup", s...)`.
+Names: the definition set is bound as `d`; a record `x` as `R_x`, a union `U_x` (its variants `V_x_<tag>`), an
+object `O_x`, an interface `I_x`, a function `F_x` (its value `F_x.func`). Type specs (`type_`) are strings naming a
+primitive (`str`, `int`, `long`, `bool`, `double`, `float`, `short`, `uint`, `ubyte`, `byte`, `unique`), `()` for the
+empty tuple, a declared name, or tuples `("list", s)`, `("opt", s)`, `("map", k, v)`, `("tup", s...)`.
 
-Bodies are labeled `body`: a value leaves a body only by `library.ret(value)` (a bare `return` leaves the innermost
+Bodies are labeled `m`: a value leaves a body only by `library.ret(value)` (a bare `return` leaves the innermost
 sequence).
 """
 
@@ -62,14 +61,14 @@ class Lib:
         self._declare(name, "record")
         self.declaration_types.append(
             builder.let(
-                "record_" + name,
-                builder.call_method(builder.use("definitions"), "record", builder.string(self.prefix + " " + name)),
+                "R_" + name,
+                builder.call_method(builder.use("d"), "record", builder.string(self.prefix + " " + name)),
             )
         )
         self.shapes.append(
             lambda: [
                 builder.call_method(
-                    builder.use("record_" + name),
+                    builder.use("R_" + name),
                     "impl",
                     builder.record(*[entry(field_name, self.type_(field_spec)) for field_name, field_spec in fields]),
                 )
@@ -81,7 +80,7 @@ class Lib:
         builder = self.builder
         self._declare(name, "union")
         self.declaration_types.append(
-            builder.let("union_" + name, builder.call_method_no_argument(builder.use("definitions"), "union"))
+            builder.let("U_" + name, builder.call_method_no_argument(builder.use("d"), "union"))
         )
 
         def shape():
@@ -90,9 +89,9 @@ class Lib:
                 payload = builder.tuple() if spec is None else self.type_(spec)
                 out.append(
                     builder.let(
-                        "variant_" + name + "_" + tag,
+                        "V_" + name + "_" + tag,
                         builder.call_method(
-                            builder.use("union_" + name),
+                            builder.use("U_" + name),
                             "variant",
                             builder.record(entry("tag", builder.string(tag)), entry("type_ref", payload)),
                         ),
@@ -111,12 +110,12 @@ class Lib:
         builder = self.builder
         self._declare(name, "object")
         self.declaration_types.append(
-            builder.let("object_" + name, builder.define_object(builder.use("definitions"), self.prefix + " " + name))
+            builder.let("O_" + name, builder.define_object(builder.use("d"), self.prefix + " " + name))
         )
         self.shapes.append(
             lambda: [
                 builder.object_implementation(
-                    builder.use("object_" + name),
+                    builder.use("O_" + name),
                     builder.record(*[entry(field_name, self.type_(field_spec)) for field_name, field_spec in fields]),
                 )
             ]
@@ -137,16 +136,16 @@ class Lib:
         builder = self.builder
         self._declare(name, "iface")
         self.declaration_types.append(
-            builder.let("interface_" + name, builder.call_method_no_argument(builder.use("definitions"), "interface"))
+            builder.let("I_" + name, builder.call_method_no_argument(builder.use("d"), "interface"))
         )
-        self.declaration_types.append(builder.interface_implementation(builder.use("interface_" + name), False))
+        self.declaration_types.append(builder.interface_implementation(builder.use("I_" + name), False))
 
         def shape():
             out = []
             for method_name, argument, result in methods:
                 out.append(
                     builder.call_method(
-                        builder.use("interface_" + name),
+                        builder.use("I_" + name),
                         "func",
                         builder.record(
                             entry("name", builder.string(method_name)),
@@ -167,13 +166,11 @@ class Lib:
             raise ValueError("duplicate function " + name)
         self.functions[name] = True
         self.declaration_functions.append(
-            builder.let(
-                "function_" + name, builder.define_function(builder.use("definitions"), self.prefix + "." + name)
-            )
+            builder.let("F_" + name, builder.define_function(builder.use("d"), self.prefix + "." + name))
         )
         self.bodies.append(
             lambda: builder.function_implementation(
-                builder.use("function_" + name),
+                builder.use("F_" + name),
                 self.type_(argument),
                 self._return_type(result),
                 builder.option_type_none(),
@@ -185,7 +182,7 @@ class Lib:
         builder = self.builder
         self.bodies.append(
             lambda: builder.method_implementation(
-                builder.use("object_" + object_name),
+                builder.use("O_" + object_name),
                 name,
                 self.type_(argument),
                 self._return_type(result),
@@ -199,7 +196,7 @@ class Lib:
         builder = self.builder
         self.bodies.append(
             lambda: builder.implement_interface(
-                builder.use("object_" + object_name),
+                builder.use("O_" + object_name),
                 self.type_(interface),
                 *[(method_name, self.body(*body())) for method_name, body in methods],
             )
@@ -212,13 +209,13 @@ class Lib:
     def emit(self):
         """The set's statements (after which `definitions` is finished)."""
         builder = self.builder
-        out = [builder.let("definitions", builder.define()), builder.option_type_let()]
+        out = [builder.let("d", builder.define()), builder.option_type_let()]
         out += self.declaration_types
         out += self.declaration_functions
         for shape in self.shapes:
             out += shape()
         out += [body() for body in self.bodies]
-        out.append(builder.finish(builder.use("definitions")))
+        out.append(builder.finish(builder.use("d")))
         return out
 
     # ---- types
@@ -243,13 +240,13 @@ class Lib:
             return PRIMITIVES[spec](module_builder)
         kind = self.kinds.get(spec)
         if kind == "record":
-            type_expr = builder.field(builder.use("record_" + spec), "type")
+            type_expr = builder.field(builder.use("R_" + spec), "type")
         elif kind == "union":
-            type_expr = builder.field(builder.use("union_" + spec), "type")
+            type_expr = builder.field(builder.use("U_" + spec), "type")
         elif kind == "object":
-            type_expr = builder.field(builder.use("object_" + spec), "type")
+            type_expr = builder.field(builder.use("O_" + spec), "type")
         elif kind == "iface":
-            type_expr = builder.field(builder.use("interface_" + spec), "type")
+            type_expr = builder.field(builder.use("I_" + spec), "type")
         else:
             raise ValueError("unknown type spec " + repr(spec))
         return builder.lower(type_expr) if lowered else type_expr
@@ -260,13 +257,13 @@ class Lib:
     # ---- body helpers
 
     def body(self, *statements):
-        return self.module_builder.labeled("body", self.builder.sequence(*statements))
+        return self.module_builder.labeled("m", self.builder.sequence(*statements))
 
     def ret(self, value):
-        return self.module_builder.return_to("body", value)
+        return self.module_builder.return_to("m", value)
 
     def ret0(self):
-        return self.module_builder.return_label("body")
+        return self.module_builder.return_label("m")
 
     def label(self, stem):
         self.label_count += 1
@@ -286,14 +283,14 @@ class Lib:
         return self.module_builder.field(tuple_, self.builder.number(i))
 
     def function_value(self, name):
-        return self.builder.lower(self.builder.field(self.builder.use("function_" + name), "func"))
+        return self.builder.lower(self.builder.field(self.builder.use("F_" + name), "func"))
 
     def call(self, name, argument=None):
         return self.builder.call(self.function_value(name), self.builder.tuple() if argument is None else argument)
 
     def new(self, object_name, *pairs):
         return self.builder.call(
-            self.builder.lower(self.builder.field(self.builder.use("object_" + object_name), "new")),
+            self.builder.lower(self.builder.field(self.builder.use("O_" + object_name), "new")),
             self.builder.record(*pairs),
         )
 
@@ -304,7 +301,7 @@ class Lib:
         builder = self.builder
         return self.module_builder.as_(
             builder.call(
-                builder.lower(builder.use("variant_" + union + "_" + tag)),
+                builder.lower(builder.use("V_" + union + "_" + tag)),
                 builder.tuple() if payload is None else payload,
             ),
             self.type_lowered(union),
@@ -353,10 +350,10 @@ class Lib:
 
     def cell(self, name, initial):
         """A mutable local: read `library.cv(name)`, write `library.cset(name, value)`."""
-        return self.builder.let(name, self.builder.record(entry("value", initial)))
+        return self.builder.let(name, self.builder.record(entry("v", initial)))
 
     def cv(self, name):
-        return self.builder.field(self.builder.use(name), "value")
+        return self.builder.field(self.builder.use(name), "v")
 
     def cset(self, name, value):
         return self.module_builder.set(self.cv(name), value)
@@ -422,19 +419,19 @@ class Lib:
     def range_(self, count, name, *statements):
         """`for name in 0..count` (`count` an int)."""
         builder = self.builder
-        label = self.label("range")
+        label = self.label("rng")
         return builder.sequence(
-            self.cell(name + "_counter", self.int_(0)),
+            self.cell(name + "_c", self.int_(0)),
             self.module_builder.labeled(
                 label,
                 self.module_builder.loop(
                     builder.sequence(
                         self.if_(
-                            self.not_(self.lt(self.cv(name + "_counter"), count)),
+                            self.not_(self.lt(self.cv(name + "_c"), count)),
                             self.module_builder.return_label(label),
                         ),
-                        builder.let(name, self.cv(name + "_counter")),
-                        self.cset(name + "_counter", self.add(self.cv(name + "_counter"), self.int_(1))),
+                        builder.let(name, self.cv(name + "_c")),
+                        self.cset(name + "_c", self.add(self.cv(name + "_c"), self.int_(1))),
                         *statements,
                     )
                 ),
@@ -456,7 +453,7 @@ class Lib:
         return self.is_tag(value, ["some"])
 
     def unwrap(self, value, what):
-        binding = self.label("unwrap")
+        binding = self.label("u")
         return self.builder.match_of(
             value,
             binding,

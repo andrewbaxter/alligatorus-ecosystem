@@ -1245,12 +1245,13 @@ def prefix_case(library, context, path, scope, segment_of):
 
 
 def in_array_check(library, context, path):
-    """`in` over an array: the element types `rt` of the array operand `rb` checked against `lb`'s."""
+    """`in` over an array: the element types `element_types` of the array operand `right_built` checked against
+    `left_built`'s."""
     builder = library.builder
     return [
         builder.let("element_types", library.new_list("binding_type")),
         library.each(
-            builder.field(builder.use("rb"), "type"),
+            builder.field(builder.use("right_built"), "type"),
             "binding_type",
             library.push(
                 builder.use("element_types"),
@@ -1266,14 +1267,14 @@ def in_array_check(library, context, path):
         ),
         library.if_(
             library.and_(
-                library.lt(library.int_(0), library.len_(builder.field(builder.use("lb"), "type"))),
+                library.lt(library.int_(0), library.len_(builder.field(builder.use("left_built"), "type"))),
                 library.lt(library.int_(0), library.len_(builder.use("element_types"))),
             ),
             library.drop(
                 library.call(
                     "check_general_same",
                     builder.tuple(
-                        context, path, builder.field(builder.use("lb"), "type"), builder.use("element_types")
+                        context, path, builder.field(builder.use("left_built"), "type"), builder.use("element_types")
                     ),
                 )
             ),
@@ -1282,12 +1283,12 @@ def in_array_check(library, context, path):
 
 
 def in_set_check(library, context, path, mismatch):
-    """`in` over a list/subquery: `rb`'s types (`rt_`) checked against `lb`'s (`lt_`) whole or per row; `mismatch()` the
-    error otherwise."""
+    """`in` over a list/subquery: `right_built`'s types (`right_types`) checked against `left_built`'s (`left_types`)
+    whole or per row; `mismatch()` the error otherwise."""
     builder, module_builder = library.builder, library.module_builder
     return [
-        builder.let("left_types", builder.field(builder.use("lb"), "type")),
-        builder.let("right_types", builder.field(builder.use("rb"), "type")),
+        builder.let("left_types", builder.field(builder.use("left_built"), "type")),
+        builder.let("right_types", builder.field(builder.use("right_built"), "type")),
         library.if_(
             library.and_(
                 library.lt(library.int_(0), library.len_(builder.use("left_types"))),

@@ -355,9 +355,9 @@ def declare(library):
             library.ret(
                 library.match(
                     builder.use("arg"),
-                    "v",
+                    "variant",
                     [
-                        ("some", library.cat("Some(", library.call("variant_debug", builder.use("v")), ")")),
+                        ("some", library.cat("Some(", library.call("variant_debug", builder.use("variant")), ")")),
                         ("none", library.s("None")),
                     ],
                 )
@@ -382,21 +382,21 @@ def declare(library):
             library.ret(
                 library.match(
                     library.a(0),
-                    "x",
+                    "left_action",
                     [
                         (
                             "some",
                             library.match(
                                 library.a(1),
-                                "y",
+                                "right_action",
                                 [
                                     (
                                         "some",
                                         library.match(
-                                            builder.use("x"),
+                                            builder.use("left_action"),
                                             "_",
                                             [
-                                                (tag, library.is_tag(builder.use("y"), [tag]))
+                                                (tag, library.is_tag(builder.use("right_action"), [tag]))
                                                 for tag, _, _ in FOREIGN_KEY_ACTIONS
                                             ],
                                         ),
@@ -519,9 +519,9 @@ def declare(library):
     def opt_custom_debug(custom):
         return library.match(
             custom,
-            "c",
+            "custom",
             [
-                ("some", library.cat("Some(", library.call("string_debug", builder.use("c")), ")")),
+                ("some", library.cat("Some(", library.call("string_debug", builder.use("custom")), ")")),
                 ("none", library.s("None")),
             ],
         )
@@ -572,7 +572,10 @@ def declare(library):
                     )
             cases.append((tag, fits))
         return library.match(
-            left, "_", cases, library.call("numeric_assignable", builder.tuple(left, builder.use("rp"), library.a(4)))
+            left,
+            "_",
+            cases,
+            library.call("numeric_assignable", builder.tuple(left, builder.use("right_primitive"), library.a(4))),
         )
 
     library.func(
@@ -580,40 +583,47 @@ def declare(library):
         ("tup", "errs", ("list", "str"), "type", "type", "bool", ("opt", "long"), "bool"),
         None,
         lambda: [
-            builder.let("lp", builder.field(library.a(2), "type", "type")),
-            builder.let("rp", builder.field(library.a(3), "type", "type")),
+            builder.let("left_primitive", builder.field(library.a(2), "type", "type")),
+            builder.let("right_primitive", builder.field(library.a(3), "type", "type")),
             builder.let(
                 "assignable",
                 library.cond(
                     library.and_(
-                        library.is_some(library.call("numeric_class", builder.use("lp"))),
-                        library.is_some(library.call("numeric_class", builder.use("rp"))),
+                        library.is_some(library.call("numeric_class", builder.use("left_primitive"))),
+                        library.is_some(library.call("numeric_class", builder.use("right_primitive"))),
                     ),
                     library.match(
                         library.a(5),
-                        "lit",
+                        "literal",
                         [
-                            ("some", literal_fits(builder.use("lp"), builder.use("lit"))),
+                            ("some", literal_fits(builder.use("left_primitive"), builder.use("literal"))),
                             (
                                 "none",
                                 library.call(
                                     "numeric_assignable",
-                                    builder.tuple(builder.use("lp"), builder.use("rp"), library.a(4)),
+                                    builder.tuple(
+                                        builder.use("left_primitive"), builder.use("right_primitive"), library.a(4)
+                                    ),
                                 ),
                             ),
                         ],
                     ),
                     library.and_(
                         library.is_some(
-                            library.call("unify_types", builder.tuple(builder.use("lp"), builder.use("rp")))
+                            library.call(
+                                "unify_types",
+                                builder.tuple(builder.use("left_primitive"), builder.use("right_primitive")),
+                            )
                         ),
                         library.not_(
                             library.and_(
                                 library.is_tag(
-                                    builder.use("lp"), [tag for tag in PRIMITIVES if TEMPORAL.get(tag) == "date"]
+                                    builder.use("left_primitive"),
+                                    [tag for tag in PRIMITIVES if TEMPORAL.get(tag) == "date"],
                                 ),
                                 library.is_tag(
-                                    builder.use("rp"), [tag for tag in PRIMITIVES if TEMPORAL.get(tag) == "datetime"]
+                                    builder.use("right_primitive"),
+                                    [tag for tag in PRIMITIVES if TEMPORAL.get(tag) == "datetime"],
                                 ),
                             )
                         ),
@@ -632,9 +642,9 @@ def declare(library):
                                 library.a(1),
                                 library.cat(
                                     "Expression has type ",
-                                    library.call("primitive_debug", builder.use("rp")),
+                                    library.call("primitive_debug", builder.use("right_primitive")),
                                     " which is not assignable to ",
-                                    library.call("primitive_debug", builder.use("lp")),
+                                    library.call("primitive_debug", builder.use("left_primitive")),
                                     "; use `cast` to convert it",
                                 ),
                             ),
@@ -648,9 +658,9 @@ def declare(library):
                                 library.a(1),
                                 library.cat(
                                     "Expression has type ",
-                                    library.call("primitive_debug", builder.use("rp")),
+                                    library.call("primitive_debug", builder.use("right_primitive")),
                                     " which is not assignable to ",
-                                    library.call("primitive_debug", builder.use("lp")),
+                                    library.call("primitive_debug", builder.use("left_primitive")),
                                     " without losing values",
                                 ),
                             ),
@@ -669,7 +679,7 @@ def declare(library):
                             ),
                         )
                     ),
-                    library.not_(library.is_tag(builder.use("rp"), ["any_null"])),
+                    library.not_(library.is_tag(builder.use("right_primitive"), ["any_null"])),
                     library.not_(
                         library.and_(
                             library.is_tag(builder.field(library.a(3), "type", "custom"), ["none"]), library.a(6)
@@ -823,15 +833,18 @@ def declare(library):
     def sized(name):
         return library.match(
             library.arg("max_len"),
-            "ml",
-            [("some", library.cat(name + "(", library.to_s(builder.use("ml")), ")")), ("none", library.s(name))],
+            "max_length",
+            [
+                ("some", library.cat(name + "(", library.to_s(builder.use("max_length")), ")")),
+                ("none", library.s(name)),
+            ],
         )
 
     def precision_sql(name):
         return library.match(
             library.arg("precision"),
-            "pr",
-            [("some", library.cat(name + "(", library.to_s(builder.use("pr")), ")")), ("none", library.s(name))],
+            "precision",
+            [("some", library.cat(name + "(", library.to_s(builder.use("precision")), ")")), ("none", library.s(name))],
         )
 
     def plain_sql(tag):
@@ -856,25 +869,25 @@ def declare(library):
         if tag in DECIMALS:
             return library.match(
                 library.arg("precision"),
-                "pr",
+                "precision",
                 [
                     (
                         "some",
                         library.match(
                             library.arg("scale"),
-                            "sc",
+                            "scale",
                             [
                                 (
                                     "some",
                                     library.cat(
                                         "decimal(",
-                                        library.to_s(builder.use("pr")),
+                                        library.to_s(builder.use("precision")),
                                         ", ",
-                                        library.to_s(builder.use("sc")),
+                                        library.to_s(builder.use("scale")),
                                         ")",
                                     ),
                                 ),
-                                ("none", library.cat("decimal(", library.to_s(builder.use("pr")), ")")),
+                                ("none", library.cat("decimal(", library.to_s(builder.use("precision")), ")")),
                             ],
                         ),
                     ),
@@ -884,18 +897,18 @@ def declare(library):
         if tag == "string":
             return library.match(
                 library.arg("max_len"),
-                "ml",
+                "max_length",
                 [
-                    ("some", library.cat("varchar(", library.to_s(builder.use("ml")), ")")),
+                    ("some", library.cat("varchar(", library.to_s(builder.use("max_length")), ")")),
                     ("none", library.s("longtext")),
                 ],
             )
         if tag == "bytes":
             return library.match(
                 library.arg("max_len"),
-                "ml",
+                "max_length",
                 [
-                    ("some", library.cat("varbinary(", library.to_s(builder.use("ml")), ")")),
+                    ("some", library.cat("varbinary(", library.to_s(builder.use("max_length")), ")")),
                     ("none", library.s("longblob")),
                 ],
             )
@@ -937,12 +950,12 @@ def declare(library):
                 "base",
                 library.match(
                     library.arg("variant"),
-                    "vr",
+                    "variant",
                     [
                         (
                             "some",
                             library.match(
-                                builder.use("vr"), "_", [(variant, variant_sql(variant)) for variant in VARIANTS]
+                                builder.use("variant"), "_", [(variant, variant_sql(variant)) for variant in VARIANTS]
                             ),
                         ),
                         (
@@ -970,34 +983,35 @@ def declare(library):
         "str",
         "str",
         lambda: [
-            builder.let("fd", library.call("float_digits", builder.use("arg"))),
+            builder.let("float_digits", library.call("float_digits", builder.use("arg"))),
             builder.let(
-                "sign", library.cond(builder.field(builder.use("fd"), "negative"), library.s("-"), library.s(""))
+                "sign",
+                library.cond(builder.field(builder.use("float_digits"), "negative"), library.s("-"), library.s("")),
             ),
             library.if_(
-                library.not_(library.eq(builder.field(builder.use("fd"), "special"), library.s(""))),
-                library.ret(library.cat(builder.use("sign"), builder.field(builder.use("fd"), "special"))),
+                library.not_(library.eq(builder.field(builder.use("float_digits"), "special"), library.s(""))),
+                library.ret(library.cat(builder.use("sign"), builder.field(builder.use("float_digits"), "special"))),
             ),
-            builder.let("ds", builder.field(builder.use("fd"), "digits")),
+            builder.let("digits", builder.field(builder.use("float_digits"), "digits")),
             library.if_(
-                library.eq(library.len_(builder.use("ds")), library.int_(0)),
+                library.eq(library.len_(builder.use("digits")), library.int_(0)),
                 library.ret(library.cat(builder.use("sign"), "0e0")),
             ),
             builder.let("out", builder.list_new(builder.module_builder.types_byte())),
-            library.push(builder.use("out"), library.get(builder.use("ds"), library.int_(0))),
+            library.push(builder.use("out"), library.get(builder.use("digits"), library.int_(0))),
             library.if_(
-                library.lt(library.int_(1), library.len_(builder.use("ds"))),
+                library.lt(library.int_(1), library.len_(builder.use("digits"))),
                 library.each(
                     builder.call(builder.module_builder.eval_str_utf8(), library.s(".")),
-                    "pc",
-                    library.push(builder.use("out"), builder.use("pc")),
+                    "point_byte",
+                    library.push(builder.use("out"), builder.use("point_byte")),
                 ),
                 library.range_(
-                    library.sub(library.len_(builder.use("ds")), library.int_(1)),
-                    "di",
+                    library.sub(library.len_(builder.use("digits")), library.int_(1)),
+                    "digit_index",
                     library.push(
                         builder.use("out"),
-                        library.get(builder.use("ds"), library.add(builder.use("di"), library.int_(1))),
+                        library.get(builder.use("digits"), library.add(builder.use("digit_index"), library.int_(1))),
                     ),
                 ),
             ),
@@ -1006,7 +1020,7 @@ def declare(library):
                     builder.use("sign"),
                     library.call("utf8", builder.use("out")),
                     "e",
-                    library.to_s(library.sub(builder.field(builder.use("fd"), "point"), library.int_(1))),
+                    library.to_s(library.sub(builder.field(builder.use("float_digits"), "point"), library.int_(1))),
                 )
             ),
         ],
@@ -1094,7 +1108,7 @@ def declare(library):
                 library.panic("Table ", library.a(1), " already exists"),
             ),
             builder.let(
-                "t",
+                "table",
                 library.new(
                     "table",
                     entry("version", library.a(0)),
@@ -1106,9 +1120,9 @@ def declare(library):
                 ),
             ),
             sorted_put(
-                library, library.g(library.a(0), "tables"), builder.use("t"), lambda table: library.g(table, "id")
+                library, library.g(library.a(0), "tables"), builder.use("table"), lambda table: library.g(table, "id")
             ),
-            library.ret(builder.use("t")),
+            library.ret(builder.use("table")),
         ],
     )
     # `version.custom_type(id).rust_type(rust_type).base_type(base)`
@@ -1119,7 +1133,7 @@ def declare(library):
         lambda: [
             check_open(library, library.a(0)),
             builder.let(
-                "c",
+                "custom_type",
                 library.new(
                     "custom_type",
                     entry("version", library.a(0)),
@@ -1132,10 +1146,10 @@ def declare(library):
             sorted_put(
                 library,
                 library.g(library.a(0), "custom_types"),
-                builder.use("c"),
+                builder.use("custom_type"),
                 lambda custom_type: library.g(custom_type, "id"),
             ),
-            library.ret(builder.use("c")),
+            library.ret(builder.use("custom_type")),
         ],
     )
     library.method(
@@ -1185,14 +1199,16 @@ def declare(library):
                 check_open(library, version_of(library, "constraint", library.a(0))),
                 builder.match_of(
                     library.g(library.a(0), "type"),
-                    "ct",
+                    "foreign_key",
                     builder.sequence(),
                     (
                         "foreign_key",
                         library.m(
                             library.a(0),
                             "set_type",
-                            library.variant("constraint_type", "foreign_key", foreign_key_with(builder.use("ct"))),
+                            library.variant(
+                                "constraint_type", "foreign_key", foreign_key_with(builder.use("foreign_key"))
+                            ),
                         ),
                     ),
                 ),
@@ -1236,7 +1252,7 @@ def declare(library):
                 library.panic("Field ", library.a(1), " already exists on table ", library.g(library.a(0), "id")),
             ),
             builder.let(
-                "f",
+                "field",
                 library.new(
                     "field",
                     entry("table", library.a(0)),
@@ -1246,16 +1262,16 @@ def declare(library):
                 ),
             ),
             sorted_put(
-                library, library.g(library.a(0), "fields"), builder.use("f"), lambda field: library.g(field, "id")
+                library, library.g(library.a(0), "fields"), builder.use("field"), lambda field: library.g(field, "id")
             ),
-            library.ret(builder.use("f")),
+            library.ret(builder.use("field")),
         ],
     )
 
     def field_ids(fields):
         return [
             builder.let("ids", library.new_list("str")),
-            library.each(fields, "f", library.push(builder.use("ids"), library.g(builder.use("f"), "id"))),
+            library.each(fields, "field", library.push(builder.use("ids"), library.g(builder.use("field"), "id"))),
         ]
 
     for name, unique in [("index", False), ("unique_index", True)]:
@@ -1267,7 +1283,7 @@ def declare(library):
                 check_open(library, library.g(library.a(0), "version")),
                 *field_ids(library.a(2)),
                 builder.let(
-                    "i",
+                    "index",
                     library.new(
                         "index",
                         entry("table", library.a(0)),
@@ -1277,8 +1293,10 @@ def declare(library):
                         entry("unique", library.true() if unique else library.false()),
                     ),
                 ),
-                sorted_put(library, library.g(library.a(0), "indices"), builder.use("i"), lambda i: library.g(i, "id")),
-                library.ret(builder.use("i")),
+                sorted_put(
+                    library, library.g(library.a(0), "indices"), builder.use("index"), lambda i: library.g(i, "id")
+                ),
+                library.ret(builder.use("index")),
             ],
         )
 
@@ -1316,12 +1334,12 @@ def declare(library):
             builder.let("pairs", library.new_list(("tup", "str", "str"))),
             library.each(
                 library.a(2),
-                "pr",
+                "pair",
                 library.push(
                     builder.use("pairs"),
                     builder.tuple(
-                        library.g(library.tuple_element(builder.use("pr"), 0), "id"),
-                        library.g(library.tuple_element(builder.use("pr"), 1), "id"),
+                        library.g(library.tuple_element(builder.use("pair"), 0), "id"),
+                        library.g(library.tuple_element(builder.use("pair"), 1), "id"),
                     ),
                 ),
             ),
@@ -1415,15 +1433,15 @@ def declare(library):
         "table",
         "node_table",
         lambda: [
-            *copy_list(library, "constraint", library.g(builder.use("arg"), "constraints"), "cs"),
-            *copy_list(library, "index", library.g(builder.use("arg"), "indices"), "is"),
+            *copy_list(library, "constraint", library.g(builder.use("arg"), "constraints"), "constraints"),
+            *copy_list(library, "index", library.g(builder.use("arg"), "indices"), "indices"),
             library.ret(
                 library.new(
                     "node_table",
                     entry("def", builder.use("arg")),
                     entry("table_id", library.g(builder.use("arg"), "id")),
-                    entry("constraints", builder.use("cs")),
-                    entry("indices", builder.use("is")),
+                    entry("constraints", builder.use("constraints")),
+                    entry("indices", builder.use("indices")),
                 )
             ),
         ],
@@ -1436,29 +1454,31 @@ def declare(library):
             library.ret(
                 library.match(
                     builder.use("arg"),
-                    "n",
+                    "node",
                     [
                         (
                             "table",
                             library.block_value(
-                                *copy_list(library, "constraint", library.g(builder.use("n"), "constraints"), "cs"),
-                                *copy_list(library, "index", library.g(builder.use("n"), "indices"), "is"),
+                                *copy_list(
+                                    library, "constraint", library.g(builder.use("node"), "constraints"), "constraints"
+                                ),
+                                *copy_list(library, "index", library.g(builder.use("node"), "indices"), "indices"),
                                 library.variant(
                                     "node",
                                     "table",
                                     library.new(
                                         "node_table",
-                                        entry("def", library.g(builder.use("n"), "def")),
-                                        entry("table_id", library.g(builder.use("n"), "table_id")),
-                                        entry("constraints", builder.use("cs")),
-                                        entry("indices", builder.use("is")),
+                                        entry("def", library.g(builder.use("node"), "def")),
+                                        entry("table_id", library.g(builder.use("node"), "table_id")),
+                                        entry("constraints", builder.use("constraints")),
+                                        entry("indices", builder.use("indices")),
                                     ),
                                 ),
                             ),
                         ),
-                        ("field", library.variant("node", "field", builder.use("n"))),
-                        ("index", library.variant("node", "index", builder.use("n"))),
-                        ("constraint", library.variant("node", "constraint", builder.use("n"))),
+                        ("field", library.variant("node", "field", builder.use("node"))),
+                        ("index", library.variant("node", "index", builder.use("node"))),
+                        ("constraint", library.variant("node", "constraint", builder.use("node"))),
                     ],
                 )
             )
@@ -1473,7 +1493,7 @@ def declare(library):
 
     def old_field_id(table, field_id):
         """The pre-rename id of the field `field_id` of `table`."""
-        return library.option_or(library.g(field_of(table, field_id), "renamed_from"), "ofr", field_id)
+        return library.option_or(library.g(field_of(table, field_id), "renamed_from"), "renamed_from", field_id)
 
     library.func(
         "strings_set_equal",
@@ -1482,17 +1502,17 @@ def declare(library):
         lambda: [
             library.each(
                 library.a(0),
-                "x",
+                "string",
                 library.if_(
-                    library.not_(contains(library, library.a(1), lambda element: element, builder.use("x"))),
+                    library.not_(contains(library, library.a(1), lambda element: element, builder.use("string"))),
                     library.ret(library.false()),
                 ),
             ),
             library.each(
                 library.a(1),
-                "x",
+                "string",
                 library.if_(
-                    library.not_(contains(library, library.a(0), lambda element: element, builder.use("x"))),
+                    library.not_(contains(library, library.a(0), lambda element: element, builder.use("string"))),
                     library.ret(library.false()),
                 ),
             ),
@@ -1528,21 +1548,28 @@ def declare(library):
         )
 
     def foreign_key_case():
-        foreign_key = builder.use("ct")
+        foreign_key = builder.use("constraint_type")
         return library.block_value(
-            builder.let("rt_key", builder.field(foreign_key, "remote_table")),
-            library.push(builder.use("deps"), graph_id(library, GRAPH_ID_TABLE, builder.use("rt_key"))),
+            builder.let("remote_table_id", builder.field(foreign_key, "remote_table")),
+            library.push(
+                builder.use("dependencies"), graph_id(library, GRAPH_ID_TABLE, builder.use("remote_table_id"))
+            ),
             library.each(
                 builder.field(foreign_key, "fields"),
-                "pr",
+                "pair",
                 library.push(
-                    builder.use("deps"),
-                    graph_id(library, GRAPH_ID_FIELD, builder.use("tid"), library.tuple_element(builder.use("pr"), 0)),
+                    builder.use("dependencies"),
+                    graph_id(
+                        library, GRAPH_ID_FIELD, builder.use("table_id"), library.tuple_element(builder.use("pair"), 0)
+                    ),
                 ),
                 library.push(
-                    builder.use("deps"),
+                    builder.use("dependencies"),
                     graph_id(
-                        library, GRAPH_ID_FIELD, builder.use("rt_key"), library.tuple_element(builder.use("pr"), 1)
+                        library,
+                        GRAPH_ID_FIELD,
+                        builder.use("remote_table_id"),
+                        library.tuple_element(builder.use("pair"), 1),
                     ),
                 ),
             ),
@@ -1553,7 +1580,7 @@ def declare(library):
                         library,
                         library.g(builder.use("arg"), "tables"),
                         lambda table: library.g(table, "id"),
-                        builder.use("rt_key"),
+                        builder.use("remote_table_id"),
                         "table",
                     ),
                     "remote table missing",
@@ -1562,15 +1589,15 @@ def declare(library):
             builder.let("remote_fields", library.new_list("str")),
             library.each(
                 builder.field(foreign_key, "fields"),
-                "pr",
-                library.push(builder.use("remote_fields"), library.tuple_element(builder.use("pr"), 1)),
+                "pair",
+                library.push(builder.use("remote_fields"), library.tuple_element(builder.use("pair"), 1)),
             ),
             library.each(
                 library.g(builder.use("remote"), "constraints"),
-                "rc",
+                "remote_constraint",
                 builder.match_of(
-                    library.g(builder.use("rc"), "type"),
-                    "rpk",
+                    library.g(builder.use("remote_constraint"), "type"),
+                    "remote_primary_key",
                     builder.sequence(),
                     (
                         "primary_key",
@@ -1578,7 +1605,8 @@ def declare(library):
                             library.call(
                                 "strings_set_equal",
                                 builder.tuple(
-                                    builder.field(builder.use("rpk"), "fields"), builder.use("remote_fields")
+                                    builder.field(builder.use("remote_primary_key"), "fields"),
+                                    builder.use("remote_fields"),
                                 ),
                             ),
                             library.push(
@@ -1586,8 +1614,8 @@ def declare(library):
                                 graph_id(
                                     library,
                                     GRAPH_ID_CONSTRAINT,
-                                    builder.use("rt_key"),
-                                    library.g(builder.use("rc"), "id"),
+                                    builder.use("remote_table_id"),
+                                    library.g(builder.use("remote_constraint"), "id"),
                                 ),
                             ),
                         ),
@@ -1596,47 +1624,60 @@ def declare(library):
             ),
             library.each(
                 library.g(builder.use("remote"), "indices"),
-                "ri",
+                "remote_index",
                 library.if_(
                     library.and_(
-                        library.g(builder.use("ri"), "unique"),
+                        library.g(builder.use("remote_index"), "unique"),
                         library.call(
                             "strings_set_equal",
-                            builder.tuple(library.g(builder.use("ri"), "fields"), builder.use("remote_fields")),
+                            builder.tuple(
+                                library.g(builder.use("remote_index"), "fields"), builder.use("remote_fields")
+                            ),
                         ),
                     ),
                     library.push(
                         builder.use("remote_keys"),
-                        graph_id(library, GRAPH_ID_INDEX, builder.use("rt_key"), library.g(builder.use("ri"), "id")),
+                        graph_id(
+                            library,
+                            GRAPH_ID_INDEX,
+                            builder.use("remote_table_id"),
+                            library.g(builder.use("remote_index"), "id"),
+                        ),
                     ),
                 ),
             ),
-            library.each(builder.use("remote_keys"), "rk", library.push(builder.use("deps"), builder.use("rk"))),
+            library.each(
+                builder.use("remote_keys"),
+                "remote_key",
+                library.push(builder.use("dependencies"), builder.use("remote_key")),
+            ),
             library.each(
                 builder.field(foreign_key, "fields"),
-                "pr",
+                "pair",
                 library.push(
                     builder.use("column_types"),
                     library.call(
-                        "column_type", builder.tuple(builder.use("t"), library.tuple_element(builder.use("pr"), 0))
+                        "column_type",
+                        builder.tuple(builder.use("table"), library.tuple_element(builder.use("pair"), 0)),
                     ),
                 ),
                 library.push(
                     builder.use("column_types"),
                     library.call(
-                        "column_type", builder.tuple(builder.use("remote"), library.tuple_element(builder.use("pr"), 1))
+                        "column_type",
+                        builder.tuple(builder.use("remote"), library.tuple_element(builder.use("pair"), 1)),
                     ),
                 ),
             ),
             builder.let("old_pairs", library.new_list(("tup", "str", "str"))),
             library.each(
                 builder.field(foreign_key, "fields"),
-                "pr",
+                "pair",
                 library.push(
                     builder.use("old_pairs"),
                     builder.tuple(
-                        old_field_id(builder.use("t"), library.tuple_element(builder.use("pr"), 0)),
-                        old_field_id(builder.use("remote"), library.tuple_element(builder.use("pr"), 1)),
+                        old_field_id(builder.use("table"), library.tuple_element(builder.use("pair"), 0)),
+                        old_field_id(builder.use("remote"), library.tuple_element(builder.use("pair"), 1)),
                     ),
                 ),
             ),
@@ -1651,7 +1692,9 @@ def declare(library):
                     entry(
                         "remote_table",
                         library.option_or(
-                            library.g(builder.use("remote"), "renamed_from"), "rrf", builder.use("rt_key")
+                            library.g(builder.use("remote"), "renamed_from"),
+                            "remote_renamed_from",
+                            builder.use("remote_table_id"),
                         ),
                     ),
                 ),
@@ -1666,86 +1709,95 @@ def declare(library):
             builder.let("out", library.new_list("graph_entry")),
             library.each(
                 library.g(builder.use("arg"), "tables"),
-                "t",
-                builder.let("tid", library.g(builder.use("t"), "id")),
-                builder.let("tkey", graph_id(library, GRAPH_ID_TABLE, builder.use("tid"))),
-                builder.let("trf", library.g(builder.use("t"), "renamed_from")),
+                "table",
+                builder.let("table_id", library.g(builder.use("table"), "id")),
+                builder.let("table_key", graph_id(library, GRAPH_ID_TABLE, builder.use("table_id"))),
+                builder.let("table_renamed_from", library.g(builder.use("table"), "renamed_from")),
                 graph_entry(
-                    builder.use("tkey"),
+                    builder.use("table_key"),
                     library.new_list("str"),
                     "table",
-                    library.call("node_table_new", builder.use("t")),
+                    library.call("node_table_new", builder.use("table")),
                 ),
                 library.each(
-                    library.g(builder.use("t"), "fields"),
-                    "f",
+                    library.g(builder.use("table"), "fields"),
+                    "field",
                     graph_entry(
-                        graph_id(library, GRAPH_ID_FIELD, builder.use("tid"), library.g(builder.use("f"), "id")),
-                        library.new_list("str", builder.use("tkey")),
+                        graph_id(
+                            library, GRAPH_ID_FIELD, builder.use("table_id"), library.g(builder.use("field"), "id")
+                        ),
+                        library.new_list("str", builder.use("table_key")),
                         "field",
                         library.mk(
                             "node_field",
-                            entry("def", builder.use("f")),
-                            entry("table_id", builder.use("tid")),
-                            entry("table_renamed_from", builder.use("trf")),
+                            entry("def", builder.use("field")),
+                            entry("table_id", builder.use("table_id")),
+                            entry("table_renamed_from", builder.use("table_renamed_from")),
                         ),
                     ),
                 ),
                 library.each(
-                    library.g(builder.use("t"), "indices"),
-                    "ix",
-                    builder.let("deps", library.new_list("str", builder.use("tkey"))),
+                    library.g(builder.use("table"), "indices"),
+                    "index",
+                    builder.let("dependencies", library.new_list("str", builder.use("table_key"))),
                     builder.let("old_ids", library.new_list("str")),
                     library.each(
-                        library.g(builder.use("ix"), "fields"),
-                        "fk",
+                        library.g(builder.use("index"), "fields"),
+                        "field_key",
                         library.push(
-                            builder.use("deps"),
-                            graph_id(library, GRAPH_ID_FIELD, builder.use("tid"), builder.use("fk")),
+                            builder.use("dependencies"),
+                            graph_id(library, GRAPH_ID_FIELD, builder.use("table_id"), builder.use("field_key")),
                         ),
-                        library.push(builder.use("old_ids"), old_field_id(builder.use("t"), builder.use("fk"))),
+                        library.push(
+                            builder.use("old_ids"), old_field_id(builder.use("table"), builder.use("field_key"))
+                        ),
                     ),
                     graph_entry(
-                        graph_id(library, GRAPH_ID_INDEX, builder.use("tid"), library.g(builder.use("ix"), "id")),
-                        builder.use("deps"),
+                        graph_id(
+                            library, GRAPH_ID_INDEX, builder.use("table_id"), library.g(builder.use("index"), "id")
+                        ),
+                        builder.use("dependencies"),
                         "index",
                         library.mk(
                             "node_index",
-                            entry("def", builder.use("ix")),
-                            entry("table_id", builder.use("tid")),
-                            entry("table_renamed_from", builder.use("trf")),
+                            entry("def", builder.use("index")),
+                            entry("table_id", builder.use("table_id")),
+                            entry("table_renamed_from", builder.use("table_renamed_from")),
                             entry("fields_old_ids", builder.use("old_ids")),
                         ),
                     ),
                 ),
                 library.each(
-                    library.g(builder.use("t"), "constraints"),
-                    "c",
-                    builder.let("deps", library.new_list("str", builder.use("tkey"))),
+                    library.g(builder.use("table"), "constraints"),
+                    "constraint",
+                    builder.let("dependencies", library.new_list("str", builder.use("table_key"))),
                     builder.let("remote_keys", library.new_list("str")),
                     builder.let("column_types", library.new_list("str")),
                     builder.let(
                         "old_type",
                         library.match(
-                            library.g(builder.use("c"), "type"),
-                            "ct",
+                            library.g(builder.use("constraint"), "type"),
+                            "constraint_type",
                             [
                                 (
                                     "primary_key",
                                     library.block_value(
                                         builder.let("old_ids", library.new_list("str")),
                                         library.each(
-                                            builder.field(builder.use("ct"), "fields"),
-                                            "fk",
+                                            builder.field(builder.use("constraint_type"), "fields"),
+                                            "field_key",
                                             library.push(
-                                                builder.use("deps"),
+                                                builder.use("dependencies"),
                                                 graph_id(
-                                                    library, GRAPH_ID_FIELD, builder.use("tid"), builder.use("fk")
+                                                    library,
+                                                    GRAPH_ID_FIELD,
+                                                    builder.use("table_id"),
+                                                    builder.use("field_key"),
                                                 ),
                                             ),
                                             library.push(
                                                 builder.use("old_ids"),
-                                                old_field_id(builder.use("t"), builder.use("fk")),
+                                                old_field_id(builder.use("table"), builder.use("field_key")),
                                             ),
                                         ),
                                         library.variant(
@@ -1760,14 +1812,19 @@ def declare(library):
                         ),
                     ),
                     graph_entry(
-                        graph_id(library, GRAPH_ID_CONSTRAINT, builder.use("tid"), library.g(builder.use("c"), "id")),
-                        builder.use("deps"),
+                        graph_id(
+                            library,
+                            GRAPH_ID_CONSTRAINT,
+                            builder.use("table_id"),
+                            library.g(builder.use("constraint"), "id"),
+                        ),
+                        builder.use("dependencies"),
                         "constraint",
                         library.mk(
                             "node_constraint",
-                            entry("def", builder.use("c")),
-                            entry("table_id", builder.use("tid")),
-                            entry("table_renamed_from", builder.use("trf")),
+                            entry("def", builder.use("constraint")),
+                            entry("table_id", builder.use("table_id")),
+                            entry("table_renamed_from", builder.use("table_renamed_from")),
                             entry("type_old_ids", builder.use("old_type")),
                             entry("remote_keys", builder.use("remote_keys")),
                             entry("column_types", builder.use("column_types")),

@@ -85,10 +85,10 @@ def declare_primitive_rules(library):
         return library.ret(library.some("type_prim", primitive))
 
     def unify_types():
-        left, right = builder.use("l"), builder.use("r")
+        left, right = builder.use("left"), builder.use("right")
         return [
-            builder.let("l", library.a(0)),
-            builder.let("r", library.a(1)),
+            builder.let("left", library.a(0)),
+            builder.let("right", library.a(1)),
             library.if_(library.call("primitive_equal", builder.tuple(left, right)), some_primitive(left)),
             library.if_(
                 library.or_(
@@ -135,33 +135,38 @@ def declare_primitive_rules(library):
 
 
 def foreign_key_remote_keys(library):
-    """Postgres requires a unique constraint or index on the referenced fields: their keys, in `rkeys`."""
+    """Postgres requires a unique constraint or index on the referenced fields: their keys, in `remote_keys`."""
     builder = library.builder
     return [
         builder.let("remote_fields", library.new_list("str")),
         library.each(
-            builder.field(builder.use("ct"), "fields"),
-            "pr",
-            library.push(builder.use("remote_fields"), library.tuple_element(builder.use("pr"), 1)),
+            builder.field(builder.use("constraint_type"), "fields"),
+            "field_pair",
+            library.push(builder.use("remote_fields"), library.tuple_element(builder.use("field_pair"), 1)),
         ),
         library.each(
             library.g(builder.use("remote"), "constraints"),
-            "rc",
+            "remote_constraint",
             builder.match_of(
-                library.g(builder.use("rc"), "type"),
-                "rpk",
+                library.g(builder.use("remote_constraint"), "type"),
+                "remote_primary_key",
                 builder.sequence(),
                 (
                     "primary_key",
                     library.if_(
                         library.call(
                             "string_set_equal",
-                            builder.tuple(builder.field(builder.use("rpk"), "fields"), builder.use("remote_fields")),
+                            builder.tuple(
+                                builder.field(builder.use("remote_primary_key"), "fields"), builder.use("remote_fields")
+                            ),
                         ),
                         library.push(
-                            builder.use("rkeys"),
+                            builder.use("remote_keys"),
                             graph_id(
-                                library, GRAPH_ID_CONSTRAINT, builder.use("rt_key"), library.g(builder.use("rc"), "id")
+                                library,
+                                GRAPH_ID_CONSTRAINT,
+                                builder.use("remote_table_id"),
+                                library.g(builder.use("remote_constraint"), "id"),
                             ),
                         ),
                     ),
@@ -170,22 +175,31 @@ def foreign_key_remote_keys(library):
         ),
         library.each(
             library.g(builder.use("remote"), "indices"),
-            "ri",
+            "remote_index",
             library.if_(
                 library.and_(
-                    library.g(builder.use("ri"), "unique"),
+                    library.g(builder.use("remote_index"), "unique"),
                     library.call(
                         "string_set_equal",
-                        builder.tuple(library.g(builder.use("ri"), "fields"), builder.use("remote_fields")),
+                        builder.tuple(library.g(builder.use("remote_index"), "fields"), builder.use("remote_fields")),
                     ),
                 ),
                 library.push(
-                    builder.use("rkeys"),
-                    graph_id(library, GRAPH_ID_INDEX, builder.use("rt_key"), library.g(builder.use("ri"), "id")),
+                    builder.use("remote_keys"),
+                    graph_id(
+                        library,
+                        GRAPH_ID_INDEX,
+                        builder.use("remote_table_id"),
+                        library.g(builder.use("remote_index"), "id"),
+                    ),
                 ),
             ),
         ),
-        library.each(builder.use("rkeys"), "rk", library.push(builder.use("deps"), builder.use("rk"))),
+        library.each(
+            builder.use("remote_keys"),
+            "remote_key",
+            library.push(builder.use("dependencies"), builder.use("remote_key")),
+        ),
     ]
 
 
@@ -204,17 +218,17 @@ def declare(library):
         lambda: [
             library.each(
                 library.a(0),
-                "x",
+                "element",
                 library.if_(
-                    library.not_(contains(library, library.a(1), lambda value: value, builder.use("x"))),
+                    library.not_(contains(library, library.a(1), lambda value: value, builder.use("element"))),
                     library.ret(library.false()),
                 ),
             ),
             library.each(
                 library.a(1),
-                "x",
+                "element",
                 library.if_(
-                    library.not_(contains(library, library.a(0), lambda value: value, builder.use("x"))),
+                    library.not_(contains(library, library.a(0), lambda value: value, builder.use("element"))),
                     library.ret(library.false()),
                 ),
             ),
