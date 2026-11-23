@@ -445,6 +445,8 @@ LINUX = {
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
         ("f80-test-err-core.atz", "f80_test", ("err_core",)),
+        ("llvm-atomic-test.atz", "llvm_atomic_test", ()),
+        ("llvm-atomic-test-ir.atz", "llvm_atomic_test", (IR,)),
     ],
     "net": [
         ("socket-raw.atz", "socket_raw", ()),
