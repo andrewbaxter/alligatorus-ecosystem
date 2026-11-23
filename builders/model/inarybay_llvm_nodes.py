@@ -483,7 +483,7 @@ def _append(e, vec, ptr, n):
     return [
         e.let("__ao", e.fld(vec, "len")),
         e.call(e.fld(vec, "zeroed"), e.mb.operator_add(e.v("__ao"), n)),
-        RT(e, "iby_copy", e.mb.operator_add(e.fld(vec, "data"), e.v("__ao")), ptr, n),
+        RT(e, "iby_copy", e.mb.operator_add(e.mb.field(vec, M(e, "vec_data_key")), e.v("__ao")), ptr, n),
     ]
 
 
@@ -498,7 +498,7 @@ def _const_cond(e, kind, value):
         e,
         "__cc",
         e.let("__cx", value),
-        RT(e, "iby_bytes_eq", e.fld(e.v("__cx"), "data"), e.fld(e.v("__cx"), "len"), lit_ptr(e), lit_len(e)),
+        RT(e, "iby_bytes_eq", e.mb.field(e.v("__cx"), M(e, "vec_data_key")), e.fld(e.v("__cx"), "len"), lit_ptr(e), lit_len(e)),
     )
 
 
@@ -1022,10 +1022,10 @@ def _read_arms(e):
                 S_(
                     e.let("__bi", _V(e, "p_in", False)),
                     e.if_only(
-                        e.not_(RT(e, "iby_utf8_ok", e.fld(e.v("__bi"), "data"), e.fld(e.v("__bi"), "len"))),
+                        e.not_(RT(e, "iby_utf8_ok", e.mb.field(e.v("__bi"), M(e, "vec_data_key")), e.fld(e.v("__bi"), "len"))),
                         throw(e, "utf8", (), e.v("__pos")),
                     ),
-                    *copy_bytes(e, "__s", e.fld(e.v("__bi"), "data"), e.fld(e.v("__bi"), "len")),
+                    *copy_bytes(e, "__s", e.mb.field(e.v("__bi"), M(e, "vec_data_key")), e.fld(e.v("__bi"), "len")),
                     _A(e, "p_out", e.v("__s"), False),
                 ),
             ),
@@ -1193,7 +1193,7 @@ def _enum_read(e):
 
     def default_arm(copy, wrap):
         bind = (
-            [e.let("__tb", tag), *copy_bytes(e, "__tg", e.fld(e.v("__tb"), "data"), e.fld(e.v("__tb"), "len"))]
+            [e.let("__tb", tag), *copy_bytes(e, "__tg", e.mb.field(e.v("__tb"), M(e, "vec_data_key")), e.fld(e.v("__tb"), "len"))]
             if copy
             else [e.let("__tg", tag)]
         )
@@ -1530,7 +1530,7 @@ def _int(e, k, write):
                     RT(
                         e,
                         "iby_get_uint",
-                        e.fld(e.v("__iv"), "data"),
+                        e.mb.field(e.v("__iv"), M(e, "vec_data_key")),
                         usize(e, lo(e, "n")),
                         e.mb.as_(lo(e, "big"), M(e, "t_i1")),
                     ),
@@ -1573,7 +1573,7 @@ def _int(e, k, write):
                 RT(
                     e,
                     "iby_put_uint",
-                    e.fld(e.v("__b"), "data"),
+                    e.mb.field(e.v("__b"), M(e, "vec_data_key")),
                     usize(e, lo(e, "n")),
                     e.mb.as_(lo(e, "big"), M(e, "t_i1")),
                     wrap(e, e.v("__v"), M(e, "t_u64")),
@@ -1614,7 +1614,7 @@ def _float(e, k, write):
         if not write:
             stmts = [
                 e.let("__iv", _V(e, "p_in", False)),
-                e.let("__v", RT(e, get, e.fld(e.v("__iv"), "data"), big)),
+                e.let("__v", RT(e, get, e.mb.field(e.v("__iv"), M(e, "vec_data_key")), big)),
                 _A(e, "p_out", e.v("__v"), False),
             ]
         else:
@@ -1622,7 +1622,7 @@ def _float(e, k, write):
                 e.let("__fv", _V(e, "p_out", True)),
                 e.let("__b", bytes_new(e)),
                 e.call(e.fld(e.v("__b"), "zeroed"), usize(e, e.n(size))),
-                RT(e, put, e.fld(e.v("__b"), "data"), big, e.v("__fv")),
+                RT(e, put, e.mb.field(e.v("__b"), M(e, "vec_data_key")), big, e.v("__fv")),
                 _A(e, "p_in", e.v("__b"), True),
             ]
         return ret_code(e, S(e, e.seq(*stmts)))
@@ -1680,7 +1680,7 @@ def _write_arms(e):
                     ),
                     e.let("__vb", bytes_new(e)),
                     e.call(e.fld(e.v("__vb"), "zeroed"), RT(e, "iby_varint_len", e.v("__u"))),
-                    RT(e, "iby_varint_put", e.fld(e.v("__vb"), "data"), e.v("__u")),
+                    RT(e, "iby_varint_put", e.mb.field(e.v("__vb"), M(e, "vec_data_key")), e.v("__u")),
                     _seg_set(e, e.v("__vb")),
                 ),
             ),
@@ -1773,7 +1773,7 @@ def _write_arms(e):
                 _root_port(e, "elem", "p_out"),
                 S_(
                     e.let("__cb", _run(e, "elem", True)),
-                    *copy_bytes(e, "__cc", e.fld(e.v("__cb"), "data"), e.fld(e.v("__cb"), "len")),
+                    *copy_bytes(e, "__cc", e.mb.field(e.v("__cb"), M(e, "vec_data_key")), e.fld(e.v("__cb"), "len")),
                     _seg_set(e, e.v("__cb")),
                     _A(e, "p_bytes", e.v("__cc"), True),
                 ),
@@ -1897,7 +1897,7 @@ def _write_arms(e):
                 _port(e, "p_in", "bytes"),
                 _port(e, "p_out", "output"),
                 S_(
-                    *copy_bytes(e, "__sb", e.fld(_V(e, "p_out", True), "data"), e.fld(_V(e, "p_out", True), "len")),
+                    *copy_bytes(e, "__sb", e.mb.field(_V(e, "p_out", True), M(e, "vec_data_key")), e.fld(_V(e, "p_out", True), "len")),
                     _A(e, "p_in", e.v("__sb"), True),
                 ),
             ),
@@ -2143,7 +2143,7 @@ def _stream_arms(e):
                 RT(
                     e,
                     "iby_put_uint",
-                    e.mb.operator_add(e.fld(e.v("__fx"), "data"), e.mb.operator_add(e.v("__fo"), e.n(off))),
+                    e.mb.operator_add(e.mb.field(e.v("__fx"), M(e, "vec_data_key")), e.mb.operator_add(e.v("__fo"), e.n(off))),
                     usize(e, e.n(n)),
                     _false(e),
                     wrap(e, v, M(e, "t_u64")),

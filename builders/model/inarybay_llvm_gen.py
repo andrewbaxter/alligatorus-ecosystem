@@ -137,7 +137,7 @@ def copy_bytes(e, bind, ptr_expr, n_expr):
         e.let(bind + "_n", n_expr),
         e.let(bind, bytes_new(e)),
         e.call(e.fld(e.v(bind), "zeroed"), e.v(bind + "_n")),
-        RT(e, "iby_copy", e.fld(e.v(bind), "data"), ptr_expr, e.v(bind + "_n")),
+        RT(e, "iby_copy", e.mb.field(e.v(bind), M(e, "vec_data_key")), ptr_expr, e.v(bind + "_n")),
     ]
 
 
@@ -988,7 +988,7 @@ def _scope_fns(e, top):
                     RT(
                         e,
                         "iby_fixups_len",
-                        e.fld(e.v("__fx"), "data"),
+                        e.mb.field(e.v("__fx"), M(e, "vec_data_key")),
                         e.fld(e.v("__fx"), "len"),
                         e.fld(e.v("__out"), "len"),
                     ),
@@ -997,9 +997,9 @@ def _scope_fns(e, top):
                 RT(
                     e,
                     "iby_fixups_apply",
-                    e.fld(e.v("__out"), "data"),
+                    e.mb.field(e.v("__out"), M(e, "vec_data_key")),
                     e.v("__fl"),
-                    e.fld(e.v("__fx"), "data"),
+                    e.mb.field(e.v("__fx"), M(e, "vec_data_key")),
                     e.fld(e.v("__fx"), "len"),
                 ),
             ]
@@ -1112,7 +1112,7 @@ def _scope_fns(e, top):
                 is_byte_vec(e, e.v("net")),
                 writing(
                     [
-                        *copy_bytes(e, "__tv", e.fld(tag_val, "data"), e.fld(tag_val, "len")),
+                        *copy_bytes(e, "__tv", e.mb.field(tag_val, M(e, "vec_data_key")), e.fld(tag_val, "len")),
                         assign(e.v("__tv")),
                     ]
                 ),
@@ -1294,7 +1294,7 @@ def values(e, top):
         """In a snippet: `use(ptr)` (a snippet expression over the pointer to the segment's first byte: reading, in
         the input; writing, its buffer, a field of the writing state)."""
         if write:
-            return use(e.fld(field(e, state(e, "sgk"), "ssk"), "data"))
+            return use(e.mb.field(field(e, state(e, "sgk"), "ssk"), M(e, "vec_data_key")))
         return use(e.mb.operator_add(e.v("__data"), field(e, state(e, "sgk"), "spk")))
 
     def held(place, raw):
@@ -1618,7 +1618,7 @@ def values(e, top):
                                         e,
                                         "iby_copy",
                                         e.mb.operator_add(ptr, lo(e, "start")),
-                                        e.fld(e.v("__sv"), "data"),
+                                        e.mb.field(e.v("__sv"), M(e, "vec_data_key")),
                                         usize(e, lo(e, "len")),
                                     ),
                                 ),
@@ -1756,9 +1756,9 @@ def values(e, top):
                                 RT(
                                     e,
                                     "iby_bytes_eq",
-                                    e.fld(graft(e, e.v("x")), "data"),
+                                    e.mb.field(graft(e, e.v("x")), M(e, "vec_data_key")),
                                     e.fld(graft(e, e.v("x")), "len"),
-                                    e.fld(graft(e, e.v("y")), "data"),
+                                    e.mb.field(graft(e, e.v("y")), M(e, "vec_data_key")),
                                     e.fld(graft(e, e.v("y")), "len"),
                                 ),
                             ),

@@ -69,6 +69,7 @@ place from the value given (a nested scope's root is its parent's value, a field
 never moved out of it).
 """
 
+from ..collections import vec
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import bind_value_aspects
@@ -89,6 +90,10 @@ def module(e):
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    # the sys surface of vec: the codec writes wire bytes into byte vec storage through its runtime's C-contract
+    # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), reached by the `data_key` place
+    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
     bind_value_aspects(e, top)
     top.append(e.let("d", e.define()))
