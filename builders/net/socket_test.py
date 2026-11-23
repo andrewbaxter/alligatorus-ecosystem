@@ -78,21 +78,21 @@ def module(e, mode=APP):
     check = fails_check(e)
     a = e.fld(e.v("pr"), "a")
     b = e.fld(e.v("pr"), "b")
-    buf = e.fld(e.v("buf"), "data")
+    buf = e.v("buf")
     checks = e.seq(
         e.let("pr", call("pair", e.tup())),
         e.let("buf", e.call(lo("bytes_new"), e.tup())),
         e.call(e.fld(e.v("buf"), "zeroed"), usize(16)),
         call("write_all", a, text("s_hello")),
-        check(e.eq(call("read", b, buf, usize(3)), e.n(3))),
+        check(e.eq(call("read", b, buf, usize(0), usize(3)), e.n(3))),
         check(e.eq(byte(0), e.n(104))),
         check(e.eq(byte(2), e.n(108))),
-        call("read_exact", b, buf, usize(2)),
+        call("read_exact", b, buf, usize(0), usize(2)),
         check(e.eq(byte(0), e.n(108))),
         check(e.eq(byte(1), e.n(111))),
         call("shutdown_write", a),
-        check(e.eq(call("read", b, buf, usize(4)), e.n(0))),
-        caught("eof", call("read_exact", b, buf, usize(1))),
+        check(e.eq(call("read", b, buf, usize(0), usize(4)), e.n(0))),
+        caught("eof", call("read_exact", b, buf, usize(0), usize(1))),
         check(e.eq(e.v("eof"), e.n(0))),
         caught("missing", e.let("m", call("unix_connect", text("s_missing")))),
         check(e.eq(e.v("missing"), e.n(2))),

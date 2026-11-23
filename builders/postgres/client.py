@@ -332,7 +332,7 @@ def _fns(e):
         "message",
         _new_buf(e, "hb"),
         e.call(e.fld(e.v("hb"), "zeroed"), _usize(e, 5)),
-        _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("hb"), "data"), _usize(e, 5)))),
+        _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.v("hb"), _usize(e, 0), _usize(e, 5)))),
         e.let("h", _read(e, "header", e.v("hb"), _u8(e, 0))),
         e.let("n", e.mb.operator_sub(e.fld(e.v("h"), "len"), _i32(e, 4))),
         e.if_only(
@@ -345,7 +345,7 @@ def _fns(e):
             e.mb.operator_gt(e.v("bn"), e.n(0)),
             e.seq(
                 e.call(e.fld(e.v("body"), "zeroed"), e.v("bn")),
-                _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("body"), "data"), e.v("bn")))),
+                _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.v("body"), _usize(e, 0), e.v("bn")))),
             ),
         ),
         e.ret(e.mb.as_(e.rec(p("type", e.fld(e.v("h"), "type")), p("body", e.v("body"))), _lo(e, "message"))),
