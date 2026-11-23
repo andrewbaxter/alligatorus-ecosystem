@@ -14,7 +14,7 @@ failing the build). The expectations come from a reference implementation here i
 
 import os
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import srcmap_wasm
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "srcmap_wasm_fixture")
@@ -371,8 +371,14 @@ def synthetic():
 # ---- the checks
 
 
-def _byte_list(e, data):
-    return e.list_new(e.mb.types_byte(), *[e.mb.as_(e.n(b - 256 if b > 127 else b), e.mb.types_byte()) for b in data])
+def _byte_list(builder, data):
+    return builder.list_new(
+        builder.module_builder.types_byte(),
+        *[
+            builder.module_builder.as_(builder.number(b - 256 if b > 127 else b), builder.module_builder.types_byte())
+            for b in data
+        ],
+    )
 
 
 def _render_sections(secs):
@@ -383,56 +389,73 @@ def _render_rows(rows):
     return ";".join("%d,%s,%d,%s" % (a, f, line, "e" if end else "-") for a, f, line, end in rows)
 
 
-def module(e):
-    mb = e.mb
+def module(builder):
+    mb = builder.module_builder
     byte_t = mb.types_byte()
     int_t = mb.types_int()
 
     def bytes_t():
-        return e.list_type(byte_t)
+        return builder.list_type(byte_t)
 
     def check(what, got, want):
-        return e.if_only(e.not_(e.eq(got, want)), mb.panic(e.cat(e.s("srcmap-wasm-test: " + what + ": "), got)))
+        return builder.if_only(
+            builder.not_(builder.equal(got, want)),
+            mb.panic(builder.concatenate(builder.string("srcmap-wasm-test: " + what + ": "), got)),
+        )
 
     def check_bytes(what, got, want):
         """`got` (a byte list) equal to the byte list `want`."""
-        return e.seq(
-            e.let("__g", got),
-            e.let("__w", want),
-            check(what + " length", e.to_str(e.fld(e.v("__g"), "len")), e.to_str(e.fld(e.v("__w"), "len"))),
-            e.let("__i", e.rec(p("v", e.int_of(0)))),
-            e.foreach(
-                e.v("__w"),
+        return builder.sequence(
+            builder.let("__g", got),
+            builder.let("__w", want),
+            check(
+                what + " length",
+                builder.to_string(builder.field(builder.use("__g"), "len")),
+                builder.to_string(builder.field(builder.use("__w"), "len")),
+            ),
+            builder.let("__i", builder.record(entry("v", builder.int_of(0)))),
+            builder.foreach(
+                builder.use("__w"),
                 "__b",
-                e.seq(
-                    e.let("__x", e.call_m(e.v("__g"), "get", e.fld(e.v("__i"), "v"))),
-                    e.if_only(
-                        e.not_(e.eq(mb.as_(e.v("__x"), int_t), mb.as_(e.v("__b"), int_t))),
+                builder.sequence(
+                    builder.let(
+                        "__x", builder.call_method(builder.use("__g"), "get", builder.field(builder.use("__i"), "v"))
+                    ),
+                    builder.if_only(
+                        builder.not_(
+                            builder.equal(mb.as_(builder.use("__x"), int_t), mb.as_(builder.use("__b"), int_t))
+                        ),
                         mb.panic(
-                            e.cat(e.s("srcmap-wasm-test: " + what + " differs at "), e.to_str(e.fld(e.v("__i"), "v")))
+                            builder.concatenate(
+                                builder.string("srcmap-wasm-test: " + what + " differs at "),
+                                builder.to_string(builder.field(builder.use("__i"), "v")),
+                            )
                         ),
                     ),
-                    mb.set(e.fld(e.v("__i"), "v"), mb.operator_add(e.fld(e.v("__i"), "v"), e.int_of(1))),
+                    mb.set(
+                        builder.field(builder.use("__i"), "v"),
+                        mb.operator_add(builder.field(builder.use("__i"), "v"), builder.int_of(1)),
+                    ),
                 ),
             ),
         )
 
     def render_sections(x):
         return [
-            e.let("__rs", e.list_new(mb.types_string())),
-            e.foreach(
+            builder.let("__rs", builder.list_new(mb.types_string())),
+            builder.foreach(
                 x,
                 "s",
-                e.push(
-                    e.v("__rs"),
-                    e.cat(
-                        e.to_str(e.fld(e.v("s"), "id")),
-                        e.s(","),
-                        e.fld(e.v("s"), "name"),
+                builder.push(
+                    builder.use("__rs"),
+                    builder.concatenate(
+                        builder.to_string(builder.field(builder.use("s"), "id")),
+                        builder.string(","),
+                        builder.field(builder.use("s"), "name"),
                         *[
                             x
                             for f in ["start", "payload", "content", "end"]
-                            for x in (e.s(","), e.to_str(e.fld(e.v("s"), f)))
+                            for x in (builder.string(","), builder.to_string(builder.field(builder.use("s"), f)))
                         ],
                     ),
                 ),
@@ -441,27 +464,31 @@ def module(e):
 
     def render_rows(x):
         return [
-            e.let("__rr", e.list_new(mb.types_string())),
-            e.foreach(
+            builder.let("__rr", builder.list_new(mb.types_string())),
+            builder.foreach(
                 x,
                 "r",
-                e.push(
-                    e.v("__rr"),
-                    e.cat(
-                        e.to_str(e.fld(e.v("r"), "address")),
-                        e.s(","),
-                        e.fld(e.v("r"), "file"),
-                        e.s(","),
-                        e.to_str(e.fld(e.v("r"), "line")),
-                        e.s(","),
-                        e.if_else(e.fld(e.v("r"), "end"), e.dstr("e"), e.dstr("-")),
+                builder.push(
+                    builder.use("__rr"),
+                    builder.concatenate(
+                        builder.to_string(builder.field(builder.use("r"), "address")),
+                        builder.string(","),
+                        builder.field(builder.use("r"), "file"),
+                        builder.string(","),
+                        builder.to_string(builder.field(builder.use("r"), "line")),
+                        builder.string(","),
+                        builder.if_else(
+                            builder.field(builder.use("r"), "end"),
+                            builder.string_constant("e"),
+                            builder.string_constant("-"),
+                        ),
                     ),
                 ),
             ),
         ]
 
     def lib(name):
-        return e.fld(e.v("sw"), name)
+        return builder.field(builder.use("sw"), name)
 
     syn = synthetic()
     syn_secs = ref_sections(syn)
@@ -473,42 +500,60 @@ def module(e):
     assert len(syn_rows) == 13 and len({r[0] for r in syn_rows}) < len(syn_rows)
 
     x = [
-        e.let("sw", e.import_local("srcmap_wasm", srcmap_wasm.FILE)),
-        e.let("syn", _byte_list(e, syn)),
-        e.let("secs", e.call(lib("sections"), e.v("syn"))),
-        *render_sections(e.v("secs")),
-        check("sections", e.join(e.v("__rs"), ";"), e.s(_render_sections(syn_secs))),
-        e.let("rows", e.call(lib("line_rows"), e.tup(e.v("syn"), e.v("secs")))),
-        *render_rows(e.v("rows")),
-        check("line_rows", e.join(e.v("__rr"), ";"), e.s(_render_rows(syn_rows))),
+        builder.let("sw", builder.import_local("srcmap_wasm", srcmap_wasm.FILE)),
+        builder.let("syn", _byte_list(builder, syn)),
+        builder.let("secs", builder.call(lib("sections"), builder.use("syn"))),
+        *render_sections(builder.use("secs")),
+        check("sections", builder.join(builder.use("__rs"), ";"), builder.string(_render_sections(syn_secs))),
+        builder.let("rows", builder.call(lib("line_rows"), builder.tuple(builder.use("syn"), builder.use("secs")))),
+        *render_rows(builder.use("rows")),
+        check("line_rows", builder.join(builder.use("__rr"), ";"), builder.string(_render_rows(syn_rows))),
         check(
             "mappings",
-            e.call(lib("mappings"), e.tup(e.v("rows"), e.int_of(syn_code), e.s(SOURCE))),
-            e.s(ref_mappings(syn_rows, syn_code, SOURCE)),
+            builder.call(
+                lib("mappings"), builder.tuple(builder.use("rows"), builder.int_of(syn_code), builder.string(SOURCE))
+            ),
+            builder.string(ref_mappings(syn_rows, syn_code, SOURCE)),
         ),
         check_bytes(
             "strip",
-            e.call(lib("strip"), e.tup(e.v("syn"), e.v("secs"), e.s(URL))),
-            _byte_list(e, ref_strip(syn, syn_secs, URL)),
+            builder.call(lib("strip"), builder.tuple(builder.use("syn"), builder.use("secs"), builder.string(URL))),
+            _byte_list(builder, ref_strip(syn, syn_secs, URL)),
         ),
-        e.let(
+        builder.let(
             "built",
-            e.call(
+            builder.call(
                 lib("build"),
-                e.mb.as_(e.rec(p("wasm", e.v("syn")), p("source", e.s(SOURCE)), p("url", e.s(URL))), lib("input_t")),
-            ),
-        ),
-        check("synthetic map", e.fld(e.v("built"), "map"), e.s(ref_map(syn))),
-        e.let(
-            "real",
-            e.call(
-                lib("build"),
-                e.mb.as_(
-                    e.rec(p("wasm", _byte_list(e, real)), p("source", e.s(SOURCE)), p("url", e.s(URL))), lib("input_t")
+                builder.module_builder.as_(
+                    builder.record(
+                        entry("wasm", builder.use("syn")),
+                        entry("source", builder.string(SOURCE)),
+                        entry("url", builder.string(URL)),
+                    ),
+                    lib("input_t"),
                 ),
             ),
         ),
-        check("real map", e.fld(e.v("real"), "map"), e.s(real_map)),
-        check_bytes("real wasm", e.fld(e.v("real"), "wasm"), _byte_list(e, ref_strip(real, ref_sections(real), URL))),
+        check("synthetic map", builder.field(builder.use("built"), "map"), builder.string(ref_map(syn))),
+        builder.let(
+            "real",
+            builder.call(
+                lib("build"),
+                builder.module_builder.as_(
+                    builder.record(
+                        entry("wasm", _byte_list(builder, real)),
+                        entry("source", builder.string(SOURCE)),
+                        entry("url", builder.string(URL)),
+                    ),
+                    lib("input_t"),
+                ),
+            ),
+        ),
+        check("real map", builder.field(builder.use("real"), "map"), builder.string(real_map)),
+        check_bytes(
+            "real wasm",
+            builder.field(builder.use("real"), "wasm"),
+            _byte_list(builder, ref_strip(real, ref_sections(real), URL)),
+        ),
     ]
     return x

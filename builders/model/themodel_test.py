@@ -4,12 +4,31 @@ tests/model/themodel-test.att compares the logged description."""
 from . import fixture, themodel
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    fixture.shapes(e, top, "tm")
-    top.append(e.call(e.mb.log(), e.call(e.fld(e.v("tm"), "model_text"), e.v("m"))))
-    top.append(e.call(e.mb.log(), e.call_m0(e.call_m(e.v("m"), "handle", e.s("Point")), "description")))
+    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    fixture.shapes(builder, top, "tm")
+    top.append(
+        builder.call(
+            builder.module_builder.log(), builder.call(builder.field(builder.use("tm"), "model_text"), builder.use("m"))
+        )
+    )
+    top.append(
+        builder.call(
+            builder.module_builder.log(),
+            builder.call_method_no_argument(
+                builder.call_method(builder.use("m"), "handle", builder.string("Point")), "description"
+            ),
+        )
+    )
     # the field handle a generator would be given: its type read back
-    top.append(e.call(e.mb.log(), e.call(e.fld(e.v("tm"), "ref_text"), e.call_m0(e.v("extra"), "type"))))
+    top.append(
+        builder.call(
+            builder.module_builder.log(),
+            builder.call(
+                builder.field(builder.use("tm"), "ref_text"),
+                builder.call_method_no_argument(builder.use("extra"), "type"),
+            ),
+        )
+    )
     return top

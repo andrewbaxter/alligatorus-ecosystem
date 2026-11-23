@@ -14,84 +14,108 @@ ERR_SET = "err_set"
 NAMES = ("red", "green", "blue")
 
 
-def _checks(e, lo, check, next_):
+def _checks(builder, lo, check, next_):
     """The checks over the enumeration `color` (lowered as `color_t`) and `next_`, the function mapping each
     variant to the following one (blue to red)."""
 
     def color(name):
-        return e.call(lo("color_" + name), e.tup())
+        return builder.call(lo("color_" + name), builder.tuple())
 
     def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
 
     def index_of(v):
         """The variant's index by an exhaustive match."""
-        return e.match_of(v, "_", None, *[e.p(n, i32(i)) for i, n in enumerate(NAMES)])
+        return builder.match_of(v, "_", None, *[builder.entry(n, i32(i)) for i, n in enumerate(NAMES)])
 
     return [
-        e.let("c", color("green")),
-        check(e.eq(index_of(e.v("c")), e.n(1))),
-        check(e.eq(e.v("c"), color("green"))),
-        check(e.not_(e.eq(e.v("c"), color("red")))),
-        e.mb.set(e.v("c"), color("blue")),
-        check(e.eq(index_of(e.v("c")), e.n(2))),
-        check(e.eq(e.match_of(e.v("c"), "_", i32(9), e.p("red", i32(0))), e.n(9))),
-        check(e.eq(index_of(e.call(next_, color("red"))), e.n(1))),
-        check(e.eq(index_of(e.call(next_, color("blue"))), e.n(0))),
-        e.let("v", e.call(lo("colors_new"), e.tup())),
-        e.call(e.fld(e.v("v"), "push"), color("green")),
-        check(e.eq(index_of(e.call(e.fld(e.v("v"), "at"), e.n(0))), e.n(1))),
+        builder.let("c", color("green")),
+        check(builder.equal(index_of(builder.use("c")), builder.number(1))),
+        check(builder.equal(builder.use("c"), color("green"))),
+        check(builder.not_(builder.equal(builder.use("c"), color("red")))),
+        builder.module_builder.set(builder.use("c"), color("blue")),
+        check(builder.equal(index_of(builder.use("c")), builder.number(2))),
+        check(
+            builder.equal(
+                builder.match_of(builder.use("c"), "_", i32(9), builder.entry("red", i32(0))), builder.number(9)
+            )
+        ),
+        check(builder.equal(index_of(builder.call(next_, color("red"))), builder.number(1))),
+        check(builder.equal(index_of(builder.call(next_, color("blue"))), builder.number(0))),
+        builder.let("v", builder.call(lo("colors_new"), builder.tuple())),
+        builder.call(builder.field(builder.use("v"), "push"), color("green")),
+        check(
+            builder.equal(
+                index_of(builder.call(builder.field(builder.use("v"), "at"), builder.number(0))), builder.number(1)
+            )
+        ),
     ]
 
 
-def _next_body(e, lo):
+def _next_body(builder, lo):
     """next(c): the following variant, wrapping."""
-    return e.match_of(
-        e.v("c"),
+    return builder.match_of(
+        builder.use("c"),
         "_",
         None,
-        *[e.p(n, e.call(lo("color_" + NAMES[(i + 1) % len(NAMES)]), e.tup())) for i, n in enumerate(NAMES)],
+        *[
+            builder.entry(n, builder.call(lo("color_" + NAMES[(i + 1) % len(NAMES)]), builder.tuple()))
+            for i, n in enumerate(NAMES)
+        ],
     )
 
 
-def _err_body(e, lo):
+def _err_body(builder, lo):
     """A non-exhaustive match without a fallback: a compile error."""
-    return e.match_of(e.call(lo("color_red"), e.tup()), "_", None, e.p("red", e.n(0)))
+    return builder.match_of(
+        builder.call(lo("color_red"), builder.tuple()), "_", None, builder.entry("red", builder.number(0))
+    )
 
 
-def _err_set_body(e, lo):
+def _err_set_body(builder, lo):
     """A runtime i32 assigned to an enumeration binding: a compile error (an enumeration converts from a variant or a
     constant index only)."""
-    return e.seq(
-        e.let("c", e.call(lo("color_red"), e.tup())),
-        e.let("n", e.mb.as_(e.n(2), lo("t_i32"))),
-        e.mb.set(e.v("c"), e.v("n")),
+    return builder.sequence(
+        builder.let("c", builder.call(lo("color_red"), builder.tuple())),
+        builder.let("n", builder.module_builder.as_(builder.number(2), lo("t_i32"))),
+        builder.module_builder.set(builder.use("c"), builder.use("n")),
     )
 
 
-def _err_entry(e, app, body):
+def _err_entry(builder, app, body):
     """The entry running `body`, a build error, then returning 0; the module's statements."""
-    return app.entry(e.seq(body, e.ret(e.n(0))))
+    return app.entry(builder.sequence(body, builder.return_(builder.number(0))))
 
 
-def module(e, mode=APP):
-    app = AppTest(e)
-    app.setup.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
-    app.setup.append(e.let("color", e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in NAMES]))))
-    app.let("color_t", e.fld(e.v("color"), "type"))
+def module(builder, mode=APP):
+    app = AppTest(builder)
+    app.setup.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
+    app.setup.append(
+        builder.let(
+            "color",
+            builder.call(
+                builder.field(builder.use("enum"), "type"), builder.tuple(*[builder.string(n) for n in NAMES])
+            ),
+        )
+    )
+    app.let("color_t", builder.field(builder.use("color"), "type"))
     for n in NAMES:
-        app.let("color_" + n, e.call_m(e.fld(e.v("color"), "make"), "get", e.s(n)))
+        app.let(
+            "color_" + n, builder.call_method(builder.field(builder.use("color"), "make"), "get", builder.string(n))
+        )
     app.fn_type("next_fn_t", ["color_t"], "color_t")
     app.sibling("vec")
     check = app.lower()
-    app.top.append(e.let("colors", e.call(e.fld(e.v("vec"), "type"), e.v("color_t"))))
-    app.top.append(e.let("colors_new", e.fld(e.v("colors"), "new")))
+    app.top.append(
+        builder.let("colors", builder.call(builder.field(builder.use("vec"), "type"), builder.use("color_t")))
+    )
+    app.top.append(builder.let("colors_new", builder.field(builder.use("colors"), "new")))
     lo = app.lo
-    app.func("next", ["c"], "next_fn_t", _next_body(e, lo))
+    app.func("next", ["c"], "next_fn_t", _next_body(builder, lo))
     if mode == ERR:
-        return _err_entry(e, app, _err_body(e, lo))
+        return _err_entry(builder, app, _err_body(builder, lo))
     if mode == ERR_SET:
-        return _err_entry(e, app, _err_set_body(e, lo))
+        return _err_entry(builder, app, _err_set_body(builder, lo))
     if mode == APP:
-        return app.finish(_checks(e, lo, check, lo("next")))
+        return app.finish(_checks(builder, lo, check, lo("next")))
     raise AssertionError(mode)

@@ -5,26 +5,28 @@ literal of llvm values is an `llvm.tuple` value without a cast; the exit status 
 """
 
 from ..root_mode import APP, root_mode_finish
-from ..target_mb import lib_func_impl
+from ..target_mb import library_function_implementation
 from .app import fails_check, llvm_setup
 
 
-def module(e):
+def module(builder):
     top = []
-    llvm_setup(e, top)
+    llvm_setup(builder, top)
     top.append(
-        e.let(
+        builder.let(
             "pt_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(e.p("x", e.v("t_i32")), e.p("y", e.v("t_i32"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(builder.entry("x", builder.use("t_i32")), builder.entry("y", builder.use("t_i32"))),
             ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             "pair_t",
-            e.call(e.fld(e.v("llvm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+            ),
         )
     )
     for name, params, ret in [
@@ -34,13 +36,13 @@ def module(e):
         ("main_fn_t", [], "t_i32"),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(
-                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
-                        e.p("ret", e.v(ret)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "fn"),
+                    builder.record(
+                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in params])),
+                        builder.entry("ret", builder.use(ret)),
                     ),
                 ),
             )
@@ -51,100 +53,120 @@ def module(e):
         ("diff", "q", "diff_fn_t"),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "func_declare"),
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("params", e.tup(e.s(param))),
-                        e.p("ty", e.v(fn_t)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_declare"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("params", builder.tuple(builder.string(param))),
+                        builder.entry("ty", builder.use(fn_t)),
                     ),
                 ),
             )
         )
 
     def lo(name):
-        return e.lower(e.v(name))
+        return builder.lower(builder.use(name))
 
     def impl(name, body):
-        lib_func_impl(e, top, e.v("llvm"), name, body)
+        library_function_implementation(builder, top, builder.use("llvm"), name, body)
 
     def fld(base, name):
-        return e.mb.field(base, e.s(name))
+        return builder.module_builder.field(base, builder.string(name))
 
     def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
 
-    n = e.v("n")
+    n = builder.use("n")
     # mk(n) = {x: n, y: n + 2} (the literal names y first: the record's layout is by name); sum(p) = p.x + p.y;
     # diff(q) = q.1 - q.0.
     impl(
         "mk",
-        e.mb.as_(e.rec(e.p("y", e.mb.operator_add(n, e.n(2))), e.p("x", n)), lo("pt_t")),
+        builder.module_builder.as_(
+            builder.record(
+                builder.entry("y", builder.module_builder.operator_add(n, builder.number(2))), builder.entry("x", n)
+            ),
+            lo("pt_t"),
+        ),
     )
-    impl("sum", e.mb.operator_add(fld(e.v("p"), "x"), fld(e.v("p"), "y")))
+    impl("sum", builder.module_builder.operator_add(fld(builder.use("p"), "x"), fld(builder.use("p"), "y")))
     impl(
         "diff",
-        e.mb.operator_sub(e.mb.field(e.v("q"), e.n(1)), e.mb.field(e.v("q"), e.n(0))),
+        builder.module_builder.operator_sub(
+            builder.module_builder.field(builder.use("q"), builder.number(1)),
+            builder.module_builder.field(builder.use("q"), builder.number(0)),
+        ),
     )
 
-    check = fails_check(e)
+    check = fails_check(builder)
 
     def mk(k):
-        return e.call(lo("mk"), i32(k))
+        return builder.call(lo("mk"), i32(k))
 
-    body = e.seq(
-        e.let("fails", i32(0)),
-        e.let("r", mk(5)),
-        check(e.eq(fld(e.v("r"), "x"), e.n(5))),
-        check(e.eq(fld(e.v("r"), "y"), e.n(7))),
-        check(e.eq(e.call(lo("sum"), mk(10)), e.n(22))),
-        e.let("m", i32(3)),
-        e.let(
+    body = builder.sequence(
+        builder.let("fails", i32(0)),
+        builder.let("r", mk(5)),
+        check(builder.equal(fld(builder.use("r"), "x"), builder.number(5))),
+        check(builder.equal(fld(builder.use("r"), "y"), builder.number(7))),
+        check(builder.equal(builder.call(lo("sum"), mk(10)), builder.number(22))),
+        builder.let("m", i32(3)),
+        builder.let(
             "s",
-            e.rec(e.p("x", e.v("m")), e.p("y", e.mb.operator_mul(e.v("m"), e.n(4)))),
+            builder.record(
+                builder.entry("x", builder.use("m")),
+                builder.entry("y", builder.module_builder.operator_mul(builder.use("m"), builder.number(4))),
+            ),
         ),
-        check(e.eq(fld(e.v("s"), "y"), e.n(12))),
-        check(e.eq(e.call(lo("sum"), e.v("s")), e.n(15))),
-        e.let("h", e.rec(e.p("x", e.v("m")), e.p("y", e.n(100)))),
-        check(e.eq(fld(e.v("h"), "y"), e.n(100))),
-        check(e.eq(e.call(lo("sum"), e.v("h")), e.n(103))),
+        check(builder.equal(fld(builder.use("s"), "y"), builder.number(12))),
+        check(builder.equal(builder.call(lo("sum"), builder.use("s")), builder.number(15))),
+        builder.let("h", builder.record(builder.entry("x", builder.use("m")), builder.entry("y", builder.number(100)))),
+        check(builder.equal(fld(builder.use("h"), "y"), builder.number(100))),
+        check(builder.equal(builder.call(lo("sum"), builder.use("h")), builder.number(103))),
         check(
-            e.eq(
-                e.call(
+            builder.equal(
+                builder.call(
                     lo("sum"),
-                    e.mb.as_(e.rec(e.p("x", e.n(1)), e.p("y", e.n(2))), lo("pt_t")),
+                    builder.module_builder.as_(
+                        builder.record(builder.entry("x", builder.number(1)), builder.entry("y", builder.number(2))),
+                        lo("pt_t"),
+                    ),
                 ),
-                e.n(3),
+                builder.number(3),
             )
         ),
-        e.let("t", e.tup(e.v("m"), e.mb.operator_add(e.v("m"), e.n(2)))),
-        check(e.eq(e.mb.field(e.v("t"), e.n(1)), e.n(5))),
-        check(e.eq(e.call(lo("diff"), e.v("t")), e.n(2))),
+        builder.let(
+            "t",
+            builder.tuple(builder.use("m"), builder.module_builder.operator_add(builder.use("m"), builder.number(2))),
+        ),
+        check(builder.equal(builder.module_builder.field(builder.use("t"), builder.number(1)), builder.number(5))),
+        check(builder.equal(builder.call(lo("diff"), builder.use("t")), builder.number(2))),
         # A bound record and a bound tuple reassigned whole (the new value lands component by component), and a
         # bound record's field reassigned through the projection.
-        e.mb.set(e.v("r"), mk(20)),
-        check(e.eq(fld(e.v("r"), "y"), e.n(22))),
-        e.mb.set(e.v("t"), e.tup(e.v("m"), e.mb.operator_mul(e.v("m"), e.n(5)))),
-        check(e.eq(e.call(lo("diff"), e.v("t")), e.n(12))),
-        e.mb.set(fld(e.v("r"), "x"), i32(1)),
-        check(e.eq(e.call(lo("sum"), e.v("r")), e.n(23))),
-        e.ret(e.v("fails")),
+        builder.module_builder.set(builder.use("r"), mk(20)),
+        check(builder.equal(fld(builder.use("r"), "y"), builder.number(22))),
+        builder.module_builder.set(
+            builder.use("t"),
+            builder.tuple(builder.use("m"), builder.module_builder.operator_mul(builder.use("m"), builder.number(5))),
+        ),
+        check(builder.equal(builder.call(lo("diff"), builder.use("t")), builder.number(12))),
+        builder.module_builder.set(fld(builder.use("r"), "x"), i32(1)),
+        check(builder.equal(builder.call(lo("sum"), builder.use("r")), builder.number(23))),
+        builder.return_(builder.use("fails")),
     )
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

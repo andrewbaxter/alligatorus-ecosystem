@@ -11,7 +11,7 @@ reference, which must fail to compile (a level reference is a shared borrow of i
 through it)."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 
@@ -22,152 +22,205 @@ ERR_SET = "err_set"
 FLOORS = (ERR_STRUCT_FLOOR, ERR_ARR_FLOOR)
 
 
-def module(e, mode=INLINE):
-    k = Kit(e)
+def module(builder, mode=INLINE):
+    k = Kit(builder)
     top = []
     k.bind(top)
-    v = e.v
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2))))))
+    v = builder.use
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
-        e.let(
+        builder.let(
+            "lt",
+            builder.call(
+                builder.field(v("lifetimes"), "set"),
+                builder.record(entry("name", builder.string("lt")), entry("count", builder.number(2))),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
             "L0",
-            e.call(e.fld(v("lifetimes"), "at"), e.rec(p("set", v("lt")), p("index", e.n(0)), p("under", v("t_pv")))),
+            builder.call(
+                builder.field(v("lifetimes"), "at"),
+                builder.record(entry("set", v("lt")), entry("index", builder.number(0)), entry("under", v("t_pv"))),
+            ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             "blk_r",
-            e.call(
-                e.fld(v("destructor"), "type"),
-                e.rec(p("under", v("t_pv")), p("destroy", e.stage(k.lib("c", "free", v("self"))))),
+            builder.call(
+                builder.field(v("destructor"), "type"),
+                builder.record(
+                    entry("under", v("t_pv")), entry("destroy", builder.stage(k.lib("c", "free", v("self"))))
+                ),
             ),
         )
     )
-    top.append(e.let("own_blk", e.fld(v("blk_r"), "own")))
+    top.append(builder.let("own_blk", builder.field(v("blk_r"), "own")))
     k.dep(top, "noop", ["x"], ["t_i32"], "t_void", k.ret())
-    top.append(e.let("rec_t", e.call(k.llvm("record"), e.rec(p("b", v("L0")), p("x", v("t_i32"))))))
     top.append(
-        e.let(
+        builder.let(
+            "rec_t", builder.call(k.llvm("record"), builder.record(entry("b", v("L0")), entry("x", v("t_i32"))))
+        )
+    )
+    top.append(
+        builder.let(
             "rec_r",
-            e.call(
-                e.fld(v("destructor"), "type"),
-                e.rec(p("under", v("rec_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+            builder.call(
+                builder.field(v("destructor"), "type"),
+                builder.record(
+                    entry("under", v("rec_t")),
+                    entry("destroy", builder.stage(k.call("noop", builder.field(v("self"), "x")))),
+                ),
             ),
         )
     )
-    top.append(e.let("rec_own", e.fld(v("rec_r"), "own")))
+    top.append(builder.let("rec_own", builder.field(v("rec_r"), "own")))
     top.append(
-        e.let(
+        builder.let(
             "rec_l1",
-            e.fld(
-                e.call(
-                    e.fld(v("destructor"), "leveled"),
-                    e.rec(p("type", e.fld(v("rec_r"), "type")), p("set", v("lt")), p("level", e.n(1))),
+            builder.field(
+                builder.call(
+                    builder.field(v("destructor"), "leveled"),
+                    builder.record(
+                        entry("type", builder.field(v("rec_r"), "type")),
+                        entry("set", v("lt")),
+                        entry("level", builder.number(1)),
+                    ),
                 ),
                 "type",
             ),
         )
     )
     # an owned record `{x}` and a level 0 reference type to it
-    top.append(e.let("cell_t", e.call(k.llvm("record"), e.rec(p("x", v("t_i32"))))))
+    top.append(builder.let("cell_t", builder.call(k.llvm("record"), builder.record(entry("x", v("t_i32"))))))
     top.append(
-        e.let(
+        builder.let(
             "cell_r",
-            e.call(
-                e.fld(v("destructor"), "type"),
-                e.rec(p("under", v("cell_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+            builder.call(
+                builder.field(v("destructor"), "type"),
+                builder.record(
+                    entry("under", v("cell_t")),
+                    entry("destroy", builder.stage(k.call("noop", builder.field(v("self"), "x")))),
+                ),
             ),
         )
     )
-    top.append(e.let("own_cell", e.fld(v("cell_r"), "own")))
+    top.append(builder.let("own_cell", builder.field(v("cell_r"), "own")))
     top.append(
-        e.let(
+        builder.let(
             "L0c",
-            e.call(e.fld(v("lifetimes"), "at"), e.rec(p("set", v("lt")), p("index", e.n(0)), p("under", v("cell_t")))),
+            builder.call(
+                builder.field(v("lifetimes"), "at"),
+                builder.record(entry("set", v("lt")), entry("index", builder.number(0)), entry("under", v("cell_t"))),
+            ),
         )
     )
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    held = e.mb.as_(
-        e.mb.as_(e.rec(p("b", e.mb.as_(v("a"), k.lo("L0"))), p("x", v("i"))), k.lo("rec_own")), k.lo("rec_l1")
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
+    held = builder.module_builder.as_(
+        builder.module_builder.as_(
+            builder.record(entry("b", builder.module_builder.as_(v("a"), k.lo("L0"))), entry("x", v("i"))),
+            k.lo("rec_own"),
+        ),
+        k.lo("rec_l1"),
     )
     if mode in FLOORS:
         # a type holding the level 0 reference, as a plain owned type: no binding of it is allowed
         if mode == ERR_STRUCT_FLOOR:
-            top.append(e.let("fl_t", k.struct_t("fl", [("b", "L0"), ("x", "t_i32")])))
+            top.append(builder.let("fl_t", k.struct_t("fl", [("b", "L0"), ("x", "t_i32")])))
         else:
-            top.append(e.let("fl_t", e.call(k.llvm("array"), e.rec(p("elem", v("L0")), p("count", e.n(2))))))
-        top.append(e.let("p_fl_t", k.ptr_t("fl_t")))
+            top.append(
+                builder.let(
+                    "fl_t",
+                    builder.call(
+                        k.llvm("array"), builder.record(entry("elem", v("L0")), entry("count", builder.number(2)))
+                    ),
+                )
+            )
+        top.append(builder.let("p_fl_t", k.ptr_t("fl_t")))
         top.append(
-            e.let(
+            builder.let(
                 "fl_r",
-                e.call(
-                    e.fld(v("destructor"), "type"),
-                    e.rec(p("under", v("fl_t")), p("destroy", e.stage(k.call("noop", k.num(0, "t_i32"))))),
+                builder.call(
+                    builder.field(v("destructor"), "type"),
+                    builder.record(
+                        entry("under", v("fl_t")), entry("destroy", builder.stage(k.call("noop", k.num(0, "t_i32"))))
+                    ),
                 ),
             )
         )
-        top.append(e.let("own_fl", e.fld(v("fl_r"), "own")))
+        top.append(builder.let("own_fl", builder.field(v("fl_r"), "own")))
 
     def fresh():
-        return e.mb.as_(k.lib("c", "malloc", k.num(8, "t_usize")), k.lo("own_blk"))
+        return builder.module_builder.as_(k.lib("c", "malloc", k.num(8, "t_usize")), k.lo("own_blk"))
 
     if mode in FLOORS:
-        body = e.seq(
-            e.let("pf", k.cast(k.lib("c", "malloc", k.num(32, "t_usize")), "p_fl_t")),
-            e.let("fv", e.mb.as_(k.at(v("pf")), k.lo("own_fl"))),
-            e.ret(k.num(0, "t_i32")),
+        body = builder.sequence(
+            builder.let("pf", k.cast(k.lib("c", "malloc", k.num(32, "t_usize")), "p_fl_t")),
+            builder.let("fv", builder.module_builder.as_(k.at(v("pf")), k.lo("own_fl"))),
+            builder.return_(k.num(0, "t_i32")),
         )
     elif mode == ERR_SET:
-        body = e.seq(*_cell_ref(e, k), k.set(e.fld(v("rc"), "x"), k.num(2, "t_i32")), e.ret(k.num(0, "t_i32")))
+        body = builder.sequence(
+            *_cell_ref(builder, k),
+            k.set(builder.field(v("rc"), "x"), k.num(2, "t_i32")),
+            builder.return_(k.num(0, "t_i32")),
+        )
     else:
-        body = _loop_body(e, k, held, fresh)
-    top.append(platform_let(e))
+        body = _loop_body(builder, k, held, fresh)
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    entry("mod", v("ll")),
+                    entry("params", builder.tuple()),
+                    entry("ty", v("main_fn_t")),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), v("ll")))
     return top
 
 
-def _loop_body(e, k, held, fresh):
+def _loop_body(builder, k, held, fresh):
     """`main`'s body: the block bound with a level 0 reference to it, then in each of three rounds the held value
     bound, the round's bindings dropping at its end."""
-    v = e.v
-    return e.seq(
-        *_cell_ref(e, k),
-        e.if_only(k.ne(e.fld(v("rc"), "x"), e.n(1)), e.ret(k.num(1, "t_i32"))),
-        e.let("a", fresh()),
-        e.let("ra", e.mb.as_(v("a"), k.lo("L0"))),
-        e.let("i", k.num(0, "t_i32")),
+    v = builder.use
+    return builder.sequence(
+        *_cell_ref(builder, k),
+        builder.if_only(k.ne(builder.field(v("rc"), "x"), builder.number(1)), builder.return_(k.num(1, "t_i32"))),
+        builder.let("a", fresh()),
+        builder.let("ra", builder.module_builder.as_(v("a"), k.lo("L0"))),
+        builder.let("i", k.num(0, "t_i32")),
         k.loop(
             "rounds",
-            e.let("r", held),
-            k.if_(k.ge(v("i"), e.n(3)), k.brk("rounds")),
-            k.set(v("i"), k.add(v("i"), e.n(1))),
+            builder.let("r", held),
+            k.if_(k.ge(v("i"), builder.number(3)), k.brk("rounds")),
+            k.set(v("i"), k.add(v("i"), builder.number(1))),
         ),
-        e.ret(k.num(0, "t_i32")),
+        builder.return_(k.num(0, "t_i32")),
     )
 
 
-def _cell_ref(e, k):
+def _cell_ref(builder, k):
     """Statements binding an owned record `w` (`{x: 1}`) and `rc`, a level 0 reference to it."""
-    v = e.v
+    v = builder.use
     return [
-        e.let("w", e.mb.as_(e.mb.as_(e.rec(p("x", k.num(1, "t_i32"))), k.lo("cell_t")), k.lo("own_cell"))),
-        e.let("rc", e.mb.as_(v("w"), k.lo("L0c"))),
+        builder.let(
+            "w",
+            builder.module_builder.as_(
+                builder.module_builder.as_(builder.record(entry("x", k.num(1, "t_i32"))), k.lo("cell_t")),
+                k.lo("own_cell"),
+            ),
+        ),
+        builder.let("rc", builder.module_builder.as_(v("w"), k.lo("L0c"))),
     ]

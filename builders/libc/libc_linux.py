@@ -12,5 +12,5 @@ EXTERNS = [
 ]
 
 
-def module(e):
-    return externs_module(e, [(ex, []) for ex in EXTERNS])
+def module(builder):
+    return externs_module(builder, [(ex, []) for ex in EXTERNS])

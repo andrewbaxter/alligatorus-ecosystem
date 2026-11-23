@@ -15,12 +15,12 @@ PAIR = (3, 4)
 ADDENDS = (5, 7)
 
 
-def module(e):
-    app = AppTest(e)
-    k = Kit(e)
-    v = e.v
+def module(builder):
+    app = AppTest(builder)
+    k = Kit(builder)
+    v = builder.use
     lo = app.lo
-    app.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz"))
+    app.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz"))
     for prim in ["void", "isize"]:
         app.prim(prim)
     app.ptr("t_pv", "t_void")
@@ -32,41 +32,56 @@ def module(e):
     check = app.lower()
     # the exported function with the aggregate result
     app.top.append(
-        e.let(
+        builder.let(
             "pair_of",
-            e.call(
-                e.fld(v("wasm32"), "export_host_fn"),
-                e.rec(
-                    e.p("mod", v("ll")),
-                    e.p("name", e.s("pair_of")),
-                    e.p("params", e.list_new(e.mb.types_string())),
-                    e.p("ty", v("pair_fn_t")),
-                    e.p("body", e.stage(e.seq(e.ret(k.make("pair_t", a=k.i32(PAIR[0]), b=k.i32(PAIR[1])))))),
+            builder.call(
+                builder.field(v("wasm32"), "export_host_fn"),
+                builder.record(
+                    builder.entry("mod", v("ll")),
+                    builder.entry("name", builder.string("pair_of")),
+                    builder.entry("params", builder.list_new(builder.module_builder.types_string())),
+                    builder.entry("ty", v("pair_fn_t")),
+                    builder.entry(
+                        "body",
+                        builder.stage(
+                            builder.sequence(builder.return_(k.make("pair_t", a=k.i32(PAIR[0]), b=k.i32(PAIR[1]))))
+                        ),
+                    ),
                 ),
             ),
         )
     )
-    app.func("add", ["x", "y"], "add_fn_t", e.seq(e.ret(k.add(v("x"), v("y")))))
+    app.func("add", ["x", "y"], "add_fn_t", builder.sequence(builder.return_(k.add(v("x"), v("y")))))
 
     def mem(name, *args):
-        return e.call(e.lower(e.fld(v("wasm32"), name)), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(
+            builder.lower(builder.field(v("wasm32"), name)), args[0] if len(args) == 1 else builder.tuple(*args)
+        )
 
     checks = [
-        e.let("pr", e.call(lo("pair_of"), e.tup())),
-        check(e.eq(e.fld(v("pr"), "a"), e.n(PAIR[0]))),
-        check(e.eq(e.fld(v("pr"), "b"), e.n(PAIR[1]))),
+        builder.let("pr", builder.call(lo("pair_of"), builder.tuple())),
+        check(builder.equal(builder.field(v("pr"), "a"), builder.number(PAIR[0]))),
+        check(builder.equal(builder.field(v("pr"), "b"), builder.number(PAIR[1]))),
         # the function's pointer through memory, called under its type
         k.set(k.at(k.gptr("slot")), k.fn_ptr("add")),
-        e.let("added", e.call(k.fn_of(k.at(k.gptr("slot")), "add_fn_t"), e.tup(k.i32(ADDENDS[0]), k.i32(ADDENDS[1])))),
-        check(e.eq(v("added"), e.n(sum(ADDENDS)))),
+        builder.let(
+            "added",
+            builder.call(
+                k.fn_of(k.at(k.gptr("slot")), "add_fn_t"), builder.tuple(k.i32(ADDENDS[0]), k.i32(ADDENDS[1]))
+            ),
+        ),
+        check(builder.equal(v("added"), builder.number(sum(ADDENDS)))),
         # one page more: the growth yields the size before, the new page is addressable
-        e.let("before", mem("memory_size", k.i32(0))),
-        e.let("grown", mem("memory_grow", k.i32(0), k.num(1, "t_isize"))),
-        check(e.eq(v("grown"), v("before"))),
-        check(e.eq(mem("memory_size", k.i32(0)), k.add(v("before"), e.n(1)))),
-        e.let("fresh", tm.conv(e, k.lof("llvm", "int_to_ptr"), k.mul(v("before"), e.n(PAGE)), lo("t_pi32"))),
+        builder.let("before", mem("memory_size", k.i32(0))),
+        builder.let("grown", mem("memory_grow", k.i32(0), k.num(1, "t_isize"))),
+        check(builder.equal(v("grown"), v("before"))),
+        check(builder.equal(mem("memory_size", k.i32(0)), k.add(v("before"), builder.number(1)))),
+        builder.let(
+            "fresh",
+            tm.convert(builder, k.lof("llvm", "int_to_ptr"), k.mul(v("before"), builder.number(PAGE)), lo("t_pi32")),
+        ),
         k.set(k.at(v("fresh")), k.i32(42)),
-        check(e.eq(k.at(v("fresh")), e.n(42))),
-        check(k.ge(v("grown"), e.n(0))),
+        check(builder.equal(k.at(v("fresh")), builder.number(42))),
+        check(k.ge(v("grown"), builder.number(0))),
     ]
     return app.finish(checks)

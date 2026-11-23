@@ -21,106 +21,154 @@ ZEROED_MAX = "zeroed_max"
 ERR_I32 = "err_i32"
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, mode):
+def module(builder, mode):
     setup = []
-    llvm_setup(e, setup)
+    llvm_setup(builder, setup)
     for name in ["u8", "usize", "isize"]:
-        setup.append(e.let("t_" + name, e.fld(e.v("llvm"), name)))
+        setup.append(builder.let("t_" + name, builder.field(builder.use("llvm"), name)))
     setup.append(
-        e.let(
+        builder.let(
             "main_fn_t",
-            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
         )
     )
     top = []
-    printf = llvm_top(e, top, setup)
-    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    top.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
-    top.append(e.let("ints_new", e.fld(e.v("ints"), "new")))
-    top.append(e.let("loop", e.fld(e.v("llvm"), "loop")))
+    printf = llvm_top(builder, top, setup)
+    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
+    top.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
+    top.append(builder.let("loop", builder.field(builder.use("llvm"), "loop")))
 
     def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def usize(n):
-        return e.mb.as_(e.n(n), _lo(e, "t_usize"))
+        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_usize"))
 
     # usize's maximum: -1 as isize wrapped (a number literal holds no more than 2^53)
-    size_max = e.call(e.fld(e.mb.as_(e.n(-1), _lo(e, "t_isize")), "wrap"), _lo(e, "t_usize"))
+    size_max = builder.call(
+        builder.field(builder.module_builder.as_(builder.number(-1), _lo(builder, "t_isize")), "wrap"),
+        _lo(builder, "t_usize"),
+    )
     filled = [
-        e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
-        *[method("v", "push", e.n(x)) for x in [10, 20, 30]],
+        builder.let("v", builder.call(_lo(builder, "ints_new"), builder.tuple())),
+        *[method("v", "push", builder.number(x)) for x in [10, 20, 30]],
     ]
     if mode == APP:
-        check = llvm_check(e, printf, lambda name: _lo(e, name))
-        checks = e.seq(
+        check = llvm_check(builder, printf, lambda name: _lo(builder, name))
+        checks = builder.sequence(
             *filled,
-            e.let("n", e.mb.as_(e.fld(e.v("v"), "len"), _lo(e, "t_usize"))),
-            check(e.eq(e.v("n"), e.n(3))),
-            check(e.mb.operator_ge(e.mb.as_(e.fld(e.v("v"), "cap"), _lo(e, "t_usize")), e.v("n"))),
-            e.let("i", usize(0)),
-            e.let("sum", e.mb.as_(e.n(0), _lo(e, "t_i32"))),
-            e.mb.labeled(
+            builder.let(
+                "n", builder.module_builder.as_(builder.field(builder.use("v"), "len"), _lo(builder, "t_usize"))
+            ),
+            check(builder.equal(builder.use("n"), builder.number(3))),
+            check(
+                builder.module_builder.operator_ge(
+                    builder.module_builder.as_(builder.field(builder.use("v"), "cap"), _lo(builder, "t_usize")),
+                    builder.use("n"),
+                )
+            ),
+            builder.let("i", usize(0)),
+            builder.let("sum", builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+            builder.module_builder.labeled(
                 "sum",
-                e.foreach(
-                    _lo(e, "loop"),
+                builder.foreach(
+                    _lo(builder, "loop"),
                     "_",
-                    e.seq(
-                        e.if_only(e.not_(e.mb.operator_lt(e.v("i"), e.fld(e.v("v"), "len"))), e.mb.return_label("sum")),
-                        e.mb.set(e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i")))),
-                        e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(
+                                builder.module_builder.operator_lt(
+                                    builder.use("i"), builder.field(builder.use("v"), "len")
+                                )
+                            ),
+                            builder.module_builder.return_label("sum"),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("sum"),
+                            builder.module_builder.operator_add(
+                                builder.use("sum"), method("v", "at", builder.use("i"))
+                            ),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("i"), builder.module_builder.operator_add(builder.use("i"), builder.number(1))
+                        ),
                     ),
                 ),
             ),
-            check(e.eq(e.v("sum"), e.n(60))),
+            check(builder.equal(builder.use("sum"), builder.number(60))),
             # an unsigned narrower index widens losslessly
-            check(e.eq(method("v", "at", e.mb.as_(e.n(2), _lo(e, "t_u8"))), e.n(30))),
-            e.let("s", method("v", "slice", e.tup())),
-            check(e.eq(e.fld(e.call(e.fld(e.v("s"), "sub"), e.tup(usize(1), e.v("n"))), "len"), e.n(2))),
+            check(
+                builder.equal(
+                    method("v", "at", builder.module_builder.as_(builder.number(2), _lo(builder, "t_u8"))),
+                    builder.number(30),
+                )
+            ),
+            builder.let("s", method("v", "slice", builder.tuple())),
+            check(
+                builder.equal(
+                    builder.field(
+                        builder.call(builder.field(builder.use("s"), "sub"), builder.tuple(usize(1), builder.use("n"))),
+                        "len",
+                    ),
+                    builder.number(2),
+                )
+            ),
             # the largest size is above every length
-            check(e.mb.operator_lt(e.fld(e.v("s"), "len"), size_max)),
+            check(builder.module_builder.operator_lt(builder.field(builder.use("s"), "len"), size_max)),
         )
-        body = llvm_fails_body(e, [checks], lambda name: _lo(e, name))
+        body = llvm_fails_body(builder, [checks], lambda name: _lo(builder, name))
     elif mode == AT_MAX:
-        body = e.seq(*filled, e.ret(method("v", "at", size_max)))
+        body = builder.sequence(*filled, builder.return_(method("v", "at", size_max)))
     elif mode == SUB_MAX:
-        body = e.seq(
+        body = builder.sequence(
             *filled,
-            e.let("s", method("v", "slice", e.tup())),
-            e.let("bad", e.call(e.fld(e.v("s"), "sub"), e.tup(usize(1), size_max))),
-            e.ret(e.call(e.fld(e.fld(e.v("bad"), "len"), "wrap"), _lo(e, "t_i32"))),
+            builder.let("s", method("v", "slice", builder.tuple())),
+            builder.let("bad", builder.call(builder.field(builder.use("s"), "sub"), builder.tuple(usize(1), size_max))),
+            builder.return_(
+                builder.call(builder.field(builder.field(builder.use("bad"), "len"), "wrap"), _lo(builder, "t_i32"))
+            ),
         )
     elif mode == ZEROED_MAX:
-        body = e.seq(
+        body = builder.sequence(
             *filled,
-            method("v", "zeroed", e.mb.operator_add(e.mb.operator_div(size_max, e.n(4)), e.n(1))),
-            e.ret(method("v", "at", usize(0))),
+            method(
+                "v",
+                "zeroed",
+                builder.module_builder.operator_add(
+                    builder.module_builder.operator_div(size_max, builder.number(4)), builder.number(1)
+                ),
+            ),
+            builder.return_(method("v", "at", usize(0))),
         )
     elif mode == ERR_I32:
-        body = e.seq(
+        body = builder.sequence(
             *filled,
-            e.let("i", e.mb.as_(e.n(1), _lo(e, "t_i32"))),
-            e.ret(method("v", "at", e.v("i"))),
+            builder.let("i", builder.module_builder.as_(builder.number(1), _lo(builder, "t_i32"))),
+            builder.return_(method("v", "at", builder.use("i"))),
         )
     else:
         raise AssertionError(mode)
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

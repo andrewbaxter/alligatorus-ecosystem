@@ -22,7 +22,7 @@ the stroke does), `rec_has(rc, id)`; a stroke itself is borrowed through the rec
 `s` (an `opt_f64_t`).
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from .component import white, constant, enum, imports, record, use, vec, with_entry
 from .editor_json import expect, next_event, read_array, read_object, written
 from . import (
@@ -80,13 +80,13 @@ EXPORTS = [
 ]
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     imports(
-        e,
+        builder,
         x,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
@@ -99,16 +99,16 @@ def module(e):
         ("json", editor_json.FILE),
         ("enum", "enum-llvm.atz"),
     )
-    use(e, x, "types", editor_types.EXPORTS)
-    use(e, x, "canvas", CANVAS_TYPES)
-    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
-    enum(e, x, "pchan", [PCHAN[c] for c in CHANNELS])
-    record(e, x, "point", [(c, "opt_f64_t") for c in CHANNELS])
-    vec(e, x, "points", "point_t")
-    record(e, x, "stroke", [("id", "t_i32"), ("stamp", "t_i32"), ("points", "points_t")])
-    vec(e, x, "strokes", "stroke_t", lib="idmap")
+    use(builder, x, "types", editor_types.EXPORTS)
+    use(builder, x, "canvas", CANVAS_TYPES)
+    use(builder, x, "state", ["st_t", "st_sref", "sec_t"])
+    enum(builder, x, "pchan", [PCHAN[c] for c in CHANNELS])
+    record(builder, x, "point", [(c, "opt_f64_t") for c in CHANNELS])
+    vec(builder, x, "points", "point_t")
+    record(builder, x, "stroke", [("id", "t_i32"), ("stamp", "t_i32"), ("points", "points_t")])
+    vec(builder, x, "strokes", "stroke_t", lib="idmap")
     record(
-        e,
+        builder,
         x,
         "rc",
         [
@@ -122,7 +122,7 @@ def module(e):
     )
     for name, text in TEXTS.items():
         k.text(x, name, text)
-    v = e.v
+    v = builder.use
 
     def J(f, *args):
         return k.lib("json", f, *args)
@@ -137,47 +137,47 @@ def module(e):
         return k.lib("canvas", f, *args)
 
     def r(name):
-        return e.fld(v("rc"), name)
+        return builder.field(v("rc"), name)
 
     def ts(name):
         return k.sconst(name)
 
     def to64(val):
-        return e.mb.as_(val, k.lo("t_f64"))
+        return builder.module_builder.as_(val, k.lo("t_f64"))
 
     def new_stroke(id_):
         """A new stroke record (raw) with the id `id_` and no points."""
         return k.call(
             "stroke_make",
-            e.rec(
-                p("id", id_),
-                p("stamp", k.i32(0)),
-                p("points", k.call("points_new", e.tup())),
+            builder.record(
+                entry("id", id_),
+                entry("stamp", k.i32(0)),
+                entry("points", k.call("points_new", builder.tuple())),
             ),
         )
 
     def points(s):
         """The points vec of the stroke `s` (a reference to the record)."""
-        return e.fld(s, "points")
+        return builder.field(s, "points")
 
     def count(s):
-        return e.fld(points(s), "len")
+        return builder.field(points(s), "len")
 
     def at(s, c, j):
         """The place of the field `c` of sample `j` of the stroke `s`."""
-        return e.fld(k.m(points(s), "at", j), c)
+        return builder.field(k.m(points(s), "at", j), c)
 
     def clear_stroke(s):
-        return k.m(points(s), "clear", e.tup())
+        return k.m(points(s), "clear", builder.tuple())
 
     def or0(opt):
         """An optional sample field's value, 0 when absent."""
-        return e.match_of(opt, "__f", None, p("some", v("__f")), p("none", k.f64(0)))
+        return builder.match_of(opt, "__f", None, entry("some", v("__f")), entry("none", k.f64(0)))
 
     def with_stroke_of(id_, *body_):
         """A statement running `body_` with `s` a shared borrow of the stroke with the id `id_` (one the order lists
         is in the map: a missing one traps)."""
-        return with_entry(e, k, r("strokes"), id_, "s", "ref", "stroke", *body_)
+        return with_entry(builder, k, r("strokes"), id_, "s", "ref", "stroke", *body_)
 
     def with_stroke(i, *body_):
         """`with_stroke_of` for the stroke at position `i`."""
@@ -189,19 +189,19 @@ def module(e):
         ["st", "key"],
         ["st_sref", "str_t"],
         "rc_t",
-        e.seq(
-            e.let("sec", S("st_section", v("st"), v("key"))),
-            e.ret(
+        builder.sequence(
+            builder.let("sec", S("st_section", v("st"), v("key"))),
+            builder.return_(
                 k.call(
                     "rc_make",
-                    e.rec(
+                    builder.record(
                         # the component is an owner of the shared store
-                        p("st", S("st_share", v("st"))),
-                        p("sec", v("sec")),
-                        p("strokes", k.call("strokes_new", e.tup())),
-                        p("live", new_stroke(k.i32(0))),
-                        p("drawing", k.b(False)),
-                        p("stamp", k.i32(0)),
+                        entry("st", S("st_share", v("st"))),
+                        entry("sec", v("sec")),
+                        entry("strokes", k.call("strokes_new", builder.tuple())),
+                        entry("live", new_stroke(k.i32(0))),
+                        entry("drawing", k.b(False)),
+                        entry("stamp", k.i32(0)),
                     ),
                 )
             ),
@@ -214,21 +214,21 @@ def module(e):
         ["rc", "ptr"],
         ["rc_mut", "pointer_t"],
         "t_void",
-        e.seq(
-            e.let("live", k.mut(r("live"), "stroke")),
+        builder.sequence(
+            builder.let("live", k.mut(r("live"), "stroke")),
             k.m(
                 points(v("live")),
                 "push",
                 k.call(
                     "point_make",
-                    e.rec(
+                    builder.record(
                         *[
-                            p(
+                            entry(
                                 c,
                                 (
-                                    k.call("opt_f64_some", e.fld(v("ptr"), PCHAN[c]))
+                                    k.call("opt_f64_some", builder.field(v("ptr"), PCHAN[c]))
                                     if c in ("t", "x", "y")
-                                    else e.fld(v("ptr"), c)
+                                    else builder.field(v("ptr"), c)
                                 ),
                             )
                             for c in CHANNELS
@@ -244,12 +244,12 @@ def module(e):
         ["rc", "ptr"],
         ["rc_mut", "pointer_t"],
         "opt_i32_t",
-        e.seq(
-            e.let("kind", e.fld(v("ptr"), "kind")),
+        builder.sequence(
+            builder.let("kind", builder.field(v("ptr"), "kind")),
             k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "down")),
+                k.eq(v("kind"), constant(builder, k, "pkind", "down")),
                 k.if_(
-                    k.ne(e.fld(v("ptr"), "button"), e.n(0)),
+                    k.ne(builder.field(v("ptr"), "button"), builder.number(0)),
                     k.ret(k.call("opt_i32_none")),
                 ),
                 k.set(r("drawing"), k.b(True)),
@@ -260,16 +260,16 @@ def module(e):
             k.if_(k.not_(r("drawing")), k.ret(k.call("opt_i32_none"))),
             k.call("rec_sample", v("rc"), v("ptr")),
             k.if_(
-                k.ne(v("kind"), constant(e, k, "pkind", "up")),
+                k.ne(v("kind"), constant(builder, k, "pkind", "up")),
                 k.ret(k.call("opt_i32_none")),
             ),
             k.set(r("drawing"), k.b(False)),
             # The stroke into the document.
-            e.let("id", S("st_next_id", r("st"), r("sec"))),
+            builder.let("id", S("st_next_id", r("st"), r("sec"))),
             # the stroke is read while its entry is written, then cleared (the borrow ends with the block)
-            e.seq(
-                e.let("live", k.ref(r("live"), "stroke")),
-                e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            builder.sequence(
+                builder.let("live", k.ref(r("live"), "stroke")),
+                builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
                 J("jw_object_begin", v("w")),
                 J("jw_key", v("w"), ts("k_s")),
                 J("jw_array_begin", v("w")),
@@ -280,12 +280,12 @@ def module(e):
                     "samples",
                     J("jw_array_begin", v("w")),
                     *[
-                        e.match_of(
+                        builder.match_of(
                             at(v("live"), c, v("j")),
                             "val",
                             None,
-                            p("some", J("jw_num", v("w"), v("val"))),
-                            p("none", J("jw_null", v("w"))),
+                            entry("some", J("jw_num", v("w"), v("val"))),
+                            entry("none", J("jw_null", v("w"))),
                         )
                         for c in CHANNELS
                     ],
@@ -293,10 +293,10 @@ def module(e):
                 ),
                 J("jw_array_end", v("w")),
                 J("jw_object_end", v("w")),
-                S("st_put", r("st"), r("sec"), v("id"), written(e, v("w"))),
+                S("st_put", r("st"), r("sec"), v("id"), written(builder, v("w"))),
             ),
             clear_stroke(r("live")),
-            e.ret(k.call("opt_i32_some", v("id"))),
+            builder.return_(k.call("opt_i32_some", v("id"))),
         ),
     )
     k.dep(
@@ -305,13 +305,13 @@ def module(e):
         ["rc", "id"],
         ["rc_ref", "t_i32"],
         "t_bool",
-        e.ret(
-            e.match_of(
+        builder.return_(
+            builder.match_of(
                 k.m(r("strokes"), "index_of", v("id")),
                 "_",
                 None,
-                p("some", k.b(True)),
-                p("none", k.b(False)),
+                entry("some", k.b(True)),
+                entry("none", k.b(False)),
             )
         ),
     )
@@ -321,28 +321,28 @@ def module(e):
         ["rc"],
         ["rc_mut"],
         "t_void",
-        e.seq(
-            e.let("strokes", k.mut(r("strokes"), "strokes")),
+        builder.sequence(
+            builder.let("strokes", k.mut(r("strokes"), "strokes")),
             k.for_(
                 "c",
                 k.num(0, "t_usize"),
                 S("st_changed_count", r("st"), r("sec")),
                 "changed",
-                e.let("id", S("st_changed_at", r("st"), r("sec"), v("c"))),
-                e.let("was", k.m(v("strokes"), "remove", v("id"))),
-                e.match_of(
+                builder.let("id", S("st_changed_at", r("st"), r("sec"), v("c"))),
+                builder.let("was", k.m(v("strokes"), "remove", v("id"))),
+                builder.match_of(
                     S("st_get", r("st"), r("sec"), v("id")),
                     "text",
                     None,
-                    p(
+                    entry(
                         "some",
-                        e.seq(
-                            e.let("sr", new_stroke(v("id"))),
-                            e.let("p", J("jp_new", v("text"))),
-                            *[e.let("f_" + c, k.call("opt_f64_none", e.tup())) for c in CHANNELS],
+                        builder.sequence(
+                            builder.let("sr", new_stroke(v("id"))),
+                            builder.let("p", J("jp_new", v("text"))),
+                            *[builder.let("f_" + c, k.call("opt_f64_none", builder.tuple())) for c in CHANNELS],
                             *read_object(
                                 k,
-                                e,
+                                builder,
                                 J,
                                 v("p"),
                                 [
@@ -350,20 +350,20 @@ def module(e):
                                         ts("k_s"),
                                         read_array(
                                             k,
-                                            e,
+                                            builder,
                                             v("p"),
                                             "samples",
                                             "array_begin",
                                             # a sample: its array's values in CHANNELS order
                                             # a number, or null where the device gave nothing
                                             *[
-                                                e.match_of(
-                                                    next_event(k, e, v("p")),
+                                                builder.match_of(
+                                                    next_event(k, builder, v("p")),
                                                     "ev",
-                                                    component.trap(e),
-                                                    p(
+                                                    component.trap(builder),
+                                                    entry(
                                                         "number",
-                                                        e.mb.set(
+                                                        builder.module_builder.set(
                                                             v("f_" + c),
                                                             k.call(
                                                                 "opt_f64_some",
@@ -371,39 +371,39 @@ def module(e):
                                                             ),
                                                         ),
                                                     ),
-                                                    p(
+                                                    entry(
                                                         "null",
-                                                        e.mb.set(
+                                                        builder.module_builder.set(
                                                             v("f_" + c),
-                                                            k.call("opt_f64_none", e.tup()),
+                                                            k.call("opt_f64_none", builder.tuple()),
                                                         ),
                                                     ),
                                                 )
                                                 for c in CHANNELS
                                             ],
-                                            expect(k, e, v("p"), "array_end"),
+                                            expect(k, builder, v("p"), "array_end"),
                                             k.m(
                                                 points(v("sr")),
                                                 "push",
                                                 k.call(
                                                     "point_make",
-                                                    e.rec(*[p(c, v("f_" + c)) for c in CHANNELS]),
+                                                    builder.record(*[entry(c, v("f_" + c)) for c in CHANNELS]),
                                                 ),
                                             ),
                                         ),
                                     )
                                 ],
                             ),
-                            k.set(r("stamp"), k.add(r("stamp"), e.n(1))),
-                            k.set(e.fld(v("sr"), "stamp"), r("stamp")),
+                            k.set(r("stamp"), k.add(r("stamp"), builder.number(1))),
+                            k.set(builder.field(v("sr"), "stamp"), r("stamp")),
                             k.m(
                                 v("strokes"),
                                 "put",
-                                e.tup(v("id"), k.m(v("sr"), "move", e.tup())),
+                                builder.tuple(v("id"), k.m(v("sr"), "move", builder.tuple())),
                             ),
                         ),
                     ),
-                    p("none", e.seq()),
+                    entry("none", builder.sequence()),
                 ),
             ),
             S("st_changed_clear", r("st"), r("sec")),
@@ -415,25 +415,32 @@ def module(e):
         ["rc"],
         ["rc_mut"],
         "t_void",
-        e.seq(
-            e.let("strokes", k.ref(r("strokes"), "strokes")),
+        builder.sequence(
+            builder.let("strokes", k.ref(r("strokes"), "strokes")),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
-                e.fld(v("strokes"), "len"),
+                builder.field(v("strokes"), "len"),
                 "all",
                 S("st_del", r("st"), r("sec"), k.m(v("strokes"), "id_at", v("i"))),
             ),
         ),
     )
-    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_usize", e.ret(k.val(e.fld(r("strokes"), "len"), "t_usize")))
+    k.dep(
+        x,
+        "rec_count",
+        ["rc"],
+        ["rc_ref"],
+        "t_usize",
+        builder.return_(k.val(builder.field(r("strokes"), "len"), "t_usize")),
+    )
     k.dep(
         x,
         "rec_id",
         ["rc", "i"],
         ["rc_ref", "t_usize"],
         "t_i32",
-        e.ret(k.m(r("strokes"), "id_at", v("i"))),
+        builder.return_(k.m(r("strokes"), "id_at", v("i"))),
     )
     k.dep(
         x,
@@ -441,7 +448,7 @@ def module(e):
         ["rc", "i"],
         ["rc_ref", "t_usize"],
         "t_i32",
-        with_stroke(v("i"), k.ret(k.val(e.fld(v("s"), "stamp"), "t_i32"))),
+        with_stroke(v("i"), k.ret(k.val(builder.field(v("s"), "stamp"), "t_i32"))),
     )
     # Field `c` (a `pchan`) of sample `j` of the stroke `s` (a borrow: `rc.strokes.get(id)`'s place).
     k.dep(
@@ -450,12 +457,12 @@ def module(e):
         ["s", "c", "j"],
         ["stroke_ref", "pchan_t", "t_usize"],
         "opt_f64_t",
-        e.ret(
-            e.match_of(
+        builder.return_(
+            builder.match_of(
                 v("c"),
                 "_",
                 None,
-                *[p(PCHAN[name], k.val(at(v("s"), name, v("j")), "opt_f64_t")) for name in CHANNELS],
+                *[entry(PCHAN[name], k.val(at(v("s"), name, v("j")), "opt_f64_t")) for name in CHANNELS],
             )
         ),
     )
@@ -466,16 +473,16 @@ def module(e):
         ["rc"],
         ["rc_ref"],
         "rect_opt_t",
-        e.seq(
-            e.let("x0", k.f64(1e300)),
-            e.let("y0", k.f64(1e300)),
-            e.let("x1", k.f64(-1e300)),
-            e.let("y1", k.f64(-1e300)),
-            e.let("any", k.b(False)),
+        builder.sequence(
+            builder.let("x0", k.f64(1e300)),
+            builder.let("y0", k.f64(1e300)),
+            builder.let("x1", k.f64(-1e300)),
+            builder.let("y1", k.f64(-1e300)),
+            builder.let("any", k.b(False)),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
-                e.fld(r("strokes"), "len"),
+                builder.field(r("strokes"), "len"),
                 "strokes",
                 with_stroke(
                     v("i"),
@@ -485,42 +492,42 @@ def module(e):
                         count(v("s")),
                         "samples",
                         # a sample without a position does not join
-                        e.match_of(
+                        builder.match_of(
                             at(v("s"), "x", v("j")),
                             "xv",
                             None,
-                            p(
+                            entry(
                                 "some",
-                                e.match_of(
+                                builder.match_of(
                                     at(v("s"), "y", v("j")),
                                     "yv",
                                     None,
-                                    p(
+                                    entry(
                                         "some",
-                                        e.seq(
-                                            e.mb.set(v("any"), k.b(True)),
-                                            e.mb.set(v("x0"), k.fmin(v("x0"), v("xv"))),
-                                            e.mb.set(v("x1"), k.fmax(v("x1"), v("xv"))),
-                                            e.mb.set(v("y0"), k.fmin(v("y0"), v("yv"))),
-                                            e.mb.set(v("y1"), k.fmax(v("y1"), v("yv"))),
+                                        builder.sequence(
+                                            builder.module_builder.set(v("any"), k.b(True)),
+                                            builder.module_builder.set(v("x0"), k.fmin(v("x0"), v("xv"))),
+                                            builder.module_builder.set(v("x1"), k.fmax(v("x1"), v("xv"))),
+                                            builder.module_builder.set(v("y0"), k.fmin(v("y0"), v("yv"))),
+                                            builder.module_builder.set(v("y1"), k.fmax(v("y1"), v("yv"))),
                                         ),
                                     ),
-                                    p("none", e.seq()),
+                                    entry("none", builder.sequence()),
                                 ),
                             ),
-                            p("none", e.seq()),
+                            entry("none", builder.sequence()),
                         ),
                     ),
                 ),
             ),
-            e.ret(
+            builder.return_(
                 k.if_else(
                     v("any"),
                     k.call(
                         "rect_opt_some",
                         k.make("rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")),
                     ),
-                    k.call("rect_opt_none", e.tup()),
+                    k.call("rect_opt_none", builder.tuple()),
                 )
             ),
         ),
@@ -537,19 +544,19 @@ def module(e):
             k.num(1, "t_usize"),
             count(v("s")),
             "segs",
-            e.let("pw", k.add(e.n(0.2), or0(at(v("s"), "pressure", v("j"))))),
+            builder.let("pw", k.add(builder.number(0.2), or0(at(v("s"), "pressure", v("j"))))),
             C(
                 "cv_style",
                 v("cv"),
-                white(e, k, v("alpha")),
+                white(builder, k, v("alpha")),
                 k.mul(v("pw"), C("cv_scale", v("cv"))),
-                constant(e, k, "cblend", "normal"),
+                constant(builder, k, "cblend", "normal"),
             ),
             C(
                 "cv_line",
                 v("cv"),
-                or0(at(v("s"), "x", k.sub(v("j"), e.n(1)))),
-                or0(at(v("s"), "y", k.sub(v("j"), e.n(1)))),
+                or0(at(v("s"), "x", k.sub(v("j"), builder.number(1)))),
+                or0(at(v("s"), "y", k.sub(v("j"), builder.number(1)))),
                 or0(at(v("s"), "x", v("j"))),
                 or0(at(v("s"), "y", v("j"))),
             ),
@@ -561,7 +568,7 @@ def module(e):
         ["rc", "cv", "alpha"],
         ["rc_ref", "cv_sref", "t_f64"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
@@ -572,4 +579,4 @@ def module(e):
             k.call("rec_draw_stroke", k.ref(r("live"), "stroke"), v("cv"), v("alpha")),
         ),
     )
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

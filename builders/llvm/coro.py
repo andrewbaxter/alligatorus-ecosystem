@@ -47,58 +47,58 @@ with whatever it awaits in place in turn, before the caller's own bindings (whic
 """
 
 from .. import target_mb
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
-    a,
-    acc,
-    and_b,
+    argument,
+    aspect_call,
+    and_bool,
     append_code,
-    asp,
-    asp_iface,
-    bim,
+    aspect_of,
+    aspect_interface,
+    interface_call,
     body,
-    bool_t,
+    bool_type,
     callable_type,
     code_none,
     const_eval_in,
-    const_fn,
+    const_function,
     count_let,
-    cv_no,
-    cv_of,
-    cve_code,
-    cve_has,
-    cve_type,
-    cve_value,
-    err_cve,
-    fn_impl,
+    code_value_no_value,
+    code_value_of,
+    code_value_code,
+    code_value_has_value,
+    code_value_value_type,
+    code_value_value,
+    error_code_value,
+    function_implementation,
     graft,
-    has,
-    hf,
-    hf_rec,
-    im0,
-    in_,
+    has_aspect,
+    host_call,
+    host_call_record,
+    lowered_interface_call_no_argument,
+    inner_field,
     is_equal,
     loc,
-    lookup,
-    lower_wrap,
-    lt,
-    lty,
+    aspect_lookup,
+    lower_wrapper,
+    lowered_object_type,
+    lowered_type_instance,
     mapped,
-    mk,
-    mk_arg,
-    fn_module_throws,
+    construct,
+    construct_with,
+    function_module_throws,
     module_must,
-    ok_cve,
-    or_b,
+    ok_code_value,
+    or_bool,
     outer,
-    p_,
+    parameter_field,
     push,
-    ret_m,
-    str_,
-    t,
-    to_str,
-    ty,
-    unwrap_cve_m,
+    return_method,
+    string_type,
+    object_type,
+    to_string,
+    eval_type,
+    unwrap_code_value_method,
     xx,
 )
 from . import exc
@@ -112,365 +112,465 @@ FRAME = "%fr"
 NEW_FRAME = "%fnew"
 
 
-def int_t_(e):
-    return e.mb.types_int()
+def int_t_(builder):
+    return builder.module_builder.types_int()
 
 
 STATE_DONE = "-1"
 STATE_GONE = "-2"
 
 
-def _lval_t(e):
-    return lt(e, "lval")
+def _lval_t(builder):
+    return lowered_object_type(builder, "lval")
 
 
-def _opt_lval_t(e):
+def _opt_lval_t(builder):
     """The type `option(lval)` at the definition level (the type object, not lowered)."""
-    return e.call(e.mb.types_option(), t(e, "lval"))
+    return builder.call(builder.module_builder.types_option(), object_type(builder, "lval"))
 
 
-def _refs_of(e, lv, out):
+def _refs_of(builder, lv, out):
     """Statement: the register `lv` names (its ssa name, or the pointer it lives at) pushed onto `out`."""
-    return e.match_of(
-        e.call_m(lv, "source", e.tup()),
+    return builder.match_of(
+        builder.call_method(lv, "source", builder.tuple()),
         "s",
         None,
-        p("ssa", push(e, out, e.v("s"))),
-        p("mem", push(e, out, e.v("s"))),
-        p("comps", e.mb.panic(e.s("llvm: composite not materialized"))),
-        p("slot", e.mb.panic(e.s("llvm: a composite part read before its binding adopts its slot"))),
+        entry("ssa", push(builder, out, builder.use("s"))),
+        entry("mem", push(builder, out, builder.use("s"))),
+        entry("comps", builder.module_builder.panic(builder.string("llvm: composite not materialized"))),
+        entry(
+            "slot",
+            builder.module_builder.panic(
+                builder.string("llvm: a composite part read before its binding adopts its slot")
+            ),
+        ),
     )
 
 
-def _opt_refs_of(e, lv_opt, out, var):
-    return e.match_of(lv_opt, var, None, p("some", _refs_of(e, e.v(var), out)), p("none", e.seq()))
+def _opt_refs_of(builder, lv_opt, out, var):
+    return builder.match_of(
+        lv_opt, var, None, entry("some", _refs_of(builder, builder.use(var), out)), entry("none", builder.sequence())
+    )
 
 
-def h_defs(e, x):
+def h_defs(builder, x):
     """The split's readers of one instruction: `h_coro_mems` (the names it loads from or stores to), `h_coro_escapes`
     (the names it reads any other way: a slot among them has its address taken), `h_coro_uses` (both), `h_coro_def`
     (the typed register it defines, as the instruction carries it) and `h_coro_subst` (the instruction with its
     operand registers renamed through a map)."""
-    inst_t = t(e, "linst")
-    names_t = e.list_type(str_(e))
-    li._fn_def(e, x, "h_coro_mems", inst_t, names_t)
-    li._fn_def(e, x, "h_coro_escapes", inst_t, names_t)
-    li._fn_def(e, x, "h_coro_uses", inst_t, names_t)
-    li._fn_def(e, x, "h_coro_def", inst_t, _opt_lval_t(e))
-    li._fn_def(e, x, "h_coro_subst", e.rec(p("inst", inst_t), p("map", e.map_type(str_(e), str_(e)))), inst_t)
-    out = e.v("out")
+    inst_t = object_type(builder, "linst")
+    names_t = builder.list_type(string_type(builder))
+    li._fn_def(builder, x, "h_coro_mems", inst_t, names_t)
+    li._fn_def(builder, x, "h_coro_escapes", inst_t, names_t)
+    li._fn_def(builder, x, "h_coro_uses", inst_t, names_t)
+    li._fn_def(builder, x, "h_coro_def", inst_t, _opt_lval_t(builder))
+    li._fn_def(
+        builder,
+        x,
+        "h_coro_subst",
+        builder.record(
+            entry("inst", inst_t), entry("map", builder.map_type(string_type(builder), string_type(builder)))
+        ),
+        inst_t,
+    )
+    out = builder.use("out")
 
     def refs(lv):
-        return _refs_of(e, lv, out)
+        return _refs_of(builder, lv, out)
 
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "h_coro_mems",
         body(
-            e,
-            e.let("out", e.list_new(str_(e))),
-            e.match_of(
-                e.call_m(e.v("arg"), "k", e.tup()),
+            builder,
+            builder.let("out", builder.list_new(string_type(builder))),
+            builder.match_of(
+                builder.call_method(builder.use("arg"), "k", builder.tuple()),
                 "p",
-                e.seq(),
-                p("load", push(e, out, p_(e, "ptr"))),
-                p("store", push(e, out, p_(e, "ptr"))),
+                builder.sequence(),
+                entry("load", push(builder, out, parameter_field(builder, "ptr"))),
+                entry("store", push(builder, out, parameter_field(builder, "ptr"))),
             ),
-            e.ret(out),
+            builder.return_(out),
         ),
     )
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "h_coro_escapes",
         body(
-            e,
-            e.let("out", e.list_new(str_(e))),
-            e.match_of(
-                e.call_m(e.v("arg"), "k", e.tup()),
+            builder,
+            builder.let("out", builder.list_new(string_type(builder))),
+            builder.match_of(
+                builder.call_method(builder.use("arg"), "k", builder.tuple()),
                 "p",
                 None,
-                p("label", e.seq()),
-                p("br", e.seq()),
-                p("condbr", refs(p_(e, "cond"))),
-                p("switch", refs(p_(e, "val"))),
-                p("binop", e.seq(refs(p_(e, "a")), refs(p_(e, "b")))),
-                p("cmp", e.seq(refs(p_(e, "a")), refs(p_(e, "b")))),
-                p("unop", refs(p_(e, "a"))),
-                p("conv", refs(p_(e, "a"))),
-                p("load", e.seq()),
-                p("store", refs(p_(e, "val"))),
-                p("gep", e.seq(push(e, out, p_(e, "ptr")), e.foreach(p_(e, "idx"), "ix", refs(e.v("ix"))))),
-                p("insv", e.seq(_opt_refs_of(e, p_(e, "agg"), out, "ag"), refs(p_(e, "val")))),
-                p("extv", refs(p_(e, "agg"))),
-                p("call", e.seq(refs(p_(e, "fn")), e.foreach(p_(e, "args"), "ca", refs(e.v("ca"))))),
-                p("fpc", e.foreach(p_(e, "args"), "fa", refs(e.v("fa")))),
-                p("asm", e.foreach(p_(e, "args"), "aa", refs(e.v("aa")))),
-                p("ret", _opt_refs_of(e, p_(e, "val"), out, "rv")),
-                p("trap", e.seq()),
-                p("meta", e.seq()),
-                p("suspend", e.seq()),
-                p("throw", refs(p_(e, "exc"))),
-                p("excheck", e.seq(refs(p_(e, "flag")), refs(p_(e, "exc")))),
+                entry("label", builder.sequence()),
+                entry("br", builder.sequence()),
+                entry("condbr", refs(parameter_field(builder, "cond"))),
+                entry("switch", refs(parameter_field(builder, "val"))),
+                entry(
+                    "binop", builder.sequence(refs(parameter_field(builder, "a")), refs(parameter_field(builder, "b")))
+                ),
+                entry(
+                    "cmp", builder.sequence(refs(parameter_field(builder, "a")), refs(parameter_field(builder, "b")))
+                ),
+                entry("unop", refs(parameter_field(builder, "a"))),
+                entry("conv", refs(parameter_field(builder, "a"))),
+                entry("load", builder.sequence()),
+                entry("store", refs(parameter_field(builder, "val"))),
+                entry(
+                    "gep",
+                    builder.sequence(
+                        push(builder, out, parameter_field(builder, "ptr")),
+                        builder.foreach(parameter_field(builder, "idx"), "ix", refs(builder.use("ix"))),
+                    ),
+                ),
+                entry(
+                    "insv",
+                    builder.sequence(
+                        _opt_refs_of(builder, parameter_field(builder, "agg"), out, "ag"),
+                        refs(parameter_field(builder, "val")),
+                    ),
+                ),
+                entry("extv", refs(parameter_field(builder, "agg"))),
+                entry(
+                    "call",
+                    builder.sequence(
+                        refs(parameter_field(builder, "fn")),
+                        builder.foreach(parameter_field(builder, "args"), "ca", refs(builder.use("ca"))),
+                    ),
+                ),
+                entry("fpc", builder.foreach(parameter_field(builder, "args"), "fa", refs(builder.use("fa")))),
+                entry("asm", builder.foreach(parameter_field(builder, "args"), "aa", refs(builder.use("aa")))),
+                entry("ret", _opt_refs_of(builder, parameter_field(builder, "val"), out, "rv")),
+                entry("trap", builder.sequence()),
+                entry("meta", builder.sequence()),
+                entry("suspend", builder.sequence()),
+                entry("throw", refs(parameter_field(builder, "exc"))),
+                entry(
+                    "excheck",
+                    builder.sequence(refs(parameter_field(builder, "flag")), refs(parameter_field(builder, "exc"))),
+                ),
             ),
-            e.ret(out),
+            builder.return_(out),
         ),
     )
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "h_coro_uses",
         body(
-            e,
-            e.let("out", hf(e, "h_coro_mems", e.v("arg"))),
-            e.foreach(hf(e, "h_coro_escapes", e.v("arg")), "en", push(e, out, e.v("en"))),
-            e.ret(out),
+            builder,
+            builder.let("out", host_call(builder, "h_coro_mems", builder.use("arg"))),
+            builder.foreach(
+                host_call(builder, "h_coro_escapes", builder.use("arg")), "en", push(builder, out, builder.use("en"))
+            ),
+            builder.return_(out),
         ),
     )
-    none = e.opt_none(_lval_t(e))
-    some = e.opt_some(_lval_t(e), p_(e, "res"))
-    fn_impl(
-        e,
+    none = builder.option_none(_lval_t(builder))
+    some = builder.option_some(_lval_t(builder), parameter_field(builder, "res"))
+    function_implementation(
+        builder,
         x,
         "h_coro_def",
         body(
-            e,
-            e.ret(
-                e.match_of(
-                    e.call_m(e.v("arg"), "k", e.tup()),
+            builder,
+            builder.return_(
+                builder.match_of(
+                    builder.call_method(builder.use("arg"), "k", builder.tuple()),
                     "p",
                     None,
-                    p("label", none),
-                    p("br", none),
-                    p("condbr", none),
-                    p("switch", none),
-                    p("store", none),
-                    p("ret", none),
-                    p("trap", none),
-                    p("meta", none),
-                    p("suspend", none),
-                    p("throw", none),
-                    p("excheck", none),
-                    p("binop", some),
-                    p("cmp", some),
-                    p("unop", some),
-                    p("conv", some),
-                    p("load", some),
-                    p("gep", some),
-                    p("insv", some),
-                    p("extv", some),
-                    p("fpc", some),
-                    p("call", p_(e, "res")),
-                    p("asm", p_(e, "res")),
+                    entry("label", none),
+                    entry("br", none),
+                    entry("condbr", none),
+                    entry("switch", none),
+                    entry("store", none),
+                    entry("ret", none),
+                    entry("trap", none),
+                    entry("meta", none),
+                    entry("suspend", none),
+                    entry("throw", none),
+                    entry("excheck", none),
+                    entry("binop", some),
+                    entry("cmp", some),
+                    entry("unop", some),
+                    entry("conv", some),
+                    entry("load", some),
+                    entry("gep", some),
+                    entry("insv", some),
+                    entry("extv", some),
+                    entry("fpc", some),
+                    entry("call", parameter_field(builder, "res")),
+                    entry("asm", parameter_field(builder, "res")),
                 )
             ),
         ),
     )
-    m = a(e, "map")
+    m = argument(builder, "map")
 
     def sub_ref(r):
-        return e.if_else(e.call_m(m, "has", r), e.call_m(m, "get", r), r)
+        return builder.if_else(builder.call_method(m, "has", r), builder.call_method(m, "get", r), r)
 
     def sub_lv(lv):
-        return mk(
-            e,
+        return construct(
+            builder,
             "lval",
-            p("ty", li._lv_ty(e, lv)),
-            p(
+            entry("ty", li._lv_ty(builder, lv)),
+            entry(
                 "source",
-                e.match_of(
-                    e.call_m(lv, "source", e.tup()),
+                builder.match_of(
+                    builder.call_method(lv, "source", builder.tuple()),
                     "s",
                     None,
-                    p("ssa", e.call(e.lower_v("ls_ssa"), sub_ref(e.v("s")))),
-                    p("mem", e.call(e.lower_v("ls_mem"), sub_ref(e.v("s")))),
-                    p("comps", e.mb.panic(e.s("llvm: composite not materialized"))),
-                    p("slot", e.mb.panic(e.s("llvm: a composite part read before its binding adopts its slot"))),
+                    entry("ssa", builder.call(builder.lower_use("ls_ssa"), sub_ref(builder.use("s")))),
+                    entry("mem", builder.call(builder.lower_use("ls_mem"), sub_ref(builder.use("s")))),
+                    entry("comps", builder.module_builder.panic(builder.string("llvm: composite not materialized"))),
+                    entry(
+                        "slot",
+                        builder.module_builder.panic(
+                            builder.string("llvm: a composite part read before its binding adopts its slot")
+                        ),
+                    ),
                 ),
             ),
         )
 
     def sub_opt(lv_opt, var):
-        return e.match_of(
+        return builder.match_of(
             lv_opt,
             var,
             None,
-            p("some", e.opt_some(_lval_t(e), sub_lv(e.v(var)))),
-            p("none", e.opt_none(_lval_t(e))),
+            entry("some", builder.option_some(_lval_t(builder), sub_lv(builder.use(var)))),
+            entry("none", builder.option_none(_lval_t(builder))),
         )
 
     def rebuilt(tag, *fields):
-        return li._inst_at(e, e.call_m(a(e, "inst"), "loc", e.tup()), tag, *fields)
+        return li._inst_at(
+            builder, builder.call_method(argument(builder, "inst"), "loc", builder.tuple()), tag, *fields
+        )
 
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "h_coro_subst",
         body(
-            e,
-            e.ret(
-                e.match_of(
-                    e.call_m(a(e, "inst"), "k", e.tup()),
+            builder,
+            builder.return_(
+                builder.match_of(
+                    builder.call_method(argument(builder, "inst"), "k", builder.tuple()),
                     "p",
                     None,
-                    p("label", a(e, "inst")),
-                    p("br", a(e, "inst")),
-                    p(
+                    entry("label", argument(builder, "inst")),
+                    entry("br", argument(builder, "inst")),
+                    entry(
                         "condbr",
-                        rebuilt("condbr", p("cond", sub_lv(p_(e, "cond"))), p("t", p_(e, "t")), p("f", p_(e, "f"))),
+                        rebuilt(
+                            "condbr",
+                            entry("cond", sub_lv(parameter_field(builder, "cond"))),
+                            entry("t", parameter_field(builder, "t")),
+                            entry("f", parameter_field(builder, "f")),
+                        ),
                     ),
-                    p(
+                    entry(
                         "switch",
                         rebuilt(
                             "switch",
-                            p("val", sub_lv(p_(e, "val"))),
-                            p("default", p_(e, "default")),
-                            p("cases", p_(e, "cases")),
+                            entry("val", sub_lv(parameter_field(builder, "val"))),
+                            entry("default", parameter_field(builder, "default")),
+                            entry("cases", parameter_field(builder, "cases")),
                         ),
                     ),
-                    p(
+                    entry(
                         "binop",
                         rebuilt(
                             "binop",
-                            p("res", p_(e, "res")),
-                            p("op", p_(e, "op")),
-                            p("a", sub_lv(p_(e, "a"))),
-                            p("b", sub_lv(p_(e, "b"))),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("op", parameter_field(builder, "op")),
+                            entry("a", sub_lv(parameter_field(builder, "a"))),
+                            entry("b", sub_lv(parameter_field(builder, "b"))),
                         ),
                     ),
-                    p(
+                    entry(
                         "cmp",
                         rebuilt(
                             "cmp",
-                            p("res", p_(e, "res")),
-                            p("op", p_(e, "op")),
-                            p("a", sub_lv(p_(e, "a"))),
-                            p("b", sub_lv(p_(e, "b"))),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("op", parameter_field(builder, "op")),
+                            entry("a", sub_lv(parameter_field(builder, "a"))),
+                            entry("b", sub_lv(parameter_field(builder, "b"))),
                         ),
                     ),
-                    p(
+                    entry(
                         "unop",
-                        rebuilt("unop", p("res", p_(e, "res")), p("op", p_(e, "op")), p("a", sub_lv(p_(e, "a")))),
+                        rebuilt(
+                            "unop",
+                            entry("res", parameter_field(builder, "res")),
+                            entry("op", parameter_field(builder, "op")),
+                            entry("a", sub_lv(parameter_field(builder, "a"))),
+                        ),
                     ),
-                    p(
+                    entry(
                         "conv",
                         rebuilt(
                             "conv",
-                            p("res", p_(e, "res")),
-                            p("op", p_(e, "op")),
-                            p("a", sub_lv(p_(e, "a"))),
-                            p("to", p_(e, "to")),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("op", parameter_field(builder, "op")),
+                            entry("a", sub_lv(parameter_field(builder, "a"))),
+                            entry("to", parameter_field(builder, "to")),
                         ),
                     ),
-                    p("load", rebuilt("load", p("res", p_(e, "res")), p("ptr", sub_ref(p_(e, "ptr"))))),
-                    p("store", rebuilt("store", p("val", sub_lv(p_(e, "val"))), p("ptr", sub_ref(p_(e, "ptr"))))),
-                    p(
+                    entry(
+                        "load",
+                        rebuilt(
+                            "load",
+                            entry("res", parameter_field(builder, "res")),
+                            entry("ptr", sub_ref(parameter_field(builder, "ptr"))),
+                        ),
+                    ),
+                    entry(
+                        "store",
+                        rebuilt(
+                            "store",
+                            entry("val", sub_lv(parameter_field(builder, "val"))),
+                            entry("ptr", sub_ref(parameter_field(builder, "ptr"))),
+                        ),
+                    ),
+                    entry(
                         "gep",
                         rebuilt(
                             "gep",
-                            p("res", p_(e, "res")),
-                            p("base", p_(e, "base")),
-                            p("ptr", sub_ref(p_(e, "ptr"))),
-                            p("idx", mapped(e, "gi", _lval_t(e), p_(e, "idx"), "ix", sub_lv)),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("base", parameter_field(builder, "base")),
+                            entry("ptr", sub_ref(parameter_field(builder, "ptr"))),
+                            entry(
+                                "idx",
+                                mapped(builder, "gi", _lval_t(builder), parameter_field(builder, "idx"), "ix", sub_lv),
+                            ),
                         ),
                     ),
-                    p(
+                    entry(
                         "insv",
                         rebuilt(
                             "insv",
-                            p("res", p_(e, "res")),
-                            p("ty", p_(e, "ty")),
-                            p("agg", sub_opt(p_(e, "agg"), "ag")),
-                            p("val", sub_lv(p_(e, "val"))),
-                            p("idx", p_(e, "idx")),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("ty", parameter_field(builder, "ty")),
+                            entry("agg", sub_opt(parameter_field(builder, "agg"), "ag")),
+                            entry("val", sub_lv(parameter_field(builder, "val"))),
+                            entry("idx", parameter_field(builder, "idx")),
                         ),
                     ),
-                    p(
+                    entry(
                         "extv",
-                        rebuilt("extv", p("res", p_(e, "res")), p("agg", sub_lv(p_(e, "agg"))), p("idx", p_(e, "idx"))),
+                        rebuilt(
+                            "extv",
+                            entry("res", parameter_field(builder, "res")),
+                            entry("agg", sub_lv(parameter_field(builder, "agg"))),
+                            entry("idx", parameter_field(builder, "idx")),
+                        ),
                     ),
-                    p(
+                    entry(
                         "call",
                         rebuilt(
                             "call",
-                            p("res", p_(e, "res")),
-                            p("fn", sub_lv(p_(e, "fn"))),
-                            p("args", mapped(e, "ca", _lval_t(e), p_(e, "args"), "cx", sub_lv)),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("fn", sub_lv(parameter_field(builder, "fn"))),
+                            entry(
+                                "args",
+                                mapped(builder, "ca", _lval_t(builder), parameter_field(builder, "args"), "cx", sub_lv),
+                            ),
                         ),
                     ),
-                    p(
+                    entry(
                         "fpc",
                         rebuilt(
                             "fpc",
-                            p("res", p_(e, "res")),
-                            p("name", p_(e, "name")),
-                            p("ret", p_(e, "ret")),
-                            p("args", mapped(e, "fa", _lval_t(e), p_(e, "args"), "fx", sub_lv)),
-                            p("meta", p_(e, "meta")),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("name", parameter_field(builder, "name")),
+                            entry("ret", parameter_field(builder, "ret")),
+                            entry(
+                                "args",
+                                mapped(builder, "fa", _lval_t(builder), parameter_field(builder, "args"), "fx", sub_lv),
+                            ),
+                            entry("meta", parameter_field(builder, "meta")),
                         ),
                     ),
-                    p(
+                    entry(
                         "asm",
                         rebuilt(
                             "asm",
-                            p("res", p_(e, "res")),
-                            p("ret", p_(e, "ret")),
-                            p("callee", p_(e, "callee")),
-                            p("args", mapped(e, "aa", _lval_t(e), p_(e, "args"), "ax", sub_lv)),
-                            p("indirect", p_(e, "indirect")),
+                            entry("res", parameter_field(builder, "res")),
+                            entry("ret", parameter_field(builder, "ret")),
+                            entry("callee", parameter_field(builder, "callee")),
+                            entry(
+                                "args",
+                                mapped(builder, "aa", _lval_t(builder), parameter_field(builder, "args"), "ax", sub_lv),
+                            ),
+                            entry("indirect", parameter_field(builder, "indirect")),
                         ),
                     ),
-                    p("ret", rebuilt("ret", p("val", sub_opt(p_(e, "val"), "rv")))),
-                    p("trap", a(e, "inst")),
-                    p("meta", a(e, "inst")),
-                    p("suspend", a(e, "inst")),
-                    p("throw", rebuilt("throw", p("exc", sub_lv(p_(e, "exc"))))),
-                    p("excheck", rebuilt("excheck", p("flag", sub_lv(p_(e, "flag"))), p("exc", sub_lv(p_(e, "exc"))))),
+                    entry("ret", rebuilt("ret", entry("val", sub_opt(parameter_field(builder, "val"), "rv")))),
+                    entry("trap", argument(builder, "inst")),
+                    entry("meta", argument(builder, "inst")),
+                    entry("suspend", argument(builder, "inst")),
+                    entry("throw", rebuilt("throw", entry("exc", sub_lv(parameter_field(builder, "exc"))))),
+                    entry(
+                        "excheck",
+                        rebuilt(
+                            "excheck",
+                            entry("flag", sub_lv(parameter_field(builder, "flag"))),
+                            entry("exc", sub_lv(parameter_field(builder, "exc"))),
+                        ),
+                    ),
                 )
             ),
         ),
     )
 
 
-def suspend_inst(e, loc_, n):
-    return mk(
-        e,
+def suspend_inst(builder, loc_, n):
+    return construct(
+        builder,
         "linst",
-        p("k", e.call(e.lower_v("li_suspend"), e.rec(p("n", n)))),
-        p("loc", e.opt_some(target_mb.loc_t(e), loc_)),
+        entry("k", builder.call(builder.lower_use("li_suspend"), builder.record(entry("n", n)))),
+        entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
     )
 
 
-def _empty(e, type_):
+def _empty(builder, type_):
     """Host expression: the empty value of `type_`, what lowering its wrapper into a body yields."""
-    return e.call(e.eval_builtin("value_empty"), type_)
+    return builder.call(builder.eval_builtin("value_empty"), type_)
 
 
-def glue_of(e, xx_, loc_):
+def glue_of(builder, xx_, loc_):
     """Host expression: the drop glue of the scope of `xx_` (an `eresult(code)`): the compiler's `eval.drop_scope`,
     every live entry (forked, so the body's own tracking stands) and pending operand dropped, innermost first, no
     `finally` block."""
-    return e.call(e.eval_builtin("drop_scope"), e.rec(p("xx", xx_), p("loc", loc_), p("fork", e.b(True))))
-
-
-def pre_body(e, unwrap):
-    """Statements of the function compile before a coroutine body compiles: `glue0`, the drop glue of the start
-    (the parameters)."""
-    return [e.let("glue0", unwrap(glue_of(e, e.v("ctx"), e.v("loc"))))]
-
-
-def callee_fn_t(e, callee):
-    """Host expression: the function type of the callable type `callee`, a declared function (a global naming its
-    symbol) or a function dependency."""
-    return e.if_else(
-        has(e, xx(e), callee, "lfdep_m"),
-        acc(e, xx(e), callee, "lfdep_m", "ty"),
-        acc(e, xx(e), callee, "lgtype_m", "base"),
+    return builder.call(
+        builder.eval_builtin("drop_scope"),
+        builder.record(entry("xx", xx_), entry("loc", loc_), entry("fork", builder.boolean(True))),
     )
 
 
-def type_defs(e, x):
+def pre_body(builder, unwrap):
+    """Statements of the function compile before a coroutine body compiles: `glue0`, the drop glue of the start
+    (the parameters)."""
+    return [builder.let("glue0", unwrap(glue_of(builder, builder.use("ctx"), builder.use("loc"))))]
+
+
+def callee_fn_t(builder, callee):
+    """Host expression: the function type of the callable type `callee`, a declared function (a global naming its
+    symbol) or a function dependency."""
+    return builder.if_else(
+        has_aspect(builder, xx(builder), callee, "lfdep_m"),
+        aspect_call(builder, xx(builder), callee, "lfdep_m", "ty"),
+        aspect_call(builder, xx(builder), callee, "lgtype_m", "base"),
+    )
+
+
+def type_defs(builder, x):
     """`lsuspend_t` (its call takes the drop glue of the scope there, numbers the suspension and is the `suspend`
     instruction, no value), `lsuspend_in_t{destroy}` (the suspension of an await in place: its call on the awaited
     frame's pointer is a suspension whose glue destroys that frame first) and `lawait_t{resume, result}` (over the two
@@ -479,102 +579,140 @@ def type_defs(e, x):
     result; it throws what `resume` throws)."""
 
     def gv(name):
-        return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
+        return graft(builder, code_value_of(builder, code_none(builder, loc(builder)), builder.use(name)))
 
     def suspension(pre, glue):
         """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
         instruction, numbered, with `glue` (a code) its drop glue."""
         return [
-            e.let("mod", li._xmod(e)),
-            e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
-            e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), glue)),
-            push(e, pre, suspend_inst(e, loc(e), e.v("n"))),
-            e.ret(ok_cve(e, cv_no(e, li._code_of(e, pre)))),
+            builder.let("mod", li._xmod(builder)),
+            builder.let("n", builder.call_method(builder.use("mod"), "fresh_n", builder.tuple())),
+            builder.call_method(
+                builder.call_method(builder.use("mod"), "suspends", builder.tuple()),
+                "put",
+                builder.tuple(to_string(builder, builder.use("n")), glue),
+            ),
+            push(builder, pre, suspend_inst(builder, loc(builder), builder.use("n"))),
+            builder.return_(ok_code_value(builder, code_value_no_value(builder, li._code_of(builder, pre)))),
         ]
 
     callable_type(
-        e,
+        builder,
         x,
         "lsuspend_t",
-        e.s("suspend"),
+        builder.string("suspend"),
         [],
         None,
         "lebinding",
         [
-            e.let("out", li._insts_new(e)),
-            *suspension(e.v("out"), unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
+            builder.let("out", li._insts_new(builder)),
+            *suspension(
+                builder.use("out"), unwrap_code_value_method(builder, glue_of(builder, xx(builder), loc(builder)))
+            ),
         ],
     )
     # The awaited frame is destroyed before the awaiter's bindings drop: it may borrow them (a `call` lends its
     # arguments for the await).
     callable_type(
-        e,
+        builder,
         x,
         "lsuspend_in_t",
-        e.s("suspend in an await in place"),
-        [("destroy", ty(e))],
-        lambda other: is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lsuspend_in_t_m", "destroy")),
+        builder.string("suspend in an await in place"),
+        [("destroy", eval_type(builder))],
+        lambda other: is_equal(
+            builder,
+            xx(builder),
+            inner_field(builder, "destroy"),
+            aspect_call(builder, xx(builder), other, "lsuspend_in_t_m", "destroy"),
+        ),
         "lebinding",
         [
-            e.let("destroy_v", _empty(e, in_(e, "destroy"))),
-            e.let(
+            builder.let("destroy_v", _empty(builder, inner_field(builder, "destroy"))),
+            builder.let(
                 "fr_v",
-                cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "argument"))),
-            ),
-            e.let(
-                "dcall",
-                unwrap_cve_m(
-                    e, const_eval_in(e, xx(e), loc(e), e.stage(e.call(gv("destroy_v"), graft(e, e.v("fr_v")))))
+                code_value_of(
+                    builder, code_none(builder, loc(builder)), code_value_value(builder, argument(builder, "argument"))
                 ),
             ),
-            e.let("gout", li._insts_new(e)),
-            append_code(e, e.v("gout"), cve_code(e, e.v("dcall"))),
-            append_code(e, e.v("gout"), unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
-            e.let("out", li._insts_new(e)),
-            append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
-            *suspension(e.v("out"), li._code_of(e, e.v("gout"))),
+            builder.let(
+                "dcall",
+                unwrap_code_value_method(
+                    builder,
+                    const_eval_in(
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        builder.stage(builder.call(gv("destroy_v"), graft(builder, builder.use("fr_v")))),
+                    ),
+                ),
+            ),
+            builder.let("gout", li._insts_new(builder)),
+            append_code(builder, builder.use("gout"), code_value_code(builder, builder.use("dcall"))),
+            append_code(
+                builder,
+                builder.use("gout"),
+                unwrap_code_value_method(builder, glue_of(builder, xx(builder), loc(builder))),
+            ),
+            builder.let("out", li._insts_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
+            *suspension(builder.use("out"), li._code_of(builder, builder.use("gout"))),
         ],
     )
 
     def empty(type_):
-        return _empty(e, type_)
+        return _empty(builder, type_)
 
     def same_await(other):
-        return and_b(
-            e,
-            is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lawait_t_m", "resume")),
-            is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lawait_t_m", "result")),
+        return and_bool(
+            builder,
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "resume"),
+                aspect_call(builder, xx(builder), other, "lawait_t_m", "resume"),
+            ),
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "result"),
+                aspect_call(builder, xx(builder), other, "lawait_t_m", "result"),
+            ),
         )
 
     def values_i(name):
-        return e.lower(e.fld(e.v("values"), name))
+        return builder.lower(builder.field(builder.use("values"), name))
 
     def throws_of(resume):
-        return im0(e, "lfn", "throws", asp(e, xx(e), callee_fn_t(e, resume), "lfn"))
+        return lowered_interface_call_no_argument(
+            builder, "lfn", "throws", aspect_of(builder, xx(builder), callee_fn_t(builder, resume), "lfn")
+        )
 
     def await_loop(frame, suspend_arg):
         """Host statement: the staged loop resuming the frame at the pointer `frame` (a host variable holding a code
         value; grafted, so never an expression of host code) until it completes,
         suspending after each step (`suspend_v` called on `suspend_arg`, a staged expression over the pointer `fr`),
         then its result (`resume_v`, `result_v`, `suspend_v` bound)."""
-        return e.ret(
+        return builder.return_(
             const_eval_in(
-                e,
-                xx(e),
-                loc(e),
-                e.stage(
-                    e.seq(
-                        e.let("fr", graft(e, frame)),
-                        e.mb.labeled(
+                builder,
+                xx(builder),
+                loc(builder),
+                builder.stage(
+                    builder.sequence(
+                        builder.let("fr", graft(builder, frame)),
+                        builder.module_builder.labeled(
                             "aw",
-                            e.mb.loop(
-                                e.seq(
-                                    e.if_only(e.call(gv("resume_v"), e.v("fr")), e.mb.return_label("aw")),
-                                    e.call(gv("suspend_v"), suspend_arg),
+                            builder.module_builder.loop(
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.call(gv("resume_v"), builder.use("fr")),
+                                        builder.module_builder.return_label("aw"),
+                                    ),
+                                    builder.call(gv("suspend_v"), suspend_arg),
                                 )
                             ),
                         ),
-                        e.ret(e.call(gv("result_v"), e.v("fr"))),
+                        builder.return_(builder.call(gv("result_v"), builder.use("fr"))),
                     )
                 ),
             )
@@ -584,63 +722,92 @@ def type_defs(e, x):
         """Host statements binding `resume_v`, `result_v` and `suspend_v` (the empty value of the suspension type
         `suspend`, a host expression)."""
         return [
-            e.let("resume_v", empty(in_(e, "resume"))),
-            e.let("result_v", empty(in_(e, "result"))),
-            e.let("suspend_v", empty(e.mb.as_(suspend, ty(e)))),
+            builder.let("resume_v", empty(inner_field(builder, "resume"))),
+            builder.let("result_v", empty(inner_field(builder, "result"))),
+            builder.let("suspend_v", empty(builder.module_builder.as_(suspend, eval_type(builder)))),
         ]
 
     callable_type(
-        e,
+        builder,
         x,
         "lawait_t",
-        e.s("await"),
-        [("resume", ty(e)), ("result", ty(e))],
+        builder.string("await"),
+        [("resume", eval_type(builder)), ("result", eval_type(builder))],
         same_await,
         "lebinding",
-        [*await_vals(mk_arg(e, "lsuspend_t", e.tup())), await_loop(a(e, "argument"), e.tup())],
-        exception_type=throws_of(in_(e, "resume")),
+        [
+            *await_vals(construct_with(builder, "lsuspend_t", builder.tuple())),
+            await_loop(argument(builder, "argument"), builder.tuple()),
+        ],
+        exception_type=throws_of(inner_field(builder, "resume")),
     )
     # `lawait_in_t{resume, result, destroy}`: the same await of a frame given as its place (a binding of the frame by
     # value, in memory), what a coroutine's `call` awaits the frame it makes with. The frame is the awaiter's: its
     # suspensions (`lsuspend_in_t`) destroy it with the awaiter, which a destroy of the awaiter reaches there.
     callable_type(
-        e,
+        builder,
         x,
         "lawait_in_t",
-        e.s("await in place"),
-        [("resume", ty(e)), ("result", ty(e)), ("destroy", ty(e))],
-        lambda other: and_b(
-            e,
-            is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lawait_in_t_m", "resume")),
-            and_b(
-                e,
-                is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lawait_in_t_m", "result")),
-                is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lawait_in_t_m", "destroy")),
+        builder.string("await in place"),
+        [("resume", eval_type(builder)), ("result", eval_type(builder)), ("destroy", eval_type(builder))],
+        lambda other: and_bool(
+            builder,
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "resume"),
+                aspect_call(builder, xx(builder), other, "lawait_in_t_m", "resume"),
+            ),
+            and_bool(
+                builder,
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "result"),
+                    aspect_call(builder, xx(builder), other, "lawait_in_t_m", "result"),
+                ),
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "destroy"),
+                    aspect_call(builder, xx(builder), other, "lawait_in_t_m", "destroy"),
+                ),
             ),
         ),
         "lebinding",
         [
-            e.let("lv", li._lval_of(e, a(e, "argument"))),
-            e.if_only(
-                e.not_(li._lv_is_mem(e, e.v("lv"))),
-                ret_m(e, err_cve(e, loc(e), "await in place: the frame is not in memory")),
-            ),
-            e.let(
-                "fp_t",
-                e.call_m(
-                    im0(e, "lfn", "params", asp(e, xx(e), callee_fn_t(e, in_(e, "resume")), "lfn")),
-                    "get",
-                    e.int_of(0),
+            builder.let("lv", li._lval_of(builder, argument(builder, "argument"))),
+            builder.if_only(
+                builder.not_(li._lv_is_mem(builder, builder.use("lv"))),
+                return_method(
+                    builder, error_code_value(builder, loc(builder), "await in place: the frame is not in memory")
                 ),
             ),
-            e.let(
-                "fp",
-                cv_of(e, cve_code(e, a(e, "argument")), li._lval_new(e, e.v("fp_t"), li._lv_mem(e, e.v("lv")))),
+            builder.let(
+                "fp_t",
+                builder.call_method(
+                    lowered_interface_call_no_argument(
+                        builder,
+                        "lfn",
+                        "params",
+                        aspect_of(builder, xx(builder), callee_fn_t(builder, inner_field(builder, "resume")), "lfn"),
+                    ),
+                    "get",
+                    builder.int_of(0),
+                ),
             ),
-            *await_vals(mk(e, "lsuspend_in_t", p("destroy", in_(e, "destroy")))),
-            await_loop(e.v("fp"), e.v("fr")),
+            builder.let(
+                "fp",
+                code_value_of(
+                    builder,
+                    code_value_code(builder, argument(builder, "argument")),
+                    li._lval_new(builder, builder.use("fp_t"), li._lv_mem(builder, builder.use("lv"))),
+                ),
+            ),
+            *await_vals(construct(builder, "lsuspend_in_t", entry("destroy", inner_field(builder, "destroy")))),
+            await_loop(builder.use("fp"), builder.use("fr")),
         ],
-        exception_type=throws_of(in_(e, "resume")),
+        exception_type=throws_of(inner_field(builder, "resume")),
     )
     # `lcall_t{new, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
     # argument (as Rust's `f(args).await`): a frame made by `new` in a binding of the caller's, awaited there
@@ -649,60 +816,89 @@ def type_defs(e, x):
     # borrow back after it. The frame never leaves the call, so nothing it holds outlives it: a destroy of the caller
     # while the await is suspended destroys the frame first (`lsuspend_in_t`).
     callable_type(
-        e,
+        builder,
         x,
         "lcall_t",
-        e.s("awaited call"),
-        [("new", ty(e)), ("resume", ty(e)), ("result", ty(e)), ("destroy", ty(e))],
-        lambda other: and_b(
-            e,
-            and_b(
-                e,
-                is_equal(e, xx(e), in_(e, "new"), acc(e, xx(e), other, "lcall_t_m", "new")),
-                is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lcall_t_m", "destroy")),
+        builder.string("awaited call"),
+        [
+            ("new", eval_type(builder)),
+            ("resume", eval_type(builder)),
+            ("result", eval_type(builder)),
+            ("destroy", eval_type(builder)),
+        ],
+        lambda other: and_bool(
+            builder,
+            and_bool(
+                builder,
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "new"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "new"),
+                ),
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "destroy"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "destroy"),
+                ),
             ),
-            and_b(
-                e,
-                is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lcall_t_m", "resume")),
-                is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lcall_t_m", "result")),
+            and_bool(
+                builder,
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "resume"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "resume"),
+                ),
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "result"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "result"),
+                ),
             ),
         ),
         "lebinding",
         [
-            e.let("new_v", empty(in_(e, "new"))),
-            e.let(
+            builder.let("new_v", empty(inner_field(builder, "new"))),
+            builder.let(
                 "here_v",
                 empty(
-                    e.mb.as_(
-                        mk(
-                            e,
+                    builder.module_builder.as_(
+                        construct(
+                            builder,
                             "lawait_in_t",
-                            p("resume", in_(e, "resume")),
-                            p("result", in_(e, "result")),
-                            p("destroy", in_(e, "destroy")),
+                            entry("resume", inner_field(builder, "resume")),
+                            entry("result", inner_field(builder, "result")),
+                            entry("destroy", inner_field(builder, "destroy")),
                         ),
-                        ty(e),
+                        eval_type(builder),
                     )
                 ),
             ),
-            e.ret(
+            builder.return_(
                 const_eval_in(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.stage(
-                        e.mb.labeled(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(
+                        builder.module_builder.labeled(
                             "__cw",
-                            e.seq(
-                                e.let("__cf", e.call(gv("new_v"), graft(e, a(e, "argument")))),
-                                e.mb.return_to("__cw", e.call(gv("here_v"), e.v("__cf"))),
+                            builder.sequence(
+                                builder.let(
+                                    "__cf", builder.call(gv("new_v"), graft(builder, argument(builder, "argument")))
+                                ),
+                                builder.module_builder.return_to(
+                                    "__cw", builder.call(gv("here_v"), builder.use("__cf"))
+                                ),
                             ),
                         )
                     ),
                 )
             ),
         ],
-        exception_type=throws_of(in_(e, "resume")),
+        exception_type=throws_of(inner_field(builder, "resume")),
     )
     # `lco_in_t{fn}`: a coroutine's `new` or `init` (`fn`), refusing what a reference parameter would keep in the frame
     # of the caller's: a reference the borrow checker tracks (values.atz's `escape_i` refuses) or the address of a
@@ -710,77 +906,125 @@ def type_defs(e, x):
     # outliving what it borrows; `call` lends a borrow for the await instead. A reference without a root (a raw
     # handle as a borrow) is kept as it is.
     callable_type(
-        e,
+        builder,
         x,
         "lco_in_t",
-        e.s("coroutine frame constructor"),
-        [("fn", ty(e))],
-        lambda other: is_equal(e, xx(e), in_(e, "fn"), acc(e, xx(e), other, "lco_in_t_m", "fn")),
+        builder.string("coroutine frame constructor"),
+        [("fn", eval_type(builder))],
+        lambda other: is_equal(
+            builder,
+            xx(builder),
+            inner_field(builder, "fn"),
+            aspect_call(builder, xx(builder), other, "lco_in_t_m", "fn"),
+        ),
         "lebinding",
         [
-            e.let("ps", im0(e, "lfn", "params", asp(e, xx(e), callee_fn_t(e, in_(e, "fn")), "lfn"))),
-            e.let("elems", e.list_new(target_mb.cve_t(e))),
-            e.if_else(
-                e.eq(e.fld(e.v("ps"), "len"), e.int_of(1)),
-                e.push(e.v("elems"), a(e, "argument")),
-                e.seq(
-                    e.let("tk", target_mb.tuple_parts(e, xx(e), loc(e), a(e, "argument"))),
-                    e.if_only(
-                        e.fld(e.v("tk"), "is_some"),
-                        e.foreach(
-                            e.fld(e.v("tk"), "value"),
+            builder.let(
+                "ps",
+                lowered_interface_call_no_argument(
+                    builder,
+                    "lfn",
+                    "params",
+                    aspect_of(builder, xx(builder), callee_fn_t(builder, inner_field(builder, "fn")), "lfn"),
+                ),
+            ),
+            builder.let("elems", builder.list_new(target_mb.code_value_type(builder))),
+            builder.if_else(
+                builder.equal(builder.field(builder.use("ps"), "len"), builder.int_of(1)),
+                builder.push(builder.use("elems"), argument(builder, "argument")),
+                builder.sequence(
+                    builder.let(
+                        "tk", target_mb.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "argument"))
+                    ),
+                    builder.if_only(
+                        builder.field(builder.use("tk"), "is_some"),
+                        builder.foreach(
+                            builder.field(builder.use("tk"), "value"),
                             "er",
-                            e.match_er(e.v("er"), "__ep", e.push(e.v("elems"), e.v("__ep")), e.seq()),
+                            builder.match_eresult(
+                                builder.use("er"),
+                                "__ep",
+                                builder.push(builder.use("elems"), builder.use("__ep")),
+                                builder.sequence(),
+                            ),
                         ),
                     ),
                 ),
             ),
-            target_mb.gather_let(e, "__esc"),
-            count_let(e, "ei"),
-            e.foreach(
-                e.v("elems"),
+            target_mb.gather_let(builder, "__esc"),
+            count_let(builder, "ei"),
+            builder.foreach(
+                builder.use("elems"),
                 "ec",
-                e.seq(
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.mb.operator_lt(e.fld(e.v("ei"), "v"), e.fld(e.v("ps"), "len")),
-                            and_b(
-                                e,
-                                cve_has(e, e.v("ec")),
-                                target_mb.has_b(
-                                    e, xx(e), e.call_m(e.v("ps"), "get", e.fld(e.v("ei"), "v")), values_i("under_i")
+                builder.sequence(
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.module_builder.operator_lt(
+                                builder.field(builder.use("ei"), "v"), builder.field(builder.use("ps"), "len")
+                            ),
+                            and_bool(
+                                builder,
+                                code_value_has_value(builder, builder.use("ec")),
+                                target_mb.has_aspect_type(
+                                    builder,
+                                    xx(builder),
+                                    builder.call_method(
+                                        builder.use("ps"), "get", builder.field(builder.use("ei"), "v")
+                                    ),
+                                    values_i("under_i"),
                                 ),
                             ),
                         ),
-                        e.if_else(
-                            target_mb.has_b(e, xx(e), cve_type(e, e.v("ec")), values_i("escape_i")),
-                            e.match_er(
-                                bim(
-                                    e,
+                        builder.if_else(
+                            target_mb.has_aspect_type(
+                                builder,
+                                xx(builder),
+                                code_value_value_type(builder, builder.use("ec")),
+                                values_i("escape_i"),
+                            ),
+                            builder.match_eresult(
+                                interface_call(
+                                    builder,
                                     values_i("escape_i"),
                                     "escape",
-                                    target_mb.lookup_v(e, xx(e), cve_type(e, e.v("ec")), values_i("escape_i")),
-                                    e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                    target_mb.aspect_of_type(
+                                        builder,
+                                        xx(builder),
+                                        code_value_value_type(builder, builder.use("ec")),
+                                        values_i("escape_i"),
+                                    ),
+                                    builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                                 ),
                                 "__eo",
-                                e.seq(),
-                                e.foreach(e.v("__eo"), "__ee", e.push(e.v("__esc"), e.v("__ee"))),
+                                builder.sequence(),
+                                builder.foreach(
+                                    builder.use("__eo"), "__ee", builder.push(builder.use("__esc"), builder.use("__ee"))
+                                ),
                             ),
                             # not a reference: the parameter would take the address of the caller's place
-                            e.if_only(
-                                e.not_(target_mb.has_b(e, xx(e), cve_type(e, e.v("ec")), values_i("under_i"))),
-                                e.seq(
-                                    *target_mb.err_push(
-                                        e,
+                            builder.if_only(
+                                builder.not_(
+                                    target_mb.has_aspect_type(
+                                        builder,
+                                        xx(builder),
+                                        code_value_value_type(builder, builder.use("ec")),
+                                        values_i("under_i"),
+                                    )
+                                ),
+                                builder.sequence(
+                                    *target_mb.error_push(
+                                        builder,
                                         "__esc",
-                                        e.cat(
-                                            e.s(
+                                        builder.concatenate(
+                                            builder.string(
                                                 "borrow: a coroutine frame made by new or init can be spawned or"
                                                 " stored, so it cannot hold the address of the caller's "
                                             ),
-                                            target_mb.ty_desc(e, cve_type(e, e.v("ec"))),
-                                            e.s(
+                                            target_mb.type_description(
+                                                builder, code_value_value_type(builder, builder.use("ec"))
+                                            ),
+                                            builder.string(
                                                 ": await the coroutine in place (its call), which lends it for the"
                                                 " await"
                                             ),
@@ -790,19 +1034,26 @@ def type_defs(e, x):
                             ),
                         ),
                     ),
-                    e.incr(e.fld(e.v("ei"), "v")),
+                    builder.increment(builder.field(builder.use("ei"), "v")),
                 ),
             ),
-            target_mb.fail_gathered(e, "__esc", target_mb.fail_ret(e)),
-            e.let("fn_v", empty(in_(e, "fn"))),
-            e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.call(gv("fn_v"), graft(e, a(e, "argument")))))),
+            target_mb.fail_gathered(builder, "__esc", target_mb.fail_return(builder)),
+            builder.let("fn_v", empty(inner_field(builder, "fn"))),
+            builder.return_(
+                const_eval_in(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(builder.call(gv("fn_v"), graft(builder, argument(builder, "argument")))),
+                )
+            ),
         ],
     )
 
-    await_fn_def(e, x)
+    await_fn_def(builder, x)
 
 
-def await_fn_def(e, x):
+def await_fn_def(builder, x):
     """`llvm.await_fn{resume, result}`: the `await` of any pair of functions (declared functions or function
     dependencies) over one pointer, `resume(ptr) -> i1`
     (true once complete) and `result(ptr) -> T` (read once complete), what a coroutine's `await` is over its own
@@ -812,75 +1063,109 @@ def await_fn_def(e, x):
 
     def field_cv(bind, key):
         return [
-            e.let(bind, unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(key)))),
-            e.if_only(
-                e.not_(cve_has(e, e.v(bind))),
-                ret_m(e, err_cve(e, loc(e), name + ": " + key + " has no value")),
+            builder.let(
+                bind,
+                unwrap_code_value_method(
+                    builder, builder.call_method(builder.use("fields"), "get", builder.string(key))
+                ),
             ),
-            e.if_only(
-                e.not_(
-                    or_b(
-                        e,
-                        has(e, xx(e), cve_type(e, e.v(bind)), "lfdep_m"),
-                        and_b(
-                            e,
-                            has(e, xx(e), cve_type(e, e.v(bind)), "lgtype_m"),
-                            has(e, xx(e), acc(e, xx(e), cve_type(e, e.v(bind)), "lgtype_m", "base"), "lfn"),
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, builder.use(bind))),
+                return_method(builder, error_code_value(builder, loc(builder), name + ": " + key + " has no value")),
+            ),
+            builder.if_only(
+                builder.not_(
+                    or_bool(
+                        builder,
+                        has_aspect(builder, xx(builder), code_value_value_type(builder, builder.use(bind)), "lfdep_m"),
+                        and_bool(
+                            builder,
+                            has_aspect(
+                                builder, xx(builder), code_value_value_type(builder, builder.use(bind)), "lgtype_m"
+                            ),
+                            has_aspect(
+                                builder,
+                                xx(builder),
+                                aspect_call(
+                                    builder,
+                                    xx(builder),
+                                    code_value_value_type(builder, builder.use(bind)),
+                                    "lgtype_m",
+                                    "base",
+                                ),
+                                "lfn",
+                            ),
                         ),
                     )
                 ),
-                ret_m(e, err_cve(e, loc(e), name + ": " + key + " must be a function")),
+                return_method(
+                    builder, error_code_value(builder, loc(builder), name + ": " + key + " must be a function")
+                ),
             ),
         ]
 
-    const_fn(
-        e,
+    const_function(
+        builder,
         x,
         "await_fn_b",
         name,
         body(
-            e,
-            e.let("argv", a(e, "argument")),
-            e.if_only(
-                e.not_(cve_has(e, e.v("argv"))),
-                ret_m(e, err_cve(e, loc(e), name + ": argument has no value")),
+            builder,
+            builder.let("argv", argument(builder, "argument")),
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, builder.use("argv"))),
+                return_method(builder, error_code_value(builder, loc(builder), name + ": argument has no value")),
             ),
-            e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
-            e.if_only(
-                e.not_(e.fld(e.v("rk"), "is_some")),
-                ret_m(e, err_cve(e, loc(e), name + ": argument must be {resume, result}")),
+            builder.let(
+                "rk",
+                aspect_lookup(
+                    builder,
+                    xx(builder),
+                    code_value_value_type(builder, builder.use("argv")),
+                    aspect_interface(builder, "record"),
+                ),
             ),
-            e.let(
+            builder.if_only(
+                builder.not_(builder.field(builder.use("rk"), "is_some")),
+                return_method(
+                    builder, error_code_value(builder, loc(builder), name + ": argument must be {resume, result}")
+                ),
+            ),
+            builder.let(
                 "fields",
-                bim(
-                    e,
-                    asp_iface(e, "record"),
+                interface_call(
+                    builder,
+                    aspect_interface(builder, "record"),
                     "take_fields",
-                    e.fld(e.v("rk"), "value"),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("argv")))),
+                    builder.field(builder.use("rk"), "value"),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("value", code_value_value(builder, builder.use("argv"))),
+                    ),
                 ),
             ),
             *field_cv("resume_cv", "resume"),
             *field_cv("result_cv", "result"),
-            e.let("out", li._insts_new(e)),
-            append_code(e, e.v("out"), cve_code(e, e.v("resume_cv"))),
-            append_code(e, e.v("out"), cve_code(e, e.v("result_cv"))),
-            e.ret(
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        li._code_of(e, e.v("out")),
+            builder.let("out", li._insts_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("resume_cv"))),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("result_cv"))),
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        li._code_of(builder, builder.use("out")),
                         _empty(
-                            e,
-                            e.mb.as_(
-                                mk(
-                                    e,
+                            builder,
+                            builder.module_builder.as_(
+                                construct(
+                                    builder,
                                     "lawait_t",
-                                    p("resume", cve_type(e, e.v("resume_cv"))),
-                                    p("result", cve_type(e, e.v("result_cv"))),
+                                    entry("resume", code_value_value_type(builder, builder.use("resume_cv"))),
+                                    entry("result", code_value_value_type(builder, builder.use("result_cv"))),
                                 ),
-                                ty(e),
+                                eval_type(builder),
                             ),
                         ),
                     ),
@@ -890,193 +1175,222 @@ def await_fn_def(e, x):
     )
 
 
-def result_t(e):
+def result_t(builder):
     """`coro_at`'s result: the frame type, the four functions' symbols and their types."""
-    return e.rec(
-        p("frame_t", ty(e)),
-        p("init", str_(e)),
-        p("resume", str_(e)),
-        p("destroy", str_(e)),
-        p("result", str_(e)),
-        p("init_t", ty(e)),
-        p("resume_t", ty(e)),
-        p("destroy_t", ty(e)),
-        p("result_t", ty(e)),
-        p("new", str_(e)),
-        p("new_t", ty(e)),
-        p("throws", bool_t(e)),
-        p("returns", bool_t(e)),
+    return builder.record(
+        entry("frame_t", eval_type(builder)),
+        entry("init", string_type(builder)),
+        entry("resume", string_type(builder)),
+        entry("destroy", string_type(builder)),
+        entry("result", string_type(builder)),
+        entry("init_t", eval_type(builder)),
+        entry("resume_t", eval_type(builder)),
+        entry("destroy_t", eval_type(builder)),
+        entry("result_t", eval_type(builder)),
+        entry("new", string_type(builder)),
+        entry("new_t", eval_type(builder)),
+        entry("throws", bool_type(builder)),
+        entry("returns", bool_type(builder)),
     )
 
 
-def fn_t(e, params, ret, throws):
-    return mk(e, "lt_fn", p("params", params), p("ret", ret), p("varargs", e.b(False)), p("throws", throws))
+def fn_t(builder, params, ret, throws):
+    return construct(
+        builder,
+        "lt_fn",
+        entry("params", params),
+        entry("ret", ret),
+        entry("varargs", builder.boolean(False)),
+        entry("throws", throws),
+    )
 
 
-def split_tail(e, rt):
+def split_tail(builder, rt):
     """`coro_at`'s end (after the body compile: `out` its instructions, `pre` the parameter stores, `sig` the
     parameter signature, `sstart` the first slot index, `glue0` the start's drop glue, `throws` the coroutine's
     exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
-    loc_ = e.v("loc")
-    i32 = e.v("i32")
-    i1 = e.v("i1")
-    m = outer(e)
-    lval_t = _lval_t(e)
-    int_box = e.mb.types_int_box()
+    loc_ = builder.use("loc")
+    i32 = builder.use("i32")
+    i1 = builder.use("i1")
+    m = outer(builder)
+    lval_t = _lval_t(builder)
+    int_box = builder.module_builder.types_int_box()
 
     def lvi32(s):
-        return li._lval_new(e, i32, s)
+        return li._lval_new(builder, i32, s)
 
     def lvi1(s):
-        return li._lval_new(e, i1, s)
+        return li._lval_new(builder, i1, s)
 
     def gep(res, idx, pointee):
         """The address of the frame field `idx` (of type `pointee`) as the register `res`."""
         return li._inst(
-            e,
+            builder,
             loc_,
             "gep",
-            p("res", li._lval_new(e, mk(e, "lt_ptr", p("pointee", pointee)), res)),
-            p("base", e.v("frame_t")),
-            p("ptr", e.s(FRAME)),
-            p("idx", e.list_new(lval_t, lvi32(e.s("0")), lvi32(idx))),
+            entry("res", li._lval_new(builder, construct(builder, "lt_ptr", entry("pointee", pointee)), res)),
+            entry("base", builder.use("frame_t")),
+            entry("ptr", builder.string(FRAME)),
+            entry("idx", builder.list_new(lval_t, lvi32(builder.string("0")), lvi32(idx))),
         )
 
     def store(val, ptr):
-        return li._store_inst(e, loc_, val, ptr)
+        return li._store_inst(builder, loc_, val, ptr)
 
     def load(res, ty_, ptr):
-        return li._load_inst(e, loc_, res, ty_, ptr)
+        return li._load_inst(builder, loc_, res, ty_, ptr)
 
     def ret_i(val_opt):
-        return li._inst(e, loc_, "ret", p("val", val_opt))
+        return li._inst(builder, loc_, "ret", entry("val", val_opt))
 
     def ret_void():
-        return ret_i(e.opt_none(lval_t))
+        return ret_i(builder.option_none(lval_t))
 
     def ret_bool(s):
-        return ret_i(e.opt_some(lval_t, lvi1(e.s(s))))
+        return ret_i(builder.option_some(lval_t, lvi1(builder.string(s))))
 
     def cmp_eq(res, a_, b_):
-        return li._inst(e, loc_, "cmp", p("res", lvi1(res)), p("op", e.s("icmp eq")), p("a", a_), p("b", b_))
+        return li._inst(
+            builder,
+            loc_,
+            "cmp",
+            entry("res", lvi1(res)),
+            entry("op", builder.string("icmp eq")),
+            entry("a", a_),
+            entry("b", b_),
+        )
 
     def condbr(c, t_, f_):
-        return li._inst_bare(e, "condbr", p("cond", c), p("t", t_), p("f", f_))
+        return li._inst_bare(builder, "condbr", entry("cond", c), entry("t", t_), entry("f", f_))
 
     def case(n, label_):
-        return e.rec(p("n", n), p("label", label_))
+        return builder.record(entry("n", n), entry("label", label_))
 
     def switch(val, default, cases):
-        return li._inst_bare(e, "switch", p("val", val), p("default", default), p("cases", cases))
+        return li._inst_bare(builder, "switch", entry("val", val), entry("default", default), entry("cases", cases))
 
     def label(name):
-        return li._label_inst(e, name)
+        return li._label_inst(builder, name)
 
     def trap():
-        return mk(
-            e, "linst", p("k", e.call(e.lower_v("li_trap"), e.tup())), p("loc", e.opt_some(target_mb.loc_t(e), loc_))
+        return construct(
+            builder,
+            "linst",
+            entry("k", builder.call(builder.lower_use("li_trap"), builder.tuple())),
+            entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
         )
 
     def uses(i):
-        return hf(e, "h_coro_uses", i)
+        return host_call(builder, "h_coro_uses", i)
 
     def mems(i):
-        return hf(e, "h_coro_mems", i)
+        return host_call(builder, "h_coro_mems", i)
 
     def escapes(i):
-        return hf(e, "h_coro_escapes", i)
+        return host_call(builder, "h_coro_escapes", i)
 
     def def_of(i):
-        return hf(e, "h_coro_def", i)
+        return host_call(builder, "h_coro_def", i)
 
     def subst(i, mp):
-        return hf_rec(e, "h_coro_subst", p("inst", i), p("map", mp))
+        return host_call_record(builder, "h_coro_subst", entry("inst", i), entry("map", mp))
 
     def field(k, ty_):
-        return mk(e, "lfield", p("key", e.mb.as_(k, e.mb.types_constkey())), p("ty", ty_))
+        return construct(
+            builder,
+            "lfield",
+            entry("key", builder.module_builder.as_(k, builder.module_builder.types_constkey())),
+            entry("ty", ty_),
+        )
 
     def kind(inst):
-        return e.call_m(inst, "k", e.tup())
+        return builder.call_method(inst, "k", builder.tuple())
 
     def mget_int(mp, k):
-        return e.mb.as_(e.call_m(mp, "get", k), e.mb.types_int())
+        return builder.module_builder.as_(builder.call_method(mp, "get", k), builder.module_builder.types_int())
 
     def mput(mp, k, v):
-        return e.call_m(mp, "put", e.tup(k, v))
+        return builder.call_method(mp, "put", builder.tuple(k, v))
 
     def mhas(mp, k):
-        return e.call_m(mp, "has", k)
+        return builder.call_method(mp, "has", k)
 
     def mget(mp, k):
-        return e.call_m(mp, "get", k)
+        return builder.call_method(mp, "get", k)
 
     def mark(mp, k):
-        return mput(mp, k, e.int_of(0))
+        return mput(mp, k, builder.int_of(0))
 
     def cnt(name):
-        return e.fld(e.v(name), "v")
+        return builder.field(builder.use(name), "v")
 
     def lget(lst, i):
-        return e.call_m(lst, "get", i)
+        return builder.call_method(lst, "get", i)
 
     def llen(lst):
-        return e.fld(lst, "len")
+        return builder.field(lst, "len")
 
     def fresh():
-        return li._fresh(e, m)
+        return li._fresh(builder, m)
 
     def fresh_label():
-        return li._fresh_label(e, m)
+        return li._fresh_label(builder, m)
 
     def sus_n(q):
         """The state number of the `suspend` instruction matched as `q`."""
-        return to_str(e, e.fld(e.v(q), "n"))
+        return to_string(builder, builder.field(builder.use(q), "n"))
 
     def glue_insts(n_str):
-        return hf(e, "h_insts", mget(e.v("suspends"), n_str))
+        return host_call(builder, "h_insts", mget(builder.use("suspends"), n_str))
 
     def for_range(label_, i_name, n_expr, *stmts):
         """Statements: `stmts` for `i_name` (a counter) from 0 below `n_expr`."""
         return [
-            count_let(e, i_name),
-            e.mb.labeled(
+            count_let(builder, i_name),
+            builder.module_builder.labeled(
                 label_,
-                e.mb.loop(
-                    e.seq(
-                        e.if_only(e.mb.operator_ge(cnt(i_name), n_expr), e.mb.return_label(label_)),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ge(cnt(i_name), n_expr),
+                            builder.module_builder.return_label(label_),
+                        ),
                         *stmts,
-                        e.incr(cnt(i_name)),
+                        builder.increment(cnt(i_name)),
                     )
                 ),
             ),
         ]
 
     def blk_key(b):
-        return to_str(e, b)
+        return to_string(builder, b)
 
     def push_blk(lst_name, name, b):
         """Statement: the block `b` appended to the list of `name` in the map `lst_name` (made on first use)."""
-        return e.seq(
-            e.if_only(e.not_(mhas(e.v(lst_name), name)), mput(e.v(lst_name), name, e.list_new(int_t_(e)))),
-            push(e, mget(e.v(lst_name), name), b),
+        return builder.sequence(
+            builder.if_only(
+                builder.not_(mhas(builder.use(lst_name), name)),
+                mput(builder.use(lst_name), name, builder.list_new(int_t_(builder))),
+            ),
+            push(builder, mget(builder.use(lst_name), name), b),
         )
 
     def edge(from_b, to_lbl):
-        return e.seq(push(e, e.v("efrom"), from_b), push(e, e.v("eto"), to_lbl))
+        return builder.sequence(push(builder, builder.use("efrom"), from_b), push(builder, builder.use("eto"), to_lbl))
 
     def define(name, ret, sig, insts, allocas):
-        return e.call_m(
+        return builder.call_method(
             m,
             "define_fn",
-            e.rec(
-                p("name", name),
-                p("ret", ret),
-                p("sig", sig),
-                p("insts", insts),
-                p("allocas", allocas),
-                p("loc", loc_),
-                p("public", e.b(False)),
-                p("attrs", e.dstr("")),
+            builder.record(
+                entry("name", name),
+                entry("ret", ret),
+                entry("sig", sig),
+                entry("insts", insts),
+                entry("allocas", allocas),
+                entry("loc", loc_),
+                entry("public", builder.boolean(False)),
+                entry("attrs", builder.string_constant("")),
             ),
         )
 
@@ -1086,36 +1400,63 @@ def split_tail(e, rt):
         field's address by name)."""
         fp, stp, rsp, stv = "fp" + sfx, "stp" + sfx, "rsp" + sfx, "stv" + sfx
         return [
-            e.let(fp, e.map_new(str_(e), str_(e))),
-            e.foreach(
-                e.v("fidx"),
+            builder.let(fp, builder.map_new(string_type(builder), string_type(builder))),
+            builder.foreach(
+                builder.use("fidx"),
                 "fe",
-                e.seq(
-                    e.let("fk", e.fld(e.v("fe"), "key")),
-                    e.let("fv", to_str(e, e.mb.as_(e.fld(e.v("fe"), "value"), e.mb.types_int()))),
-                    e.if_else(
-                        mhas(e.v("def_ty"), e.v("fk")),
-                        e.seq(
-                            e.let("g", fresh()),
-                            push(e, rout, gep(e.v("g"), e.v("fv"), mget(e.v("fty"), e.v("fk")))),
-                            mput(e.v(fp), e.v("fk"), e.v("g")),
+                builder.sequence(
+                    builder.let("fk", builder.field(builder.use("fe"), "key")),
+                    builder.let(
+                        "fv",
+                        to_string(
+                            builder,
+                            builder.module_builder.as_(
+                                builder.field(builder.use("fe"), "value"), builder.module_builder.types_int()
+                            ),
                         ),
-                        e.seq(
-                            push(e, rout, gep(e.v("fk"), e.v("fv"), mget(e.v("fty"), e.v("fk")))),
-                            mput(e.v(fp), e.v("fk"), e.v("fk")),
+                    ),
+                    builder.if_else(
+                        mhas(builder.use("def_ty"), builder.use("fk")),
+                        builder.sequence(
+                            builder.let("g", fresh()),
+                            push(
+                                builder,
+                                rout,
+                                gep(builder.use("g"), builder.use("fv"), mget(builder.use("fty"), builder.use("fk"))),
+                            ),
+                            mput(builder.use(fp), builder.use("fk"), builder.use("g")),
+                        ),
+                        builder.sequence(
+                            push(
+                                builder,
+                                rout,
+                                gep(builder.use("fk"), builder.use("fv"), mget(builder.use("fty"), builder.use("fk"))),
+                            ),
+                            mput(builder.use(fp), builder.use("fk"), builder.use("fk")),
                         ),
                     ),
                 ),
             ),
-            e.let(stp, fresh()),
-            push(e, rout, gep(e.v(stp), e.s("0"), i32)),
-            e.let(rsp, e.if_else(e.v("is_void"), e.opt_none(str_(e)), e.opt_some(str_(e), fresh()))),
-            e.if_only(
-                e.fld(e.v(rsp), "is_some"),
-                push(e, rout, gep(e.fld(e.v(rsp), "value"), to_str(e, cnt("ridx")), e.v("fret"))),
+            builder.let(stp, fresh()),
+            push(builder, rout, gep(builder.use(stp), builder.string("0"), i32)),
+            builder.let(
+                rsp,
+                builder.if_else(
+                    builder.use("is_void"),
+                    builder.option_none(string_type(builder)),
+                    builder.option_some(string_type(builder), fresh()),
+                ),
             ),
-            e.let(stv, fresh()),
-            push(e, rout, load(e.v(stv), i32, e.v(stp))),
+            builder.if_only(
+                builder.field(builder.use(rsp), "is_some"),
+                push(
+                    builder,
+                    rout,
+                    gep(builder.field(builder.use(rsp), "value"), to_string(builder, cnt("ridx")), builder.use("fret")),
+                ),
+            ),
+            builder.let(stv, fresh()),
+            push(builder, rout, load(builder.use(stv), i32, builder.use(stp))),
         ]
 
     def param_places(rout, sfx):
@@ -1123,10 +1464,13 @@ def split_tail(e, rt):
         parameter's parts, addresses over its slot (which the prologue gives under its own name), that the body and
         the glue use; `init` alone holds the stores."""
         return [
-            e.foreach(
-                e.v("pre"),
+            builder.foreach(
+                builder.use("pre"),
                 "pp" + sfx,
-                e.if_only(e.fld(def_of(e.v("pp" + sfx)), "is_some"), push(e, rout, e.v("pp" + sfx))),
+                builder.if_only(
+                    builder.field(def_of(builder.use("pp" + sfx)), "is_some"),
+                    push(builder, rout, builder.use("pp" + sfx)),
+                ),
             )
         ]
 
@@ -1135,44 +1479,58 @@ def split_tail(e, rt):
         suspension's number to its label in `labels`, anything else to `ltrap`."""
         cases = "cases" + sfx
         return [
-            e.let(cases, e.list_new(e.rec(p("n", str_(e)), p("label", str_(e))))),
-            push(e, e.v(cases), case(e.s(STATE_DONE), lfinished)),
-            push(e, e.v(cases), case(e.s(STATE_GONE), lfinished)),
-            push(e, e.v(cases), case(e.s("0"), lstart)),
-            e.foreach(
-                e.v("sus"), "sn" + sfx, push(e, e.v(cases), case(e.v("sn" + sfx), mget(labels, e.v("sn" + sfx))))
+            builder.let(
+                cases,
+                builder.list_new(
+                    builder.record(entry("n", string_type(builder)), entry("label", string_type(builder)))
+                ),
             ),
-            push(e, rout, switch(lvi32(e.v(stv)), ltrap, e.v(cases))),
-            push(e, rout, label(ltrap)),
-            push(e, rout, trap()),
+            push(builder, builder.use(cases), case(builder.string(STATE_DONE), lfinished)),
+            push(builder, builder.use(cases), case(builder.string(STATE_GONE), lfinished)),
+            push(builder, builder.use(cases), case(builder.string("0"), lstart)),
+            builder.foreach(
+                builder.use("sus"),
+                "sn" + sfx,
+                push(builder, builder.use(cases), case(builder.use("sn" + sfx), mget(labels, builder.use("sn" + sfx)))),
+            ),
+            push(builder, rout, switch(lvi32(builder.use(stv)), ltrap, builder.use(cases))),
+            push(builder, rout, label(ltrap)),
+            push(builder, rout, trap()),
         ]
 
-    out = e.v("out")
+    out = builder.use("out")
     return [
-        e.let("i32", li._int_ty(e, "i32")),
-        e.let("i1", li._int_ty(e, "i1")),
+        builder.let("i32", li._int_ty(builder, "i32")),
+        builder.let("i1", li._int_ty(builder, "i1")),
         # The function's slots from `sstart` (the parameters' first).
-        e.let("slot_ty", e.map_new(str_(e), ty(e))),
-        e.let("slot_names", e.list_new(str_(e))),
-        e.let("pslots", e.list_new(str_(e))),
-        count_let(e, "si"),
-        e.foreach(
-            in_(e, "slots"),
+        builder.let("slot_ty", builder.map_new(string_type(builder), eval_type(builder))),
+        builder.let("slot_names", builder.list_new(string_type(builder))),
+        builder.let("pslots", builder.list_new(string_type(builder))),
+        count_let(builder, "si"),
+        builder.foreach(
+            inner_field(builder, "slots"),
             "s0",
-            e.seq(
-                e.if_only(
-                    e.mb.operator_ge(cnt("si"), cnt("sstart")),
-                    e.seq(
-                        e.let("sn", e.call_m(e.v("s0"), "name", e.tup())),
-                        push(e, e.v("slot_names"), e.v("sn")),
-                        mput(e.v("slot_ty"), e.v("sn"), e.call_m(e.v("s0"), "ty", e.tup())),
-                        e.if_only(
-                            e.mb.operator_lt(e.mb.operator_sub(cnt("si"), cnt("sstart")), e.fld(a(e, "params"), "len")),
-                            push(e, e.v("pslots"), e.v("sn")),
+            builder.sequence(
+                builder.if_only(
+                    builder.module_builder.operator_ge(cnt("si"), cnt("sstart")),
+                    builder.sequence(
+                        builder.let("sn", builder.call_method(builder.use("s0"), "name", builder.tuple())),
+                        push(builder, builder.use("slot_names"), builder.use("sn")),
+                        mput(
+                            builder.use("slot_ty"),
+                            builder.use("sn"),
+                            builder.call_method(builder.use("s0"), "ty", builder.tuple()),
+                        ),
+                        builder.if_only(
+                            builder.module_builder.operator_lt(
+                                builder.module_builder.operator_sub(cnt("si"), cnt("sstart")),
+                                builder.field(argument(builder, "params"), "len"),
+                            ),
+                            push(builder, builder.use("pslots"), builder.use("sn")),
                         ),
                     ),
                 ),
-                e.incr(cnt("si")),
+                builder.increment(cnt("si")),
             ),
         ),
         # One pass over the body: the block of each instruction (a label or a suspension opens one; `iblk`), the
@@ -1180,280 +1538,360 @@ def split_tail(e, rt):
         # suspension into the next block), the registers defined (typed, by block: `def_ty`/`def_blk`) and their
         # use blocks (`use_blks`), the slots' access blocks (`mem_blks`) and those whose address escapes
         # (`escaped`), and per suspension the registers (`glue_regs`) and slots (`glue_slots`) its glue reads.
-        e.let("def_ty", e.map_new(str_(e), ty(e))),
-        e.let("def_blk", e.map_new(str_(e), int_box)),
-        e.let("use_blks", e.map_new(str_(e), e.list_type(int_t_(e)))),
-        e.let("mem_blks", e.map_new(str_(e), e.list_type(int_t_(e)))),
-        e.let("escaped", e.map_new(str_(e), int_box)),
-        e.let("glue_regs", e.map_new(str_(e), e.list_type(str_(e)))),
-        e.let("glue_slots", e.map_new(str_(e), int_box)),
-        e.let("iblk", e.list_new(int_t_(e))),
-        e.let("lbl_blk", e.map_new(str_(e), int_box)),
-        e.let("efrom", e.list_new(int_t_(e))),
-        e.let("eto", e.list_new(str_(e))),
-        e.let("ffrom", e.list_new(int_t_(e))),
-        e.let("sfrom", e.list_new(int_t_(e))),
-        count_let(e, "blk"),
-        e.let("open", e.rec(p("v", e.int_of(1)))),
-        e.let("sus", e.list_new(str_(e))),
-        e.foreach(
+        builder.let("def_ty", builder.map_new(string_type(builder), eval_type(builder))),
+        builder.let("def_blk", builder.map_new(string_type(builder), int_box)),
+        builder.let("use_blks", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
+        builder.let("mem_blks", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
+        builder.let("escaped", builder.map_new(string_type(builder), int_box)),
+        builder.let("glue_regs", builder.map_new(string_type(builder), builder.list_type(string_type(builder)))),
+        builder.let("glue_slots", builder.map_new(string_type(builder), int_box)),
+        builder.let("iblk", builder.list_new(int_t_(builder))),
+        builder.let("lbl_blk", builder.map_new(string_type(builder), int_box)),
+        builder.let("efrom", builder.list_new(int_t_(builder))),
+        builder.let("eto", builder.list_new(string_type(builder))),
+        builder.let("ffrom", builder.list_new(int_t_(builder))),
+        builder.let("sfrom", builder.list_new(int_t_(builder))),
+        count_let(builder, "blk"),
+        builder.let("open", builder.record(entry("v", builder.int_of(1)))),
+        builder.let("sus", builder.list_new(string_type(builder))),
+        builder.foreach(
             out,
             "i0",
-            e.seq(
-                e.match_of(
-                    kind(e.v("i0")),
+            builder.sequence(
+                builder.match_of(
+                    kind(builder.use("i0")),
                     "q",
-                    e.seq(),
-                    p(
+                    builder.sequence(),
+                    entry(
                         "label",
-                        e.seq(
-                            e.if_only(e.eq(cnt("open"), e.int_of(1)), push(e, e.v("ffrom"), cnt("blk"))),
-                            e.incr(cnt("blk")),
-                            mput(e.v("lbl_blk"), e.fld(e.v("q"), "name"), cnt("blk")),
-                            e.mb.set(cnt("open"), e.int_of(1)),
+                        builder.sequence(
+                            builder.if_only(
+                                builder.equal(cnt("open"), builder.int_of(1)),
+                                push(builder, builder.use("ffrom"), cnt("blk")),
+                            ),
+                            builder.increment(cnt("blk")),
+                            mput(builder.use("lbl_blk"), builder.field(builder.use("q"), "name"), cnt("blk")),
+                            builder.module_builder.set(cnt("open"), builder.int_of(1)),
                         ),
                     ),
                 ),
-                push(e, e.v("iblk"), cnt("blk")),
-                e.foreach(
-                    escapes(e.v("i0")),
+                push(builder, builder.use("iblk"), cnt("blk")),
+                builder.foreach(
+                    escapes(builder.use("i0")),
                     "u",
-                    e.if_else(
-                        mhas(e.v("def_blk"), e.v("u")),
-                        push_blk("use_blks", e.v("u"), cnt("blk")),
-                        e.if_only(mhas(e.v("slot_ty"), e.v("u")), mark(e.v("escaped"), e.v("u"))),
+                    builder.if_else(
+                        mhas(builder.use("def_blk"), builder.use("u")),
+                        push_blk("use_blks", builder.use("u"), cnt("blk")),
+                        builder.if_only(
+                            mhas(builder.use("slot_ty"), builder.use("u")),
+                            mark(builder.use("escaped"), builder.use("u")),
+                        ),
                     ),
                 ),
-                e.foreach(
-                    mems(e.v("i0")),
+                builder.foreach(
+                    mems(builder.use("i0")),
                     "mu",
-                    e.if_else(
-                        mhas(e.v("def_blk"), e.v("mu")),
-                        push_blk("use_blks", e.v("mu"), cnt("blk")),
-                        e.if_only(mhas(e.v("slot_ty"), e.v("mu")), push_blk("mem_blks", e.v("mu"), cnt("blk"))),
+                    builder.if_else(
+                        mhas(builder.use("def_blk"), builder.use("mu")),
+                        push_blk("use_blks", builder.use("mu"), cnt("blk")),
+                        builder.if_only(
+                            mhas(builder.use("slot_ty"), builder.use("mu")),
+                            push_blk("mem_blks", builder.use("mu"), cnt("blk")),
+                        ),
                     ),
                 ),
-                e.match_of(
-                    kind(e.v("i0")),
+                builder.match_of(
+                    kind(builder.use("i0")),
                     "q",
-                    e.seq(),
-                    p("br", e.seq(edge(cnt("blk"), e.fld(e.v("q"), "name")), e.mb.set(cnt("open"), e.int_of(0)))),
-                    p(
+                    builder.sequence(),
+                    entry(
+                        "br",
+                        builder.sequence(
+                            edge(cnt("blk"), builder.field(builder.use("q"), "name")),
+                            builder.module_builder.set(cnt("open"), builder.int_of(0)),
+                        ),
+                    ),
+                    entry(
                         "condbr",
-                        e.seq(
-                            edge(cnt("blk"), e.fld(e.v("q"), "t")),
-                            edge(cnt("blk"), e.fld(e.v("q"), "f")),
-                            e.mb.set(cnt("open"), e.int_of(0)),
+                        builder.sequence(
+                            edge(cnt("blk"), builder.field(builder.use("q"), "t")),
+                            edge(cnt("blk"), builder.field(builder.use("q"), "f")),
+                            builder.module_builder.set(cnt("open"), builder.int_of(0)),
                         ),
                     ),
-                    p(
+                    entry(
                         "switch",
-                        e.seq(
-                            edge(cnt("blk"), e.fld(e.v("q"), "default")),
-                            e.foreach(e.fld(e.v("q"), "cases"), "sc", edge(cnt("blk"), e.fld(e.v("sc"), "label"))),
-                            e.mb.set(cnt("open"), e.int_of(0)),
+                        builder.sequence(
+                            edge(cnt("blk"), builder.field(builder.use("q"), "default")),
+                            builder.foreach(
+                                builder.field(builder.use("q"), "cases"),
+                                "sc",
+                                edge(cnt("blk"), builder.field(builder.use("sc"), "label")),
+                            ),
+                            builder.module_builder.set(cnt("open"), builder.int_of(0)),
                         ),
                     ),
-                    p("ret", e.mb.set(cnt("open"), e.int_of(0))),
-                    p("throw", e.mb.set(cnt("open"), e.int_of(0))),
-                    p("trap", e.mb.set(cnt("open"), e.int_of(0))),
-                    p(
+                    entry("ret", builder.module_builder.set(cnt("open"), builder.int_of(0))),
+                    entry("throw", builder.module_builder.set(cnt("open"), builder.int_of(0))),
+                    entry("trap", builder.module_builder.set(cnt("open"), builder.int_of(0))),
+                    entry(
                         "suspend",
-                        e.seq(
-                            e.let("n", sus_n("q")),
-                            push(e, e.v("sus"), e.v("n")),
-                            mput(e.v("glue_regs"), e.v("n"), e.list_new(str_(e))),
-                            e.let("glue_seen", e.map_new(str_(e), int_box)),
-                            e.foreach(
-                                glue_insts(e.v("n")),
+                        builder.sequence(
+                            builder.let("n", sus_n("q")),
+                            push(builder, builder.use("sus"), builder.use("n")),
+                            mput(builder.use("glue_regs"), builder.use("n"), builder.list_new(string_type(builder))),
+                            builder.let("glue_seen", builder.map_new(string_type(builder), int_box)),
+                            builder.foreach(
+                                glue_insts(builder.use("n")),
                                 "gi",
-                                e.seq(
-                                    e.foreach(
-                                        uses(e.v("gi")),
+                                builder.sequence(
+                                    builder.foreach(
+                                        uses(builder.use("gi")),
                                         "gu",
-                                        e.if_else(
-                                            mhas(e.v("def_blk"), e.v("gu")),
-                                            e.if_only(
-                                                e.not_(mhas(e.v("glue_seen"), e.v("gu"))),
-                                                e.seq(
-                                                    mark(e.v("glue_seen"), e.v("gu")),
-                                                    push(e, mget(e.v("glue_regs"), e.v("n")), e.v("gu")),
+                                        builder.if_else(
+                                            mhas(builder.use("def_blk"), builder.use("gu")),
+                                            builder.if_only(
+                                                builder.not_(mhas(builder.use("glue_seen"), builder.use("gu"))),
+                                                builder.sequence(
+                                                    mark(builder.use("glue_seen"), builder.use("gu")),
+                                                    push(
+                                                        builder,
+                                                        mget(builder.use("glue_regs"), builder.use("n")),
+                                                        builder.use("gu"),
+                                                    ),
                                                 ),
                                             ),
-                                            e.if_only(
-                                                mhas(e.v("slot_ty"), e.v("gu")), mark(e.v("glue_slots"), e.v("gu"))
+                                            builder.if_only(
+                                                mhas(builder.use("slot_ty"), builder.use("gu")),
+                                                mark(builder.use("glue_slots"), builder.use("gu")),
                                             ),
                                         ),
                                     ),
-                                    e.foreach(
-                                        escapes(e.v("gi")),
+                                    builder.foreach(
+                                        escapes(builder.use("gi")),
                                         "ge",
-                                        e.if_only(mhas(e.v("slot_ty"), e.v("ge")), mark(e.v("escaped"), e.v("ge"))),
+                                        builder.if_only(
+                                            mhas(builder.use("slot_ty"), builder.use("ge")),
+                                            mark(builder.use("escaped"), builder.use("ge")),
+                                        ),
                                     ),
                                 ),
                             ),
-                            push(e, e.v("sfrom"), cnt("blk")),
-                            e.incr(cnt("blk")),
-                            e.mb.set(cnt("open"), e.int_of(1)),
+                            push(builder, builder.use("sfrom"), cnt("blk")),
+                            builder.increment(cnt("blk")),
+                            builder.module_builder.set(cnt("open"), builder.int_of(1)),
                         ),
                     ),
                 ),
-                e.let("d0", def_of(e.v("i0"))),
-                e.if_only(
-                    e.fld(e.v("d0"), "is_some"),
-                    e.seq(
-                        e.let("dr", li._lv_ref(e, e.fld(e.v("d0"), "value"))),
-                        mput(e.v("def_ty"), e.v("dr"), li._lv_ty(e, e.fld(e.v("d0"), "value"))),
-                        mput(e.v("def_blk"), e.v("dr"), cnt("blk")),
+                builder.let("d0", def_of(builder.use("i0"))),
+                builder.if_only(
+                    builder.field(builder.use("d0"), "is_some"),
+                    builder.sequence(
+                        builder.let("dr", li._lv_ref(builder, builder.field(builder.use("d0"), "value"))),
+                        mput(
+                            builder.use("def_ty"),
+                            builder.use("dr"),
+                            li._lv_ty(builder, builder.field(builder.use("d0"), "value")),
+                        ),
+                        mput(builder.use("def_blk"), builder.use("dr"), cnt("blk")),
                     ),
                 ),
             ),
         ),
-        e.let("nblk", e.mb.operator_add(cnt("blk"), e.int_of(1))),
+        builder.let("nblk", builder.module_builder.operator_add(cnt("blk"), builder.int_of(1))),
         # The successors of each block (`succ`), and those through a suspension (`ssucc`).
-        e.let("succ", e.map_new(str_(e), e.list_type(int_t_(e)))),
-        e.let("ssucc", e.map_new(str_(e), e.list_type(int_t_(e)))),
+        builder.let("succ", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
+        builder.let("ssucc", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
         *for_range(
             "rb",
             "bi",
-            e.v("nblk"),
-            mput(e.v("succ"), blk_key(cnt("bi")), e.list_new(int_t_(e))),
-            mput(e.v("ssucc"), blk_key(cnt("bi")), e.list_new(int_t_(e))),
+            builder.use("nblk"),
+            mput(builder.use("succ"), blk_key(cnt("bi")), builder.list_new(int_t_(builder))),
+            mput(builder.use("ssucc"), blk_key(cnt("bi")), builder.list_new(int_t_(builder))),
         ),
         *for_range(
             "re",
             "ei",
-            llen(e.v("efrom")),
+            llen(builder.use("efrom")),
             push(
-                e,
-                mget(e.v("succ"), blk_key(lget(e.v("efrom"), cnt("ei")))),
-                mget_int(e.v("lbl_blk"), lget(e.v("eto"), cnt("ei"))),
+                builder,
+                mget(builder.use("succ"), blk_key(lget(builder.use("efrom"), cnt("ei")))),
+                mget_int(builder.use("lbl_blk"), lget(builder.use("eto"), cnt("ei"))),
             ),
         ),
-        e.foreach(
-            e.v("ffrom"),
+        builder.foreach(
+            builder.use("ffrom"),
             "fb",
-            push(e, mget(e.v("succ"), blk_key(e.v("fb"))), e.mb.operator_add(e.v("fb"), e.int_of(1))),
+            push(
+                builder,
+                mget(builder.use("succ"), blk_key(builder.use("fb"))),
+                builder.module_builder.operator_add(builder.use("fb"), builder.int_of(1)),
+            ),
         ),
-        e.foreach(
-            e.v("sfrom"),
+        builder.foreach(
+            builder.use("sfrom"),
             "sb",
-            push(e, mget(e.v("ssucc"), blk_key(e.v("sb"))), e.mb.operator_add(e.v("sb"), e.int_of(1))),
+            push(
+                builder,
+                mget(builder.use("ssucc"), blk_key(builder.use("sb"))),
+                builder.module_builder.operator_add(builder.use("sb"), builder.int_of(1)),
+            ),
         ),
         # `sreach`: by block, the blocks reachable from it through at least one suspension (a search over
         # (block, suspended) states).
-        e.let("sreach", e.map_new(str_(e), e.map_type(str_(e), int_box))),
+        builder.let("sreach", builder.map_new(string_type(builder), builder.map_type(string_type(builder), int_box))),
         *for_range(
             "rd",
             "di",
-            e.v("nblk"),
-            e.let("reach", e.map_new(str_(e), int_box)),
-            e.let("vis", e.map_new(str_(e), int_box)),
-            e.let("wb", e.list_new(int_t_(e))),
-            e.let("wf", e.list_new(int_t_(e))),
-            e.foreach(
-                mget(e.v("succ"), blk_key(cnt("di"))),
+            builder.use("nblk"),
+            builder.let("reach", builder.map_new(string_type(builder), int_box)),
+            builder.let("vis", builder.map_new(string_type(builder), int_box)),
+            builder.let("wb", builder.list_new(int_t_(builder))),
+            builder.let("wf", builder.list_new(int_t_(builder))),
+            builder.foreach(
+                mget(builder.use("succ"), blk_key(cnt("di"))),
                 "s1",
-                e.seq(push(e, e.v("wb"), e.v("s1")), push(e, e.v("wf"), e.int_of(0))),
+                builder.sequence(
+                    push(builder, builder.use("wb"), builder.use("s1")),
+                    push(builder, builder.use("wf"), builder.int_of(0)),
+                ),
             ),
-            e.foreach(
-                mget(e.v("ssucc"), blk_key(cnt("di"))),
+            builder.foreach(
+                mget(builder.use("ssucc"), blk_key(cnt("di"))),
                 "s2",
-                e.seq(push(e, e.v("wb"), e.v("s2")), push(e, e.v("wf"), e.int_of(1))),
+                builder.sequence(
+                    push(builder, builder.use("wb"), builder.use("s2")),
+                    push(builder, builder.use("wf"), builder.int_of(1)),
+                ),
             ),
             *for_range(
                 "rw",
                 "wi",
-                llen(e.v("wb")),
-                e.let("b", lget(e.v("wb"), cnt("wi"))),
-                e.let("f", lget(e.v("wf"), cnt("wi"))),
-                e.let("vk", e.cat(blk_key(e.v("b")), e.s(":"), to_str(e, e.v("f")))),
-                e.if_only(
-                    e.not_(mhas(e.v("vis"), e.v("vk"))),
-                    e.seq(
-                        mark(e.v("vis"), e.v("vk")),
-                        e.if_only(e.eq(e.v("f"), e.int_of(1)), mark(e.v("reach"), blk_key(e.v("b")))),
-                        e.foreach(
-                            mget(e.v("succ"), blk_key(e.v("b"))),
-                            "s3",
-                            e.seq(push(e, e.v("wb"), e.v("s3")), push(e, e.v("wf"), e.v("f"))),
+                llen(builder.use("wb")),
+                builder.let("b", lget(builder.use("wb"), cnt("wi"))),
+                builder.let("f", lget(builder.use("wf"), cnt("wi"))),
+                builder.let(
+                    "vk",
+                    builder.concatenate(
+                        blk_key(builder.use("b")), builder.string(":"), to_string(builder, builder.use("f"))
+                    ),
+                ),
+                builder.if_only(
+                    builder.not_(mhas(builder.use("vis"), builder.use("vk"))),
+                    builder.sequence(
+                        mark(builder.use("vis"), builder.use("vk")),
+                        builder.if_only(
+                            builder.equal(builder.use("f"), builder.int_of(1)),
+                            mark(builder.use("reach"), blk_key(builder.use("b"))),
                         ),
-                        e.foreach(
-                            mget(e.v("ssucc"), blk_key(e.v("b"))),
+                        builder.foreach(
+                            mget(builder.use("succ"), blk_key(builder.use("b"))),
+                            "s3",
+                            builder.sequence(
+                                push(builder, builder.use("wb"), builder.use("s3")),
+                                push(builder, builder.use("wf"), builder.use("f")),
+                            ),
+                        ),
+                        builder.foreach(
+                            mget(builder.use("ssucc"), blk_key(builder.use("b"))),
                             "s4",
-                            e.seq(push(e, e.v("wb"), e.v("s4")), push(e, e.v("wf"), e.int_of(1))),
+                            builder.sequence(
+                                push(builder, builder.use("wb"), builder.use("s4")),
+                                push(builder, builder.use("wf"), builder.int_of(1)),
+                            ),
                         ),
                     ),
                 ),
             ),
-            mput(e.v("sreach"), blk_key(cnt("di")), e.v("reach")),
+            mput(builder.use("sreach"), blk_key(cnt("di")), builder.use("reach")),
         ),
         # The registers kept in the frame (`cross`): used in another block reachable from the definition's through
         # a suspension (a use in the definition's own block follows the definition on a straight line, whichever
         # way the block was entered), or read by drop glue.
-        e.let("cross", e.map_new(str_(e), int_box)),
-        e.foreach(
-            e.v("def_blk"),
+        builder.let("cross", builder.map_new(string_type(builder), int_box)),
+        builder.foreach(
+            builder.use("def_blk"),
             "de",
-            e.seq(
-                e.let("dn", e.fld(e.v("de"), "key")),
-                e.let("db", e.mb.as_(e.fld(e.v("de"), "value"), e.mb.types_int())),
-                e.let("dreach", mget(e.v("sreach"), blk_key(e.v("db")))),
-                e.if_only(
-                    mhas(e.v("use_blks"), e.v("dn")),
-                    e.foreach(
-                        mget(e.v("use_blks"), e.v("dn")),
+            builder.sequence(
+                builder.let("dn", builder.field(builder.use("de"), "key")),
+                builder.let(
+                    "db",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("de"), "value"), builder.module_builder.types_int()
+                    ),
+                ),
+                builder.let("dreach", mget(builder.use("sreach"), blk_key(builder.use("db")))),
+                builder.if_only(
+                    mhas(builder.use("use_blks"), builder.use("dn")),
+                    builder.foreach(
+                        mget(builder.use("use_blks"), builder.use("dn")),
                         "ub",
-                        e.if_only(
-                            and_b(e, e.not_(e.eq(e.v("ub"), e.v("db"))), mhas(e.v("dreach"), blk_key(e.v("ub")))),
-                            mark(e.v("cross"), e.v("dn")),
+                        builder.if_only(
+                            and_bool(
+                                builder,
+                                builder.not_(builder.equal(builder.use("ub"), builder.use("db"))),
+                                mhas(builder.use("dreach"), blk_key(builder.use("ub"))),
+                            ),
+                            mark(builder.use("cross"), builder.use("dn")),
                         ),
                     ),
                 ),
             ),
         ),
-        e.foreach(
-            e.v("glue_regs"),
+        builder.foreach(
+            builder.use("glue_regs"),
             "gre",
-            e.foreach(e.fld(e.v("gre"), "value"), "gr", mark(e.v("cross"), e.v("gr"))),
+            builder.foreach(
+                builder.field(builder.use("gre"), "value"), "gr", mark(builder.use("cross"), builder.use("gr"))
+            ),
         ),
         # The start's glue (the parameters' drops, `destroy` at state 0) reads slots too, as each suspension's does.
-        e.foreach(
-            hf(e, "h_insts", e.v("glue0")),
+        builder.foreach(
+            host_call(builder, "h_insts", builder.use("glue0")),
             "g0",
-            e.seq(
-                e.foreach(
-                    uses(e.v("g0")),
+            builder.sequence(
+                builder.foreach(
+                    uses(builder.use("g0")),
                     "g0u",
-                    e.if_only(mhas(e.v("slot_ty"), e.v("g0u")), mark(e.v("glue_slots"), e.v("g0u"))),
+                    builder.if_only(
+                        mhas(builder.use("slot_ty"), builder.use("g0u")),
+                        mark(builder.use("glue_slots"), builder.use("g0u")),
+                    ),
                 ),
-                e.foreach(
-                    escapes(e.v("g0")),
+                builder.foreach(
+                    escapes(builder.use("g0")),
                     "g0e",
-                    e.if_only(mhas(e.v("slot_ty"), e.v("g0e")), mark(e.v("escaped"), e.v("g0e"))),
+                    builder.if_only(
+                        mhas(builder.use("slot_ty"), builder.use("g0e")),
+                        mark(builder.use("escaped"), builder.use("g0e")),
+                    ),
                 ),
             ),
         ),
         # The slots kept in the frame (`fslots`): the parameters', those accessed in a block reachable from another
         # access's through a suspension, those whose address escapes, those the glue (any state's) reads.
-        e.let("fslots", e.map_new(str_(e), int_box)),
-        e.foreach(e.v("pslots"), "ps0", mark(e.v("fslots"), e.v("ps0"))),
-        e.foreach(e.v("escaped"), "es", mark(e.v("fslots"), e.fld(e.v("es"), "key"))),
-        e.foreach(e.v("glue_slots"), "gs", mark(e.v("fslots"), e.fld(e.v("gs"), "key"))),
-        e.foreach(
-            e.v("mem_blks"),
+        builder.let("fslots", builder.map_new(string_type(builder), int_box)),
+        builder.foreach(builder.use("pslots"), "ps0", mark(builder.use("fslots"), builder.use("ps0"))),
+        builder.foreach(
+            builder.use("escaped"), "es", mark(builder.use("fslots"), builder.field(builder.use("es"), "key"))
+        ),
+        builder.foreach(
+            builder.use("glue_slots"), "gs", mark(builder.use("fslots"), builder.field(builder.use("gs"), "key"))
+        ),
+        builder.foreach(
+            builder.use("mem_blks"),
             "me",
-            e.seq(
-                e.let("mn", e.fld(e.v("me"), "key")),
-                e.foreach(
-                    e.fld(e.v("me"), "value"),
+            builder.sequence(
+                builder.let("mn", builder.field(builder.use("me"), "key")),
+                builder.foreach(
+                    builder.field(builder.use("me"), "value"),
                     "ma",
-                    e.foreach(
-                        e.fld(e.v("me"), "value"),
+                    builder.foreach(
+                        builder.field(builder.use("me"), "value"),
                         "mb",
-                        e.if_only(
-                            mhas(mget(e.v("sreach"), blk_key(e.v("ma"))), blk_key(e.v("mb"))),
-                            mark(e.v("fslots"), e.v("mn")),
+                        builder.if_only(
+                            mhas(mget(builder.use("sreach"), blk_key(builder.use("ma"))), blk_key(builder.use("mb"))),
+                            mark(builder.use("fslots"), builder.use("mn")),
                         ),
                     ),
                 ),
@@ -1461,341 +1899,493 @@ def split_tail(e, rt):
         ),
         # The frame: state, the frame slots (the parameters' first), the registers kept across, the result;
         # `fidx` the field index by slot or register name. The other slots are `resume`'s allocas.
-        e.let("fields", e.list_new(lt(e, "lfield"))),
-        push(e, e.v("fields"), field(e.s("state"), i32)),
-        e.let("fidx", e.map_new(str_(e), int_box)),
-        e.let("fty", e.map_new(str_(e), ty(e))),
-        count_let(e, "fi"),
-        e.incr(cnt("fi")),
-        e.let("rallocas", e.list_new(lt(e, "lalloca"))),
-        e.foreach(
-            e.v("slot_names"),
+        builder.let("fields", builder.list_new(lowered_object_type(builder, "lfield"))),
+        push(builder, builder.use("fields"), field(builder.string("state"), i32)),
+        builder.let("fidx", builder.map_new(string_type(builder), int_box)),
+        builder.let("fty", builder.map_new(string_type(builder), eval_type(builder))),
+        count_let(builder, "fi"),
+        builder.increment(cnt("fi")),
+        builder.let("rallocas", builder.list_new(lowered_object_type(builder, "lalloca"))),
+        builder.foreach(
+            builder.use("slot_names"),
             "sn1",
-            e.if_else(
-                mhas(e.v("fslots"), e.v("sn1")),
-                e.seq(
-                    push(e, e.v("fields"), field(e.v("sn1"), mget(e.v("slot_ty"), e.v("sn1")))),
-                    mput(e.v("fidx"), e.v("sn1"), cnt("fi")),
-                    mput(e.v("fty"), e.v("sn1"), mget(e.v("slot_ty"), e.v("sn1"))),
-                    e.incr(cnt("fi")),
+            builder.if_else(
+                mhas(builder.use("fslots"), builder.use("sn1")),
+                builder.sequence(
+                    push(
+                        builder,
+                        builder.use("fields"),
+                        field(builder.use("sn1"), mget(builder.use("slot_ty"), builder.use("sn1"))),
+                    ),
+                    mput(builder.use("fidx"), builder.use("sn1"), cnt("fi")),
+                    mput(builder.use("fty"), builder.use("sn1"), mget(builder.use("slot_ty"), builder.use("sn1"))),
+                    builder.increment(cnt("fi")),
                 ),
                 push(
-                    e,
-                    e.v("rallocas"),
-                    mk(e, "lalloca", p("name", e.v("sn1")), p("ty", mget(e.v("slot_ty"), e.v("sn1")))),
+                    builder,
+                    builder.use("rallocas"),
+                    construct(
+                        builder,
+                        "lalloca",
+                        entry("name", builder.use("sn1")),
+                        entry("ty", mget(builder.use("slot_ty"), builder.use("sn1"))),
+                    ),
                 ),
             ),
         ),
-        e.foreach(
-            e.v("cross"),
+        builder.foreach(
+            builder.use("cross"),
             "ce",
-            e.seq(
-                e.let("cr", e.fld(e.v("ce"), "key")),
-                push(e, e.v("fields"), field(e.v("cr"), mget(e.v("def_ty"), e.v("cr")))),
-                mput(e.v("fidx"), e.v("cr"), cnt("fi")),
-                mput(e.v("fty"), e.v("cr"), mget(e.v("def_ty"), e.v("cr"))),
-                e.incr(cnt("fi")),
+            builder.sequence(
+                builder.let("cr", builder.field(builder.use("ce"), "key")),
+                push(
+                    builder,
+                    builder.use("fields"),
+                    field(builder.use("cr"), mget(builder.use("def_ty"), builder.use("cr"))),
+                ),
+                mput(builder.use("fidx"), builder.use("cr"), cnt("fi")),
+                mput(builder.use("fty"), builder.use("cr"), mget(builder.use("def_ty"), builder.use("cr"))),
+                builder.increment(cnt("fi")),
             ),
         ),
-        count_let(e, "ridx"),
-        e.if_only(
-            e.not_(e.v("is_void")),
-            e.seq(
-                e.mb.set(cnt("ridx"), cnt("fi")),
-                push(e, e.v("fields"), field(e.s("result"), e.v("fret"))),
-                e.incr(cnt("fi")),
+        count_let(builder, "ridx"),
+        builder.if_only(
+            builder.not_(builder.use("is_void")),
+            builder.sequence(
+                builder.module_builder.set(cnt("ridx"), cnt("fi")),
+                push(builder, builder.use("fields"), field(builder.string("result"), builder.use("fret"))),
+                builder.increment(cnt("fi")),
             ),
         ),
-        e.let(
+        builder.let(
             "frame_t",
-            mk(
-                e,
+            construct(
+                builder,
                 "lt_struct",
-                p("name", e.cat(e.v("fname"), e.s(".frame"))),
-                p("fields", e.v("fields")),
-                p("tail", e.opt_none(lt(e, "ltail"))),
+                entry("name", builder.concatenate(builder.use("fname"), builder.string(".frame"))),
+                entry("fields", builder.use("fields")),
+                entry("tail", builder.option_none(lowered_object_type(builder, "ltail"))),
             ),
         ),
-        e.let("fr_ptr_t", mk(e, "lt_ptr", p("pointee", e.v("frame_t")))),
+        builder.let("fr_ptr_t", construct(builder, "lt_ptr", entry("pointee", builder.use("frame_t")))),
         # The label after each suspension, by its state number.
-        e.let("rl", e.map_new(str_(e), str_(e))),
-        e.foreach(e.v("sus"), "sn0", mput(e.v("rl"), e.v("sn0"), fresh_label())),
+        builder.let("rl", builder.map_new(string_type(builder), string_type(builder))),
+        builder.foreach(builder.use("sus"), "sn0", mput(builder.use("rl"), builder.use("sn0"), fresh_label())),
         # resume: the field addresses, the dispatch, the body.
-        e.let("rout", li._insts_new(e)),
-        *prologue(e.v("rout"), ""),
-        *param_places(e.v("rout"), "r"),
-        e.let("ldone", fresh_label()),
-        e.let("l0", fresh_label()),
-        e.let("ltrap", fresh_label()),
-        *dispatch(e.v("rout"), "stv", e.v("ldone"), e.v("l0"), e.v("rl"), e.v("ltrap"), "r"),
-        push(e, e.v("rout"), label(e.v("ldone"))),
-        push(e, e.v("rout"), ret_bool("true")),
-        push(e, e.v("rout"), label(e.v("l0"))),
-        count_let(e, "ii"),
-        e.foreach(
+        builder.let("rout", li._insts_new(builder)),
+        *prologue(builder.use("rout"), ""),
+        *param_places(builder.use("rout"), "r"),
+        builder.let("ldone", fresh_label()),
+        builder.let("l0", fresh_label()),
+        builder.let("ltrap", fresh_label()),
+        *dispatch(
+            builder.use("rout"),
+            "stv",
+            builder.use("ldone"),
+            builder.use("l0"),
+            builder.use("rl"),
+            builder.use("ltrap"),
+            "r",
+        ),
+        push(builder, builder.use("rout"), label(builder.use("ldone"))),
+        push(builder, builder.use("rout"), ret_bool("true")),
+        push(builder, builder.use("rout"), label(builder.use("l0"))),
+        count_let(builder, "ii"),
+        builder.foreach(
             out,
             "i1x",
-            e.seq(
-                e.let("cb", lget(e.v("iblk"), cnt("ii"))),
-                e.incr(cnt("ii")),
+            builder.sequence(
+                builder.let("cb", lget(builder.use("iblk"), cnt("ii"))),
+                builder.increment(cnt("ii")),
                 # A register kept in the frame is stored after its definition and reloaded before each use outside
                 # its definition's block.
-                e.let("sm", e.map_new(str_(e), str_(e))),
-                e.foreach(
-                    uses(e.v("i1x")),
+                builder.let("sm", builder.map_new(string_type(builder), string_type(builder))),
+                builder.foreach(
+                    uses(builder.use("i1x")),
                     "u2",
-                    e.if_only(
-                        and_b(
-                            e,
-                            mhas(e.v("cross"), e.v("u2")),
-                            e.not_(e.eq(mget_int(e.v("def_blk"), e.v("u2")), e.v("cb"))),
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            mhas(builder.use("cross"), builder.use("u2")),
+                            builder.not_(
+                                builder.equal(mget_int(builder.use("def_blk"), builder.use("u2")), builder.use("cb"))
+                            ),
                         ),
-                        e.if_only(
-                            e.not_(mhas(e.v("sm"), e.v("u2"))),
-                            e.seq(
-                                e.let("ld", fresh()),
+                        builder.if_only(
+                            builder.not_(mhas(builder.use("sm"), builder.use("u2"))),
+                            builder.sequence(
+                                builder.let("ld", fresh()),
                                 push(
-                                    e,
-                                    e.v("rout"),
-                                    load(e.v("ld"), mget(e.v("def_ty"), e.v("u2")), mget(e.v("fp"), e.v("u2"))),
+                                    builder,
+                                    builder.use("rout"),
+                                    load(
+                                        builder.use("ld"),
+                                        mget(builder.use("def_ty"), builder.use("u2")),
+                                        mget(builder.use("fp"), builder.use("u2")),
+                                    ),
                                 ),
-                                mput(e.v("sm"), e.v("u2"), e.v("ld")),
+                                mput(builder.use("sm"), builder.use("u2"), builder.use("ld")),
                             ),
                         ),
                     ),
                 ),
-                e.let("i2", subst(e.v("i1x"), e.v("sm"))),
-                e.match_of(
-                    kind(e.v("i2")),
+                builder.let("i2", subst(builder.use("i1x"), builder.use("sm"))),
+                builder.match_of(
+                    kind(builder.use("i2")),
                     "q",
-                    e.seq(
-                        push(e, e.v("rout"), e.v("i2")),
-                        e.let("d2", def_of(e.v("i2"))),
-                        e.if_only(
-                            e.fld(e.v("d2"), "is_some"),
-                            e.seq(
-                                e.let("d2r", li._lv_ref(e, e.fld(e.v("d2"), "value"))),
-                                e.if_only(
-                                    mhas(e.v("cross"), e.v("d2r")),
-                                    push(e, e.v("rout"), store(e.fld(e.v("d2"), "value"), mget(e.v("fp"), e.v("d2r")))),
+                    builder.sequence(
+                        push(builder, builder.use("rout"), builder.use("i2")),
+                        builder.let("d2", def_of(builder.use("i2"))),
+                        builder.if_only(
+                            builder.field(builder.use("d2"), "is_some"),
+                            builder.sequence(
+                                builder.let("d2r", li._lv_ref(builder, builder.field(builder.use("d2"), "value"))),
+                                builder.if_only(
+                                    mhas(builder.use("cross"), builder.use("d2r")),
+                                    push(
+                                        builder,
+                                        builder.use("rout"),
+                                        store(
+                                            builder.field(builder.use("d2"), "value"),
+                                            mget(builder.use("fp"), builder.use("d2r")),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
-                    p(
+                    entry(
                         "suspend",
-                        e.seq(
-                            push(e, e.v("rout"), store(lvi32(sus_n("q")), e.v("stp"))),
-                            push(e, e.v("rout"), ret_bool("false")),
-                            push(e, e.v("rout"), label(mget(e.v("rl"), sus_n("q")))),
+                        builder.sequence(
+                            push(builder, builder.use("rout"), store(lvi32(sus_n("q")), builder.use("stp"))),
+                            push(builder, builder.use("rout"), ret_bool("false")),
+                            push(builder, builder.use("rout"), label(mget(builder.use("rl"), sus_n("q")))),
                         ),
                     ),
-                    p(
+                    entry(
                         "ret",
-                        e.seq(
-                            e.if_only(
-                                e.fld(e.v("q"), "val", "is_some"),
+                        builder.sequence(
+                            builder.if_only(
+                                builder.field(builder.use("q"), "val", "is_some"),
                                 push(
-                                    e,
-                                    e.v("rout"),
-                                    store(e.fld(e.v("q"), "val", "value"), e.fld(e.v("rsp"), "value")),
+                                    builder,
+                                    builder.use("rout"),
+                                    store(
+                                        builder.field(builder.use("q"), "val", "value"),
+                                        builder.field(builder.use("rsp"), "value"),
+                                    ),
                                 ),
                             ),
-                            push(e, e.v("rout"), store(lvi32(e.s(STATE_DONE)), e.v("stp"))),
-                            push(e, e.v("rout"), ret_bool("true")),
+                            push(
+                                builder,
+                                builder.use("rout"),
+                                store(lvi32(builder.string(STATE_DONE)), builder.use("stp")),
+                            ),
+                            push(builder, builder.use("rout"), ret_bool("true")),
                         ),
                     ),
                     # The body's exception leaves through `resume`: the frame is finished without a result.
-                    p(
+                    entry(
                         "throw",
-                        e.seq(
-                            push(e, e.v("rout"), store(lvi32(e.s(STATE_GONE)), e.v("stp"))),
-                            push(e, e.v("rout"), e.v("i2")),
+                        builder.sequence(
+                            push(
+                                builder,
+                                builder.use("rout"),
+                                store(lvi32(builder.string(STATE_GONE)), builder.use("stp")),
+                            ),
+                            push(builder, builder.use("rout"), builder.use("i2")),
                         ),
                     ),
                 ),
             ),
         ),
-        e.let("resume_t", fn_t(e, e.list_new(ty(e), e.v("fr_ptr_t")), i1, e.v("throws"))),
-        e.let("resume_abi", exc.abi_ret(e, e.v("ctx"), i1, e.v("throws"))),
+        builder.let(
+            "resume_t",
+            fn_t(builder, builder.list_new(eval_type(builder), builder.use("fr_ptr_t")), i1, builder.use("throws")),
+        ),
+        builder.let("resume_abi", exc.abi_ret(builder, builder.use("ctx"), i1, builder.use("throws"))),
         define(
-            e.cat(e.v("fname"), e.s(".resume")),
-            e.v("resume_abi"),
-            e.list_new(str_(e), e.s("ptr " + FRAME)),
-            hf_rec(
-                e,
+            builder.concatenate(builder.use("fname"), builder.string(".resume")),
+            builder.use("resume_abi"),
+            builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
+            host_call_record(
+                builder,
                 "h_fn_exits",
-                p("mod", m),
-                p("loc", loc_),
-                p("insts", e.v("rout")),
-                p("abi", e.v("resume_abi")),
-                p("throws", e.v("throws")),
-                p("is_void", e.b(False)),
+                entry("mod", m),
+                entry("loc", loc_),
+                entry("insts", builder.use("rout")),
+                entry("abi", builder.use("resume_abi")),
+                entry("throws", builder.use("throws")),
+                entry("is_void", builder.boolean(False)),
             ),
-            e.v("rallocas"),
+            builder.use("rallocas"),
         ),
         # destroy: the dispatch on the state to that suspension's drop glue (the start's: the parameters'), the
         # registers the glue reads loaded there, then the state -2; a finished frame needs nothing.
-        e.let("dout", li._insts_new(e)),
-        *prologue(e.v("dout"), "d"),
-        *param_places(e.v("dout"), "d"),
-        e.let("lnothing", fresh_label()),
-        e.let("l0d", fresh_label()),
-        e.let("ltrapd", fresh_label()),
-        e.let("dl", e.map_new(str_(e), str_(e))),
-        e.foreach(e.v("sus"), "sn2", mput(e.v("dl"), e.v("sn2"), fresh_label())),
-        *dispatch(e.v("dout"), "stvd", e.v("lnothing"), e.v("l0d"), e.v("dl"), e.v("ltrapd"), "d"),
-        push(e, e.v("dout"), label(e.v("lnothing"))),
-        push(e, e.v("dout"), ret_void()),
-        push(e, e.v("dout"), label(e.v("l0d"))),
-        append_code(e, e.v("dout"), e.v("glue0")),
-        push(e, e.v("dout"), store(lvi32(e.s(STATE_GONE)), e.v("stpd"))),
-        push(e, e.v("dout"), ret_void()),
-        e.foreach(
-            e.v("sus"),
+        builder.let("dout", li._insts_new(builder)),
+        *prologue(builder.use("dout"), "d"),
+        *param_places(builder.use("dout"), "d"),
+        builder.let("lnothing", fresh_label()),
+        builder.let("l0d", fresh_label()),
+        builder.let("ltrapd", fresh_label()),
+        builder.let("dl", builder.map_new(string_type(builder), string_type(builder))),
+        builder.foreach(builder.use("sus"), "sn2", mput(builder.use("dl"), builder.use("sn2"), fresh_label())),
+        *dispatch(
+            builder.use("dout"),
+            "stvd",
+            builder.use("lnothing"),
+            builder.use("l0d"),
+            builder.use("dl"),
+            builder.use("ltrapd"),
+            "d",
+        ),
+        push(builder, builder.use("dout"), label(builder.use("lnothing"))),
+        push(builder, builder.use("dout"), ret_void()),
+        push(builder, builder.use("dout"), label(builder.use("l0d"))),
+        append_code(builder, builder.use("dout"), builder.use("glue0")),
+        push(builder, builder.use("dout"), store(lvi32(builder.string(STATE_GONE)), builder.use("stpd"))),
+        push(builder, builder.use("dout"), ret_void()),
+        builder.foreach(
+            builder.use("sus"),
             "sn4",
-            e.seq(
-                push(e, e.v("dout"), label(mget(e.v("dl"), e.v("sn4")))),
-                e.let("gm", e.map_new(str_(e), str_(e))),
-                e.foreach(
-                    mget(e.v("glue_regs"), e.v("sn4")),
+            builder.sequence(
+                push(builder, builder.use("dout"), label(mget(builder.use("dl"), builder.use("sn4")))),
+                builder.let("gm", builder.map_new(string_type(builder), string_type(builder))),
+                builder.foreach(
+                    mget(builder.use("glue_regs"), builder.use("sn4")),
                     "gr2",
-                    e.seq(
-                        e.let("gl", fresh()),
+                    builder.sequence(
+                        builder.let("gl", fresh()),
                         push(
-                            e,
-                            e.v("dout"),
-                            load(e.v("gl"), mget(e.v("def_ty"), e.v("gr2")), mget(e.v("fpd"), e.v("gr2"))),
+                            builder,
+                            builder.use("dout"),
+                            load(
+                                builder.use("gl"),
+                                mget(builder.use("def_ty"), builder.use("gr2")),
+                                mget(builder.use("fpd"), builder.use("gr2")),
+                            ),
                         ),
-                        mput(e.v("gm"), e.v("gr2"), e.v("gl")),
+                        mput(builder.use("gm"), builder.use("gr2"), builder.use("gl")),
                     ),
                 ),
-                e.foreach(glue_insts(e.v("sn4")), "gi2", push(e, e.v("dout"), subst(e.v("gi2"), e.v("gm")))),
-                push(e, e.v("dout"), store(lvi32(e.s(STATE_GONE)), e.v("stpd"))),
-                push(e, e.v("dout"), ret_void()),
+                builder.foreach(
+                    glue_insts(builder.use("sn4")),
+                    "gi2",
+                    push(builder, builder.use("dout"), subst(builder.use("gi2"), builder.use("gm"))),
+                ),
+                push(builder, builder.use("dout"), store(lvi32(builder.string(STATE_GONE)), builder.use("stpd"))),
+                push(builder, builder.use("dout"), ret_void()),
             ),
         ),
         define(
-            e.cat(e.v("fname"), e.s(".destroy")),
-            mk_arg(e, "lt_void", e.tup()),
-            e.list_new(str_(e), e.s("ptr " + FRAME)),
-            e.v("dout"),
-            e.list_new(lt(e, "lalloca")),
+            builder.concatenate(builder.use("fname"), builder.string(".destroy")),
+            construct_with(builder, "lt_void", builder.tuple()),
+            builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
+            builder.use("dout"),
+            builder.list_new(lowered_object_type(builder, "lalloca")),
         ),
         # init: the parameters into their frame slots, the state 0.
-        e.let("iout", li._insts_new(e)),
-        e.foreach(
-            e.v("pslots"),
+        builder.let("iout", li._insts_new(builder)),
+        builder.foreach(
+            builder.use("pslots"),
             "ps",
             push(
-                e, e.v("iout"), gep(e.v("ps"), to_str(e, mget_int(e.v("fidx"), e.v("ps"))), mget(e.v("fty"), e.v("ps")))
+                builder,
+                builder.use("iout"),
+                gep(
+                    builder.use("ps"),
+                    to_string(builder, mget_int(builder.use("fidx"), builder.use("ps"))),
+                    mget(builder.use("fty"), builder.use("ps")),
+                ),
             ),
         ),
-        e.foreach(e.v("pre"), "p0", push(e, e.v("iout"), e.v("p0"))),
-        e.let("stp2", fresh()),
-        push(e, e.v("iout"), gep(e.v("stp2"), e.s("0"), i32)),
-        push(e, e.v("iout"), store(lvi32(e.s("0")), e.v("stp2"))),
-        push(e, e.v("iout"), ret_void()),
-        e.let("isig", e.list_new(str_(e), e.s("ptr " + FRAME))),
-        e.foreach(e.v("sig"), "sg", push(e, e.v("isig"), e.v("sg"))),
+        builder.foreach(builder.use("pre"), "p0", push(builder, builder.use("iout"), builder.use("p0"))),
+        builder.let("stp2", fresh()),
+        push(builder, builder.use("iout"), gep(builder.use("stp2"), builder.string("0"), i32)),
+        push(builder, builder.use("iout"), store(lvi32(builder.string("0")), builder.use("stp2"))),
+        push(builder, builder.use("iout"), ret_void()),
+        builder.let("isig", builder.list_new(string_type(builder), builder.string("ptr " + FRAME))),
+        builder.foreach(builder.use("sig"), "sg", push(builder, builder.use("isig"), builder.use("sg"))),
         define(
-            e.cat(e.v("fname"), e.s(".init")),
-            mk_arg(e, "lt_void", e.tup()),
-            e.v("isig"),
-            e.v("iout"),
-            e.list_new(lt(e, "lalloca")),
+            builder.concatenate(builder.use("fname"), builder.string(".init")),
+            construct_with(builder, "lt_void", builder.tuple()),
+            builder.use("isig"),
+            builder.use("iout"),
+            builder.list_new(lowered_object_type(builder, "lalloca")),
         ),
         # result: the result of a frame at state -1 moved out (the state -2 after); any other state is a trap.
-        e.let("qout", li._insts_new(e)),
-        e.let("qsp", fresh()),
-        push(e, e.v("qout"), gep(e.v("qsp"), e.s("0"), i32)),
-        e.let("qst", fresh()),
-        push(e, e.v("qout"), load(e.v("qst"), i32, e.v("qsp"))),
-        e.let("qc", fresh()),
-        push(e, e.v("qout"), cmp_eq(e.v("qc"), lvi32(e.v("qst")), lvi32(e.s(STATE_DONE)))),
-        e.let("lq", fresh_label()),
-        e.let("lqt", fresh_label()),
-        push(e, e.v("qout"), condbr(lvi1(e.v("qc")), e.v("lq"), e.v("lqt"))),
-        push(e, e.v("qout"), label(e.v("lqt"))),
-        push(e, e.v("qout"), trap()),
-        push(e, e.v("qout"), label(e.v("lq"))),
-        push(e, e.v("qout"), store(lvi32(e.s(STATE_GONE)), e.v("qsp"))),
-        e.if_else(
-            e.v("is_void"),
-            push(e, e.v("qout"), ret_void()),
-            e.seq(
-                e.let("rp", fresh()),
-                push(e, e.v("qout"), gep(e.v("rp"), to_str(e, cnt("ridx")), e.v("fret"))),
-                e.let("rv", fresh()),
-                push(e, e.v("qout"), load(e.v("rv"), e.v("fret"), e.v("rp"))),
-                push(e, e.v("qout"), ret_i(e.opt_some(lval_t, li._lval_new(e, e.v("fret"), e.v("rv"))))),
+        builder.let("qout", li._insts_new(builder)),
+        builder.let("qsp", fresh()),
+        push(builder, builder.use("qout"), gep(builder.use("qsp"), builder.string("0"), i32)),
+        builder.let("qst", fresh()),
+        push(builder, builder.use("qout"), load(builder.use("qst"), i32, builder.use("qsp"))),
+        builder.let("qc", fresh()),
+        push(
+            builder,
+            builder.use("qout"),
+            cmp_eq(builder.use("qc"), lvi32(builder.use("qst")), lvi32(builder.string(STATE_DONE))),
+        ),
+        builder.let("lq", fresh_label()),
+        builder.let("lqt", fresh_label()),
+        push(builder, builder.use("qout"), condbr(lvi1(builder.use("qc")), builder.use("lq"), builder.use("lqt"))),
+        push(builder, builder.use("qout"), label(builder.use("lqt"))),
+        push(builder, builder.use("qout"), trap()),
+        push(builder, builder.use("qout"), label(builder.use("lq"))),
+        push(builder, builder.use("qout"), store(lvi32(builder.string(STATE_GONE)), builder.use("qsp"))),
+        builder.if_else(
+            builder.use("is_void"),
+            push(builder, builder.use("qout"), ret_void()),
+            builder.sequence(
+                builder.let("rp", fresh()),
+                push(
+                    builder,
+                    builder.use("qout"),
+                    gep(builder.use("rp"), to_string(builder, cnt("ridx")), builder.use("fret")),
+                ),
+                builder.let("rv", fresh()),
+                push(builder, builder.use("qout"), load(builder.use("rv"), builder.use("fret"), builder.use("rp"))),
+                push(
+                    builder,
+                    builder.use("qout"),
+                    ret_i(builder.option_some(lval_t, li._lval_new(builder, builder.use("fret"), builder.use("rv")))),
+                ),
             ),
         ),
         define(
-            e.cat(e.v("fname"), e.s(".result")),
-            e.v("fret"),
-            e.list_new(str_(e), e.s("ptr " + FRAME)),
-            e.v("qout"),
-            e.list_new(lt(e, "lalloca")),
+            builder.concatenate(builder.use("fname"), builder.string(".result")),
+            builder.use("fret"),
+            builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
+            builder.use("qout"),
+            builder.list_new(lowered_object_type(builder, "lalloca")),
         ),
-        e.let("iparams", e.list_new(ty(e), e.v("fr_ptr_t"))),
-        e.foreach(e.v("ptypes"), "pt", push(e, e.v("iparams"), e.v("pt"))),
-        e.let("init_ft", fn_t(e, e.v("iparams"), mk_arg(e, "lt_void", e.tup()), e.opt_none(ty(e)))),
+        builder.let("iparams", builder.list_new(eval_type(builder), builder.use("fr_ptr_t"))),
+        builder.foreach(builder.use("ptypes"), "pt", push(builder, builder.use("iparams"), builder.use("pt"))),
+        builder.let(
+            "init_ft",
+            fn_t(
+                builder,
+                builder.use("iparams"),
+                construct_with(builder, "lt_void", builder.tuple()),
+                builder.option_none(eval_type(builder)),
+            ),
+        ),
         # new: a frame by value, `init`ed from the parameters in a stack frame of its own (a frame never resumed
         # moves freely: it holds the parameters and the state 0, nothing addressing itself).
-        e.let("nout", li._insts_new(e)),
-        e.let("nargs", e.list_new(lval_t, li._lval_new(e, e.v("fr_ptr_t"), e.s(NEW_FRAME)))),
-        count_let(e, "ni"),
-        e.foreach(
-            e.v("ptypes"),
+        builder.let("nout", li._insts_new(builder)),
+        builder.let(
+            "nargs", builder.list_new(lval_t, li._lval_new(builder, builder.use("fr_ptr_t"), builder.string(NEW_FRAME)))
+        ),
+        count_let(builder, "ni"),
+        builder.foreach(
+            builder.use("ptypes"),
             "pt2",
-            e.seq(
-                push(e, e.v("nargs"), li._lval_new(e, e.v("pt2"), e.cat(e.s("%a"), to_str(e, e.fld(e.v("ni"), "v"))))),
-                e.incr(e.fld(e.v("ni"), "v")),
+            builder.sequence(
+                push(
+                    builder,
+                    builder.use("nargs"),
+                    li._lval_new(
+                        builder,
+                        builder.use("pt2"),
+                        builder.concatenate(
+                            builder.string("%a"), to_string(builder, builder.field(builder.use("ni"), "v"))
+                        ),
+                    ),
+                ),
+                builder.increment(builder.field(builder.use("ni"), "v")),
             ),
         ),
         push(
-            e,
-            e.v("nout"),
+            builder,
+            builder.use("nout"),
             li._inst(
-                e,
+                builder,
                 loc_,
                 "call",
-                p("res", e.opt_none(lval_t)),
-                p("fn", li._lval_new(e, e.v("init_ft"), e.cat(e.s("@"), e.v("fname"), e.s(".init")))),
-                p("args", e.v("nargs")),
+                entry("res", builder.option_none(lval_t)),
+                entry(
+                    "fn",
+                    li._lval_new(
+                        builder,
+                        builder.use("init_ft"),
+                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".init")),
+                    ),
+                ),
+                entry("args", builder.use("nargs")),
             ),
         ),
-        e.let("nv", fresh()),
-        push(e, e.v("nout"), load(e.v("nv"), e.v("frame_t"), e.s(NEW_FRAME))),
-        push(e, e.v("nout"), ret_i(e.opt_some(lval_t, li._lval_new(e, e.v("frame_t"), e.v("nv"))))),
-        define(
-            e.cat(e.v("fname"), e.s(".new")),
-            e.v("frame_t"),
-            e.v("sig"),
-            e.v("nout"),
-            e.list_new(lt(e, "lalloca"), mk(e, "lalloca", p("name", e.s(NEW_FRAME)), p("ty", e.v("frame_t")))),
+        builder.let("nv", fresh()),
+        push(builder, builder.use("nout"), load(builder.use("nv"), builder.use("frame_t"), builder.string(NEW_FRAME))),
+        push(
+            builder,
+            builder.use("nout"),
+            ret_i(builder.option_some(lval_t, li._lval_new(builder, builder.use("frame_t"), builder.use("nv")))),
         ),
-        e.ret(
-            e.eresult_ok(
+        define(
+            builder.concatenate(builder.use("fname"), builder.string(".new")),
+            builder.use("frame_t"),
+            builder.use("sig"),
+            builder.use("nout"),
+            builder.list_new(
+                lowered_object_type(builder, "lalloca"),
+                construct(
+                    builder, "lalloca", entry("name", builder.string(NEW_FRAME)), entry("ty", builder.use("frame_t"))
+                ),
+            ),
+        ),
+        builder.return_(
+            builder.eresult_ok(
                 rt,
-                e.rec(
-                    p("frame_t", e.v("frame_t")),
-                    p("init", e.cat(e.s("@"), e.v("fname"), e.s(".init"))),
-                    p("resume", e.cat(e.s("@"), e.v("fname"), e.s(".resume"))),
-                    p("destroy", e.cat(e.s("@"), e.v("fname"), e.s(".destroy"))),
-                    p("result", e.cat(e.s("@"), e.v("fname"), e.s(".result"))),
-                    p("init_t", e.v("init_ft")),
-                    p("resume_t", e.v("resume_t")),
-                    p(
-                        "destroy_t",
-                        fn_t(e, e.list_new(ty(e), e.v("fr_ptr_t")), mk_arg(e, "lt_void", e.tup()), e.opt_none(ty(e))),
+                builder.record(
+                    entry("frame_t", builder.use("frame_t")),
+                    entry(
+                        "init", builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".init"))
                     ),
-                    p("result_t", fn_t(e, e.list_new(ty(e), e.v("fr_ptr_t")), e.v("fret"), e.opt_none(ty(e)))),
-                    p("new", e.cat(e.s("@"), e.v("fname"), e.s(".new"))),
-                    p("new_t", fn_t(e, e.v("ptypes"), e.v("frame_t"), e.opt_none(ty(e)))),
-                    p("throws", e.fld(e.v("throws"), "is_some")),
-                    p("returns", e.not_(e.v("is_void"))),
+                    entry(
+                        "resume",
+                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".resume")),
+                    ),
+                    entry(
+                        "destroy",
+                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".destroy")),
+                    ),
+                    entry(
+                        "result",
+                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".result")),
+                    ),
+                    entry("init_t", builder.use("init_ft")),
+                    entry("resume_t", builder.use("resume_t")),
+                    entry(
+                        "destroy_t",
+                        fn_t(
+                            builder,
+                            builder.list_new(eval_type(builder), builder.use("fr_ptr_t")),
+                            construct_with(builder, "lt_void", builder.tuple()),
+                            builder.option_none(eval_type(builder)),
+                        ),
+                    ),
+                    entry(
+                        "result_t",
+                        fn_t(
+                            builder,
+                            builder.list_new(eval_type(builder), builder.use("fr_ptr_t")),
+                            builder.use("fret"),
+                            builder.option_none(eval_type(builder)),
+                        ),
+                    ),
+                    entry(
+                        "new", builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".new"))
+                    ),
+                    entry(
+                        "new_t",
+                        fn_t(
+                            builder,
+                            builder.use("ptypes"),
+                            builder.use("frame_t"),
+                            builder.option_none(eval_type(builder)),
+                        ),
+                    ),
+                    entry("throws", builder.field(builder.use("throws"), "is_some")),
+                    entry("returns", builder.not_(builder.use("is_void"))),
                 ),
             )
         ),
@@ -1808,21 +2398,21 @@ DEP_PARTS = ["init", "resume", "destroy", "result", "new"]
 CHECKED_PARTS = ["init", "new"]
 
 
-def co_result_t(e):
+def co_result_t(builder):
     """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
     throws and returns, where its body is."""
-    return e.rec(
-        p("frame_t", ty(e)),
-        *[p(part, e.mb.eval_value()) for part in DEP_PARTS],
-        p("await", e.mb.eval_value()),
-        p("call", e.mb.eval_value()),
-        p("throws", bool_t(e)),
-        p("returns", bool_t(e)),
-        p("loc", target_mb.loc_t(e)),
+    return builder.record(
+        entry("frame_t", eval_type(builder)),
+        *[entry(part, builder.module_builder.eval_value()) for part in DEP_PARTS],
+        entry("await", builder.module_builder.eval_value()),
+        entry("call", builder.module_builder.eval_value()),
+        entry("throws", bool_type(builder)),
+        entry("returns", bool_type(builder)),
+        entry("loc", target_mb.loc_type(builder)),
     )
 
 
-def dep_defs(e, x):
+def dep_defs(builder, x):
     """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
     library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
     into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
@@ -1831,26 +2421,26 @@ def dep_defs(e, x):
     await, a frame allocation) links that unit and, through its needs, the frame type. The result is `coro_fn`'s
     record (`co_result_t`); the body's compile errors are the module's (`fn_module_throws`)."""
     li._fn_def(
-        e,
+        builder,
         x,
         "c_coro_dep",
-        e.rec(
-            p("name", str_(e)),
-            p("params", e.list_type(str_(e))),
-            p("ty", ty(e)),
-            p("body", e.mb.types_expr()),
-            p("sip", t(e, "lcell")),
-            p("fails", t(e, "lfails")),
+        builder.record(
+            entry("name", string_type(builder)),
+            entry("params", builder.list_type(string_type(builder))),
+            entry("ty", eval_type(builder)),
+            entry("body", builder.module_builder.types_expr()),
+            entry("sip", object_type(builder, "lcell")),
+            entry("fails", object_type(builder, "lfails")),
         ),
-        co_result_t(e),
+        co_result_t(builder),
     )
-    target_mb.fn_module_throws(e, "c_coro_dep")
+    target_mb.function_module_throws(builder, "c_coro_dep")
 
     def part_sym(part):
-        return e.cat(e.v("sym"), e.s("." + part))
+        return builder.concatenate(builder.use("sym"), builder.string("." + part))
 
     def part_name(part):
-        return e.cat(a(e, "name"), e.s("." + part))
+        return builder.concatenate(argument(builder, "name"), builder.string("." + part))
 
     def dep_of(part, params):
         """Statements binding `d_<part>` to the dependency type over the unit `<sym>.<part>` and `v_<part>` to its
@@ -1858,205 +2448,261 @@ def dep_defs(e, x):
         cid = "cid_" + part
         cell = "cell_" + part
         return [
-            e.let(cid, target_mb.fresh_unique(e)),
-            e.let(cell, target_mb.cell_new(e, "lcell", e.v(cid), part_name(part))),
-            e.foreach(
-                e.v("fs"),
+            builder.let(cid, target_mb.fresh_unique(builder)),
+            builder.let(cell, target_mb.cell_new(builder, "lcell", builder.use(cid), part_name(part))),
+            builder.foreach(
+                builder.use("fs"),
                 "u_" + part,
-                e.if_else(
-                    e.eq(e.call_m(e.v("u_" + part), "sym", e.tup()), part_sym(part)),
-                    e.seq(e.call_m(e.v(cell), "set_unit", target_mb.obj_value(e, "lfunc", e.v("u_" + part))), e.seq()),
-                    e.seq(),
+                builder.if_else(
+                    builder.equal(
+                        builder.call_method(builder.use("u_" + part), "sym", builder.tuple()), part_sym(part)
+                    ),
+                    builder.sequence(
+                        builder.call_method(
+                            builder.use(cell),
+                            "set_unit",
+                            target_mb.object_value(builder, "lfunc", builder.use("u_" + part)),
+                        ),
+                        builder.sequence(),
+                    ),
+                    builder.sequence(),
                 ),
             ),
-            e.let(
+            builder.let(
                 "d_" + part,
-                mk(
-                    e,
+                construct(
+                    builder,
                     "lfdep",
-                    p("id", e.v(cid)),
-                    p("name", part_name(part)),
-                    p("sym", part_sym(part)),
-                    p("params", params),
-                    p("ty", e.fld(e.v("r"), part + "_t")),
-                    p("strict", e.b(False)),
-                    p("cell", e.v(cell)),
-                    p("sip", a(e, "sip")),
-                    p("fails", a(e, "fails")),
+                    entry("id", builder.use(cid)),
+                    entry("name", part_name(part)),
+                    entry("sym", part_sym(part)),
+                    entry("params", params),
+                    entry("ty", builder.field(builder.use("r"), part + "_t")),
+                    entry("strict", builder.boolean(False)),
+                    entry("cell", builder.use(cell)),
+                    entry("sip", argument(builder, "sip")),
+                    entry("fails", argument(builder, "fails")),
                 ),
             ),
-            e.let("v_" + part, lower_wrap(e, e.v("d_" + part))),
+            builder.let("v_" + part, lower_wrapper(builder, builder.use("d_" + part))),
         ]
 
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "c_coro_dep",
         body(
-            e,
-            e.let("fid", target_mb.fresh_unique(e)),
-            *li._mod_new_stmts(e, e.v("fid"), a(e, "sip")),
-            e.let("sym", target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
-            e.let(
+            builder,
+            builder.let("fid", target_mb.fresh_unique(builder)),
+            *li._mod_new_stmts(builder, builder.use("fid"), argument(builder, "sip")),
+            builder.let("sym", target_mb.symbol_of(builder, argument(builder, "name"), builder.use("fid"))),
+            builder.let(
                 "r",
                 module_must(
-                    e,
-                    e.call_m(
-                        e.v("m"),
+                    builder,
+                    builder.call_method(
+                        builder.use("m"),
                         "coro_at",
-                        e.rec(p("sym", e.v("sym")), *[p(f, a(e, f)) for f in ["name", "params", "ty", "body"]]),
+                        builder.record(
+                            entry("sym", builder.use("sym")),
+                            *[entry(f, argument(builder, f)) for f in ["name", "params", "ty", "body"]],
+                        ),
                     ),
                 ),
             ),
-            e.let("fs", e.call_m(e.v("m"), "funcs", e.tup())),
-            e.if_only(
-                e.not_(e.eq(e.fld(e.v("fs"), "len"), e.int_of(len(DEP_PARTS)))),
-                e.mb.panic(e.s("c_coro_dep: a coroutine's builder holds its five units")),
+            builder.let("fs", builder.call_method(builder.use("m"), "funcs", builder.tuple())),
+            builder.if_only(
+                builder.not_(builder.equal(builder.field(builder.use("fs"), "len"), builder.int_of(len(DEP_PARTS)))),
+                builder.module_builder.panic(builder.string("c_coro_dep: a coroutine's builder holds its five units")),
             ),
-            e.let("fr_params", e.list_new(str_(e), e.s("fr"))),
-            e.let("init_params", e.list_new(str_(e), e.s("fr"))),
-            e.foreach(a(e, "params"), "pn", push(e, e.v("init_params"), e.v("pn"))),
-            *dep_of("init", e.v("init_params")),
-            *dep_of("resume", e.v("fr_params")),
-            *dep_of("destroy", e.v("fr_params")),
-            *dep_of("result", e.v("fr_params")),
-            *dep_of("new", a(e, "params")),
-            e.ret(
-                e.rec(
-                    p("frame_t", e.fld(e.v("r"), "frame_t")),
+            builder.let("fr_params", builder.list_new(string_type(builder), builder.string("fr"))),
+            builder.let("init_params", builder.list_new(string_type(builder), builder.string("fr"))),
+            builder.foreach(
+                argument(builder, "params"), "pn", push(builder, builder.use("init_params"), builder.use("pn"))
+            ),
+            *dep_of("init", builder.use("init_params")),
+            *dep_of("resume", builder.use("fr_params")),
+            *dep_of("destroy", builder.use("fr_params")),
+            *dep_of("result", builder.use("fr_params")),
+            *dep_of("new", argument(builder, "params")),
+            builder.return_(
+                builder.record(
+                    entry("frame_t", builder.field(builder.use("r"), "frame_t")),
                     *[
                         (
-                            p(part, lower_wrap(e, mk(e, "lco_in_t", p("fn", e.v("d_" + part)))))
+                            entry(
+                                part,
+                                lower_wrapper(
+                                    builder, construct(builder, "lco_in_t", entry("fn", builder.use("d_" + part)))
+                                ),
+                            )
                             if part in CHECKED_PARTS
-                            else p(part, e.v("v_" + part))
+                            else entry(part, builder.use("v_" + part))
                         )
                         for part in DEP_PARTS
                     ],
-                    p(
+                    entry(
                         "await",
-                        lower_wrap(e, mk(e, "lawait_t", p("resume", e.v("d_resume")), p("result", e.v("d_result")))),
-                    ),
-                    p(
-                        "call",
-                        lower_wrap(
-                            e,
-                            mk(
-                                e,
-                                "lcall_t",
-                                p("new", e.v("d_new")),
-                                p("resume", e.v("d_resume")),
-                                p("result", e.v("d_result")),
-                                p("destroy", e.v("d_destroy")),
+                        lower_wrapper(
+                            builder,
+                            construct(
+                                builder,
+                                "lawait_t",
+                                entry("resume", builder.use("d_resume")),
+                                entry("result", builder.use("d_result")),
                             ),
                         ),
                     ),
-                    p("throws", e.fld(e.v("r"), "throws")),
-                    p("returns", e.fld(e.v("r"), "returns")),
-                    p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
+                    entry(
+                        "call",
+                        lower_wrapper(
+                            builder,
+                            construct(
+                                builder,
+                                "lcall_t",
+                                entry("new", builder.use("d_new")),
+                                entry("resume", builder.use("d_resume")),
+                                entry("result", builder.use("d_result")),
+                                entry("destroy", builder.use("d_destroy")),
+                            ),
+                        ),
+                    ),
+                    entry("throws", builder.field(builder.use("r"), "throws")),
+                    entry("returns", builder.field(builder.use("r"), "returns")),
+                    entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
                 )
             ),
         ),
     )
 
 
-def y_defs(e, y, exported, mod_t):
+def y_defs(builder, y, exported, mod_t):
     """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
     await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
     bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is where
     its body is (what a library checking a coroutine it takes reports errors at)."""
     exported.append("suspend")
-    y.append(e.let("suspend", lower_wrap(e, lty(e, "lsuspend_t", e.tup()))))
-    target_mb.fn_def(
-        e,
+    y.append(
+        builder.let("suspend", lower_wrapper(builder, lowered_type_instance(builder, "lsuspend_t", builder.tuple())))
+    )
+    target_mb.function_definition(
+        builder,
         y,
         "llvm",
         "coro_fn",
-        e.rec(
-            p("mod", mod_t),
-            p("name", str_(e)),
-            p("params", e.list_type(str_(e))),
-            p("ty", ty(e)),
-            p("body", e.mb.types_expr()),
+        builder.record(
+            entry("mod", mod_t),
+            entry("name", string_type(builder)),
+            entry("params", builder.list_type(string_type(builder))),
+            entry("ty", eval_type(builder)),
+            entry("body", builder.module_builder.types_expr()),
         ),
-        co_result_t(e),
+        co_result_t(builder),
     )
-    fn_module_throws(e, "coro_fn")
+    function_module_throws(builder, "coro_fn")
     exported.append("coro_fn")
-    m = e.v("m")
+    m = builder.use("m")
 
     def global_t(ref, base):
         """Host expression: the global type naming the constant symbol `ref` of `base`."""
-        return e.mb.as_(
-            e.call(e.fld(e.lower_v("k"), "lt_global_new"), e.rec(p("ref", ref), p("base", base), p("mem", e.b(False)))),
-            ty(e),
+        return builder.module_builder.as_(
+            builder.call(
+                builder.field(builder.lower_use("k"), "lt_global_new"),
+                builder.record(entry("ref", ref), entry("base", base), entry("mem", builder.boolean(False))),
+            ),
+            eval_type(builder),
         )
 
     def co_in(fn):
         """Host expression: the checked `new`/`init` over the global `fn` (`lco_in_t`)."""
-        return lower_wrap(e, e.call(e.fld(e.lower_v("k"), "lco_in_t_new"), e.rec(p("fn", e.v(fn)))))
+        return lower_wrapper(
+            builder,
+            builder.call(
+                builder.field(builder.lower_use("k"), "lco_in_t_new"), builder.record(entry("fn", builder.use(fn)))
+            ),
+        )
 
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         y,
         "coro_fn",
         body(
-            e,
-            e.let("m", e.call_m(a(e, "mod"), "m", e.tup())),
+            builder,
+            builder.let("m", builder.call_method(argument(builder, "mod"), "m", builder.tuple())),
             # the coroutine's functions compile into a builder of their own; the units join the module's
-            e.let("cid", e.call(e.eval_builtin("fresh_unique"), e.tup())),
-            e.let("b", e.call_m(m, "child", e.v("cid"))),
-            e.let(
+            builder.let("cid", builder.call(builder.eval_builtin("fresh_unique"), builder.tuple())),
+            builder.let("b", builder.call_method(m, "child", builder.use("cid"))),
+            builder.let(
                 "r",
                 module_must(
-                    e,
-                    e.call_m(
-                        e.v("b"),
+                    builder,
+                    builder.call_method(
+                        builder.use("b"),
                         "coro_at",
-                        e.rec(
-                            p("sym", e.call_m(e.v("b"), "mint", a(e, "name"))),
-                            *[p(f, a(e, f)) for f in ["name", "params", "ty", "body"]],
+                        builder.record(
+                            entry("sym", builder.call_method(builder.use("b"), "mint", argument(builder, "name"))),
+                            *[entry(f, argument(builder, f)) for f in ["name", "params", "ty", "body"]],
                         ),
                     ),
                 ),
             ),
-            e.foreach(e.call_m(e.v("b"), "funcs", e.tup()), "u0", e.push(e.call_m(m, "funcs", e.tup()), e.v("u0"))),
-            e.let("init_g", global_t(e.fld(e.v("r"), "init"), e.fld(e.v("r"), "init_t"))),
-            e.let("resume_g", global_t(e.fld(e.v("r"), "resume"), e.fld(e.v("r"), "resume_t"))),
-            e.let("destroy_g", global_t(e.fld(e.v("r"), "destroy"), e.fld(e.v("r"), "destroy_t"))),
-            e.let("result_g", global_t(e.fld(e.v("r"), "result"), e.fld(e.v("r"), "result_t"))),
-            e.let("new_g", global_t(e.fld(e.v("r"), "new"), e.fld(e.v("r"), "new_t"))),
-            e.ret(
-                e.rec(
-                    p("frame_t", e.fld(e.v("r"), "frame_t")),
-                    p("init", co_in("init_g")),
-                    p("resume", e.call(e.mb.eval_lower_empty(), e.v("resume_g"))),
-                    p("destroy", e.call(e.mb.eval_lower_empty(), e.v("destroy_g"))),
-                    p("result", e.call(e.mb.eval_lower_empty(), e.v("result_g"))),
-                    p("new", co_in("new_g")),
-                    p("throws", e.fld(e.v("r"), "throws")),
-                    p("returns", e.fld(e.v("r"), "returns")),
-                    p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
-                    p(
+            builder.foreach(
+                builder.call_method(builder.use("b"), "funcs", builder.tuple()),
+                "u0",
+                builder.push(builder.call_method(m, "funcs", builder.tuple()), builder.use("u0")),
+            ),
+            builder.let(
+                "init_g", global_t(builder.field(builder.use("r"), "init"), builder.field(builder.use("r"), "init_t"))
+            ),
+            builder.let(
+                "resume_g",
+                global_t(builder.field(builder.use("r"), "resume"), builder.field(builder.use("r"), "resume_t")),
+            ),
+            builder.let(
+                "destroy_g",
+                global_t(builder.field(builder.use("r"), "destroy"), builder.field(builder.use("r"), "destroy_t")),
+            ),
+            builder.let(
+                "result_g",
+                global_t(builder.field(builder.use("r"), "result"), builder.field(builder.use("r"), "result_t")),
+            ),
+            builder.let(
+                "new_g", global_t(builder.field(builder.use("r"), "new"), builder.field(builder.use("r"), "new_t"))
+            ),
+            builder.return_(
+                builder.record(
+                    entry("frame_t", builder.field(builder.use("r"), "frame_t")),
+                    entry("init", co_in("init_g")),
+                    entry("resume", builder.call(builder.module_builder.eval_lower_empty(), builder.use("resume_g"))),
+                    entry("destroy", builder.call(builder.module_builder.eval_lower_empty(), builder.use("destroy_g"))),
+                    entry("result", builder.call(builder.module_builder.eval_lower_empty(), builder.use("result_g"))),
+                    entry("new", co_in("new_g")),
+                    entry("throws", builder.field(builder.use("r"), "throws")),
+                    entry("returns", builder.field(builder.use("r"), "returns")),
+                    entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
+                    entry(
                         "await",
-                        lower_wrap(
-                            e,
-                            e.call(
-                                e.fld(e.lower_v("k"), "lawait_t_new"),
-                                e.rec(p("resume", e.v("resume_g")), p("result", e.v("result_g"))),
+                        lower_wrapper(
+                            builder,
+                            builder.call(
+                                builder.field(builder.lower_use("k"), "lawait_t_new"),
+                                builder.record(
+                                    entry("resume", builder.use("resume_g")), entry("result", builder.use("result_g"))
+                                ),
                             ),
                         ),
                     ),
-                    p(
+                    entry(
                         "call",
-                        lower_wrap(
-                            e,
-                            e.call(
-                                e.fld(e.lower_v("k"), "lcall_t_new"),
-                                e.rec(
-                                    p("new", e.v("new_g")),
-                                    p("resume", e.v("resume_g")),
-                                    p("result", e.v("result_g")),
-                                    p("destroy", e.v("destroy_g")),
+                        lower_wrapper(
+                            builder,
+                            builder.call(
+                                builder.field(builder.lower_use("k"), "lcall_t_new"),
+                                builder.record(
+                                    entry("new", builder.use("new_g")),
+                                    entry("resume", builder.use("resume_g")),
+                                    entry("result", builder.use("result_g")),
+                                    entry("destroy", builder.use("destroy_g")),
                                 ),
                             ),
                         ),

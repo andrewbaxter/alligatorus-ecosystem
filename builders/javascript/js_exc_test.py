@@ -9,73 +9,78 @@ from .. import target_mb as tm
 from .js import fn_t
 
 
-def _jsf(e, name):
-    return e.fld(e.v("js"), name)
+def _jsf(builder, name):
+    return builder.field(builder.use("js"), name)
 
 
-def _def(e, kind, *fields):
-    return e.call(_jsf(e, kind), e.rec(*fields))
+def _def(builder, kind, *fields):
+    return builder.call(_jsf(builder, kind), builder.record(*fields))
 
 
-def _fn(e, params, ret, throws=None):
-    return fn_t(e, e.v("js"), params, ret, throws)
+def _fn(builder, params, ret, throws=None):
+    return fn_t(builder, builder.use("js"), params, ret, throws)
 
 
-def _s(e, text):
-    return e.mb.as_(e.s(text), e.lower(_jsf(e, "string")))
+def _s(builder, text):
+    return builder.module_builder.as_(builder.string(text), builder.lower(_jsf(builder, "string")))
 
 
-def _log(e, text):
-    return e.call(e.lower(e.v("log")), text)
+def _log(builder, text):
+    return builder.call(builder.lower(builder.use("log")), text)
 
 
-def _num(e, n):
-    return e.call(e.lower(e.v("str")), n)
+def _num(builder, n):
+    return builder.call(builder.lower(builder.use("str")), n)
 
 
-def _try(e, body, name, exc_t, catch_body, finally_=None):
-    return e.mb.try_catch_finally(body, (name, exc_t, catch_body), finally_)
+def _try(builder, body, name, exc_t, catch_body, finally_=None):
+    return builder.module_builder.try_catch_finally(body, (name, exc_t, catch_body), finally_)
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
-    top.append(e.let("m", e.call(_jsf(e, "new"), e.tup())))
-    number, string, void = _jsf(e, "number"), _jsf(e, "string"), _jsf(e, "void")
-    top.append(e.let("syntax_t", _def(e, "object", e.p("name", e.s("SyntaxError")))))
+    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("m", builder.call(_jsf(builder, "new"), builder.tuple())))
+    number, string, void = _jsf(builder, "number"), _jsf(builder, "string"), _jsf(builder, "void")
+    top.append(builder.let("syntax_t", _def(builder, "object", builder.entry("name", builder.string("SyntaxError")))))
     top.append(
         _def(
-            e,
+            builder,
             "members",
-            e.p("object", e.v("syntax_t")),
-            e.p("fields", e.rec(e.p("name", string))),
-            e.p("methods", e.rec()),
+            builder.entry("object", builder.use("syntax_t")),
+            builder.entry("fields", builder.record(builder.entry("name", string))),
+            builder.entry("methods", builder.record()),
         )
     )
-    top.append(e.let("parsed_t", _def(e, "object", e.p("name", e.s("Parsed")))))
+    top.append(builder.let("parsed_t", _def(builder, "object", builder.entry("name", builder.string("Parsed")))))
     for name, js_name, ty_ in [
-        ("log", "console.log", _fn(e, [string], void)),
-        ("str", "String", _fn(e, [number], string)),
-        ("parse", "JSON.parse", _fn(e, [string], e.v("parsed_t"), e.v("syntax_t"))),
+        ("log", "console.log", _fn(builder, [string], void)),
+        ("str", "String", _fn(builder, [number], string)),
+        ("parse", "JSON.parse", _fn(builder, [string], builder.use("parsed_t"), builder.use("syntax_t"))),
     ]:
-        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
+        top.append(
+            builder.let(
+                name,
+                _def(builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", ty_)),
+            )
+        )
     # The owned number logs itself when destroyed: the destroy body calls the declared host functions.
     top.append(
-        e.let(
+        builder.let(
             "owned_r",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    e.p("under", number),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", number),
+                    builder.entry(
                         "destroy",
-                        e.stage(
-                            e.call(
-                                e.lower(e.v("log")),
-                                e.mb.operator_add(
-                                    e.mb.as_(e.s("drop "), e.lower(string)),
-                                    e.call(e.lower(e.v("str")), e.v("self")),
+                        builder.stage(
+                            builder.call(
+                                builder.lower(builder.use("log")),
+                                builder.module_builder.operator_add(
+                                    builder.module_builder.as_(builder.string("drop "), builder.lower(string)),
+                                    builder.call(builder.lower(builder.use("str")), builder.use("self")),
                                 ),
                             )
                         ),
@@ -84,35 +89,35 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("own_n", e.fld(e.v("owned_r"), "own")))
+    top.append(builder.let("own_n", builder.field(builder.use("owned_r"), "own")))
     # `check(n)` returns `n`, or throws `big <n>` when `n` is over 2.
     top.append(
-        e.let(
+        builder.let(
             "check",
             _def(
-                e,
+                builder,
                 "func_fn",
-                e.p("mod", e.v("m")),
-                e.p("name", e.s("check")),
-                e.p("params", e.tup(e.s("n"))),
-                e.p("ty", _fn(e, [number], number, string)),
-                e.p(
+                builder.entry("mod", builder.use("m")),
+                builder.entry("name", builder.string("check")),
+                builder.entry("params", builder.tuple(builder.string("n"))),
+                builder.entry("ty", _fn(builder, [number], number, string)),
+                builder.entry(
                     "body",
-                    e.stage(
-                        e.mb.labeled(
+                    builder.stage(
+                        builder.module_builder.labeled(
                             "f",
-                            e.seq(
-                                e.if_only(
-                                    e.mb.operator_gt(e.v("n"), e.n(2)),
-                                    e.call(
-                                        e.lower(_jsf(e, "throw")),
-                                        e.mb.operator_add(
-                                            _s(e, "big "),
-                                            e.call(e.lower(e.v("str")), e.v("n")),
+                            builder.sequence(
+                                builder.if_only(
+                                    builder.module_builder.operator_gt(builder.use("n"), builder.number(2)),
+                                    builder.call(
+                                        builder.lower(_jsf(builder, "throw")),
+                                        builder.module_builder.operator_add(
+                                            _s(builder, "big "),
+                                            builder.call(builder.lower(builder.use("str")), builder.use("n")),
                                         ),
                                     ),
                                 ),
-                                e.mb.return_to("f", e.v("n")),
+                                builder.module_builder.return_to("f", builder.use("n")),
                             ),
                         )
                     ),
@@ -120,76 +125,100 @@ def module(e):
             ),
         )
     )
-    string_s = e.lower(string)
-    check = e.lower(e.v("check"))
-    staged = e.seq(
+    string_s = builder.lower(string)
+    check = builder.lower(builder.use("check"))
+    staged = builder.sequence(
         _try(
-            e,
-            e.seq(
-                _log(e, e.mb.operator_add(_s(e, "ok "), _num(e, e.call(check, e.n(1))))),
-                _log(e, _num(e, e.call(check, e.n(5)))),
-            ),
-            "err",
-            string_s,
-            _log(e, e.mb.operator_add(_s(e, "caught "), e.v("err"))),
-            _log(e, _s(e, "finally")),
-        ),
-        _try(
-            e,
-            e.seq(e.call(e.lower(e.v("parse")), _s(e, "{bad")), e.seq()),
-            "err",
-            e.lower(e.v("syntax_t")),
-            _log(e, e.mb.operator_add(_s(e, "parse "), e.fld(e.v("err"), "name"))),
-        ),
-        _try(
-            e,
-            e.seq(
-                e.let(
-                    "o",
-                    e.mb.as_(e.mb.as_(e.n(7), e.lower(number)), e.lower(e.v("own_n"))),
+            builder,
+            builder.sequence(
+                _log(
+                    builder,
+                    builder.module_builder.operator_add(
+                        _s(builder, "ok "), _num(builder, builder.call(check, builder.number(1)))
+                    ),
                 ),
-                _log(e, _num(e, e.call(check, e.n(9)))),
+                _log(builder, _num(builder, builder.call(check, builder.number(5)))),
             ),
             "err",
             string_s,
-            _log(e, e.mb.operator_add(_s(e, "caught "), e.v("err"))),
+            _log(builder, builder.module_builder.operator_add(_s(builder, "caught "), builder.use("err"))),
+            _log(builder, _s(builder, "finally")),
         ),
-        e.let(
+        _try(
+            builder,
+            builder.sequence(
+                builder.call(builder.lower(builder.use("parse")), _s(builder, "{bad")), builder.sequence()
+            ),
+            "err",
+            builder.lower(builder.use("syntax_t")),
+            _log(
+                builder,
+                builder.module_builder.operator_add(_s(builder, "parse "), builder.field(builder.use("err"), "name")),
+            ),
+        ),
+        _try(
+            builder,
+            builder.sequence(
+                builder.let(
+                    "o",
+                    builder.module_builder.as_(
+                        builder.module_builder.as_(builder.number(7), builder.lower(number)),
+                        builder.lower(builder.use("own_n")),
+                    ),
+                ),
+                _log(builder, _num(builder, builder.call(check, builder.number(9)))),
+            ),
+            "err",
+            string_s,
+            _log(builder, builder.module_builder.operator_add(_s(builder, "caught "), builder.use("err"))),
+        ),
+        builder.let(
             "v",
             _try(
-                e,
-                e.call(check, e.n(1)),
+                builder,
+                builder.call(check, builder.number(1)),
                 "err",
                 string_s,
-                e.mb.as_(e.n(0), e.lower(number)),
+                builder.module_builder.as_(builder.number(0), builder.lower(number)),
             ),
         ),
-        _log(e, e.mb.operator_add(_s(e, "v "), _num(e, e.v("v")))),
+        _log(builder, builder.module_builder.operator_add(_s(builder, "v "), _num(builder, builder.use("v")))),
         # the panic's `try` has a throw site (`check(1)`, which does not throw at runtime) so its catch is reachable
         # as an exception handler; the panic itself is not an exception and escapes it
         _try(
-            e,
-            e.seq(e.call(check, e.n(1)), e.call(e.lower(_jsf(e, "panic")), _s(e, "boom"))),
+            builder,
+            builder.sequence(
+                builder.call(check, builder.number(1)),
+                builder.call(builder.lower(_jsf(builder, "panic")), _s(builder, "boom")),
+            ),
             "err",
             string_s,
-            _log(e, e.mb.operator_add(_s(e, "caught "), e.v("err"))),
+            _log(builder, builder.module_builder.operator_add(_s(builder, "caught "), builder.use("err"))),
         ),
     )
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
+    top.append(tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(staged))))
     top.append(
-        e.let(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                ),
+            ),
         )
     )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("dir"),
-                e.map_new(
-                    e.mb.types_string(),
-                    e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("dir"),
+                builder.map_new(
+                    builder.module_builder.types_string(),
+                    builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte()),
+                    builder.entry(
+                        "main.js",
+                        builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("out"), "js")),
+                    ),
                 ),
             )
         )

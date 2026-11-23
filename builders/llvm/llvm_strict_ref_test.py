@@ -11,67 +11,90 @@ from ..root_mode import APP, root_mode_finish
 DEPS = [("strict_half", "func_dep_strict"), ("plain_half", "func_dep")]
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     top = []
-    llvm_setup(e, top)
-    top.append(e.let("t_f64", e.fld(e.v("llvm"), "f64")))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
+    llvm_setup(builder, top)
+    top.append(builder.let("t_f64", builder.field(builder.use("llvm"), "f64")))
+    top.append(
+        builder.let(
+            "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
+        )
+    )
     for name, params, ret in [("half_fn_t", ["t_f64"], "t_f64"), ("main_fn_t", [], "t_i32")]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "fn"),
+                    builder.record(
+                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in params])),
+                        builder.entry("ret", builder.use(ret)),
+                    ),
                 ),
             )
         )
 
     def lo(name):
-        return e.lower(e.v(name))
+        return builder.lower(builder.use(name))
 
     def lof(base, name):
-        return e.lower(e.fld(e.v(base), name))
+        return builder.lower(builder.field(builder.use(base), name))
 
     def conv(fn, value, to):
-        return e.call(lof("llvm", fn), e.rec(e.p("value", value), e.p("to", to)))
+        return builder.call(lof("llvm", fn), builder.record(builder.entry("value", value), builder.entry("to", to)))
 
     for name, factory in DEPS:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), factory),
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("params", e.tup(e.s("x"))),
-                        e.p("ty", e.v("half_fn_t")),
-                        e.p("body", e.stage(e.seq(e.ret(e.mb.operator_div(e.v("x"), e.n(2)))))),
+                builder.call(
+                    builder.field(builder.use("llvm"), factory),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("params", builder.tuple(builder.string("x"))),
+                        builder.entry("ty", builder.use("half_fn_t")),
+                        builder.entry(
+                            "body",
+                            builder.stage(
+                                builder.sequence(
+                                    builder.return_(
+                                        builder.module_builder.operator_div(builder.use("x"), builder.number(2))
+                                    )
+                                )
+                            ),
+                        ),
                     ),
                 ),
             )
         )
-    check = fails_check(e)
+    check = fails_check(builder)
     checks = []
     for name, _ in DEPS:
         ptr = name + "_p"
-        checks.append(e.let(ptr, conv("fn_to_ptr", lo(name), lo("t_pv"))))
-        called = e.call(conv("ptr_to_fn", e.v(ptr), lo("half_fn_t")), e.mb.as_(e.n(5), lo("t_f64")))
-        checks.append(check(e.eq(called, e.n(2.5))))
-    body = e.seq(e.let("fails", e.mb.as_(e.n(0), lo("t_i32"))), *checks, e.ret(e.v("fails")))
+        checks.append(builder.let(ptr, conv("fn_to_ptr", lo(name), lo("t_pv"))))
+        called = builder.call(
+            conv("ptr_to_fn", builder.use(ptr), lo("half_fn_t")),
+            builder.module_builder.as_(builder.number(5), lo("t_f64")),
+        )
+        checks.append(check(builder.equal(called, builder.number(2.5))))
+    body = builder.sequence(
+        builder.let("fails", builder.module_builder.as_(builder.number(0), lo("t_i32"))),
+        *checks,
+        builder.return_(builder.use("fails"))
+    )
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
     return top

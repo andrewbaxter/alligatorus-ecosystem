@@ -51,9 +51,9 @@ through heap blocks (libc) owned for the call; an allocation that fails traps, a
 make.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..llvm import scratch
-from ..target_mb import TargetLlvm, conv, lib_func_dep
+from ..target_mb import TargetLlvm, convert, library_function_dependency
 from . import sqlite_raw
 
 FILE = "sqlite-3.51.atz"
@@ -69,114 +69,118 @@ BLK_BYTES = 16
 _D = 1
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def _k(e, name):
+def _k(builder, name):
     """The raw layer's constant `name`, in a body."""
-    return e.lower(e.fld(e.v("raw"), name))
+    return builder.lower(builder.field(builder.use("raw"), name))
 
 
-def _x(e, name, *args):
+def _x(builder, name, *args):
     """A call of the raw layer's extern `name` (no argument as `()`, one bare, several as a tuple)."""
-    arg = e.tup(*args) if len(args) != 1 else args[0]
-    return e.call(e.lower(e.fld(e.v("raw"), name)), arg)
+    arg = builder.tuple(*args) if len(args) != 1 else args[0]
+    return builder.call(builder.lower(builder.field(builder.use("raw"), name)), arg)
 
 
 # (binding, destroy body over `self`): the connection and the statement
 _OWNED = [
-    ("db", lambda e: _x(e, "sqlite3_close_v2", e.v("self"))),
-    ("stmt", lambda e: _x(e, "sqlite3_finalize", e.v("self"))),
+    ("db", lambda builder: _x(builder, "sqlite3_close_v2", builder.use("self"))),
+    ("stmt", lambda builder: _x(builder, "sqlite3_finalize", builder.use("self"))),
 ]
 
 
-def _throw(e, value):
-    return e.call(e.lower(e.fld(e.v("lib"), "throw")), value)
+def _throw(builder, value):
+    return builder.call(builder.lower(builder.field(builder.use("lib"), "throw")), value)
 
 
-def _throw_unless(e, rc, code):
+def _throw_unless(builder, rc, code):
     """Throws `rc` (a bound result code) when it is not the result code `code`."""
-    return e.if_only(e.not_(e.eq(e.v(rc), _k(e, code))), _throw(e, e.v(rc)))
-
-
-def _checked(e, call_):
-    """`call_` (a result code), thrown unless it is `result_ok`; a statement."""
-    return e.seq(e.let("rc", call_), _throw_unless(e, "rc", "result_ok"))
-
-
-def _slot_ptr(e, ptr_type, index):
-    """The address of slot `index` of the out-parameter block `blk`, as `ptr_type`."""
-    return e.mb.operator_add(
-        conv(e, _lo(e, "ptr_cast"), e.v("blk_p"), _lo(e, ptr_type)),
-        e.n(index),
+    return builder.if_only(
+        builder.not_(builder.equal(builder.use(rc), _k(builder, code))), _throw(builder, builder.use(rc))
     )
 
 
-def _raw_at(e, ptr_type, index):
+def _checked(builder, call_):
+    """`call_` (a result code), thrown unless it is `result_ok`; a statement."""
+    return builder.sequence(builder.let("rc", call_), _throw_unless(builder, "rc", "result_ok"))
+
+
+def _slot_ptr(builder, ptr_type, index):
+    """The address of slot `index` of the out-parameter block `blk`, as `ptr_type`."""
+    return builder.module_builder.operator_add(
+        convert(builder, _lo(builder, "ptr_cast"), builder.use("blk_p"), _lo(builder, ptr_type)),
+        builder.number(index),
+    )
+
+
+def _raw_at(builder, ptr_type, index):
     """Slot `index` of the out-parameter block `blk` viewed as `ptr_type`: a place."""
-    return e.call(e.fld(_slot_ptr(e, ptr_type, index), "at"), e.n(0))
+    return builder.call(builder.field(_slot_ptr(builder, ptr_type, index), "at"), builder.number(0))
 
 
-def _blk(e):
+def _blk(builder):
     """Statements binding the out-parameter block (two pointer slots) `blk`, a stack local of the call, and its
     address `blk_p`."""
-    return scratch.block(e, "blk", BLK_BYTES)
+    return scratch.block(builder, "blk", BLK_BYTES)
 
 
-def _bytes(e, ptr, length):
-    return e.mb.as_(e.tup(ptr, length), _lo(e, "bytes_of"))
+def _bytes(builder, ptr, length):
+    return builder.module_builder.as_(builder.tuple(ptr, length), _lo(builder, "bytes_of"))
 
 
-def _c_int(e, name, n):
+def _c_int(builder, name, n):
     """Statements binding `name` to the byte count `n` (a `usize`) as the C `int` of `sqlite3_prepare_v2`'s `nByte`:
     the one conversion to C's int, trapping past its range (2147483647)."""
     return [
-        e.if_only(e.mb.operator_gt(n, e.n(2147483647)), _TG.trap(e, _D)),
-        e.let(name, e.call(e.fld(n, "wrap"), _lo(e, "t_i32"))),
+        builder.if_only(builder.module_builder.operator_gt(n, builder.number(2147483647)), _TG.trap(builder, _D)),
+        builder.let(name, builder.call(builder.field(n, "wrap"), _lo(builder, "t_i32"))),
     ]
 
 
-def _c_len(e, n):
+def _c_len(builder, n):
     """The byte count `n` SQLite returned as a C `int` (`sqlite3_column_bytes`: never negative) as a `usize`: the one
     conversion from C's int, lossless there."""
-    return e.call(e.fld(n, "wrap"), _lo(e, "t_usize"))
+    return builder.call(builder.field(n, "wrap"), _lo(builder, "t_usize"))
 
 
-def _u64(e, n):
+def _u64(builder, n):
     """The byte count `n` (a `usize`) as the `sqlite3_uint64` of SQLite's 64-bit length parameters: lossless."""
-    return e.mb.as_(n, _lo(e, "t_u64"))
+    return builder.module_builder.as_(n, _lo(builder, "t_u64"))
 
 
-def _cstr_bytes(e, ptr):
+def _cstr_bytes(builder, ptr):
     """Statements returning the NUL-terminated text at `ptr` (a bound name) as bytes; a null pointer traps."""
     return [
-        e.if_only(e.eq(e.v(ptr), _lo(e, "null_pu8")), _TG.trap(e, _D)),
-        e.ret(_bytes(e, e.v(ptr), e.call(_lo(e, "strlen"), e.v(ptr)))),
+        builder.if_only(builder.equal(builder.use(ptr), _lo(builder, "null_pu8")), _TG.trap(builder, _D)),
+        builder.return_(_bytes(builder, builder.use(ptr), builder.call(_lo(builder, "strlen"), builder.use(ptr)))),
     ]
 
 
-def _column_check(e, count_extern):
+def _column_check(builder, count_extern):
     """Traps unless the column index `i` is under `count_extern(s)` (and not negative)."""
     return [
-        e.let("ncols", _x(e, count_extern, e.v("s"))),
-        e.if_only(e.mb.operator_lt(e.v("i"), e.n(0)), _TG.trap(e, _D)),
-        e.if_only(e.mb.operator_ge(e.v("i"), e.v("ncols")), _TG.trap(e, _D)),
+        builder.let("ncols", _x(builder, count_extern, builder.use("s"))),
+        builder.if_only(builder.module_builder.operator_lt(builder.use("i"), builder.number(0)), _TG.trap(builder, _D)),
+        builder.if_only(
+            builder.module_builder.operator_ge(builder.use("i"), builder.use("ncols")), _TG.trap(builder, _D)
+        ),
     ]
 
 
-def _row_check(e):
+def _row_check(builder):
     """Traps unless a row is ready and the column index `i` is one of its columns (`sqlite3_data_count` is 0 when
     no row is ready)."""
-    return _column_check(e, "sqlite3_data_count")
+    return _column_check(builder, "sqlite3_data_count")
 
 
-def _fns(e):
+def _fns(builder):
     """(name, parameter names, parameter type bindings, result type binding, throws, body)."""
     fns = []
 
     def fn(name, params, types, ret, throws, *stmts):
-        fns.append((name, params, types, ret, throws, e.seq(*stmts)))
+        fns.append((name, params, types, ret, throws, builder.sequence(*stmts)))
 
     fn(
         "open",
@@ -184,14 +188,27 @@ def _fns(e):
         ["bytes", "t_i32"],
         "db",
         True,
-        e.let("pb", e.v("path")),
-        *scratch.cstr_copy(e, "cpath", "pb"),
-        e.if_only(e.not_(e.v("cpath_whole")), _throw(e, e.mb.as_(_k(e, "result_cantopen"), _lo(e, "t_i32")))),
-        *_blk(e),
-        e.let("rc", _x(e, "sqlite3_open_v2", e.v("cpath"), _slot_ptr(e, "t_ppv", 0), e.v("flags"), _lo(e, "null_pu8"))),
-        e.let("h", e.mb.as_(_raw_at(e, "t_ppv", 0), _lo(e, "own_db"))),
-        _throw_unless(e, "rc", "result_ok"),
-        e.ret(e.call(e.fld(e.v("h"), "move"), e.tup())),
+        builder.let("pb", builder.use("path")),
+        *scratch.cstr_copy(builder, "cpath", "pb"),
+        builder.if_only(
+            builder.not_(builder.use("cpath_whole")),
+            _throw(builder, builder.module_builder.as_(_k(builder, "result_cantopen"), _lo(builder, "t_i32"))),
+        ),
+        *_blk(builder),
+        builder.let(
+            "rc",
+            _x(
+                builder,
+                "sqlite3_open_v2",
+                builder.use("cpath"),
+                _slot_ptr(builder, "t_ppv", 0),
+                builder.use("flags"),
+                _lo(builder, "null_pu8"),
+            ),
+        ),
+        builder.let("h", builder.module_builder.as_(_raw_at(builder, "t_ppv", 0), _lo(builder, "own_db"))),
+        _throw_unless(builder, "rc", "result_ok"),
+        builder.return_(builder.call(builder.field(builder.use("h"), "move"), builder.tuple())),
     )
     fn(
         "prepare",
@@ -199,28 +216,28 @@ def _fns(e):
         ["db_ref", "bytes"],
         "stmt",
         True,
-        *_blk(e),
-        e.let("q", e.v("sql")),
-        *_c_int(e, "qn", e.fld(e.v("q"), "len")),
-        e.let(
+        *_blk(builder),
+        builder.let("q", builder.use("sql")),
+        *_c_int(builder, "qn", builder.field(builder.use("q"), "len")),
+        builder.let(
             "rc",
             _x(
-                e,
+                builder,
                 "sqlite3_prepare_v2",
-                e.v("db"),
-                e.fld(e.v("q"), "data"),
-                e.v("qn"),
-                _slot_ptr(e, "t_ppv", 0),
-                _lo(e, "null_ppu8"),
+                builder.use("db"),
+                builder.field(builder.use("q"), "data"),
+                builder.use("qn"),
+                _slot_ptr(builder, "t_ppv", 0),
+                _lo(builder, "null_ppu8"),
             ),
         ),
-        e.let("h", e.mb.as_(_raw_at(e, "t_ppv", 0), _lo(e, "own_stmt"))),
-        _throw_unless(e, "rc", "result_ok"),
-        e.ret(e.call(e.fld(e.v("h"), "move"), e.tup())),
+        builder.let("h", builder.module_builder.as_(_raw_at(builder, "t_ppv", 0), _lo(builder, "own_stmt"))),
+        _throw_unless(builder, "rc", "result_ok"),
+        builder.return_(builder.call(builder.field(builder.use("h"), "move"), builder.tuple())),
     )
 
     def addr(ptr):
-        return conv(e, _lo(e, "ptr_to_int"), ptr, _lo(e, "t_usize"))
+        return convert(builder, _lo(builder, "ptr_to_int"), ptr, _lo(builder, "t_usize"))
 
     fn(
         "exec",
@@ -228,46 +245,58 @@ def _fns(e):
         ["db_ref", "bytes"],
         "t_void",
         True,
-        *_blk(e),
-        e.let("q", e.v("sql")),
-        e.let("at", e.fld(e.v("q"), "data")),
-        e.let("end", e.mb.operator_add(addr(e.v("at")), e.fld(e.v("q"), "len"))),
-        e.mb.labeled(
+        *_blk(builder),
+        builder.let("q", builder.use("sql")),
+        builder.let("at", builder.field(builder.use("q"), "data")),
+        builder.let(
+            "end", builder.module_builder.operator_add(addr(builder.use("at")), builder.field(builder.use("q"), "len"))
+        ),
+        builder.module_builder.labeled(
             "stmts",
-            e.foreach(
-                _TG.loop(e, _D),
+            builder.foreach(
+                _TG.loop(builder, _D),
                 "_",
-                e.seq(
-                    e.let("rest", e.mb.operator_sub(e.v("end"), addr(e.v("at")))),
-                    e.if_only(e.eq(e.v("rest"), e.n(0)), e.mb.return_label("stmts")),
-                    *_c_int(e, "n", e.v("rest")),
-                    e.let(
+                builder.sequence(
+                    builder.let(
+                        "rest", builder.module_builder.operator_sub(builder.use("end"), addr(builder.use("at")))
+                    ),
+                    builder.if_only(
+                        builder.equal(builder.use("rest"), builder.number(0)),
+                        builder.module_builder.return_label("stmts"),
+                    ),
+                    *_c_int(builder, "n", builder.use("rest")),
+                    builder.let(
                         "rc",
                         _x(
-                            e,
+                            builder,
                             "sqlite3_prepare_v2",
-                            e.v("db"),
-                            e.v("at"),
-                            e.v("n"),
-                            _slot_ptr(e, "t_ppv", 0),
-                            _slot_ptr(e, "t_ppu8", 1),
+                            builder.use("db"),
+                            builder.use("at"),
+                            builder.use("n"),
+                            _slot_ptr(builder, "t_ppv", 0),
+                            _slot_ptr(builder, "t_ppu8", 1),
                         ),
                     ),
-                    e.let("h", e.mb.as_(_raw_at(e, "t_ppv", 0), _lo(e, "own_stmt"))),
-                    _throw_unless(e, "rc", "result_ok"),
-                    e.mb.set(e.v("at"), _raw_at(e, "t_ppu8", 1)),
+                    builder.let(
+                        "h", builder.module_builder.as_(_raw_at(builder, "t_ppv", 0), _lo(builder, "own_stmt"))
+                    ),
+                    _throw_unless(builder, "rc", "result_ok"),
+                    builder.module_builder.set(builder.use("at"), _raw_at(builder, "t_ppu8", 1)),
                     # text holding only whitespace or comments prepares no statement
-                    e.if_only(
-                        e.not_(e.eq(_raw_at(e, "t_ppv", 0), _lo(e, "null_pv"))),
-                        e.mb.labeled(
+                    builder.if_only(
+                        builder.not_(builder.equal(_raw_at(builder, "t_ppv", 0), _lo(builder, "null_pv"))),
+                        builder.module_builder.labeled(
                             "rows",
-                            e.foreach(
-                                _TG.loop(e, _D),
+                            builder.foreach(
+                                _TG.loop(builder, _D),
                                 "_",
-                                e.seq(
-                                    e.let("src", _x(e, "sqlite3_step", e.v("h"))),
-                                    e.if_only(e.eq(e.v("src"), _k(e, "result_done")), e.mb.return_label("rows")),
-                                    _throw_unless(e, "src", "result_row"),
+                                builder.sequence(
+                                    builder.let("src", _x(builder, "sqlite3_step", builder.use("h"))),
+                                    builder.if_only(
+                                        builder.equal(builder.use("src"), _k(builder, "result_done")),
+                                        builder.module_builder.return_label("rows"),
+                                    ),
+                                    _throw_unless(builder, "src", "result_row"),
                                 ),
                             ),
                         ),
@@ -282,19 +311,29 @@ def _fns(e):
         ["stmt_mut"],
         "t_i1",
         True,
-        e.let("rc", _x(e, "sqlite3_step", e.v("s"))),
-        e.if_only(e.not_(e.eq(e.v("rc"), _k(e, "result_row"))), _throw_unless(e, "rc", "result_done")),
-        e.ret(e.eq(e.v("rc"), _k(e, "result_row"))),
+        builder.let("rc", _x(builder, "sqlite3_step", builder.use("s"))),
+        builder.if_only(
+            builder.not_(builder.equal(builder.use("rc"), _k(builder, "result_row"))),
+            _throw_unless(builder, "rc", "result_done"),
+        ),
+        builder.return_(builder.equal(builder.use("rc"), _k(builder, "result_row"))),
     )
     for name in ["reset", "clear_bindings"]:
-        fn(name, ["s"], ["stmt_mut"], "t_void", False, e.let("rc", _x(e, "sqlite3_" + name, e.v("s"))))
+        fn(
+            name,
+            ["s"],
+            ["stmt_mut"],
+            "t_void",
+            False,
+            builder.let("rc", _x(builder, "sqlite3_" + name, builder.use("s"))),
+        )
     fn(
         "bind_null",
         ["s", "i"],
         ["stmt_mut", "t_i32"],
         "t_void",
         True,
-        _checked(e, _x(e, "sqlite3_bind_null", e.v("s"), e.v("i"))),
+        _checked(builder, _x(builder, "sqlite3_bind_null", builder.use("s"), builder.use("i"))),
     )
     for name, ty in [("bind_int64", "t_i64"), ("bind_double", "t_f64")]:
         fn(
@@ -303,33 +342,43 @@ def _fns(e):
             ["stmt_mut", "t_i32", ty],
             "t_void",
             True,
-            _checked(e, _x(e, "sqlite3_" + name, e.v("s"), e.v("i"), e.v("v"))),
+            _checked(builder, _x(builder, "sqlite3_" + name, builder.use("s"), builder.use("i"), builder.use("v"))),
         )
-    transient = conv(e, _lo(e, "int_to_ptr"), e.mb.as_(e.n(-1), _lo(e, "t_i64")), _lo(e, "t_pv"))
+    transient = convert(
+        builder,
+        _lo(builder, "int_to_ptr"),
+        builder.module_builder.as_(builder.number(-1), _lo(builder, "t_i64")),
+        _lo(builder, "t_pv"),
+    )
     fn(
         "bind_text",
         ["s", "i", "b"],
         ["stmt_mut", "t_i32", "bytes"],
         "t_void",
         True,
-        e.let("v", e.v("b")),
-        e.let("data", e.fld(e.v("v"), "data")),
+        builder.let("v", builder.use("b")),
+        builder.let("data", builder.field(builder.use("v"), "data")),
         # an empty slice may have no data pointer, which SQLite reads as NULL: the empty text is a constant
-        e.if_only(
-            e.eq(e.fld(e.v("v"), "len"), e.n(0)),
-            e.mb.set(e.v("data"), e.mb.field(e.call(_lo(e, "empty_text"), e.tup()), e.n(0))),
+        builder.if_only(
+            builder.equal(builder.field(builder.use("v"), "len"), builder.number(0)),
+            builder.module_builder.set(
+                builder.use("data"),
+                builder.module_builder.field(
+                    builder.call(_lo(builder, "empty_text"), builder.tuple()), builder.number(0)
+                ),
+            ),
         ),
         _checked(
-            e,
+            builder,
             _x(
-                e,
+                builder,
                 "sqlite3_bind_text64",
-                e.v("s"),
-                e.v("i"),
-                e.v("data"),
-                _u64(e, e.fld(e.v("v"), "len")),
+                builder.use("s"),
+                builder.use("i"),
+                builder.use("data"),
+                _u64(builder, builder.field(builder.use("v"), "len")),
                 transient,
-                e.mb.as_(_k(e, "enc_utf8"), _lo(e, "t_u8")),
+                builder.module_builder.as_(_k(builder, "enc_utf8"), _lo(builder, "t_u8")),
             ),
         ),
     )
@@ -339,20 +388,31 @@ def _fns(e):
         ["stmt_mut", "t_i32", "bytes"],
         "t_void",
         True,
-        e.let("v", e.v("b")),
+        builder.let("v", builder.use("b")),
         # an empty slice may have no data pointer, which SQLite reads as NULL: the empty blob is a zero blob
-        e.if_else(
-            e.eq(e.fld(e.v("v"), "len"), e.n(0)),
-            _checked(e, _x(e, "sqlite3_bind_zeroblob", e.v("s"), e.v("i"), e.mb.as_(e.n(0), _lo(e, "t_i32")))),
+        builder.if_else(
+            builder.equal(builder.field(builder.use("v"), "len"), builder.number(0)),
             _checked(
-                e,
+                builder,
                 _x(
-                    e,
+                    builder,
+                    "sqlite3_bind_zeroblob",
+                    builder.use("s"),
+                    builder.use("i"),
+                    builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32")),
+                ),
+            ),
+            _checked(
+                builder,
+                _x(
+                    builder,
                     "sqlite3_bind_blob64",
-                    e.v("s"),
-                    e.v("i"),
-                    conv(e, _lo(e, "ptr_cast"), e.fld(e.v("v"), "data"), _lo(e, "t_pv")),
-                    _u64(e, e.fld(e.v("v"), "len")),
+                    builder.use("s"),
+                    builder.use("i"),
+                    convert(
+                        builder, _lo(builder, "ptr_cast"), builder.field(builder.use("v"), "data"), _lo(builder, "t_pv")
+                    ),
+                    _u64(builder, builder.field(builder.use("v"), "len")),
                     transient,
                 ),
             ),
@@ -364,7 +424,7 @@ def _fns(e):
         ["stmt_ref"],
         "t_i32",
         False,
-        e.ret(_x(e, "sqlite3_bind_parameter_count", e.v("s"))),
+        builder.return_(_x(builder, "sqlite3_bind_parameter_count", builder.use("s"))),
     )
     fn(
         "bind_parameter_index",
@@ -372,13 +432,23 @@ def _fns(e):
         ["stmt_ref", "bytes"],
         "t_i32",
         False,
-        e.let("nb", e.v("name")),
-        *scratch.cstr_copy(e, "cname", "nb"),
+        builder.let("nb", builder.use("name")),
+        *scratch.cstr_copy(builder, "cname", "nb"),
         # a name holding a NUL byte names no parameter
-        e.if_only(e.not_(e.v("cname_whole")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32")))),
-        e.ret(_x(e, "sqlite3_bind_parameter_index", e.v("s"), e.v("cname"))),
+        builder.if_only(
+            builder.not_(builder.use("cname_whole")),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+        ),
+        builder.return_(_x(builder, "sqlite3_bind_parameter_index", builder.use("s"), builder.use("cname"))),
     )
-    fn("column_count", ["s"], ["stmt_ref"], "t_i32", False, e.ret(_x(e, "sqlite3_column_count", e.v("s"))))
+    fn(
+        "column_count",
+        ["s"],
+        ["stmt_ref"],
+        "t_i32",
+        False,
+        builder.return_(_x(builder, "sqlite3_column_count", builder.use("s"))),
+    )
     for name, ty in [("column_type", "t_i32"), ("column_int64", "t_i64"), ("column_double", "t_f64")]:
         fn(
             name,
@@ -386,8 +456,8 @@ def _fns(e):
             ["stmt_ref", "t_i32"],
             ty,
             False,
-            *_row_check(e),
-            e.ret(_x(e, "sqlite3_" + name, e.v("s"), e.v("i"))),
+            *_row_check(builder),
+            builder.return_(_x(builder, "sqlite3_" + name, builder.use("s"), builder.use("i"))),
         )
     # The data pointer first, then its byte count (the count is of the conversion the pointer read made).
     fn(
@@ -396,9 +466,15 @@ def _fns(e):
         ["stmt_ref", "t_i32"],
         "bytes",
         False,
-        *_row_check(e),
-        e.let("data", _x(e, "sqlite3_column_text", e.v("s"), e.v("i"))),
-        e.ret(_bytes(e, e.v("data"), _c_len(e, _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i"))))),
+        *_row_check(builder),
+        builder.let("data", _x(builder, "sqlite3_column_text", builder.use("s"), builder.use("i"))),
+        builder.return_(
+            _bytes(
+                builder,
+                builder.use("data"),
+                _c_len(builder, _x(builder, "sqlite3_column_bytes", builder.use("s"), builder.use("i"))),
+            )
+        ),
     )
     fn(
         "column_blob",
@@ -406,9 +482,23 @@ def _fns(e):
         ["stmt_ref", "t_i32"],
         "bytes",
         False,
-        *_row_check(e),
-        e.let("data", conv(e, _lo(e, "ptr_cast"), _x(e, "sqlite3_column_blob", e.v("s"), e.v("i")), _lo(e, "t_pu8"))),
-        e.ret(_bytes(e, e.v("data"), _c_len(e, _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i"))))),
+        *_row_check(builder),
+        builder.let(
+            "data",
+            convert(
+                builder,
+                _lo(builder, "ptr_cast"),
+                _x(builder, "sqlite3_column_blob", builder.use("s"), builder.use("i")),
+                _lo(builder, "t_pu8"),
+            ),
+        ),
+        builder.return_(
+            _bytes(
+                builder,
+                builder.use("data"),
+                _c_len(builder, _x(builder, "sqlite3_column_bytes", builder.use("s"), builder.use("i"))),
+            )
+        ),
     )
     fn(
         "column_name",
@@ -416,20 +506,34 @@ def _fns(e):
         ["stmt_ref", "t_i32"],
         "bytes",
         False,
-        *_column_check(e, "sqlite3_column_count"),
-        e.let("name", _x(e, "sqlite3_column_name", e.v("s"), e.v("i"))),
-        *_cstr_bytes(e, "name"),
+        *_column_check(builder, "sqlite3_column_count"),
+        builder.let("name", _x(builder, "sqlite3_column_name", builder.use("s"), builder.use("i"))),
+        *_cstr_bytes(builder, "name"),
     )
-    fn("changes", ["db"], ["db_ref"], "t_i64", False, e.ret(_x(e, "sqlite3_changes64", e.v("db"))))
-    fn("last_insert_rowid", ["db"], ["db_ref"], "t_i64", False, e.ret(_x(e, "sqlite3_last_insert_rowid", e.v("db"))))
+    fn(
+        "changes",
+        ["db"],
+        ["db_ref"],
+        "t_i64",
+        False,
+        builder.return_(_x(builder, "sqlite3_changes64", builder.use("db"))),
+    )
+    fn(
+        "last_insert_rowid",
+        ["db"],
+        ["db_ref"],
+        "t_i64",
+        False,
+        builder.return_(_x(builder, "sqlite3_last_insert_rowid", builder.use("db"))),
+    )
     fn(
         "errmsg",
         ["db"],
         ["db_ref"],
         "bytes",
         False,
-        e.let("m", _x(e, "sqlite3_errmsg", e.v("db"))),
-        *_cstr_bytes(e, "m"),
+        builder.let("m", _x(builder, "sqlite3_errmsg", builder.use("db"))),
+        *_cstr_bytes(builder, "m"),
     )
     fn(
         "errstr",
@@ -437,8 +541,8 @@ def _fns(e):
         ["t_i32"],
         "bytes",
         False,
-        e.let("m", _x(e, "sqlite3_errstr", e.v("code"))),
-        *_cstr_bytes(e, "m"),
+        builder.let("m", _x(builder, "sqlite3_errstr", builder.use("code"))),
+        *_cstr_bytes(builder, "m"),
     )
     fn(
         "busy_timeout",
@@ -446,35 +550,52 @@ def _fns(e):
         ["db_ref", "t_i32"],
         "t_void",
         True,
-        _checked(e, _x(e, "sqlite3_busy_timeout", e.v("db"), e.v("ms"))),
+        _checked(builder, _x(builder, "sqlite3_busy_timeout", builder.use("db"), builder.use("ms"))),
     )
     return fns
 
 
-def module(e):
+def module(builder):
     x = []
-    llvm = scratch.prelude(e, x, "sqlite", sqlite_raw.FILE, [BLK_BYTES])
-    x.append(e.let("t_ppv", e.call(llvm("ptr"), e.v("t_pv"))))
-    x.append(e.let("t_ppu8", e.call(llvm("ptr"), e.v("t_pu8"))))
+    llvm = scratch.prelude(builder, x, "sqlite", sqlite_raw.FILE, [BLK_BYTES])
+    x.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pv"))))
+    x.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
     for name, ty in [("null_pv", "t_pv"), ("null_pu8", "t_pu8"), ("null_ppu8", "t_ppu8")]:
-        x.append(e.let(name, e.call(llvm("ref_fn"), e.rec(p("ref", e.s("null")), p("ty", e.v(ty))))))
-    x.append(e.let("empty_text", e.call(llvm("cstr_dep"), e.rec(p("name", e.s("sqlite_empty")), p("text", e.s(""))))))
-    for name, destroy in _OWNED:
-        scratch.owned(e, x, name, "t_pv", lambda destroy=destroy: destroy(e))
-    fns = _fns(e)
-    for name, params, types, ret, throws, fbody in fns:
-        fn_t = e.call(
-            llvm("fn_throws" if throws else "fn"),
-            e.rec(
-                p("params", e.tup(*[e.v(t) for t in types])),
-                p("ret", e.v(ret)),
-                *([p("throws", e.v("t_i32"))] if throws else []),
+        x.append(
+            builder.let(
+                name,
+                builder.call(
+                    llvm("ref_fn"), builder.record(entry("ref", builder.string("null")), entry("ty", builder.use(ty)))
+                ),
+            )
+        )
+    x.append(
+        builder.let(
+            "empty_text",
+            builder.call(
+                llvm("cstr_dep"),
+                builder.record(entry("name", builder.string("sqlite_empty")), entry("text", builder.string(""))),
             ),
         )
-        x.append(e.let(name + "_fn_t", fn_t))
-        lib_func_dep(e, x, "lib", name, params, e.v(name + "_fn_t"), fbody)
+    )
+    for name, destroy in _OWNED:
+        scratch.owned(builder, x, name, "t_pv", lambda destroy=destroy: destroy(builder))
+    fns = _fns(builder)
+    for name, params, types, ret, throws, fbody in fns:
+        fn_t = builder.call(
+            llvm("fn_throws" if throws else "fn"),
+            builder.record(
+                entry("params", builder.tuple(*[builder.use(t) for t in types])),
+                entry("ret", builder.use(ret)),
+                *([entry("throws", builder.use("t_i32"))] if throws else []),
+            ),
+        )
+        x.append(builder.let(name + "_fn_t", fn_t))
+        library_function_dependency(builder, x, "lib", name, params, builder.use(name + "_fn_t"), fbody)
     members = ["db", "own_db", "db_ref", "stmt", "own_stmt", "stmt_ref", "stmt_mut", "bytes", "bytes_of"]
     members += [name for name, *_ in fns]
-    fields = [p(m, e.v(m)) for m in members] + [p(c, e.fld(e.v("raw"), c)) for c in CONSTS]
-    x.append(e.ret(e.rec(*fields)))
+    fields = [entry(m, builder.use(m)) for m in members] + [
+        entry(c, builder.field(builder.use("raw"), c)) for c in CONSTS
+    ]
+    x.append(builder.return_(builder.record(*fields)))
     return x

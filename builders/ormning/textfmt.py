@@ -2,11 +2,11 @@
 with Rust; the host's double text differs in when it switches to exponents), and the UTC date/time text of the
 time literals (`%Y-%m-%d %H:%M:%S%.3f`, RFC 3339)."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 
 
 def declare(L):
-    e, mb = L.e, L.mb
+    builder, mb = L.builder, L.module_builder
 
     def b2i(x):
         return mb.as_(x, mb.types_int())
@@ -22,78 +22,83 @@ def declare(L):
         "str",
         "fdigits",
         lambda: [
-            e.let("bs", e.call(mb.eval_str_utf8(), e.v("arg"))),
-            e.let("text", e.v("arg")),
+            builder.let("bs", builder.call(mb.eval_str_utf8(), builder.use("arg"))),
+            builder.let("text", builder.use("arg")),
             L.if_(
-                L.eq(e.v("text"), L.s("NaN")),
+                L.eq(builder.use("text"), L.s("NaN")),
                 L.ret(
                     L.mk(
                         "fdigits",
-                        p("special", L.s("NaN")),
-                        p("neg", L.false()),
-                        p("digits", e.list_new(mb.types_byte())),
-                        p("point", L.int_(0)),
+                        entry("special", L.s("NaN")),
+                        entry("neg", L.false()),
+                        entry("digits", builder.list_new(mb.types_byte())),
+                        entry("point", L.int_(0)),
                     )
                 ),
             ),
             L.if_(
-                L.eq(e.v("text"), L.s("Infinity")),
+                L.eq(builder.use("text"), L.s("Infinity")),
                 L.ret(
                     L.mk(
                         "fdigits",
-                        p("special", L.s("inf")),
-                        p("neg", L.false()),
-                        p("digits", e.list_new(mb.types_byte())),
-                        p("point", L.int_(0)),
+                        entry("special", L.s("inf")),
+                        entry("neg", L.false()),
+                        entry("digits", builder.list_new(mb.types_byte())),
+                        entry("point", L.int_(0)),
                     )
                 ),
             ),
             L.if_(
-                L.eq(e.v("text"), L.s("-Infinity")),
+                L.eq(builder.use("text"), L.s("-Infinity")),
                 L.ret(
                     L.mk(
                         "fdigits",
-                        p("special", L.s("inf")),
-                        p("neg", L.true()),
-                        p("digits", e.list_new(mb.types_byte())),
-                        p("point", L.int_(0)),
+                        entry("special", L.s("inf")),
+                        entry("neg", L.true()),
+                        entry("digits", builder.list_new(mb.types_byte())),
+                        entry("point", L.int_(0)),
                     )
                 ),
             ),
             L.cell("neg", L.false()),
-            e.let("ds", e.list_new(mb.types_byte())),
+            builder.let("ds", builder.list_new(mb.types_byte())),
             L.cell("before", L.int_(0)),
             L.cell("seen_point", L.false()),
             L.cell("in_exp", L.false()),
             L.cell("exp_neg", L.false()),
             L.cell("exp", L.int_(0)),
             L.each(
-                e.v("bs"),
+                builder.use("bs"),
                 "b",
-                e.let("c", b2i(e.v("b"))),
+                builder.let("c", b2i(builder.use("b"))),
                 L.ifel(
                     L.cv("in_exp"),
                     [
                         L.ifel(
-                            L.eq(e.v("c"), ch("-")),
+                            L.eq(builder.use("c"), ch("-")),
                             [L.cset("exp_neg", L.true())],
-                            [L.cset("exp", L.add(mb.operator_mul(L.cv("exp"), L.int_(10)), L.sub(e.v("c"), ch("0"))))],
+                            [
+                                L.cset(
+                                    "exp",
+                                    L.add(mb.operator_mul(L.cv("exp"), L.int_(10)), L.sub(builder.use("c"), ch("0"))),
+                                )
+                            ],
                         )
                     ],
                     [
                         L.ifel(
-                            L.eq(e.v("c"), ch("-")),
+                            L.eq(builder.use("c"), ch("-")),
                             [L.cset("neg", L.true())],
                             [
                                 L.ifel(
-                                    L.eq(e.v("c"), ch(".")),
+                                    L.eq(builder.use("c"), ch(".")),
                                     [L.cset("seen_point", L.true())],
                                     [
                                         L.ifel(
-                                            L.eq(e.v("c"), ch("E")),
+                                            L.eq(builder.use("c"), ch("E")),
                                             [L.cset("in_exp", L.true())],
                                             [
-                                                L.push(e.v("ds"), e.v("b")),
+                                                L.push(builder.use("ds"), builder.use("b")),
                                                 L.if_(
                                                     L.not_(L.cv("seen_point")),
                                                     L.cset("before", L.add(L.cv("before"), L.int_(1))),
@@ -107,66 +112,72 @@ def declare(L):
                     ],
                 ),
             ),
-            e.let("expv", L.cond(L.cv("exp_neg"), L.sub(L.int_(0), L.cv("exp")), L.cv("exp"))),
+            builder.let("expv", L.cond(L.cv("exp_neg"), L.sub(L.int_(0), L.cv("exp")), L.cv("exp"))),
             # strip leading zeros (each moves the point left) and trailing zeros
             L.cell("start", L.int_(0)),
-            e.mb.labeled(
+            builder.module_builder.labeled(
                 "lz",
-                e.mb.loop(
-                    e.seq(
-                        L.if_(L.not_(L.lt(L.cv("start"), L.len_(e.v("ds")))), e.mb.return_label("lz")),
-                        L.if_(L.not_(L.eq(b2i(L.get(e.v("ds"), L.cv("start"))), ch("0"))), e.mb.return_label("lz")),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        L.if_(
+                            L.not_(L.lt(L.cv("start"), L.len_(builder.use("ds")))),
+                            builder.module_builder.return_label("lz"),
+                        ),
+                        L.if_(
+                            L.not_(L.eq(b2i(L.get(builder.use("ds"), L.cv("start"))), ch("0"))),
+                            builder.module_builder.return_label("lz"),
+                        ),
                         L.cset("start", L.add(L.cv("start"), L.int_(1))),
                     )
                 ),
             ),
-            L.cell("end", L.len_(e.v("ds"))),
-            e.mb.labeled(
+            L.cell("end", L.len_(builder.use("ds"))),
+            builder.module_builder.labeled(
                 "tz",
-                e.mb.loop(
-                    e.seq(
-                        L.if_(L.not_(L.lt(L.cv("start"), L.cv("end"))), e.mb.return_label("tz")),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        L.if_(L.not_(L.lt(L.cv("start"), L.cv("end"))), builder.module_builder.return_label("tz")),
                         L.if_(
-                            L.not_(L.eq(b2i(L.get(e.v("ds"), L.sub(L.cv("end"), L.int_(1)))), ch("0"))),
-                            e.mb.return_label("tz"),
+                            L.not_(L.eq(b2i(L.get(builder.use("ds"), L.sub(L.cv("end"), L.int_(1)))), ch("0"))),
+                            builder.module_builder.return_label("tz"),
                         ),
                         L.cset("end", L.sub(L.cv("end"), L.int_(1))),
                     )
                 ),
             ),
-            e.let("digits", e.list_new(mb.types_byte())),
+            builder.let("digits", builder.list_new(mb.types_byte())),
             L.range_(
                 L.sub(L.cv("end"), L.cv("start")),
                 "di",
-                L.push(e.v("digits"), L.get(e.v("ds"), L.add(L.cv("start"), e.v("di")))),
+                L.push(builder.use("digits"), L.get(builder.use("ds"), L.add(L.cv("start"), builder.use("di")))),
             ),
             L.ret(
                 L.mk(
                     "fdigits",
-                    p("special", L.s("")),
-                    p("neg", L.cv("neg")),
-                    p("digits", e.v("digits")),
-                    p("point", L.add(L.sub(L.cv("before"), L.cv("start")), e.v("expv"))),
+                    entry("special", L.s("")),
+                    entry("neg", L.cv("neg")),
+                    entry("digits", builder.use("digits")),
+                    entry("point", L.add(L.sub(L.cv("before"), L.cv("start")), builder.use("expv"))),
                 )
             ),
         ],
     )
 
     def zeros_into(out, n):
-        return L.range_(n, "zi", L.push(out, L.get(e.call(mb.eval_str_utf8(), e.s("0")), L.int_(0))))
+        return L.range_(n, "zi", L.push(out, L.get(builder.call(mb.eval_str_utf8(), builder.string("0")), L.int_(0))))
 
     def push_str(out, text):
-        return L.each(e.call(mb.eval_str_utf8(), e.s(text)), "pc", L.push(out, e.v("pc")))
+        return L.each(builder.call(mb.eval_str_utf8(), builder.string(text)), "pc", L.push(out, builder.use("pc")))
 
     def push_digits(out, digits, lo, hi):
-        return L.range_(L.sub(hi, lo), "pd", L.push(out, L.get(digits, L.add(lo, e.v("pd")))))
+        return L.range_(L.sub(hi, lo), "pd", L.push(out, L.get(digits, L.add(lo, builder.use("pd")))))
 
     def decimal(out, fd, min_frac):
         """`fd` in plain decimal notation into `out`; `min_frac` 1 for Debug (`1.0`), 0 for Display (`1`)."""
-        digits = e.fld(fd, "digits")
-        point = e.fld(fd, "point")
+        digits = builder.field(fd, "digits")
+        point = builder.field(fd, "point")
         n = L.len_(digits)
-        return e.seq(
+        return builder.sequence(
             L.ifel(
                 L.eq(n, L.int_(0)),
                 [push_str(out, "0"), *([push_str(out, ".0")] if min_frac else [])],
@@ -199,51 +210,53 @@ def declare(L):
         )
 
     def exponential(out, fd):
-        digits = e.fld(fd, "digits")
+        digits = builder.field(fd, "digits")
         n = L.len_(digits)
-        return e.seq(
+        return builder.sequence(
             push_digits(out, digits, L.int_(0), L.int_(1)),
             L.if_(L.lt(L.int_(1), n), push_str(out, "."), push_digits(out, digits, L.int_(1), n)),
             push_str(out, "e"),
             L.each(
-                e.call(mb.eval_str_utf8(), L.to_s(L.sub(e.fld(fd, "point"), L.int_(1)))), "ec", L.push(out, e.v("ec"))
+                builder.call(mb.eval_str_utf8(), L.to_s(L.sub(builder.field(fd, "point"), L.int_(1)))),
+                "ec",
+                L.push(out, builder.use("ec")),
             ),
         )
 
     def fmt(debug):
         def body():
-            out = e.v("out")
+            out = builder.use("out")
             return [
-                e.let("fd", L.call("float_digits", e.v("arg"))),
+                builder.let("fd", L.call("float_digits", builder.use("arg"))),
                 L.if_(
-                    L.not_(L.eq(e.fld(e.v("fd"), "special"), L.s(""))),
+                    L.not_(L.eq(builder.field(builder.use("fd"), "special"), L.s(""))),
                     L.ret(
                         L.cond(
-                            e.fld(e.v("fd"), "neg"),
-                            L.cat("-", e.fld(e.v("fd"), "special")),
-                            e.fld(e.v("fd"), "special"),
+                            builder.field(builder.use("fd"), "neg"),
+                            L.cat("-", builder.field(builder.use("fd"), "special")),
+                            builder.field(builder.use("fd"), "special"),
                         )
                     ),
                 ),
-                e.let("out", e.list_new(mb.types_byte())),
-                L.if_(e.fld(e.v("fd"), "neg"), push_str(out, "-")),
+                builder.let("out", builder.list_new(mb.types_byte())),
+                L.if_(builder.field(builder.use("fd"), "neg"), push_str(out, "-")),
                 *(
                     [
                         L.ifel(
                             L.and_(
-                                L.lt(L.int_(0), L.len_(e.fld(e.v("fd"), "digits"))),
+                                L.lt(L.int_(0), L.len_(builder.field(builder.use("fd"), "digits"))),
                                 # |x| < 1e-4 is point < -3; |x| >= 1e16 is point > 16
                                 L.or_(
-                                    L.lt(e.fld(e.v("fd"), "point"), L.int_(-3)),
-                                    L.lt(L.int_(16), e.fld(e.v("fd"), "point")),
+                                    L.lt(builder.field(builder.use("fd"), "point"), L.int_(-3)),
+                                    L.lt(L.int_(16), builder.field(builder.use("fd"), "point")),
                                 ),
                             ),
-                            [exponential(out, e.v("fd"))],
-                            [decimal(out, e.v("fd"), 1)],
+                            [exponential(out, builder.use("fd"))],
+                            [decimal(out, builder.use("fd"), 1)],
                         )
                     ]
                     if debug
-                    else [decimal(out, e.v("fd"), 0)]
+                    else [decimal(out, builder.use("fd"), 0)]
                 ),
                 L.ret(L.call("utf8", out)),
             ]
@@ -282,57 +295,72 @@ def declare(L):
         "long",
         "civil",
         lambda: [
-            e.let("days", fdiv(e.v("arg"), L.long(86400000))),
-            e.let("rem", L.sub(e.v("arg"), mb.operator_mul(e.v("days"), L.long(86400000)))),
-            e.let("z", L.add(e.v("days"), L.long(719468))),
-            e.let("era", fdiv(e.v("z"), L.long(146097))),
-            e.let("doe", L.sub(e.v("z"), mb.operator_mul(e.v("era"), L.long(146097)))),
-            e.let(
+            builder.let("days", fdiv(builder.use("arg"), L.long(86400000))),
+            builder.let("rem", L.sub(builder.use("arg"), mb.operator_mul(builder.use("days"), L.long(86400000)))),
+            builder.let("z", L.add(builder.use("days"), L.long(719468))),
+            builder.let("era", fdiv(builder.use("z"), L.long(146097))),
+            builder.let("doe", L.sub(builder.use("z"), mb.operator_mul(builder.use("era"), L.long(146097)))),
+            builder.let(
                 "yoe",
                 mb.operator_div(
                     L.sub(
                         L.add(
-                            L.sub(e.v("doe"), mb.operator_div(e.v("doe"), L.long(1460))),
-                            mb.operator_div(e.v("doe"), L.long(36524)),
+                            L.sub(builder.use("doe"), mb.operator_div(builder.use("doe"), L.long(1460))),
+                            mb.operator_div(builder.use("doe"), L.long(36524)),
                         ),
-                        mb.operator_div(e.v("doe"), L.long(146096)),
+                        mb.operator_div(builder.use("doe"), L.long(146096)),
                     ),
                     L.long(365),
                 ),
             ),
-            e.let("y", L.add(e.v("yoe"), mb.operator_mul(e.v("era"), L.long(400)))),
-            e.let(
+            builder.let("y", L.add(builder.use("yoe"), mb.operator_mul(builder.use("era"), L.long(400)))),
+            builder.let(
                 "doy",
                 L.sub(
-                    e.v("doe"),
+                    builder.use("doe"),
                     L.sub(
-                        L.add(mb.operator_mul(L.long(365), e.v("yoe")), mb.operator_div(e.v("yoe"), L.long(4))),
-                        mb.operator_div(e.v("yoe"), L.long(100)),
+                        L.add(
+                            mb.operator_mul(L.long(365), builder.use("yoe")),
+                            mb.operator_div(builder.use("yoe"), L.long(4)),
+                        ),
+                        mb.operator_div(builder.use("yoe"), L.long(100)),
                     ),
                 ),
             ),
-            e.let("mp", mb.operator_div(L.add(mb.operator_mul(L.long(5), e.v("doy")), L.long(2)), L.long(153))),
-            e.let(
+            builder.let(
+                "mp", mb.operator_div(L.add(mb.operator_mul(L.long(5), builder.use("doy")), L.long(2)), L.long(153))
+            ),
+            builder.let(
                 "d",
                 L.add(
                     L.sub(
-                        e.v("doy"),
-                        mb.operator_div(L.add(mb.operator_mul(L.long(153), e.v("mp")), L.long(2)), L.long(5)),
+                        builder.use("doy"),
+                        mb.operator_div(L.add(mb.operator_mul(L.long(153), builder.use("mp")), L.long(2)), L.long(5)),
                     ),
                     L.long(1),
                 ),
             ),
-            e.let("m", L.cond(L.lt(e.v("mp"), L.long(10)), L.add(e.v("mp"), L.long(3)), L.sub(e.v("mp"), L.long(9)))),
+            builder.let(
+                "m",
+                L.cond(
+                    L.lt(builder.use("mp"), L.long(10)),
+                    L.add(builder.use("mp"), L.long(3)),
+                    L.sub(builder.use("mp"), L.long(9)),
+                ),
+            ),
             L.ret(
                 L.mk(
                     "civil",
-                    p("year", L.cond(L.lt(e.v("m"), L.long(3)), L.add(e.v("y"), L.long(1)), e.v("y"))),
-                    p("month", e.v("m")),
-                    p("day", e.v("d")),
-                    p("hour", mb.operator_div(e.v("rem"), L.long(3600000))),
-                    p("minute", mb.operator_mod(mb.operator_div(e.v("rem"), L.long(60000)), L.long(60))),
-                    p("second", mb.operator_mod(mb.operator_div(e.v("rem"), L.long(1000)), L.long(60))),
-                    p("ms", mb.operator_mod(e.v("rem"), L.long(1000))),
+                    entry(
+                        "year",
+                        L.cond(L.lt(builder.use("m"), L.long(3)), L.add(builder.use("y"), L.long(1)), builder.use("y")),
+                    ),
+                    entry("month", builder.use("m")),
+                    entry("day", builder.use("d")),
+                    entry("hour", mb.operator_div(builder.use("rem"), L.long(3600000))),
+                    entry("minute", mb.operator_mod(mb.operator_div(builder.use("rem"), L.long(60000)), L.long(60))),
+                    entry("second", mb.operator_mod(mb.operator_div(builder.use("rem"), L.long(1000)), L.long(60))),
+                    entry("ms", mb.operator_mod(builder.use("rem"), L.long(1000))),
                 )
             ),
         ],
@@ -340,34 +368,38 @@ def declare(L):
 
     def pad(x, width):
         """`x` (a non-negative long) zero-padded to `width` digits."""
-        return L.call("pad_long", e.tup(x, L.int_(width)))
+        return L.call("pad_long", builder.tuple(x, L.int_(width)))
 
     L.func(
         "pad_long",
         ("tup", "long", "int"),
         "str",
         lambda: [
-            e.let("t", L.to_s(L.a(0))),
-            e.let("parts", L.new_list("str")),
-            L.range_(L.sub(L.a(1), L.len_(e.call(mb.eval_str_utf8(), e.v("t")))), "pi", L.push(e.v("parts"), L.s("0"))),
-            L.push(e.v("parts"), e.v("t")),
-            L.ret(L.join(e.v("parts"), "")),
+            builder.let("t", L.to_s(L.a(0))),
+            builder.let("parts", L.new_list("str")),
+            L.range_(
+                L.sub(L.a(1), L.len_(builder.call(mb.eval_str_utf8(), builder.use("t")))),
+                "pi",
+                L.push(builder.use("parts"), L.s("0")),
+            ),
+            L.push(builder.use("parts"), builder.use("t")),
+            L.ret(L.join(builder.use("parts"), "")),
         ],
     )
 
     def ymd_hms(c, date_sep):
         return [
-            pad(e.fld(c, "year"), 4),
+            pad(builder.field(c, "year"), 4),
             "-",
-            pad(e.fld(c, "month"), 2),
+            pad(builder.field(c, "month"), 2),
             "-",
-            pad(e.fld(c, "day"), 2),
+            pad(builder.field(c, "day"), 2),
             date_sep,
-            pad(e.fld(c, "hour"), 2),
+            pad(builder.field(c, "hour"), 2),
             ":",
-            pad(e.fld(c, "minute"), 2),
+            pad(builder.field(c, "minute"), 2),
             ":",
-            pad(e.fld(c, "second"), 2),
+            pad(builder.field(c, "second"), 2),
         ]
 
     # `utc_ms_text(ms)`: `%Y-%m-%d %H:%M:%S%.3f` of a UTC time in milliseconds since the epoch
@@ -376,8 +408,8 @@ def declare(L):
         "long",
         "str",
         lambda: [
-            e.let("c", L.call("civil_of_ms", e.v("arg"))),
-            L.ret(L.cat(*ymd_hms(e.v("c"), " "), ".", pad(e.fld(e.v("c"), "ms"), 3))),
+            builder.let("c", L.call("civil_of_ms", builder.use("arg"))),
+            L.ret(L.cat(*ymd_hms(builder.use("c"), " "), ".", pad(builder.field(builder.use("c"), "ms"), 3))),
         ],
     )
     # `rfc3339_text((ms, offset_minutes))`: chrono's `to_rfc3339()` of the time at that offset (fraction only when
@@ -387,17 +419,24 @@ def declare(L):
         ("tup", "long", "int"),
         "str",
         lambda: [
-            e.let("off", mb.as_(L.a(1), mb.types_long())),
-            e.let("c", L.call("civil_of_ms", L.add(L.a(0), mb.operator_mul(e.v("off"), L.long(60000))))),
-            e.let("aoff", L.cond(L.lt(e.v("off"), L.long(0)), L.sub(L.long(0), e.v("off")), e.v("off"))),
+            builder.let("off", mb.as_(L.a(1), mb.types_long())),
+            builder.let("c", L.call("civil_of_ms", L.add(L.a(0), mb.operator_mul(builder.use("off"), L.long(60000))))),
+            builder.let(
+                "aoff",
+                L.cond(L.lt(builder.use("off"), L.long(0)), L.sub(L.long(0), builder.use("off")), builder.use("off")),
+            ),
             L.ret(
                 L.cat(
-                    *ymd_hms(e.v("c"), "T"),
-                    L.cond(L.eq(e.fld(e.v("c"), "ms"), L.long(0)), L.s(""), L.cat(".", pad(e.fld(e.v("c"), "ms"), 3))),
-                    L.cond(L.lt(e.v("off"), L.long(0)), L.s("-"), L.s("+")),
-                    pad(mb.operator_div(e.v("aoff"), L.long(60)), 2),
+                    *ymd_hms(builder.use("c"), "T"),
+                    L.cond(
+                        L.eq(builder.field(builder.use("c"), "ms"), L.long(0)),
+                        L.s(""),
+                        L.cat(".", pad(builder.field(builder.use("c"), "ms"), 3)),
+                    ),
+                    L.cond(L.lt(builder.use("off"), L.long(0)), L.s("-"), L.s("+")),
+                    pad(mb.operator_div(builder.use("aoff"), L.long(60)), 2),
                     ":",
-                    pad(mb.operator_mod(e.v("aoff"), L.long(60)), 2),
+                    pad(mb.operator_mod(builder.use("aoff"), L.long(60)), 2),
                 )
             ),
         ],

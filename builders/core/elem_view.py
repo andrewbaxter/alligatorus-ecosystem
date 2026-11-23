@@ -13,28 +13,40 @@ their own place.
 
 from .. import target_mb as tm
 from . import values
-from ..eco_mb import p
-from ..target_mb import bind_value_aspects, body, fn_def, fn_impl, mk, ty
+from ..eco_mb import entry
+from ..target_mb import bind_value_aspects, body, function_definition, function_implementation, construct, eval_type
 
 FILE = "elem-view.atz"
 
 
-def module(e):
+def module(builder):
     x = []
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    bind_value_aspects(e, x)
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    tm.elem_view(e, x)
-    fn_def(e, x, "elem_view", "of", ty(e), ty(e))
-    fn_impl(e, x, "of", body(e, e.ret(e.mb.as_(mk(e, "eview", p("under", e.v("arg"))), e.mb.eval_type()))))
-    x.append(e.finish(e.v("d")))
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, x)
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
+    tm.element_view(builder, x)
+    function_definition(builder, x, "elem_view", "of", eval_type(builder), eval_type(builder))
+    function_implementation(
+        builder,
+        x,
+        "of",
+        body(
+            builder,
+            builder.return_(
+                builder.module_builder.as_(
+                    construct(builder, "eview", entry("under", builder.use("arg"))), builder.module_builder.eval_type()
+                )
+            ),
+        ),
+    )
+    x.append(builder.finish(builder.use("d")))
     x.append(
-        e.ret(
-            e.rec(
-                p("of", e.v("of")),
-                p("view_m", e.fld(e.v("eview_m"), "type")),
-                p("view_m_id", e.v("eview_m_id")),
+        builder.return_(
+            builder.record(
+                entry("of", builder.use("of")),
+                entry("view_m", builder.field(builder.use("eview_m"), "type")),
+                entry("view_m_id", builder.use("eview_m_id")),
             )
         )
     )

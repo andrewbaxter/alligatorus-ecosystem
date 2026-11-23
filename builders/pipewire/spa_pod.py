@@ -49,196 +49,216 @@ _SPA_CONSTS = [
 ]
 
 
-def _spa(e, c):
-    return e.lower(e.v(c.name))
+def _spa(builder, c):
+    return builder.lower(builder.use(c.name))
 
 
-def _pod_new(e):
-    return e.call(
-        e.lower(e.fld(e.v("pod_b"), "new")),
-        e.rec(e.p("bytes", e.list_new(e.mb.builtin("types", "ubyte")))),
+def _pod_new(builder):
+    return builder.call(
+        builder.lower(builder.field(builder.use("pod_b"), "new")),
+        builder.record(builder.entry("bytes", builder.list_new(builder.module_builder.builtin("types", "ubyte")))),
     )
 
 
-def _pod_bytes(e):
-    return e.fld(e.v("inner"), "bytes")
+def _pod_bytes(builder):
+    return builder.field(builder.use("inner"), "bytes")
 
 
-def _self(e, method, arg):
-    return e.call_m(e.v("outer"), method, arg)
+def _self(builder, method, arg):
+    return builder.call_method(builder.use("outer"), method, arg)
 
 
-def _byte_of(e, v, shift):
-    return e.call_m(
-        e.mb.operator_and(v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255)),
+def _byte_of(builder, v, shift):
+    return builder.call_method(
+        builder.module_builder.operator_and(
+            v if shift == 0 else builder.module_builder.operator_ushr(v, builder.number(shift)), builder.number(255)
+        ),
         "wrap",
-        e.mb.builtin("types", "ubyte"),
+        builder.module_builder.builtin("types", "ubyte"),
     )
 
 
-def _pod_method(e, out, name, arg, ret, body):
-    out.append(e.method_impl(e.v("pod_b"), name, arg, ret, e.mb.opt_none_type(), e.stage(body)))
+def _pod_method(builder, out, name, arg, ret, body):
+    out.append(
+        builder.method_implementation(
+            builder.use("pod_b"), name, arg, ret, builder.module_builder.option_none_type(), builder.stage(body)
+        )
+    )
 
 
-def module(e):
+def module(builder):
     exprs = []
-    exprs.append(e.let("d", e.define()))
-    exprs.append(e.option_type_let())
-    pod_t = e.fld(e.v("pod_b"), "type")
-    int_t = e.mb.types_int()
-    byte_t = e.mb.builtin("types", "ubyte")
+    exprs.append(builder.let("d", builder.define()))
+    exprs.append(builder.option_type_let())
+    pod_t = builder.field(builder.use("pod_b"), "type")
+    int_t = builder.module_builder.types_int()
+    byte_t = builder.module_builder.builtin("types", "ubyte")
     for c in _SPA_CONSTS:
-        exprs.append(e.let(c.name, e.mb.num(c.value)))
-    exprs.append(e.let("pod_b", e.def_object(e.v("d"), "spa pod builder")))
-    exprs.append(e.object_impl(e.v("pod_b"), e.rec(e.p("bytes", e.list_type(byte_t)))))
+        exprs.append(builder.let(c.name, builder.module_builder.number(c.value)))
+    exprs.append(builder.let("pod_b", builder.define_object(builder.use("d"), "spa pod builder")))
+    exprs.append(
+        builder.object_implementation(
+            builder.use("pod_b"), builder.record(builder.entry("bytes", builder.list_type(byte_t)))
+        )
+    )
     _pod_method(
-        e,
+        builder,
         exprs,
         "bytes",
-        e.tup(),
-        e.option_type_some(e.list_type(byte_t)),
-        _pod_bytes(e),
+        builder.tuple(),
+        builder.option_type_some(builder.list_type(byte_t)),
+        _pod_bytes(builder),
     )
     _pod_method(
-        e,
+        builder,
         exprs,
         "len",
-        e.tup(),
-        e.option_type_some(int_t),
-        e.seq(
-            e.let("n", e.rec(e.p("v", e.int_of(0)))),
-            e.foreach(_pod_bytes(e), "_", e.incr(e.fld(e.v("n"), "v"))),
-            e.ret(e.fld(e.v("n"), "v")),
+        builder.tuple(),
+        builder.option_type_some(int_t),
+        builder.sequence(
+            builder.let("n", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.foreach(_pod_bytes(builder), "_", builder.increment(builder.field(builder.use("n"), "v"))),
+            builder.return_(builder.field(builder.use("n"), "v")),
         ),
     )
     _pod_method(
-        e,
+        builder,
         exprs,
         "u32",
         int_t,
-        e.option_type_none(),
-        e.seq(
-            e.push(_pod_bytes(e), _byte_of(e, e.v("arg"), 0)),
-            e.push(_pod_bytes(e), _byte_of(e, e.v("arg"), 8)),
-            e.push(_pod_bytes(e), _byte_of(e, e.v("arg"), 16)),
-            e.push(_pod_bytes(e), _byte_of(e, e.v("arg"), 24)),
+        builder.option_type_none(),
+        builder.sequence(
+            builder.push(_pod_bytes(builder), _byte_of(builder, builder.use("arg"), 0)),
+            builder.push(_pod_bytes(builder), _byte_of(builder, builder.use("arg"), 8)),
+            builder.push(_pod_bytes(builder), _byte_of(builder, builder.use("arg"), 16)),
+            builder.push(_pod_bytes(builder), _byte_of(builder, builder.use("arg"), 24)),
         ),
     )
     pad_steps = []
     for _ in range(7):
         pad_steps.append(
-            e.if_only(
-                e.mb.operator_ne(
-                    e.mb.operator_mod(_self(e, "len", e.tup()), e.int_of(8)),
-                    e.int_of(0),
+            builder.if_only(
+                builder.module_builder.operator_ne(
+                    builder.module_builder.operator_mod(_self(builder, "len", builder.tuple()), builder.int_of(8)),
+                    builder.int_of(0),
                 ),
-                e.push(_pod_bytes(e), e.n(0)),
+                builder.push(_pod_bytes(builder), builder.number(0)),
             )
         )
-    _pod_method(e, exprs, "pad", e.tup(), e.option_type_none(), e.seq(*pad_steps))
+    _pod_method(builder, exprs, "pad", builder.tuple(), builder.option_type_none(), builder.sequence(*pad_steps))
     _pod_method(
-        e,
+        builder,
         exprs,
         "append",
         pod_t,
-        e.option_type_none(),
-        e.foreach(e.call_m(e.v("arg"), "bytes", e.tup()), "b", e.push(_pod_bytes(e), e.v("b"))),
+        builder.option_type_none(),
+        builder.foreach(
+            builder.call_method(builder.use("arg"), "bytes", builder.tuple()),
+            "b",
+            builder.push(_pod_bytes(builder), builder.use("b")),
+        ),
     )
     _pod_method(
-        e,
+        builder,
         exprs,
         "pod",
-        e.rec(e.p("ty", int_t), e.p("body", pod_t)),
-        e.option_type_none(),
-        e.seq(
-            _self(e, "u32", e.call_m(e.fld(e.v("arg"), "body"), "len", e.tup())),
-            _self(e, "u32", e.fld(e.v("arg"), "ty")),
-            _self(e, "append", e.fld(e.v("arg"), "body")),
-            _self(e, "pad", e.tup()),
+        builder.record(builder.entry("ty", int_t), builder.entry("body", pod_t)),
+        builder.option_type_none(),
+        builder.sequence(
+            _self(
+                builder, "u32", builder.call_method(builder.field(builder.use("arg"), "body"), "len", builder.tuple())
+            ),
+            _self(builder, "u32", builder.field(builder.use("arg"), "ty")),
+            _self(builder, "append", builder.field(builder.use("arg"), "body")),
+            _self(builder, "pad", builder.tuple()),
         ),
     )
     for scalar in ["pod_id", "pod_int"]:
         _pod_method(
-            e,
+            builder,
             exprs,
             scalar,
             int_t,
-            e.option_type_none(),
-            e.seq(
-                e.let("b", _pod_new(e)),
-                e.call_m(e.v("b"), "u32", e.v("arg")),
+            builder.option_type_none(),
+            builder.sequence(
+                builder.let("b", _pod_new(builder)),
+                builder.call_method(builder.use("b"), "u32", builder.use("arg")),
                 _self(
-                    e,
+                    builder,
                     "pod",
-                    e.rec(
-                        e.p(
+                    builder.record(
+                        builder.entry(
                             "ty",
-                            _spa(e, SPA_TYPE_ID if scalar == "pod_id" else SPA_TYPE_INT),
+                            _spa(builder, SPA_TYPE_ID if scalar == "pod_id" else SPA_TYPE_INT),
                         ),
-                        e.p("body", e.v("b")),
+                        builder.entry("body", builder.use("b")),
                     ),
                 ),
             ),
         )
     _pod_method(
-        e,
+        builder,
         exprs,
         "pod_id_array",
-        e.list_type(int_t),
-        e.option_type_none(),
-        e.seq(
-            e.let("b", _pod_new(e)),
-            e.call_m(e.v("b"), "u32", e.n(4)),
-            e.call_m(e.v("b"), "u32", _spa(e, SPA_TYPE_ID)),
-            e.foreach(e.v("arg"), "v", e.call_m(e.v("b"), "u32", e.v("v"))),
+        builder.list_type(int_t),
+        builder.option_type_none(),
+        builder.sequence(
+            builder.let("b", _pod_new(builder)),
+            builder.call_method(builder.use("b"), "u32", builder.number(4)),
+            builder.call_method(builder.use("b"), "u32", _spa(builder, SPA_TYPE_ID)),
+            builder.foreach(builder.use("arg"), "v", builder.call_method(builder.use("b"), "u32", builder.use("v"))),
             _self(
-                e,
+                builder,
                 "pod",
-                e.rec(e.p("ty", _spa(e, SPA_TYPE_ARRAY)), e.p("body", e.v("b"))),
+                builder.record(
+                    builder.entry("ty", _spa(builder, SPA_TYPE_ARRAY)), builder.entry("body", builder.use("b"))
+                ),
             ),
         ),
     )
     _pod_method(
-        e,
+        builder,
         exprs,
         "prop",
         int_t,
-        e.option_type_none(),
-        e.seq(_self(e, "u32", e.v("arg")), _self(e, "u32", e.n(0))),
+        builder.option_type_none(),
+        builder.sequence(_self(builder, "u32", builder.use("arg")), _self(builder, "u32", builder.number(0))),
     )
     _pod_method(
-        e,
+        builder,
         exprs,
         "pod_object",
-        e.rec(e.p("ty", int_t), e.p("id", int_t), e.p("props", pod_t)),
-        e.option_type_none(),
-        e.seq(
-            e.let("b", _pod_new(e)),
-            e.call_m(e.v("b"), "u32", e.fld(e.v("arg"), "ty")),
-            e.call_m(e.v("b"), "u32", e.fld(e.v("arg"), "id")),
-            e.call_m(e.v("b"), "append", e.fld(e.v("arg"), "props")),
+        builder.record(builder.entry("ty", int_t), builder.entry("id", int_t), builder.entry("props", pod_t)),
+        builder.option_type_none(),
+        builder.sequence(
+            builder.let("b", _pod_new(builder)),
+            builder.call_method(builder.use("b"), "u32", builder.field(builder.use("arg"), "ty")),
+            builder.call_method(builder.use("b"), "u32", builder.field(builder.use("arg"), "id")),
+            builder.call_method(builder.use("b"), "append", builder.field(builder.use("arg"), "props")),
             _self(
-                e,
+                builder,
                 "pod",
-                e.rec(e.p("ty", _spa(e, SPA_TYPE_OBJECT)), e.p("body", e.v("b"))),
+                builder.record(
+                    builder.entry("ty", _spa(builder, SPA_TYPE_OBJECT)), builder.entry("body", builder.use("b"))
+                ),
             ),
         ),
     )
-    exprs.append(e.let("new_pod_b", e.def_func(e.v("d"), "new_pod")))
+    exprs.append(builder.let("new_pod_b", builder.define_function(builder.use("d"), "new_pod")))
     exprs.append(
-        e.func_impl(
-            e.v("new_pod_b"),
-            e.tup(),
-            e.option_type_some(pod_t),
-            e.mb.opt_none_type(),
-            e.stage(_pod_new(e)),
+        builder.function_implementation(
+            builder.use("new_pod_b"),
+            builder.tuple(),
+            builder.option_type_some(pod_t),
+            builder.module_builder.option_none_type(),
+            builder.stage(_pod_new(builder)),
         )
     )
-    exprs.append(e.finish(e.v("d")))
+    exprs.append(builder.finish(builder.use("d")))
     exports = []
-    exports.append(e.p("new_pod", e.fld(e.v("new_pod_b"), "func")))
-    exports.append(e.p("pod_t", pod_t))
+    exports.append(builder.entry("new_pod", builder.field(builder.use("new_pod_b"), "func")))
+    exports.append(builder.entry("pod_t", pod_t))
     for c in _SPA_CONSTS:
-        exports.append(e.p(c.name, e.v(c.name)))
-    exprs.append(e.ret(e.rec(*exports)))
+        exports.append(builder.entry(c.name, builder.use(c.name)))
+    exprs.append(builder.return_(builder.record(*exports)))
     return exprs

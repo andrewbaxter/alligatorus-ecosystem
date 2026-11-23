@@ -8,104 +8,120 @@ from .app import AppTest
 BLOCKS = [("sblk", "s_t"), ("nblk", "n_t"), ("tblk", "t_t"), ("cell", "t_i32")]
 
 
-def _types(e, app):
+def _types(builder, app):
     """The record types and the pointer types."""
     lib = app.lib_v()
-    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     app.let(
         "s_t",
-        e.call(
-            e.fld(lib, "record"),
-            e.rec(
-                e.p("a", e.v("t_i1")),
-                e.p("b", e.v("t_i32")),
-                e.p("c", e.v("t_f64")),
-                e.p("d", e.v("t_pi32")),
+        builder.call(
+            builder.field(lib, "record"),
+            builder.record(
+                builder.entry("a", builder.use("t_i1")),
+                builder.entry("b", builder.use("t_i32")),
+                builder.entry("c", builder.use("t_f64")),
+                builder.entry("d", builder.use("t_pi32")),
             ),
         ),
     )
     app.let(
         "n_t",
-        e.call(
-            e.fld(lib, "record"),
-            e.rec(e.p("inner", e.v("s_t")), e.p("z", e.v("t_i32"))),
+        builder.call(
+            builder.field(lib, "record"),
+            builder.record(builder.entry("inner", builder.use("s_t")), builder.entry("z", builder.use("t_i32"))),
         ),
     )
-    app.let("pair_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
+    app.let(
+        "pair_t", builder.call(builder.field(lib, "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32")))
+    )
     app.let(
         "t_t",
-        e.call(e.fld(lib, "record"), e.rec(e.p("t", e.v("pair_t")), e.p("w", e.v("t_i32")))),
+        builder.call(
+            builder.field(lib, "record"),
+            builder.record(builder.entry("t", builder.use("pair_t")), builder.entry("w", builder.use("t_i32"))),
+        ),
     )
     for name in ["s_t", "n_t", "t_t", "f64", "u8"]:
         app.ptr("t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name)
 
 
-def _checks(e, lo, check):
+def _checks(builder, lo, check):
     def fld(base, name):
-        return e.mb.field(base, e.s(name))
+        return builder.module_builder.field(base, builder.string(name))
 
     def at(base, i):
-        return tm.ptr_at(e, base, e.n(i))
+        return tm.pointer_at(builder, base, builder.number(i))
 
     def block(name, to):
-        return tm.conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo(to))
+        return tm.convert(builder, lo("ptr_cast"), builder.call(lo(name), builder.tuple()), lo(to))
 
     def view(name, to):
         return block(name, to)
 
-    one = e.v("one")
+    one = builder.use("one")
     return [
-        e.let("one", e.mb.as_(e.n(1), lo("t_i32"))),
-        e.let("p", block("sblk", "t_ps")),
-        e.let("q", block("cell", "t_pi32")),
+        builder.let("one", builder.module_builder.as_(builder.number(1), lo("t_i32"))),
+        builder.let("p", block("sblk", "t_ps")),
+        builder.let("q", block("cell", "t_pi32")),
         # scalar fields through the pointer: each a place with its own load/store
-        e.mb.set(fld(at(e.v("p"), 0), "b"), e.n(7)),
-        e.mb.set(fld(at(e.v("p"), 0), "c"), e.n(2.5)),
-        e.mb.set(fld(at(e.v("p"), 0), "a"), e.eq(one, e.n(1))),
-        e.mb.set(fld(at(e.v("p"), 0), "d"), e.v("q")),
-        check(e.eq(fld(at(e.v("p"), 0), "b"), e.n(7))),
-        check(e.eq(fld(at(e.v("p"), 0), "c"), e.n(2.5))),
-        check(fld(at(e.v("p"), 0), "a")),
-        check(e.eq(fld(at(e.v("p"), 0), "d"), e.v("q"))),
+        builder.module_builder.set(fld(at(builder.use("p"), 0), "b"), builder.number(7)),
+        builder.module_builder.set(fld(at(builder.use("p"), 0), "c"), builder.number(2.5)),
+        builder.module_builder.set(fld(at(builder.use("p"), 0), "a"), builder.equal(one, builder.number(1))),
+        builder.module_builder.set(fld(at(builder.use("p"), 0), "d"), builder.use("q")),
+        check(builder.equal(fld(at(builder.use("p"), 0), "b"), builder.number(7))),
+        check(builder.equal(fld(at(builder.use("p"), 0), "c"), builder.number(2.5))),
+        check(fld(at(builder.use("p"), 0), "a")),
+        check(builder.equal(fld(at(builder.use("p"), 0), "d"), builder.use("q"))),
         # C offsets in canonical key order: a at 0 (one byte), b at 4, c at 8
-        check(e.eq(at(view("sblk", "t_pu8"), 0), e.n(1))),
-        check(e.eq(at(view("sblk", "t_pi32"), 1), e.n(7))),
-        check(e.eq(at(view("sblk", "t_pf64"), 1), e.n(2.5))),
+        check(builder.equal(at(view("sblk", "t_pu8"), 0), builder.number(1))),
+        check(builder.equal(at(view("sblk", "t_pi32"), 1), builder.number(7))),
+        check(builder.equal(at(view("sblk", "t_pf64"), 1), builder.number(2.5))),
         # writing through the raw view reads back through the field
-        e.mb.set(at(view("sblk", "t_pi32"), 1), e.n(11)),
-        check(e.eq(fld(at(e.v("p"), 0), "b"), e.n(11))),
+        builder.module_builder.set(at(view("sblk", "t_pi32"), 1), builder.number(11)),
+        check(builder.equal(fld(at(builder.use("p"), 0), "b"), builder.number(11))),
         # a nested record: its fields are places inside the outer one; z follows the 24-byte inner at 24
-        e.let("pn", block("nblk", "t_pn")),
-        e.mb.set(fld(fld(at(e.v("pn"), 0), "inner"), "b"), e.n(3)),
-        e.mb.set(fld(fld(at(e.v("pn"), 0), "inner"), "c"), e.n(1.5)),
-        e.mb.set(fld(at(e.v("pn"), 0), "z"), e.n(9)),
-        check(e.eq(fld(fld(at(e.v("pn"), 0), "inner"), "b"), e.n(3))),
-        check(e.eq(fld(at(e.v("pn"), 0), "z"), e.n(9))),
-        check(e.eq(at(view("nblk", "t_pi32"), 1), e.n(3))),
-        check(e.eq(at(view("nblk", "t_pf64"), 1), e.n(1.5))),
-        check(e.eq(at(view("nblk", "t_pi32"), 6), e.n(9))),
+        builder.let("pn", block("nblk", "t_pn")),
+        builder.module_builder.set(fld(fld(at(builder.use("pn"), 0), "inner"), "b"), builder.number(3)),
+        builder.module_builder.set(fld(fld(at(builder.use("pn"), 0), "inner"), "c"), builder.number(1.5)),
+        builder.module_builder.set(fld(at(builder.use("pn"), 0), "z"), builder.number(9)),
+        check(builder.equal(fld(fld(at(builder.use("pn"), 0), "inner"), "b"), builder.number(3))),
+        check(builder.equal(fld(at(builder.use("pn"), 0), "z"), builder.number(9))),
+        check(builder.equal(at(view("nblk", "t_pi32"), 1), builder.number(3))),
+        check(builder.equal(at(view("nblk", "t_pf64"), 1), builder.number(1.5))),
+        check(builder.equal(at(view("nblk", "t_pi32"), 6), builder.number(9))),
         # a tuple field: its components are places (t.0 at 0, t.1 at 4, w at 8); assigned whole too
-        e.let("pt", block("tblk", "t_pt")),
-        e.mb.set(e.mb.field(fld(at(e.v("pt"), 0), "t"), e.n(1)), e.n(5)),
-        e.mb.set(e.mb.field(fld(at(e.v("pt"), 0), "t"), e.n(0)), e.n(4)),
-        e.mb.set(fld(at(e.v("pt"), 0), "w"), e.n(6)),
-        check(e.eq(e.mb.field(fld(at(e.v("pt"), 0), "t"), e.n(1)), e.n(5))),
-        check(e.eq(at(view("tblk", "t_pi32"), 0), e.n(4))),
-        check(e.eq(at(view("tblk", "t_pi32"), 1), e.n(5))),
-        check(e.eq(at(view("tblk", "t_pi32"), 2), e.n(6))),
-        e.mb.set(fld(at(e.v("pt"), 0), "t"), e.mb.as_(e.tup(e.n(8), e.n(9)), lo("pair_t"))),
-        check(e.eq(at(view("tblk", "t_pi32"), 1), e.n(9))),
-        check(e.eq(fld(at(e.v("pt"), 0), "w"), e.n(6))),
+        builder.let("pt", block("tblk", "t_pt")),
+        builder.module_builder.set(
+            builder.module_builder.field(fld(at(builder.use("pt"), 0), "t"), builder.number(1)), builder.number(5)
+        ),
+        builder.module_builder.set(
+            builder.module_builder.field(fld(at(builder.use("pt"), 0), "t"), builder.number(0)), builder.number(4)
+        ),
+        builder.module_builder.set(fld(at(builder.use("pt"), 0), "w"), builder.number(6)),
+        check(
+            builder.equal(
+                builder.module_builder.field(fld(at(builder.use("pt"), 0), "t"), builder.number(1)), builder.number(5)
+            )
+        ),
+        check(builder.equal(at(view("tblk", "t_pi32"), 0), builder.number(4))),
+        check(builder.equal(at(view("tblk", "t_pi32"), 1), builder.number(5))),
+        check(builder.equal(at(view("tblk", "t_pi32"), 2), builder.number(6))),
+        builder.module_builder.set(
+            fld(at(builder.use("pt"), 0), "t"),
+            builder.module_builder.as_(builder.tuple(builder.number(8), builder.number(9)), lo("pair_t")),
+        ),
+        check(builder.equal(at(view("tblk", "t_pi32"), 1), builder.number(9))),
+        check(builder.equal(fld(at(builder.use("pt"), 0), "w"), builder.number(6))),
     ]
 
 
-def module(e):
-    app = AppTest(e)
+def module(builder):
+    app = AppTest(builder)
     for prim in ["i1", "f64", "u8"]:
         app.prim(prim)
     app.ptr("t_pi32", "t_i32")
-    _types(e, app)
+    _types(builder, app)
     for name, ty_ in BLOCKS:
         app.block(name, ty_)
     check = app.lower()
-    return app.finish(_checks(e, app.lo, check))
+    return app.finish(_checks(builder, app.lo, check))

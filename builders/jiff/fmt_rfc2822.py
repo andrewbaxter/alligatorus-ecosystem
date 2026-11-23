@@ -355,7 +355,9 @@ def rfc2822_parse_year(c):
         c.if_(c.le(c.v("digits"), c.k64(1)), c.fail("rfc2822_too_short_year", c.wrap(c.v("digits"), "i8"))),
         c.let("year", c.k64(0)),
         # every byte is a digit and the year's range holds every two to four digits: jiff's `ParseYear` can't occur
-        *_digits(c, "year", lambda: c.v("pos"), lambda: c.v("digits"), lambda e: c.fail("rfc2822_parse_year", e)),
+        *_digits(
+            c, "year", lambda: c.v("pos"), lambda: c.v("digits"), lambda builder: c.fail("rfc2822_parse_year", builder)
+        ),
         c.if_(
             c.and_(two, c.le(c.v("year"), c.k64(49))),
             c.set(c.v("year"), c.add(c.v("year"), c.k64(2000))),

@@ -11,58 +11,67 @@ from ..root_mode import APP
 ERR = "err"
 
 
-def _checks(e, lo, check, bump):
+def _checks(builder, lo, check, bump):
     """The checks over the handle type `sec` (lowered as `sec_t`, with `sec_of` and `sec_raw`) and `bump`, the
     function yielding the handle of the next integer."""
 
     def of(n):
-        return e.call(lo("sec_of"), e.mb.as_(e.n(n), lo("t_i32")))
+        return builder.call(lo("sec_of"), builder.module_builder.as_(builder.number(n), lo("t_i32")))
 
     def raw(h):
-        return e.call(lo("sec_raw"), h)
+        return builder.call(lo("sec_raw"), h)
 
     return [
-        e.let("h", of(5)),
-        check(e.eq(raw(e.v("h")), e.n(5))),
-        check(e.eq(e.v("h"), of(5))),
-        check(e.not_(e.eq(e.v("h"), of(6)))),
-        check(e.mb.operator_ne(e.v("h"), of(6))),
-        e.mb.set(e.v("h"), of(7)),
-        check(e.eq(raw(e.v("h")), e.n(7))),
-        check(e.eq(raw(e.call(bump, e.v("h"))), e.n(8))),
-        e.let("v", e.call(lo("secs_new"), e.tup())),
-        e.call(e.fld(e.v("v"), "push"), e.v("h")),
-        check(e.eq(raw(e.call(e.fld(e.v("v"), "at"), e.n(0))), e.n(7))),
+        builder.let("h", of(5)),
+        check(builder.equal(raw(builder.use("h")), builder.number(5))),
+        check(builder.equal(builder.use("h"), of(5))),
+        check(builder.not_(builder.equal(builder.use("h"), of(6)))),
+        check(builder.module_builder.operator_ne(builder.use("h"), of(6))),
+        builder.module_builder.set(builder.use("h"), of(7)),
+        check(builder.equal(raw(builder.use("h")), builder.number(7))),
+        check(builder.equal(raw(builder.call(bump, builder.use("h"))), builder.number(8))),
+        builder.let("v", builder.call(lo("secs_new"), builder.tuple())),
+        builder.call(builder.field(builder.use("v"), "push"), builder.use("h")),
+        check(
+            builder.equal(
+                raw(builder.call(builder.field(builder.use("v"), "at"), builder.number(0))), builder.number(7)
+            )
+        ),
     ]
 
 
-def _bump_body(e, lo):
+def _bump_body(builder, lo):
     """bump(h): the handle of the next integer."""
-    return e.call(lo("sec_of"), e.mb.operator_add(e.call(lo("sec_raw"), e.v("h")), e.n(1)))
+    return builder.call(
+        lo("sec_of"),
+        builder.module_builder.operator_add(builder.call(lo("sec_raw"), builder.use("h")), builder.number(1)),
+    )
 
 
-def _err_body(e, lo):
+def _err_body(builder, lo):
     """An integer literal cast to the handle: a compile error."""
-    return e.seq(e.let("h", e.mb.as_(e.n(5), lo("sec_t"))))
+    return builder.sequence(builder.let("h", builder.module_builder.as_(builder.number(5), lo("sec_t"))))
 
 
-def module(e, mode=APP):
-    app = AppTest(e)
-    app.setup.append(e.let("handle", e.import_local("handle", "handle-llvm.atz")))
-    app.setup.append(e.let("sec", e.call(e.fld(e.v("handle"), "type"), e.v("t_i32"))))
-    app.let("sec_t", e.fld(e.v("sec"), "type"))
+def module(builder, mode=APP):
+    app = AppTest(builder)
+    app.setup.append(builder.let("handle", builder.import_local("handle", "handle-llvm.atz")))
+    app.setup.append(
+        builder.let("sec", builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_i32")))
+    )
+    app.let("sec_t", builder.field(builder.use("sec"), "type"))
     for n in ["of", "raw"]:
-        app.let("sec_" + n, e.fld(e.v("sec"), n))
+        app.let("sec_" + n, builder.field(builder.use("sec"), n))
     app.fn_type("bump_fn_t", ["sec_t"], "sec_t")
     app.sibling("vec")
     check = app.lower()
-    app.top.append(e.let("secs", e.call(e.fld(e.v("vec"), "type"), e.v("sec_t"))))
-    app.top.append(e.let("secs_new", e.fld(e.v("secs"), "new")))
+    app.top.append(builder.let("secs", builder.call(builder.field(builder.use("vec"), "type"), builder.use("sec_t"))))
+    app.top.append(builder.let("secs_new", builder.field(builder.use("secs"), "new")))
     lo = app.lo
-    app.func("bump", ["h"], "bump_fn_t", _bump_body(e, lo))
+    app.func("bump", ["h"], "bump_fn_t", _bump_body(builder, lo))
     if mode == ERR:
         # an integer literal cast to the handle (a build error), then 0
-        return app.entry(e.seq(_err_body(e, lo), e.ret(e.n(0))))
+        return app.entry(builder.sequence(_err_body(builder, lo), builder.return_(builder.number(0))))
     if mode == APP:
-        return app.finish(_checks(e, lo, check, lo("bump")))
+        return app.finish(_checks(builder, lo, check, lo("bump")))
     raise AssertionError(mode)

@@ -81,7 +81,7 @@ def call_result(c, name, *args):
     """The call of the fallible function `name` (one of `f.calls`) as its result union, unmatched (Ctx.call returns
     an error at once; this lets the caller give it jiff's context)."""
     assert name in c.f.calls and fn_named(name).fallible, (c.f.name, name)
-    return c.e.call(c.op("f_" + name), args[0] if len(args) == 1 else c.e.tup(*args))
+    return c.builder.call(c.op("f_" + name), args[0] if len(args) == 1 else c.builder.tuple(*args))
 
 
 def rank(c, unit):
@@ -91,7 +91,7 @@ def rank(c, unit):
 def unit_max(c, a, b):
     """The larger of the units `a()` and `b()` (thunks; `unit_rank` in the calls): the first arm cast to the unit
     (`a()` may be read through a borrow)."""
-    return c.if_(c.ge(rank(c, a()), rank(c, b())), c.e.mb.as_(a(), c.ty(UNIT)), b())
+    return c.if_(c.ge(rank(c, a()), rank(c, b())), c.builder.module_builder.as_(a(), c.ty(UNIT)), b())
 
 
 def k128(c, n):

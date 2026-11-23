@@ -12,31 +12,39 @@ from .. import target_mb as tm
 SIZE = 16
 
 
-def malloc_block(e, lo):
+def malloc_block(builder, lo):
     """The raw pointer of a new block (`SIZE` bytes from libc's `malloc`): a resource nothing owns yet."""
-    return e.call(e.lower(e.fld(e.v("c"), "malloc")), e.n(SIZE))
+    return builder.call(builder.lower(builder.field(builder.use("c"), "malloc")), builder.number(SIZE))
 
 
-def adopt_block(e, lo, ptr):
+def adopt_block(builder, lo, ptr):
     """The raw block pointer `ptr` as the test's owned block (`blk_own`): the destroy runs when the owner drops."""
-    return e.mb.as_(ptr, lo("blk_own"))
+    return builder.module_builder.as_(ptr, lo("blk_own"))
 
 
-def owned_block(e, lo):
+def owned_block(builder, lo):
     """A new owned block: `malloc_block` adopted."""
-    return adopt_block(e, lo, malloc_block(e, lo))
+    return adopt_block(builder, lo, malloc_block(builder, lo))
 
 
-def block_marker(e, lo, b):
+def block_marker(builder, lo, b):
     """The first i32 of the owned block `b` (an owner or a borrow of it), read through its raw pointer
     (destructor-sys's `raw` key): a place, read and assigned."""
-    return tm.ptr_at(
-        e,
-        tm.conv(e, lo("ptr_cast"), tm.sys_raw(e, b, e.lower(e.fld(e.v("destructor"), "raw_key"))), lo("t_pi32")),
-        e.n(0),
+    return tm.pointer_at(
+        builder,
+        tm.convert(
+            builder,
+            lo("ptr_cast"),
+            tm.sys_raw(builder, b, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
+            lo("t_pi32"),
+        ),
+        builder.number(0),
     )
 
 
-def marked_block(e, lo, name, mark):
+def marked_block(builder, lo, name, mark):
     """Statements: an owned block bound as `name`, its first i32 set to `mark`."""
-    return [e.let(name, owned_block(e, lo)), e.mb.set(block_marker(e, lo, e.v(name)), mark)]
+    return [
+        builder.let(name, owned_block(builder, lo)),
+        builder.module_builder.set(block_marker(builder, lo, builder.use(name)), mark),
+    ]

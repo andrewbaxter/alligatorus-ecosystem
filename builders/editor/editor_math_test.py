@@ -32,34 +32,34 @@ MATH_CASES = [
 ]
 
 
-def module(e):
+def module(builder):
     def checks(k):
         M = "math"
 
         def c(f, *args):
             return k.lib(M, f, *args)
 
-        v = e.v
+        v = builder.use
         return [
             # an allocation is zeroed, usable and freed
-            e.let("a", k.lib("mem", "mem_alloc", e.n(64))),
+            builder.let("a", k.lib("mem", "mem_alloc", builder.number(64))),
             k.check(k.not_(k.is_null(v("a")))),
-            k.check(k.eq(k.at(v("a"), 15), e.n(0))),
-            k.set(k.at(v("a"), 15), e.n(7)),
-            k.check(k.eq(k.at(v("a"), 15), e.n(7))),
+            k.check(k.eq(k.at(v("a"), 15), builder.number(0))),
+            k.set(k.at(v("a"), 15), builder.number(7)),
+            k.check(k.eq(k.at(v("a"), 15), builder.number(7))),
             k.lib("mem", "mem_free", v("a")),
-            k.check(k.eq(c("m_clamp", k.f64(5), k.f64(0), k.f64(2)), e.n(2))),
-            k.check(k.eq(c("m_lerp", k.f64(2), k.f64(4), k.f64(0.25)), e.n(2.5))),
-            k.check(k.eq(c("m_hypot", k.f64(3), k.f64(4)), e.n(5))),
+            k.check(k.eq(c("m_clamp", k.f64(5), k.f64(0), k.f64(2)), builder.number(2))),
+            k.check(k.eq(c("m_lerp", k.f64(2), k.f64(4), k.f64(0.25)), builder.number(2.5))),
+            k.check(k.eq(c("m_hypot", k.f64(3), k.f64(4)), builder.number(5))),
             *[
                 k.check(
                     k.le(
-                        k.fabs(k.sub(c(fn, *[k.f64(a) for a in args]), e.n(want))),
-                        e.n(abs(want) * 2e-15 + 1e-300),
+                        k.fabs(k.sub(c(fn, *[k.f64(a) for a in args]), builder.number(want))),
+                        builder.number(abs(want) * 2e-15 + 1e-300),
                     )
                 )
                 for fn, args, want in MATH_CASES
             ],
         ]
 
-    return wasi_test.module(e, [("math", math_llvm.FILE), ("mem", editor_mem.FILE)], checks)
+    return wasi_test.module(builder, [("math", math_llvm.FILE), ("mem", editor_mem.FILE)], checks)

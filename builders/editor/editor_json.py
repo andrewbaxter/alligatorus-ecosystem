@@ -20,7 +20,7 @@ value after a key as new `bytes`, and `jp_value_or_null(p)` the same but empty f
 never empty). A malformed document traps where read: the editor's documents are its own.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from .component import imports, trap, use
 from . import component, editor_types
 from ..numeric import text_llvm
@@ -50,96 +50,95 @@ EXPORTS = [
 ]
 
 
-def next_event(k, e, parser):
+def next_event(k, builder, parser):
     """Builders: the next event of the parser `parser` (a `jp_t` value or borrow), for a `match`."""
     return k.lib("json", "jp_next", parser)
 
 
-def written(e, w):
+def written(builder, w):
     """Builders: the bytes the writer `w` (a writer or its borrow) wrote into, in place (its buffer's mutable borrow,
     live while the writer is)."""
-    return e.fld(w, "ctx")
+    return builder.field(w, "ctx")
 
 
-def expect(k, e, parser, kind, *then):
+def expect(k, builder, parser, kind, *then):
     """Builders: the parser's next event must be `kind` (anything else: a malformed text, a trap); the statements
     `then` follow, seeing the event's payload as `ev`."""
-    from ..eco_mb import p as _p
 
-    return e.match_of(next_event(k, e, parser), "ev", component.trap(e), _p(kind, e.seq(*then)))
+    return builder.match_of(
+        next_event(k, builder, parser), "ev", component.trap(builder), entry(kind, builder.sequence(*then))
+    )
 
 
-def read_object(k, e, J, parser, cases):
+def read_object(k, builder, J, parser, cases):
     """Builders: statements reading the object the parser `parser` is at (its `object_begin` next): for each
     `(key, statements)` of `cases` (`key` a `str` expression), the statements read that key's value (`expect`);
     other keys' values are skipped. `J` calls editor-json's functions."""
-    from ..eco_mb import p as _p
 
     def dispatch(remaining):
         if not remaining:
             return J("jp_skip", parser)
         key, stmts = remaining[0]
         return k.if_else(
-            k.lib("types", "str_eq", e.v("ev"), key),
-            e.seq(*stmts),
+            k.lib("types", "str_eq", builder.use("ev"), key),
+            builder.sequence(*stmts),
             dispatch(remaining[1:]),
         )
 
     return [
-        expect(k, e, parser, "object_begin"),
+        expect(k, builder, parser, "object_begin"),
         k.loop(
             "fields",
-            e.match_of(
-                next_event(k, e, parser),
+            builder.match_of(
+                next_event(k, builder, parser),
                 "ev",
-                component.trap(e),
-                _p("object_end", k.brk("fields")),
-                _p("key", dispatch(list(cases))),
+                component.trap(builder),
+                entry("object_end", k.brk("fields")),
+                entry("key", dispatch(list(cases))),
             ),
         ),
     ]
 
 
-def read_array(k, e, parser, label, kind, *per_element):
+def read_array(k, builder, parser, label, kind, *per_element):
     """Builders: statements reading the array the parser is at (its `array_begin` next) whose elements all start
     with the event `kind` (`number`, `string`, `array_begin` or `object_begin`): `per_element` run for each element
     after that event, seeing its payload as `ev` (a number's or string's text; a container's is the unit, and they
     read the rest of the element). Another kind of element traps."""
-    from ..eco_mb import p as _p
 
     return [
-        expect(k, e, parser, "array_begin"),
+        expect(k, builder, parser, "array_begin"),
         k.loop(
             label,
-            e.match_of(
-                next_event(k, e, parser),
+            builder.match_of(
+                next_event(k, builder, parser),
                 "ev",
-                component.trap(e),
-                _p("array_end", k.brk(label)),
-                _p(kind, e.seq(*per_element)),
+                component.trap(builder),
+                entry("array_end", k.brk(label)),
+                entry(kind, builder.sequence(*per_element)),
             ),
         ),
     ]
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
     imports(
-        e,
+        builder,
         x,
         ("json", "json-llvm.atz"),
         ("types", editor_types.FILE),
         ("text", text_llvm.FILE),
     )
-    use(e, x, "types", ["str_t", "str_of", "bytes_t", "bytes_ref", "bytes_mut", "bytes_new"])
+    use(builder, x, "types", ["str_t", "str_of", "bytes_t", "bytes_ref", "bytes_mut", "bytes_new"])
     # the parser holding a shared loan on the bytes it reads, the writer owning the bytes it appends to
     for f in ["type", "mut", "new", "next"]:
-        x.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
+        x.append(builder.let("jp_" + f, builder.field(builder.field(builder.use("json"), "bytes_parser"), f)))
     for f in ["type", "ref", "mut", "new", "into", *PIECES, "number"]:
-        x.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
-    v = e.v
+        x.append(builder.let("jw_" + f, builder.field(builder.field(builder.use("json"), "vec_writer"), f)))
+    v = builder.use
 
     def pnext():
         return k.call("jp_next", v("p"))
@@ -153,8 +152,8 @@ def module(e):
         ["w", "x"],
         ["jw_mut", "t_f64"],
         "t_void",
-        e.seq(
-            e.let("b", k.call("bytes_new", e.tup())),
+        builder.sequence(
+            builder.let("b", k.call("bytes_new", builder.tuple())),
             w("number", k.lib("text", "f64_text", k.mut(v("b"), "bytes"), v("x"))),
         ),
     )
@@ -166,8 +165,8 @@ def module(e):
         ["w", "n"],
         ["jw_mut", "t_i32"],
         "t_void",
-        e.seq(
-            e.let("b", k.call("bytes_new", e.tup())),
+        builder.sequence(
+            builder.let("b", k.call("bytes_new", builder.tuple())),
             w("key", k.lib("text", "int_text", k.mut(v("b"), "bytes"), v("n"))),
         ),
     )
@@ -176,54 +175,54 @@ def module(e):
         """Statements copying the events of the parser `p` into the writer `w` up to the end of the value the next
         event starts (a container to its matching end); `end` or `error` trap (a malformed text).
         """
-        return [e.let("depth", k.i32(0)), *replay_rest(label)]
+        return [builder.let("depth", k.i32(0)), *replay_rest(label)]
 
     def replay_rest(label):
         """Statements copying events into `w` until `depth` (an i32 binding, the containers open) returns to 0."""
         return [
             k.loop(
                 label,
-                e.match_of(
+                builder.match_of(
                     pnext(),
                     "ev",
                     None,
-                    p("end", trap(e)),
-                    p("error", trap(e)),
-                    p("null", w("null")),
-                    p("bool", w("bool", v("ev"))),
-                    p("number", w("number", v("ev"))),
-                    p("string", w("string", v("ev"))),
-                    p("key", w("key", v("ev"))),
-                    p(
+                    entry("end", trap(builder)),
+                    entry("error", trap(builder)),
+                    entry("null", w("null")),
+                    entry("bool", w("bool", v("ev"))),
+                    entry("number", w("number", v("ev"))),
+                    entry("string", w("string", v("ev"))),
+                    entry("key", w("key", v("ev"))),
+                    entry(
                         "object_begin",
-                        e.seq(
+                        builder.sequence(
                             w("object_begin"),
-                            e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
+                            builder.module_builder.set(v("depth"), k.add(v("depth"), builder.number(1))),
                         ),
                     ),
-                    p(
+                    entry(
                         "object_end",
-                        e.seq(
+                        builder.sequence(
                             w("object_end"),
-                            e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
+                            builder.module_builder.set(v("depth"), k.sub(v("depth"), builder.number(1))),
                         ),
                     ),
-                    p(
+                    entry(
                         "array_begin",
-                        e.seq(
+                        builder.sequence(
                             w("array_begin"),
-                            e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
+                            builder.module_builder.set(v("depth"), k.add(v("depth"), builder.number(1))),
                         ),
                     ),
-                    p(
+                    entry(
                         "array_end",
-                        e.seq(
+                        builder.sequence(
                             w("array_end"),
-                            e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
+                            builder.module_builder.set(v("depth"), k.sub(v("depth"), builder.number(1))),
                         ),
                     ),
                 ),
-                k.if_(k.le(v("depth"), e.n(0)), k.brk(label)),
+                k.if_(k.le(v("depth"), builder.number(0)), k.brk(label)),
             ),
         ]
 
@@ -233,7 +232,7 @@ def module(e):
         ["w", "t"],
         ["jw_mut", "bytes_ref"],
         "t_void",
-        e.seq(e.let("p", k.call("jp_new", v("t"))), *replay("value")),
+        builder.sequence(builder.let("p", k.call("jp_new", v("t"))), *replay("value")),
     )
     k.dep(
         x,
@@ -241,16 +240,16 @@ def module(e):
         ["s"],
         ["str_t"],
         "t_f64",
-        e.seq(
-            e.let("r", k.f64(0.0)),
-            e.match_of(
+        builder.sequence(
+            builder.let("r", k.f64(0.0)),
+            builder.match_of(
                 k.lib("text", "f64_parse", v("s")),
                 "pv",
                 None,
-                p("some", e.mb.set(v("r"), v("pv"))),
-                p("none", trap(e)),
+                entry("some", builder.module_builder.set(v("r"), v("pv"))),
+                entry("none", trap(builder)),
             ),
-            e.ret(v("r")),
+            builder.return_(v("r")),
         ),
     )
     # An integer's text (a sign and decimal digits) read here (text-llvm.atz): the editor's ids and counts need no
@@ -261,16 +260,16 @@ def module(e):
         ["s"],
         ["str_t"],
         "t_i32",
-        e.seq(
-            e.let("r", k.i32(0)),
-            e.match_of(
+        builder.sequence(
+            builder.let("r", k.i32(0)),
+            builder.match_of(
                 k.lib("text", "int_parse", v("s")),
                 "pv",
                 None,
-                p("some", e.mb.set(v("r"), v("pv"))),
-                p("none", trap(e)),
+                entry("some", builder.module_builder.set(v("r"), v("pv"))),
+                entry("none", trap(builder)),
             ),
-            e.ret(v("r")),
+            builder.return_(v("r")),
         ),
     )
     k.dep(
@@ -279,11 +278,11 @@ def module(e):
         ["t"],
         ["bytes_ref"],
         "t_bool",
-        e.seq(
-            e.let("p", k.call("jp_new", v("t"))),
-            e.let("r", k.b(False)),
-            e.match_of(pnext(), "ev", trap(e), p("bool", k.set(v("r"), v("ev")))),
-            e.ret(v("r")),
+        builder.sequence(
+            builder.let("p", k.call("jp_new", v("t"))),
+            builder.let("r", k.b(False)),
+            builder.match_of(pnext(), "ev", trap(builder), entry("bool", k.set(v("r"), v("ev")))),
+            builder.return_(v("r")),
         ),
     )
     k.dep(
@@ -292,27 +291,27 @@ def module(e):
         ["p"],
         ["jp_mut"],
         "t_void",
-        e.seq(
-            e.let("depth", k.i32(0)),
+        builder.sequence(
+            builder.let("depth", k.i32(0)),
             k.loop(
                 "skip",
-                e.match_of(
+                builder.match_of(
                     pnext(),
                     "ev",
                     None,
-                    p("end", trap(e)),
-                    p("error", trap(e)),
-                    p("null", e.seq()),
-                    p("bool", e.seq()),
-                    p("number", e.seq()),
-                    p("string", e.seq()),
-                    p("key", e.seq()),
-                    p("object_begin", e.mb.set(v("depth"), k.add(v("depth"), e.n(1)))),
-                    p("object_end", e.mb.set(v("depth"), k.sub(v("depth"), e.n(1)))),
-                    p("array_begin", e.mb.set(v("depth"), k.add(v("depth"), e.n(1)))),
-                    p("array_end", e.mb.set(v("depth"), k.sub(v("depth"), e.n(1)))),
+                    entry("end", trap(builder)),
+                    entry("error", trap(builder)),
+                    entry("null", builder.sequence()),
+                    entry("bool", builder.sequence()),
+                    entry("number", builder.sequence()),
+                    entry("string", builder.sequence()),
+                    entry("key", builder.sequence()),
+                    entry("object_begin", builder.module_builder.set(v("depth"), k.add(v("depth"), builder.number(1)))),
+                    entry("object_end", builder.module_builder.set(v("depth"), k.sub(v("depth"), builder.number(1)))),
+                    entry("array_begin", builder.module_builder.set(v("depth"), k.add(v("depth"), builder.number(1)))),
+                    entry("array_end", builder.module_builder.set(v("depth"), k.sub(v("depth"), builder.number(1)))),
                 ),
-                k.if_(k.le(v("depth"), e.n(0)), k.brk("skip")),
+                k.if_(k.le(v("depth"), builder.number(0)), k.brk("skip")),
             ),
         ),
     )
@@ -322,10 +321,10 @@ def module(e):
         ["p"],
         ["jp_mut"],
         "bytes_t",
-        e.seq(
-            e.let("w", k.call("jw_new", k.call("bytes_new", e.tup()))),
+        builder.sequence(
+            builder.let("w", k.call("jw_new", k.call("bytes_new", builder.tuple()))),
             *replay("value"),
-            e.ret(k.call("jw_into", v("w"))),
+            builder.return_(k.call("jw_into", v("w"))),
         ),
     )
     # The value's first event decides: `null` is absent (nothing written); anything else is written after its first
@@ -336,33 +335,33 @@ def module(e):
         ["p"],
         ["jp_mut"],
         "bytes_t",
-        e.seq(
-            e.let("w", k.call("jw_new", k.call("bytes_new", e.tup()))),
-            e.let("depth", k.i32(0)),
-            e.match_of(
+        builder.sequence(
+            builder.let("w", k.call("jw_new", k.call("bytes_new", builder.tuple()))),
+            builder.let("depth", k.i32(0)),
+            builder.match_of(
                 pnext(),
                 "ev",
                 None,
-                p("end", trap(e)),
-                p("error", trap(e)),
-                p("null", e.seq()),
-                p("bool", w("bool", v("ev"))),
-                p("number", w("number", v("ev"))),
-                p("string", w("string", v("ev"))),
-                p("key", trap(e)),
-                p(
+                entry("end", trap(builder)),
+                entry("error", trap(builder)),
+                entry("null", builder.sequence()),
+                entry("bool", w("bool", v("ev"))),
+                entry("number", w("number", v("ev"))),
+                entry("string", w("string", v("ev"))),
+                entry("key", trap(builder)),
+                entry(
                     "object_begin",
-                    e.seq(w("object_begin"), e.mb.set(v("depth"), e.n(1))),
+                    builder.sequence(w("object_begin"), builder.module_builder.set(v("depth"), builder.number(1))),
                 ),
-                p("object_end", trap(e)),
-                p(
+                entry("object_end", trap(builder)),
+                entry(
                     "array_begin",
-                    e.seq(w("array_begin"), e.mb.set(v("depth"), e.n(1))),
+                    builder.sequence(w("array_begin"), builder.module_builder.set(v("depth"), builder.number(1))),
                 ),
-                p("array_end", trap(e)),
+                entry("array_end", trap(builder)),
             ),
-            k.if_(k.gt(v("depth"), e.n(0)), *replay_rest("rest")),
-            e.ret(k.call("jw_into", v("w"))),
+            k.if_(k.gt(v("depth"), builder.number(0)), *replay_rest("rest")),
+            builder.return_(k.call("jw_into", v("w"))),
         ),
     )
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

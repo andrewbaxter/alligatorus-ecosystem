@@ -19,11 +19,11 @@ _RUNNER = (pathlib.Path(__file__).parent / "webgl_runner.js").read_text()
 class Body:
     """What code staged in the shader's functions sees: module bindings one stage up."""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, builder):
+        self.builder = builder
 
     def _lo(self, name):
-        return self.e.lower(self.e.v(name))
+        return self.builder.lower(self.builder.use(name))
 
     def ty(self, name):
         return self._lo("t_" + name)
@@ -44,120 +44,148 @@ class Body:
         return self._lo("decl_t_" + key)
 
     def param(self, name):
-        return self.e.v(name)
+        return self.builder.use(name)
 
     def color(self, r, g):
-        e = self.e
-        return e.mb.set(self._lo("color"), e.mb.as_(e.tup(e.n(r), e.n(g), e.n(0), e.n(1)), self.ty("vec4")))
+        builder = self.builder
+        return builder.module_builder.set(
+            self._lo("color"),
+            builder.module_builder.as_(
+                builder.tuple(builder.number(r), builder.number(g), builder.number(0), builder.number(1)),
+                self.ty("vec4"),
+            ),
+        )
 
     def fail(self, index, message):
-        return self.e.seq(self.color(index / 255, 0), self.e.mb.return_label(MAIN))
+        return self.builder.sequence(self.color(index / 255, 0), self.builder.module_builder.return_label(MAIN))
 
 
 class SetupBody:
     """The setup block's own bindings, where function types are made."""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, builder):
+        self.builder = builder
 
     def ty(self, name):
-        return self.e.v("t_" + name)
+        return self.builder.use("t_" + name)
 
     def bool_t(self):
-        return self.e.v("t_bool")
+        return self.builder.use("t_bool")
 
     def decl_type(self, key):
-        return self.e.v("decl_t_" + key)
+        return self.builder.use("decl_t_" + key)
 
 
-def program(e, matrix_file, decls, fns, stmts):
+def program(builder, matrix_file, decls, fns, stmts):
     setup = [
-        e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")),
-        e.let("fs", e.call(e.fld(e.v("glsl"), "new"), e.tup())),
+        builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")),
+        builder.let("fs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())),
     ]
     for p_ in _PRIMS:
-        setup.append(e.let("t_" + p_, e.fld(e.v("glsl"), p_)))
+        setup.append(builder.let("t_" + p_, builder.field(builder.use("glsl"), p_)))
 
     def fn_t(params, ret):
-        return e.call(
-            e.fld(e.v("glsl"), "fn"), e.rec(e.p("params", e.list_new(e.mb.eval_type(), *params)), e.p("ret", ret))
+        return builder.call(
+            builder.field(builder.use("glsl"), "fn"),
+            builder.record(
+                builder.entry("params", builder.list_new(builder.module_builder.eval_type(), *params)),
+                builder.entry("ret", ret),
+            ),
         )
 
-    sb = SetupBody(e)
+    sb = SetupBody(builder)
     # A struct is a glsl struct type (a record literal converts to it); its op value is the type. The declarations
     # are in definition order, so a nested struct's fields name the ones made before it.
     for decl in decls:
         assert decl.kind == "struct", decl.kind
-        fields = keys.rec_of(e, [(name, ty(sb)) for name, ty in decl.members])
+        fields = keys.rec_of(builder, [(name, ty(sb)) for name, ty in decl.members])
         setup.append(
-            e.let(
+            builder.let(
                 "decl_t_" + decl.key,
-                e.call(e.fld(e.v("glsl"), "struct"), e.rec(e.p("name", e.s(decl.key)), e.p("fields", fields))),
+                builder.call(
+                    builder.field(builder.use("glsl"), "struct"),
+                    builder.record(builder.entry("name", builder.string(decl.key)), builder.entry("fields", fields)),
+                ),
             )
         )
-        setup.append(e.let("decl_" + decl.key, e.v("decl_t_" + decl.key)))
-    setup.append(e.let("main_t", fn_t([], e.v("t_void"))))
+        setup.append(builder.let("decl_" + decl.key, builder.use("decl_t_" + decl.key)))
+    setup.append(builder.let("main_t", fn_t([], builder.use("t_void"))))
     for fn in fns:
-        ret = e.v("t_void") if fn.ret is None else fn.ret(sb)
-        setup.append(e.let("fn_t_" + fn.key, fn_t([ty(sb) for _, ty in fn.params], ret)))
+        ret = builder.use("t_void") if fn.ret is None else fn.ret(sb)
+        setup.append(builder.let("fn_t_" + fn.key, fn_t([ty(sb) for _, ty in fn.params], ret)))
     exported = ["fs", "main_t"] + ["t_" + p_ for p_ in _PRIMS] + ["fn_t_" + fn.key for fn in fns]
     exported += [n for decl in decls for n in ["decl_" + decl.key, "decl_t_" + decl.key]]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
+    setup.append(builder.return_(builder.record(*[builder.entry(n, builder.use(n)) for n in exported])))
 
     top = [
-        e.let("matrix", e.import_local("matrix", matrix_file)),
-        e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")),
+        builder.let("matrix", builder.import_local("matrix", matrix_file)),
+        builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")),
     ]
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
+    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(setup))))
     for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+        top.append(builder.let(n, builder.field(builder.use("k"), n)))
     top.append(
-        e.let(
+        builder.let(
             "color",
-            e.call(
-                e.fld(e.v("glsl"), "out_fn"),
-                e.rec(e.p("mod", e.v("fs")), e.p("name", e.s("color")), e.p("ty", e.v("t_vec4"))),
+            builder.call(
+                builder.field(builder.use("glsl"), "out_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("fs")),
+                    builder.entry("name", builder.string("color")),
+                    builder.entry("ty", builder.use("t_vec4")),
+                ),
             ),
         )
     )
-    body = Body(e)
+    body = Body(builder)
     for fn in fns:
-        code = e.seq(e.ret(fn.call(body))) if fn.valued else fn.call(body)
+        code = builder.sequence(builder.return_(fn.call(body))) if fn.valued else fn.call(body)
         top.append(
-            e.let(
+            builder.let(
                 "fn_" + fn.key,
-                e.call(
-                    e.fld(e.v("glsl"), "func_fn"),
-                    e.rec(
-                        e.p("mod", e.v("fs")),
-                        e.p("name", e.s(fn.key)),
-                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
-                        e.p("ty", e.v("fn_t_" + fn.key)),
-                        e.p("body", e.stage(code)),
+                builder.call(
+                    builder.field(builder.use("glsl"), "func_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("fs")),
+                        builder.entry("name", builder.string(fn.key)),
+                        builder.entry("params", builder.tuple(*[builder.string(name) for name, _ in fn.params])),
+                        builder.entry("ty", builder.use("fn_t_" + fn.key)),
+                        builder.entry("body", builder.stage(code)),
                     ),
                 ),
             )
         )
     top.append(
-        e.call(
-            e.fld(e.v("glsl"), "export_fn"),
-            e.rec(
-                e.p("mod", e.v("fs")),
-                e.p("name", e.s("main")),
-                e.p("params", e.tup()),
-                e.p("ty", e.v("main_t")),
-                e.p("body", e.stage(e.mb.labeled(MAIN, e.seq(body.color(0, 1), *stmts(body))))),
+        builder.call(
+            builder.field(builder.use("glsl"), "export_fn"),
+            builder.record(
+                builder.entry("mod", builder.use("fs")),
+                builder.entry("name", builder.string("main")),
+                builder.entry("params", builder.tuple()),
+                builder.entry("ty", builder.use("main_t")),
+                builder.entry(
+                    "body",
+                    builder.stage(
+                        builder.module_builder.labeled(MAIN, builder.sequence(body.color(0, 1), *stmts(body)))
+                    ),
+                ),
             ),
         )
     )
-    script = e.cat(e.s("const FS = String.raw`"), e.fld(e.call_m0(e.v("fs"), "render"), "glsl"), e.s("`;\n" + _RUNNER))
+    script = builder.concatenate(
+        builder.string("const FS = String.raw`"),
+        builder.field(builder.call_method_no_argument(builder.use("fs"), "render"), "glsl"),
+        builder.string("`;\n" + _RUNNER),
+    )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("app"),
-                e.rec(
-                    e.p("executor", e.opt_some(e.mb.types_string(), e.s("node"))),
-                    e.p("bytes", e.call(e.mb.eval_str_utf8(), script)),
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("app"),
+                builder.record(
+                    builder.entry(
+                        "executor", builder.option_some(builder.module_builder.types_string(), builder.string("node"))
+                    ),
+                    builder.entry("bytes", builder.call(builder.module_builder.eval_str_utf8(), script)),
                 ),
             )
         )

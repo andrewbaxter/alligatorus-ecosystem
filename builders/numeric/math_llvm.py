@@ -4,7 +4,7 @@ f64), `m_atan2(y, x)`, `m_pow(x, y)` and `m_hypot(x, y)` (libm's `sin`, ..., `hy
 neither overflows nor underflows in between), and the dependencies `m_clamp(x, lo, hi)` (libm's `fmax` then `fmin`)
 and `m_lerp(a, b, t)`, which a module gets on first use."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..llvm.kit import Kit
 
 FILE = "math-llvm.atz"
@@ -33,14 +33,14 @@ LIBM = {
 }
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     for name, libm in LIBM.items():
-        x.append(e.let(name, e.fld(e.v("libc"), libm)))
-    v = e.v
+        x.append(builder.let(name, builder.field(builder.use("libc"), libm)))
+    v = builder.use
     k.dep(
         x,
         "m_clamp",
@@ -57,4 +57,4 @@ def module(e):
         "t_f64",
         k.ret(k.add(v("a"), k.mul(k.sub(v("b"), v("a")), v("t")))),
     )
-    return x + [e.ret(e.rec(*[p(n, v(n)) for n in EXPORTS]))]
+    return x + [builder.return_(builder.record(*[entry(n, v(n)) for n in EXPORTS]))]

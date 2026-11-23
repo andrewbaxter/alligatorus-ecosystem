@@ -18,9 +18,9 @@ DATA_LAYOUT = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10
 LINK_ARGS = ["--no-wasm-opt", "-Wl,--strip-debug"]
 
 
-def module(e, triple):
+def module(builder, triple):
     return driver.module(
-        e,
+        builder,
         triple,
         DATA_LAYOUT,
         "__main_void",
@@ -28,7 +28,7 @@ def module(e, triple):
         "wasm32-unknown-wasi-clang",
         ["-O2", *LINK_ARGS],
         [],
-        e.opt_some(e.mb.types_string(), e.s("wasmtime")),
+        builder.option_some(builder.module_builder.types_string(), builder.string("wasmtime")),
         [],
         [],
     )

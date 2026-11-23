@@ -14,7 +14,7 @@ nodes, a label holding the next label) and `websocket` (the zero-field structs `
 
 Not ported (as the dynamic test): the crate's async tests and its `*_unbuffered` and `simple_errors` variants."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import inarybay_formats, inarybay_formats_test
 from .iby_llvm_cases import FORMATS
 from .iby_llvm_check import Suite, check_labels, setup_module
@@ -26,38 +26,40 @@ SETUP_FILE = FORMATS.setup_file
 
 def crc32(f, bytes_expr):
     """The crate's crc32 (crate_tests/src/lib.rs) of the borrowed bytes `bytes_expr`, as a valued block."""
-    e = f.e
-    c, i, bb = e.v("__crc_c"), e.v("__crc_i"), e.v("__crc_b")
+    builder = f.builder
+    c, i, bb = builder.use("__crc_c"), builder.use("__crc_i"), builder.use("__crc_b")
 
     def u32(x):
         return f.n(x, "u32")
 
-    step = e.mb.set(
+    step = builder.module_builder.set(
         c,
-        e.if_else(
-            e.eq(e.mb.operator_and(c, u32(1)), u32(0)),
-            e.mb.operator_ushr(c, u32(1)),
-            e.mb.operator_xor(e.mb.operator_ushr(c, u32(1)), u32(0xEDB88320)),
+        builder.if_else(
+            builder.equal(builder.module_builder.operator_and(c, u32(1)), u32(0)),
+            builder.module_builder.operator_ushr(c, u32(1)),
+            builder.module_builder.operator_xor(builder.module_builder.operator_ushr(c, u32(1)), u32(0xEDB88320)),
         ),
     )
     return f.valued(
         "__crc",
-        e.let("__crc_b", bytes_expr),
-        e.let("__crc_c", u32(0xFFFFFFFF)),
-        e.let("__crc_i", f.n(0, "usize")),
+        builder.let("__crc_b", bytes_expr),
+        builder.let("__crc_c", u32(0xFFFFFFFF)),
+        builder.let("__crc_i", f.n(0, "usize")),
         f.while_(
             "__crc_l",
-            e.mb.operator_lt(i, e.fld(bb, "len")),
-            e.mb.set(c, e.mb.operator_xor(c, f.wrap(e.call(e.fld(bb, "at"), i), "u32"))),
+            builder.module_builder.operator_lt(i, builder.field(bb, "len")),
+            builder.module_builder.set(
+                c, builder.module_builder.operator_xor(c, f.wrap(builder.call(builder.field(bb, "at"), i), "u32"))
+            ),
             *[step] * 8,
-            e.mb.set(i, e.mb.operator_add(i, f.n(1, "usize"))),
+            builder.module_builder.set(i, builder.module_builder.operator_add(i, f.n(1, "usize"))),
         ),
-        e.mb.operator_xor(c, u32(0xFFFFFFFF)),
+        builder.module_builder.operator_xor(c, u32(0xFFFFFFFF)),
     )
 
 
-def functions(e):
-    f = LlvmFns(e, QUAL)
+def functions(builder):
+    f = LlvmFns(builder, QUAL)
     s, v, cx = f.arg("inputs"), f.arg("value"), f.arg("context")
 
     def u8(x):
@@ -72,9 +74,12 @@ def functions(e):
         READ,
         f.valued(
             "__m",
-            e.let("__s", s),
-            e.if_only(e.mb.operator_lt(e.v("__s"), u8(5)), f.throw("header length below the minimum header size")),
-            e.mb.operator_sub(e.mb.operator_mul(e.v("__s"), u8(4)), u8(20)),
+            builder.let("__s", s),
+            builder.if_only(
+                builder.module_builder.operator_lt(builder.use("__s"), u8(5)),
+                f.throw("header length below the minimum header size"),
+            ),
+            builder.module_builder.operator_sub(builder.module_builder.operator_mul(builder.use("__s"), u8(4)), u8(20)),
         ),
     )
     f.func(
@@ -82,12 +87,15 @@ def functions(e):
         WRITE,
         f.valued(
             "__m",
-            e.let("__v", v),
-            e.if_only(
-                f.or_(e.not_(e.eq(e.mb.operator_mod(e.v("__v"), u8(4)), u8(0))), e.mb.operator_gt(e.v("__v"), u8(40))),
+            builder.let("__v", v),
+            builder.if_only(
+                f.or_(
+                    builder.not_(builder.equal(builder.module_builder.operator_mod(builder.use("__v"), u8(4)), u8(0))),
+                    builder.module_builder.operator_gt(builder.use("__v"), u8(40)),
+                ),
                 f.throw("options must be a multiple of 4 bytes, at most 40"),
             ),
-            e.mb.operator_div(e.mb.operator_add(e.v("__v"), u8(20)), u8(4)),
+            builder.module_builder.operator_div(builder.module_builder.operator_add(builder.use("__v"), u8(20)), u8(4)),
         ),
     )
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
@@ -97,9 +105,12 @@ def functions(e):
         WRITE,
         f.valued(
             "__m",
-            e.let("__v", v),
-            e.if_only(e.mb.operator_gt(e.v("__v"), u64(0xFFFF)), f.throw("payload too long for 16 bit length")),
-            f.wrap(e.v("__v"), "u16"),
+            builder.let("__v", v),
+            builder.if_only(
+                builder.module_builder.operator_gt(builder.use("__v"), u64(0xFFFF)),
+                f.throw("payload too long for 16 bit length"),
+            ),
+            f.wrap(builder.use("__v"), "u16"),
         ),
     )
     f.func("ws_small_widen_read", READ, f.wrap(s, "u64"))
@@ -108,32 +119,37 @@ def functions(e):
         WRITE,
         f.valued(
             "__m",
-            e.let("__v", v),
-            e.if_only(e.mb.operator_ge(e.v("__v"), u64(126)), f.throw("payload too long for 7 bit length")),
-            f.wrap(e.v("__v"), "u8"),
+            builder.let("__v", v),
+            builder.if_only(
+                builder.module_builder.operator_ge(builder.use("__v"), u64(126)),
+                f.throw("payload too long for 7 bit length"),
+            ),
+            f.wrap(builder.use("__v"), "u8"),
         ),
     )
     # png_crc: the crate's crc32, checked when reading, computed when writing
-    f.func("png_crc_check", CHECK, e.if_only(e.not_(e.eq(s, crc32(f, cx))), f.throw("crc mismatch")))
+    f.func(
+        "png_crc_check", CHECK, builder.if_only(builder.not_(builder.equal(s, crc32(f, cx))), f.throw("crc mismatch"))
+    )
     f.func("png_crc_compute", COMPUTE, crc32(f, cx))
     # labels: the array ends with the End label
-    f.func("labels_is_end", DERIVE, e.match_of(cx, "__lb", f.false(), p("End", f.true())))
+    f.func("labels_is_end", DERIVE, builder.match_of(cx, "__lb", f.false(), entry("End", f.true())))
     # trailer, sized_at: constant positions
     for name, value in [("trailer_footer_dist", 5), ("trailer_section_dist", 3), ("sized_at_first_pos", 0)]:
         f.func(name, DERIVE, u64(value))
     return f
 
 
-def suite(e):
+def suite(builder):
     """The suite, its cases made."""
-    s = Suite(e, inarybay_formats.CASES, functions(e).names.keys(), SETUP_FILE)
+    s = Suite(builder, inarybay_formats.CASES, functions(builder).names.keys(), SETUP_FILE)
     inarybay_formats_test.scripts(s.case)
     check_labels(s, FORMATS)
     return s
 
 
-def module(e, part):
+def module(builder, part):
     """`part`: "setup" or a case's label."""
     if part == "setup":
-        return setup_module(e, QUAL, inarybay_formats.CASES, functions(e))
-    return suite(e).finish_case(part)
+        return setup_module(builder, QUAL, inarybay_formats.CASES, functions(builder))
+    return suite(builder).finish_case(part)

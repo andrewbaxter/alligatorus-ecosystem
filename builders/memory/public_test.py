@@ -14,62 +14,75 @@ from ..root_mode import APP, root_mode_finish
 ERR_STEPS = ["adopt", "type", "raw", "forget"]
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     err = mode[4:] if mode.startswith("err_") else None
     setup = []
-    llvm_setup(e, setup)
-    setup.append(e.let("t_void", e.fld(e.v("llvm"), "void")))
-    setup.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
+    llvm_setup(builder, setup)
+    setup.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
+    setup.append(builder.let("t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void"))))
     setup.append(
-        e.let("main_fn_t", e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+        builder.let(
+            "main_fn_t",
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
+        )
     )
-    setup.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
-    setup.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
-    setup.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    setup.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
+    setup.append(builder.let("destructor", builder.import_local("destructor", "destructor.atz")))
+    setup.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
+    setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
     for f in ["type", "new", "ref", "mut"]:
-        setup.append(e.let("ints_" + f, e.fld(e.v("ints"), f)))
+        setup.append(builder.let("ints_" + f, builder.field(builder.use("ints"), f)))
     if err == "adopt":
-        setup.append(e.let("ints_own", e.call(e.fld(e.v("destructor"), "adopt"), e.v("ints_type"))))
+        setup.append(
+            builder.let(
+                "ints_own", builder.call(builder.field(builder.use("destructor"), "adopt"), builder.use("ints_type"))
+            )
+        )
     elif err == "type":
         setup.append(
-            e.let(
+            builder.let(
                 "blk",
-                e.call(
-                    e.fld(e.v("destructor"), "type"),
-                    e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.stage(e.tup()))),
+                builder.call(
+                    builder.field(builder.use("destructor"), "type"),
+                    builder.record(
+                        builder.entry("under", builder.use("t_pv")),
+                        builder.entry("destroy", builder.stage(builder.tuple())),
+                    ),
                 ),
             )
         )
     top = []
-    printf = llvm_top(e, top, setup)
-    check = llvm_check(e, printf, lambda name: _lo(e, name))
+    printf = llvm_top(builder, top, setup)
+    check = llvm_check(builder, printf, lambda name: _lo(builder, name))
 
     def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     stmts = [
-        e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
-        method("v", "push", e.n(3)),
-        method("v", "push", e.n(4)),
-        e.seq(
-            e.let("w", e.mb.as_(e.v("v"), _lo(e, "ints_mut"))),
-            method("w", "push", e.n(5)),
+        builder.let("v", builder.call(_lo(builder, "ints_new"), builder.tuple())),
+        method("v", "push", builder.number(3)),
+        method("v", "push", builder.number(4)),
+        builder.sequence(
+            builder.let("w", builder.module_builder.as_(builder.use("v"), _lo(builder, "ints_mut"))),
+            method("w", "push", builder.number(5)),
         ),
-        e.seq(
-            e.let("r", e.mb.as_(e.v("v"), _lo(e, "ints_ref"))),
-            check(e.eq(e.fld(e.v("r"), "len"), e.n(3))),
-            check(e.eq(method("r", "at", e.n(2)), e.n(5))),
+        builder.sequence(
+            builder.let("r", builder.module_builder.as_(builder.use("v"), _lo(builder, "ints_ref"))),
+            check(builder.equal(builder.field(builder.use("r"), "len"), builder.number(3))),
+            check(builder.equal(method("r", "at", builder.number(2)), builder.number(5))),
         ),
     ]
     if err == "raw":
-        stmts.append(e.let("p", method("v", "raw", e.tup())))
+        stmts.append(builder.let("p", method("v", "raw", builder.tuple())))
     elif err == "forget":
-        stmts.append(e.let("p", method("v", "forget", e.tup())))
-    top.append(main_func(e, "ll", "main_fn_t", llvm_fails_body(e, stmts, lambda name: _lo(e, name))))
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+        stmts.append(builder.let("p", method("v", "forget", builder.tuple())))
+    top.append(main_func(builder, "ll", "main_fn_t", llvm_fails_body(builder, stmts, lambda name: _lo(builder, name))))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

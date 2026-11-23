@@ -14,66 +14,77 @@ from . import json_dynamic
 DOC = "json-echo-dynamic.json"
 
 
-def _host(e):
+def _host(builder):
     """The host statements parsing the document and binding the compact text as `message` (with a `status`)."""
     out = []
-    out.append(e.let("jd", e.import_local("jd", json_dynamic.FILE)))
-    out.append(e.let("f", e.import_local("doc", DOC)))
+    out.append(builder.let("jd", builder.import_local("jd", json_dynamic.FILE)))
+    out.append(builder.let("f", builder.import_local("doc", DOC)))
     out.append(
-        e.let(
+        builder.let(
             "bytes",
-            tm.ubytes(
-                e,
-                e.call_m(
-                    e.v("f"),
+            tm.unsigned_bytes(
+                builder,
+                builder.call_method(
+                    builder.use("f"),
                     "read",
-                    e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len"))),
+                    builder.record(
+                        builder.entry("offset", builder.int_of(0)),
+                        builder.entry("len", builder.field(builder.use("f"), "len")),
+                    ),
                 ),
             ),
         )
     )
     out.append(
-        e.let(
+        builder.let(
             "r",
-            e.call(
-                e.fld(e.fld(e.v("jd"), "reader"), "new"),
-                e.rec(e.p("bytes", e.v("bytes")), e.p("pos", e.int_of(0))),
+            builder.call(
+                builder.field(builder.field(builder.use("jd"), "reader"), "new"),
+                builder.record(builder.entry("bytes", builder.use("bytes")), builder.entry("pos", builder.int_of(0))),
             ),
         )
     )
-    out.append(e.let("p", e.call(e.fld(e.fld(e.v("jd"), "parser"), "new"), e.v("r"))))
-    out.append(e.let("w", e.call(e.fld(e.fld(e.v("jd"), "writer"), "new"), e.tup())))
-    out.append(e.let("status", e.int_of(0)))
-    out.append(e.let("err", e.int_of(0)))
+    out.append(
+        builder.let(
+            "p", builder.call(builder.field(builder.field(builder.use("jd"), "parser"), "new"), builder.use("r"))
+        )
+    )
+    out.append(
+        builder.let(
+            "w", builder.call(builder.field(builder.field(builder.use("jd"), "writer"), "new"), builder.tuple())
+        )
+    )
+    out.append(builder.let("status", builder.int_of(0)))
+    out.append(builder.let("err", builder.int_of(0)))
 
     def method(v, name, *args):
-        return e.call_m(e.v(v), name, args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call_method(builder.use(v), name, args[0] if len(args) == 1 else builder.tuple(*args))
 
     def piece(name, *args):
-        return e.p(name, method("w", name, *args) if args else method("w", name, e.tup()))
+        return builder.entry(name, method("w", name, *args) if args else method("w", name, builder.tuple()))
 
     out.append(
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "doc",
-            e.mb.loop(
-                e.match_of(
-                    method("p", "next", e.tup()),
+            builder.module_builder.loop(
+                builder.match_of(
+                    method("p", "next", builder.tuple()),
                     "ev",
                     None,
-                    e.p("end", e.mb.return_label("doc")),
-                    e.p(
+                    builder.entry("end", builder.module_builder.return_label("doc")),
+                    builder.entry(
                         "error",
-                        e.seq(
-                            e.mb.set(e.v("status"), e.int_of(1)),
-                            e.mb.set(e.v("err"), e.v("ev")),
-                            e.mb.return_label("doc"),
+                        builder.sequence(
+                            builder.module_builder.set(builder.use("status"), builder.int_of(1)),
+                            builder.module_builder.set(builder.use("err"), builder.use("ev")),
+                            builder.module_builder.return_label("doc"),
                         ),
                     ),
                     piece("null"),
-                    piece("bool", e.v("ev")),
-                    piece("number", e.v("ev")),
-                    piece("string", e.v("ev")),
-                    piece("key", e.v("ev")),
+                    piece("bool", builder.use("ev")),
+                    piece("number", builder.use("ev")),
+                    piece("string", builder.use("ev")),
+                    piece("key", builder.use("ev")),
                     piece("object_begin"),
                     piece("object_end"),
                     piece("array_begin"),
@@ -83,32 +94,39 @@ def _host(e):
         )
     )
     out.append(
-        e.let(
+        builder.let(
             "message",
-            e.if_else(
-                e.eq(e.v("status"), e.int_of(0)),
-                e.cat(method("w", "text", e.tup()), e.s("\n")),
-                e.cat(e.s("json error "), e.to_str(e.v("err")), e.s("\n")),
+            builder.if_else(
+                builder.equal(builder.use("status"), builder.int_of(0)),
+                builder.concatenate(method("w", "text", builder.tuple()), builder.string("\n")),
+                builder.concatenate(
+                    builder.string("json error "), builder.to_string(builder.use("err")), builder.string("\n")
+                ),
             ),
         )
     )
     return out
 
 
-def module(e):
+def module(builder):
     top = []
-    llvm_setup(e, top)
-    fn_types(e, top, "llvm", [("main_fn_t", [], "t_i32")])
-    top.extend(_host(e))
-    top.append(e.let("s_text", e.call_m(e.v("ll"), "cstr", e.v("message"))))
-    top.append(e.let("s_fmt", e.call_m(e.v("ll"), "cstr", e.s("%s"))))
-    body = e.seq(
-        e.let(
+    llvm_setup(builder, top)
+    fn_types(builder, top, "llvm", [("main_fn_t", [], "t_i32")])
+    top.extend(_host(builder))
+    top.append(builder.let("s_text", builder.call_method(builder.use("ll"), "cstr", builder.use("message"))))
+    top.append(builder.let("s_fmt", builder.call_method(builder.use("ll"), "cstr", builder.string("%s"))))
+    body = builder.sequence(
+        builder.let(
             "written",
-            e.call(e.lower(e.fld(e.v("c"), "printf")), e.tup(e.lower(e.v("s_fmt")), e.lower(e.v("s_text")))),
+            builder.call(
+                builder.lower(builder.field(builder.use("c"), "printf")),
+                builder.tuple(builder.lower(builder.use("s_fmt")), builder.lower(builder.use("s_text"))),
+            ),
         ),
-        e.ret(e.mb.as_(e.lower(e.v("status")), e.lower(e.v("t_i32")))),
+        builder.return_(
+            builder.module_builder.as_(builder.lower(builder.use("status")), builder.lower(builder.use("t_i32")))
+        ),
     )
-    top.append(main_func(e, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(main_func(builder, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

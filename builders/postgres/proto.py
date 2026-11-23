@@ -34,11 +34,11 @@ Messages without a body (Terminate 'X', EmptyQueryResponse 'I', ...) have no sco
 Every scope reads and writes (a test writes backend messages).
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..model import inarybay, inarybay_llvm, themodel, themodel_llvm
 from ..model.gen import cf_impl
 from ..model.iby_mirror import Mirror
-from ..target_mb import body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, xx
+from ..target_mb import body, const_eval_in, loc, ok_code_value, return_method, unwrap_code_value_method, xx
 
 FILE = "postgres-proto.atz"
 
@@ -191,69 +191,94 @@ def schema(m):
     _struct(m, s, "ef_obj", "ErrorResponse", [("fields", arr.output())])
 
 
-def mirror(e):
+def mirror(builder):
     """The schema's mirror, run (its statements made)."""
-    m = Mirror(e, "pg", None)
+    m = Mirror(builder, "pg", None)
     stmts = m.run(schema)
     return m, stmts
 
 
-def module(e):
+def module(builder):
     top = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("ib", e.import_local("ib", inarybay.FILE)),
-        e.let("tml", e.import_local("tml", themodel_llvm.FILE)),
-        e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)),
-        e.let("d", e.define()),
-        e.option_type_let(),
-        e.let("setup_b", e.call_m(e.v("d"), "const_func", e.s("postgres_proto.setup"))),
+        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)),
+        builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)),
+        builder.let("d", builder.define()),
+        builder.option_type_let(),
+        builder.let(
+            "setup_b", builder.call_method(builder.use("d"), "const_func", builder.string("postgres_proto.setup"))
+        ),
     ]
-    m, stmts = mirror(e)
-    xl = [p("xx", xx(e)), p("loc", loc(e))]
+    m, stmts = mirror(builder)
+    xl = [entry("xx", xx(builder)), entry("loc", loc(builder))]
 
     def host(lib, name, *fields):
-        return unwrap_cve_m(e, e.call(e.lower(e.fld(e.v(lib), name)), e.rec(*xl, *fields)))
+        return unwrap_code_value_method(
+            builder, builder.call(builder.lower(builder.field(builder.use(lib), name)), builder.record(*xl, *fields))
+        )
 
     def list_ref(type_name):
-        tm = e.v("tm")
-        return e.call(e.fld(tm, "ref", "list"), e.call(e.fld(tm, "ref", "named"), m.h(type_name)))
+        tm = builder.use("tm")
+        return builder.call(
+            builder.field(tm, "ref", "list"), builder.call(builder.field(tm, "ref", "named"), m.h(type_name))
+        )
 
     blk = [
-        e.let("tm", e.lower(e.v("tm"))),
-        e.let("ib", e.lower(e.v("ib"))),
+        builder.let("tm", builder.lower(builder.use("tm"))),
+        builder.let("ib", builder.lower(builder.use("ib"))),
         *stmts,
-        e.let("g_pg", host("tml", "build_h", p("model", e.v("pg_m")))),
-        e.let("c_pg", host("ibl", "build_h", p("schema", e.v("pg_s")), p("graph", e.v("g_pg")))),
-        e.let("fields_list", e.call_m(e.v("g_pg"), "list", list_ref("Field"))),
-        e.let("error_fields_list", e.call_m(e.v("g_pg"), "list", list_ref("ErrorField"))),
-        e.let("rows_list", host("tml", "list_of", p("graph", e.v("g_pg")), p("ref", list_ref("DataRow")))),
+        builder.let("g_pg", host("tml", "build_h", entry("model", builder.use("pg_m")))),
+        builder.let(
+            "c_pg", host("ibl", "build_h", entry("schema", builder.use("pg_s")), entry("graph", builder.use("g_pg")))
+        ),
+        builder.let("fields_list", builder.call_method(builder.use("g_pg"), "list", list_ref("Field"))),
+        builder.let("error_fields_list", builder.call_method(builder.use("g_pg"), "list", list_ref("ErrorField"))),
+        builder.let(
+            "rows_list", host("tml", "list_of", entry("graph", builder.use("g_pg")), entry("ref", list_ref("DataRow")))
+        ),
     ]
     exports = [
-        p("graph", e.v("g_pg")),
-        p("codec", e.v("c_pg")),
-        p(
+        entry("graph", builder.use("g_pg")),
+        entry("codec", builder.use("c_pg")),
+        entry(
             "lists",
-            e.rec(*[p(n, e.v(n + "_list")) for n in ["fields", "error_fields", "rows"]]),
+            builder.record(*[entry(n, builder.use(n + "_list")) for n in ["fields", "error_fields", "rows"]]),
         ),
-        p(
+        entry(
             "types",
-            e.rec(*[p(n, e.call_m(e.v("g_pg"), "type", m.h(n))) for n in [*m.records, *m.unions]]),
+            builder.record(
+                *[entry(n, builder.call_method(builder.use("g_pg"), "type", m.h(n))) for n in [*m.records, *m.unions]]
+            ),
         ),
-        p(
+        entry(
             "variants",
-            e.rec(*[p(f"{u}_{v}", e.v(f"pg_v_{u}_{v}")) for u, vs in m.unions.items() for v, _ in vs]),
+            builder.record(
+                *[entry(f"{u}_{v}", builder.use(f"pg_v_{u}_{v}")) for u, vs in m.unions.items() for v, _ in vs]
+            ),
         ),
     ]
     cf_impl(
-        e,
+        builder,
         top,
         "setup",
         body(
-            e,
+            builder,
             *blk,
-            ret_m(e, ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.rec(*exports))))))),
+            return_method(
+                builder,
+                ok_code_value(
+                    builder,
+                    unwrap_code_value_method(
+                        builder,
+                        const_eval_in(
+                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.record(*exports)))
+                        ),
+                    ),
+                ),
+            ),
         ),
     )
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(p("setup", e.fld(e.v("setup_b"), "func")))))
+    top.append(builder.finish(builder.use("d")))
+    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_b"), "func")))))
     return top

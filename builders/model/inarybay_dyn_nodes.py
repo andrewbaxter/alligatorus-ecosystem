@@ -2,8 +2,8 @@
 `gen_stream_node` (the stream phase), all `((codec, scope, node, io, st))`; `gen_args` and `gen_results` compose a
 target function's argument record and spread its result over a node's inputs. See inarybay_dynamic.py."""
 
-from ..eco_mb import p
-from ..target_mb import body, cast_value, code_t, graft, loc, record_target, unwrap_cve_m, xx
+from ..eco_mb import entry
+from ..target_mb import body, cast_value, code_type, graft, loc, record_target, unwrap_code_value_method, xx
 from .inarybay_dyn_code import (
     N,
     _bump,
@@ -41,119 +41,133 @@ ARG_MODES = {
 }
 
 
-def _kind_arms(e, names_bodies):
-    return [p(tag, b) for tag, b in names_bodies]
+def _kind_arms(builder, names_bodies):
+    return [entry(tag, b) for tag, b in names_bodies]
 
 
-def _port(e, var, name):
-    return e.let(var, ib_call(e, "port_named", e.v("node"), e.s(name)))
+def _port(builder, var, name):
+    return builder.let(var, ib_call(builder, "port_named", builder.use("node"), builder.string(name)))
 
 
-def _ntype(e, L, port_var, bind):
-    return e.let(bind, L.call("net_type", e.v("codec"), ib_call(e, "net_of", e.v(port_var))))
+def _ntype(builder, L, port_var, bind):
+    return builder.let(
+        bind, L.call("net_type", builder.use("codec"), ib_call(builder, "net_of", builder.use(port_var)))
+    )
 
 
-def _make(e, payload):
+def _make(builder, payload):
     """In a snippet: the union value of the variant `vh` over `payload` (themodel-dynamic's `make`)."""
-    return e.call(up(e, e.fld(e.v("tmd"), "make")), e.tup(lo(e, "g"), lo(e, "vh"), payload))
+    return builder.call(
+        up(builder, builder.field(builder.use("tmd"), "make")),
+        builder.tuple(lo(builder, "g"), lo(builder, "vh"), payload),
+    )
 
 
-def _cond_expr(e, kind, value):
+def _cond_expr(builder, kind, value):
     """In a snippet: `value` equals the constant `tvv` (lowered) of the constv kind `kind`."""
     if kind == "int":
-        return e.eq(_wl(e, value), lo(e, "tvv"))
+        return builder.equal(_wl(builder, value), lo(builder, "tvv"))
     if kind == "bytes":
-        return RT(e, "bytes_eq", value, lo(e, "tvv"))
-    return e.eq(value, lo(e, "tvv"))
+        return RT(builder, "bytes_eq", value, lo(builder, "tvv"))
+    return builder.equal(value, lo(builder, "tvv"))
 
 
-def _tag_cond(e, L, tag_val):
+def _tag_cond(builder, L, tag_val):
     """Host: the cve of the condition that the tag value (a self-contained snippet expression) equals the variant's
     tag (`tv` bound, a constv)."""
-    return by_constv(e, e.v("tv"), lambda kind: S(e, _cond_expr(e, kind, tag_val)), L.block)
+    return by_constv(builder, builder.use("tv"), lambda kind: S(builder, _cond_expr(builder, kind, tag_val)), L.block)
 
 
-def _tag_literal(e, L, type_var):
+def _tag_literal(builder, L, type_var):
     """Host: the cve of the constant `tv` (a constv) as a value of the type bound as `type_var`."""
     lits = {
-        "int": lambda: S(e, e.mb.as_(lo(e, "tvv"), lo(e, type_var))),
-        "bool": lambda: S(e, lo(e, "tvv")),
-        "str": lambda: S(e, e.mb.as_(lo(e, "tvv"), e.mb.types_string())),
-        "bytes": lambda: S(e, lo(e, "tvv")),
+        "int": lambda: S(builder, builder.module_builder.as_(lo(builder, "tvv"), lo(builder, type_var))),
+        "bool": lambda: S(builder, lo(builder, "tvv")),
+        "str": lambda: S(
+            builder, builder.module_builder.as_(lo(builder, "tvv"), builder.module_builder.types_string())
+        ),
+        "bytes": lambda: S(builder, lo(builder, "tvv")),
     }
-    return by_constv(e, e.v("tv"), lambda kind: lits[kind](), L.block)
+    return by_constv(builder, builder.use("tv"), lambda kind: lits[kind](), L.block)
 
 
-def _checked_len(e, L, nn, port_var, n_expr):
+def _checked_len(builder, L, nn, port_var, n_expr):
     """Snippet statements assigning the length `n_expr` (an int) to the length port, a range error when it does not
     fit the port's integer (host lets `lsigned`, `lbits`, `lt` bound by `_len_lets`)."""
     return [
-        e.let("__n", _wl(e, n_expr)),
-        e.if_only(
-            e.not_(RT(e, "fits", e.v("__n"), lo(e, "lbits"), lo(e, "lsigned"))),
-            throw(e, L, "range", [("value", e.v("__n")), ("bits", lo(e, "lbits"))]),
+        builder.let("__n", _wl(builder, n_expr)),
+        builder.if_only(
+            builder.not_(RT(builder, "fits", builder.use("__n"), lo(builder, "lbits"), lo(builder, "lsigned"))),
+            throw(builder, L, "range", [("value", builder.use("__n")), ("bits", lo(builder, "lbits"))]),
         ),
-        e.let("__lv", e.call_m(e.v("__n"), "wrap", lo(e, "lt"))),
-        nn.assign(port_var, e.v("__lv"), True),
+        builder.let("__lv", builder.call_method(builder.use("__n"), "wrap", lo(builder, "lt"))),
+        nn.assign(port_var, builder.use("__lv"), True),
     ]
 
 
-def _len_lets(e, L, port_var):
+def _len_lets(builder, L, port_var):
     """Host lets for a length port: its assignment `lmode`, its int's `lsigned`, `lbits` and type `lt`."""
     return [
-        e.let("lmode", ib_call(e, "assign_mode", e.v(port_var), L.true())),
-        _ntype(e, L, port_var, "lt"),
-        e.let(
+        builder.let("lmode", ib_call(builder, "assign_mode", builder.use(port_var), L.true())),
+        _ntype(builder, L, port_var, "lt"),
+        builder.let(
             "__lr",
-            e.call_m0(ib_call(e, "ptype_ref", L.first(e.fld(ib_call(e, "net_of", e.v(port_var)), "type"))), "view"),
-        ),
-        e.let(
-            "lsigned",
-            e.match_of(
-                e.v("__lr"),
-                "__li",
-                L.panic(e.s("a length that is not an integer")),
-                p("int", e.fld(e.v("__li"), "signed")),
+            builder.call_method_no_argument(
+                ib_call(
+                    builder,
+                    "ptype_ref",
+                    L.first(builder.field(ib_call(builder, "net_of", builder.use(port_var)), "type")),
+                ),
+                "view",
             ),
         ),
-        e.let(
-            "lbits",
-            e.match_of(
-                e.v("__lr"),
+        builder.let(
+            "lsigned",
+            builder.match_of(
+                builder.use("__lr"),
                 "__li",
-                L.panic(e.s("a length that is not an integer")),
-                p("int", e.fld(e.v("__li"), "bits")),
+                L.panic(builder.string("a length that is not an integer")),
+                entry("int", builder.field(builder.use("__li"), "signed")),
+            ),
+        ),
+        builder.let(
+            "lbits",
+            builder.match_of(
+                builder.use("__lr"),
+                "__li",
+                L.panic(builder.string("a length that is not an integer")),
+                entry("int", builder.field(builder.use("__li"), "bits")),
             ),
         ),
     ]
 
 
-def _fn_call(e, L, fn_field, mode, io_expr=None, result=True):
+def _fn_call(builder, L, fn_field, mode, io_expr=None, result=True):
     """Snippet: the node's function `fn_field` (of the kind payload, a host-lowered value bound as `fn_<field>`)
     called with the argument record of `mode`."""
-    io = graft(e, e.v("io")) if io_expr is None else io_expr
-    call = e.call(
-        lo(e, "fn_" + fn_field),
+    io = graft(builder, builder.use("io")) if io_expr is None else io_expr
+    call = builder.call(
+        lo(builder, "fn_" + fn_field),
         G(
-            e,
+            builder,
             "gen_args",
-            lo(e, "codec"),
-            lo_key(e, "scope"),
-            lo_key(e, "node"),
-            graft(e, e.v("st")),
+            lo(builder, "codec"),
+            lo_key(builder, "scope"),
+            lo_key(builder, "node"),
+            graft(builder, builder.use("st")),
             io,
-            e.n(ARG_MODES[mode]),
+            builder.number(ARG_MODES[mode]),
         ),
     )
     return call
 
 
-def read_node(e, L, top):
-    nn = N(e, L)
+def read_node(builder, L, top):
+    nn = N(builder, L)
     io, st = nn.io, nn.st
-    k = e.v("__k")
-    nothing = ret_code(e, S(e, e.seq()))
-    elem = first_elem(e)
+    k = builder.use("__k")
+    nothing = ret_code(builder, S(builder, builder.sequence()))
+    elem = first_elem(builder)
 
     def nest_read(io_expr, offset=None):
         return [*nn.nest_state("elem", "init", offset), nn.run("elem", io_expr, False)]
@@ -161,16 +175,16 @@ def read_node(e, L, top):
     arms = [
         (
             "fixed_range",
-            e.seq(
-                e.let("len", e.fld(k, "len")),
+            builder.sequence(
+                builder.let("len", builder.field(k, "len")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__b", _read_n(e, L, io, lo(e, "len"), st)),
-                            _seg_slot(e, L, st, e.v("__b")),
-                            _bump(e, st, lo(e, "len")),
+                        builder,
+                        builder.sequence(
+                            builder.let("__b", _read_n(builder, L, io, lo(builder, "len"), st)),
+                            _seg_slot(builder, L, st, builder.use("__b")),
+                            _bump(builder, st, lo(builder, "len")),
                         ),
                     ),
                 ),
@@ -178,18 +192,21 @@ def read_node(e, L, top):
         ),
         (
             "align",
-            e.seq(
-                e.let("al", e.fld(k, "alignment")),
-                e.let("sh", e.fld(k, "shift")),
+            builder.sequence(
+                builder.let("al", builder.field(k, "alignment")),
+                builder.let("sh", builder.field(k, "shift")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__pad", _pad(e, st)),
-                            e.if_only(
-                                e.mb.operator_gt(e.v("__pad"), e.int_of(0)),
-                                e.seq(e.let("__x", _read_n(e, L, io, e.v("__pad"), st)), _bump(e, st, e.v("__pad"))),
+                        builder,
+                        builder.sequence(
+                            builder.let("__pad", _pad(builder, st)),
+                            builder.if_only(
+                                builder.module_builder.operator_gt(builder.use("__pad"), builder.int_of(0)),
+                                builder.sequence(
+                                    builder.let("__x", _read_n(builder, L, io, builder.use("__pad"), st)),
+                                    _bump(builder, st, builder.use("__pad")),
+                                ),
                             ),
                         ),
                     ),
@@ -198,18 +215,18 @@ def read_node(e, L, top):
         ),
         (
             "dynamic_bytes",
-            e.seq(
-                _port(e, "p_len", "len"),
-                _port(e, "p_out", "output"),
+            builder.sequence(
+                _port(builder, "p_len", "len"),
+                _port(builder, "p_out", "output"),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__n", _wi(e, nn.val("p_len"))),
-                            e.let("__v", _read_n(e, L, io, e.v("__n"), st)),
-                            _bump(e, st, e.v("__n")),
-                            nn.assign("p_out", e.v("__v"), False),
+                        builder,
+                        builder.sequence(
+                            builder.let("__n", _wi(builder, nn.val("p_len"))),
+                            builder.let("__v", _read_n(builder, L, io, builder.use("__n"), st)),
+                            _bump(builder, st, builder.use("__n")),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -217,29 +234,35 @@ def read_node(e, L, top):
         ),
         (
             "delimited_bytes",
-            e.seq(
-                e.let("delim", e.fld(k, "delimiter")),
-                _port(e, "p_out", "output"),
+            builder.sequence(
+                builder.let("delim", builder.field(k, "delimiter")),
+                _port(builder, "p_out", "output"),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let(
+                        builder,
+                        builder.sequence(
+                            builder.let(
                                 "__v",
-                                e.match_of(
-                                    e.call_m(io, "read_delimited", lo(e, "delim")),
+                                builder.match_of(
+                                    builder.call_method(io, "read_delimited", lo(builder, "delim")),
                                     "__rb",
                                     None,
-                                    p("some", e.v("__rb")),
-                                    p(
+                                    entry("some", builder.use("__rb")),
+                                    entry(
                                         "none",
-                                        throw(e, L, "unterminated", (), _offset(e, st)),
+                                        throw(builder, L, "unterminated", (), _offset(builder, st)),
                                     ),
                                 ),
                             ),
-                            _bump(e, st, e.mb.operator_add(e.fld(e.v("__v"), "len"), e.fld(lo(e, "delim"), "len"))),
-                            nn.assign("p_out", e.v("__v"), False),
+                            _bump(
+                                builder,
+                                st,
+                                builder.module_builder.operator_add(
+                                    builder.field(builder.use("__v"), "len"), builder.field(lo(builder, "delim"), "len")
+                                ),
+                            ),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -247,16 +270,16 @@ def read_node(e, L, top):
         ),
         (
             "remaining_bytes",
-            e.seq(
-                _port(e, "p_out", "output"),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__v", e.call_m(io, "read_all", e.tup())),
-                            _bump(e, st, e.fld(e.v("__v"), "len")),
-                            nn.assign("p_out", e.v("__v"), False),
+                        builder,
+                        builder.sequence(
+                            builder.let("__v", builder.call_method(io, "read_all", builder.tuple())),
+                            _bump(builder, st, builder.field(builder.use("__v"), "len")),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -264,123 +287,145 @@ def read_node(e, L, top):
         ),
         (
             "varint",
-            e.seq(
-                _port(e, "p_out", "output"),
-                _ntype(e, L, "p_out", "ot"),
-                e.let("zig", e.fld(k, "zigzag")),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                _ntype(builder, L, "p_out", "ot"),
+                builder.let("zig", builder.field(k, "zigzag")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__r", RT(e, "varint_read", io)),
-                            e.if_only(
-                                e.eq(e.fld(e.v("__r"), "status"), e.int_of(1)),
-                                throw(e, L, "eof", [("needed", e.int_of(1))], _offset(e, st)),
+                        builder,
+                        builder.sequence(
+                            builder.let("__r", RT(builder, "varint_read", io)),
+                            builder.if_only(
+                                builder.equal(builder.field(builder.use("__r"), "status"), builder.int_of(1)),
+                                throw(builder, L, "eof", [("needed", builder.int_of(1))], _offset(builder, st)),
                             ),
-                            e.if_only(
-                                e.eq(e.fld(e.v("__r"), "status"), e.int_of(2)),
-                                throw(e, L, "varint", (), _offset(e, st)),
+                            builder.if_only(
+                                builder.equal(builder.field(builder.use("__r"), "status"), builder.int_of(2)),
+                                throw(builder, L, "varint", (), _offset(builder, st)),
                             ),
-                            _bump(e, st, e.fld(e.v("__r"), "len")),
-                            e.let(
+                            _bump(builder, st, builder.field(builder.use("__r"), "len")),
+                            builder.let(
                                 "__v",
-                                e.call_m(
-                                    e.if_else(
-                                        lo(e, "zig"),
-                                        RT(e, "zigzag_decode", e.fld(e.v("__r"), "value")),
-                                        e.fld(e.v("__r"), "value"),
+                                builder.call_method(
+                                    builder.if_else(
+                                        lo(builder, "zig"),
+                                        RT(builder, "zigzag_decode", builder.field(builder.use("__r"), "value")),
+                                        builder.field(builder.use("__r"), "value"),
                                     ),
                                     "wrap",
-                                    lo(e, "ot"),
+                                    lo(builder, "ot"),
                                 ),
                             ),
-                            nn.assign("p_out", e.v("__v"), False),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
             ),
         ),
-        ("array", _read_array(e, L, nn, k, elem, nest_read)),
-        ("enum_", _read_enum(e, L, nn, k)),
+        ("array", _read_array(builder, L, nn, k, elem, nest_read)),
+        ("enum_", _read_enum(builder, L, nn, k)),
         (
             "option",
-            e.seq(
-                _port(e, "p_present", "present"),
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
-                _ntype(e, L, "rp", "et"),
+            builder.sequence(
+                _port(builder, "p_present", "present"),
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
+                _ntype(builder, L, "rp", "et"),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.if_else(
+                        builder,
+                        builder.if_else(
                             nn.val("p_present"),
-                            e.seq(
+                            builder.sequence(
                                 *nest_read(io),
-                                e.mb.set(_offset(e, st), _offset(e, e.v("__st2"))),
-                                e.let("__x", nn.elem_val("elem", "rp")),
-                                e.let("__v", e.call_m(e.call(e.mb.types_option(), lo(e, "et")), "some", e.v("__x"))),
-                                nn.assign("p_out", e.v("__v"), False),
+                                builder.module_builder.set(
+                                    _offset(builder, st), _offset(builder, builder.use("__st2"))
+                                ),
+                                builder.let("__x", nn.elem_val("elem", "rp")),
+                                builder.let(
+                                    "__v",
+                                    builder.call_method(
+                                        builder.call(builder.module_builder.types_option(), lo(builder, "et")),
+                                        "some",
+                                        builder.use("__x"),
+                                    ),
+                                ),
+                                nn.assign("p_out", builder.use("__v"), False),
                             ),
-                            e.seq(
-                                e.let("__v", e.call_m(e.call(e.mb.types_option(), lo(e, "et")), "none", e.tup())),
-                                nn.assign("p_out", e.v("__v"), False),
+                            builder.sequence(
+                                builder.let(
+                                    "__v",
+                                    builder.call_method(
+                                        builder.call(builder.module_builder.types_option(), lo(builder, "et")),
+                                        "none",
+                                        builder.tuple(),
+                                    ),
+                                ),
+                                nn.assign("p_out", builder.use("__v"), False),
                             ),
                         ),
                     ),
                 ),
             ),
         ),
-        ("sized", _read_sized(e, L, nn, elem, nest_read)),
+        ("sized", _read_sized(builder, L, nn, elem, nest_read)),
         (
             "captured",
-            e.seq(
-                _port(e, "p_bytes", "bytes"),
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
+            builder.sequence(
+                _port(builder, "p_bytes", "bytes"),
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__start", e.call_m0(io, "pos")),
+                        builder,
+                        builder.sequence(
+                            builder.let("__start", builder.call_method_no_argument(io, "pos")),
                             *nest_read(io),
-                            e.mb.set(_offset(e, st), _offset(e, e.v("__st2"))),
-                            e.let(
+                            builder.module_builder.set(_offset(builder, st), _offset(builder, builder.use("__st2"))),
+                            builder.let(
                                 "__cb",
                                 RT(
-                                    e,
+                                    builder,
                                     "sublist",
-                                    e.call_m0(io, "data"),
-                                    e.v("__start"),
-                                    e.mb.operator_sub(e.call_m0(io, "pos"), e.v("__start")),
+                                    builder.call_method_no_argument(io, "data"),
+                                    builder.use("__start"),
+                                    builder.module_builder.operator_sub(
+                                        builder.call_method_no_argument(io, "pos"), builder.use("__start")
+                                    ),
                                 ),
                             ),
-                            nn.assign("p_bytes", e.v("__cb"), False),
-                            e.let("__x", nn.elem_val("elem", "rp")),
-                            nn.assign("p_out", e.v("__x"), False),
+                            nn.assign("p_bytes", builder.use("__cb"), False),
+                            builder.let("__x", nn.elem_val("elem", "rp")),
+                            nn.assign("p_out", builder.use("__x"), False),
                         ),
                     ),
                 ),
             ),
         ),
-        ("at", _read_at(e, L, nn, k, elem, nest_read)),
-        ("scan_back", _read_scan(e, L, nn, k, elem)),
+        ("at", _read_at(builder, L, nn, k, elem, nest_read)),
+        ("scan_back", _read_scan(builder, L, nn, k, elem)),
         (
             "call",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.let("fn_read", e.call_m(e.v("codec"), "pread", e.fld(k, "procedure"))),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.let(
+                    "fn_read", builder.call_method(builder.use("codec"), "pread", builder.field(k, "procedure"))
+                ),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__res", _fn_call(e, L, "read", "call_read")),
-                            e.mb.set(_offset(e, st), e.fld(e.v("__res"), "offset")),
-                            e.let("__v", e.fld(e.v("__res"), "value")),
-                            nn.assign("p_out", e.v("__v"), False),
+                        builder,
+                        builder.sequence(
+                            builder.let("__res", _fn_call(builder, L, "read", "call_read")),
+                            builder.module_builder.set(
+                                _offset(builder, st), builder.field(builder.use("__res"), "offset")
+                            ),
+                            builder.let("__v", builder.field(builder.use("__res"), "value")),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -388,18 +433,24 @@ def read_node(e, L, top):
         ),
         (
             "serial_custom",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.let("fn_read", e.fld(k, "read")),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.let("fn_read", builder.field(k, "read")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__before", e.call_m0(io, "pos")),
-                            e.let("__v", _fn_call(e, L, "read", "serial_read")),
-                            _bump(e, st, e.mb.operator_sub(e.call_m0(io, "pos"), e.v("__before"))),
-                            nn.assign("p_out", e.v("__v"), False),
+                        builder,
+                        builder.sequence(
+                            builder.let("__before", builder.call_method_no_argument(io, "pos")),
+                            builder.let("__v", _fn_call(builder, L, "read", "serial_read")),
+                            _bump(
+                                builder,
+                                st,
+                                builder.module_builder.operator_sub(
+                                    builder.call_method_no_argument(io, "pos"), builder.use("__before")
+                                ),
+                            ),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -407,15 +458,16 @@ def read_node(e, L, top):
         ),
         (
             "custom",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.let("fn_read", e.fld(k, "read")),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.let("fn_read", builder.field(k, "read")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__v", _fn_call(e, L, "read", "custom_read")), nn.assign("p_out", e.v("__v"), False)
+                        builder,
+                        builder.sequence(
+                            builder.let("__v", _fn_call(builder, L, "read", "custom_read")),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -423,36 +475,60 @@ def read_node(e, L, top):
         ),
         (
             "derive",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.let("fn_code", e.fld(k, "code")),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.let("fn_code", builder.field(k, "code")),
                 ret_code(
-                    e,
-                    S(e, e.seq(e.let("__v", _fn_call(e, L, "code", "derive")), nn.assign("p_out", e.v("__v"), False))),
+                    builder,
+                    S(
+                        builder,
+                        builder.sequence(
+                            builder.let("__v", _fn_call(builder, L, "code", "derive")),
+                            nn.assign("p_out", builder.use("__v"), False),
+                        ),
+                    ),
                 ),
             ),
         ),
-        ("check", e.seq(e.let("fn_code", e.fld(k, "code")), ret_code(e, S(e, _fn_call(e, L, "code", "check"))))),
+        (
+            "check",
+            builder.sequence(
+                builder.let("fn_code", builder.field(k, "code")),
+                ret_code(builder, S(builder, _fn_call(builder, L, "code", "check"))),
+            ),
+        ),
         (
             "computed",
-            e.seq(e.let("fn_check", e.fld(k, "check")), ret_code(e, S(e, _fn_call(e, L, "check", "computed_check")))),
+            builder.sequence(
+                builder.let("fn_check", builder.field(k, "check")),
+                ret_code(builder, S(builder, _fn_call(builder, L, "check", "computed_check"))),
+            ),
         ),
         (
             "assert_eq",
-            e.seq(
-                _port(e, "p_a", "a"),
-                _port(e, "p_b", "b"),
-                e.let("netk", key(e, e.fld(ib_call(e, "net_of", e.v("p_a")), "uid"))),
+            builder.sequence(
+                _port(builder, "p_a", "a"),
+                _port(builder, "p_b", "b"),
+                builder.let("netk", key(builder, builder.field(ib_call(builder, "net_of", builder.use("p_a")), "uid"))),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__a", nn.val("p_a")),
-                            e.let("__b", nn.val("p_b")),
-                            e.if_only(
-                                e.not_(G(e, "gen_eq", lo(e, "codec"), lo(e, "netk"), e.v("__a"), e.v("__b"))),
-                                throw(e, L, "mismatch", (), _offset(e, st)),
+                        builder,
+                        builder.sequence(
+                            builder.let("__a", nn.val("p_a")),
+                            builder.let("__b", nn.val("p_b")),
+                            builder.if_only(
+                                builder.not_(
+                                    G(
+                                        builder,
+                                        "gen_eq",
+                                        lo(builder, "codec"),
+                                        lo(builder, "netk"),
+                                        builder.use("__a"),
+                                        builder.use("__b"),
+                                    )
+                                ),
+                                throw(builder, L, "mismatch", (), _offset(builder, st)),
                             ),
                         ),
                     ),
@@ -461,21 +537,21 @@ def read_node(e, L, top):
         ),
         (
             "const_",
-            e.seq(
-                _port(e, "p_in", "input"),
-                e.let("tv", e.fld(k, "value")),
+            builder.sequence(
+                _port(builder, "p_in", "input"),
+                builder.let("tv", builder.field(k, "value")),
                 by_constv(
-                    e,
-                    e.v("tv"),
+                    builder,
+                    builder.use("tv"),
                     lambda kind: ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
-                                e.let("__cv", nn.val("p_in")),
-                                e.if_only(
-                                    e.not_(_cond_expr(e, kind, e.v("__cv"))),
-                                    throw(e, L, "magic", (), _offset(e, st)),
+                            builder,
+                            builder.sequence(
+                                builder.let("__cv", nn.val("p_in")),
+                                builder.if_only(
+                                    builder.not_(_cond_expr(builder, kind, builder.use("__cv"))),
+                                    throw(builder, L, "magic", (), _offset(builder, st)),
                                 ),
                             ),
                         ),
@@ -483,47 +559,49 @@ def read_node(e, L, top):
                 ),
             ),
         ),
-        ("object", _read_object(e, L, nn, k)),
-        ("int", _read_int(e, L, nn, k)),
+        ("object", _read_object(builder, L, nn, k)),
+        ("int", _read_int(builder, L, nn, k)),
         (
             "bool_",
-            e.seq(
-                _port(e, "p_in", "int"),
-                _port(e, "p_out", "output"),
+            builder.sequence(
+                _port(builder, "p_in", "int"),
+                _port(builder, "p_out", "output"),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__v", e.not_(e.eq(_wl(e, nn.val("p_in")), _l(e, 0)))),
-                            nn.assign("p_out", e.v("__v"), False),
+                        builder,
+                        builder.sequence(
+                            builder.let(
+                                "__v", builder.not_(builder.equal(_wl(builder, nn.val("p_in")), _l(builder, 0)))
+                            ),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
             ),
         ),
-        ("float_", _read_float(e, L, nn, k)),
+        ("float_", _read_float(builder, L, nn, k)),
         (
             "string_utf8",
-            e.seq(
-                _port(e, "p_in", "bytes"),
-                _port(e, "p_out", "output"),
+            builder.sequence(
+                _port(builder, "p_in", "bytes"),
+                _port(builder, "p_out", "output"),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let(
+                        builder,
+                        builder.sequence(
+                            builder.let(
                                 "__v",
-                                e.match_of(
-                                    RT(e, "text", nn.val("p_in")),
+                                builder.match_of(
+                                    RT(builder, "text", nn.val("p_in")),
                                     "__tx",
                                     None,
-                                    p("some", e.v("__tx")),
-                                    p("none", throw(e, L, "utf8", (), _offset(e, st))),
+                                    entry("some", builder.use("__tx")),
+                                    entry("none", throw(builder, L, "utf8", (), _offset(builder, st))),
                                 ),
                             ),
-                            nn.assign("p_out", e.v("__v"), False),
+                            nn.assign("p_out", builder.use("__v"), False),
                         ),
                     ),
                 ),
@@ -531,517 +609,693 @@ def read_node(e, L, top):
         ),
     ]
     cf_impl(
-        e,
+        builder,
         top,
         "gen_read_node",
         body(
-            e,
-            *node_prelude(e, L, "gen_read_node"),
-            e.match_of(e.fld(e.v("node"), "kind"), "__k", nothing, *_kind_arms(e, arms)),
+            builder,
+            *node_prelude(builder, L, "gen_read_node"),
+            builder.match_of(builder.field(builder.use("node"), "kind"), "__k", nothing, *_kind_arms(builder, arms)),
         ),
     )
 
 
-def _pad(e, st):
+def _pad(builder, st):
     """In a snippet: the padding to the alignment (`al`, `sh` bound) from the scope's start."""
-    rel = e.mb.operator_sub(_offset(e, st), e.mb.field(st, e.s("start")))
-    return e.mb.operator_mod(
-        e.mb.operator_sub(lo(e, "al"), e.mb.operator_mod(e.mb.operator_add(rel, lo(e, "sh")), lo(e, "al"))),
-        lo(e, "al"),
+    rel = builder.module_builder.operator_sub(
+        _offset(builder, st), builder.module_builder.field(st, builder.string("start"))
+    )
+    return builder.module_builder.operator_mod(
+        builder.module_builder.operator_sub(
+            lo(builder, "al"),
+            builder.module_builder.operator_mod(
+                builder.module_builder.operator_add(rel, lo(builder, "sh")), lo(builder, "al")
+            ),
+        ),
+        lo(builder, "al"),
     )
 
 
-def _read_array(e, L, nn, k, elem, nest_read):
+def _read_array(builder, L, nn, k, elem, nest_read):
     io, st = nn.io, nn.st
     step = [
         *nest_read(io),
-        e.mb.set(_offset(e, st), _offset(e, e.v("__st2"))),
-        e.push(e.v("__out"), nn.elem_val("elem", "rp")),
+        builder.module_builder.set(_offset(builder, st), _offset(builder, builder.use("__st2"))),
+        builder.push(builder.use("__out"), nn.elem_val("elem", "rp")),
     ]
-    finish = [e.let("__v", e.v("__out")), nn.assign("p_out", e.v("__v"), False)]
-    start = e.let("__out", e.call_m(e.call(e.mb.types_list(), lo(e, "et")), "new", e.tup()))
+    finish = [builder.let("__v", builder.use("__out")), nn.assign("p_out", builder.use("__v"), False)]
+    start = builder.let(
+        "__out",
+        builder.call_method(
+            builder.call(builder.module_builder.types_list(), lo(builder, "et")), "new", builder.tuple()
+        ),
+    )
 
     def code(*loop):
-        return ret_code(e, S(e, e.seq(start, *loop, *finish)))
+        return ret_code(builder, S(builder, builder.sequence(start, *loop, *finish)))
 
-    return e.seq(
-        _port(e, "p_out", "output"),
-        *elem_lets(e, L, elem),
-        _ntype(e, L, "rp", "et"),
-        e.let("mode", e.fld(k, "mode")),
-        e.if_only(
-            e.eq(e.v("mode"), e.int_of(0)),
-            e.seq(
-                _port(e, "p_len", "len"),
-                code(e.let("__n", _wi(e, nn.val("p_len"))), L.for_range("__l", "__i", e.v("__n"), *step)),
+    return builder.sequence(
+        _port(builder, "p_out", "output"),
+        *elem_lets(builder, L, elem),
+        _ntype(builder, L, "rp", "et"),
+        builder.let("mode", builder.field(k, "mode")),
+        builder.if_only(
+            builder.equal(builder.use("mode"), builder.int_of(0)),
+            builder.sequence(
+                _port(builder, "p_len", "len"),
+                code(
+                    builder.let("__n", _wi(builder, nn.val("p_len"))),
+                    L.for_range("__l", "__i", builder.use("__n"), *step),
+                ),
             ),
         ),
-        e.if_only(
-            e.eq(e.v("mode"), e.int_of(1)),
-            e.seq(e.let("count", e.fld(k, "count")), code(L.for_range("__l", "__i", lo(e, "count"), *step))),
+        builder.if_only(
+            builder.equal(builder.use("mode"), builder.int_of(1)),
+            builder.sequence(
+                builder.let("count", builder.field(k, "count")),
+                code(L.for_range("__l", "__i", lo(builder, "count"), *step)),
+            ),
         ),
-        e.if_only(e.eq(e.v("mode"), e.int_of(2)), code(L.while_("__l", e.not_(e.call_m0(io, "at_eof")), *step))),
+        builder.if_only(
+            builder.equal(builder.use("mode"), builder.int_of(2)),
+            code(L.while_("__l", builder.not_(builder.call_method_no_argument(io, "at_eof")), *step)),
+        ),
         # until: the element scope's stop predicate, read after each element (that element included)
-        e.let("p_stop", ib_call(e, "port_named", L.first(e.fld(e.v("elem"), "nodes")), e.s("stop"))),
+        builder.let(
+            "p_stop",
+            ib_call(
+                builder, "port_named", L.first(builder.field(builder.use("elem"), "nodes")), builder.string("stop")
+            ),
+        ),
         code(
             L.while_(
                 "__l",
                 L.true(),
                 *step,
-                e.let("__stop", nn.elem_val("elem", "p_stop")),
-                e.if_only(e.v("__stop"), e.mb.return_label("__l")),
+                builder.let("__stop", nn.elem_val("elem", "p_stop")),
+                builder.if_only(builder.use("__stop"), builder.module_builder.return_label("__l")),
             )
         ),
     )
 
 
-def _read_enum(e, L, nn, k):
+def _read_enum(builder, L, nn, k):
     io, st = nn.io, nn.st
 
     def arm(with_dummy):
-        stmts = [e.let("__tag", nn.val("p_tag")), *nn.nest_state("vs", "init")]
+        stmts = [builder.let("__tag", nn.val("p_tag")), *nn.nest_state("vs", "init")]
         if with_dummy:
-            stmts.append(nn.assign("p_dummy", e.v("__tag"), False, st=e.v("__st2"), scope_var="vs"))
+            stmts.append(nn.assign("p_dummy", builder.use("__tag"), False, st=builder.use("__st2"), scope_var="vs"))
         stmts += [
             nn.run("vs", io, False),
-            e.mb.set(_offset(e, st), _offset(e, e.v("__st2"))),
-            e.let("__pl", nn.elem_val("vs", "vrp")),
-            e.let("__u", _make(e, e.v("__pl"))),
-            nn.assign("p_out", e.v("__u"), False),
+            builder.module_builder.set(_offset(builder, st), _offset(builder, builder.use("__st2"))),
+            builder.let("__pl", nn.elem_val("vs", "vrp")),
+            builder.let("__u", _make(builder, builder.use("__pl"))),
+            nn.assign("p_out", builder.use("__u"), False),
         ]
-        return e.seq(*stmts)
+        return builder.sequence(*stmts)
 
-    unit_arm = e.seq(e.let("__u", _make(e, e.tup())), nn.assign("p_out", e.v("__u"), False))
+    unit_arm = builder.sequence(
+        builder.let("__u", _make(builder, builder.tuple())), nn.assign("p_out", builder.use("__u"), False)
+    )
     vs_lets = lambda vs_expr: [  # noqa: E731
-        e.let("vs", vs_expr),
-        e.let("init", S(e, G(e, "gen_init", lo(e, "codec"), lo_key(e, "vs")))),
-        e.let("vrp", ib_call(e, "root_port", e.v("vs"))),
+        builder.let("vs", vs_expr),
+        builder.let("init", S(builder, G(builder, "gen_init", lo(builder, "codec"), lo_key(builder, "vs")))),
+        builder.let("vrp", ib_call(builder, "root_port", builder.use("vs"))),
     ]
-    return e.seq(
-        _port(e, "p_tag", "tag"),
-        _port(e, "p_out", "output"),
-        e.let("pst", e.call_m(e.v("codec"), "state", e.v("scope"))),
-        e.let("rest", L.new_list(e.mb.types_cve())),
-        e.if_else(
-            L.nonempty(e.fld(e.v("node"), "default")),
-            e.seq(
-                e.let("d", L.first(e.fld(e.v("node"), "default"))),
-                *vs_lets(e.fld(e.v("d"), "element")),
-                e.let("vh", e.fld(e.v("d"), "variant")),
-                e.let("p_dummy", ib_call(e, "port_named", e.fld(e.v("d"), "dummy"), e.s("output"))),
-                e.push(e.v("rest"), S(e, arm(True))),
+    return builder.sequence(
+        _port(builder, "p_tag", "tag"),
+        _port(builder, "p_out", "output"),
+        builder.let("pst", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
+        builder.let("rest", L.new_list(builder.module_builder.types_cve())),
+        builder.if_else(
+            L.nonempty(builder.field(builder.use("node"), "default")),
+            builder.sequence(
+                builder.let("d", L.first(builder.field(builder.use("node"), "default"))),
+                *vs_lets(builder.field(builder.use("d"), "element")),
+                builder.let("vh", builder.field(builder.use("d"), "variant")),
+                builder.let(
+                    "p_dummy",
+                    ib_call(builder, "port_named", builder.field(builder.use("d"), "dummy"), builder.string("output")),
+                ),
+                builder.push(builder.use("rest"), S(builder, arm(True))),
             ),
-            e.push(
-                e.v("rest"),
+            builder.push(
+                builder.use("rest"),
                 S(
-                    e,
-                    e.seq(e.let("__tag", nn.val("p_tag")), throw(e, L, "tag", (), _offset(e, st))),
+                    builder,
+                    builder.sequence(
+                        builder.let("__tag", nn.val("p_tag")), throw(builder, L, "tag", (), _offset(builder, st))
+                    ),
                 ),
             ),
         ),
         # the variants checked in order (the chain is built from the last)
-        e.let("vars", e.fld(e.v("node"), "variants")),
-        e.let("vi", e.mb.operator_sub(L.length(e.v("vars")), e.int_of(1))),
+        builder.let("vars", builder.field(builder.use("node"), "variants")),
+        builder.let("vi", builder.module_builder.operator_sub(L.length(builder.use("vars")), builder.int_of(1))),
         L.while_(
             "__vl",
-            e.mb.operator_ge(e.v("vi"), e.int_of(0)),
-            e.let("vr", L.get(e.v("vars"), e.v("vi"))),
-            e.let("vh", e.fld(e.v("vr"), "variant")),
-            e.let("tv", e.fld(e.v("vr"), "tag")),
-            e.let("cond", _tag_cond(e, L, nn.val("p_tag"))),
-            e.let("tail", L.first(e.v("rest"))),
-            e.if_else(
-                L.empty(e.fld(e.v("vr"), "element")),
+            builder.module_builder.operator_ge(builder.use("vi"), builder.int_of(0)),
+            builder.let("vr", L.get(builder.use("vars"), builder.use("vi"))),
+            builder.let("vh", builder.field(builder.use("vr"), "variant")),
+            builder.let("tv", builder.field(builder.use("vr"), "tag")),
+            builder.let("cond", _tag_cond(builder, L, nn.val("p_tag"))),
+            builder.let("tail", L.first(builder.use("rest"))),
+            builder.if_else(
+                L.empty(builder.field(builder.use("vr"), "element")),
                 L.set_at(
-                    e.v("rest"), e.int_of(0), S(e, e.if_else(graft(e, e.v("cond")), unit_arm, graft(e, e.v("tail"))))
+                    builder.use("rest"),
+                    builder.int_of(0),
+                    S(
+                        builder,
+                        builder.if_else(
+                            graft(builder, builder.use("cond")), unit_arm, graft(builder, builder.use("tail"))
+                        ),
+                    ),
                 ),
-                e.seq(
-                    *vs_lets(L.first(e.fld(e.v("vr"), "element"))),
+                builder.sequence(
+                    *vs_lets(L.first(builder.field(builder.use("vr"), "element"))),
                     L.set_at(
-                        e.v("rest"),
-                        e.int_of(0),
-                        S(e, e.if_else(graft(e, e.v("cond")), arm(False), graft(e, e.v("tail")))),
+                        builder.use("rest"),
+                        builder.int_of(0),
+                        S(
+                            builder,
+                            builder.if_else(
+                                graft(builder, builder.use("cond")), arm(False), graft(builder, builder.use("tail"))
+                            ),
+                        ),
                     ),
                 ),
             ),
-            e.mb.set(e.v("vi"), e.mb.operator_sub(e.v("vi"), e.int_of(1))),
+            builder.module_builder.set(
+                builder.use("vi"), builder.module_builder.operator_sub(builder.use("vi"), builder.int_of(1))
+            ),
         ),
-        ret_code(e, L.first(e.v("rest"))),
+        ret_code(builder, L.first(builder.use("rest"))),
     )
 
 
-def _read_sized(e, L, nn, elem, nest_read):
+def _read_sized(builder, L, nn, elem, nest_read):
     io, st = nn.io, nn.st
 
     def code(consumed):
         return ret_code(
-            e,
+            builder,
             S(
-                e,
-                e.seq(
-                    e.let("__n", _wi(e, nn.val("p_len"))),
-                    e.let("__b", _read_n(e, L, io, e.v("__n"), st)),
-                    e.let("__r2", _new_reader(e, e.v("__b"))),
-                    *nest_read(e.v("__r2")),
-                    e.let("__c", consumed),
-                    e.if_only(
-                        e.not_(e.eq(e.v("__c"), e.v("__n"))),
-                        throw(e, L, "unconsumed", [("consumed", e.v("__c")), ("len", e.v("__n"))], _offset(e, st)),
+                builder,
+                builder.sequence(
+                    builder.let("__n", _wi(builder, nn.val("p_len"))),
+                    builder.let("__b", _read_n(builder, L, io, builder.use("__n"), st)),
+                    builder.let("__r2", _new_reader(builder, builder.use("__b"))),
+                    *nest_read(builder.use("__r2")),
+                    builder.let("__c", consumed),
+                    builder.if_only(
+                        builder.not_(builder.equal(builder.use("__c"), builder.use("__n"))),
+                        throw(
+                            builder,
+                            L,
+                            "unconsumed",
+                            [("consumed", builder.use("__c")), ("len", builder.use("__n"))],
+                            _offset(builder, st),
+                        ),
                     ),
-                    e.mb.set(_offset(e, st), _offset(e, e.v("__st2"))),
-                    e.let("__x", nn.elem_val("elem", "rp")),
-                    nn.assign("p_out", e.v("__x"), False),
+                    builder.module_builder.set(_offset(builder, st), _offset(builder, builder.use("__st2"))),
+                    builder.let("__x", nn.elem_val("elem", "rp")),
+                    nn.assign("p_out", builder.use("__x"), False),
                 ),
             ),
         )
 
-    r2 = e.v("__r2")
-    return e.seq(
-        _port(e, "p_len", "len"),
-        _port(e, "p_out", "output"),
-        *elem_lets(e, L, elem),
-        e.if_else(
-            ib_call(e, "seeks_from_end", e.v("elem")),
-            code(e.mb.operator_add(e.call_m0(r2, "pos"), e.call_m0(r2, "end_tail"))),
-            code(e.call_m0(r2, "pos")),
+    r2 = builder.use("__r2")
+    return builder.sequence(
+        _port(builder, "p_len", "len"),
+        _port(builder, "p_out", "output"),
+        *elem_lets(builder, L, elem),
+        builder.if_else(
+            ib_call(builder, "seeks_from_end", builder.use("elem")),
+            code(
+                builder.module_builder.operator_add(
+                    builder.call_method_no_argument(r2, "pos"), builder.call_method_no_argument(r2, "end_tail")
+                )
+            ),
+            code(builder.call_method_no_argument(r2, "pos")),
         ),
     )
 
 
-def _read_at(e, L, nn, k, elem, nest_read):
+def _read_at(builder, L, nn, k, elem, nest_read):
     io, st = nn.io, nn.st
 
     def code(end, iso):
-        stmts = [e.let("__p0", _wi(e, nn.val("p_pos"))), e.let("__saved", e.call_m0(io, "pos"))]
+        stmts = [
+            builder.let("__p0", _wi(builder, nn.val("p_pos"))),
+            builder.let("__saved", builder.call_method_no_argument(io, "pos")),
+        ]
         if end:
             if iso:
-                stmts.append(e.call_m(io, "tail_at_least", e.v("__p0")))
+                stmts.append(builder.call_method(io, "tail_at_least", builder.use("__p0")))
             stmts += [
-                e.let("__p", e.mb.operator_sub(e.call_m0(io, "len"), e.v("__p0"))),
-                e.if_only(
-                    e.mb.operator_lt(e.v("__p"), e.int_of(0)),
-                    throw(e, L, "before_start", [("distance", e.v("__p0"))], _offset(e, st)),
+                builder.let(
+                    "__p",
+                    builder.module_builder.operator_sub(
+                        builder.call_method_no_argument(io, "len"), builder.use("__p0")
+                    ),
+                ),
+                builder.if_only(
+                    builder.module_builder.operator_lt(builder.use("__p"), builder.int_of(0)),
+                    throw(builder, L, "before_start", [("distance", builder.use("__p0"))], _offset(builder, st)),
                 ),
             ]
         else:
-            stmts.append(e.let("__p", e.v("__p0")))
+            stmts.append(builder.let("__p", builder.use("__p0")))
         stmts += [
-            e.call_m(io, "seek", e.v("__p")),
-            *nest_read(io, e.v("__p")),
-            e.call_m(io, "seek", e.v("__saved")),
-            e.let("__x", nn.elem_val("elem", "rp")),
-            nn.assign("p_out", e.v("__x"), False),
+            builder.call_method(io, "seek", builder.use("__p")),
+            *nest_read(io, builder.use("__p")),
+            builder.call_method(io, "seek", builder.use("__saved")),
+            builder.let("__x", nn.elem_val("elem", "rp")),
+            nn.assign("p_out", builder.use("__x"), False),
         ]
-        return ret_code(e, S(e, e.seq(*stmts)))
+        return ret_code(builder, S(builder, builder.sequence(*stmts)))
 
-    return e.seq(
-        _port(e, "p_pos", "pos"),
-        _port(e, "p_out", "output"),
-        *elem_lets(e, L, elem),
-        e.let("iso", ib_call(e, "is_isolated", ib_call(e, "stream_root", e.v("scope")))),
-        e.if_else(
-            e.fld(k, "end"),
-            e.if_else(e.v("iso"), code(True, True), code(True, False)),
+    return builder.sequence(
+        _port(builder, "p_pos", "pos"),
+        _port(builder, "p_out", "output"),
+        *elem_lets(builder, L, elem),
+        builder.let("iso", ib_call(builder, "is_isolated", ib_call(builder, "stream_root", builder.use("scope")))),
+        builder.if_else(
+            builder.field(k, "end"),
+            builder.if_else(builder.use("iso"), code(True, True), code(True, False)),
             code(False, False),
         ),
     )
 
 
-def _read_scan(e, L, nn, k, elem):
+def _read_scan(builder, L, nn, k, elem):
     io, st = nn.io, nn.st
-    err_t = up(e, e.fld(e.v("err_r"), "type"))
+    err_t = up(builder, builder.field(builder.use("err_r"), "type"))
 
     def code(iso):
-        siglen = e.fld(lo(e, "sig"), "len")
+        siglen = builder.field(lo(builder, "sig"), "len")
         stmts = [
-            e.let("__saved", e.call_m0(io, "pos")),
-            e.let("__len", e.call_m0(io, "len")),
-            e.let(
+            builder.let("__saved", builder.call_method_no_argument(io, "pos")),
+            builder.let("__len", builder.call_method_no_argument(io, "len")),
+            builder.let(
                 "__start",
-                e.if_else(
-                    e.mb.operator_gt(e.v("__len"), lo(e, "maxd")),
-                    e.mb.operator_sub(e.v("__len"), lo(e, "maxd")),
-                    e.int_of(0),
+                builder.if_else(
+                    builder.module_builder.operator_gt(builder.use("__len"), lo(builder, "maxd")),
+                    builder.module_builder.operator_sub(builder.use("__len"), lo(builder, "maxd")),
+                    builder.int_of(0),
                 ),
             ),
-            e.let(
+            builder.let(
                 "__win",
                 RT(
-                    e, "sublist", e.call_m0(io, "data"), e.v("__start"), e.mb.operator_sub(e.v("__len"), e.v("__start"))
+                    builder,
+                    "sublist",
+                    builder.call_method_no_argument(io, "data"),
+                    builder.use("__start"),
+                    builder.module_builder.operator_sub(builder.use("__len"), builder.use("__start")),
                 ),
             ),
-            e.let("__found", e.rec(p("v", e.int_of(-1)))),
-            e.let(
+            builder.let("__found", builder.record(entry("v", builder.int_of(-1)))),
+            builder.let(
                 "__next",
-                e.rec(p("v", e.mb.operator_add(e.mb.operator_sub(e.fld(e.v("__win"), "len"), siglen), e.int_of(1)))),
+                builder.record(
+                    entry(
+                        "v",
+                        builder.module_builder.operator_add(
+                            builder.module_builder.operator_sub(builder.field(builder.use("__win"), "len"), siglen),
+                            builder.int_of(1),
+                        ),
+                    )
+                ),
             ),
-            e.let("__val", e.rec(p("v", e.call_m(e.call(e.mb.types_option(), lo(e, "et")), "none", e.tup())))),
+            builder.let(
+                "__val",
+                builder.record(
+                    entry(
+                        "v",
+                        builder.call_method(
+                            builder.call(builder.module_builder.types_option(), lo(builder, "et")),
+                            "none",
+                            builder.tuple(),
+                        ),
+                    )
+                ),
+            ),
             L.while_(
                 "__scan",
-                e.mb.operator_lt(e.fld(e.v("__found"), "v"), e.int_of(0)),
-                e.let("__i", RT(e, "find_back", e.v("__win"), lo(e, "sig"), e.fld(e.v("__next"), "v"))),
-                e.if_only(e.mb.operator_lt(e.v("__i"), e.int_of(0)), e.mb.return_label("__scan")),
-                e.mb.set(e.fld(e.v("__next"), "v"), e.v("__i")),
-                e.let("__at", e.mb.operator_add(e.v("__i"), siglen)),
-                e.let(
+                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "v"), builder.int_of(0)),
+                builder.let(
+                    "__i",
+                    RT(
+                        builder,
+                        "find_back",
+                        builder.use("__win"),
+                        lo(builder, "sig"),
+                        builder.field(builder.use("__next"), "v"),
+                    ),
+                ),
+                builder.if_only(
+                    builder.module_builder.operator_lt(builder.use("__i"), builder.int_of(0)),
+                    builder.module_builder.return_label("__scan"),
+                ),
+                builder.module_builder.set(builder.field(builder.use("__next"), "v"), builder.use("__i")),
+                builder.let("__at", builder.module_builder.operator_add(builder.use("__i"), siglen)),
+                builder.let(
                     "__r2",
                     _new_reader(
-                        e,
+                        builder,
                         RT(
-                            e,
+                            builder,
                             "sublist",
-                            e.v("__win"),
-                            e.v("__at"),
-                            e.mb.operator_sub(e.fld(e.v("__win"), "len"), e.v("__at")),
+                            builder.use("__win"),
+                            builder.use("__at"),
+                            builder.module_builder.operator_sub(
+                                builder.field(builder.use("__win"), "len"), builder.use("__at")
+                            ),
                         ),
                     ),
                 ),
-                *nn.nest_state("elem", "init", e.mb.operator_add(e.v("__start"), e.v("__at"))),
+                *nn.nest_state(
+                    "elem", "init", builder.module_builder.operator_add(builder.use("__start"), builder.use("__at"))
+                ),
                 # a candidate that fails to parse (or leaves bytes after the region) is passed over
-                e.mb.try_catch_finally(
-                    e.seq(
-                        nn.run("elem", e.v("__r2"), False),
-                        e.if_only(
-                            e.not_(e.eq(e.call_m0(e.v("__r2"), "pos"), e.call_m0(e.v("__r2"), "len"))),
+                builder.module_builder.try_catch_finally(
+                    builder.sequence(
+                        nn.run("elem", builder.use("__r2"), False),
+                        builder.if_only(
+                            builder.not_(
+                                builder.equal(
+                                    builder.call_method_no_argument(builder.use("__r2"), "pos"),
+                                    builder.call_method_no_argument(builder.use("__r2"), "len"),
+                                )
+                            ),
                             throw(
-                                e,
+                                builder,
                                 L,
                                 "unconsumed",
-                                [("consumed", e.call_m0(e.v("__r2"), "pos")), ("len", e.call_m0(e.v("__r2"), "len"))],
-                                _offset(e, e.v("__st2")),
+                                [
+                                    ("consumed", builder.call_method_no_argument(builder.use("__r2"), "pos")),
+                                    ("len", builder.call_method_no_argument(builder.use("__r2"), "len")),
+                                ],
+                                _offset(builder, builder.use("__st2")),
                             ),
                         ),
-                        e.let("__x", nn.elem_val("elem", "rp")),
-                        e.mb.set(
-                            e.fld(e.v("__val"), "v"),
-                            e.call_m(e.call(e.mb.types_option(), lo(e, "et")), "some", e.v("__x")),
+                        builder.let("__x", nn.elem_val("elem", "rp")),
+                        builder.module_builder.set(
+                            builder.field(builder.use("__val"), "v"),
+                            builder.call_method(
+                                builder.call(builder.module_builder.types_option(), lo(builder, "et")),
+                                "some",
+                                builder.use("__x"),
+                            ),
                         ),
-                        e.mb.set(e.fld(e.v("__found"), "v"), e.v("__i")),
+                        builder.module_builder.set(builder.field(builder.use("__found"), "v"), builder.use("__i")),
                     ),
-                    ("__e", err_t, e.seq()),
+                    ("__e", err_t, builder.sequence()),
                     None,
                 ),
             ),
-            e.if_only(
-                e.mb.operator_lt(e.fld(e.v("__found"), "v"), e.int_of(0)),
-                throw(e, L, "not_found", (), _offset(e, st)),
+            builder.if_only(
+                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "v"), builder.int_of(0)),
+                throw(builder, L, "not_found", (), _offset(builder, st)),
             ),
         ]
         if iso:
             stmts.append(
-                e.call_m(
+                builder.call_method(
                     io,
                     "tail_at_least",
-                    e.mb.operator_sub(e.mb.operator_sub(e.v("__len"), e.v("__start")), e.fld(e.v("__found"), "v")),
+                    builder.module_builder.operator_sub(
+                        builder.module_builder.operator_sub(builder.use("__len"), builder.use("__start")),
+                        builder.field(builder.use("__found"), "v"),
+                    ),
                 )
             )
         stmts += [
-            e.call_m(io, "seek", e.v("__saved")),
-            e.let(
+            builder.call_method(io, "seek", builder.use("__saved")),
+            builder.let(
                 "__y",
-                e.match_of(
-                    e.fld(e.v("__val"), "v"),
+                builder.match_of(
+                    builder.field(builder.use("__val"), "v"),
                     "__yv",
                     None,
-                    p("some", e.v("__yv")),
-                    p("none", e.mb.panic(e.s("inarybay-dynamic: scan without a value"))),
+                    entry("some", builder.use("__yv")),
+                    entry(
+                        "none", builder.module_builder.panic(builder.string("inarybay-dynamic: scan without a value"))
+                    ),
                 ),
             ),
-            nn.assign("p_out", e.v("__y"), False),
+            nn.assign("p_out", builder.use("__y"), False),
         ]
-        return ret_code(e, S(e, e.seq(*stmts)))
+        return ret_code(builder, S(builder, builder.sequence(*stmts)))
 
-    return e.seq(
-        _port(e, "p_out", "output"),
-        *elem_lets(e, L, elem),
-        _ntype(e, L, "rp", "et"),
-        e.let("sig", e.fld(k, "signature")),
-        e.let("maxd", e.call_m(e.fld(k, "max_distance"), "wrap", e.mb.types_int())),
-        e.if_else(ib_call(e, "is_isolated", ib_call(e, "stream_root", e.v("scope"))), code(True), code(False)),
+    return builder.sequence(
+        _port(builder, "p_out", "output"),
+        *elem_lets(builder, L, elem),
+        _ntype(builder, L, "rp", "et"),
+        builder.let("sig", builder.field(k, "signature")),
+        builder.let(
+            "maxd", builder.call_method(builder.field(k, "max_distance"), "wrap", builder.module_builder.types_int())
+        ),
+        builder.if_else(
+            ib_call(builder, "is_isolated", ib_call(builder, "stream_root", builder.use("scope"))),
+            code(True),
+            code(False),
+        ),
     )
 
 
-def _read_object(e, L, nn, k):
+def _read_object(builder, L, nn, k):
     return object_read(
-        e, e.v("g"), e.fld(k, "type"), lambda: S(e, nn.val("fp")), lambda v: nn.assign("p_out", v, False), None
+        builder,
+        builder.use("g"),
+        builder.field(k, "type"),
+        lambda: S(builder, nn.val("fp")),
+        lambda v: nn.assign("p_out", v, False),
+        None,
     )
 
 
-def _read_int(e, L, nn, k):
+def _read_int(builder, L, nn, k):
     def bytes_code():
         return ret_code(
-            e,
+            builder,
             S(
-                e,
-                e.seq(
-                    e.let(
+                builder,
+                builder.sequence(
+                    builder.let(
                         "__v",
-                        e.call_m(
+                        builder.call_method(
                             RT(
-                                e,
+                                builder,
                                 "int_from_bytes",
                                 nn.val("p_in"),
-                                e.int_of(0),
-                                lo(e, "n"),
-                                lo(e, "big"),
-                                lo(e, "signed"),
+                                builder.int_of(0),
+                                lo(builder, "n"),
+                                lo(builder, "big"),
+                                lo(builder, "signed"),
                             ),
                             "wrap",
-                            lo(e, "ot"),
+                            lo(builder, "ot"),
                         ),
                     ),
-                    nn.assign("p_out", e.v("__v"), False),
+                    nn.assign("p_out", builder.use("__v"), False),
                 ),
             ),
         )
 
     def bits_code(signed):
-        raw = e.v("__raw")
+        raw = builder.use("__raw")
         return ret_code(
-            e,
+            builder,
             S(
-                e,
-                e.seq(
-                    e.let("__raw", _wl(e, nn.val("p_in"))),
-                    e.let(
-                        "__v", e.call_m(RT(e, "sign_extend", raw, lo(e, "n")) if signed else raw, "wrap", lo(e, "ot"))
+                builder,
+                builder.sequence(
+                    builder.let("__raw", _wl(builder, nn.val("p_in"))),
+                    builder.let(
+                        "__v",
+                        builder.call_method(
+                            RT(builder, "sign_extend", raw, lo(builder, "n")) if signed else raw,
+                            "wrap",
+                            lo(builder, "ot"),
+                        ),
                     ),
-                    nn.assign("p_out", e.v("__v"), False),
+                    nn.assign("p_out", builder.use("__v"), False),
                 ),
             ),
         )
 
-    return e.seq(
-        _port(e, "p_in", "input"),
-        _port(e, "p_out", "output"),
-        _ntype(e, L, "p_out", "ot"),
-        e.let("big", e.fld(k, "big")),
-        e.let("signed", e.fld(k, "signed")),
-        e.match_of(
-            L.first(e.fld(ib_call(e, "net_of", e.v("p_in")), "type")),
+    return builder.sequence(
+        _port(builder, "p_in", "input"),
+        _port(builder, "p_out", "output"),
+        _ntype(builder, L, "p_out", "ot"),
+        builder.let("big", builder.field(k, "big")),
+        builder.let("signed", builder.field(k, "signed")),
+        builder.match_of(
+            L.first(builder.field(ib_call(builder, "net_of", builder.use("p_in")), "type")),
             "__it",
-            L.panic(e.s("int "), e.v("nid"), e.s(" input must be bytes or bits")),
-            p("bytes", e.seq(e.let("n", e.fld(e.v("__it"), "n")), bytes_code())),
-            p(
+            L.panic(builder.string("int "), builder.use("nid"), builder.string(" input must be bytes or bits")),
+            entry("bytes", builder.sequence(builder.let("n", builder.field(builder.use("__it"), "n")), bytes_code())),
+            entry(
                 "bits",
-                e.seq(e.let("n", e.fld(e.v("__it"), "n")), e.if_else(e.v("signed"), bits_code(True), bits_code(False))),
+                builder.sequence(
+                    builder.let("n", builder.field(builder.use("__it"), "n")),
+                    builder.if_else(builder.use("signed"), bits_code(True), bits_code(False)),
+                ),
             ),
         ),
     )
 
 
-def _read_float(e, L, nn, k):
+def _read_float(builder, L, nn, k):
     def code(n):
-        raw = RT(e, "int_from_bytes", nn.val("p_in"), e.int_of(0), e.int_of(n), lo(e, "big"), L.false())
-        value = RT(e, "float_from_bits", _wi(e, raw)) if n == 4 else RT(e, "double_from_bits", raw)
-        return ret_code(e, S(e, e.seq(e.let("__v", value), nn.assign("p_out", e.v("__v"), False))))
+        raw = RT(
+            builder,
+            "int_from_bytes",
+            nn.val("p_in"),
+            builder.int_of(0),
+            builder.int_of(n),
+            lo(builder, "big"),
+            L.false(),
+        )
+        value = RT(builder, "float_from_bits", _wi(builder, raw)) if n == 4 else RT(builder, "double_from_bits", raw)
+        return ret_code(
+            builder,
+            S(builder, builder.sequence(builder.let("__v", value), nn.assign("p_out", builder.use("__v"), False))),
+        )
 
-    return e.seq(
-        _port(e, "p_in", "bytes"),
-        _port(e, "p_out", "output"),
-        e.let("big", e.fld(k, "big")),
-        e.match_of(
-            L.first(e.fld(ib_call(e, "net_of", e.v("p_in")), "type")),
+    return builder.sequence(
+        _port(builder, "p_in", "bytes"),
+        _port(builder, "p_out", "output"),
+        builder.let("big", builder.field(k, "big")),
+        builder.match_of(
+            L.first(builder.field(ib_call(builder, "net_of", builder.use("p_in")), "type")),
             "__it",
-            L.panic(e.s("float input must be 4 or 8 bytes")),
-            p("bytes", e.if_else(e.eq(e.fld(e.v("__it"), "n"), e.int_of(4)), code(4), code(8))),
+            L.panic(builder.string("float input must be 4 or 8 bytes")),
+            entry(
+                "bytes",
+                builder.if_else(
+                    builder.equal(builder.field(builder.use("__it"), "n"), builder.int_of(4)), code(4), code(8)
+                ),
+            ),
         ),
     )
 
 
-def write_node(e, L, top):
-    nn = N(e, L)
+def write_node(builder, L, top):
+    nn = N(builder, L)
     st = nn.st
-    k = e.v("__k")
-    nothing = ret_code(e, S(e, e.seq()))
-    elem = first_elem(e)
+    k = builder.use("__k")
+    nothing = ret_code(builder, S(builder, builder.sequence()))
+    elem = first_elem(builder)
     empty = L.new_list(L.ubyte_t())
 
     def nest_write(payload, w):
         """Snippet statements: the element scope run into `w` with its root taking `payload`."""
         return [
             *nn.nest_write_state("init"),
-            nn.assign("rp", payload, True, st=e.v("__st2"), scope_var="elem"),
+            nn.assign("rp", payload, True, st=builder.use("__st2"), scope_var="elem"),
             nn.run("elem", w, True),
         ]
 
-    w2 = e.v("__w2")
-    new_w = e.let("__w2", _new_writer(e, L))
+    w2 = builder.use("__w2")
+    new_w = builder.let("__w2", _new_writer(builder, L))
     arms = [
         (
             "dynamic_bytes",
-            e.seq(
-                _port(e, "p_len", "len"),
-                _port(e, "p_out", "output"),
-                *_len_lets(e, L, "p_len"),
+            builder.sequence(
+                _port(builder, "p_len", "len"),
+                _port(builder, "p_out", "output"),
+                *_len_lets(builder, L, "p_len"),
                 with_len(
-                    e,
-                    [e.let("__b", nn.val("p_out")), _seg_slot(e, L, st, e.v("__b"))],
-                    _checked_len(e, L, nn, "p_len", e.fld(e.v("__b"), "len")),
+                    builder,
+                    [builder.let("__b", nn.val("p_out")), _seg_slot(builder, L, st, builder.use("__b"))],
+                    _checked_len(builder, L, nn, "p_len", builder.field(builder.use("__b"), "len")),
                 ),
             ),
         ),
         (
             "delimited_bytes",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.let("delim", e.fld(k, "delimiter")),
-                ret_code(e, S(e, _seg_slot(e, L, st, RT(e, "concat", nn.val("p_out"), lo(e, "delim"))))),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.let("delim", builder.field(k, "delimiter")),
+                ret_code(
+                    builder,
+                    S(builder, _seg_slot(builder, L, st, RT(builder, "concat", nn.val("p_out"), lo(builder, "delim")))),
+                ),
             ),
         ),
         (
             "remaining_bytes",
-            e.seq(_port(e, "p_out", "output"), ret_code(e, S(e, _seg_slot(e, L, st, nn.val("p_out"))))),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                ret_code(builder, S(builder, _seg_slot(builder, L, st, nn.val("p_out")))),
+            ),
         ),
         (
             "varint",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.if_else(
-                    e.fld(k, "zigzag"),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.if_else(
+                    builder.field(k, "zigzag"),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            _seg_slot(e, L, st, RT(e, "varint_bytes", RT(e, "zigzag_encode", _wl(e, nn.val("p_out"))))),
+                            builder,
+                            _seg_slot(
+                                builder,
+                                L,
+                                st,
+                                RT(
+                                    builder, "varint_bytes", RT(builder, "zigzag_encode", _wl(builder, nn.val("p_out")))
+                                ),
+                            ),
                         ),
                     ),
-                    ret_code(e, S(e, _seg_slot(e, L, st, RT(e, "varint_bytes", _wl(e, nn.val("p_out")))))),
+                    ret_code(
+                        builder,
+                        S(
+                            builder,
+                            _seg_slot(builder, L, st, RT(builder, "varint_bytes", _wl(builder, nn.val("p_out")))),
+                        ),
+                    ),
                 ),
             ),
         ),
-        ("array", _write_array(e, L, nn, k, elem, nest_write)),
-        ("enum_", _write_enum(e, L, nn, k)),
+        ("array", _write_array(builder, L, nn, k, elem, nest_write)),
+        ("enum_", _write_enum(builder, L, nn, k)),
         (
             "option",
-            e.seq(
-                _port(e, "p_present", "present"),
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
+            builder.sequence(
+                _port(builder, "p_present", "present"),
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.match_of(
+                        builder,
+                        builder.match_of(
                             nn.val("p_out"),
                             "__x",
                             None,
-                            p(
+                            entry(
                                 "some",
-                                e.seq(
+                                builder.sequence(
                                     new_w,
-                                    *nest_write(e.v("__x"), w2),
-                                    _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
-                                    e.let("__t", L.true()),
-                                    nn.assign("p_present", e.v("__t"), True),
+                                    *nest_write(builder.use("__x"), w2),
+                                    _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
+                                    builder.let("__t", L.true()),
+                                    nn.assign("p_present", builder.use("__t"), True),
                                 ),
                             ),
-                            p(
+                            entry(
                                 "none",
-                                e.seq(
-                                    _seg_slot(e, L, st, empty),
-                                    e.let("__f", L.false()),
-                                    nn.assign("p_present", e.v("__f"), True),
+                                builder.sequence(
+                                    _seg_slot(builder, L, st, empty),
+                                    builder.let("__f", L.false()),
+                                    nn.assign("p_present", builder.use("__f"), True),
                                 ),
                             ),
                         ),
@@ -1051,41 +1305,41 @@ def write_node(e, L, top):
         ),
         (
             "sized",
-            e.seq(
-                _port(e, "p_len", "len"),
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
-                *_len_lets(e, L, "p_len"),
+            builder.sequence(
+                _port(builder, "p_len", "len"),
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
+                *_len_lets(builder, L, "p_len"),
                 with_len(
-                    e,
+                    builder,
                     [
-                        e.let("__x", nn.val("p_out")),
+                        builder.let("__x", nn.val("p_out")),
                         new_w,
-                        *nest_write(e.v("__x"), w2),
-                        e.let("__b", e.call_m0(w2, "bytes")),
-                        _seg_slot(e, L, st, e.v("__b")),
+                        *nest_write(builder.use("__x"), w2),
+                        builder.let("__b", builder.call_method_no_argument(w2, "bytes")),
+                        _seg_slot(builder, L, st, builder.use("__b")),
                     ],
-                    _checked_len(e, L, nn, "p_len", e.fld(e.v("__b"), "len")),
+                    _checked_len(builder, L, nn, "p_len", builder.field(builder.use("__b"), "len")),
                 ),
             ),
         ),
         (
             "captured",
-            e.seq(
-                _port(e, "p_bytes", "bytes"),
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
+            builder.sequence(
+                _port(builder, "p_bytes", "bytes"),
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__x", nn.val("p_out")),
+                        builder,
+                        builder.sequence(
+                            builder.let("__x", nn.val("p_out")),
                             new_w,
-                            *nest_write(e.v("__x"), w2),
-                            e.let("__b", e.call_m0(w2, "bytes")),
-                            _seg_slot(e, L, st, e.v("__b")),
-                            nn.assign("p_bytes", e.v("__b"), True),
+                            *nest_write(builder.use("__x"), w2),
+                            builder.let("__b", builder.call_method_no_argument(w2, "bytes")),
+                            _seg_slot(builder, L, st, builder.use("__b")),
+                            nn.assign("p_bytes", builder.use("__b"), True),
                         ),
                     ),
                 ),
@@ -1093,18 +1347,18 @@ def write_node(e, L, top):
         ),
         (
             "at",
-            e.seq(
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__x", nn.val("p_out")),
+                        builder,
+                        builder.sequence(
+                            builder.let("__x", nn.val("p_out")),
                             new_w,
-                            *nest_write(e.v("__x"), w2),
-                            _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
+                            *nest_write(builder.use("__x"), w2),
+                            _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
                         ),
                     ),
                 ),
@@ -1112,19 +1366,24 @@ def write_node(e, L, top):
         ),
         (
             "scan_back",
-            e.seq(
-                _port(e, "p_out", "output"),
-                *elem_lets(e, L, elem),
-                e.let("sig", e.fld(k, "signature")),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                *elem_lets(builder, L, elem),
+                builder.let("sig", builder.field(k, "signature")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__x", nn.val("p_out")),
+                        builder,
+                        builder.sequence(
+                            builder.let("__x", nn.val("p_out")),
                             new_w,
-                            *nest_write(e.v("__x"), w2),
-                            _seg_slot(e, L, st, RT(e, "concat", lo(e, "sig"), e.call_m0(w2, "bytes"))),
+                            *nest_write(builder.use("__x"), w2),
+                            _seg_slot(
+                                builder,
+                                L,
+                                st,
+                                RT(builder, "concat", lo(builder, "sig"), builder.call_method_no_argument(w2, "bytes")),
+                            ),
                         ),
                     ),
                 ),
@@ -1132,16 +1391,18 @@ def write_node(e, L, top):
         ),
         (
             "call",
-            e.seq(
-                e.let("fn_write", e.call_m(e.v("codec"), "pwrite", e.fld(k, "procedure"))),
+            builder.sequence(
+                builder.let(
+                    "fn_write", builder.call_method(builder.use("codec"), "pwrite", builder.field(k, "procedure"))
+                ),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
+                        builder,
+                        builder.sequence(
                             new_w,
-                            _fn_call(e, L, "write", "call_write", w2),
-                            _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
+                            _fn_call(builder, L, "write", "call_write", w2),
+                            _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
                         ),
                     ),
                 ),
@@ -1149,30 +1410,30 @@ def write_node(e, L, top):
         ),
         (
             "serial_custom",
-            e.seq(
-                e.let("fn_write", e.fld(k, "write")),
-                e.if_else(
-                    L.empty(ib_call(e, "inputs_of", e.v("node"))),
+            builder.sequence(
+                builder.let("fn_write", builder.field(k, "write")),
+                builder.if_else(
+                    L.empty(ib_call(builder, "inputs_of", builder.use("node"))),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
+                            builder,
+                            builder.sequence(
                                 new_w,
-                                _fn_call(e, L, "write", "serial_write", w2),
-                                _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
+                                _fn_call(builder, L, "write", "serial_write", w2),
+                                _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
                             ),
                         ),
                     ),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
+                            builder,
+                            builder.sequence(
                                 new_w,
-                                e.let("__res", _fn_call(e, L, "write", "serial_write", w2)),
-                                _results(e, L, e.v("__res")),
-                                _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
+                                builder.let("__res", _fn_call(builder, L, "write", "serial_write", w2)),
+                                _results(builder, L, builder.use("__res")),
+                                _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
                             ),
                         ),
                     ),
@@ -1181,17 +1442,18 @@ def write_node(e, L, top):
         ),
         (
             "custom",
-            e.seq(
-                e.let("fn_write", e.fld(k, "write")),
-                e.if_else(
-                    L.empty(ib_call(e, "inputs_of", e.v("node"))),
-                    ret_code(e, S(e, _fn_call(e, L, "write", "custom_write"))),
+            builder.sequence(
+                builder.let("fn_write", builder.field(k, "write")),
+                builder.if_else(
+                    L.empty(ib_call(builder, "inputs_of", builder.use("node"))),
+                    ret_code(builder, S(builder, _fn_call(builder, L, "write", "custom_write"))),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
-                                e.let("__res", _fn_call(e, L, "write", "custom_write")), _results(e, L, e.v("__res"))
+                            builder,
+                            builder.sequence(
+                                builder.let("__res", _fn_call(builder, L, "write", "custom_write")),
+                                _results(builder, L, builder.use("__res")),
                             ),
                         ),
                     ),
@@ -1200,28 +1462,35 @@ def write_node(e, L, top):
         ),
         (
             "derive",
-            e.seq(
-                _port(e, "p_out", "output"),
-                e.let("fn_code", e.fld(k, "code")),
+            builder.sequence(
+                _port(builder, "p_out", "output"),
+                builder.let("fn_code", builder.field(k, "code")),
                 ret_code(
-                    e, S(e, e.seq(e.let("__v", _fn_call(e, L, "code", "derive")), nn.assign("p_out", e.v("__v"), True)))
+                    builder,
+                    S(
+                        builder,
+                        builder.sequence(
+                            builder.let("__v", _fn_call(builder, L, "code", "derive")),
+                            nn.assign("p_out", builder.use("__v"), True),
+                        ),
+                    ),
                 ),
             ),
         ),
         (
             "computed",
-            e.seq(
-                e.let("fn_compute", e.fld(k, "compute")),
-                e.if_else(
-                    L.empty(ib_call(e, "inputs_of", e.v("node"))),
-                    ret_code(e, S(e, _fn_call(e, L, "compute", "computed_compute"))),
+            builder.sequence(
+                builder.let("fn_compute", builder.field(k, "compute")),
+                builder.if_else(
+                    L.empty(ib_call(builder, "inputs_of", builder.use("node"))),
+                    ret_code(builder, S(builder, _fn_call(builder, L, "compute", "computed_compute"))),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
-                                e.let("__res", _fn_call(e, L, "compute", "computed_compute")),
-                                _results(e, L, e.v("__res")),
+                            builder,
+                            builder.sequence(
+                                builder.let("__res", _fn_call(builder, L, "compute", "computed_compute")),
+                                _results(builder, L, builder.use("__res")),
                             ),
                         ),
                     ),
@@ -1230,101 +1499,140 @@ def write_node(e, L, top):
         ),
         (
             "const_",
-            e.seq(
-                _port(e, "p_in", "input"),
-                _ntype(e, L, "p_in", "it"),
-                e.let("tv", e.fld(k, "value")),
-                e.let("lit", _tag_literal(e, L, "it")),
-                ret_code(e, S(e, e.seq(e.let("__v", graft(e, e.v("lit"))), nn.assign("p_in", e.v("__v"), True)))),
-            ),
-        ),
-        ("object", _write_object(e, L, nn)),
-        ("int", _write_int(e, L, nn, k)),
-        (
-            "bool_",
-            e.seq(
-                _port(e, "p_in", "int"),
-                _port(e, "p_out", "output"),
-                _ntype(e, L, "p_in", "it"),
+            builder.sequence(
+                _port(builder, "p_in", "input"),
+                _ntype(builder, L, "p_in", "it"),
+                builder.let("tv", builder.field(k, "value")),
+                builder.let("lit", _tag_literal(builder, L, "it")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__v", e.call_m(e.if_else(nn.val("p_out"), _l(e, 1), _l(e, 0)), "wrap", lo(e, "it"))),
-                            nn.assign("p_in", e.v("__v"), True),
+                        builder,
+                        builder.sequence(
+                            builder.let("__v", graft(builder, builder.use("lit"))),
+                            nn.assign("p_in", builder.use("__v"), True),
                         ),
                     ),
                 ),
             ),
         ),
-        ("float_", _write_float(e, L, nn, k)),
+        ("object", _write_object(builder, L, nn)),
+        ("int", _write_int(builder, L, nn, k)),
+        (
+            "bool_",
+            builder.sequence(
+                _port(builder, "p_in", "int"),
+                _port(builder, "p_out", "output"),
+                _ntype(builder, L, "p_in", "it"),
+                ret_code(
+                    builder,
+                    S(
+                        builder,
+                        builder.sequence(
+                            builder.let(
+                                "__v",
+                                builder.call_method(
+                                    builder.if_else(nn.val("p_out"), _l(builder, 1), _l(builder, 0)),
+                                    "wrap",
+                                    lo(builder, "it"),
+                                ),
+                            ),
+                            nn.assign("p_in", builder.use("__v"), True),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        ("float_", _write_float(builder, L, nn, k)),
         (
             "string_utf8",
-            e.seq(
-                _port(e, "p_in", "bytes"),
-                _port(e, "p_out", "output"),
+            builder.sequence(
+                _port(builder, "p_in", "bytes"),
+                _port(builder, "p_out", "output"),
                 ret_code(
-                    e, S(e, e.seq(e.let("__b", RT(e, "utf8", nn.val("p_out"))), nn.assign("p_in", e.v("__b"), True)))
+                    builder,
+                    S(
+                        builder,
+                        builder.sequence(
+                            builder.let("__b", RT(builder, "utf8", nn.val("p_out"))),
+                            nn.assign("p_in", builder.use("__b"), True),
+                        ),
+                    ),
                 ),
             ),
         ),
     ]
     cf_impl(
-        e,
+        builder,
         top,
         "gen_write_node",
         body(
-            e,
-            *node_prelude(e, L, "gen_write_node"),
-            e.match_of(e.fld(e.v("node"), "kind"), "__k", nothing, *_kind_arms(e, arms)),
+            builder,
+            *node_prelude(builder, L, "gen_write_node"),
+            builder.match_of(builder.field(builder.use("node"), "kind"), "__k", nothing, *_kind_arms(builder, arms)),
         ),
     )
 
 
-def _results(e, L, res):
+def _results(builder, L, res):
     """Snippet: a write function's result spread over the node's inputs."""
-    return G(e, "gen_results", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "node"), graft(e, e.v("st")), res)
+    return G(
+        builder,
+        "gen_results",
+        lo(builder, "codec"),
+        lo_key(builder, "scope"),
+        lo_key(builder, "node"),
+        graft(builder, builder.use("st")),
+        res,
+    )
 
 
-def _write_array(e, L, nn, k, elem, nest_write):
+def _write_array(builder, L, nn, k, elem, nest_write):
     st = nn.st
-    w2 = e.v("__w2")
+    w2 = builder.use("__w2")
     body_ = [
-        e.let("__w2", _new_writer(e, L)),
-        e.foreach(e.v("__xs"), "__x", e.seq(*nest_write(e.v("__x"), w2))),
-        _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
+        builder.let("__w2", _new_writer(builder, L)),
+        builder.foreach(builder.use("__xs"), "__x", builder.sequence(*nest_write(builder.use("__x"), w2))),
+        _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
     ]
-    return e.seq(
-        _port(e, "p_out", "output"),
-        *elem_lets(e, L, elem),
-        e.let("mode", e.fld(k, "mode")),
-        e.if_only(
-            e.eq(e.v("mode"), e.int_of(0)),
-            e.seq(
-                _port(e, "p_len", "len"),
-                *_len_lets(e, L, "p_len"),
+    return builder.sequence(
+        _port(builder, "p_out", "output"),
+        *elem_lets(builder, L, elem),
+        builder.let("mode", builder.field(k, "mode")),
+        builder.if_only(
+            builder.equal(builder.use("mode"), builder.int_of(0)),
+            builder.sequence(
+                _port(builder, "p_len", "len"),
+                *_len_lets(builder, L, "p_len"),
                 with_len(
-                    e,
-                    [e.let("__xs", nn.val("p_out")), *body_],
-                    _checked_len(e, L, nn, "p_len", e.fld(e.v("__xs"), "len")),
+                    builder,
+                    [builder.let("__xs", nn.val("p_out")), *body_],
+                    _checked_len(builder, L, nn, "p_len", builder.field(builder.use("__xs"), "len")),
                 ),
             ),
         ),
-        e.if_only(
-            e.eq(e.v("mode"), e.int_of(1)),
-            e.seq(
-                e.let("count", e.fld(k, "count")),
+        builder.if_only(
+            builder.equal(builder.use("mode"), builder.int_of(1)),
+            builder.sequence(
+                builder.let("count", builder.field(k, "count")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__xs", nn.val("p_out")),
-                            e.if_only(
-                                e.not_(e.eq(e.fld(e.v("__xs"), "len"), lo(e, "count"))),
+                        builder,
+                        builder.sequence(
+                            builder.let("__xs", nn.val("p_out")),
+                            builder.if_only(
+                                builder.not_(
+                                    builder.equal(builder.field(builder.use("__xs"), "len"), lo(builder, "count"))
+                                ),
                                 throw(
-                                    e, L, "count", [("len", e.fld(e.v("__xs"), "len")), ("expected", lo(e, "count"))]
+                                    builder,
+                                    L,
+                                    "count",
+                                    [
+                                        ("len", builder.field(builder.use("__xs"), "len")),
+                                        ("expected", lo(builder, "count")),
+                                    ],
                                 ),
                             ),
                             *body_,
@@ -1333,226 +1641,299 @@ def _write_array(e, L, nn, k, elem, nest_write):
                 ),
             ),
         ),
-        ret_code(e, S(e, e.seq(e.let("__xs", nn.val("p_out")), *body_))),
+        ret_code(builder, S(builder, builder.sequence(builder.let("__xs", nn.val("p_out")), *body_))),
     )
 
 
-def _write_enum(e, L, nn, k):
+def _write_enum(builder, L, nn, k):
     st = nn.st
-    w2 = e.v("__w2")
+    w2 = builder.use("__w2")
 
     def arm(tag_stmts):
-        return e.seq(
+        return builder.sequence(
             *nn.nest_write_state("init"),
-            nn.assign("vrp", e.v("__pl"), True, st=e.v("__st2"), scope_var="vs"),
-            e.let("__w2", _new_writer(e, L)),
+            nn.assign("vrp", builder.use("__pl"), True, st=builder.use("__st2"), scope_var="vs"),
+            builder.let("__w2", _new_writer(builder, L)),
             nn.run("vs", w2, True),
-            _seg_slot(e, L, st, e.call_m0(w2, "bytes")),
+            _seg_slot(builder, L, st, builder.call_method_no_argument(w2, "bytes")),
             *tag_stmts,
         )
 
-    lit_tag = [e.let("__tv", graft(e, e.v("lit"))), nn.assign("p_tag", e.v("__tv"), True)]
+    lit_tag = [builder.let("__tv", graft(builder, builder.use("lit"))), nn.assign("p_tag", builder.use("__tv"), True)]
     vs_lets = lambda vs_expr: [  # noqa: E731
-        e.let("vs", vs_expr),
-        e.let("init", S(e, G(e, "gen_init", lo(e, "codec"), lo_key(e, "vs")))),
-        e.let("vrp", ib_call(e, "root_port", e.v("vs"))),
+        builder.let("vs", vs_expr),
+        builder.let("init", S(builder, G(builder, "gen_init", lo(builder, "codec"), lo_key(builder, "vs")))),
+        builder.let("vrp", ib_call(builder, "root_port", builder.use("vs"))),
     ]
 
     def link(arm_expr):
         return L.set_at(
-            e.v("rest"),
-            e.int_of(0),
+            builder.use("rest"),
+            builder.int_of(0),
             S(
-                e,
-                e.mb.match_of(nn.val("p_out"), e.s("__pl"), [(lo(e, "vname"), arm_expr)], graft(e, e.v("tail"))),
+                builder,
+                builder.module_builder.match_of(
+                    nn.val("p_out"),
+                    builder.string("__pl"),
+                    [(lo(builder, "vname"), arm_expr)],
+                    graft(builder, builder.use("tail")),
+                ),
             ),
         )
 
-    return e.seq(
-        _port(e, "p_tag", "tag"),
-        _port(e, "p_out", "output"),
-        _ntype(e, L, "p_tag", "tt"),
-        e.let("pst", e.call_m(e.v("codec"), "state", e.v("scope"))),
-        e.let(
-            "rest", L.new_list(e.mb.types_cve(), S(e, e.mb.panic(e.s("inarybay-dynamic: an enum value of no variant"))))
-        ),
-        e.foreach(
-            e.fld(e.v("node"), "default"),
-            "d",
-            e.seq(
-                *vs_lets(e.fld(e.v("d"), "element")),
-                e.let("vname", e.call_m0(e.fld(e.v("d"), "variant"), "name")),
-                e.let("p_dummy", ib_call(e, "port_named", e.fld(e.v("d"), "dummy"), e.s("output"))),
-                e.let("tail", L.first(e.v("rest"))),
-                link(arm([e.let("__tv", nn.elem_val("vs", "p_dummy")), nn.assign("p_tag", e.v("__tv"), True)])),
-            ),
-        ),
-        e.foreach(
-            e.fld(e.v("node"), "variants"),
-            "vr",
-            e.seq(
-                e.let("vname", e.call_m0(e.fld(e.v("vr"), "variant"), "name")),
-                e.let("tv", e.fld(e.v("vr"), "tag")),
-                e.let("lit", _tag_literal(e, L, "tt")),
-                e.let("tail", L.first(e.v("rest"))),
-                e.if_else(
-                    L.empty(e.fld(e.v("vr"), "element")),
-                    link(e.seq(_seg_slot(e, L, st, L.new_list(L.ubyte_t())), *lit_tag)),
-                    e.seq(*vs_lets(L.first(e.fld(e.v("vr"), "element"))), link(arm(lit_tag))),
+    return builder.sequence(
+        _port(builder, "p_tag", "tag"),
+        _port(builder, "p_out", "output"),
+        _ntype(builder, L, "p_tag", "tt"),
+        builder.let("pst", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
+        builder.let(
+            "rest",
+            L.new_list(
+                builder.module_builder.types_cve(),
+                S(
+                    builder,
+                    builder.module_builder.panic(builder.string("inarybay-dynamic: an enum value of no variant")),
                 ),
             ),
         ),
-        ret_code(e, L.first(e.v("rest"))),
+        builder.foreach(
+            builder.field(builder.use("node"), "default"),
+            "d",
+            builder.sequence(
+                *vs_lets(builder.field(builder.use("d"), "element")),
+                builder.let(
+                    "vname", builder.call_method_no_argument(builder.field(builder.use("d"), "variant"), "name")
+                ),
+                builder.let(
+                    "p_dummy",
+                    ib_call(builder, "port_named", builder.field(builder.use("d"), "dummy"), builder.string("output")),
+                ),
+                builder.let("tail", L.first(builder.use("rest"))),
+                link(
+                    arm(
+                        [
+                            builder.let("__tv", nn.elem_val("vs", "p_dummy")),
+                            nn.assign("p_tag", builder.use("__tv"), True),
+                        ]
+                    )
+                ),
+            ),
+        ),
+        builder.foreach(
+            builder.field(builder.use("node"), "variants"),
+            "vr",
+            builder.sequence(
+                builder.let(
+                    "vname", builder.call_method_no_argument(builder.field(builder.use("vr"), "variant"), "name")
+                ),
+                builder.let("tv", builder.field(builder.use("vr"), "tag")),
+                builder.let("lit", _tag_literal(builder, L, "tt")),
+                builder.let("tail", L.first(builder.use("rest"))),
+                builder.if_else(
+                    L.empty(builder.field(builder.use("vr"), "element")),
+                    link(builder.sequence(_seg_slot(builder, L, st, L.new_list(L.ubyte_t())), *lit_tag)),
+                    builder.sequence(
+                        *vs_lets(L.first(builder.field(builder.use("vr"), "element"))), link(arm(lit_tag))
+                    ),
+                ),
+            ),
+        ),
+        ret_code(builder, L.first(builder.use("rest"))),
     )
 
 
-def _write_object(e, L, nn):
-    return e.seq(
-        _port(e, "p_out", "output"),
-        e.let("codes", L.new_list(code_t(e))),
-        e.foreach(
-            e.fld(e.v("node"), "fields"),
+def _write_object(builder, L, nn):
+    return builder.sequence(
+        _port(builder, "p_out", "output"),
+        builder.let("codes", L.new_list(code_type(builder))),
+        builder.foreach(
+            builder.field(builder.use("node"), "fields"),
             "f",
-            e.seq(
-                e.let("fp", e.fld(e.v("f"), "port")),
-                e.let("fk", key(e, e.call_m0(e.fld(e.v("f"), "field"), "name"))),
+            builder.sequence(
+                builder.let("fp", builder.field(builder.use("f"), "port")),
+                builder.let(
+                    "fk",
+                    key(builder, builder.call_method_no_argument(builder.field(builder.use("f"), "field"), "name")),
+                ),
                 push_code(
-                    e,
+                    builder,
                     "codes",
                     S(
-                        e,
-                        e.seq(
-                            e.let("__fv", e.mb.field(nn.val("p_out"), lo(e, "fk"))), nn.assign("fp", e.v("__fv"), True)
+                        builder,
+                        builder.sequence(
+                            builder.let("__fv", builder.module_builder.field(nn.val("p_out"), lo(builder, "fk"))),
+                            nn.assign("fp", builder.use("__fv"), True),
                         ),
                     ),
                 ),
             ),
         ),
-        ret_code(e, seq_codes(e, e.v("codes"))),
+        ret_code(builder, seq_codes(builder, builder.use("codes"))),
     )
 
 
-def _write_int(e, L, nn, k):
+def _write_int(builder, L, nn, k):
     def bytes_code():
         return ret_code(
-            e,
+            builder,
             S(
-                e,
-                e.seq(
-                    e.let("__v", _wl(e, nn.val("p_out"))),
-                    e.if_only(
-                        e.not_(RT(e, "fits", e.v("__v"), e.mb.operator_mul(lo(e, "n"), e.int_of(8)), lo(e, "signed"))),
+                builder,
+                builder.sequence(
+                    builder.let("__v", _wl(builder, nn.val("p_out"))),
+                    builder.if_only(
+                        builder.not_(
+                            RT(
+                                builder,
+                                "fits",
+                                builder.use("__v"),
+                                builder.module_builder.operator_mul(lo(builder, "n"), builder.int_of(8)),
+                                lo(builder, "signed"),
+                            )
+                        ),
                         throw(
-                            e, L, "range", [("value", e.v("__v")), ("bits", e.mb.operator_mul(lo(e, "n"), e.int_of(8)))]
+                            builder,
+                            L,
+                            "range",
+                            [
+                                ("value", builder.use("__v")),
+                                ("bits", builder.module_builder.operator_mul(lo(builder, "n"), builder.int_of(8))),
+                            ],
                         ),
                     ),
-                    e.let("__b", RT(e, "zeros", lo(e, "n"))),
-                    RT(e, "int_to_bytes", e.v("__b"), e.int_of(0), lo(e, "n"), lo(e, "big"), e.v("__v")),
-                    nn.assign("p_in", e.v("__b"), True),
+                    builder.let("__b", RT(builder, "zeros", lo(builder, "n"))),
+                    RT(
+                        builder,
+                        "int_to_bytes",
+                        builder.use("__b"),
+                        builder.int_of(0),
+                        lo(builder, "n"),
+                        lo(builder, "big"),
+                        builder.use("__v"),
+                    ),
+                    nn.assign("p_in", builder.use("__b"), True),
                 ),
             ),
         )
 
     def bits_code():
         return ret_code(
-            e,
+            builder,
             S(
-                e,
-                e.seq(
-                    e.let("__v", _wl(e, nn.val("p_out"))),
-                    e.if_only(
-                        e.not_(RT(e, "fits", e.v("__v"), lo(e, "n"), lo(e, "signed"))),
-                        throw(e, L, "range", [("value", e.v("__v")), ("bits", lo(e, "n"))]),
+                builder,
+                builder.sequence(
+                    builder.let("__v", _wl(builder, nn.val("p_out"))),
+                    builder.if_only(
+                        builder.not_(RT(builder, "fits", builder.use("__v"), lo(builder, "n"), lo(builder, "signed"))),
+                        throw(builder, L, "range", [("value", builder.use("__v")), ("bits", lo(builder, "n"))]),
                     ),
-                    e.let("__iv", e.call_m(e.v("__v"), "wrap", lo(e, "it"))),
-                    nn.assign("p_in", e.v("__iv"), True),
+                    builder.let("__iv", builder.call_method(builder.use("__v"), "wrap", lo(builder, "it"))),
+                    nn.assign("p_in", builder.use("__iv"), True),
                 ),
             ),
         )
 
-    return e.seq(
-        _port(e, "p_in", "input"),
-        _port(e, "p_out", "output"),
-        _ntype(e, L, "p_in", "it"),
-        e.let("big", e.fld(k, "big")),
-        e.let("signed", e.fld(k, "signed")),
-        e.match_of(
-            L.first(e.fld(ib_call(e, "net_of", e.v("p_in")), "type")),
+    return builder.sequence(
+        _port(builder, "p_in", "input"),
+        _port(builder, "p_out", "output"),
+        _ntype(builder, L, "p_in", "it"),
+        builder.let("big", builder.field(k, "big")),
+        builder.let("signed", builder.field(k, "signed")),
+        builder.match_of(
+            L.first(builder.field(ib_call(builder, "net_of", builder.use("p_in")), "type")),
             "__it",
-            L.panic(e.s("int "), e.v("nid"), e.s(" input must be bytes or bits")),
-            p("bytes", e.seq(e.let("n", e.fld(e.v("__it"), "n")), bytes_code())),
-            p("bits", e.seq(e.let("n", e.fld(e.v("__it"), "n")), bits_code())),
+            L.panic(builder.string("int "), builder.use("nid"), builder.string(" input must be bytes or bits")),
+            entry("bytes", builder.sequence(builder.let("n", builder.field(builder.use("__it"), "n")), bytes_code())),
+            entry("bits", builder.sequence(builder.let("n", builder.field(builder.use("__it"), "n")), bits_code())),
         ),
     )
 
 
-def _write_float(e, L, nn, k):
+def _write_float(builder, L, nn, k):
     def code(n):
-        bits = _wl(e, RT(e, "float_to_bits", nn.val("p_out"))) if n == 4 else RT(e, "double_to_bits", nn.val("p_out"))
+        bits = (
+            _wl(builder, RT(builder, "float_to_bits", nn.val("p_out")))
+            if n == 4
+            else RT(builder, "double_to_bits", nn.val("p_out"))
+        )
         return ret_code(
-            e,
+            builder,
             S(
-                e,
-                e.seq(
-                    e.let("__bits", bits),
-                    e.let("__b", RT(e, "zeros", e.int_of(n))),
-                    RT(e, "int_to_bytes", e.v("__b"), e.int_of(0), e.int_of(n), lo(e, "big"), e.v("__bits")),
-                    nn.assign("p_in", e.v("__b"), True),
+                builder,
+                builder.sequence(
+                    builder.let("__bits", bits),
+                    builder.let("__b", RT(builder, "zeros", builder.int_of(n))),
+                    RT(
+                        builder,
+                        "int_to_bytes",
+                        builder.use("__b"),
+                        builder.int_of(0),
+                        builder.int_of(n),
+                        lo(builder, "big"),
+                        builder.use("__bits"),
+                    ),
+                    nn.assign("p_in", builder.use("__b"), True),
                 ),
             ),
         )
 
-    return e.seq(
-        _port(e, "p_in", "bytes"),
-        _port(e, "p_out", "output"),
-        e.let("big", e.fld(k, "big")),
-        e.match_of(
-            L.first(e.fld(ib_call(e, "net_of", e.v("p_in")), "type")),
+    return builder.sequence(
+        _port(builder, "p_in", "bytes"),
+        _port(builder, "p_out", "output"),
+        builder.let("big", builder.field(k, "big")),
+        builder.match_of(
+            L.first(builder.field(ib_call(builder, "net_of", builder.use("p_in")), "type")),
             "__it",
-            L.panic(e.s("float input must be 4 or 8 bytes")),
-            p("bytes", e.if_else(e.eq(e.fld(e.v("__it"), "n"), e.int_of(4)), code(4), code(8))),
-        ),
-    )
-
-
-def stream_node(e, L, top):
-    nn = N(e, L)
-    io, st = nn.io, nn.st
-    k = e.v("__k")
-    nothing = ret_code(e, S(e, e.seq()))
-    plain = ret_code(
-        e,
-        S(
-            e,
-            e.seq(
-                e.let("__s", _seg_get(e, L, st)),
-                e.call_m(io, "write", e.v("__s")),
-                _bump(e, st, e.fld(e.v("__s"), "len")),
+            L.panic(builder.string("float input must be 4 or 8 bytes")),
+            entry(
+                "bytes",
+                builder.if_else(
+                    builder.equal(builder.field(builder.use("__it"), "n"), builder.int_of(4)), code(4), code(8)
+                ),
             ),
         ),
     )
-    fixups = e.mb.field(graft(e, e.v("fst")), e.s("fixups"))
-    fixup = lambda end, pos, bytes_: e.push(  # noqa: E731
-        fixups,
-        e.mb.as_(
-            e.rec(p("end", L.true() if end else L.false()), p("pos", pos), p("bytes", bytes_)),
-            up(e, e.fld(e.v("fixup_r"), "type")),
+
+
+def stream_node(builder, L, top):
+    nn = N(builder, L)
+    io, st = nn.io, nn.st
+    k = builder.use("__k")
+    nothing = ret_code(builder, S(builder, builder.sequence()))
+    plain = ret_code(
+        builder,
+        S(
+            builder,
+            builder.sequence(
+                builder.let("__s", _seg_get(builder, L, st)),
+                builder.call_method(io, "write", builder.use("__s")),
+                _bump(builder, st, builder.field(builder.use("__s"), "len")),
+            ),
         ),
     )
-    fst = e.let(
+    fixups = builder.module_builder.field(graft(builder, builder.use("fst")), builder.string("fixups"))
+    fixup = lambda end, pos, bytes_: builder.push(  # noqa: E731
+        fixups,
+        builder.module_builder.as_(
+            builder.record(entry("end", L.true() if end else L.false()), entry("pos", pos), entry("bytes", bytes_)),
+            up(builder, builder.field(builder.use("fixup_r"), "type")),
+        ),
+    )
+    fst = builder.let(
         "fst",
         L.call(
             "chain",
-            e.rec(
-                p("xx", xx(e)),
-                p("loc", loc(e)),
-                p("from", e.v("scope")),
-                p("to", ib_call(e, "stream_root", e.v("scope"))),
-                p("st", e.v("st")),
+            builder.record(
+                entry("xx", xx(builder)),
+                entry("loc", loc(builder)),
+                entry("from", builder.use("scope")),
+                entry("to", ib_call(builder, "stream_root", builder.use("scope"))),
+                entry("st", builder.use("st")),
             ),
         ),
     )
-    region_err = throw(e, L, "region", [("len", e.fld(e.v("__s"), "len")), ("room", e.v("__pos"))])
+    region_err = throw(
+        builder, L, "region", [("len", builder.field(builder.use("__s"), "len")), ("room", builder.use("__pos"))]
+    )
     arms = [
         (tag, plain)
         for tag in [
@@ -1573,17 +1954,17 @@ def stream_node(e, L, top):
     arms += [
         (
             "align",
-            e.seq(
-                e.let("al", e.fld(k, "alignment")),
-                e.let("sh", e.fld(k, "shift")),
+            builder.sequence(
+                builder.let("al", builder.field(k, "alignment")),
+                builder.let("sh", builder.field(k, "shift")),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__pad", _pad(e, st)),
-                            e.call_m(io, "write", RT(e, "zeros", e.v("__pad"))),
-                            _bump(e, st, e.v("__pad")),
+                        builder,
+                        builder.sequence(
+                            builder.let("__pad", _pad(builder, st)),
+                            builder.call_method(io, "write", RT(builder, "zeros", builder.use("__pad"))),
+                            _bump(builder, st, builder.use("__pad")),
                         ),
                     ),
                 ),
@@ -1591,31 +1972,36 @@ def stream_node(e, L, top):
         ),
         (
             "at",
-            e.seq(
-                _port(e, "p_pos", "pos"),
+            builder.sequence(
+                _port(builder, "p_pos", "pos"),
                 fst,
-                e.if_else(
-                    e.fld(k, "end"),
+                builder.if_else(
+                    builder.field(k, "end"),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
-                                e.let("__s", _seg_get(e, L, st)),
-                                e.let("__pos", _wi(e, nn.val("p_pos"))),
-                                e.if_only(e.mb.operator_gt(e.fld(e.v("__s"), "len"), e.v("__pos")), region_err),
-                                fixup(True, e.v("__pos"), e.v("__s")),
+                            builder,
+                            builder.sequence(
+                                builder.let("__s", _seg_get(builder, L, st)),
+                                builder.let("__pos", _wi(builder, nn.val("p_pos"))),
+                                builder.if_only(
+                                    builder.module_builder.operator_gt(
+                                        builder.field(builder.use("__s"), "len"), builder.use("__pos")
+                                    ),
+                                    region_err,
+                                ),
+                                fixup(True, builder.use("__pos"), builder.use("__s")),
                             ),
                         ),
                     ),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            e.seq(
-                                e.let("__s", _seg_get(e, L, st)),
-                                e.let("__pos", _wi(e, nn.val("p_pos"))),
-                                fixup(False, e.v("__pos"), e.v("__s")),
+                            builder,
+                            builder.sequence(
+                                builder.let("__s", _seg_get(builder, L, st)),
+                                builder.let("__pos", _wi(builder, nn.val("p_pos"))),
+                                fixup(False, builder.use("__pos"), builder.use("__s")),
                             ),
                         ),
                     ),
@@ -1624,20 +2010,30 @@ def stream_node(e, L, top):
         ),
         (
             "scan_back",
-            e.seq(
+            builder.sequence(
                 fst,
-                e.let("maxd", e.call_m(e.fld(k, "max_distance"), "wrap", e.mb.types_int())),
+                builder.let(
+                    "maxd",
+                    builder.call_method(builder.field(k, "max_distance"), "wrap", builder.module_builder.types_int()),
+                ),
                 ret_code(
-                    e,
+                    builder,
                     S(
-                        e,
-                        e.seq(
-                            e.let("__s", _seg_get(e, L, st)),
-                            e.if_only(
-                                e.mb.operator_gt(e.fld(e.v("__s"), "len"), lo(e, "maxd")),
-                                throw(e, L, "region", [("len", e.fld(e.v("__s"), "len")), ("room", lo(e, "maxd"))]),
+                        builder,
+                        builder.sequence(
+                            builder.let("__s", _seg_get(builder, L, st)),
+                            builder.if_only(
+                                builder.module_builder.operator_gt(
+                                    builder.field(builder.use("__s"), "len"), lo(builder, "maxd")
+                                ),
+                                throw(
+                                    builder,
+                                    L,
+                                    "region",
+                                    [("len", builder.field(builder.use("__s"), "len")), ("room", lo(builder, "maxd"))],
+                                ),
                             ),
-                            fixup(True, e.fld(e.v("__s"), "len"), e.v("__s")),
+                            fixup(True, builder.field(builder.use("__s"), "len"), builder.use("__s")),
                         ),
                     ),
                 ),
@@ -1645,79 +2041,109 @@ def stream_node(e, L, top):
         ),
     ]
     cf_impl(
-        e,
+        builder,
         top,
         "gen_stream_node",
         body(
-            e,
-            *node_prelude(e, L, "gen_stream_node"),
-            e.match_of(e.fld(e.v("node"), "kind"), "__k", nothing, *_kind_arms(e, arms)),
+            builder,
+            *node_prelude(builder, L, "gen_stream_node"),
+            builder.match_of(builder.field(builder.use("node"), "kind"), "__k", nothing, *_kind_arms(builder, arms)),
         ),
     )
 
 
-def fn_args(e, L, top):
+def fn_args(builder, L, top):
     """`gen_args((codec, scope, node, st, io, mode))`: the argument record of the node's function (see ARG_MODES):
     `{ctx, inputs, context}` and kin, `inputs`/`context` the value of a single port, a tuple of several, `()` for
     none; a procedure call's `{reader, offset, <params>}` or `{writer, value, <params>}`.
     `gen_results((codec, scope, node, st, res))`: a write function's result stored to the node's inputs (one value,
     or a tuple stored in the node's result slot first, each input then taking its element)."""
-    ck = e.mb.types_constkey()
-    st_v = e.v("st")
+    ck = builder.module_builder.types_constkey()
+    st_v = builder.use("st")
 
     def put(name, cv):
-        return e.call_m(e.v("rf"), "put", e.tup(key(e, e.s(name)), e.eresult_ok(e.mb.types_cve(), cv)))
+        return builder.call_method(
+            builder.use("rf"),
+            "put",
+            builder.tuple(
+                key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_cve(), cv)
+            ),
+        )
 
-    ctx = lambda writing: S(e, ctx_value(e, L, graft(e, st_v), writing))  # noqa: E731
-    io = graft(e, e.v("io"))
-    ins = tuple_cv(e, L, ib_call(e, "inputs_of", e.v("node")), st_v)
-    ctxs = tuple_cv(e, L, ib_call(e, "contexts_of", e.v("node")), st_v)
+    ctx = lambda writing: S(builder, ctx_value(builder, L, graft(builder, st_v), writing))  # noqa: E731
+    io = graft(builder, builder.use("io"))
+    ins = tuple_cv(builder, L, ib_call(builder, "inputs_of", builder.use("node")), st_v)
+    ctxs = tuple_cv(builder, L, ib_call(builder, "contexts_of", builder.use("node")), st_v)
 
     def mode(m, *stmts):
-        return e.if_only(e.eq(e.v("mode"), e.int_of(ARG_MODES[m])), e.seq(*stmts))
+        return builder.if_only(
+            builder.equal(builder.use("mode"), builder.int_of(ARG_MODES[m])), builder.sequence(*stmts)
+        )
 
-    rv = record_target(e, e.v("rf"))
+    rv = record_target(builder, builder.use("rf"))
     params = (
-        e.let(
+        builder.let(
             "proc",
-            e.match_of(
-                e.fld(e.v("node"), "kind"),
+            builder.match_of(
+                builder.field(builder.use("node"), "kind"),
                 "__ck",
-                L.panic(e.s("not a call node")),
-                p("call", e.fld(e.v("__ck"), "procedure")),
+                L.panic(builder.string("not a call node")),
+                entry("call", builder.field(builder.use("__ck"), "procedure")),
             ),
         ),
-        e.foreach(
-            e.fld(e.v("proc"), "params"),
+        builder.foreach(
+            builder.field(builder.use("proc"), "params"),
             "pp",
-            e.seq(
-                e.let("cp", ib_call(e, "port_named", e.v("node"), e.fld(e.v("pp"), "name"))),
-                e.call_m(
-                    e.v("rf"),
+            builder.sequence(
+                builder.let(
+                    "cp", ib_call(builder, "port_named", builder.use("node"), builder.field(builder.use("pp"), "name"))
+                ),
+                builder.call_method(
+                    builder.use("rf"),
                     "put",
-                    e.tup(
-                        key(e, e.fld(e.v("pp"), "name")),
-                        e.eresult_ok(
-                            e.mb.types_cve(),
-                            S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "cp"), graft(e, st_v))),
+                    builder.tuple(
+                        key(builder, builder.field(builder.use("pp"), "name")),
+                        builder.eresult_ok(
+                            builder.module_builder.types_cve(),
+                            S(
+                                builder,
+                                G(
+                                    builder,
+                                    "gen_val",
+                                    lo(builder, "codec"),
+                                    lo_key(builder, "scope"),
+                                    lo_key(builder, "cp"),
+                                    graft(builder, st_v),
+                                ),
+                            ),
                         ),
                     ),
                 ),
             ),
         ),
     )
-    p_out_val = S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "p_out"), graft(e, st_v)))
+    p_out_val = S(
+        builder,
+        G(
+            builder,
+            "gen_val",
+            lo(builder, "codec"),
+            lo_key(builder, "scope"),
+            lo_key(builder, "p_out"),
+            graft(builder, st_v),
+        ),
+    )
     cf_impl(
-        e,
+        builder,
         top,
         "gen_args",
         body(
-            e,
+            builder,
             *args(
-                e,
+                builder,
                 "gen_args",
                 [
-                    ("codec", codec_spec(e)),
+                    ("codec", codec_spec(builder)),
                     ("scope", "scope"),
                     ("node", "node"),
                     ("st", None),
@@ -1725,46 +2151,65 @@ def fn_args(e, L, top):
                     ("mode", "int"),
                 ],
             ),
-            e.let("nid", e.fld(e.v("node"), "id")),
-            e.let("rf", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
+            builder.let("nid", builder.field(builder.use("node"), "id")),
+            builder.let(
+                "rf",
+                builder.map_new(
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                ),
+            ),
             # a procedure's argument record is cast to its function's argument type
             mode(
                 "call_read",
-                put("reader", S(e, io)),
-                put("offset", S(e, _offset(e, graft(e, st_v)))),
+                put("reader", S(builder, io)),
+                put("offset", S(builder, _offset(builder, graft(builder, st_v)))),
                 *params,
                 ret_code(
-                    e,
-                    unwrap_cve_m(
-                        e,
-                        cast_value(e, xx(e), loc(e), L.call("proc_args_type", e.v("codec"), e.v("proc"), L.true()), rv),
-                    ),
-                ),
-            ),
-            mode(
-                "call_write",
-                put("writer", S(e, io)),
-                e.let("p_out", ib_call(e, "port_named", e.v("node"), e.s("output"))),
-                put("value", p_out_val),
-                *params,
-                ret_code(
-                    e,
-                    unwrap_cve_m(
-                        e,
+                    builder,
+                    unwrap_code_value_method(
+                        builder,
                         cast_value(
-                            e, xx(e), loc(e), L.call("proc_args_type", e.v("codec"), e.v("proc"), L.false()), rv
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            L.call("proc_args_type", builder.use("codec"), builder.use("proc"), L.true()),
+                            rv,
                         ),
                     ),
                 ),
             ),
             mode(
-                "serial_read", put("ctx", ctx(False)), put("reader", S(e, io)), put("inputs", ins), put("context", ctxs)
+                "call_write",
+                put("writer", S(builder, io)),
+                builder.let("p_out", ib_call(builder, "port_named", builder.use("node"), builder.string("output"))),
+                put("value", p_out_val),
+                *params,
+                ret_code(
+                    builder,
+                    unwrap_code_value_method(
+                        builder,
+                        cast_value(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            L.call("proc_args_type", builder.use("codec"), builder.use("proc"), L.false()),
+                            rv,
+                        ),
+                    ),
+                ),
+            ),
+            mode(
+                "serial_read",
+                put("ctx", ctx(False)),
+                put("reader", S(builder, io)),
+                put("inputs", ins),
+                put("context", ctxs),
             ),
             mode(
                 "serial_write",
                 put("ctx", ctx(True)),
-                put("writer", S(e, io)),
-                e.let("p_out", ib_call(e, "port_named", e.v("node"), e.s("output"))),
+                put("writer", S(builder, io)),
+                builder.let("p_out", ib_call(builder, "port_named", builder.use("node"), builder.string("output"))),
                 put("value", p_out_val),
                 put("context", ctxs),
             ),
@@ -1772,7 +2217,7 @@ def fn_args(e, L, top):
             mode(
                 "custom_write",
                 put("ctx", ctx(True)),
-                e.let("p_out", ib_call(e, "port_named", e.v("node"), e.s("output"))),
+                builder.let("p_out", ib_call(builder, "port_named", builder.use("node"), builder.string("output"))),
                 put("value", p_out_val),
                 put("context", ctxs),
             ),
@@ -1780,76 +2225,98 @@ def fn_args(e, L, top):
             mode("check", put("ctx", ctx(False)), put("inputs", ctxs)),
             mode("computed_check", put("ctx", ctx(False)), put("inputs", ins), put("context", ctxs)),
             mode("computed_compute", put("ctx", ctx(True)), put("context", ctxs)),
-            ret_code(e, rv),
+            ret_code(builder, rv),
         ),
     )
-    res = graft(e, e.v("res"))
-    st = graft(e, st_v)
+    res = graft(builder, builder.use("res"))
+    st = graft(builder, st_v)
     cf_impl(
-        e,
+        builder,
         top,
         "gen_results",
         body(
-            e,
+            builder,
             *args(
-                e,
+                builder,
                 "gen_results",
-                [("codec", codec_spec(e)), ("scope", "scope"), ("node", "node"), ("st", None), ("res", None)],
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("st", None), ("res", None)],
             ),
-            e.let("ins", ib_call(e, "inputs_of", e.v("node"))),
-            e.if_only(
-                e.eq(L.length(e.v("ins")), e.int_of(1)),
-                e.seq(
-                    e.let("p0", L.first(e.v("ins"))),
+            builder.let("ins", ib_call(builder, "inputs_of", builder.use("node"))),
+            builder.if_only(
+                builder.equal(L.length(builder.use("ins")), builder.int_of(1)),
+                builder.sequence(
+                    builder.let("p0", L.first(builder.use("ins"))),
                     ret_code(
-                        e,
+                        builder,
                         S(
-                            e,
-                            G(e, "gen_assign", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "p0"), st, res, e.b(True)),
+                            builder,
+                            G(
+                                builder,
+                                "gen_assign",
+                                lo(builder, "codec"),
+                                lo_key(builder, "scope"),
+                                lo_key(builder, "p0"),
+                                st,
+                                res,
+                                builder.boolean(True),
+                            ),
                         ),
                     ),
                 ),
             ),
-            e.let("rk", L.call("slot_key", e.s("r"), e.fld(e.v("node"), "uid"))),
-            e.let("rt", e.call_m(e.v("codec"), "slot_type", e.tup(e.v("scope"), e.v("rk")))),
-            e.let("codes", L.new_list(code_t(e))),
-            push_code(
-                e,
-                "codes",
-                S(e, cell_set(e, st, lo(e, "rk"), res)),
+            builder.let("rk", L.call("slot_key", builder.string("r"), builder.field(builder.use("node"), "uid"))),
+            builder.let(
+                "rt",
+                builder.call_method(
+                    builder.use("codec"), "slot_type", builder.tuple(builder.use("scope"), builder.use("rk"))
+                ),
             ),
-            e.let("i", e.int_of(0)),
-            e.foreach(
-                e.v("ins"),
+            builder.let("codes", L.new_list(code_type(builder))),
+            push_code(
+                builder,
+                "codes",
+                S(builder, cell_set(builder, st, lo(builder, "rk"), res)),
+            ),
+            builder.let("i", builder.int_of(0)),
+            builder.foreach(
+                builder.use("ins"),
                 "pi",
-                e.seq(
-                    e.let("ik", e.call(e.eval_builtin("constkey_int"), e.call_m(e.v("i"), "wrap", e.mb.types_long()))),
+                builder.sequence(
+                    builder.let(
+                        "ik",
+                        builder.call(
+                            builder.eval_builtin("constkey_int"),
+                            builder.call_method(builder.use("i"), "wrap", builder.module_builder.types_long()),
+                        ),
+                    ),
                     push_code(
-                        e,
+                        builder,
                         "codes",
                         S(
-                            e,
-                            e.seq(
-                                e.let(
+                            builder,
+                            builder.sequence(
+                                builder.let(
                                     "__r",
-                                    e.mb.field(cell_get(e, st, lo(e, "rk")), lo(e, "ik")),
+                                    builder.module_builder.field(
+                                        cell_get(builder, st, lo(builder, "rk")), lo(builder, "ik")
+                                    ),
                                 ),
                                 G(
-                                    e,
+                                    builder,
                                     "gen_assign",
-                                    lo(e, "codec"),
-                                    lo_key(e, "scope"),
-                                    lo_key(e, "pi"),
+                                    lo(builder, "codec"),
+                                    lo_key(builder, "scope"),
+                                    lo_key(builder, "pi"),
                                     st,
-                                    e.v("__r"),
-                                    e.b(True),
+                                    builder.use("__r"),
+                                    builder.boolean(True),
                                 ),
                             ),
                         ),
                     ),
-                    e.incr(e.v("i")),
+                    builder.increment(builder.use("i")),
                 ),
             ),
-            ret_code(e, seq_codes(e, e.v("codes"))),
+            ret_code(builder, seq_codes(builder, builder.use("codes"))),
         ),
     )

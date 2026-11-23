@@ -8,13 +8,13 @@ from . import math_llvm, text_llvm
 from .text_test_llvm import app_main, line, sconst
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
+    k = Kit(builder)
     k.bind(top)
     k.text(top, "nl", "\n")
     k.text(top, "ok_s", "ok")
-    v = e.v
+    v = builder.use
 
     def f(x):
         return k.num(x, "t_f64")
@@ -23,28 +23,37 @@ def module(e):
         return k.lib("math", fn, *args)
 
     checks = [
-        k.eq(c("m_clamp", f(5), f(0), f(2)), e.n(2)),
-        k.eq(c("m_clamp", f(-1), f(0), f(2)), e.n(0)),
-        k.eq(c("m_clamp", f(1.5), f(0), f(2)), e.n(1.5)),
-        k.eq(c("m_lerp", f(2), f(4), f(0.25)), e.n(2.5)),
-        k.eq(c("m_hypot", f(3), f(4)), e.n(5)),
+        k.eq(c("m_clamp", f(5), f(0), f(2)), builder.number(2)),
+        k.eq(c("m_clamp", f(-1), f(0), f(2)), builder.number(0)),
+        k.eq(c("m_clamp", f(1.5), f(0), f(2)), builder.number(1.5)),
+        k.eq(c("m_lerp", f(2), f(4), f(0.25)), builder.number(2.5)),
+        k.eq(c("m_hypot", f(3), f(4)), builder.number(5)),
         *[
-            k.le(k.lib("libc", "fabs", k.sub(c(fn, *[f(a) for a in args]), e.n(want))), e.n(abs(want) * 2e-15 + 1e-300))
+            k.le(
+                k.lib("libc", "fabs", k.sub(c(fn, *[f(a) for a in args]), builder.number(want))),
+                builder.number(abs(want) * 2e-15 + 1e-300),
+            )
             for fn, args, want in MATH_CASES
         ],
     ]
-    body = [e.let("out", k.call("bytes_new", e.tup()))]
+    body = [builder.let("out", k.call("bytes_new", builder.tuple()))]
     for i, check in enumerate(checks):
         body.append(
             k.if_(
                 k.not_(check),
-                line(e, k, k.lib("text", "int_text", e.mb.as_(v("out"), k.lo("bytes_mut")), k.num(i, "t_i32"))),
-                e.mb.return_to("main", k.num(1, "t_i32")),
+                line(
+                    builder,
+                    k,
+                    k.lib(
+                        "text", "int_text", builder.module_builder.as_(v("out"), k.lo("bytes_mut")), k.num(i, "t_i32")
+                    ),
+                ),
+                builder.module_builder.return_to("main", k.num(1, "t_i32")),
             )
         )
-    body.append(line(e, k, sconst(e, k, "ok_s")))
+    body.append(line(builder, k, sconst(builder, k, "ok_s")))
     return app_main(
-        e,
+        builder,
         k,
         top,
         [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("math", math_llvm.FILE, [])],

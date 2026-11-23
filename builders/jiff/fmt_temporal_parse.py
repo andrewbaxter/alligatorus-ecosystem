@@ -161,7 +161,7 @@ def _field_fn(name, n, bound, eoi, variant, after=""):
         Z(
             "@LEN@ let p = pos; @FIELD@ @AFTER@ return fmt_parsed_int{value: v, pos: p};",
             LEN=LEN,
-            FIELD=zfield("v", n, lo, hi, "fail " + eoi + ";", lambda e: "fail " + variant + "(" + e + ");"),
+            FIELD=zfield("v", n, lo, hi, "fail " + eoi + ";", lambda builder: "fail " + variant + "(" + builder + ");"),
             AFTER=after,
         ),
     )
@@ -208,7 +208,7 @@ zfn(
             _YEAR.min,
             _YEAR.max,
             "fail temporal_expected_six_digit_year;",
-            lambda e: "fail temporal_parse_year_six_digit(" + e + ");",
+            lambda builder: "fail temporal_parse_year_six_digit(" + builder + ");",
         ),
         FOUR=zfield(
             "v",
@@ -216,7 +216,7 @@ zfn(
             _YEAR.min,
             _YEAR.max,
             "fail temporal_expected_four_digit_year;",
-            lambda e: "fail temporal_parse_year_four_digit(" + e + ");",
+            lambda builder: "fail temporal_parse_year_four_digit(" + builder + ");",
         ),
     ),
 )

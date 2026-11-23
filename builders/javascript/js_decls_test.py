@@ -5,101 +5,131 @@ node), so a cyclic declaration crosses a module boundary."""
 from .. import target_mb as tm
 
 
-def _jsf(e, name):
-    return e.fld(e.v("js"), name)
+def _jsf(builder, name):
+    return builder.field(builder.use("js"), name)
 
 
-def _def(e, kind, *fields):
-    return e.call(_jsf(e, kind), e.rec(*fields))
+def _def(builder, kind, *fields):
+    return builder.call(_jsf(builder, kind), builder.record(*fields))
 
 
-def _fn(e, params, ret):
-    return _def(e, "fn", e.p("params", e.tup(*params)), e.p("ret", ret))
+def _fn(builder, params, ret):
+    return _def(builder, "fn", builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret))
 
 
-def module(e, part):
+def module(builder, part):
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
     if part == "decls":
-        top.append(e.let("node", _def(e, "object", e.p("name", e.s("Node")))))
+        top.append(builder.let("node", _def(builder, "object", builder.entry("name", builder.string("Node")))))
         top.append(
-            e.let(
+            builder.let(
                 "parent_t",
-                _def(e, "union", e.p("node", e.v("node")), e.p("none", _jsf(e, "null"))),
+                _def(
+                    builder,
+                    "union",
+                    builder.entry("node", builder.use("node")),
+                    builder.entry("none", _jsf(builder, "null")),
+                ),
             )
         )
         top.append(
             _def(
-                e,
+                builder,
                 "members",
-                e.p("object", e.v("node")),
-                e.p(
+                builder.entry("object", builder.use("node")),
+                builder.entry(
                     "fields",
-                    e.rec(e.p("name", _jsf(e, "string")), e.p("parent", e.v("parent_t"))),
+                    builder.record(
+                        builder.entry("name", _jsf(builder, "string")), builder.entry("parent", builder.use("parent_t"))
+                    ),
                 ),
-                e.p("methods", e.rec()),
+                builder.entry("methods", builder.record()),
             )
         )
-        top.append(e.ret(e.rec(e.p("node", e.v("node")))))
+        top.append(builder.return_(builder.record(builder.entry("node", builder.use("node")))))
         return top
-    top.append(e.let("decls", e.import_local("decls", "js-decls-test.atz")))
-    top.append(e.let("m", e.call(_jsf(e, "new"), e.tup())))
-    string = _jsf(e, "string")
+    top.append(builder.let("decls", builder.import_local("decls", "js-decls-test.atz")))
+    top.append(builder.let("m", builder.call(_jsf(builder, "new"), builder.tuple())))
+    string = _jsf(builder, "string")
     top.append(
-        e.let(
+        builder.let(
             "log",
             _def(
-                e,
+                builder,
                 "global_fn",
-                e.p("name", e.s("console.log")),
-                e.p("ty", _fn(e, [string], _jsf(e, "void"))),
+                builder.entry("name", builder.string("console.log")),
+                builder.entry("ty", _fn(builder, [string], _jsf(builder, "void"))),
             ),
         )
     )
-    node = e.lower(e.fld(e.v("decls"), "node"))
+    node = builder.lower(builder.field(builder.use("decls"), "node"))
 
     def parent_of(n):
-        return e.match_of(
-            e.fld(n, "parent"),
+        return builder.match_of(
+            builder.field(n, "parent"),
             "p",
             None,
             (
                 "node",
-                e.call(
-                    e.lower(e.v("log")),
-                    e.mb.operator_add(
-                        e.mb.as_(e.s("parent "), e.lower(string)),
-                        e.fld(e.v("p"), "name"),
+                builder.call(
+                    builder.lower(builder.use("log")),
+                    builder.module_builder.operator_add(
+                        builder.module_builder.as_(builder.string("parent "), builder.lower(string)),
+                        builder.field(builder.use("p"), "name"),
                     ),
                 ),
             ),
             (
                 "none",
-                e.call(e.lower(e.v("log")), e.mb.as_(e.s("root"), e.lower(string))),
+                builder.call(
+                    builder.lower(builder.use("log")),
+                    builder.module_builder.as_(builder.string("root"), builder.lower(string)),
+                ),
             ),
         )
 
-    staged = e.seq(
-        e.let("a", e.mb.as_(e.rec(e.p("name", e.s("a")), e.p("parent", e.tup())), node)),
-        e.let("b", e.mb.as_(e.rec(e.p("name", e.s("b")), e.p("parent", e.v("a"))), node)),
-        parent_of(e.v("b")),
-        parent_of(e.v("a")),
+    staged = builder.sequence(
+        builder.let(
+            "a",
+            builder.module_builder.as_(
+                builder.record(builder.entry("name", builder.string("a")), builder.entry("parent", builder.tuple())),
+                node,
+            ),
+        ),
+        builder.let(
+            "b",
+            builder.module_builder.as_(
+                builder.record(builder.entry("name", builder.string("b")), builder.entry("parent", builder.use("a"))),
+                node,
+            ),
+        ),
+        parent_of(builder.use("b")),
+        parent_of(builder.use("a")),
     )
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
+    top.append(tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(staged))))
     top.append(
-        e.let(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                ),
+            ),
         )
     )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("dir"),
-                e.map_new(
-                    e.mb.types_string(),
-                    e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("dir"),
+                builder.map_new(
+                    builder.module_builder.types_string(),
+                    builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte()),
+                    builder.entry(
+                        "main.js",
+                        builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("out"), "js")),
+                    ),
                 ),
             )
         )

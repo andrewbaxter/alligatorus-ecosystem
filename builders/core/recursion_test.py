@@ -3,64 +3,68 @@ and `even`/`odd` call each other, declared (`func_declare`) before their bodies 
 status is `fact(4) + 100 * even(10)` = 124."""
 
 from ..llvm.app import AppTest
-from ..target_mb import lib_func_impl
+from ..target_mb import library_function_implementation
 
 
-def module(e):
-    app = AppTest(e)
+def module(builder):
+    app = AppTest(builder)
     app.fn_type("i32_fn_t", ["t_i32"], "t_i32")
     app.lower()
     lib = app.lib_v()
     lo = app.lo
     for name in ["fact", "even", "odd"]:
         app.top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(lib, "func_declare"),
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("params", e.tup(e.s("n"))),
-                        e.p("ty", e.v("i32_fn_t")),
+                builder.call(
+                    builder.field(lib, "func_declare"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("params", builder.tuple(builder.string("n"))),
+                        builder.entry("ty", builder.use("i32_fn_t")),
                     ),
                 ),
             )
         )
 
     def dcall(name, arg):
-        return e.call(lo(name), arg)
+        return builder.call(lo(name), arg)
 
     def impl(name, body):
-        lib_func_impl(e, app.top, lib, name, body)
+        library_function_implementation(builder, app.top, lib, name, body)
 
-    n = e.v("n")
+    n = builder.use("n")
     impl(
         "fact",
-        e.if_else(
-            e.mb.operator_le(n, e.n(1)),
-            e.mb.as_(e.n(1), lo("t_i32")),
-            e.mb.operator_mul(n, dcall("fact", e.mb.operator_sub(n, e.n(1)))),
+        builder.if_else(
+            builder.module_builder.operator_le(n, builder.number(1)),
+            builder.module_builder.as_(builder.number(1), lo("t_i32")),
+            builder.module_builder.operator_mul(
+                n, dcall("fact", builder.module_builder.operator_sub(n, builder.number(1)))
+            ),
         ),
     )
     impl(
         "even",
-        e.if_else(
-            e.eq(n, e.n(0)),
-            e.mb.as_(e.n(1), lo("t_i32")),
-            dcall("odd", e.mb.operator_sub(n, e.n(1))),
+        builder.if_else(
+            builder.equal(n, builder.number(0)),
+            builder.module_builder.as_(builder.number(1), lo("t_i32")),
+            dcall("odd", builder.module_builder.operator_sub(n, builder.number(1))),
         ),
     )
     impl(
         "odd",
-        e.if_else(
-            e.eq(n, e.n(0)),
-            e.mb.as_(e.n(0), lo("t_i32")),
-            dcall("even", e.mb.operator_sub(n, e.n(1))),
+        builder.if_else(
+            builder.equal(n, builder.number(0)),
+            builder.module_builder.as_(builder.number(0), lo("t_i32")),
+            dcall("even", builder.module_builder.operator_sub(n, builder.number(1))),
         ),
     )
     return app.exit(
-        e.mb.operator_add(
-            dcall("fact", e.mb.as_(e.n(4), lo("t_i32"))),
-            e.mb.operator_mul(e.n(100), dcall("even", e.mb.as_(e.n(10), lo("t_i32")))),
+        builder.module_builder.operator_add(
+            dcall("fact", builder.module_builder.as_(builder.number(4), lo("t_i32"))),
+            builder.module_builder.operator_mul(
+                builder.number(100), dcall("even", builder.module_builder.as_(builder.number(10), lo("t_i32")))
+            ),
         )
     )

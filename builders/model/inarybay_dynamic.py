@@ -42,8 +42,8 @@ Equality (`assert_eq`, derived values that must agree) compares ints, floats, bo
 cannot be compared, a schema error.
 """
 
-from ..eco_mb import p
-from ..target_mb import t
+from ..eco_mb import entry
+from ..target_mb import object_type
 from . import inarybay, inarybay_dyn_code, inarybay_dyn_gen, inarybay_dyn_nodes, inarybay_dyn_rt, inarybay_dyn_top
 from . import themodel, themodel_dynamic
 from .iby import Lib
@@ -51,58 +51,80 @@ from .iby import Lib
 FILE = "inarybay-dynamic.atz"
 
 
-def module(e):
-    L = Lib(e, "inarybay_dynamic", "inarybay-dynamic")
+def module(builder):
+    L = Lib(builder, "inarybay_dynamic", "inarybay-dynamic")
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)))
-    top.append(e.let("ib", e.import_local("ib", inarybay.FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    inarybay_dyn_rt.records(e, L, top)
+    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)))
+    top.append(builder.let("ib", builder.import_local("ib", inarybay.FILE)))
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    inarybay_dyn_rt.records(builder, L, top)
     L.record(top, "slot")
-    L.impl(top, "slot", p("key", e.mb.types_constkey()), p("type", e.mb.eval_type()))
+    L.impl(
+        top,
+        "slot",
+        entry("key", builder.module_builder.types_constkey()),
+        entry("type", builder.module_builder.eval_type()),
+    )
     # every function is declared before any body (bodies capture the functions they lower when defined)
     names = inarybay_dyn_rt.FUNCTIONS + inarybay_dyn_gen.HOST_FUNCTIONS
     assert len(names) == len(set(names))
     for name in names:
         L.declare(top, name)
     for name in inarybay_dyn_gen.CONST_FNS:
-        top.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s("inarybay_dynamic." + name))))
-    inarybay_dyn_rt.objects(e, L, top)
-    inarybay_dyn_gen.codec_object(e, L, top)
-    inarybay_dyn_rt.functions(e, L, top)
-    inarybay_dyn_gen.host(e, L, top)
-    inarybay_dyn_gen.values(e, L, top)
-    inarybay_dyn_code.scopes(e, L, top)
-    inarybay_dyn_nodes.read_node(e, L, top)
-    inarybay_dyn_nodes.write_node(e, L, top)
-    inarybay_dyn_nodes.stream_node(e, L, top)
-    inarybay_dyn_nodes.fn_args(e, L, top)
-    inarybay_dyn_top.tops(e, L, top)
-    inarybay_dyn_top.build(e, L, top)
-    inarybay_dyn_top.read_write(e, L, top)
-    top.append(e.finish(e.v("d")))
+        top.append(
+            builder.let(
+                name + "_b",
+                builder.call_method(builder.use("d"), "const_func", builder.string("inarybay_dynamic." + name)),
+            )
+        )
+    inarybay_dyn_rt.objects(builder, L, top)
+    inarybay_dyn_gen.codec_object(builder, L, top)
+    inarybay_dyn_rt.functions(builder, L, top)
+    inarybay_dyn_gen.host(builder, L, top)
+    inarybay_dyn_gen.values(builder, L, top)
+    inarybay_dyn_code.scopes(builder, L, top)
+    inarybay_dyn_nodes.read_node(builder, L, top)
+    inarybay_dyn_nodes.write_node(builder, L, top)
+    inarybay_dyn_nodes.stream_node(builder, L, top)
+    inarybay_dyn_nodes.fn_args(builder, L, top)
+    inarybay_dyn_top.tops(builder, L, top)
+    inarybay_dyn_top.build(builder, L, top)
+    inarybay_dyn_top.read_write(builder, L, top)
+    top.append(builder.finish(builder.use("d")))
     top.append(
-        e.ret(
-            e.rec(
-                p("codec", e.rec(p("type", t(e, "codec")))),
-                p(
+        builder.return_(
+            builder.record(
+                entry("codec", builder.record(entry("type", object_type(builder, "codec")))),
+                entry(
                     "error",
-                    e.rec(
-                        p("type", L.T("err")),
-                        p("kind_type", L.UT("ekind")),
-                        p("kind_name", e.v("kind_name")),
-                        p("text", e.v("error_text")),
-                        p("custom", e.v("custom_error")),
+                    builder.record(
+                        entry("type", L.T("err")),
+                        entry("kind_type", L.UT("ekind")),
+                        entry("kind_name", builder.use("kind_name")),
+                        entry("text", builder.use("error_text")),
+                        entry("custom", builder.use("custom_error")),
                     ),
                 ),
-                p("ctx", e.rec(p("type", L.T("ctx")))),
-                p("reader", e.rec(p("type", t(e, "reader")), p("new", e.fld(e.v("reader"), "new")))),
-                p("writer", e.rec(p("type", t(e, "writer")), p("new", e.fld(e.v("writer"), "new")))),
-                p("build", e.v("build")),
-                p("read", e.fld(e.v("read_b"), "func")),
-                p("write", e.fld(e.v("write_b"), "func")),
+                entry("ctx", builder.record(entry("type", L.T("ctx")))),
+                entry(
+                    "reader",
+                    builder.record(
+                        entry("type", object_type(builder, "reader")),
+                        entry("new", builder.field(builder.use("reader"), "new")),
+                    ),
+                ),
+                entry(
+                    "writer",
+                    builder.record(
+                        entry("type", object_type(builder, "writer")),
+                        entry("new", builder.field(builder.use("writer"), "new")),
+                    ),
+                ),
+                entry("build", builder.use("build")),
+                entry("read", builder.field(builder.use("read_b"), "func")),
+                entry("write", builder.field(builder.use("write_b"), "func")),
             )
         )
     )

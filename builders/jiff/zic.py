@@ -470,7 +470,9 @@ def _bounded(c, start, end, lo, hi, on_err):
 def zic_parse_year(c):
     """jiff's `parse_year`: an optional `-`, then a year within -9999..=9999."""
     v = c.v
-    stmts, year = _bounded(c, lambda: v("start"), lambda: v("n"), -9999, 9999, lambda e: _ret_err(c, PARSED_I16, e))
+    stmts, year = _bounded(
+        c, lambda: v("start"), lambda: v("n"), -9999, 9999, lambda builder: _ret_err(c, PARSED_I16, builder)
+    )
     return c.seq(
         c.let("n", _len(c, _tp(c))),
         c.let("start", c.k64(0)),
@@ -490,7 +492,9 @@ def zic_parse_year(c):
 @fn("zic_parse_day", [("t", TEXT)], PARSED_I8, calls=["text_len", "zic_parse_int"])
 def zic_parse_day(c):
     """jiff's `parse_day`: a day within 1..=31."""
-    stmts, day = _bounded(c, lambda: c.k64(0), lambda: _len(c, _tp(c)), 1, 31, lambda e: _ret_err(c, PARSED_I8, e))
+    stmts, day = _bounded(
+        c, lambda: c.k64(0), lambda: _len(c, _tp(c)), 1, 31, lambda builder: _ret_err(c, PARSED_I8, builder)
+    )
     return c.seq(*stmts, _ret_ok(c, PARSED_I8, c.wrap(c.v(day), "i8")))
 
 
@@ -564,7 +568,7 @@ def zic_parse_on(c):
         )
 
     def day(t):
-        return _ok(c, c.call("zic_parse_day", t), lambda e: err("day", e))
+        return _ok(c, c.call("zic_parse_day", t), lambda builder: err("day", builder))
 
     def relative(variant):
         """`<weekday><op><day>` with the operator at `op`."""
@@ -617,7 +621,7 @@ def zic_parse_duration(c):
     def component(missing, variant, hi, scale):
         """The digits at `i` (`missing` without any) as the component `variant`, within `0..=hi`, added to `secs`
         times `scale`; returns when the text ends after it."""
-        stmts, value = _bounded(c, lambda: v("i"), lambda: v("j"), 0, hi, lambda e: err(variant, e))
+        stmts, value = _bounded(c, lambda: v("i"), lambda: v("j"), 0, hi, lambda builder: err(variant, builder))
         return [
             c.set(v("j"), v("i")),
             _scan(c, c.fresh("digits"), "j", n, lambda b: _is_digit(c, b)),
@@ -693,7 +697,7 @@ def _time_fn(name, parsed, struct_, suffix_enum, suffixes):
             return _ret_err(c, parsed, c.enum(TIME_ERROR, variant, payload))
 
         def dur(t):
-            return _ok(c, c.call("zic_parse_duration", t), lambda e: err("duration", e))
+            return _ok(c, c.call("zic_parse_duration", t), lambda builder: err("duration", builder))
 
         osuffix = option(suffix_enum)
         suffix = c.block(
@@ -813,7 +817,7 @@ def zic_parse_zone_rules(c):
             c.and_(c.eq(v("n"), c.k64(1)), c.eq(b(), byte(c, "-"))),
             _ret_ok(c, PARSED_RULES, c.enum(ZONE_RULES, "none")),
         ),
-        c.let("s", _ok(c, c.call("zic_parse_save", _tp(c)), lambda e: err("save", e))),
+        c.let("s", _ok(c, c.call("zic_parse_save", _tp(c)), lambda builder: err("save", builder))),
         _ret_ok(c, PARSED_RULES, c.enum(ZONE_RULES, "save", v("s"))),
     )
     is_save = c.if_(c.eq(v("n"), c.k64(0)), c.k(False, "bool"), c.or_(c.eq(b(), byte(c, "-")), _is_digit(c, b)))
@@ -929,7 +933,7 @@ def zic_parse_rule_to(c):
         c.let("n", _len(c, _tp(c))),
         c.if_(_abbreviates(c, lambda: _tp(c), n, "maximum", "m"), _ret_ok(c, PARSED_TO, c.enum(RULE_TO, "max"))),
         c.if_(_abbreviates(c, lambda: _tp(c), n, "only", "o"), _ret_ok(c, PARSED_TO, c.enum(RULE_TO, "only"))),
-        c.let("y", _ok(c, c.call("zic_parse_year", _tp(c)), lambda e: _ret_err(c, PARSED_TO, e))),
+        c.let("y", _ok(c, c.call("zic_parse_year", _tp(c)), lambda builder: _ret_err(c, PARSED_TO, builder))),
         _ret_ok(c, PARSED_TO, c.enum(RULE_TO, "year", c.v("y"))),
     )
 
@@ -987,7 +991,7 @@ def zic_parse_until(c):
 
     month = c.fresh("m")
     time = c.seq(
-        c.let("at", _ok(c, c.call("zic_parse_at", _text(c, "ft")), lambda e: err("time", e))),
+        c.let("at", _ok(c, c.call("zic_parse_at", _text(c, "ft")), lambda builder: err("time", builder))),
         next_(
             "ft",
             "fx",
@@ -996,7 +1000,7 @@ def zic_parse_until(c):
         ),
     )
     day = c.seq(
-        c.let("d", _ok(c, c.call("zic_parse_on", _text(c, "fd")), lambda e: err("day", e))),
+        c.let("d", _ok(c, c.call("zic_parse_on", _text(c, "fd")), lambda builder: err("day", builder))),
         next_("fd", "ft", time, ok("year_month_day", c.new(UNTIL_YMD, year=v("y"), month=v("mo"), day=v("d")))),
     )
     month_ = c.seq(
@@ -1009,7 +1013,7 @@ def zic_parse_until(c):
         next_("fm", "fd", day, ok("year_month", c.new(UNTIL_YM, year=v("y"), month=v("mo")))),
     )
     year = c.seq(
-        c.let("y", _ok(c, c.call("zic_parse_year", _text(c, "fy")), lambda e: err("year", e))),
+        c.let("y", _ok(c, c.call("zic_parse_year", _text(c, "fy")), lambda builder: err("year", builder))),
         next_("fy", "fm", month_, ok("year", v("y"))),
     )
     return c.match(
@@ -1045,7 +1049,7 @@ def zic_parse_rule(c):
         return c.fail("zic_rule_line", c.enum(RULE_ERROR, variant, payload))
 
     def field(name, gen, variant):
-        return _ok(c, c.call(gen, _text(c, name)), lambda e: fail(variant, e))
+        return _ok(c, c.call(gen, _text(c, name)), lambda builder: fail(variant, builder))
 
     def more():
         """Ten fields or more: their number."""
@@ -1138,7 +1142,7 @@ def _zone_fn(name, struct_, top, missing, with_name):
             return c.fail(top, c.enum(ZONE_ERROR, variant, payload))
 
         def field(field_name, gen_name, variant):
-            return _ok(c, c.call(gen_name, _text(c, field_name)), lambda e: fail(variant, e))
+            return _ok(c, c.call(gen_name, _text(c, field_name)), lambda builder: fail(variant, builder))
 
         def body():
             until = c.fresh("u")
@@ -1153,7 +1157,9 @@ def _zone_fn(name, struct_, top, missing, with_name):
                 for _ in range(1 if with_name else 0)
             ]
             parsed_until = _ok(
-                c, c.call("zic_parse_until", _lp(c), c.get(v("f_format"), "next")), lambda e: fail("until", e)
+                c,
+                c.call("zic_parse_until", _lp(c), c.get(v("f_format"), "next")),
+                lambda builder: fail("until", builder),
             )
             return c.seq(
                 *check_name,

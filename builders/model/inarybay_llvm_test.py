@@ -7,7 +7,7 @@ themodel-llvm)."""
 
 from ..llvm.app import AppTest
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
 from .iby_llvm_check import setup_module
 from .iby_llvm_fns import LlvmFns
@@ -77,8 +77,8 @@ class Values:
     """Llvm values of mirror types in the app's entry: statements made along the way (the owned vecs filled) go to
     `stmts`."""
 
-    def __init__(self, e, lo, case, m):
-        self.e, self.lo, self.case, self.m = e, lo, case, m
+    def __init__(self, builder, lo, case, m):
+        self.builder, self.lo, self.case, self.m = builder, lo, case, m
         self.stmts = []
         self.n = 0
 
@@ -87,38 +87,44 @@ class Values:
         return f"__{self.case}_{self.n}"
 
     def vec(self, info, elems):
-        e, lo = self.e, self.lo
+        builder, lo = self.builder, self.lo
         v = self.fresh()
-        self.stmts.append(e.let(v, e.call(lo(info + "_new"), e.tup())))
+        self.stmts.append(builder.let(v, builder.call(lo(info + "_new"), builder.tuple())))
         for x in elems:
-            self.stmts.append(e.call(e.fld(e.v(v), "push"), x))
-        return e.v(v)
+            self.stmts.append(builder.call(builder.field(builder.use(v), "push"), x))
+        return builder.use(v)
 
     def of(self, t_, v):
-        e, lo, m = self.e, self.lo, self.m
+        builder, lo, m = self.builder, self.lo, self.m
         t_ = data_of(t_)
         if t_[0] == "named":
             name = t_[1]
             if name in m.records:
                 fields = [(f, self.of(ft, v.fields[f])) for f, ft in m.records[name]]
                 if not fields:
-                    return e.call(e.lower(e.fld(e.v("values"), "zero")), lo(f"{self.case}_t_{name}"))
-                return e.mb.as_(e.rec(*[p(f, x) for f, x in fields]), lo(f"{self.case}_t_{name}"))
+                    return builder.call(
+                        builder.lower(builder.field(builder.use("values"), "zero")), lo(f"{self.case}_t_{name}")
+                    )
+                return builder.module_builder.as_(
+                    builder.record(*[entry(f, x) for f, x in fields]), lo(f"{self.case}_t_{name}")
+                )
             pt = dict(m.unions[name])[v.variant]
-            payload = e.tup() if pt is None else self.of(pt, v.payload)
-            return e.call(
-                e.lower(e.fld(e.v("tml"), "make")),
-                e.tup(lo("g_" + self.case), lo(f"{self.case}_v_{name}_{v.variant}"), payload),
+            payload = builder.tuple() if pt is None else self.of(pt, v.payload)
+            return builder.call(
+                builder.lower(builder.field(builder.use("tml"), "make")),
+                builder.tuple(lo("g_" + self.case), lo(f"{self.case}_v_{name}_{v.variant}"), payload),
             )
         if t_[0] == "int":
-            return e.mb.as_(e.n(v), lo("t_" + ("i" if t_[1] else "u") + str(t_[2])))
+            return builder.module_builder.as_(builder.number(v), lo("t_" + ("i" if t_[1] else "u") + str(t_[2])))
         if t_[0] == "bool":
-            return e.mb.as_(e.b(v), lo("t_i1"))
+            return builder.module_builder.as_(builder.boolean(v), lo("t_i1"))
         if t_[0] == "float":
-            return e.mb.as_(e.n(v), lo("t_f" + str(t_[1])))
+            return builder.module_builder.as_(builder.number(v), lo("t_f" + str(t_[1])))
         if t_[0] in ("vec", "string"):
             data = v.encode() if isinstance(v, str) else v
-            return self.vec("bytes_" + self.case, [e.mb.as_(e.n(b), lo("t_u8")) for b in data])
+            return self.vec(
+                "bytes_" + self.case, [builder.module_builder.as_(builder.number(b), lo("t_u8")) for b in data]
+            )
         if t_[0] == "list":
             return self.vec(list_info(self.case, t_[1]), [self.of(t_[1], x) for x in v])
         raise ValueError(t_)
@@ -159,144 +165,171 @@ def _cases():
     )
 
 
-def _mirrors(e, cases):
+def _mirrors(builder, cases):
     """The cases' mirrors, run (their statements made: `run` yields them)."""
     out = {}
     for name, build in CASES.items():
         if name in cases:
-            m = iby_mirror.Mirror(e, name, None)
+            m = iby_mirror.Mirror(builder, name, None)
             out[name] = (m, m.run(build))
     return out
 
 
-def module(e, part="test"):
+def module(builder, part="test"):
     if part == "setup":
-        return setup_module(e, QUAL, {k: v for k, v in CASES.items() if k in _cases()}, LlvmFns(e, QUAL))
-    mb = e.mb
-    app = AppTest(e)
+        return setup_module(builder, QUAL, {k: v for k, v in CASES.items() if k in _cases()}, LlvmFns(builder, QUAL))
+    mb = builder.module_builder
+    app = AppTest(builder)
     for prim in PRIMS:
         app.prim(prim)
     check = app.lower()
     top = app.top
     lo = app.lo
     cases = _cases()
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
-    top.append(e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)))
-    top.append(e.let("values", e.import_local("values", values.FILE)))
-    top.append(e.let("ts", e.import_local("ts", SETUP_FILE)))
-    top.append(e.let("k", e.call(e.fld(e.v("ts"), "setup"), e.tup())))
-    mirrors = {name: m for name, (m, _) in _mirrors(e, cases).items()}
-    k = e.v("k")
+    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
+    top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
+    top.append(builder.let("ts", builder.import_local("ts", SETUP_FILE)))
+    top.append(builder.let("k", builder.call(builder.field(builder.use("ts"), "setup"), builder.tuple())))
+    mirrors = {name: m for name, (m, _) in _mirrors(builder, cases).items()}
+    k = builder.use("k")
     for name, m in mirrors.items():
-        top.append(e.let("g_" + name, e.fld(k, "g_" + name)))
-        top.append(e.let("c_" + name, e.fld(k, "c_" + name)))
+        top.append(builder.let("g_" + name, builder.field(k, "g_" + name)))
+        top.append(builder.let("c_" + name, builder.field(k, "c_" + name)))
         for r in [*m.records, *m.unions]:
-            top.append(e.let(f"{name}_h_{r}", e.fld(k, f"{name}_h_{r}")))
-            top.append(e.let(f"{name}_t_{r}", e.call_m(e.v("g_" + name), "type", e.v(f"{name}_h_{r}"))))
+            top.append(builder.let(f"{name}_h_{r}", builder.field(k, f"{name}_h_{r}")))
+            top.append(
+                builder.let(
+                    f"{name}_t_{r}", builder.call_method(builder.use("g_" + name), "type", builder.use(f"{name}_h_{r}"))
+                )
+            )
         for u, vs in m.unions.items():
             for vn, _ in vs:
-                top.append(e.let(f"{name}_v_{u}_{vn}", e.fld(k, f"{name}_v_{u}_{vn}")))
-        top.append(e.let("bytes_" + name, e.call_m0(e.v("g_" + name), "bytes")))
+                top.append(builder.let(f"{name}_v_{u}_{vn}", builder.field(k, f"{name}_v_{u}_{vn}")))
+        top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("g_" + name), "bytes")))
         for et in list_types(m):
             info = list_info(name, et)
-            top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-            top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
-        top.append(e.let(f"bytes_{name}_new", e.call_m0(e.v("bytes_" + name), "new")))
+            top.append(builder.let(info, builder.call_method(builder.use("g_" + name), "list", m.ref(("list", et)))))
+            top.append(builder.let(info + "_new", builder.call_method_no_argument(builder.use(info), "new")))
+        top.append(
+            builder.let(f"bytes_{name}_new", builder.call_method_no_argument(builder.use("bytes_" + name), "new"))
+        )
 
     def ibl(n):
-        return e.lower(e.fld(e.v("ibl"), n))
+        return builder.lower(builder.field(builder.use("ibl"), n))
 
     def same(var, hex_):
         """Whether the byte vec `var` holds the bytes of `hex_`."""
         data = bytes.fromhex(hex_)
-        cond = e.eq(e.fld(e.v(var), "len"), e.n(len(data)))
+        cond = builder.equal(builder.field(builder.use(var), "len"), builder.number(len(data)))
         for i, b in enumerate(data):
-            cond = e.if_else(cond, e.eq(e.call(e.fld(e.v(var), "at"), e.n(i)), e.n(b)), mb.as_(e.b(False), lo("t_i1")))
+            cond = builder.if_else(
+                cond,
+                builder.equal(
+                    builder.call(builder.field(builder.use(var), "at"), builder.number(i)), builder.number(b)
+                ),
+                mb.as_(builder.boolean(False), lo("t_i1")),
+            )
         return cond
 
     def write(case, v):
-        return e.call(ibl("write"), e.tup(lo("c_" + case), e.s(""), v))
+        return builder.call(ibl("write"), builder.tuple(lo("c_" + case), builder.string(""), v))
 
     def read(case, b):
         """The byte vec `b` read through its slice."""
-        return e.call(ibl("read"), e.tup(lo("c_" + case), e.s(""), e.call(e.fld(b, "slice"), e.tup())))
+        return builder.call(
+            ibl("read"),
+            builder.tuple(
+                lo("c_" + case), builder.string(""), builder.call(builder.field(b, "slice"), builder.tuple())
+            ),
+        )
 
     def caught(body_, on_err):
         return mb.try_catch_finally(body_, ("__err", lo("err_t"), on_err), None)
 
-    top.append(e.let("err_t", e.fld(e.v("ibl"), "error", "type")))
+    top.append(builder.let("err_t", builder.field(builder.use("ibl"), "error", "type")))
     checks = []
     for i, (case, value, hex_) in enumerate(ROUND_TRIPS):
-        vals = Values(e, lo, case, mirrors[case])
+        vals = Values(builder, lo, case, mirrors[case])
         v = vals.of(iby_mirror.root_type(mirrors[case]), value)
         b1, r, b2 = f"__b1_{i}", f"__r_{i}", f"__b2_{i}"
         checks.append(
             caught(
-                e.seq(
+                builder.sequence(
                     *vals.stmts,
-                    e.let(f"__v_{i}", v),
-                    e.let(b1, write(case, e.v(f"__v_{i}"))),
+                    builder.let(f"__v_{i}", v),
+                    builder.let(b1, write(case, builder.use(f"__v_{i}"))),
                     check(same(b1, hex_)),
-                    e.let(r, read(case, e.v(b1))),
-                    check(e.eq(e.fld(e.v(r), "pos"), e.n(len(bytes.fromhex(hex_))))),
-                    e.let(f"__v2_{i}", e.fld(e.v(r), "value")),
-                    e.let(b2, write(case, e.v(f"__v2_{i}"))),
+                    builder.let(r, read(case, builder.use(b1))),
+                    check(
+                        builder.equal(builder.field(builder.use(r), "pos"), builder.number(len(bytes.fromhex(hex_))))
+                    ),
+                    builder.let(f"__v2_{i}", builder.field(builder.use(r), "value")),
+                    builder.let(b2, write(case, builder.use(f"__v2_{i}"))),
                     check(same(b2, hex_)),
                 ),
-                e.seq(
-                    check(mb.as_(e.b(False), lo("t_i1"))),
-                    check(mb.as_(e.b(False), lo("t_i1"))),
-                    check(mb.as_(e.b(False), lo("t_i1"))),
+                builder.sequence(
+                    check(mb.as_(builder.boolean(False), lo("t_i1"))),
+                    check(mb.as_(builder.boolean(False), lo("t_i1"))),
+                    check(mb.as_(builder.boolean(False), lo("t_i1"))),
                 ),
             )
         )
     for i, (case, value, hex_) in enumerate(WRITES):
-        vals = Values(e, lo, f"{case}", mirrors[case])
+        vals = Values(builder, lo, f"{case}", mirrors[case])
         vals.n = 1000 + 10 * i
         v = vals.of(iby_mirror.root_type(mirrors[case]), value)
         wv, wb = f"__wv_{i}", f"__wb_{i}"
         if hex_ is None:
-            ok = check(mb.as_(e.b(False), lo("t_i1")))
+            ok = check(mb.as_(builder.boolean(False), lo("t_i1")))
             err = check(
-                e.match_of(
-                    e.fld(e.v("__err"), "kind"),
+                builder.match_of(
+                    builder.field(builder.use("__err"), "kind"),
                     "__ek",
-                    mb.as_(e.b(False), lo("t_i1")),
-                    p("range", mb.as_(e.b(True), lo("t_i1"))),
+                    mb.as_(builder.boolean(False), lo("t_i1")),
+                    entry("range", mb.as_(builder.boolean(True), lo("t_i1"))),
                 )
             )
         else:
             ok = check(same(wb, hex_))
-            err = check(mb.as_(e.b(False), lo("t_i1")))
-        checks.append(caught(e.seq(*vals.stmts, e.let(wv, v), e.let(wb, write(case, e.v(wv))), ok), e.seq(err)))
+            err = check(mb.as_(builder.boolean(False), lo("t_i1")))
+        checks.append(
+            caught(
+                builder.sequence(*vals.stmts, builder.let(wv, v), builder.let(wb, write(case, builder.use(wv))), ok),
+                builder.sequence(err),
+            )
+        )
     for i, (case, data, kind, offset) in enumerate(READS):
         rb, rr = f"__rb_{i}", f"__rr_{i}"
         checks.append(
             caught(
-                e.seq(
-                    e.let(rb, e.call(lo(f"bytes_{case}_new"), e.tup())),
-                    *[e.call(e.fld(e.v(rb), "push"), mb.as_(e.n(b), lo("t_u8"))) for b in data],
-                    e.let(rr, read(case, e.v(rb))),
-                    check(mb.as_(e.b(False), lo("t_i1"))),
+                builder.sequence(
+                    builder.let(rb, builder.call(lo(f"bytes_{case}_new"), builder.tuple())),
+                    *[
+                        builder.call(builder.field(builder.use(rb), "push"), mb.as_(builder.number(b), lo("t_u8")))
+                        for b in data
+                    ],
+                    builder.let(rr, read(case, builder.use(rb))),
+                    check(mb.as_(builder.boolean(False), lo("t_i1"))),
                 ),
-                e.seq(
+                builder.sequence(
                     check(
-                        e.if_else(
-                            e.match_of(
-                                e.fld(e.v("__err"), "offset"),
+                        builder.if_else(
+                            builder.match_of(
+                                builder.field(builder.use("__err"), "offset"),
                                 "__eo",
                                 None,
-                                p("some", e.eq(e.v("__eo"), e.n(offset))),
-                                p("none", mb.as_(e.b(False), lo("t_i1"))),
+                                entry("some", builder.equal(builder.use("__eo"), builder.number(offset))),
+                                entry("none", mb.as_(builder.boolean(False), lo("t_i1"))),
                             ),
-                            e.match_of(
-                                e.fld(e.v("__err"), "kind"),
+                            builder.match_of(
+                                builder.field(builder.use("__err"), "kind"),
                                 "__ek",
-                                mb.as_(e.b(False), lo("t_i1")),
-                                p(kind, mb.as_(e.b(True), lo("t_i1"))),
+                                mb.as_(builder.boolean(False), lo("t_i1")),
+                                entry(kind, mb.as_(builder.boolean(True), lo("t_i1"))),
                             ),
-                            mb.as_(e.b(False), lo("t_i1")),
+                            mb.as_(builder.boolean(False), lo("t_i1")),
                         )
                     )
                 ),
@@ -306,19 +339,24 @@ def module(e, part="test"):
     def buffer(name, case, data):
         """Statements binding `name` to a new byte vec of `data`."""
         return [
-            e.let(name, e.call(lo(f"bytes_{case}_new"), e.tup())),
-            *[e.call(e.fld(e.v(name), "push"), mb.as_(e.n(b), lo("t_u8"))) for b in data],
+            builder.let(name, builder.call(lo(f"bytes_{case}_new"), builder.tuple())),
+            *[
+                builder.call(builder.field(builder.use(name), "push"), mb.as_(builder.number(b), lo("t_u8")))
+                for b in data
+            ],
         ]
 
     def view(name, before, n):
         """The `n` bytes of the byte vec `name` after the first `before`: a sub-slice."""
-        return e.call(
-            e.fld(e.call(e.fld(e.v(name), "slice"), e.tup()), "sub"),
-            e.tup(mb.as_(e.n(before), lo("t_usize")), mb.as_(e.n(before + n), lo("t_usize"))),
+        return builder.call(
+            builder.field(builder.call(builder.field(builder.use(name), "slice"), builder.tuple()), "sub"),
+            builder.tuple(
+                mb.as_(builder.number(before), lo("t_usize")), mb.as_(builder.number(before + n), lo("t_usize"))
+            ),
         )
 
     def read_view(case, name, before, n):
-        return e.call(ibl("read"), e.tup(lo("c_" + case), e.s(""), view(name, before, n)))
+        return builder.call(ibl("read"), builder.tuple(lo("c_" + case), builder.string(""), view(name, before, n)))
 
     for i, (case, before, hex_, after) in enumerate(SLICE_READS):
         msg = bytes.fromhex(hex_)
@@ -326,18 +364,23 @@ def module(e, part="test"):
         sb, sr, sv, sw = f"__sb_{i}", f"__sr_{i}", f"__sv_{i}", f"__sw_{i}"
         checks.append(
             caught(
-                e.seq(
+                builder.sequence(
                     *buffer(sb, case, data),
-                    e.let(sr, read_view(case, sb, len(before), len(msg))),
-                    check(e.eq(e.fld(e.v(sr), "pos"), e.n(len(msg)))),
-                    e.let(sv, e.fld(e.v(sr), "value")),
+                    builder.let(sr, read_view(case, sb, len(before), len(msg))),
+                    check(builder.equal(builder.field(builder.use(sr), "pos"), builder.number(len(msg)))),
+                    builder.let(sv, builder.field(builder.use(sr), "value")),
                     # the buffer overwritten: nothing the value holds is a view of it
-                    e.call(e.fld(e.v(sb), "clear"), e.tup()),
-                    *[e.call(e.fld(e.v(sb), "push"), mb.as_(e.n(0xA5), lo("t_u8"))) for _ in data],
-                    e.let(sw, write(case, e.v(sv))),
+                    builder.call(builder.field(builder.use(sb), "clear"), builder.tuple()),
+                    *[
+                        builder.call(builder.field(builder.use(sb), "push"), mb.as_(builder.number(0xA5), lo("t_u8")))
+                        for _ in data
+                    ],
+                    builder.let(sw, write(case, builder.use(sv))),
                     check(same(sw, hex_)),
                 ),
-                e.seq(check(mb.as_(e.b(False), lo("t_i1"))), check(mb.as_(e.b(False), lo("t_i1")))),
+                builder.sequence(
+                    check(mb.as_(builder.boolean(False), lo("t_i1"))), check(mb.as_(builder.boolean(False), lo("t_i1")))
+                ),
             )
         )
     for i, (case, before, hex_, after, kind, offset) in enumerate(SLICE_ERRS):
@@ -345,34 +388,34 @@ def module(e, part="test"):
         eb, er = f"__eb_{i}", f"__er_{i}"
         checks.append(
             caught(
-                e.seq(
+                builder.sequence(
                     *buffer(eb, case, before + list(msg) + after),
-                    e.let(er, read_view(case, eb, len(before), len(msg))),
-                    check(mb.as_(e.b(False), lo("t_i1"))),
+                    builder.let(er, read_view(case, eb, len(before), len(msg))),
+                    check(mb.as_(builder.boolean(False), lo("t_i1"))),
                 ),
-                e.seq(
+                builder.sequence(
                     check(
-                        e.if_else(
-                            e.match_of(
-                                e.fld(e.v("__err"), "offset"),
+                        builder.if_else(
+                            builder.match_of(
+                                builder.field(builder.use("__err"), "offset"),
                                 "__eo",
                                 None,
-                                p("some", e.eq(e.v("__eo"), e.n(offset))),
-                                p("none", mb.as_(e.b(False), lo("t_i1"))),
+                                entry("some", builder.equal(builder.use("__eo"), builder.number(offset))),
+                                entry("none", mb.as_(builder.boolean(False), lo("t_i1"))),
                             ),
-                            e.match_of(
-                                e.fld(e.v("__err"), "kind"),
+                            builder.match_of(
+                                builder.field(builder.use("__err"), "kind"),
                                 "__ek",
-                                mb.as_(e.b(False), lo("t_i1")),
-                                p(kind, mb.as_(e.b(True), lo("t_i1"))),
+                                mb.as_(builder.boolean(False), lo("t_i1")),
+                                entry(kind, mb.as_(builder.boolean(True), lo("t_i1"))),
                             ),
-                            mb.as_(e.b(False), lo("t_i1")),
+                            mb.as_(builder.boolean(False), lo("t_i1")),
                         )
                     )
                 ),
             )
         )
-    return app.finish([e.seq(*checks)])
+    return app.finish([builder.sequence(*checks)])
 
 
 N_CHECKS = 3 * len(ROUND_TRIPS) + len(WRITES) + len(READS) + 2 * len(SLICE_READS) + len(SLICE_ERRS)

@@ -20,71 +20,83 @@ ERR_MOVE = "err_move"
 ERR_PLAIN = "err_plain"
 
 
-def _str(e, name):
+def _str(builder, name):
     """The address of the C string dependency `name` (a module-level binding), in a body."""
-    return e.mb.field(e.call(_lo(e, name), e.tup()), e.n(0))
+    return builder.module_builder.field(builder.call(_lo(builder, name), builder.tuple()), builder.number(0))
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, mode):
+def module(builder, mode):
     top = []
-    llvm_setup(e, top)
-    puts = e.lower(e.fld(e.v("c"), "puts"))
-    top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
+    llvm_setup(builder, top)
+    puts = builder.lower(builder.field(builder.use("c"), "puts"))
     top.append(
-        e.let(
-            "main_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.fld(e.v("llvm"), "i32"))),
-            ),
+        builder.let(
+            "t_pu8", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "u8"))
         )
     )
     top.append(
-        e.let(
-            "cond_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(
-                    e.p("params", e.tup(e.fld(e.v("llvm"), "i32"))),
-                    e.p("ret", e.fld(e.v("llvm"), "void")),
+        builder.let(
+            "main_fn_t",
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ret", builder.field(builder.use("llvm"), "i32")),
                 ),
             ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
+            "cond_fn_t",
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(
+                    builder.entry("params", builder.tuple(builder.field(builder.use("llvm"), "i32"))),
+                    builder.entry("ret", builder.field(builder.use("llvm"), "void")),
+                ),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
             "void_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.fld(e.v("llvm"), "void"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ret", builder.field(builder.use("llvm"), "void")),
+                ),
             ),
         )
     )
 
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
-        e.let(
+        builder.let(
             "owned_r",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    e.p("under", e.v("t_pu8")),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", builder.use("t_pu8")),
+                    builder.entry(
                         "destroy",
-                        e.stage(e.call(e.lower(e.fld(e.v("c"), "puts")), e.v("self"))),
+                        builder.stage(
+                            builder.call(builder.lower(builder.field(builder.use("c"), "puts")), builder.use("self"))
+                        ),
                     ),
                 ),
             ),
         )
     )
-    top.append(e.let("owned_str", e.fld(e.v("owned_r"), "type")))
-    top.append(e.let("own_str", e.fld(e.v("owned_r"), "own")))
-    top.append(e.let("str_ref", e.fld(e.v("owned_r"), "ref")))
-    top.append(e.let("str_mut", e.fld(e.v("owned_r"), "mut")))
+    top.append(builder.let("owned_str", builder.field(builder.use("owned_r"), "type")))
+    top.append(builder.let("own_str", builder.field(builder.use("owned_r"), "own")))
+    top.append(builder.let("str_ref", builder.field(builder.use("owned_r"), "ref")))
+    top.append(builder.let("str_mut", builder.field(builder.use("owned_r"), "mut")))
     for name, text in [
         ("s_a", "A"),
         ("s_a2", "A2"),
@@ -95,35 +107,37 @@ def module(e, mode):
         ("s_end", "end"),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "cstr_dep"),
-                    e.rec(e.p("name", e.s(name)), e.p("text", e.s(text))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)), builder.entry("text", builder.string(text))
+                    ),
                 ),
             )
         )
     # A function taking an owned parameter: the callee owns it and destroys it when it returns (a dependency, so
     # its type, made here from the owned type, needs no lowering boundary).
     top.append(
-        e.let(
+        builder.let(
             "consume",
-            e.call(
-                e.fld(e.v("llvm"), "func_dep"),
-                e.rec(
-                    e.p("name", e.s("consume")),
-                    e.p("params", e.tup(e.s("o"))),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("llvm"), "func_dep"),
+                builder.record(
+                    builder.entry("name", builder.string("consume")),
+                    builder.entry("params", builder.tuple(builder.string("o"))),
+                    builder.entry(
                         "ty",
-                        e.call(
-                            e.fld(e.v("llvm"), "fn"),
-                            e.rec(
-                                e.p("params", e.tup(e.v("owned_str"))),
-                                e.p("ret", e.fld(e.v("llvm"), "void")),
+                        builder.call(
+                            builder.field(builder.use("llvm"), "fn"),
+                            builder.record(
+                                builder.entry("params", builder.tuple(builder.use("owned_str"))),
+                                builder.entry("ret", builder.field(builder.use("llvm"), "void")),
                             ),
                         ),
                     ),
-                    e.p("body", e.stage(e.seq())),
+                    builder.entry("body", builder.stage(builder.sequence())),
                 ),
             ),
         )
@@ -131,32 +145,32 @@ def module(e, mode):
     # A function returning an owned value: a dependency whose return type is the owned type; its body yields an
     # owned temporary (the constant `D` or `D2`, by the argument), which the caller owns.
     top.append(
-        e.let(
+        builder.let(
             "make",
-            e.call(
-                e.fld(e.v("llvm"), "func_dep"),
-                e.rec(
-                    e.p("name", e.s("make")),
-                    e.p("params", e.tup(e.s("second"))),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("llvm"), "func_dep"),
+                builder.record(
+                    builder.entry("name", builder.string("make")),
+                    builder.entry("params", builder.tuple(builder.string("second"))),
+                    builder.entry(
                         "ty",
-                        e.call(
-                            e.fld(e.v("llvm"), "fn"),
-                            e.rec(
-                                e.p("params", e.tup(e.fld(e.v("llvm"), "i32"))),
-                                e.p("ret", e.v("owned_str")),
+                        builder.call(
+                            builder.field(builder.use("llvm"), "fn"),
+                            builder.record(
+                                builder.entry("params", builder.tuple(builder.field(builder.use("llvm"), "i32"))),
+                                builder.entry("ret", builder.use("owned_str")),
                             ),
                         ),
                     ),
-                    e.p(
+                    builder.entry(
                         "body",
-                        e.stage(
-                            e.seq(
-                                e.ret(
-                                    e.if_else(
-                                        e.eq(e.v("second"), e.n(0)),
-                                        e.mb.as_(_str(e, "s_d"), _lo(e, "own_str")),
-                                        e.mb.as_(_str(e, "s_d2"), _lo(e, "own_str")),
+                        builder.stage(
+                            builder.sequence(
+                                builder.return_(
+                                    builder.if_else(
+                                        builder.equal(builder.use("second"), builder.number(0)),
+                                        builder.module_builder.as_(_str(builder, "s_d"), _lo(builder, "own_str")),
+                                        builder.module_builder.as_(_str(builder, "s_d2"), _lo(builder, "own_str")),
                                     )
                                 )
                             )
@@ -167,166 +181,210 @@ def module(e, mode):
         )
     )
     if mode == APP:
-        body = e.seq(
-            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
-            e.let("b", e.mb.as_(_str(e, "s_b"), _lo(e, "own_str"))),
+        body = builder.sequence(
+            builder.let("a", builder.module_builder.as_(_str(builder, "s_a"), _lo(builder, "own_str"))),
+            builder.let("b", builder.module_builder.as_(_str(builder, "s_b"), _lo(builder, "own_str"))),
             # two shared borrows of `a` at once, read as the under type; both drop with the block, so `a` can be
             # reassigned below
-            e.seq(
-                e.let("r1", e.mb.as_(e.v("a"), _lo(e, "str_ref"))),
-                e.let("r2", e.mb.as_(e.v("a"), _lo(e, "str_ref"))),
-                e.call(puts, e.v("r2")),
+            builder.sequence(
+                builder.let("r1", builder.module_builder.as_(builder.use("a"), _lo(builder, "str_ref"))),
+                builder.let("r2", builder.module_builder.as_(builder.use("a"), _lo(builder, "str_ref"))),
+                builder.call(puts, builder.use("r2")),
             ),
-            e.let("c2", e.call(e.fld(e.v("b"), "move"), e.tup())),
-            e.mb.set(e.v("a"), e.mb.as_(_str(e, "s_a2"), _lo(e, "own_str"))),
-            e.let("c3", e.mb.as_(_str(e, "s_c"), _lo(e, "own_str"))),
-            e.call(_lo(e, "consume"), e.call(e.fld(e.v("c3"), "move"), e.tup())),
-            e.call(_lo(e, "consume"), e.call(_lo(e, "make"), e.n(0))),
-            e.let("d", e.call(_lo(e, "make"), e.n(1))),
-            e.call(puts, e.v("a")),
-            e.call(puts, _str(e, "s_end")),
-            e.ret(e.n(0)),
+            builder.let("c2", builder.call(builder.field(builder.use("b"), "move"), builder.tuple())),
+            builder.module_builder.set(
+                builder.use("a"), builder.module_builder.as_(_str(builder, "s_a2"), _lo(builder, "own_str"))
+            ),
+            builder.let("c3", builder.module_builder.as_(_str(builder, "s_c"), _lo(builder, "own_str"))),
+            builder.call(
+                _lo(builder, "consume"), builder.call(builder.field(builder.use("c3"), "move"), builder.tuple())
+            ),
+            builder.call(_lo(builder, "consume"), builder.call(_lo(builder, "make"), builder.number(0))),
+            builder.let("d", builder.call(_lo(builder, "make"), builder.number(1))),
+            builder.call(puts, builder.use("a")),
+            builder.call(puts, _str(builder, "s_end")),
+            builder.return_(builder.number(0)),
         )
         top.append(
-            e.let(
+            builder.let(
                 "main",
-                e.call(
-                    e.fld(e.v("platform"), "main_fn"),
-                    e.rec(
-                        e.p("mod", e.v("ll")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("main_fn_t")),
-                        e.p("body", e.stage(body)),
+                builder.call(
+                    builder.field(builder.use("platform"), "main_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("params", builder.tuple()),
+                        builder.entry("ty", builder.use("main_fn_t")),
+                        builder.entry("body", builder.stage(body)),
                     ),
                 ),
             )
         )
-        top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     elif mode == ERR:
-        body = e.seq(
-            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
-            e.if_only(
-                e.mb.operator_gt(e.v("x"), e.n(0)),
-                e.seq(e.let("m", e.call(e.fld(e.v("a"), "move"), e.tup()))),
+        body = builder.sequence(
+            builder.let("a", builder.module_builder.as_(_str(builder, "s_a"), _lo(builder, "own_str"))),
+            builder.if_only(
+                builder.module_builder.operator_gt(builder.use("x"), builder.number(0)),
+                builder.sequence(
+                    builder.let("m", builder.call(builder.field(builder.use("a"), "move"), builder.tuple()))
+                ),
             ),
         )
         top.append(
-            e.let(
+            builder.let(
                 "cond",
-                e.call(
-                    e.fld(e.v("llvm"), "func_fn"),
-                    e.rec(
-                        e.p("mod", e.v("ll")),
-                        e.p("name", e.s("cond")),
-                        e.p("params", e.tup(e.s("x"))),
-                        e.p("ty", e.v("cond_fn_t")),
-                        e.p("body", e.stage(body)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("name", builder.string("cond")),
+                        builder.entry("params", builder.tuple(builder.string("x"))),
+                        builder.entry("ty", builder.use("cond_fn_t")),
+                        builder.entry("body", builder.stage(body)),
                     ),
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
+        top.append(
+            builder.call(
+                builder.module_builder.log(),
+                builder.field(
+                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                ),
+            )
+        )
     elif mode in (ERR_BORROW, ERR_MOVE):
         # Two mutable borrows of one binding at once, or a move while a borrow is live, must not compile.
         second = (
-            e.let("r2", e.mb.as_(e.v("a"), _lo(e, "str_mut")))
+            builder.let("r2", builder.module_builder.as_(builder.use("a"), _lo(builder, "str_mut")))
             if mode == ERR_BORROW
-            else e.let("m", e.call(e.fld(e.v("a"), "move"), e.tup()))
+            else builder.let("m", builder.call(builder.field(builder.use("a"), "move"), builder.tuple()))
         )
-        body = e.seq(
-            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
-            e.let(
+        body = builder.sequence(
+            builder.let("a", builder.module_builder.as_(_str(builder, "s_a"), _lo(builder, "own_str"))),
+            builder.let(
                 "r1",
-                e.mb.as_(e.v("a"), _lo(e, "str_mut" if mode == ERR_BORROW else "str_ref")),
+                builder.module_builder.as_(
+                    builder.use("a"), _lo(builder, "str_mut" if mode == ERR_BORROW else "str_ref")
+                ),
             ),
             second,
-            e.call(puts, e.v("r1")),
+            builder.call(puts, builder.use("r1")),
         )
         top.append(
-            e.let(
+            builder.let(
                 "bad",
-                e.call(
-                    e.fld(e.v("llvm"), "func_fn"),
-                    e.rec(
-                        e.p("mod", e.v("ll")),
-                        e.p("name", e.s("bad")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("void_fn_t")),
-                        e.p("body", e.stage(body)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("name", builder.string("bad")),
+                        builder.entry("params", builder.tuple()),
+                        builder.entry("ty", builder.use("void_fn_t")),
+                        builder.entry("body", builder.stage(body)),
                     ),
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
+        top.append(
+            builder.call(
+                builder.module_builder.log(),
+                builder.field(
+                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                ),
+            )
+        )
     elif mode == ERR_LOAN:
         # A function returning a borrow of its own owned binding (dangling once the binding drops) must not compile:
         # a dependency (its result type, a borrow type, is made here without a lowering boundary) called from `bad`.
-        body = e.seq(e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))), e.ret(e.v("a")))
+        body = builder.sequence(
+            builder.let("a", builder.module_builder.as_(_str(builder, "s_a"), _lo(builder, "own_str"))),
+            builder.return_(builder.use("a")),
+        )
         top.append(
-            e.let(
+            builder.let(
                 "leak",
-                e.call(
-                    e.fld(e.v("llvm"), "func_dep"),
-                    e.rec(
-                        e.p("name", e.s("leak")),
-                        e.p("params", e.tup()),
-                        e.p(
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_dep"),
+                    builder.record(
+                        builder.entry("name", builder.string("leak")),
+                        builder.entry("params", builder.tuple()),
+                        builder.entry(
                             "ty",
-                            e.call(
-                                e.fld(e.v("llvm"), "fn"),
-                                e.rec(e.p("params", e.tup()), e.p("ret", e.v("str_ref"))),
+                            builder.call(
+                                builder.field(builder.use("llvm"), "fn"),
+                                builder.record(
+                                    builder.entry("params", builder.tuple()),
+                                    builder.entry("ret", builder.use("str_ref")),
+                                ),
                             ),
                         ),
-                        e.p("body", e.stage(body)),
+                        builder.entry("body", builder.stage(body)),
                     ),
                 ),
             )
         )
         top.append(
-            e.let(
+            builder.let(
                 "bad",
-                e.call(
-                    e.fld(e.v("llvm"), "func_fn"),
-                    e.rec(
-                        e.p("mod", e.v("ll")),
-                        e.p("name", e.s("bad")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("void_fn_t")),
-                        e.p(
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("name", builder.string("bad")),
+                        builder.entry("params", builder.tuple()),
+                        builder.entry("ty", builder.use("void_fn_t")),
+                        builder.entry(
                             "body",
-                            e.stage(e.seq(e.let("r", e.call(_lo(e, "leak"), e.tup())))),
+                            builder.stage(
+                                builder.sequence(builder.let("r", builder.call(_lo(builder, "leak"), builder.tuple())))
+                            ),
                         ),
                     ),
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
+        top.append(
+            builder.call(
+                builder.module_builder.log(),
+                builder.field(
+                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                ),
+            )
+        )
     elif mode == ERR_PLAIN:
         # A borrow of an owned binding as its plain under type (storable past the binding) must not compile; an
         # extern's argument is the one place that gets the plain value, so `puts(a)` compiles while `a as ptr` does
         # not.
-        body = e.seq(
-            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
-            e.call(puts, e.v("a")),
-            e.let("raw", e.mb.as_(e.v("a"), _lo(e, "t_pu8"))),
-            e.call(puts, e.v("raw")),
+        body = builder.sequence(
+            builder.let("a", builder.module_builder.as_(_str(builder, "s_a"), _lo(builder, "own_str"))),
+            builder.call(puts, builder.use("a")),
+            builder.let("raw", builder.module_builder.as_(builder.use("a"), _lo(builder, "t_pu8"))),
+            builder.call(puts, builder.use("raw")),
         )
         top.append(
-            e.let(
+            builder.let(
                 "bad",
-                e.call(
-                    e.fld(e.v("llvm"), "func_fn"),
-                    e.rec(
-                        e.p("mod", e.v("ll")),
-                        e.p("name", e.s("bad")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("void_fn_t")),
-                        e.p("body", e.stage(body)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("name", builder.string("bad")),
+                        builder.entry("params", builder.tuple()),
+                        builder.entry("ty", builder.use("void_fn_t")),
+                        builder.entry("body", builder.stage(body)),
                     ),
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
+        top.append(
+            builder.call(
+                builder.module_builder.log(),
+                builder.field(
+                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                ),
+            )
+        )
     else:
         raise AssertionError(mode)
     return top

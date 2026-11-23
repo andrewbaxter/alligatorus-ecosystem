@@ -3,7 +3,7 @@ three buttons: one moves C first, one removes B, one adds and removes a layer CH
 handles that left behind (the rooting check: 0). A row's visibility and opacity write the document as undo levels
 (tests/editor/editor-layers-test.att)."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import editor_layers
 from .app import App
 from .editor_json import written
@@ -12,9 +12,9 @@ LAYERS = [(1, "n_a"), (2, "n_b"), (3, "n_c")]
 CHURN = 50
 
 
-def module(e):
+def module(builder):
     app = App(
-        e,
+        builder,
         "editor-layers-test.json",
         "1",
         [("layers", editor_layers.FILE), ("webidl", "webidl-llvm.atz")],
@@ -26,7 +26,7 @@ def module(e):
         ],
     )
     k = app.k
-    v = e.v
+    v = builder.use
     for name, text in [
         ("s_div", "div"),
         ("s_side", "ed_side"),
@@ -46,27 +46,27 @@ def module(e):
 
     app.let(
         "h_count",
-        e.call(
-            e.fld(e.v("webidl"), "intrinsic"),
-            e.rec(p("iface", e.s("")), p("member", e.s("handle_count"))),
+        builder.call(
+            builder.field(builder.use("webidl"), "intrinsic"),
+            builder.record(entry("iface", builder.string("")), entry("member", builder.string("handle_count"))),
         ),
     )
 
-    start = e.seq(
-        e.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
-        e.let(
+    start = builder.sequence(
+        builder.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
+        builder.let(
             "b_move",
             app.ui("button", v("side"), app.s("s_move"), app.handler("on_move")),
         ),
-        e.let(
+        builder.let(
             "b_remove",
             app.ui("button", v("side"), app.s("s_remove"), app.handler("on_remove")),
         ),
-        e.let(
+        builder.let(
             "b_churn",
             app.ui("button", v("side"), app.s("s_churn"), app.handler("on_churn")),
         ),
-        e.let(
+        builder.let(
             "ll",
             k.lib(
                 "layers",
@@ -77,28 +77,28 @@ def module(e):
                 app.handler("on_layer"),
             ),
         ),
-        *[k.lib("layers", "ll_add", v("ll"), e.n(id_), app.s(name)) for id_, name in LAYERS],
+        *[k.lib("layers", "ll_add", v("ll"), builder.number(id_), app.s(name)) for id_, name in LAYERS],
     )
-    fields = {name: k.m(v(name), "move", e.tup()) for name in ["b_move", "b_remove", "b_churn", "ll"]}
+    fields = {name: k.m(v(name), "move", builder.tuple()) for name in ["b_move", "b_remove", "b_churn", "ll"]}
     app.event("on_layer", app.commit())
-    app.event("on_move", LL("ll_move", e.n(3), e.n(0)))
-    app.event("on_remove", e.seq(LL("ll_remove", e.n(2)), app.commit()))
+    app.event("on_move", LL("ll_move", builder.number(3), builder.number(0)))
+    app.event("on_remove", builder.sequence(LL("ll_remove", builder.number(2)), app.commit()))
     # a layer made and dropped CHURN times leaves no handle behind: the difference is logged
     app.event(
         "on_churn",
-        e.seq(
-            e.let("before", k.call("h_count")),
+        builder.sequence(
+            builder.let("before", k.call("h_count")),
             k.for_(
                 "i",
                 0,
-                e.n(CHURN),
+                builder.number(CHURN),
                 "churn",
-                LL("ll_add", e.n(9), app.s("n_x")),
-                LL("ll_remove", e.n(9)),
+                LL("ll_add", builder.number(9), app.s("n_x")),
+                LL("ll_remove", builder.number(9)),
             ),
-            e.let("after", k.call("h_count")),
-            e.seq(
-                e.let("w", k.lib("json", "jw_new", k.call("bytes_new", e.tup()))),
+            builder.let("after", k.call("h_count")),
+            builder.sequence(
+                builder.let("w", k.lib("json", "jw_new", k.call("bytes_new", builder.tuple()))),
                 k.lib(
                     "json",
                     "jw_int",
@@ -108,10 +108,10 @@ def module(e):
                         k.m(v("before"), "wrap", k.lo("t_i32")),
                     ),
                 ),
-                e.let("buf", written(e, v("w"))),
+                builder.let("buf", written(builder, v("w"))),
                 k.call("log", *k.sargs(k.bytes_str(v("buf")))),
             ),
         ),
     )
-    app.frame(e.seq())
-    return app.finish(start, fields, LL("ll_sync"), e.seq(), e.seq())
+    app.frame(builder.sequence())
+    return app.finish(start, fields, LL("ll_sync"), builder.sequence(), builder.sequence())

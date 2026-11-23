@@ -12,22 +12,22 @@ def _opt(value):
     return {"none": None} if value is None else {"some": value}
 
 
-class Mb:
+class ModuleBuilder:
     def __init__(self):
         self._next_id = 0
 
-    def _id(self):
+    def _fresh_id(self):
         node_id = self._next_id
         self._next_id += 1
         return node_id
 
     def _node(self, kind, fields):
-        return {"id": self._id(), "variant": {kind: fields}}
+        return {"id": self._fresh_id(), "variant": {kind: fields}}
 
-    def num(self, value):
+    def number(self, value):
         return self._node("literal", {"number": float(value)})
 
-    def str(self, value):
+    def string(self, value):
         return self._node("literal", {"str": value})
 
     def bool(self, value):
@@ -37,10 +37,10 @@ class Mb:
         return self._node("as", {"base": base, "target": target})
 
     def bind(self, name, value):
-        node_id = self._id()
+        node_id = self._fresh_id()
         return {
             "id": node_id,
-            "variant": {"bind": {"name": self.str(name), "value": value}},
+            "variant": {"bind": {"name": self.string(name), "value": value}},
         }
 
     def bind_key(self, key, value):
@@ -167,10 +167,10 @@ class Mb:
         return self._node("record", [{"key": k, "value": v} for k, v in entries])
 
     def scope_use(self, key):
-        node_id = self._id()
-        return {"id": node_id, "variant": {"scope_use": self.str(key)}}
+        node_id = self._fresh_id()
+        return {"id": node_id, "variant": {"scope_use": self.string(key)}}
 
-    def seq(self, exprs):
+    def sequence(self, exprs):
         return self._node("seq", list(exprs))
 
     def set(self, base, value):
@@ -185,7 +185,7 @@ class Mb:
     def builtin(self, *path):
         expr = self.scope_use("builtins")
         for segment in path:
-            expr = self.field(expr, self.str(segment))
+            expr = self.field(expr, self.string(segment))
         return expr
 
     def log(self):
@@ -377,21 +377,21 @@ class Mb:
     def types_option(self):
         return self.builtin("types", "option")
 
-    def opt_some_type(self, type_expr):
+    def option_some_type(self, type_expr):
         return self.call(
-            self.field(self.call(self.types_option(), self.eval_type()), self.str("some")),
+            self.field(self.call(self.types_option(), self.eval_type()), self.string("some")),
             type_expr,
         )
 
-    def opt_none_type(self):
+    def option_none_type(self):
         return self.call(
-            self.field(self.call(self.types_option(), self.eval_type()), self.str("none")),
+            self.field(self.call(self.types_option(), self.eval_type()), self.string("none")),
             self.tuple_of(),
         )
 
-    def opt_none_string(self):
+    def option_none_string(self):
         return self.call(
-            self.field(self.call(self.types_option(), self.types_string()), self.str("none")),
+            self.field(self.call(self.types_option(), self.types_string()), self.string("none")),
             self.tuple_of(),
         )
 
@@ -401,8 +401,8 @@ class Mb:
     def types_unique(self):
         return self.builtin("types", "unique")
 
-    def seq_of(self, *exprs):
-        return self.seq(exprs)
+    def sequence_of(self, *exprs):
+        return self.sequence(exprs)
 
     def tuple_of(self, *values):
         return self.tuple(values)
@@ -411,7 +411,7 @@ class Mb:
         """`entries`: list of (key string, value expr)."""
         out = []
         for key, value in entries:
-            out.append((self.str(key), value))
+            out.append((self.string(key), value))
         return self.record(out)
 
     def if_of(self, cases, else_body):
@@ -443,7 +443,7 @@ class Mb:
         else:
             name, exception_type, catch_body = catch_clause
             catch = {
-                "binding_name": self.str(name),
+                "binding_name": self.string(name),
                 "exception_type": exception_type,
                 "body": catch_body,
             }

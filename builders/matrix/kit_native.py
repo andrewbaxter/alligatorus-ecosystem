@@ -42,12 +42,12 @@ def prim(name):
 class Body:
     """What code staged in the module's functions sees: module bindings one stage up."""
 
-    def __init__(self, e, native):
-        self.e = e
+    def __init__(self, builder, native):
+        self.builder = builder
         self.native = native
 
     def _lo(self, name):
-        return self.e.lower(self.e.v(name))
+        return self.builder.lower(self.builder.use(name))
 
     def ty(self, name):
         return self._lo("t_" + name)
@@ -68,82 +68,110 @@ class Body:
         return self._lo("decl_t_" + key)
 
     def param(self, name):
-        return self.e.v(name)
+        return self.builder.use(name)
 
     def fail(self, index, message):
-        return self.native.fail(self.e, self, index)
+        return self.native.fail(self.builder, self, index)
 
 
 class SetupBody:
     """The setup block's own bindings: where function and declared types are made."""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, builder):
+        self.builder = builder
 
     def ty(self, name):
-        return self.e.v("t_" + name)
+        return self.builder.use("t_" + name)
 
     def bool_t(self):
-        return self.e.v("t_i1")
+        return self.builder.use("t_i1")
 
     def decl_type(self, key):
-        return self.e.v("decl_t_" + key)
+        return self.builder.use("decl_t_" + key)
 
 
-def _decl(e, native, out, decl, decls, body):
+def _decl(builder, native, out, decl, decls, body):
     key = decl.key
     if decl.kind == "struct":
         # the target's record (a named aggregate value, made by casting a record literal: `{x: .., y: ..} as P`)
-        fields = keys.rec_of(e, [(name, ty(body)) for name, ty in decl.members])
-        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("lib"), "record"), fields)))
-        out.append(e.let("decl_" + key, e.v("decl_t_" + key)))
+        fields = keys.rec_of(builder, [(name, ty(body)) for name, ty in decl.members])
+        out.append(builder.let("decl_t_" + key, builder.call(builder.field(builder.use("lib"), "record"), fields)))
+        out.append(builder.let("decl_" + key, builder.use("decl_t_" + key)))
     elif decl.kind == "option":
         ((_, ty),) = decl.members
-        out.append(e.let("decl_" + key, e.call(e.fld(e.v("option"), "type"), ty(body))))
-        out.append(e.let("decl_t_" + key, e.fld(e.v("decl_" + key), "type")))
+        out.append(builder.let("decl_" + key, builder.call(builder.field(builder.use("option"), "type"), ty(body))))
+        out.append(builder.let("decl_t_" + key, builder.field(builder.use("decl_" + key), "type")))
     elif decl.kind == "union":
         # union.atz: declared over the variant names, then given the payloads (the target's unit for a variant
         # without one); the declaration's op value names each constructor (`U.num(7)`) and the `type`.
         names = [name for name, _ in decl.members]
         out.append(
-            e.let(
-                "union_d_" + key, e.call(e.fld(e.v("union"), "declare"), e.tup(*[keys.key_expr(e, n) for n in names]))
-            )
-        )
-        payloads = keys.rec_of(
-            e, [(n, e.fld(e.v("lib"), "unit") if ty is None else ty(body)) for n, ty in decl.members]
-        )
-        out.append(
-            e.let(
-                "union_" + key,
-                e.call(
-                    e.fld(e.v("union"), "impl"),
-                    e.rec(e.p("union", e.fld(e.v("union_d_" + key), "raw")), e.p("payloads", payloads)),
+            builder.let(
+                "union_d_" + key,
+                builder.call(
+                    builder.field(builder.use("union"), "declare"),
+                    builder.tuple(*[keys.key_expr(builder, n) for n in names]),
                 ),
             )
         )
-        out.append(e.let("decl_t_" + key, e.fld(e.v("union_" + key), "type")))
-        ctors = [(n, e.call_m(e.fld(e.v("union_" + key), "make"), "get", keys.key_expr(e, n))) for n in names]
-        out.append(e.let("decl_" + key, keys.rec_of(e, [("type", e.v("decl_t_" + key)), *ctors])))
+        payloads = keys.rec_of(
+            builder,
+            [(n, builder.field(builder.use("lib"), "unit") if ty is None else ty(body)) for n, ty in decl.members],
+        )
+        out.append(
+            builder.let(
+                "union_" + key,
+                builder.call(
+                    builder.field(builder.use("union"), "impl"),
+                    builder.record(
+                        builder.entry("union", builder.field(builder.use("union_d_" + key), "raw")),
+                        builder.entry("payloads", payloads),
+                    ),
+                ),
+            )
+        )
+        out.append(builder.let("decl_t_" + key, builder.field(builder.use("union_" + key), "type")))
+        ctors = [
+            (
+                n,
+                builder.call_method(
+                    builder.field(builder.use("union_" + key), "make"), "get", keys.key_expr(builder, n)
+                ),
+            )
+            for n in names
+        ]
+        out.append(builder.let("decl_" + key, keys.rec_of(builder, [("type", builder.use("decl_t_" + key)), *ctors])))
     elif decl.kind == "impl":
         # a named record (two implementations over the same inner type stay distinct types) holding `inner`, and
         # the types of its constructor and of its methods' functions (over the record)
-        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("lib"), "record_declare"), e.s(key))))
         out.append(
-            e.call(
-                e.fld(e.v("lib"), "record_impl"),
-                e.rec(e.p("rec", e.v("decl_t_" + key)), e.p("fields", e.rec(e.p("inner", decl.inner(body))))),
+            builder.let(
+                "decl_t_" + key, builder.call(builder.field(builder.use("lib"), "record_declare"), builder.string(key))
             )
         )
-        out.append(e.let("fn_t_new_" + key, _fn_t(e, [decl.inner(body)], e.v("decl_t_" + key))))
+        out.append(
+            builder.call(
+                builder.field(builder.use("lib"), "record_impl"),
+                builder.record(
+                    builder.entry("rec", builder.use("decl_t_" + key)),
+                    builder.entry("fields", builder.record(builder.entry("inner", decl.inner(body)))),
+                ),
+            )
+        )
+        out.append(builder.let("fn_t_new_" + key, _fn_t(builder, [decl.inner(body)], builder.use("decl_t_" + key))))
         for name, ret in _impl_methods(decl, decls):
-            out.append(e.let("fn_t_" + key + "_" + name, _fn_t(e, [e.v("decl_t_" + key)], ret(body))))
+            out.append(
+                builder.let("fn_t_" + key + "_" + name, _fn_t(builder, [builder.use("decl_t_" + key)], ret(body)))
+            )
     elif decl.kind != "iface":
         raise AssertionError(decl.kind)
 
 
-def _fn_t(e, params, ret):
-    return e.call(e.fld(e.v("lib"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
+def _fn_t(builder, params, ret):
+    return builder.call(
+        builder.field(builder.use("lib"), "fn"),
+        builder.record(builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret)),
+    )
 
 
 def _impl_methods(impl, decls):
@@ -165,146 +193,186 @@ def _setup_exports(decl, decls):
     return ["decl_" + decl.key, "decl_t_" + decl.key]
 
 
-def _func(e, kind, *fields):
-    return e.call(e.fld(e.v("lib"), "func_" + kind), e.rec(*fields))
+def _func(builder, kind, *fields):
+    return builder.call(builder.field(builder.use("lib"), "func_" + kind), builder.record(*fields))
 
 
-def _impls_top(e, top, decls, body):
+def _impls_top(builder, top, decls, body):
     """The implementations' functions (declared and implemented), then each interface over them: `decl_t_<S>` the
     interface type, `decl_<S>` its method references by name, `decl_<A>` an implementation's constructor."""
     for impl in [d for d in decls if d.kind == "impl"]:
         key = impl.key
         new = "fn_new_" + key
         top.append(
-            e.let(
+            builder.let(
                 new,
                 _func(
-                    e,
+                    builder,
                     "declare",
-                    e.p("name", e.s(key + "_new")),
-                    e.p("params", e.tup(e.s("inner"))),
-                    e.p("ty", e.v("fn_t_new_" + key)),
+                    builder.entry("name", builder.string(key + "_new")),
+                    builder.entry("params", builder.tuple(builder.string("inner"))),
+                    builder.entry("ty", builder.use("fn_t_new_" + key)),
                 ),
             )
         )
-        record = e.mb.as_(e.rec(e.p("inner", e.v("inner"))), e.lower(e.v("decl_t_" + key)))
-        top.append(e.let(new, _func(e, "impl", e.p("dep", e.v(new)), e.p("body", e.stage(e.seq(e.ret(record)))))))
+        record = builder.module_builder.as_(
+            builder.record(builder.entry("inner", builder.use("inner"))), builder.lower(builder.use("decl_t_" + key))
+        )
+        top.append(
+            builder.let(
+                new,
+                _func(
+                    builder,
+                    "impl",
+                    builder.entry("dep", builder.use(new)),
+                    builder.entry("body", builder.stage(builder.sequence(builder.return_(record)))),
+                ),
+            )
+        )
         for name, call in impl.members:
             fkey = "fn_" + key + "_" + name
             top.append(
-                e.let(
+                builder.let(
                     fkey,
                     _func(
-                        e,
+                        builder,
                         "declare",
-                        e.p("name", e.s(key + "_" + name)),
-                        e.p("params", e.tup(e.s("self"))),
-                        e.p("ty", e.v("fn_t_" + key + "_" + name)),
+                        builder.entry("name", builder.string(key + "_" + name)),
+                        builder.entry("params", builder.tuple(builder.string("self"))),
+                        builder.entry("ty", builder.use("fn_t_" + key + "_" + name)),
                     ),
                 )
             )
-            code = e.seq(e.let("inner", e.fld(e.v("self"), "inner")), e.ret(call(body)))
-            top.append(e.let(fkey, _func(e, "impl", e.p("dep", e.v(fkey)), e.p("body", e.stage(code)))))
-        top.append(e.let("decl_" + key, e.rec(e.p("new", e.v(new)))))
+            code = builder.sequence(
+                builder.let("inner", builder.field(builder.use("self"), "inner")), builder.return_(call(body))
+            )
+            top.append(
+                builder.let(
+                    fkey,
+                    _func(
+                        builder,
+                        "impl",
+                        builder.entry("dep", builder.use(fkey)),
+                        builder.entry("body", builder.stage(code)),
+                    ),
+                )
+            )
+        top.append(builder.let("decl_" + key, builder.record(builder.entry("new", builder.use(new)))))
     for iface in [d for d in decls if d.kind == "iface"]:
         key = iface.key
         impls = [d for d in decls if d.kind == "impl" and d.iface == key]
         impl_recs = [
-            e.p(
+            builder.entry(
                 d.key,
-                e.rec(
-                    e.p("self", e.v("decl_t_" + d.key)),
-                    e.p("methods", e.rec(*[e.p(name, e.v("fn_" + d.key + "_" + name)) for name, _ in d.members])),
+                builder.record(
+                    builder.entry("self", builder.use("decl_t_" + d.key)),
+                    builder.entry(
+                        "methods",
+                        builder.record(
+                            *[builder.entry(name, builder.use("fn_" + d.key + "_" + name)) for name, _ in d.members]
+                        ),
+                    ),
                 ),
             )
             for d in impls
         ]
-        sb = SetupBody(e)
-        methods = e.rec(*[e.p(name, ret(sb)) for name, ret in iface.members])
+        sb = SetupBody(builder)
+        methods = builder.record(*[builder.entry(name, ret(sb)) for name, ret in iface.members])
         top.append(
-            e.let(
+            builder.let(
                 "iface_" + key,
-                e.call(
-                    e.fld(e.v("iface"), "declare"),
-                    e.rec(e.p("methods", methods), e.p("impls", e.rec(*impl_recs))),
-                ),
-            )
-        )
-        top.append(e.let("decl_t_" + key, e.fld(e.v("iface_" + key), "type")))
-        refs = [
-            e.p(name, e.call_m(e.fld(e.v("iface_" + key), "methods"), "get", e.s(name))) for name, _ in iface.members
-        ]
-        top.append(e.let("decl_" + key, e.rec(*refs)))
-
-
-def program(native, e, matrix_file, decls, fns, stmts):
-    lib = native.lib
-    setup = [e.let("lib", e.import_local("lib", lib))]
-    if any(d.kind == "option" for d in decls):
-        setup.append(e.let("option", e.import_local("option", native.libraries["option"])))
-    if any(d.kind == "union" for d in decls):
-        setup.append(e.let("union", e.import_local("union", native.libraries["union"])))
-    setup.append(e.let(native.mod, e.call(e.fld(e.v("lib"), "new"), e.tup())))
-    for p_ in native.prims:
-        setup.append(e.let("t_" + p_, e.fld(e.v("lib"), p_)))
-    sb = SetupBody(e)
-    for decl in decls:
-        _decl(e, native, setup, decl, decls, sb)
-
-    setup.append(e.let("entry_fn_t", _fn_t(e, [], e.v("t_" + native.entry_ret))))
-    for fn in fns:
-        ret = e.v("t_void") if fn.ret is None else fn.ret(sb)
-        setup.append(e.let("fn_t_" + fn.key, _fn_t(e, [ty(sb) for _, ty in fn.params], ret)))
-    exported = [native.mod, "entry_fn_t"] + ["t_" + p_ for p_ in native.prims]
-    exported += ["fn_t_" + fn.key for fn in fns]
-    exported += [n for decl in decls for n in _setup_exports(decl, decls)]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
-
-    top = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("lib", e.import_local("lib", lib))]
-    native.imports(e, top)
-    if any(d.kind == "iface" for d in decls):
-        top.append(e.let("iface", e.import_local("iface", native.libraries["iface"])))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
-    # Every function is declared before any body, so a body may call any of them (itself included).
-    for fn in fns:
-        top.append(
-            e.let(
-                "fn_" + fn.key,
-                e.call(
-                    e.fld(e.v("lib"), "func_declare"),
-                    e.rec(
-                        e.p("name", e.s(fn.key)),
-                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
-                        e.p("ty", e.v("fn_t_" + fn.key)),
+                builder.call(
+                    builder.field(builder.use("iface"), "declare"),
+                    builder.record(
+                        builder.entry("methods", methods), builder.entry("impls", builder.record(*impl_recs))
                     ),
                 ),
             )
         )
-    body = Body(e, native)
-    _impls_top(e, top, decls, body)
+        top.append(builder.let("decl_t_" + key, builder.field(builder.use("iface_" + key), "type")))
+        refs = [
+            builder.entry(
+                name,
+                builder.call_method(builder.field(builder.use("iface_" + key), "methods"), "get", builder.string(name)),
+            )
+            for name, _ in iface.members
+        ]
+        top.append(builder.let("decl_" + key, builder.record(*refs)))
+
+
+def program(native, builder, matrix_file, decls, fns, stmts):
+    lib = native.lib
+    setup = [builder.let("lib", builder.import_local("lib", lib))]
+    if any(d.kind == "option" for d in decls):
+        setup.append(builder.let("option", builder.import_local("option", native.libraries["option"])))
+    if any(d.kind == "union" for d in decls):
+        setup.append(builder.let("union", builder.import_local("union", native.libraries["union"])))
+    setup.append(builder.let(native.mod, builder.call(builder.field(builder.use("lib"), "new"), builder.tuple())))
+    for p_ in native.prims:
+        setup.append(builder.let("t_" + p_, builder.field(builder.use("lib"), p_)))
+    sb = SetupBody(builder)
+    for decl in decls:
+        _decl(builder, native, setup, decl, decls, sb)
+
+    setup.append(builder.let("entry_fn_t", _fn_t(builder, [], builder.use("t_" + native.entry_ret))))
     for fn in fns:
-        code = e.seq(e.ret(fn.call(body))) if fn.valued else fn.call(body)
+        ret = builder.use("t_void") if fn.ret is None else fn.ret(sb)
+        setup.append(builder.let("fn_t_" + fn.key, _fn_t(builder, [ty(sb) for _, ty in fn.params], ret)))
+    exported = [native.mod, "entry_fn_t"] + ["t_" + p_ for p_ in native.prims]
+    exported += ["fn_t_" + fn.key for fn in fns]
+    exported += [n for decl in decls for n in _setup_exports(decl, decls)]
+    setup.append(builder.return_(builder.record(*[builder.entry(n, builder.use(n)) for n in exported])))
+
+    top = [
+        builder.let("matrix", builder.import_local("matrix", matrix_file)),
+        builder.let("lib", builder.import_local("lib", lib)),
+    ]
+    native.imports(builder, top)
+    if any(d.kind == "iface" for d in decls):
+        top.append(builder.let("iface", builder.import_local("iface", native.libraries["iface"])))
+    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(setup))))
+    for n in exported:
+        top.append(builder.let(n, builder.field(builder.use("k"), n)))
+    # Every function is declared before any body, so a body may call any of them (itself included).
+    for fn in fns:
         top.append(
-            e.let(
+            builder.let(
                 "fn_" + fn.key,
-                e.call(
-                    e.fld(e.v("lib"), "func_impl"),
-                    e.rec(e.p("dep", e.v("fn_" + fn.key)), e.p("body", e.stage(code))),
+                builder.call(
+                    builder.field(builder.use("lib"), "func_declare"),
+                    builder.record(
+                        builder.entry("name", builder.string(fn.key)),
+                        builder.entry("params", builder.tuple(*[builder.string(name) for name, _ in fn.params])),
+                        builder.entry("ty", builder.use("fn_t_" + fn.key)),
+                    ),
+                ),
+            )
+        )
+    body = Body(builder, native)
+    _impls_top(builder, top, decls, body)
+    for fn in fns:
+        code = builder.sequence(builder.return_(fn.call(body))) if fn.valued else fn.call(body)
+        top.append(
+            builder.let(
+                "fn_" + fn.key,
+                builder.call(
+                    builder.field(builder.use("lib"), "func_impl"),
+                    builder.record(
+                        builder.entry("dep", builder.use("fn_" + fn.key)), builder.entry("body", builder.stage(code))
+                    ),
                 ),
             )
         )
     top.append(
         native.entry(
-            e,
+            builder,
             [
-                e.p("mod", e.v(native.mod)),
-                e.p("params", e.tup()),
-                e.p("ty", e.v("entry_fn_t")),
-                e.p("body", e.stage(e.seq(*stmts(body), *native.exit_ok(e, body)))),
+                builder.entry("mod", builder.use(native.mod)),
+                builder.entry("params", builder.tuple()),
+                builder.entry("ty", builder.use("entry_fn_t")),
+                builder.entry("body", builder.stage(builder.sequence(*stmts(body), *native.exit_ok(builder, body)))),
             ],
         )
     )
-    top.append(native.finish(e))
+    top.append(native.finish(builder))
     return top

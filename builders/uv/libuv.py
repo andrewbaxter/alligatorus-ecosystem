@@ -161,29 +161,44 @@ KONSTS = [
 ]
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, top, llvm)
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    llvm = llvm_top(builder)
+    bind_types(builder, top, llvm)
     for name, fields in STRUCTS:
-        fs = [e.call(llvm("field"), e.rec(e.p("key", e.s(f.name)), e.p("ty", e.v("t_" + f.ty)))) for f in fields]
+        fs = [
+            builder.call(
+                llvm("field"),
+                builder.record(
+                    builder.entry("key", builder.string(f.name)), builder.entry("ty", builder.use("t_" + f.ty))
+                ),
+            )
+            for f in fields
+        ]
         top.append(
-            e.let(
+            builder.let(
                 "t_" + name,
-                e.call(llvm("struct"), e.rec(e.p("name", e.s("uv." + name)), e.p("fields", e.tup(*fs)))),
+                builder.call(
+                    llvm("struct"),
+                    builder.record(
+                        builder.entry("name", builder.string("uv." + name)), builder.entry("fields", builder.tuple(*fs))
+                    ),
+                ),
             )
         )
-        top.append(e.let("t_p_" + name, e.call(llvm("ptr"), e.v("t_" + name))))
+        top.append(builder.let("t_p_" + name, builder.call(llvm("ptr"), builder.use("t_" + name))))
     for ex in EXTERNS:
-        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+        top.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
     fields = []
     for ex in EXTERNS:
-        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), LIB)))
+        fields.append(
+            builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"), LIB))
+        )
     for name, _ in STRUCTS:
-        fields.append(e.p(name, e.v("t_" + name)))
-        fields.append(e.p("p_" + name, e.v("t_p_" + name)))
+        fields.append(builder.entry(name, builder.use("t_" + name)))
+        fields.append(builder.entry("p_" + name, builder.use("t_p_" + name)))
     for name, value in KONSTS:
-        fields.append(e.p(name, e.n(value)))
-    top.append(e.ret(e.rec(*fields)))
+        fields.append(builder.entry(name, builder.number(value)))
+    top.append(builder.return_(builder.record(*fields)))
     return top

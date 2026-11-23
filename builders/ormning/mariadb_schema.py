@@ -3,7 +3,7 @@ type relations of `mariadb::query::expr` that only look at types: `numeric_class
 `check_assignable`), the version builder (tables, fields, indices, constraints, custom types) and the migration
 graph nodes (`mariadb::schema`, `mariadb::graph`, the `Version` handles of `mariadb/mod.rs`)."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import graphmigrate
 from . import schema_common
 from .common import contains, find, sorted_put
@@ -262,7 +262,7 @@ def table2(L, a, b, value_of, emit):
 
 
 def declare(L):
-    e = L.e
+    builder = L.builder
     L.enum("type_prim", PRIMS)
     L.enum("temporal", TEMPORALS)
     L.enum("numeric_class", NUMERIC_CLASSES)
@@ -296,7 +296,7 @@ def declare(L):
         "prim_debug",
         "type_prim",
         "str",
-        lambda: [L.ret(L.match(e.v("arg"), "_", [(t, L.s(PRIM_DEBUG[t])) for t in PRIMS]))],
+        lambda: [L.ret(L.match(builder.use("arg"), "_", [(t, L.s(PRIM_DEBUG[t])) for t in PRIMS]))],
     )
     L.func(
         "temporal",
@@ -305,7 +305,7 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "_",
                     [(t, L.some("temporal", L.var("temporal", TEMPORAL[t]))) for t in TEMPORAL],
                     L.none("temporal"),
@@ -317,7 +317,7 @@ def declare(L):
         "variant_debug",
         "type_variant",
         "str",
-        lambda: [L.ret(L.match(e.v("arg"), "_", [(t, L.s(VARIANT_DEBUG[t])) for t in VARIANTS]))],
+        lambda: [L.ret(L.match(builder.use("arg"), "_", [(t, L.s(VARIANT_DEBUG[t])) for t in VARIANTS]))],
     )
     L.func(
         "opt_variant_debug",
@@ -326,9 +326,9 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "v",
-                    [("some", L.cat("Some(", L.call("variant_debug", e.v("v")), ")")), ("none", L.s("None"))],
+                    [("some", L.cat("Some(", L.call("variant_debug", builder.use("v")), ")")), ("none", L.s("None"))],
                 )
             )
         ],
@@ -337,7 +337,7 @@ def declare(L):
         "fk_action_sql",
         "fk_action",
         "str",
-        lambda: [L.ret(L.match(e.v("arg"), "_", [(t, L.s(s)) for t, s, _ in FK_ACTIONS]))],
+        lambda: [L.ret(L.match(builder.use("arg"), "_", [(t, L.s(s)) for t, s, _ in FK_ACTIONS]))],
     )
     L.func(
         "fk_action_eq",
@@ -358,7 +358,9 @@ def declare(L):
                                     (
                                         "some",
                                         L.match(
-                                            e.v("x"), "_", [(t, L.is_tag(e.v("y"), [t])) for t, _, _ in FK_ACTIONS]
+                                            builder.use("x"),
+                                            "_",
+                                            [(t, L.is_tag(builder.use("y"), [t])) for t, _, _ in FK_ACTIONS],
                                         ),
                                     ),
                                     ("none", L.false()),
@@ -394,7 +396,7 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "_",
                     [
                         (t, L.some("numeric_class", L.var("numeric_class", py_numeric_class(t))))
@@ -413,14 +415,16 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "_",
                     [
                         (
                             t,
                             L.some(
                                 "int_width",
-                                L.mk("int_width", p("signed", L.true() if s else L.false()), p("bits", L.int_(b))),
+                                L.mk(
+                                    "int_width", entry("signed", L.true() if s else L.false()), entry("bits", L.int_(b))
+                                ),
                             ),
                         )
                         for t, (s, b) in INT_WIDTH.items()
@@ -463,7 +467,9 @@ def declare(L):
     )
 
     def opt_custom_debug(x):
-        return L.match(x, "c", [("some", L.cat("Some(", L.call("str_debug", e.v("c")), ")")), ("none", L.s("None"))])
+        return L.match(
+            x, "c", [("some", L.cat("Some(", L.call("str_debug", builder.use("c")), ")")), ("none", L.s("None"))]
+        )
 
     def bool_text(x):
         return L.cond(x, L.s("true"), L.s("false"))
@@ -505,55 +511,61 @@ def declare(L):
                 else:
                     fits = L.and_(L.not_(L.lt(v, L.long(0))), L.lt(v, L.long(1 << bits)))
             cases.append((t, fits))
-        return L.match(left, "_", cases, L.call("numeric_assignable", e.tup(left, e.v("rp"), L.a(4))))
+        return L.match(left, "_", cases, L.call("numeric_assignable", builder.tuple(left, builder.use("rp"), L.a(4))))
 
     L.func(
         "check_assignable",
         ("tup", "errs", ("list", "str"), "type", "type", "bool", ("opt", "long"), "bool"),
         None,
         lambda: [
-            e.let("lp", e.fld(L.a(2), "type", "type")),
-            e.let("rp", e.fld(L.a(3), "type", "type")),
-            e.let(
+            builder.let("lp", builder.field(L.a(2), "type", "type")),
+            builder.let("rp", builder.field(L.a(3), "type", "type")),
+            builder.let(
                 "assignable",
                 L.cond(
                     L.and_(
-                        L.is_some(L.call("numeric_class", e.v("lp"))), L.is_some(L.call("numeric_class", e.v("rp")))
+                        L.is_some(L.call("numeric_class", builder.use("lp"))),
+                        L.is_some(L.call("numeric_class", builder.use("rp"))),
                     ),
                     L.match(
                         L.a(5),
                         "lit",
                         [
-                            ("some", literal_fits(e.v("lp"), e.v("lit"))),
-                            ("none", L.call("numeric_assignable", e.tup(e.v("lp"), e.v("rp"), L.a(4)))),
+                            ("some", literal_fits(builder.use("lp"), builder.use("lit"))),
+                            (
+                                "none",
+                                L.call(
+                                    "numeric_assignable", builder.tuple(builder.use("lp"), builder.use("rp"), L.a(4))
+                                ),
+                            ),
                         ],
                     ),
                     L.and_(
-                        L.is_some(L.call("unify_types", e.tup(e.v("lp"), e.v("rp")))),
+                        L.is_some(L.call("unify_types", builder.tuple(builder.use("lp"), builder.use("rp")))),
                         L.not_(
                             L.and_(
-                                L.is_tag(e.v("lp"), [t for t in PRIMS if TEMPORAL.get(t) == "date"]),
-                                L.is_tag(e.v("rp"), [t for t in PRIMS if TEMPORAL.get(t) == "datetime"]),
+                                L.is_tag(builder.use("lp"), [t for t in PRIMS if TEMPORAL.get(t) == "date"]),
+                                L.is_tag(builder.use("rp"), [t for t in PRIMS if TEMPORAL.get(t) == "datetime"]),
                             )
                         ),
                     ),
                 ),
             ),
             L.if_(
-                L.not_(e.v("assignable")),
+                L.not_(builder.use("assignable")),
                 L.ifel(
                     L.a(4),
                     [
                         L.m(
                             L.a(0),
                             "err",
-                            e.tup(
+                            builder.tuple(
                                 L.a(1),
                                 L.cat(
                                     "Expression has type ",
-                                    L.call("prim_debug", e.v("rp")),
+                                    L.call("prim_debug", builder.use("rp")),
                                     " which is not assignable to ",
-                                    L.call("prim_debug", e.v("lp")),
+                                    L.call("prim_debug", builder.use("lp")),
                                     "; use `cast` to convert it",
                                 ),
                             ),
@@ -563,13 +575,13 @@ def declare(L):
                         L.m(
                             L.a(0),
                             "err",
-                            e.tup(
+                            builder.tuple(
                                 L.a(1),
                                 L.cat(
                                     "Expression has type ",
-                                    L.call("prim_debug", e.v("rp")),
+                                    L.call("prim_debug", builder.use("rp")),
                                     " which is not assignable to ",
-                                    L.call("prim_debug", e.v("lp")),
+                                    L.call("prim_debug", builder.use("lp")),
                                     " without losing values",
                                 ),
                             ),
@@ -580,28 +592,33 @@ def declare(L):
             L.if_(
                 L.and_(
                     L.not_(
-                        L.call("opt_str_eq", e.tup(e.fld(L.a(2), "type", "custom"), e.fld(L.a(3), "type", "custom")))
+                        L.call(
+                            "opt_str_eq",
+                            builder.tuple(
+                                builder.field(L.a(2), "type", "custom"), builder.field(L.a(3), "type", "custom")
+                            ),
+                        )
                     ),
-                    L.not_(L.is_tag(e.v("rp"), ["any_null"])),
-                    L.not_(L.and_(L.is_tag(e.fld(L.a(3), "type", "custom"), ["none"]), L.a(6))),
+                    L.not_(L.is_tag(builder.use("rp"), ["any_null"])),
+                    L.not_(L.and_(L.is_tag(builder.field(L.a(3), "type", "custom"), ["none"]), L.a(6))),
                 ),
                 L.m(
                     L.a(0),
                     "err",
-                    e.tup(
+                    builder.tuple(
                         L.a(1),
                         L.cat(
                             "Expression has custom type ",
-                            opt_custom_debug(e.fld(L.a(3), "type", "custom")),
+                            opt_custom_debug(builder.field(L.a(3), "type", "custom")),
                             " which is not assignable to custom type ",
-                            opt_custom_debug(e.fld(L.a(2), "type", "custom")),
+                            opt_custom_debug(builder.field(L.a(2), "type", "custom")),
                         ),
                     ),
                 ),
             ),
             L.if_(
-                L.and_(L.not_(e.fld(L.a(2), "opt")), e.fld(L.a(3), "opt")),
-                L.m(L.a(0), "err", e.tup(L.a(1), L.s("Expression is optional but destination is not"))),
+                L.and_(L.not_(builder.field(L.a(2), "opt")), builder.field(L.a(3), "opt")),
+                L.m(L.a(0), "err", builder.tuple(L.a(1), L.s("Expression is optional but destination is not"))),
             ),
         ],
     )
@@ -609,13 +626,13 @@ def declare(L):
     def mk_type(tag, custom=None, opt=False):
         return L.mk(
             "type",
-            p("opt", L.true() if opt else L.false()),
-            p(
+            entry("opt", L.true() if opt else L.false()),
+            entry(
                 "type",
                 L.mk(
                     "type_simple",
-                    p("custom", custom if custom is not None else L.none("str")),
-                    p("type", L.var("type_prim", tag)),
+                    entry("custom", custom if custom is not None else L.none("str")),
+                    entry("type", L.var("type_prim", tag)),
                 ),
             ),
         )
@@ -627,13 +644,13 @@ def declare(L):
         "type_simple_of",
         "type_prim",
         "type_simple",
-        lambda: [L.ret(L.mk("type_simple", p("custom", L.none("str")), p("type", e.v("arg"))))],
+        lambda: [L.ret(L.mk("type_simple", entry("custom", L.none("str")), entry("type", builder.use("arg"))))],
     )
     L.func(
         "type_opt",
         "type",
         "type",
-        lambda: [L.ret(L.mk("type", p("opt", L.true()), p("type", L.arg("type"))))],
+        lambda: [L.ret(L.mk("type", entry("opt", L.true()), entry("type", L.arg("type"))))],
     )
 
     FT_FIELDS = ["auto_increment", "default", "max_len", "precision", "scale", "type", "variant"]
@@ -651,11 +668,11 @@ def declare(L):
         out = []
         for k in FT_FIELDS:
             if k in values:
-                out.append(p(k, values[k]))
+                out.append(entry(k, values[k]))
             elif src is not None:
-                out.append(p(k, e.fld(src, k)))
+                out.append(entry(k, builder.field(src, k)))
             else:
-                out.append(p(k, defaults[k]))
+                out.append(entry(k, defaults[k]))
         return L.mk("field_type", *out)
 
     L.ft = ft
@@ -681,9 +698,18 @@ def declare(L):
         "field_opt",
         "field_type",
         "field_type",
-        lambda: [L.ret(ft(e.v("arg"), type=L.mk("type", p("opt", L.true()), p("type", L.arg("type", "type")))))],
+        lambda: [
+            L.ret(
+                ft(builder.use("arg"), type=L.mk("type", entry("opt", L.true()), entry("type", L.arg("type", "type"))))
+            )
+        ],
     )
-    L.func("field_auto_increment", "field_type", "field_type", lambda: [L.ret(ft(e.v("arg"), auto_increment=L.true()))])
+    L.func(
+        "field_auto_increment",
+        "field_type",
+        "field_type",
+        lambda: [L.ret(ft(builder.use("arg"), auto_increment=L.true()))],
+    )
     L.func(
         "field_default",
         ("tup", "field_type", "expr"),
@@ -711,12 +737,12 @@ def declare(L):
 
     def sized(name):
         return L.match(
-            L.arg("max_len"), "ml", [("some", L.cat(name + "(", L.to_s(e.v("ml")), ")")), ("none", L.s(name))]
+            L.arg("max_len"), "ml", [("some", L.cat(name + "(", L.to_s(builder.use("ml")), ")")), ("none", L.s(name))]
         )
 
     def prec(name):
         return L.match(
-            L.arg("precision"), "pr", [("some", L.cat(name + "(", L.to_s(e.v("pr")), ")")), ("none", L.s(name))]
+            L.arg("precision"), "pr", [("some", L.cat(name + "(", L.to_s(builder.use("pr")), ")")), ("none", L.s(name))]
         )
 
     def plain_sql(t):
@@ -749,8 +775,11 @@ def declare(L):
                             L.arg("scale"),
                             "sc",
                             [
-                                ("some", L.cat("decimal(", L.to_s(e.v("pr")), ", ", L.to_s(e.v("sc")), ")")),
-                                ("none", L.cat("decimal(", L.to_s(e.v("pr")), ")")),
+                                (
+                                    "some",
+                                    L.cat("decimal(", L.to_s(builder.use("pr")), ", ", L.to_s(builder.use("sc")), ")"),
+                                ),
+                                ("none", L.cat("decimal(", L.to_s(builder.use("pr")), ")")),
                             ],
                         ),
                     ),
@@ -759,13 +788,15 @@ def declare(L):
             )
         if t == "string":
             return L.match(
-                L.arg("max_len"), "ml", [("some", L.cat("varchar(", L.to_s(e.v("ml")), ")")), ("none", L.s("longtext"))]
+                L.arg("max_len"),
+                "ml",
+                [("some", L.cat("varchar(", L.to_s(builder.use("ml")), ")")), ("none", L.s("longtext"))],
             )
         if t == "bytes":
             return L.match(
                 L.arg("max_len"),
                 "ml",
-                [("some", L.cat("varbinary(", L.to_s(e.v("ml")), ")")), ("none", L.s("longblob"))],
+                [("some", L.cat("varbinary(", L.to_s(builder.use("ml")), ")")), ("none", L.s("longblob"))],
             )
         kind = TEMPORAL[t]
         if kind == "date":
@@ -797,18 +828,18 @@ def declare(L):
         "field_type",
         "str",
         lambda: [
-            e.let(
+            builder.let(
                 "base",
                 L.match(
                     L.arg("variant"),
                     "vr",
                     [
-                        ("some", L.match(e.v("vr"), "_", [(v, variant_sql(v)) for v in VARIANTS])),
+                        ("some", L.match(builder.use("vr"), "_", [(v, variant_sql(v)) for v in VARIANTS])),
                         ("none", L.match(L.arg("type", "type", "type"), "_", [(t, plain_sql(t)) for t in PRIMS])),
                     ],
                 ),
             ),
-            L.ret(L.cond(L.arg("auto_increment"), L.cat(e.v("base"), " auto_increment"), e.v("base"))),
+            L.ret(L.cond(L.arg("auto_increment"), L.cat(builder.use("base"), " auto_increment"), builder.use("base"))),
         ],
     )
 
@@ -818,27 +849,36 @@ def declare(L):
         "str",
         "str",
         lambda: [
-            e.let("fd", L.call("float_digits", e.v("arg"))),
-            e.let("sign", L.cond(e.fld(e.v("fd"), "neg"), L.s("-"), L.s(""))),
+            builder.let("fd", L.call("float_digits", builder.use("arg"))),
+            builder.let("sign", L.cond(builder.field(builder.use("fd"), "neg"), L.s("-"), L.s(""))),
             L.if_(
-                L.not_(L.eq(e.fld(e.v("fd"), "special"), L.s(""))),
-                L.ret(L.cat(e.v("sign"), e.fld(e.v("fd"), "special"))),
+                L.not_(L.eq(builder.field(builder.use("fd"), "special"), L.s(""))),
+                L.ret(L.cat(builder.use("sign"), builder.field(builder.use("fd"), "special"))),
             ),
-            e.let("ds", e.fld(e.v("fd"), "digits")),
-            L.if_(L.eq(L.len_(e.v("ds")), L.int_(0)), L.ret(L.cat(e.v("sign"), "0e0"))),
-            e.let("out", e.list_new(e.mb.types_byte())),
-            L.push(e.v("out"), L.get(e.v("ds"), L.int_(0))),
+            builder.let("ds", builder.field(builder.use("fd"), "digits")),
+            L.if_(L.eq(L.len_(builder.use("ds")), L.int_(0)), L.ret(L.cat(builder.use("sign"), "0e0"))),
+            builder.let("out", builder.list_new(builder.module_builder.types_byte())),
+            L.push(builder.use("out"), L.get(builder.use("ds"), L.int_(0))),
             L.if_(
-                L.lt(L.int_(1), L.len_(e.v("ds"))),
-                L.each(e.call(e.mb.eval_str_utf8(), L.s(".")), "pc", L.push(e.v("out"), e.v("pc"))),
+                L.lt(L.int_(1), L.len_(builder.use("ds"))),
+                L.each(
+                    builder.call(builder.module_builder.eval_str_utf8(), L.s(".")),
+                    "pc",
+                    L.push(builder.use("out"), builder.use("pc")),
+                ),
                 L.range_(
-                    L.sub(L.len_(e.v("ds")), L.int_(1)),
+                    L.sub(L.len_(builder.use("ds")), L.int_(1)),
                     "di",
-                    L.push(e.v("out"), L.get(e.v("ds"), L.add(e.v("di"), L.int_(1)))),
+                    L.push(builder.use("out"), L.get(builder.use("ds"), L.add(builder.use("di"), L.int_(1)))),
                 ),
             ),
             L.ret(
-                L.cat(e.v("sign"), L.call("utf8", e.v("out")), "e", L.to_s(L.sub(e.fld(e.v("fd"), "point"), L.int_(1))))
+                L.cat(
+                    builder.use("sign"),
+                    L.call("utf8", builder.use("out")),
+                    "e",
+                    L.to_s(L.sub(builder.field(builder.use("fd"), "point"), L.int_(1))),
+                )
             ),
         ],
     )
@@ -903,9 +943,9 @@ def declare(L):
             L.ret(
                 L.new(
                     "version",
-                    p("tables", L.new_list("table")),
-                    p("custom_types", L.new_list("custom_type")),
-                    p("built", L.false()),
+                    entry("tables", L.new_list("table")),
+                    entry("custom_types", L.new_list("custom_type")),
+                    entry("built", L.false()),
                 )
             )
         ],
@@ -920,20 +960,20 @@ def declare(L):
                 contains(L, L.g(L.a(0), "tables"), lambda t: L.g(t, "id"), L.a(1)),
                 L.panic("Table ", L.a(1), " already exists"),
             ),
-            e.let(
+            builder.let(
                 "t",
                 L.new(
                     "table",
-                    p("version", L.a(0)),
-                    p("id", L.a(1)),
-                    p("renamed_from", L.none("str")),
-                    p("fields", L.new_list("field")),
-                    p("indices", L.new_list("index")),
-                    p("constraints", L.new_list("constraint")),
+                    entry("version", L.a(0)),
+                    entry("id", L.a(1)),
+                    entry("renamed_from", L.none("str")),
+                    entry("fields", L.new_list("field")),
+                    entry("indices", L.new_list("index")),
+                    entry("constraints", L.new_list("constraint")),
                 ),
             ),
-            sorted_put(L, L.g(L.a(0), "tables"), e.v("t"), lambda t: L.g(t, "id")),
-            L.ret(e.v("t")),
+            sorted_put(L, L.g(L.a(0), "tables"), builder.use("t"), lambda t: L.g(t, "id")),
+            L.ret(builder.use("t")),
         ],
     )
     # `version.custom_type(id).rust_type(rust_type).base_type(base)`
@@ -943,29 +983,39 @@ def declare(L):
         "custom_type",
         lambda: [
             check_open(L, L.a(0)),
-            e.let(
+            builder.let(
                 "c",
                 L.new(
                     "custom_type",
-                    p("version", L.a(0)),
-                    p("id", L.a(1)),
-                    p("renamed_from", L.none("str")),
-                    p("rust_type", L.a(2)),
-                    p("base", L.a(3)),
+                    entry("version", L.a(0)),
+                    entry("id", L.a(1)),
+                    entry("renamed_from", L.none("str")),
+                    entry("rust_type", L.a(2)),
+                    entry("base", L.a(3)),
                 ),
             ),
-            sorted_put(L, L.g(L.a(0), "custom_types"), e.v("c"), lambda c: L.g(c, "id")),
-            L.ret(e.v("c")),
+            sorted_put(L, L.g(L.a(0), "custom_types"), builder.use("c"), lambda c: L.g(c, "id")),
+            L.ret(builder.use("c")),
         ],
     )
-    L.method("version", "seal", "()", None, lambda: [e.mb.set(L.inner("built"), L.true())])
+    L.method("version", "seal", "()", None, lambda: [builder.module_builder.set(L.inner("built"), L.true())])
     # The crate's `build` marks the version built and doesn't refuse a second call.
-    L.func("version_build", "version", None, lambda: [L.m(e.v("arg"), "seal")])
+    L.func("version_build", "version", None, lambda: [L.m(builder.use("arg"), "seal")])
     for obj in ["table", "field", "index", "constraint", "custom_type"]:
         L.method(
-            obj, "set_renamed_from", "str", None, lambda: [e.mb.set(L.inner("renamed_from"), L.some("str", e.v("arg")))]
+            obj,
+            "set_renamed_from",
+            "str",
+            None,
+            lambda: [builder.module_builder.set(L.inner("renamed_from"), L.some("str", builder.use("arg")))],
         )
-    L.method("constraint", "set_type", "ctype", None, lambda: [e.mb.set(L.inner("type"), e.v("arg"))])
+    L.method(
+        "constraint",
+        "set_type",
+        "ctype",
+        None,
+        lambda: [builder.module_builder.set(L.inner("type"), builder.use("arg"))],
+    )
 
     for obj in ["table", "field", "index", "constraint", "custom_type"]:
         L.func(
@@ -978,17 +1028,17 @@ def declare(L):
 
         def set_action(which=which):
             def fk_with(x):
-                vals = {k: e.fld(x, k) for k in ["fields", "on_delete", "on_update", "remote_table"]}
+                vals = {k: builder.field(x, k) for k in ["fields", "on_delete", "on_update", "remote_table"]}
                 vals[which] = L.some("fk_action", L.a(1))
-                return L.mk("fk", *[p(k, v) for k, v in vals.items()])
+                return L.mk("fk", *[entry(k, v) for k, v in vals.items()])
 
             return [
                 check_open(L, version_of(L, "constraint", L.a(0))),
-                e.match_of(
+                builder.match_of(
                     L.g(L.a(0), "type"),
                     "ct",
-                    e.seq(),
-                    ("foreign_key", L.m(L.a(0), "set_type", L.var("ctype", "foreign_key", fk_with(e.v("ct"))))),
+                    builder.sequence(),
+                    ("foreign_key", L.m(L.a(0), "set_type", L.var("ctype", "foreign_key", fk_with(builder.use("ct"))))),
                 ),
             ]
 
@@ -998,18 +1048,18 @@ def declare(L):
         "custom_type",
         "field_type",
         lambda: [
-            e.let("base", L.g(e.v("arg"), "base")),
+            builder.let("base", L.g(builder.use("arg"), "base")),
             L.ret(
                 ft(
                     type=L.mk(
                         "type",
-                        p("opt", e.fld(e.v("base"), "opt")),
-                        p(
+                        entry("opt", builder.field(builder.use("base"), "opt")),
+                        entry(
                             "type",
                             L.mk(
                                 "type_simple",
-                                p("custom", L.some("str", L.g(e.v("arg"), "rust_type"))),
-                                p("type", e.fld(e.v("base"), "type", "type")),
+                                entry("custom", L.some("str", L.g(builder.use("arg"), "rust_type"))),
+                                entry("type", builder.field(builder.use("base"), "type", "type")),
                             ),
                         ),
                     )
@@ -1027,21 +1077,25 @@ def declare(L):
                 contains(L, L.g(L.a(0), "fields"), lambda f: L.g(f, "id"), L.a(1)),
                 L.panic("Field ", L.a(1), " already exists on table ", L.g(L.a(0), "id")),
             ),
-            e.let(
+            builder.let(
                 "f",
                 L.new(
-                    "field", p("table", L.a(0)), p("id", L.a(1)), p("renamed_from", L.none("str")), p("type", L.a(2))
+                    "field",
+                    entry("table", L.a(0)),
+                    entry("id", L.a(1)),
+                    entry("renamed_from", L.none("str")),
+                    entry("type", L.a(2)),
                 ),
             ),
-            sorted_put(L, L.g(L.a(0), "fields"), e.v("f"), lambda f: L.g(f, "id")),
-            L.ret(e.v("f")),
+            sorted_put(L, L.g(L.a(0), "fields"), builder.use("f"), lambda f: L.g(f, "id")),
+            L.ret(builder.use("f")),
         ],
     )
 
     def field_ids(fields):
         return [
-            e.let("ids", L.new_list("str")),
-            L.each(fields, "f", L.push(e.v("ids"), L.g(e.v("f"), "id"))),
+            builder.let("ids", L.new_list("str")),
+            L.each(fields, "f", L.push(builder.use("ids"), L.g(builder.use("f"), "id"))),
         ]
 
     for name, unique in [("index", False), ("unique_index", True)]:
@@ -1052,19 +1106,19 @@ def declare(L):
             lambda unique=unique: [
                 check_open(L, L.g(L.a(0), "version")),
                 *field_ids(L.a(2)),
-                e.let(
+                builder.let(
                     "i",
                     L.new(
                         "index",
-                        p("table", L.a(0)),
-                        p("id", L.a(1)),
-                        p("renamed_from", L.none("str")),
-                        p("fields", e.v("ids")),
-                        p("unique", L.true() if unique else L.false()),
+                        entry("table", L.a(0)),
+                        entry("id", L.a(1)),
+                        entry("renamed_from", L.none("str")),
+                        entry("fields", builder.use("ids")),
+                        entry("unique", L.true() if unique else L.false()),
                     ),
                 ),
-                sorted_put(L, L.g(L.a(0), "indices"), e.v("i"), lambda i: L.g(i, "id")),
-                L.ret(e.v("i")),
+                sorted_put(L, L.g(L.a(0), "indices"), builder.use("i"), lambda i: L.g(i, "id")),
+                L.ret(builder.use("i")),
             ],
         )
 
@@ -1079,7 +1133,9 @@ def declare(L):
         lambda: [
             check_open(L, L.g(L.a(0), "version")),
             *field_ids(L.a(1)),
-            *put_constraint(L.s("PRIMARY"), L.var("ctype", "primary_key", L.mk("pk", p("fields", e.v("ids"))))),
+            *put_constraint(
+                L.s("PRIMARY"), L.var("ctype", "primary_key", L.mk("pk", entry("fields", builder.use("ids"))))
+            ),
         ],
     )
     L.func(
@@ -1087,13 +1143,16 @@ def declare(L):
         ("tup", "table", "str", ("list", ("tup", "field", "field"))),
         "constraint",
         lambda: [
-            e.let("remote", L.g(L.g(L.at(L.get(L.a(2), L.int_(0)), 1), "table"), "id")),
+            builder.let("remote", L.g(L.g(L.at(L.get(L.a(2), L.int_(0)), 1), "table"), "id")),
             check_open(L, L.g(L.a(0), "version")),
-            e.let("pairs", L.new_list(("tup", "str", "str"))),
+            builder.let("pairs", L.new_list(("tup", "str", "str"))),
             L.each(
                 L.a(2),
                 "pr",
-                L.push(e.v("pairs"), e.tup(L.g(L.at(e.v("pr"), 0), "id"), L.g(L.at(e.v("pr"), 1), "id"))),
+                L.push(
+                    builder.use("pairs"),
+                    builder.tuple(L.g(L.at(builder.use("pr"), 0), "id"), L.g(L.at(builder.use("pr"), 1), "id")),
+                ),
             ),
             *put_constraint(
                 L.a(1),
@@ -1102,10 +1161,10 @@ def declare(L):
                     "foreign_key",
                     L.mk(
                         "fk",
-                        p("fields", e.v("pairs")),
-                        p("on_delete", L.none("fk_action")),
-                        p("on_update", L.none("fk_action")),
-                        p("remote_table", e.v("remote")),
+                        entry("fields", builder.use("pairs")),
+                        entry("on_delete", L.none("fk_action")),
+                        entry("on_update", L.none("fk_action")),
+                        entry("remote_table", builder.use("remote")),
                     ),
                 ),
             ),
@@ -1153,14 +1212,14 @@ def declare(L):
         "put_constraint",
         "constraint",
         None,
-        lambda: [sorted_put(L, L.inner("constraints"), e.v("arg"), lambda c: L.g(c, "id"))],
+        lambda: [sorted_put(L, L.inner("constraints"), builder.use("arg"), lambda c: L.g(c, "id"))],
     )
     L.method(
         "node_table",
         "put_index",
         "index",
         None,
-        lambda: [sorted_put(L, L.inner("indices"), e.v("arg"), lambda i: L.g(i, "id"))],
+        lambda: [sorted_put(L, L.inner("indices"), builder.use("arg"), lambda i: L.g(i, "id"))],
     )
     L.obj(
         "migrate_ctx",
@@ -1178,15 +1237,15 @@ def declare(L):
         "table",
         "node_table",
         lambda: [
-            *copy_list(L, "constraint", L.g(e.v("arg"), "constraints"), "cs"),
-            *copy_list(L, "index", L.g(e.v("arg"), "indices"), "is"),
+            *copy_list(L, "constraint", L.g(builder.use("arg"), "constraints"), "cs"),
+            *copy_list(L, "index", L.g(builder.use("arg"), "indices"), "is"),
             L.ret(
                 L.new(
                     "node_table",
-                    p("def", e.v("arg")),
-                    p("table_id", L.g(e.v("arg"), "id")),
-                    p("constraints", e.v("cs")),
-                    p("indices", e.v("is")),
+                    entry("def", builder.use("arg")),
+                    entry("table_id", L.g(builder.use("arg"), "id")),
+                    entry("constraints", builder.use("cs")),
+                    entry("indices", builder.use("is")),
                 )
             ),
         ],
@@ -1198,30 +1257,30 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "n",
                     [
                         (
                             "table",
                             L.val(
-                                *copy_list(L, "constraint", L.g(e.v("n"), "constraints"), "cs"),
-                                *copy_list(L, "index", L.g(e.v("n"), "indices"), "is"),
+                                *copy_list(L, "constraint", L.g(builder.use("n"), "constraints"), "cs"),
+                                *copy_list(L, "index", L.g(builder.use("n"), "indices"), "is"),
                                 L.var(
                                     "node",
                                     "table",
                                     L.new(
                                         "node_table",
-                                        p("def", L.g(e.v("n"), "def")),
-                                        p("table_id", L.g(e.v("n"), "table_id")),
-                                        p("constraints", e.v("cs")),
-                                        p("indices", e.v("is")),
+                                        entry("def", L.g(builder.use("n"), "def")),
+                                        entry("table_id", L.g(builder.use("n"), "table_id")),
+                                        entry("constraints", builder.use("cs")),
+                                        entry("indices", builder.use("is")),
                                     ),
                                 ),
                             ),
                         ),
-                        ("field", L.var("node", "field", e.v("n"))),
-                        ("index", L.var("node", "index", e.v("n"))),
-                        ("constraint", L.var("node", "constraint", e.v("n"))),
+                        ("field", L.var("node", "field", builder.use("n"))),
+                        ("index", L.var("node", "index", builder.use("n"))),
+                        ("constraint", L.var("node", "constraint", builder.use("n"))),
                     ],
                 )
             )
@@ -1240,8 +1299,8 @@ def declare(L):
         ("tup", ("list", "str"), ("list", "str")),
         "bool",
         lambda: [
-            L.each(L.a(0), "x", L.if_(L.not_(contains(L, L.a(1), lambda y: y, e.v("x"))), L.ret(L.false()))),
-            L.each(L.a(1), "x", L.if_(L.not_(contains(L, L.a(0), lambda y: y, e.v("x"))), L.ret(L.false()))),
+            L.each(L.a(0), "x", L.if_(L.not_(contains(L, L.a(1), lambda y: y, builder.use("x"))), L.ret(L.false()))),
+            L.each(L.a(1), "x", L.if_(L.not_(contains(L, L.a(0), lambda y: y, builder.use("x"))), L.ret(L.false()))),
             L.ret(L.true()),
         ],
     )
@@ -1253,75 +1312,97 @@ def declare(L):
         lambda: [L.ret(L.call("to_sql_type", ft(L.g(field_of(L.a(0), L.a(1)), "type"), auto_increment=L.false())))],
     )
 
-    def entry(key, deps, tag, body):
+    def graph_entry(key, deps, tag, body):
         return sorted_put(
             L,
-            e.v("out"),
-            L.mk("gentry", p("key", key), p("deps", deps), p("body", L.var("node", tag, body))),
-            lambda x: e.fld(x, "key"),
+            builder.use("out"),
+            L.mk("gentry", entry("key", key), entry("deps", deps), entry("body", L.var("node", tag, body))),
+            lambda x: builder.field(x, "key"),
         )
 
     def fk_case():
-        ct = e.v("ct")
+        ct = builder.use("ct")
         return L.val(
-            e.let("rt_key", e.fld(ct, "remote_table")),
-            L.push(e.v("deps"), gid(L, GID_TABLE, e.v("rt_key"))),
+            builder.let("rt_key", builder.field(ct, "remote_table")),
+            L.push(builder.use("deps"), gid(L, GID_TABLE, builder.use("rt_key"))),
             L.each(
-                e.fld(ct, "fields"),
+                builder.field(ct, "fields"),
                 "pr",
-                L.push(e.v("deps"), gid(L, GID_FIELD, e.v("tid"), L.at(e.v("pr"), 0))),
-                L.push(e.v("deps"), gid(L, GID_FIELD, e.v("rt_key"), L.at(e.v("pr"), 1))),
+                L.push(builder.use("deps"), gid(L, GID_FIELD, builder.use("tid"), L.at(builder.use("pr"), 0))),
+                L.push(builder.use("deps"), gid(L, GID_FIELD, builder.use("rt_key"), L.at(builder.use("pr"), 1))),
             ),
-            e.let(
+            builder.let(
                 "remote",
                 L.unwrap(
-                    find(L, L.g(e.v("arg"), "tables"), lambda t: L.g(t, "id"), e.v("rt_key"), "table"),
+                    find(L, L.g(builder.use("arg"), "tables"), lambda t: L.g(t, "id"), builder.use("rt_key"), "table"),
                     "remote table missing",
                 ),
             ),
-            e.let("remote_fields", L.new_list("str")),
-            L.each(e.fld(ct, "fields"), "pr", L.push(e.v("remote_fields"), L.at(e.v("pr"), 1))),
+            builder.let("remote_fields", L.new_list("str")),
+            L.each(builder.field(ct, "fields"), "pr", L.push(builder.use("remote_fields"), L.at(builder.use("pr"), 1))),
             L.each(
-                L.g(e.v("remote"), "constraints"),
+                L.g(builder.use("remote"), "constraints"),
                 "rc",
-                e.match_of(
-                    L.g(e.v("rc"), "type"),
+                builder.match_of(
+                    L.g(builder.use("rc"), "type"),
                     "rpk",
-                    e.seq(),
+                    builder.sequence(),
                     (
                         "primary_key",
                         L.if_(
-                            L.call("strs_set_eq", e.tup(e.fld(e.v("rpk"), "fields"), e.v("remote_fields"))),
-                            L.push(e.v("remote_keys"), gid(L, GID_CONSTRAINT, e.v("rt_key"), L.g(e.v("rc"), "id"))),
+                            L.call(
+                                "strs_set_eq",
+                                builder.tuple(
+                                    builder.field(builder.use("rpk"), "fields"), builder.use("remote_fields")
+                                ),
+                            ),
+                            L.push(
+                                builder.use("remote_keys"),
+                                gid(L, GID_CONSTRAINT, builder.use("rt_key"), L.g(builder.use("rc"), "id")),
+                            ),
                         ),
                     ),
                 ),
             ),
             L.each(
-                L.g(e.v("remote"), "indices"),
+                L.g(builder.use("remote"), "indices"),
                 "ri",
                 L.if_(
                     L.and_(
-                        L.g(e.v("ri"), "unique"),
-                        L.call("strs_set_eq", e.tup(L.g(e.v("ri"), "fields"), e.v("remote_fields"))),
+                        L.g(builder.use("ri"), "unique"),
+                        L.call(
+                            "strs_set_eq", builder.tuple(L.g(builder.use("ri"), "fields"), builder.use("remote_fields"))
+                        ),
                     ),
-                    L.push(e.v("remote_keys"), gid(L, GID_INDEX, e.v("rt_key"), L.g(e.v("ri"), "id"))),
+                    L.push(
+                        builder.use("remote_keys"),
+                        gid(L, GID_INDEX, builder.use("rt_key"), L.g(builder.use("ri"), "id")),
+                    ),
                 ),
             ),
-            L.each(e.v("remote_keys"), "rk", L.push(e.v("deps"), e.v("rk"))),
+            L.each(builder.use("remote_keys"), "rk", L.push(builder.use("deps"), builder.use("rk"))),
             L.each(
-                e.fld(ct, "fields"),
-                "pr",
-                L.push(e.v("column_types"), L.call("column_type", e.tup(e.v("t"), L.at(e.v("pr"), 0)))),
-                L.push(e.v("column_types"), L.call("column_type", e.tup(e.v("remote"), L.at(e.v("pr"), 1)))),
-            ),
-            e.let("old_pairs", L.new_list(("tup", "str", "str"))),
-            L.each(
-                e.fld(ct, "fields"),
+                builder.field(ct, "fields"),
                 "pr",
                 L.push(
-                    e.v("old_pairs"),
-                    e.tup(old_field_id(e.v("t"), L.at(e.v("pr"), 0)), old_field_id(e.v("remote"), L.at(e.v("pr"), 1))),
+                    builder.use("column_types"),
+                    L.call("column_type", builder.tuple(builder.use("t"), L.at(builder.use("pr"), 0))),
+                ),
+                L.push(
+                    builder.use("column_types"),
+                    L.call("column_type", builder.tuple(builder.use("remote"), L.at(builder.use("pr"), 1))),
+                ),
+            ),
+            builder.let("old_pairs", L.new_list(("tup", "str", "str"))),
+            L.each(
+                builder.field(ct, "fields"),
+                "pr",
+                L.push(
+                    builder.use("old_pairs"),
+                    builder.tuple(
+                        old_field_id(builder.use("t"), L.at(builder.use("pr"), 0)),
+                        old_field_id(builder.use("remote"), L.at(builder.use("pr"), 1)),
+                    ),
                 ),
             ),
             L.var(
@@ -1329,10 +1410,13 @@ def declare(L):
                 "foreign_key",
                 L.mk(
                     "fk",
-                    p("fields", e.v("old_pairs")),
-                    p("on_delete", e.fld(ct, "on_delete")),
-                    p("on_update", e.fld(ct, "on_update")),
-                    p("remote_table", L.opt_or(L.g(e.v("remote"), "renamed_from"), "rrf", e.v("rt_key"))),
+                    entry("fields", builder.use("old_pairs")),
+                    entry("on_delete", builder.field(ct, "on_delete")),
+                    entry("on_update", builder.field(ct, "on_update")),
+                    entry(
+                        "remote_table",
+                        L.opt_or(L.g(builder.use("remote"), "renamed_from"), "rrf", builder.use("rt_key")),
+                    ),
                 ),
             ),
         )
@@ -1342,98 +1426,108 @@ def declare(L):
         "version",
         ("list", "gentry"),
         lambda: [
-            e.let("out", L.new_list("gentry")),
+            builder.let("out", L.new_list("gentry")),
             L.each(
-                L.g(e.v("arg"), "tables"),
+                L.g(builder.use("arg"), "tables"),
                 "t",
-                e.let("tid", L.g(e.v("t"), "id")),
-                e.let("tkey", gid(L, GID_TABLE, e.v("tid"))),
-                e.let("trf", L.g(e.v("t"), "renamed_from")),
-                entry(e.v("tkey"), L.new_list("str"), "table", L.call("node_table_new", e.v("t"))),
+                builder.let("tid", L.g(builder.use("t"), "id")),
+                builder.let("tkey", gid(L, GID_TABLE, builder.use("tid"))),
+                builder.let("trf", L.g(builder.use("t"), "renamed_from")),
+                graph_entry(
+                    builder.use("tkey"), L.new_list("str"), "table", L.call("node_table_new", builder.use("t"))
+                ),
                 L.each(
-                    L.g(e.v("t"), "fields"),
+                    L.g(builder.use("t"), "fields"),
                     "f",
-                    entry(
-                        gid(L, GID_FIELD, e.v("tid"), L.g(e.v("f"), "id")),
-                        L.new_list("str", e.v("tkey")),
+                    graph_entry(
+                        gid(L, GID_FIELD, builder.use("tid"), L.g(builder.use("f"), "id")),
+                        L.new_list("str", builder.use("tkey")),
                         "field",
                         L.mk(
                             "node_field",
-                            p("def", e.v("f")),
-                            p("table_id", e.v("tid")),
-                            p("table_renamed_from", e.v("trf")),
+                            entry("def", builder.use("f")),
+                            entry("table_id", builder.use("tid")),
+                            entry("table_renamed_from", builder.use("trf")),
                         ),
                     ),
                 ),
                 L.each(
-                    L.g(e.v("t"), "indices"),
+                    L.g(builder.use("t"), "indices"),
                     "ix",
-                    e.let("deps", L.new_list("str", e.v("tkey"))),
-                    e.let("old_ids", L.new_list("str")),
+                    builder.let("deps", L.new_list("str", builder.use("tkey"))),
+                    builder.let("old_ids", L.new_list("str")),
                     L.each(
-                        L.g(e.v("ix"), "fields"),
+                        L.g(builder.use("ix"), "fields"),
                         "fk",
-                        L.push(e.v("deps"), gid(L, GID_FIELD, e.v("tid"), e.v("fk"))),
-                        L.push(e.v("old_ids"), old_field_id(e.v("t"), e.v("fk"))),
+                        L.push(builder.use("deps"), gid(L, GID_FIELD, builder.use("tid"), builder.use("fk"))),
+                        L.push(builder.use("old_ids"), old_field_id(builder.use("t"), builder.use("fk"))),
                     ),
-                    entry(
-                        gid(L, GID_INDEX, e.v("tid"), L.g(e.v("ix"), "id")),
-                        e.v("deps"),
+                    graph_entry(
+                        gid(L, GID_INDEX, builder.use("tid"), L.g(builder.use("ix"), "id")),
+                        builder.use("deps"),
                         "index",
                         L.mk(
                             "node_index",
-                            p("def", e.v("ix")),
-                            p("table_id", e.v("tid")),
-                            p("table_renamed_from", e.v("trf")),
-                            p("fields_old_ids", e.v("old_ids")),
+                            entry("def", builder.use("ix")),
+                            entry("table_id", builder.use("tid")),
+                            entry("table_renamed_from", builder.use("trf")),
+                            entry("fields_old_ids", builder.use("old_ids")),
                         ),
                     ),
                 ),
                 L.each(
-                    L.g(e.v("t"), "constraints"),
+                    L.g(builder.use("t"), "constraints"),
                     "c",
-                    e.let("deps", L.new_list("str", e.v("tkey"))),
-                    e.let("remote_keys", L.new_list("str")),
-                    e.let("column_types", L.new_list("str")),
-                    e.let(
+                    builder.let("deps", L.new_list("str", builder.use("tkey"))),
+                    builder.let("remote_keys", L.new_list("str")),
+                    builder.let("column_types", L.new_list("str")),
+                    builder.let(
                         "old_type",
                         L.match(
-                            L.g(e.v("c"), "type"),
+                            L.g(builder.use("c"), "type"),
                             "ct",
                             [
                                 (
                                     "primary_key",
                                     L.val(
-                                        e.let("old_ids", L.new_list("str")),
+                                        builder.let("old_ids", L.new_list("str")),
                                         L.each(
-                                            e.fld(e.v("ct"), "fields"),
+                                            builder.field(builder.use("ct"), "fields"),
                                             "fk",
-                                            L.push(e.v("deps"), gid(L, GID_FIELD, e.v("tid"), e.v("fk"))),
-                                            L.push(e.v("old_ids"), old_field_id(e.v("t"), e.v("fk"))),
+                                            L.push(
+                                                builder.use("deps"),
+                                                gid(L, GID_FIELD, builder.use("tid"), builder.use("fk")),
+                                            ),
+                                            L.push(
+                                                builder.use("old_ids"),
+                                                old_field_id(builder.use("t"), builder.use("fk")),
+                                            ),
                                         ),
-                                        L.var("ctype", "primary_key", L.mk("pk", p("fields", e.v("old_ids")))),
+                                        L.var(
+                                            "ctype", "primary_key", L.mk("pk", entry("fields", builder.use("old_ids")))
+                                        ),
                                     ),
                                 ),
                                 ("foreign_key", fk_case()),
                             ],
                         ),
                     ),
-                    entry(
-                        gid(L, GID_CONSTRAINT, e.v("tid"), L.g(e.v("c"), "id")),
-                        e.v("deps"),
+                    graph_entry(
+                        gid(L, GID_CONSTRAINT, builder.use("tid"), L.g(builder.use("c"), "id")),
+                        builder.use("deps"),
                         "constraint",
                         L.mk(
                             "node_constraint",
-                            p("def", e.v("c")),
-                            p("table_id", e.v("tid")),
-                            p("table_renamed_from", e.v("trf")),
-                            p("type_old_ids", e.v("old_type")),
-                            p("remote_keys", e.v("remote_keys")),
-                            p("column_types", e.v("column_types")),
+                            entry("def", builder.use("c")),
+                            entry("table_id", builder.use("tid")),
+                            entry("table_renamed_from", builder.use("trf")),
+                            entry("type_old_ids", builder.use("old_type")),
+                            entry("remote_keys", builder.use("remote_keys")),
+                            entry("column_types", builder.use("column_types")),
                         ),
                     ),
                 ),
             ),
-            L.ret(e.v("out")),
+            L.ret(builder.use("out")),
         ],
     )

@@ -43,7 +43,7 @@ from ..core import srcmap_wasm
 from ..llvm.llvm_ir import render_t
 from . import crt_browser, webidl_hooks
 from .webidl_js import h_members, jsc
-from ..target_mb import a, errs_t, module_must, p_, str_, ty
+from ..target_mb import argument, errors_type, module_must, parameter_field, string_type, eval_type
 
 HTML = """<!doctype html>
 <html>
@@ -86,22 +86,22 @@ MAP = "main.wasm.map"
 FRAMES = "frames.json"
 
 
-def _bytes_t(e):
-    return e.call(e.mb.types_array(), e.mb.types_byte())
+def _bytes_t(builder):
+    return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _jfn(e, params, ret):
+def _jfn(builder, params, ret):
     """A function type over host type values (`js.h_fn`: the runtime's types are not constants here)."""
     return jsc(
-        e,
+        builder,
         "h_fn",
-        e.p("params", e.list_new(ty(e), *params)),
-        e.p("ret", ret),
-        e.p("throws", e.opt_none(ty(e))),
+        builder.entry("params", builder.list_new(eval_type(builder), *params)),
+        builder.entry("ret", ret),
+        builder.entry("throws", builder.option_none(eval_type(builder))),
     )
 
 
-def _declare(e, body, start_params):
+def _declare(builder, body, start_params):
     """The browser API the loader uses, declared: `fetch`, `WebAssembly.instantiateStreaming` and what its promise
     yields (the instance, the runtime's type, and its exports the loader uses, declared here on the runtime's exports
     type: `_start`, the function table, and the static constructors `__wasm_call_ctors`), and the imports object."""
@@ -114,35 +114,39 @@ def _declare(e, body, start_params):
         ("imports_t", "Imports"),
     ]
     for name, js_name in objects:
-        body.append(e.let(name, jsc(e, "object", e.p("name", e.s(js_name)))))
+        body.append(builder.let(name, jsc(builder, "object", builder.entry("name", builder.string(js_name)))))
     for name in ["exports_t", "instance_t"]:
-        body.append(e.let(name, e.fld(e.v("rt"), name)))
-    string = e.lower(e.fld(e.v("js"), "string"))
-    void = e.lower(e.fld(e.v("js"), "void"))
+        body.append(builder.let(name, builder.field(builder.use("rt"), name)))
+    string = builder.lower(builder.field(builder.use("js"), "string"))
+    void = builder.lower(builder.field(builder.use("js"), "void"))
     for obj, fields, methods in [
         (
             "exports_t",
-            [(TABLE, e.lower(e.fld(e.v("js"), "any")))],
-            [("_start", _jfn(e, start_params, void)), ("__wasm_call_ctors", _jfn(e, [], void))],
+            [(TABLE, builder.lower(builder.field(builder.use("js"), "any")))],
+            [("_start", _jfn(builder, start_params, void)), ("__wasm_call_ctors", _jfn(builder, [], void))],
         ),
-        ("source_t", [("instance", e.v("instance_t"))], []),
+        ("source_t", [("instance", builder.use("instance_t"))], []),
         (
             "source_p",
             [],
-            [("then", _jfn(e, [_jfn(e, [e.v("source_t")], void)], e.v("done_p")))],
+            [("then", _jfn(builder, [_jfn(builder, [builder.use("source_t")], void)], builder.use("done_p")))],
         ),
-        ("imports_t", [("webidl", e.v("webidl_t"))], []),
+        ("imports_t", [("webidl", builder.use("webidl_t"))], []),
     ]:
-        body.append(h_members(e, e.v(obj), fields, methods))
+        body.append(h_members(builder, builder.use(obj), fields, methods))
     for g, js_name, ty_ in [
         (
             "WebAssembly_instantiate",
             "WebAssembly.instantiateStreaming",
-            _jfn(e, [e.v("response_p"), e.v("imports_t")], e.v("source_p")),
+            _jfn(builder, [builder.use("response_p"), builder.use("imports_t")], builder.use("source_p")),
         ),
-        ("fetch", "fetch", _jfn(e, [string], e.v("response_p"))),
+        ("fetch", "fetch", _jfn(builder, [string], builder.use("response_p"))),
     ]:
-        body.append(e.let(g, jsc(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
+        body.append(
+            builder.let(
+                g, jsc(builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", ty_))
+            )
+        )
 
 
 def _target(triple):
@@ -150,246 +154,320 @@ def _target(triple):
     return ["--target=" + triple, "-O2"]
 
 
-def _exec_files(e, body, triple, app_compile):
+def _exec_files(builder, body, triple, app_compile):
     """Runs `LINK` (the app's IR compiled by `app_compile`) over `arg` and the C runtime (`crt`) into `r`, the run
     whose dir holds linked.wasm."""
     link = LINK.format(app=app_compile)
-    body.append(e.let("args", e.str_list(e.s("-c"), e.s(link), e.s("sh"), e.s(CC))))
-    body.append(e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l")))))
     body.append(
-        e.let(
+        builder.let(
+            "args",
+            builder.string_list(builder.string("-c"), builder.string(link), builder.string("sh"), builder.string(CC)),
+        )
+    )
+    body.append(
+        builder.foreach(
+            builder.field(builder.use("arg"), "libs"),
+            "l",
+            tm.push(builder, builder.use("args"), builder.concatenate(builder.string("-l"), builder.use("l"))),
+        )
+    )
+    body.append(
+        builder.let(
             "files",
-            e.map_new(
-                e.mb.types_string(),
-                _bytes_t(e),
-                e.p(
+            builder.map_new(
+                builder.module_builder.types_string(),
+                _bytes_t(builder),
+                builder.entry(
                     "app.ll",
-                    e.call(e.mb.eval_str_utf8(), driver.ir_of(e, triple, DATA_LAYOUT, e.fld(e.v("arg"), "ir"))),
-                ),
-                e.p(
-                    "crt/crt.ll",
-                    e.call(
-                        e.mb.eval_str_utf8(), driver.ir_of(e, triple, DATA_LAYOUT, e.lower(e.fld(e.v("crt"), "ir")))
+                    builder.call(
+                        builder.module_builder.eval_str_utf8(),
+                        driver.ir_of(builder, triple, DATA_LAYOUT, builder.field(builder.use("arg"), "ir")),
                     ),
                 ),
-            ),
-        )
-    )
-    body.append(
-        e.foreach(
-            e.lower(e.fld(e.v("crt"), "files")),
-            "f",
-            e.call_m(
-                e.v("files"),
-                "put",
-                e.tup(e.fld(e.v("f"), "key"), e.fld(e.v("f"), "value")),
-            ),
-        )
-    )
-    body.append(
-        e.let(
-            "r",
-            e.call(
-                e.mb.builtin("exec"),
-                e.rec(
-                    e.p("command", e.s("sh")),
-                    e.p("args", e.v("args")),
-                    e.p(
-                        "env",
-                        e.map_new(
-                            e.mb.types_string(),
-                            e.mb.types_string(),
-                            e.p("TARGET", e.s(" ".join(_target(triple)))),
+                builder.entry(
+                    "crt/crt.ll",
+                    builder.call(
+                        builder.module_builder.eval_str_utf8(),
+                        driver.ir_of(
+                            builder, triple, DATA_LAYOUT, builder.lower(builder.field(builder.use("crt"), "ir"))
                         ),
                     ),
-                    e.p("files", e.v("files")),
-                    e.p("success_codes", e.opt_none(e.list_type(e.mb.types_int()))),
+                ),
+            ),
+        )
+    )
+    body.append(
+        builder.foreach(
+            builder.lower(builder.field(builder.use("crt"), "files")),
+            "f",
+            builder.call_method(
+                builder.use("files"),
+                "put",
+                builder.tuple(builder.field(builder.use("f"), "key"), builder.field(builder.use("f"), "value")),
+            ),
+        )
+    )
+    body.append(
+        builder.let(
+            "r",
+            builder.call(
+                builder.module_builder.builtin("exec"),
+                builder.record(
+                    builder.entry("command", builder.string("sh")),
+                    builder.entry("args", builder.use("args")),
+                    builder.entry(
+                        "env",
+                        builder.map_new(
+                            builder.module_builder.types_string(),
+                            builder.module_builder.types_string(),
+                            builder.entry("TARGET", builder.string(" ".join(_target(triple)))),
+                        ),
+                    ),
+                    builder.entry("files", builder.use("files")),
+                    builder.entry(
+                        "success_codes", builder.option_none(builder.list_type(builder.module_builder.types_int()))
+                    ),
                 ),
             ),
         )
     )
 
 
-def _assemble(e, body, triple, app_compile):
+def _assemble(builder, body, triple, app_compile):
     """Assembles the module (`arg`) into `wasm_bytes` and its map `wasm_map`: the linked module read back and handed
     to srcmap-wasm.atz."""
-    _exec_files(e, body, triple, app_compile)
-    body.append(e.let("linked_f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("linked.wasm"))))
-    linked = e.call_m(
-        e.v("linked_f"),
-        "read",
-        e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("linked_f"), "len"))),
-    )
-    sw = e.v("srcmap_wasm")
+    _exec_files(builder, body, triple, app_compile)
     body.append(
-        e.let(
+        builder.let(
+            "linked_f",
+            builder.call_method(
+                builder.call_method_no_argument(builder.use("r"), "dir"), "open", builder.string("linked.wasm")
+            ),
+        )
+    )
+    linked = builder.call_method(
+        builder.use("linked_f"),
+        "read",
+        builder.record(
+            builder.entry("offset", builder.int_of(0)),
+            builder.entry("len", builder.field(builder.use("linked_f"), "len")),
+        ),
+    )
+    sw = builder.use("srcmap_wasm")
+    body.append(
+        builder.let(
             "built",
-            e.call(
-                e.lower(e.fld(sw, "build")),
-                e.mb.as_(
-                    e.rec(
-                        e.p("wasm", e.mb.as_(linked, e.list_type(e.mb.types_byte()))),
-                        e.p("source", e.s(FRAMES)),
-                        e.p("url", e.s(MAP)),
+            builder.call(
+                builder.lower(builder.field(sw, "build")),
+                builder.module_builder.as_(
+                    builder.record(
+                        builder.entry(
+                            "wasm",
+                            builder.module_builder.as_(linked, builder.list_type(builder.module_builder.types_byte())),
+                        ),
+                        builder.entry("source", builder.string(FRAMES)),
+                        builder.entry("url", builder.string(MAP)),
                     ),
-                    e.lower(e.fld(sw, "input_t")),
+                    builder.lower(builder.field(sw, "input_t")),
                 ),
             ),
         )
     )
-    body.append(e.let("wasm_bytes", e.mb.as_(e.fld(e.v("built"), "wasm"), _bytes_t(e))))
-    body.append(e.let("wasm_map", e.call(e.mb.eval_str_utf8(), e.fld(e.v("built"), "map"))))
-
-
-def _module(e, body):
-    """The js module `m` with the webidl runtime `rt`."""
-    body.append(e.let("m", e.call(e.lower(e.fld(e.v("js"), "new")), e.tup())))
     body.append(
-        e.let(
-            "rt",
-            e.call(e.lower(e.fld(e.v("webidl"), "runtime")), e.rec(e.p("mod", e.v("m")))),
+        builder.let(
+            "wasm_bytes", builder.module_builder.as_(builder.field(builder.use("built"), "wasm"), _bytes_t(builder))
+        )
+    )
+    body.append(
+        builder.let(
+            "wasm_map", builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("built"), "map"))
         )
     )
 
 
-def _set_key(e, obj, key, value):
+def _module(builder, body):
+    """The js module `m` with the webidl runtime `rt`."""
+    body.append(builder.let("m", builder.call(builder.lower(builder.field(builder.use("js"), "new")), builder.tuple())))
+    body.append(
+        builder.let(
+            "rt",
+            builder.call(
+                builder.lower(builder.field(builder.use("webidl"), "runtime")),
+                builder.record(builder.entry("mod", builder.use("m"))),
+            ),
+        )
+    )
+
+
+def _set_key(builder, obj, key, value):
     """A statement in the js module `m`, as the eresult of its run: `obj[key] = value` for the host string `key` (an
     import name is not an identifier path: `Reflect.set`, the runtime's, over the `any` values)."""
-    return e.call_m(
-        e.v("m"),
+    return builder.call_method(
+        builder.use("m"),
         "run",
-        e.stage(
-            e.seq(
-                e.call(
-                    e.lower(e.fld(e.v("rt"), "reflect_set")),
-                    e.tup(
-                        e.mb.as_(obj, e.lower(e.v("any"))),
-                        e.mb.as_(e.lower(key), e.lower(e.v("string"))),
-                        e.mb.as_(value, e.lower(e.v("any"))),
+        builder.stage(
+            builder.sequence(
+                builder.call(
+                    builder.lower(builder.field(builder.use("rt"), "reflect_set")),
+                    builder.tuple(
+                        builder.module_builder.as_(obj, builder.lower(builder.use("any"))),
+                        builder.module_builder.as_(builder.lower(key), builder.lower(builder.use("string"))),
+                        builder.module_builder.as_(value, builder.lower(builder.use("any"))),
                     ),
                 ),
-                e.seq(),
+                builder.sequence(),
             )
         ),
     )
 
 
-def _glue(e, body):
+def _glue(builder, body):
     """The module variable `imports` holding the glue of every `webidl` import the wasm module's meta names
     (llvm-wasm32.atz `host_imports`), each a function `define` makes, stored under the import's name."""
     body.append(
-        e.let(
+        builder.let(
             "imports_n",
-            e.call_m(e.call_m0(e.v("m"), "m"), "variable", e.s("imports")),
+            builder.call_method(
+                builder.call_method_no_argument(builder.use("m"), "m"), "variable", builder.string("imports")
+            ),
         )
     )
     body.append(
-        e.let(
+        builder.let(
             "imports",
             jsc(
-                e,
+                builder,
                 "global_fn",
-                e.p("name", e.v("imports_n")),
-                e.p("ty", e.v("imports_t")),
+                builder.entry("name", builder.use("imports_n")),
+                builder.entry("ty", builder.use("imports_t")),
             ),
         )
     )
-    body.append(e.let("any", e.lower(e.fld(e.v("js"), "any"))))
-    body.append(e.let("string", e.lower(e.fld(e.v("js"), "string"))))
+    body.append(builder.let("any", builder.lower(builder.field(builder.use("js"), "any"))))
+    body.append(builder.let("string", builder.lower(builder.field(builder.use("js"), "string"))))
     body.append(
         tm.module_must(
-            e,
-            e.call_m(
-                e.v("m"),
+            builder,
+            builder.call_method(
+                builder.use("m"),
                 "run",
-                e.stage(e.mb.set(e.lower(e.v("imports")), e.rec(e.p("webidl", e.rec())))),
+                builder.stage(
+                    builder.module_builder.set(
+                        builder.lower(builder.use("imports")), builder.record(builder.entry("webidl", builder.record()))
+                    )
+                ),
             ),
         )
     )
-    assign = e.seq(
-        e.let(
+    assign = builder.sequence(
+        builder.let(
             "hook",
-            e.call(
-                e.lower(e.fld(e.v("webidl"), "define")),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("name", p_(e, "name")),
-                    e.p("rt", e.v("rt")),
+            builder.call(
+                builder.lower(builder.field(builder.use("webidl"), "define")),
+                builder.record(
+                    builder.entry("mod", builder.use("m")),
+                    builder.entry("name", parameter_field(builder, "name")),
+                    builder.entry("rt", builder.use("rt")),
                 ),
             ),
         ),
-        e.match_er(
+        builder.match_eresult(
             _set_key(
-                e,
-                e.fld(e.lower(e.v("imports")), "webidl"),
-                p_(e, "name"),
-                e.lower(e.v("hook")),
+                builder,
+                builder.field(builder.lower(builder.use("imports")), "webidl"),
+                parameter_field(builder, "name"),
+                builder.lower(builder.use("hook")),
             ),
             "__r",
-            e.seq(),
-            e.foreach(e.v("__r"), "__ce", e.push(e.v("__gic"), e.v("__ce"))),
+            builder.sequence(),
+            builder.foreach(builder.use("__r"), "__ce", builder.push(builder.use("__gic"), builder.use("__ce"))),
         ),
     )
     # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
-    body.append(tm.gather_let(e, "__gic"))
+    body.append(tm.gather_let(builder, "__gic"))
     body.append(
-        e.foreach(
-            e.call(e.lower(e.fld(e.v("wasm32"), "host_imports")), e.fld(e.v("arg"), "meta")),
+        builder.foreach(
+            builder.call(
+                builder.lower(builder.field(builder.use("wasm32"), "host_imports")),
+                builder.field(builder.use("arg"), "meta"),
+            ),
             "p",
-            e.if_only(e.eq(p_(e, "module"), e.s(webidl_hooks.MODULE)), assign),
+            builder.if_only(
+                builder.equal(parameter_field(builder, "module"), builder.string(webidl_hooks.MODULE)), assign
+            ),
         )
     )
-    body.append(e.if_only(e.not_(e.eq(e.fld(e.v("__gic"), "len"), e.int_of(0))), e.mb.throw_(e.v("__gic"))))
+    body.append(
+        builder.if_only(
+            builder.not_(builder.equal(builder.field(builder.use("__gic"), "len"), builder.int_of(0))),
+            builder.module_builder.throw_(builder.use("__gic")),
+        )
+    )
 
 
-def _dir(e, html):
+def _dir(builder, html):
     """The output dir: the js module (`out`, rendered), the wasm module and their maps, and `index.html` when `html`."""
     entries = []
     if html:
-        entries.append(e.p("index.html", e.call(e.mb.eval_str_utf8(), e.s(HTML))))
+        entries.append(
+            builder.entry("index.html", builder.call(builder.module_builder.eval_str_utf8(), builder.string(HTML)))
+        )
     entries += [
-        e.p(
+        builder.entry(
             "main.js",
-            e.call(
-                e.mb.eval_str_utf8(),
-                e.cat(e.fld(e.v("out"), "js"), e.s("//# sourceMappingURL=main.js.map\n")),
+            builder.call(
+                builder.module_builder.eval_str_utf8(),
+                builder.concatenate(
+                    builder.field(builder.use("out"), "js"), builder.string("//# sourceMappingURL=main.js.map\n")
+                ),
             ),
         ),
-        e.p("main.js.map", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "map"))),
-        e.p(
-            "main.js.frames.json",
-            e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "frames")),
+        builder.entry(
+            "main.js.map",
+            builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("out"), "map")),
         ),
-        e.p("main.wasm", e.v("wasm_bytes")),
-        e.p(MAP, e.v("wasm_map")),
-        e.p(FRAMES, e.call(e.mb.eval_str_utf8(), e.fld(e.v("arg"), "frames"))),
+        builder.entry(
+            "main.js.frames.json",
+            builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("out"), "frames")),
+        ),
+        builder.entry("main.wasm", builder.use("wasm_bytes")),
+        builder.entry(MAP, builder.use("wasm_map")),
+        builder.entry(
+            FRAMES, builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("arg"), "frames"))
+        ),
     ]
-    return e.call(e.mb.builtin("dir"), e.map_new(e.mb.types_string(), _bytes_t(e), *entries))
+    return builder.call(
+        builder.module_builder.builtin("dir"),
+        builder.map_new(builder.module_builder.types_string(), _bytes_t(builder), *entries),
+    )
 
 
-def _ready(e, name, params, ptys, before, start_arg):
+def _ready(builder, name, params, ptys, before, start_arg):
     """The function run once the wasm module is instantiated (`r`, the instantiated source): the runtime's
     `instance` and `table` set, the module's `__wasm_call_ctors` (its static constructors), `before` (statements
     over the parameters), then `_start` with `start_arg`.
     """
-    void = e.lower(e.fld(e.v("js"), "void"))
-    instance = e.lower(e.fld(e.v("rt"), "instance"))
-    return e.call(
-        e.lower(e.fld(e.v("js"), "func_fn")),
-        e.rec(
-            e.p("mod", e.v("m")),
-            e.p("name", e.s(name)),
-            e.p("params", e.tup(*[e.s(pn) for pn in params])),
-            e.p("ty", _jfn(e, ptys + [e.v("source_t")], void)),
-            e.p(
+    void = builder.lower(builder.field(builder.use("js"), "void"))
+    instance = builder.lower(builder.field(builder.use("rt"), "instance"))
+    return builder.call(
+        builder.lower(builder.field(builder.use("js"), "func_fn")),
+        builder.record(
+            builder.entry("mod", builder.use("m")),
+            builder.entry("name", builder.string(name)),
+            builder.entry("params", builder.tuple(*[builder.string(pn) for pn in params])),
+            builder.entry("ty", _jfn(builder, ptys + [builder.use("source_t")], void)),
+            builder.entry(
                 "body",
-                e.stage(
-                    e.seq(
-                        e.mb.set(instance, e.fld(e.v("r"), "instance")),
-                        e.mb.set(e.lower(e.fld(e.v("rt"), "table")), e.fld(instance, "exports", TABLE)),
-                        e.call(e.fld(instance, "exports", "__wasm_call_ctors"), e.tup()),
+                builder.stage(
+                    builder.sequence(
+                        builder.module_builder.set(instance, builder.field(builder.use("r"), "instance")),
+                        builder.module_builder.set(
+                            builder.lower(builder.field(builder.use("rt"), "table")),
+                            builder.field(instance, "exports", TABLE),
+                        ),
+                        builder.call(builder.field(instance, "exports", "__wasm_call_ctors"), builder.tuple()),
                         *before,
-                        e.call(e.fld(instance, "exports", "_start"), start_arg),
+                        builder.call(builder.field(instance, "exports", "_start"), start_arg),
                     )
                 ),
             ),
@@ -397,233 +475,246 @@ def _ready(e, name, params, ptys, before, start_arg):
     )
 
 
-def _arg_t(e, *extra):
+def _arg_t(builder, *extra):
     """What `build` takes: the llvm module's render (and the fields `extra`)."""
-    return render_t(e, e.fld(e.v("target"), "meta_t"), *extra)
+    return render_t(builder, builder.field(builder.use("target"), "meta_t"), *extra)
 
 
-def layer(e, triple, crt_file, app_compile):
+def layer(builder, triple, crt_file, app_compile):
     """The layer linking the C runtime `crt_file` (crt-browser.atz or the heap check's), the app's IR compiled by
     the build.sh line `app_compile` (`APP_CC`)."""
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("target", e.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
-    top.append(e.let("webidl", e.import_local("webidl", "webidl-js.atz")))
-    top.append(e.let("srcmap_wasm", e.import_local("srcmap_wasm", srcmap_wasm.FILE)))
-    top.append(e.let("crt", e.import_local("crt", crt_file)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
+    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("target", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-js.atz")))
+    top.append(builder.let("srcmap_wasm", builder.import_local("srcmap_wasm", srcmap_wasm.FILE)))
+    top.append(builder.let("crt", builder.import_local("crt", crt_file)))
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
     fn_fields = [
-        e.p("mod", e.fld(e.v("target"), "mod_t")),
-        e.p("params", e.list_type(str_(e))),
-        e.p("ty", ty(e)),
-        e.p("body", e.mb.types_expr()),
+        builder.entry("mod", builder.field(builder.use("target"), "mod_t")),
+        builder.entry("params", builder.list_type(string_type(builder))),
+        builder.entry("ty", eval_type(builder)),
+        builder.entry("body", builder.module_builder.types_expr()),
     ]
-    tm.fn_def(e, top, "web", "main_fn", e.rec(*fn_fields), e.mb.eval_value())
-    tm.fn_module_throws(e, "main_fn")
-    tm.fn_impl(
-        e,
+    tm.function_definition(
+        builder, top, "web", "main_fn", builder.record(*fn_fields), builder.module_builder.eval_value()
+    )
+    tm.function_module_throws(builder, "main_fn")
+    tm.function_implementation(
+        builder,
         top,
         "main_fn",
         tm.body(
-            e,
-            e.ret(
-                e.call(
-                    e.lower(e.fld(e.v("wasm32"), "export_host_fn")),
-                    e.rec(
-                        e.p("mod", a(e, "mod")),
-                        e.p("name", e.s(ENTRY)),
-                        *[e.p(k, a(e, k)) for k, _ in fn_fields[1:]],
+            builder,
+            builder.return_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("wasm32"), "export_host_fn")),
+                    builder.record(
+                        builder.entry("mod", argument(builder, "mod")),
+                        builder.entry("name", builder.string(ENTRY)),
+                        *[builder.entry(k, argument(builder, k)) for k, _ in fn_fields[1:]],
                     ),
                 )
             ),
         ),
     )
-    top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
+    top.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
     body = []
-    _module(e, body)
-    _declare(e, body, [])
-    _assemble(e, body, triple, app_compile)
-    _glue(e, body)
-    body.append(e.let("ready", _ready(e, "ready", ["r"], [], [], e.tup())))
+    _module(builder, body)
+    _declare(builder, body, [])
+    _assemble(builder, body, triple, app_compile)
+    _glue(builder, body)
+    body.append(builder.let("ready", _ready(builder, "ready", ["r"], [], [], builder.tuple())))
     body.append(
         tm.module_must(
-            e,
-            e.call_m(
-                e.v("m"),
+            builder,
+            builder.call_method(
+                builder.use("m"),
                 "run",
-                e.stage(
-                    e.call(
-                        e.fld(
-                            e.call(
-                                e.lower(e.v("WebAssembly_instantiate")),
-                                e.tup(
-                                    e.call(e.lower(e.v("fetch")), e.s("main.wasm")),
-                                    e.lower(e.v("imports")),
+                builder.stage(
+                    builder.call(
+                        builder.field(
+                            builder.call(
+                                builder.lower(builder.use("WebAssembly_instantiate")),
+                                builder.tuple(
+                                    builder.call(builder.lower(builder.use("fetch")), builder.string("main.wasm")),
+                                    builder.lower(builder.use("imports")),
                                 ),
                             ),
                             "then",
                         ),
-                        e.lower(e.v("ready")),
+                        builder.lower(builder.use("ready")),
                     )
                 ),
             ),
         )
     )
     body.append(
-        e.let(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json"))))),
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
+                ),
+            ),
         )
     )
-    body.append(e.ret(_dir(e, True)))
+    body.append(builder.return_(_dir(builder, True)))
     top.append(
-        e.func_impl(
-            e.v("build_b"),
-            _arg_t(e),
-            e.option_type_some(e.mb.builtin("types", "dir")),
+        builder.function_implementation(
+            builder.use("build_b"),
+            _arg_t(builder),
+            builder.option_type_some(builder.module_builder.builtin("types", "dir")),
             # a definition function: the js module's compile errors are thrown to the module's top level
-            e.option_type_some(errs_t(e)),
-            e.stage(e.mb.seq(body)),
+            builder.option_type_some(errors_type(builder)),
+            builder.stage(builder.module_builder.sequence(body)),
         )
     )
-    top.append(e.let("module_build_b", e.def_func(e.v("d"), "module_build")))
+    top.append(builder.let("module_build_b", builder.define_function(builder.use("d"), "module_build")))
     mbody = []
-    _module(e, mbody)
-    _declare(e, mbody, [e.lower(e.fld(e.v("js"), "number"))])
-    _assemble(e, mbody, triple, app_compile)
-    _glue(e, mbody)
+    _module(builder, mbody)
+    _declare(builder, mbody, [builder.lower(builder.field(builder.use("js"), "number"))])
+    _assemble(builder, mbody, triple, app_compile)
+    _glue(builder, mbody)
     # `start({root, host, wasm})`: `host.imports` become the imports of the module `host_module`, the wasm at the
     # URL `wasm` is instantiated, then `ready` (bound to the options: `host.attach(instance)`, then `_start` with an
     # owned handle of `root`) runs; the promise settles once `_start` returns.
-    string = e.lower(e.fld(e.v("js"), "string"))
-    void = e.lower(e.fld(e.v("js"), "void"))
-    mbody.append(e.let("null_t", e.lower(e.fld(e.v("js"), "null"))))
-    mbody.append(e.let("host_t", jsc(e, "object", e.p("name", e.s("StartHost")))))
-    mbody.append(e.let("opts_t", jsc(e, "object", e.p("name", e.s("StartOptions")))))
+    string = builder.lower(builder.field(builder.use("js"), "string"))
+    void = builder.lower(builder.field(builder.use("js"), "void"))
+    mbody.append(builder.let("null_t", builder.lower(builder.field(builder.use("js"), "null"))))
+    mbody.append(builder.let("host_t", jsc(builder, "object", builder.entry("name", builder.string("StartHost")))))
+    mbody.append(builder.let("opts_t", jsc(builder, "object", builder.entry("name", builder.string("StartOptions")))))
     for obj, fields, methods in [
         (
             "host_t",
-            [("imports", e.v("any"))],
-            [("attach", _jfn(e, [e.v("instance_t")], void))],
+            [("imports", builder.use("any"))],
+            [("attach", _jfn(builder, [builder.use("instance_t")], void))],
         ),
         (
             "opts_t",
-            [("root", e.v("any")), ("host", e.v("host_t")), ("wasm", string)],
+            [("root", builder.use("any")), ("host", builder.use("host_t")), ("wasm", string)],
             [],
         ),
     ]:
-        mbody.append(h_members(e, e.v(obj), fields, methods))
-    instance = e.lower(e.fld(e.v("rt"), "instance"))
+        mbody.append(h_members(builder, builder.use(obj), fields, methods))
+    instance = builder.lower(builder.field(builder.use("rt"), "instance"))
     mbody.append(
-        e.let(
+        builder.let(
             "ready",
             _ready(
-                e,
+                builder,
                 "ready",
                 ["opts", "r"],
-                [e.v("opts_t")],
+                [builder.use("opts_t")],
                 [
-                    e.seq(e.call(e.fld(e.v("opts"), "host", "attach"), instance), e.seq()),
+                    builder.sequence(
+                        builder.call(builder.field(builder.use("opts"), "host", "attach"), instance), builder.sequence()
+                    ),
                 ],
-                e.call(e.lower(e.fld(e.v("rt"), "h_new")), e.fld(e.v("opts"), "root")),
+                builder.call(
+                    builder.lower(builder.field(builder.use("rt"), "h_new")), builder.field(builder.use("opts"), "root")
+                ),
             ),
         )
     )
     mbody.append(
-        e.let(
+        builder.let(
             "ready_t",
-            _jfn(e, [e.v("opts_t"), e.v("source_t")], void),
+            _jfn(builder, [builder.use("opts_t"), builder.use("source_t")], void),
         )
     )
     mbody.append(
-        e.let(
+        builder.let(
             "bind_call",
             jsc(
-                e,
+                builder,
                 "global_fn",
-                e.p("name", e.s("Function.prototype.bind.call")),
-                e.p(
+                builder.entry("name", builder.string("Function.prototype.bind.call")),
+                builder.entry(
                     "ty",
                     _jfn(
-                        e,
+                        builder,
                         [
-                            e.v("ready_t"),
-                            e.v("null_t"),
-                            e.v("opts_t"),
+                            builder.use("ready_t"),
+                            builder.use("null_t"),
+                            builder.use("opts_t"),
                         ],
-                        _jfn(e, [e.v("source_t")], void),
+                        _jfn(builder, [builder.use("source_t")], void),
                     ),
                 ),
             ),
         )
     )
     mbody.append(
-        e.let(
+        builder.let(
             "start_n",
             module_must(
-                e,
-                e.call_m(
-                    e.call_m0(e.v("m"), "m"),
+                builder,
+                builder.call_method(
+                    builder.call_method_no_argument(builder.use("m"), "m"),
                     "func",
-                    e.rec(
-                        e.p("name", e.s("start")),
-                        e.p("params", e.str_list(e.s("opts"))),
-                        e.p("ty", _jfn(e, [e.v("opts_t")], e.v("done_p"))),
-                        e.p(
+                    builder.record(
+                        builder.entry("name", builder.string("start")),
+                        builder.entry("params", builder.string_list(builder.string("opts"))),
+                        builder.entry("ty", _jfn(builder, [builder.use("opts_t")], builder.use("done_p"))),
+                        builder.entry(
                             "body",
-                            e.stage(
-                                e.mb.labeled(
+                            builder.stage(
+                                builder.module_builder.labeled(
                                     "f",
-                                    e.seq(
-                                        e.seq(
-                                            e.call(
-                                                e.lower(e.fld(e.v("rt"), "reflect_set")),
-                                                e.tup(
-                                                    e.mb.as_(
-                                                        e.lower(e.v("imports")),
-                                                        e.lower(e.v("any")),
+                                    builder.sequence(
+                                        builder.sequence(
+                                            builder.call(
+                                                builder.lower(builder.field(builder.use("rt"), "reflect_set")),
+                                                builder.tuple(
+                                                    builder.module_builder.as_(
+                                                        builder.lower(builder.use("imports")),
+                                                        builder.lower(builder.use("any")),
                                                     ),
-                                                    e.mb.as_(
-                                                        e.lower(
-                                                            e.fld(
-                                                                e.v("arg"),
+                                                    builder.module_builder.as_(
+                                                        builder.lower(
+                                                            builder.field(
+                                                                builder.use("arg"),
                                                                 "host_module",
                                                             )
                                                         ),
-                                                        e.lower(e.v("string")),
+                                                        builder.lower(builder.use("string")),
                                                     ),
-                                                    e.fld(e.v("opts"), "host", "imports"),
+                                                    builder.field(builder.use("opts"), "host", "imports"),
                                                 ),
                                             ),
-                                            e.seq(),
+                                            builder.sequence(),
                                         ),
-                                        e.mb.return_to(
+                                        builder.module_builder.return_to(
                                             "f",
-                                            e.call(
-                                                e.fld(
-                                                    e.call(
-                                                        e.lower(e.v("WebAssembly_instantiate")),
-                                                        e.tup(
-                                                            e.call(
-                                                                e.lower(e.v("fetch")),
-                                                                e.fld(e.v("opts"), "wasm"),
+                                            builder.call(
+                                                builder.field(
+                                                    builder.call(
+                                                        builder.lower(builder.use("WebAssembly_instantiate")),
+                                                        builder.tuple(
+                                                            builder.call(
+                                                                builder.lower(builder.use("fetch")),
+                                                                builder.field(builder.use("opts"), "wasm"),
                                                             ),
-                                                            e.lower(e.v("imports")),
+                                                            builder.lower(builder.use("imports")),
                                                         ),
                                                     ),
                                                     "then",
                                                 ),
-                                                e.call(
-                                                    e.lower(e.v("bind_call")),
-                                                    e.tup(
-                                                        e.lower(e.v("ready")),
-                                                        e.mb.as_(
-                                                            e.tup(),
-                                                            e.lower(e.v("null_t")),
+                                                builder.call(
+                                                    builder.lower(builder.use("bind_call")),
+                                                    builder.tuple(
+                                                        builder.lower(builder.use("ready")),
+                                                        builder.module_builder.as_(
+                                                            builder.tuple(),
+                                                            builder.lower(builder.use("null_t")),
                                                         ),
-                                                        e.v("opts"),
+                                                        builder.use("opts"),
                                                     ),
                                                 ),
                                             ),
@@ -638,41 +729,48 @@ def layer(e, triple, crt_file, app_compile):
         )
     )
     mbody.append(
-        e.call_m(
-            e.v("m"),
+        builder.call_method(
+            builder.use("m"),
             "export",
-            e.rec(e.p("name", e.v("start_n")), e.p("as", e.s("start"))),
+            builder.record(builder.entry("name", builder.use("start_n")), builder.entry("as", builder.string("start"))),
         )
     )
     mbody.append(
-        e.let(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json"))))),
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
+                ),
+            ),
         )
     )
-    mbody.append(e.ret(_dir(e, False)))
+    mbody.append(builder.return_(_dir(builder, False)))
     top.append(
-        e.func_impl(
-            e.v("module_build_b"),
-            _arg_t(e, e.p("host_module", e.mb.types_string())),
-            e.option_type_some(e.mb.builtin("types", "dir")),
+        builder.function_implementation(
+            builder.use("module_build_b"),
+            _arg_t(builder, builder.entry("host_module", builder.module_builder.types_string())),
+            builder.option_type_some(builder.module_builder.builtin("types", "dir")),
             # the js module's compile errors (the `start` function's) are thrown to the module's top level
-            e.option_type_some(errs_t(e)),
-            e.stage(e.mb.seq(mbody)),
+            builder.option_type_some(errors_type(builder)),
+            builder.stage(builder.module_builder.sequence(mbody)),
         )
     )
-    top.append(e.finish(e.v("d")))
+    top.append(builder.finish(builder.use("d")))
     top.append(
-        e.ret(
-            e.rec(
-                e.p("main_fn", e.v("main_fn")),
-                e.p("build", e.fld(e.v("build_b"), "func")),
-                e.p("module_build", e.fld(e.v("module_build_b"), "func")),
+        builder.return_(
+            builder.record(
+                builder.entry("main_fn", builder.use("main_fn")),
+                builder.entry("build", builder.field(builder.use("build_b"), "func")),
+                builder.entry("module_build", builder.field(builder.use("module_build_b"), "func")),
             )
         )
     )
     return top
 
 
-def module(e, triple):
-    return layer(e, triple, crt_browser.FILE, APP_CC)
+def module(builder, triple):
+    return layer(builder, triple, crt_browser.FILE, APP_CC)

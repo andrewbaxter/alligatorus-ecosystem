@@ -20,5 +20,5 @@ APP_HEAPCHECK = (
 )
 
 
-def module(e, triple):
-    return platform_browser.layer(e, triple, crt_browser_heapcheck.FILE, APP_HEAPCHECK)
+def module(builder, triple):
+    return platform_browser.layer(builder, triple, crt_browser_heapcheck.FILE, APP_HEAPCHECK)

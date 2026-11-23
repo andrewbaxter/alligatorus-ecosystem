@@ -230,7 +230,7 @@ def system_rfind_zoneinfo(c):
 
 def _db_get(c, name, found, missing):
     """`tz::db().get(name())`: `found` (statements over the local `tz`) when found, else `missing`."""
-    call = c.e.call(c.op("f_time_zone_database_get"), c.e.tup(c.call("tz_db"), name()))
+    call = c.builder.call(c.op("f_time_zone_database_get"), c.builder.tuple(c.call("tz_db"), name()))
     return c.match(call, [("ok", found), ("err", missing)], bind="tz")
 
 
@@ -284,7 +284,7 @@ def system_read(c):
             ),
         ),
     )
-    unnamed = c.e.call(c.op("f_time_zone_tzif_system"), v("data"))
+    unnamed = c.builder.call(c.op("f_time_zone_tzif_system"), v("data"))
     viewed = lambda name, then: c.seq(c.let(name, c.call("bytes_buf_bytes", v(name + "_buf"))), then)  # noqa: E731
     return c.seq(
         c.match(
@@ -337,7 +337,7 @@ def system_env_tz_zone(c):
     """jiff's `get_env_tz` of a set `TZ` value."""
     v = c.v
     n = lambda: c.call("bytes_len", c.p("value"))  # noqa: E731
-    parsed = c.e.call(c.op("f_tz_env_parse"), c.p("value"))
+    parsed = c.builder.call(c.op("f_tz_env_parse"), c.p("value"))
     name_of_value = c.if_(
         c.call("tzif_utf8_valid", c.p("value"), c.k64(0), n()),
         c.yield_("name", c.call("bytes_text", c.p("value"), c.k64(0), n())),
@@ -533,7 +533,7 @@ def time_zone_try_system(c):
 @fn("time_zone_system", [], TIME_ZONE, calls=["time_zone_try_system", "time_zone_unknown"])
 def time_zone_system(c):
     """`TimeZone::system`: the system time zone, else the unknown zone."""
-    tried = c.e.call(c.op("f_time_zone_try_system"), c.e.tup())
+    tried = c.builder.call(c.op("f_time_zone_try_system"), c.builder.tuple())
     return c.match(tried, [("ok", c.ret(c.v("tz"))), ("err", c.ret(c.call("time_zone_unknown")))], bind="tz")
 
 
@@ -572,14 +572,14 @@ def system_report(c):
     `try_system ok <zone> <offset at each of REPORT_SECONDS>` or `try_system err <error>`, `system <zone>`,
     `monotonic some|none`, `now <timestamp>` and `zoned <zoned>` (or `err`); a zone is printed as jiff's
     `print_time_zone` (an unnamed one as `!unnamed`)."""
-    v, e = c.v, c.e
+    v, builder = c.v, c.builder
 
     def lit(text):
         return c.seq(c.call("text_print", c.text_k(text), c.p("w")), c.seq())
 
     def zone(tz):
-        printed = e.call(
-            c.op("f_datetime_printer_time_zone_to_string"), e.tup(c.call("datetime_printer_new"), tz, c.p("w"))
+        printed = builder.call(
+            c.op("f_datetime_printer_time_zone_to_string"), builder.tuple(c.call("datetime_printer_new"), tz, c.p("w"))
         )
         return c.match(printed, [("ok", c.seq()), ("err", lit("!unnamed"))], bind="printed")
 
@@ -591,11 +591,11 @@ def system_report(c):
             out.append(c.seq(c.call("offset_print", c.call("time_zone_to_offset", v("tz"), ts), c.p("w")), c.seq()))
         return out
 
-    error = e.match_of(v("tz"), "variant", lit("other"), *[(name, lit(name)) for name in SYSTEM_ERRORS])
-    tried = e.call(c.op("f_time_zone_try_system"), e.tup())
+    error = builder.match_of(v("tz"), "variant", lit("other"), *[(name, lit(name)) for name in SYSTEM_ERRORS])
+    tried = builder.call(c.op("f_time_zone_try_system"), builder.tuple())
 
     def printed_or_err(fallible, printer):
-        made = e.call(c.op("f_" + fallible), e.tup())
+        made = builder.call(c.op("f_" + fallible), builder.tuple())
         return c.match(made, [("ok", c.seq(c.call(printer, v("x"), c.p("w")), c.seq())), ("err", lit("err"))], bind="x")
 
     monotonic = c.match(c.call("system_monotonic"), [("some", lit("some")), ("none", lit("none"))], bind="r")

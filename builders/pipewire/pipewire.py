@@ -148,30 +148,36 @@ _PW_BUFFER_FIELDS = [
 ]
 
 
-def _field(e, llvm, name, ty):
-    return e.call(llvm("field"), e.rec(e.p("key", e.s(name)), e.p("ty", ty)))
-
-
-def _field_list(e, llvm, fields):
-    return e.tup(*fields)
-
-
-def _struct_of(e, llvm, name, fields):
-    return e.call(
-        llvm("struct"),
-        e.rec(e.p("name", name), e.p("fields", _field_list(e, llvm, fields))),
+def _field(builder, llvm, name, ty):
+    return builder.call(
+        llvm("field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("ty", ty))
     )
 
 
-def _h_field(e, llvm, name, ty):
+def _field_list(builder, llvm, fields):
+    return builder.tuple(*fields)
+
+
+def _struct_of(builder, llvm, name, fields):
+    return builder.call(
+        llvm("struct"),
+        builder.record(builder.entry("name", name), builder.entry("fields", _field_list(builder, llvm, fields))),
+    )
+
+
+def _h_field(builder, llvm, name, ty):
     """A field in host code (the host function: its type may be made at the host's runtime)."""
-    return e.call(llvm("h_field"), e.rec(e.p("key", e.s(name)), e.p("ty", ty)))
+    return builder.call(
+        llvm("h_field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("ty", ty))
+    )
 
 
-def _h_struct_of(e, llvm, name, fields):
-    return e.call(
+def _h_struct_of(builder, llvm, name, fields):
+    return builder.call(
         llvm("h_struct"),
-        e.rec(e.p("name", name), e.p("fields", e.list_new(llvm("field_t"), *fields))),
+        builder.record(
+            builder.entry("name", name), builder.entry("fields", builder.list_new(llvm("field_t"), *fields))
+        ),
     )
 
 
@@ -222,46 +228,48 @@ _POD_MIDI_CONTROL = _PodObject(
 )
 
 
-def _spa_ref(e, c):
-    return e.fld(e.v("spa"), c.name)
+def _spa_ref(builder, c):
+    return builder.field(builder.use("spa"), c.name)
 
 
-def _pod_value(e, props, value):
+def _pod_value(builder, props, value):
     kind, data = value
     if kind == "id":
-        return e.call_m(e.v(props), "pod_id", _spa_ref(e, data))
+        return builder.call_method(builder.use(props), "pod_id", _spa_ref(builder, data))
     if kind == "int":
-        return e.call_m(e.v(props), "pod_int", e.int_of(data))
+        return builder.call_method(builder.use(props), "pod_int", builder.int_of(data))
     if kind == "id_array":
         values = []
         for v in data:
-            values.append(_spa_ref(e, v))
-        return e.call_m(e.v(props), "pod_id_array", e.list_new(e.mb.types_int(), *values))
+            values.append(_spa_ref(builder, v))
+        return builder.call_method(
+            builder.use(props), "pod_id_array", builder.list_new(builder.module_builder.types_int(), *values)
+        )
     raise AssertionError(kind)
 
 
-def _pod_build(e, body, name, obj):
+def _pod_build(builder, body, name, obj):
     props = name + "_props"
-    body.append(e.let(props, e.call_m0(e.v("spa"), "new_pod")))
+    body.append(builder.let(props, builder.call_method_no_argument(builder.use("spa"), "new_pod")))
     for prop in obj.props:
-        body.append(e.call_m(e.v(props), "prop", _spa_ref(e, prop.key)))
-        body.append(_pod_value(e, props, prop.value))
-    body.append(e.let(name + "_pod", e.call_m0(e.v("spa"), "new_pod")))
+        body.append(builder.call_method(builder.use(props), "prop", _spa_ref(builder, prop.key)))
+        body.append(_pod_value(builder, props, prop.value))
+    body.append(builder.let(name + "_pod", builder.call_method_no_argument(builder.use("spa"), "new_pod")))
     body.append(
-        e.call_m(
-            e.v(name + "_pod"),
+        builder.call_method(
+            builder.use(name + "_pod"),
             "pod_object",
-            e.rec(
-                e.p("ty", _spa_ref(e, obj.object_type)),
-                e.p("id", _spa_ref(e, obj.object_id)),
-                e.p("props", e.v(props)),
+            builder.record(
+                builder.entry("ty", _spa_ref(builder, obj.object_type)),
+                builder.entry("id", _spa_ref(builder, obj.object_id)),
+                builder.entry("props", builder.use(props)),
             ),
         )
     )
 
 
-def byte_array_type(e, llvm, count):
-    return e.call(llvm("array"), e.rec(e.p("elem", llvm("u8")), e.p("count", count)))
+def byte_array_type(builder, llvm, count):
+    return builder.call(llvm("array"), builder.record(builder.entry("elem", llvm("u8")), builder.entry("count", count)))
 
 
 _Global = namedtuple("_Global", ["name", "global_name", "init"])
@@ -283,47 +291,47 @@ _PARAMS_GLOBALS = [
 ]
 
 
-def module(e):
+def module(builder):
     exprs = []
-    exprs.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    exprs.append(e.let("spa", e.import_local("spa", "spa-pod-1.6.atz")))
-    exprs.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    llvm = llvm_top(e)
-    bind_types(e, exprs, llvm)
+    exprs.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    exprs.append(builder.let("spa", builder.import_local("spa", "spa-pod-1.6.atz")))
+    exprs.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    llvm = llvm_top(builder)
+    bind_types(builder, exprs, llvm)
     for s in _STRUCTS:
         fields = []
         for f in s.fields:
-            fields.append(_field(e, llvm, f.name, e.v("t_" + f.ty)))
-        exprs.append(e.let("t_" + s.name, _struct_of(e, llvm, e.s(s.name), fields)))
-        exprs.append(e.let("t_p_" + s.name, e.call(llvm("ptr"), e.v("t_" + s.name))))
+            fields.append(_field(builder, llvm, f.name, builder.use("t_" + f.ty)))
+        exprs.append(builder.let("t_" + s.name, _struct_of(builder, llvm, builder.string(s.name), fields)))
+        exprs.append(builder.let("t_p_" + s.name, builder.call(llvm("ptr"), builder.use("t_" + s.name))))
     for s in _TAIL_STRUCTS:
         fields = []
         for f in s.fields:
-            fields.append(_field(e, llvm, f.name, e.v("t_" + f.ty)))
+            fields.append(_field(builder, llvm, f.name, builder.use("t_" + f.ty)))
         views = []
         for f in s.views:
-            views.append(_field(e, llvm, f.name, e.v("t_" + f.ty)))
+            views.append(_field(builder, llvm, f.name, builder.use("t_" + f.ty)))
         len_ = []
         for seg in s.len:
-            len_.append(e.s(seg))
+            len_.append(builder.string(seg))
         exprs.append(
-            e.let(
+            builder.let(
                 "t_" + s.name,
-                e.call(
+                builder.call(
                     llvm("struct_tail"),
-                    e.rec(
-                        e.p("name", e.s(s.name)),
-                        e.p("fields", _field_list(e, llvm, fields)),
-                        e.p(
+                    builder.record(
+                        builder.entry("name", builder.string(s.name)),
+                        builder.entry("fields", _field_list(builder, llvm, fields)),
+                        builder.entry(
                             "tail",
-                            e.call(
+                            builder.call(
                                 llvm("tail"),
-                                e.rec(
-                                    e.p("views", _field_list(e, llvm, views)),
-                                    e.p("next", e.s(s.next)),
-                                    e.p("after", e.s(s.after)),
-                                    e.p("len", e.tup(*len_)),
-                                    e.p("align", e.n(s.align)),
+                                builder.record(
+                                    builder.entry("views", _field_list(builder, llvm, views)),
+                                    builder.entry("next", builder.string(s.next)),
+                                    builder.entry("after", builder.string(s.after)),
+                                    builder.entry("len", builder.tuple(*len_)),
+                                    builder.entry("align", builder.number(s.align)),
                                 ),
                             ),
                         ),
@@ -333,51 +341,54 @@ def module(e):
         )
     # The stream parameters: a pointer to a one-pod array of pod pointers (the globals below, and connect's argument).
     exprs.append(
-        e.let(
+        builder.let(
             "params_arr_t",
-            e.call(llvm("array"), e.rec(e.p("elem", e.v("t_pv")), e.p("count", e.n(1)))),
+            builder.call(
+                llvm("array"),
+                builder.record(builder.entry("elem", builder.use("t_pv")), builder.entry("count", builder.number(1))),
+            ),
         )
     )
-    exprs.append(e.let("t_p_params_arr", e.call(llvm("ptr"), e.v("params_arr_t"))))
+    exprs.append(builder.let("t_p_params_arr", builder.call(llvm("ptr"), builder.use("params_arr_t"))))
     members = []
     for ex in _EXTERNS:
-        exprs.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+        exprs.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
         if ex.name not in _INTERNAL:
             members.append(ex.name)
-            exprs.append(e.let(ex.name + "_t", e.mb.eval_value()))
+            exprs.append(builder.let(ex.name + "_t", builder.module_builder.eval_value()))
     for name, _ in _OWNED:
         members.append(name)
-        exprs.append(e.let(name + "_t", e.mb.eval_type()))
+        exprs.append(builder.let(name + "_t", builder.module_builder.eval_type()))
     for name, _ in _CONSTRUCTORS:
         members.append(name)
-        exprs.append(e.let(name + "_t", e.mb.eval_value()))
-    exprs.append(e.let("konst_t", e.mb.builtin("types", "uint")))
+        exprs.append(builder.let(name + "_t", builder.module_builder.eval_value()))
+    exprs.append(builder.let("konst_t", builder.module_builder.builtin("types", "uint")))
     for k in _KONSTS:
         members.append(k.name)
-        exprs.append(e.let(k.name + "_t", e.v("konst_t")))
-    _pod_build(e, exprs, "audio", _POD_AUDIO_F32_MONO_48K)
-    _pod_build(e, exprs, "audio_stereo_44k1", _POD_AUDIO_F32_STEREO_44K1)
-    _pod_build(e, exprs, "midi", _POD_MIDI_CONTROL)
+        exprs.append(builder.let(k.name + "_t", builder.use("konst_t")))
+    _pod_build(builder, exprs, "audio", _POD_AUDIO_F32_MONO_48K)
+    _pod_build(builder, exprs, "audio_stereo_44k1", _POD_AUDIO_F32_STEREO_44K1)
+    _pod_build(builder, exprs, "midi", _POD_MIDI_CONTROL)
     for g in _POD_GLOBALS + _PARAMS_GLOBALS:
         members.append(g.name)
-        exprs.append(e.let(g.name + "_t", e.mb.eval_value()))
+        exprs.append(builder.let(g.name + "_t", builder.module_builder.eval_value()))
 
-    exprs.append(e.let("d", e.define()))
-    exprs.append(e.option_type_let())
-    exprs.append(e.let("pw_o", e.def_object(e.v("d"), "pipewire 1.6")))
+    exprs.append(builder.let("d", builder.define()))
+    exprs.append(builder.option_type_let())
+    exprs.append(builder.let("pw_o", builder.define_object(builder.use("d"), "pipewire 1.6")))
     inner_fields = []
     for m in members:
-        inner_fields.append(e.p(m, e.v(m + "_t")))
-    exprs.append(e.object_impl(e.v("pw_o"), e.rec(*inner_fields)))
+        inner_fields.append(builder.entry(m, builder.use(m + "_t")))
+    exprs.append(builder.object_implementation(builder.use("pw_o"), builder.record(*inner_fields)))
     for m in members:
         exprs.append(
-            e.method_impl(
-                e.v("pw_o"),
+            builder.method_implementation(
+                builder.use("pw_o"),
                 m,
-                e.tup(),
-                e.option_type_some(e.v(m + "_t")),
-                e.mb.opt_none_type(),
-                e.stage(e.fld(e.v("inner"), m)),
+                builder.tuple(),
+                builder.option_type_some(builder.use(m + "_t")),
+                builder.module_builder.option_none_type(),
+                builder.stage(builder.field(builder.use("inner"), m)),
             )
         )
     struct_names = []
@@ -387,72 +398,81 @@ def module(e):
         struct_names.append(s.name)
     for name in struct_names:
         exprs.append(
-            e.method_impl(
-                e.v("pw_o"),
+            builder.method_implementation(
+                builder.use("pw_o"),
                 name,
-                e.tup(),
-                e.option_type_some(e.mb.eval_type()),
-                e.mb.opt_none_type(),
-                e.stage(e.lower_v("t_" + name)),
+                builder.tuple(),
+                builder.option_type_some(builder.module_builder.eval_type()),
+                builder.module_builder.option_none_type(),
+                builder.stage(builder.lower_use("t_" + name)),
             )
         )
 
     def llvm_lowered(name):
-        return e.lower(e.fld(e.v("llvm"), name))
+        return builder.lower(builder.field(builder.use("llvm"), name))
 
     spa_data = []
     for f in _SPA_DATA_FIELDS:
-        spa_data.append(_h_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
+        spa_data.append(_h_field(builder, llvm_lowered, f.name, builder.lower_use("t_" + f.ty)))
     spa_data.append(
         _h_field(
-            e,
+            builder,
             llvm_lowered,
             "data",
-            e.call(llvm_lowered("h_ptr"), e.fld(e.v("arg"), "payload")),
+            builder.call(llvm_lowered("h_ptr"), builder.field(builder.use("arg"), "payload")),
         )
     )
-    spa_data.append(_h_field(e, llvm_lowered, "chunk", e.lower_v("t_p_spa_chunk")))
+    spa_data.append(_h_field(builder, llvm_lowered, "chunk", builder.lower_use("t_p_spa_chunk")))
     spa_buffer = [
-        _h_field(e, llvm_lowered, "n_metas", e.lower_v("t_u32")),
-        _h_field(e, llvm_lowered, "n_datas", e.lower_v("t_u32")),
-        _h_field(e, llvm_lowered, "metas", e.lower_v("t_pv")),
-        _h_field(e, llvm_lowered, "datas", e.call(llvm_lowered("h_ptr"), e.v("spa_data"))),
+        _h_field(builder, llvm_lowered, "n_metas", builder.lower_use("t_u32")),
+        _h_field(builder, llvm_lowered, "n_datas", builder.lower_use("t_u32")),
+        _h_field(builder, llvm_lowered, "metas", builder.lower_use("t_pv")),
+        _h_field(builder, llvm_lowered, "datas", builder.call(llvm_lowered("h_ptr"), builder.use("spa_data"))),
     ]
-    pw_buffer = [_h_field(e, llvm_lowered, "buffer", e.call(llvm_lowered("h_ptr"), e.v("spa_buffer")))]
+    pw_buffer = [
+        _h_field(builder, llvm_lowered, "buffer", builder.call(llvm_lowered("h_ptr"), builder.use("spa_buffer")))
+    ]
     for f in _PW_BUFFER_FIELDS:
-        pw_buffer.append(_h_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
+        pw_buffer.append(_h_field(builder, llvm_lowered, f.name, builder.lower_use("t_" + f.ty)))
     exprs.append(
-        e.method_impl(
-            e.v("pw_o"),
+        builder.method_implementation(
+            builder.use("pw_o"),
             "buffer_t",
-            e.rec(e.p("name", e.mb.types_string()), e.p("payload", e.mb.eval_type())),
-            e.option_type_some(e.mb.eval_type()),
-            e.mb.opt_none_type(),
-            e.stage(
-                e.seq(
-                    e.let(
+            builder.record(
+                builder.entry("name", builder.module_builder.types_string()),
+                builder.entry("payload", builder.module_builder.eval_type()),
+            ),
+            builder.option_type_some(builder.module_builder.eval_type()),
+            builder.module_builder.option_none_type(),
+            builder.stage(
+                builder.sequence(
+                    builder.let(
                         "spa_data",
                         _h_struct_of(
-                            e,
+                            builder,
                             llvm_lowered,
-                            e.cat(e.s("spa_data."), e.fld(e.v("arg"), "name")),
+                            builder.concatenate(builder.string("spa_data."), builder.field(builder.use("arg"), "name")),
                             spa_data,
                         ),
                     ),
-                    e.let(
+                    builder.let(
                         "spa_buffer",
                         _h_struct_of(
-                            e,
+                            builder,
                             llvm_lowered,
-                            e.cat(e.s("spa_buffer."), e.fld(e.v("arg"), "name")),
+                            builder.concatenate(
+                                builder.string("spa_buffer."), builder.field(builder.use("arg"), "name")
+                            ),
                             spa_buffer,
                         ),
                     ),
-                    e.ret(
+                    builder.return_(
                         _h_struct_of(
-                            e,
+                            builder,
                             llvm_lowered,
-                            e.cat(e.s("pw_buffer."), e.fld(e.v("arg"), "name")),
+                            builder.concatenate(
+                                builder.string("pw_buffer."), builder.field(builder.use("arg"), "name")
+                            ),
                             pw_buffer,
                         )
                     ),
@@ -461,112 +481,118 @@ def module(e):
         )
     )
     exprs.append(
-        e.method_impl(
-            e.v("pw_o"),
+        builder.method_implementation(
+            builder.use("pw_o"),
             "dequeue_buffer_t",
-            e.mb.eval_type(),
-            e.option_type_some(e.mb.eval_type()),
-            e.mb.opt_none_type(),
-            e.stage(
-                e.call(
+            builder.module_builder.eval_type(),
+            builder.option_type_some(builder.module_builder.eval_type()),
+            builder.module_builder.option_none_type(),
+            builder.stage(
+                builder.call(
                     llvm_lowered("h_fn"),
-                    e.rec(
-                        e.p("params", e.list_new(e.mb.eval_type(), e.lower_v("t_pv"))),
-                        e.p("ret", e.call(llvm_lowered("h_ptr"), e.v("arg"))),
+                    builder.record(
+                        builder.entry(
+                            "params", builder.list_new(builder.module_builder.eval_type(), builder.lower_use("t_pv"))
+                        ),
+                        builder.entry("ret", builder.call(llvm_lowered("h_ptr"), builder.use("arg"))),
                     ),
                 )
             ),
         )
     )
     exprs.append(
-        e.method_impl(
-            e.v("pw_o"),
+        builder.method_implementation(
+            builder.use("pw_o"),
             "queue_buffer_t",
-            e.mb.eval_type(),
-            e.option_type_some(e.mb.eval_type()),
-            e.mb.opt_none_type(),
-            e.stage(
-                e.call(
+            builder.module_builder.eval_type(),
+            builder.option_type_some(builder.module_builder.eval_type()),
+            builder.module_builder.option_none_type(),
+            builder.stage(
+                builder.call(
                     llvm_lowered("h_fn"),
-                    e.rec(
-                        e.p(
+                    builder.record(
+                        builder.entry(
                             "params",
-                            e.list_new(
-                                e.mb.eval_type(),
-                                e.lower_v("t_pv"),
-                                e.call(llvm_lowered("h_ptr"), e.v("arg")),
+                            builder.list_new(
+                                builder.module_builder.eval_type(),
+                                builder.lower_use("t_pv"),
+                                builder.call(llvm_lowered("h_ptr"), builder.use("arg")),
                             ),
                         ),
-                        e.p("ret", e.lower_v("t_i32")),
+                        builder.entry("ret", builder.lower_use("t_i32")),
                     ),
                 )
             ),
         )
     )
 
-    exprs.append(e.let("pw_builder", e.def_func(e.v("d"), "pipewire")))
+    exprs.append(builder.let("pw_builder", builder.define_function(builder.use("d"), "pipewire")))
     body = []
     for ex in _EXTERNS:
         body.append(
-            e.let(
+            builder.let(
                 ex.name,
                 ex.declare(
-                    e,
-                    e.lower(e.fld(e.v("llvm"), "extern_fn")),
-                    e.lower_v(ex.name + "_fn_t"),
+                    builder,
+                    builder.lower(builder.field(builder.use("llvm"), "extern_fn")),
+                    builder.lower_use(ex.name + "_fn_t"),
                     LIB,
                 ),
             )
         )
     for name, destroy in _OWNED:
         body.append(
-            e.let(
+            builder.let(
                 name + "_r",
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "type")),
-                    e.rec(
-                        e.p("under", e.lower_v("t_pv")),
-                        e.p(
+                builder.call(
+                    builder.lower(builder.field(builder.use("destructor"), "type")),
+                    builder.record(
+                        builder.entry("under", builder.lower_use("t_pv")),
+                        builder.entry(
                             "destroy",
-                            e.stage(e.call(e.lower(e.v(destroy)), e.v("self"))),
+                            builder.stage(builder.call(builder.lower(builder.use(destroy)), builder.use("self"))),
                         ),
                     ),
                 ),
             )
         )
-        body.append(e.let(name, e.fld(e.v(name + "_r"), "type")))
-        body.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
+        body.append(builder.let(name, builder.field(builder.use(name + "_r"), "type")))
+        body.append(builder.let("own_" + name, builder.field(builder.use(name + "_r"), "own")))
     # `stream_new`'s raw half: the properties taken by move, their plain pointer handed to pw_stream_new_simple (which
     # owns them from then on)
     body.append(
-        e.let(
+        builder.let(
             "stream_new_raw",
-            tm.func_dep(
-                e,
-                e.lower(llvm("h_func_dep")),
-                e.s("pw_stream_new_owned"),
+            tm.function_dependency(
+                builder,
+                builder.lower(llvm("h_func_dep")),
+                builder.string("pw_stream_new_owned"),
                 ["loop", "name", "props", "events", "data"],
-                tm.fn_type_of(
-                    e,
-                    e.lower(e.v("llvm")),
+                tm.function_type_of(
+                    builder,
+                    builder.lower(builder.use("llvm")),
                     [
-                        e.lower_v("t_pv"),
-                        e.lower_v("t_pu8"),
-                        e.v("properties"),
-                        e.lower_v("t_p_pw_stream_events"),
-                        e.lower_v("t_pv"),
+                        builder.lower_use("t_pv"),
+                        builder.lower_use("t_pu8"),
+                        builder.use("properties"),
+                        builder.lower_use("t_p_pw_stream_events"),
+                        builder.lower_use("t_pv"),
                     ],
-                    e.lower_v("t_pv"),
+                    builder.lower_use("t_pv"),
                 ),
-                e.stage(
-                    e.call(
-                        e.lower(e.v("pw_stream_new_simple")),
-                        e.tup(
-                            e.v("loop"),
-                            e.v("name"),
-                            tm.sys_forget(e, e.v("props"), e.lower(e.lower(e.fld(e.v("destructor"), "forget_key")))),
-                            e.v("events"),
-                            e.v("data"),
+                builder.stage(
+                    builder.call(
+                        builder.lower(builder.use("pw_stream_new_simple")),
+                        builder.tuple(
+                            builder.use("loop"),
+                            builder.use("name"),
+                            tm.sys_forget(
+                                builder,
+                                builder.use("props"),
+                                builder.lower(builder.lower(builder.field(builder.use("destructor"), "forget_key"))),
+                            ),
+                            builder.use("events"),
+                            builder.use("data"),
                         ),
                     )
                 ),
@@ -580,31 +606,38 @@ def module(e):
     ]:
         owned = dict(_CONSTRUCTORS)[name]
         body.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "owning_of")),
-                    e.rec(e.p("own", e.v("own_" + owned)), e.p("new", e.v(raw))),
+                builder.call(
+                    builder.lower(builder.field(builder.use("destructor"), "owning_of")),
+                    builder.record(
+                        builder.entry("own", builder.use("own_" + owned)), builder.entry("new", builder.use(raw))
+                    ),
                 ),
             )
         )
     for k in _KONSTS:
-        body.append(e.let(k.name, e.mb.as_(e.n(k.value), e.mb.builtin("types", "uint"))))
+        body.append(
+            builder.let(
+                k.name,
+                builder.module_builder.as_(builder.number(k.value), builder.module_builder.builtin("types", "uint")),
+            )
+        )
     for g in _POD_GLOBALS:
         body.append(
-            e.let(
+            builder.let(
                 g.name,
-                e.call(
-                    e.lower(llvm("const_list")),
-                    e.rec(
-                        e.p("mod", e.v("arg")),
-                        e.p("name", e.s(g.global_name)),
-                        e.p("elem", e.lower(llvm("u8"))),
-                        e.p(
+                builder.call(
+                    builder.lower(llvm("const_list")),
+                    builder.record(
+                        builder.entry("mod", builder.use("arg")),
+                        builder.entry("name", builder.string(g.global_name)),
+                        builder.entry("elem", builder.lower(llvm("u8"))),
+                        builder.entry(
                             "values",
-                            e.call(
-                                e.lower(llvm("init_ubytes")),
-                                e.lower(e.call_m0(e.v(g.init + "_pod"), "bytes")),
+                            builder.call(
+                                builder.lower(llvm("init_ubytes")),
+                                builder.lower(builder.call_method_no_argument(builder.use(g.init + "_pod"), "bytes")),
                             ),
                         ),
                     ),
@@ -613,19 +646,19 @@ def module(e):
         )
     for g in _PARAMS_GLOBALS:
         body.append(
-            e.let(
+            builder.let(
                 g.name,
-                e.call(
-                    e.lower(llvm("const_list")),
-                    e.rec(
-                        e.p("mod", e.v("arg")),
-                        e.p("name", e.s(g.global_name)),
-                        e.p("elem", e.lower_v("t_pv")),
-                        e.p(
+                builder.call(
+                    builder.lower(llvm("const_list")),
+                    builder.record(
+                        builder.entry("mod", builder.use("arg")),
+                        builder.entry("name", builder.string(g.global_name)),
+                        builder.entry("elem", builder.lower_use("t_pv")),
+                        builder.entry(
                             "values",
-                            e.call(
-                                e.lower(llvm("init_ptrs")),
-                                e.list_new(e.mb.eval_value(), e.v(g.init)),
+                            builder.call(
+                                builder.lower(llvm("init_ptrs")),
+                                builder.list_new(builder.module_builder.eval_value(), builder.use(g.init)),
                             ),
                         ),
                     ),
@@ -634,20 +667,24 @@ def module(e):
         )
     ctor_fields = []
     for m in members:
-        ctor_fields.append(e.p(m, e.v(m)))
-    body.append(e.ret(e.call(e.lower(e.fld(e.v("pw_o"), "new")), e.rec(*ctor_fields))))
+        ctor_fields.append(builder.entry(m, builder.use(m)))
+    body.append(
+        builder.return_(
+            builder.call(builder.lower(builder.field(builder.use("pw_o"), "new")), builder.record(*ctor_fields))
+        )
+    )
     exprs.append(
-        e.func_impl(
-            e.v("pw_builder"),
-            e.fld(e.v("llvm"), "mod_t"),
-            e.option_type_some(e.fld(e.v("pw_o"), "type")),
+        builder.function_implementation(
+            builder.use("pw_builder"),
+            builder.field(builder.use("llvm"), "mod_t"),
+            builder.option_type_some(builder.field(builder.use("pw_o"), "type")),
             # a definition function: the types it builds (destructor's factories) throw their compile errors to the
             # module's top level
-            e.mb.opt_some_type(tm.errs_t(e)),
-            e.stage(e.mb.seq(body)),
+            builder.module_builder.option_some_type(tm.errors_type(builder)),
+            builder.stage(builder.module_builder.sequence(body)),
         )
     )
 
-    exprs.append(e.finish(e.v("d")))
-    exprs.append(e.ret(e.fld(e.v("pw_builder"), "func")))
+    exprs.append(builder.finish(builder.use("d")))
+    exprs.append(builder.return_(builder.field(builder.use("pw_builder"), "func")))
     return exprs

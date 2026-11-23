@@ -14,8 +14,8 @@ reference, an owned handle through the borrow layer's replacement in place (the 
 new one put in: refused where the kept reference no longer reaches the place, the aspect's `is_place`).
 """
 
-from ..eco_mb import p
-from ..target_mb import a
+from ..eco_mb import entry
+from ..target_mb import argument
 
 TEST = "test"
 FIELD = "field"
@@ -28,23 +28,34 @@ ERR_SET = "err_set"
 _PREFIX = "borrow_ref_dynamic_test."
 
 
-def module(e, kind):
+def module(builder, kind):
     blk = [
-        e.let("lt", e.import_local("lifetimes", "lifetimes.atz")),
-        e.let("destructor", e.import_local("destructor", "destructor-sys.atz")),
-        e.option_type_let(),
-        e.let("d", e.define()),
-        e.let("int_t", e.mb.types_int()),
+        builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")),
+        builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")),
+        builder.option_type_let(),
+        builder.let("d", builder.define()),
+        builder.let("int_t", builder.module_builder.types_int()),
         # a defined record type: an object of the value model (a record type literal is the compiler's constant
         # record, whose places are not referenceable; its defined form is)
-        e.let("rec_b", e.call_m(e.v("d"), "record", e.s(_PREFIX + "rec"))),
-        e.call_m(e.v("rec_b"), "impl", e.rec(p("n", e.v("int_t")), p("k", e.v("int_t")))),
-        e.let("rec_t", e.fld(e.v("rec_b"), "type")),
-        e.let("list_t", e.list_type(e.v("int_t"))),
+        builder.let("rec_b", builder.call_method(builder.use("d"), "record", builder.string(_PREFIX + "rec"))),
+        builder.call_method(
+            builder.use("rec_b"),
+            "impl",
+            builder.record(entry("n", builder.use("int_t")), entry("k", builder.use("int_t"))),
+        ),
+        builder.let("rec_t", builder.field(builder.use("rec_b"), "type")),
+        builder.let("list_t", builder.list_type(builder.use("int_t"))),
     ]
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
     for name in ["int", "rec", "list"]:
-        blk.append(e.let(name + "_own", e.fld(e.call(e.fld(e.v("destructor"), "local"), e.v(name + "_t")), "own")))
+        blk.append(
+            builder.let(
+                name + "_own",
+                builder.field(
+                    builder.call(builder.field(builder.use("destructor"), "local"), builder.use(name + "_t")), "own"
+                ),
+            )
+        )
     for name, of in [
         ("rec_mut", ("mut_type", "rec_t")),
         ("rec_ref", ("ref_type", "rec_t")),
@@ -52,37 +63,48 @@ def module(e, kind):
         ("int_mut", ("mut_type", "int_t")),
         ("int_ref", ("ref_type", "int_t")),
     ]:
-        blk.append(e.let(name, e.call(e.fld(e.v("lt"), of[0]), e.v(of[1]))))
+        blk.append(builder.let(name, builder.call(builder.field(builder.use("lt"), of[0]), builder.use(of[1]))))
     funcs = []
 
     def func(name, params, ret, body):
         """A dynamic function `name` over the parameters `params` (name, type variable) returning `ret` (a type
         variable or None), its body staged over `arg`."""
         funcs.append(name)
-        blk.append(e.let(name + "_b", e.def_func(e.v("d"), _PREFIX + name)))
+        blk.append(builder.let(name + "_b", builder.define_function(builder.use("d"), _PREFIX + name)))
         blk.append(
-            e.func_impl(
-                e.v(name + "_b"),
-                e.rec(*[p(pn, e.v(pt)) for pn, pt in params]),
-                e.option_type_some(e.v(ret)) if ret is not None else e.option_type_none(),
-                e.mb.opt_none_type(),
-                e.stage(e.seq(body)),
+            builder.function_implementation(
+                builder.use(name + "_b"),
+                builder.record(*[entry(pn, builder.use(pt)) for pn, pt in params]),
+                builder.option_type_some(builder.use(ret)) if ret is not None else builder.option_type_none(),
+                builder.module_builder.option_none_type(),
+                builder.stage(builder.sequence(body)),
             )
         )
 
-    func("destroyed", [("k", "int_t")], None, e.call(e.mb.log(), e.cat(e.s("destroyed "), e.to_str(a(e, "k")))))
+    func(
+        "destroyed",
+        [("k", "int_t")],
+        None,
+        builder.call(
+            builder.module_builder.log(),
+            builder.concatenate(builder.string("destroyed "), builder.to_string(argument(builder, "k"))),
+        ),
+    )
     # the counted resource of the swap check: an owned handle over a record, logging its mark when destroyed
     blk.append(
-        e.let(
+        builder.let(
             "blk",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    p("under", e.v("rec_t")),
-                    p(
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    entry("under", builder.use("rec_t")),
+                    entry(
                         "destroy",
-                        e.stage(
-                            e.call(e.lower(e.fld(e.v("destroyed_b"), "func")), e.rec(p("k", e.fld(e.v("self"), "k"))))
+                        builder.stage(
+                            builder.call(
+                                builder.lower(builder.field(builder.use("destroyed_b"), "func")),
+                                builder.record(entry("k", builder.field(builder.use("self"), "k"))),
+                            )
                         ),
                     ),
                 ),
@@ -90,108 +112,184 @@ def module(e, kind):
         )
     )
     for f in ["own", "mut"]:
-        blk.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
-    blk.append(e.let("lset", e.call(e.fld(e.v("lt"), "set"), e.rec(p("name", e.s("b")), p("count", e.n(1))))))
-    blk.append(e.let("lown", e.call(e.fld(e.v("lt"), "own"), e.rec(p("set", e.v("lset")), p("under", e.v("list_t"))))))
+        blk.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
     blk.append(
-        e.let(
+        builder.let(
+            "lset",
+            builder.call(
+                builder.field(builder.use("lt"), "set"),
+                builder.record(entry("name", builder.string("b")), entry("count", builder.number(1))),
+            ),
+        )
+    )
+    blk.append(
+        builder.let(
+            "lown",
+            builder.call(
+                builder.field(builder.use("lt"), "own"),
+                builder.record(entry("set", builder.use("lset")), entry("under", builder.use("list_t"))),
+            ),
+        )
+    )
+    blk.append(
+        builder.let(
             "l0",
-            e.call(
-                e.fld(e.v("lt"), "at"),
-                e.rec(p("set", e.v("lset")), p("index", e.n(0)), p("under", e.v("list_t"))),
+            builder.call(
+                builder.field(builder.use("lt"), "at"),
+                builder.record(
+                    entry("set", builder.use("lset")),
+                    entry("index", builder.number(0)),
+                    entry("under", builder.use("list_t")),
+                ),
             ),
         )
     )
     if kind == FIELD:
-        func("setn", [("m", "rec_mut"), ("n", "int_t")], None, e.mb.set(e.fld(a(e, "m"), "n"), a(e, "n")))
-    func("push", [("m", "list_mut"), ("n", "int_t")], None, e.push(a(e, "m"), a(e, "n")))
-    func("geti", [("r", "int_ref")], "int_t", e.ret(a(e, "r")))
+        func(
+            "setn",
+            [("m", "rec_mut"), ("n", "int_t")],
+            None,
+            builder.module_builder.set(builder.field(argument(builder, "m"), "n"), argument(builder, "n")),
+        )
+    func(
+        "push", [("m", "list_mut"), ("n", "int_t")], None, builder.push(argument(builder, "m"), argument(builder, "n"))
+    )
+    func("geti", [("r", "int_ref")], "int_t", builder.return_(argument(builder, "r")))
     if kind == ERR_PASS:
         # a mutable borrow of an int passed: the callee's slot would be a copy
-        func("seti", [("m", "int_mut"), ("n", "int_t")], None, e.mb.set(a(e, "m"), a(e, "n")))
+        func(
+            "seti",
+            [("m", "int_mut"), ("n", "int_t")],
+            None,
+            builder.module_builder.set(argument(builder, "m"), argument(builder, "n")),
+        )
     if kind == ERR_RET:
         # a mutable borrow of an int returned: the result would be a copy
-        func("keep", [("m", "int_mut")], "int_mut", e.ret(a(e, "m")))
+        func("keep", [("m", "int_mut")], "int_mut", builder.return_(argument(builder, "m")))
     if kind == ERR_SET:
         # the record replaced through a mutable borrow of it: the caller's binding would keep the old record
-        func("setr", [("m", "rec_mut"), ("v", "rec_t")], None, e.mb.set(a(e, "m"), a(e, "v")))
+        func(
+            "setr",
+            [("m", "rec_mut"), ("v", "rec_t")],
+            None,
+            builder.module_builder.set(argument(builder, "m"), argument(builder, "v")),
+        )
     if kind == ERR_SWAP:
         # the handle replaced through a mutable borrow of it: the caller's binding would keep the old handle
         func(
             "swap",
             [("b", "blk_mut")],
             None,
-            e.seq(
-                e.let(
+            builder.sequence(
+                builder.let(
                     "nb",
-                    e.mb.as_(
-                        e.mb.as_(e.rec(p("n", e.int_of(0)), p("k", e.int_of(42))), e.lower(e.v("rec_t"))),
-                        e.lower(e.v("blk_own")),
+                    builder.module_builder.as_(
+                        builder.module_builder.as_(
+                            builder.record(entry("n", builder.int_of(0)), entry("k", builder.int_of(42))),
+                            builder.lower(builder.use("rec_t")),
+                        ),
+                        builder.lower(builder.use("blk_own")),
                     ),
                 ),
-                e.mb.set(a(e, "b"), e.call(e.fld(e.v("nb"), "move"), e.tup())),
+                builder.module_builder.set(
+                    argument(builder, "b"), builder.call(builder.field(builder.use("nb"), "move"), builder.tuple())
+                ),
             ),
         )
-    blk.append(e.finish(e.v("d")))
+    blk.append(builder.finish(builder.use("d")))
     blk.append(
-        e.ret(
-            e.rec(
-                *[p(n, e.fld(e.v(n + "_b"), "func")) for n in funcs],
+        builder.return_(
+            builder.record(
+                *[entry(n, builder.field(builder.use(n + "_b"), "func")) for n in funcs],
                 *[
-                    p(n, e.v(n))
+                    entry(n, builder.use(n))
                     for n in ["rec_t", "int_own", "rec_own", "list_own", "int_mut", "blk_own", "lown", "l0"]
                 ],
             )
         )
     )
-    top = [e.let("k", e.lower(e.seq(*blk)))]
+    top = [builder.let("k", builder.lower(builder.sequence(*blk)))]
 
     def k(name):
-        return e.fld(e.v("k"), name)
+        return builder.field(builder.use("k"), name)
 
     def log(label, value):
-        return e.call(e.mb.log(), e.cat(e.s(label + " "), e.to_str(value)))
+        return builder.call(
+            builder.module_builder.log(), builder.concatenate(builder.string(label + " "), builder.to_string(value))
+        )
 
     def rec(n, kk, owned):
-        return e.mb.as_(e.mb.as_(e.rec(p("n", e.int_of(n)), p("k", e.int_of(kk))), k("rec_t")), k(owned))
+        return builder.module_builder.as_(
+            builder.module_builder.as_(
+                builder.record(entry("n", builder.int_of(n)), entry("k", builder.int_of(kk))), k("rec_t")
+            ),
+            k(owned),
+        )
 
-    top.append(e.let("r", rec(1, 9, "rec_own")))
+    top.append(builder.let("r", rec(1, 9, "rec_own")))
     if kind == FIELD:
-        top += [e.call(k("setn"), e.rec(p("m", e.v("r")), p("n", e.int_of(5)))), log("field", e.fld(e.v("r"), "n"))]
+        top += [
+            builder.call(k("setn"), builder.record(entry("m", builder.use("r")), entry("n", builder.int_of(5)))),
+            log("field", builder.field(builder.use("r"), "n")),
+        ]
         return top
     top += [
-        e.let("l", e.mb.as_(e.list_new(e.mb.types_int(), e.int_of(1)), k("list_own"))),
-        e.call(k("push"), e.rec(p("m", e.v("l")), p("n", e.int_of(7)))),
-        log("pushed", e.fld(e.v("l"), "len")),
-        e.let("i", e.mb.as_(e.int_of(3), k("int_own"))),
-        log("shared", e.call(k("geti"), e.rec(p("r", e.v("i"))))),
+        builder.let(
+            "l",
+            builder.module_builder.as_(
+                builder.list_new(builder.module_builder.types_int(), builder.int_of(1)), k("list_own")
+            ),
+        ),
+        builder.call(k("push"), builder.record(entry("m", builder.use("l")), entry("n", builder.int_of(7)))),
+        log("pushed", builder.field(builder.use("l"), "len")),
+        builder.let("i", builder.module_builder.as_(builder.int_of(3), k("int_own"))),
+        log("shared", builder.call(k("geti"), builder.record(entry("r", builder.use("i"))))),
     ]
     if kind == ERR_BIND:
-        top += [e.let("im", e.mb.as_(e.v("i"), k("int_mut"))), e.mb.set(e.v("im"), e.int_of(2))]
+        top += [
+            builder.let("im", builder.module_builder.as_(builder.use("i"), k("int_mut"))),
+            builder.module_builder.set(builder.use("im"), builder.int_of(2)),
+        ]
     if kind == ERR_PASS:
-        top.append(e.call(k("seti"), e.rec(p("m", e.v("i")), p("n", e.int_of(7)))))
+        top.append(builder.call(k("seti"), builder.record(entry("m", builder.use("i")), entry("n", builder.int_of(7)))))
     if kind == ERR_RET:
-        top.append(e.call(k("keep"), e.rec(p("m", e.v("i")))))
+        top.append(builder.call(k("keep"), builder.record(entry("m", builder.use("i")))))
     if kind == ERR_PART:
-        top += [e.let("rm", e.mb.as_(e.fld(e.v("r"), "n"), k("int_mut"))), e.mb.set(e.v("rm"), e.int_of(2))]
+        top += [
+            builder.let("rm", builder.module_builder.as_(builder.field(builder.use("r"), "n"), k("int_mut"))),
+            builder.module_builder.set(builder.use("rm"), builder.int_of(2)),
+        ]
     if kind == ERR_SET:
         top += [
-            e.call(
+            builder.call(
                 k("setr"),
-                e.rec(p("m", e.v("r")), p("v", e.mb.as_(e.rec(p("n", e.int_of(8)), p("k", e.int_of(8))), k("rec_t")))),
+                builder.record(
+                    entry("m", builder.use("r")),
+                    entry(
+                        "v",
+                        builder.module_builder.as_(
+                            builder.record(entry("n", builder.int_of(8)), entry("k", builder.int_of(8))), k("rec_t")
+                        ),
+                    ),
+                ),
             ),
-            log("replaced", e.fld(e.v("r"), "n")),
+            log("replaced", builder.field(builder.use("r"), "n")),
         ]
     if kind == ERR_SWAP:
         top += [
-            e.let("b", rec(0, 1, "blk_own")),
-            e.call(k("swap"), e.rec(p("b", e.v("b")))),
-            log("swapped", e.fld(e.v("b"), "k")),
+            builder.let("b", rec(0, 1, "blk_own")),
+            builder.call(k("swap"), builder.record(entry("b", builder.use("b")))),
+            log("swapped", builder.field(builder.use("b"), "k")),
         ]
     top += [
-        e.let("o", e.mb.as_(e.list_new(e.mb.types_int(), e.int_of(1)), k("lown"))),
-        e.push(e.v("o"), e.int_of(6)),
-        e.let("ol", e.mb.as_(e.v("o"), k("l0"))),
-        log("level", e.call_m(e.v("ol"), "get", e.int_of(1))),
+        builder.let(
+            "o",
+            builder.module_builder.as_(
+                builder.list_new(builder.module_builder.types_int(), builder.int_of(1)), k("lown")
+            ),
+        ),
+        builder.push(builder.use("o"), builder.int_of(6)),
+        builder.let("ol", builder.module_builder.as_(builder.use("o"), k("l0"))),
+        log("level", builder.call_method(builder.use("ol"), "get", builder.int_of(1))),
     ]
     return top

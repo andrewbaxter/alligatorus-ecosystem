@@ -15,24 +15,30 @@ class _Uniq:
 UNIQ = _Uniq()
 
 
-def key_expr(e, key, staged=False):
+def key_expr(builder, key, staged=False):
     """The constant expression of the key `key`; `staged`: in code staged into a target's body, which has no
     builtins in scope (the unique is lowered in from the stage above)."""
     if key is UNIQ:
-        return e.lower(e.mb.eval_aspect_drop_dynamic_id()) if staged else e.mb.eval_aspect_drop_dynamic_id()
+        return (
+            builder.lower(builder.module_builder.eval_aspect_drop_dynamic_id())
+            if staged
+            else builder.module_builder.eval_aspect_drop_dynamic_id()
+        )
     if isinstance(key, bool):
-        return e.b(key)
+        return builder.boolean(key)
     if isinstance(key, int):
-        return e.n(key)
+        return builder.number(key)
     if isinstance(key, str):
-        return e.s(key)
+        return builder.string(key)
     if isinstance(key, Rec):
-        return e.mb.record([(key_expr(e, k, staged), key_expr(e, v, staged)) for k, v in key.pairs])
+        return builder.module_builder.record(
+            [(key_expr(builder, k, staged), key_expr(builder, v, staged)) for k, v in key.pairs]
+        )
     if isinstance(key, tuple):
-        return e.tup(*[key_expr(e, k, staged) for k in key])
+        return builder.tuple(*[key_expr(builder, k, staged) for k in key])
     raise ValueError("key_expr: not a key " + repr(key))
 
 
-def rec_of(e, pairs, staged=False):
+def rec_of(builder, pairs, staged=False):
     """A record literal of (key, value expression) pairs, the keys any keys."""
-    return e.mb.record([(key_expr(e, k, staged), v) for k, v in pairs])
+    return builder.module_builder.record([(key_expr(builder, k, staged), v) for k, v in pairs])

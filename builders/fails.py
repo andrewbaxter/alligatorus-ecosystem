@@ -20,8 +20,12 @@ FAILING_FN = "__failing_fn"
 BOUNDARY = "__as_er"
 
 
-def _is_node(x):
-    return isinstance(x, dict) and set(x.keys()) == {"id", "variant"} and isinstance(x["variant"], dict)
+def _is_node(expression):
+    return (
+        isinstance(expression, dict)
+        and set(expression.keys()) == {"id", "variant"}
+        and isinstance(expression["variant"], dict)
+    )
 
 
 def _kind(node):
@@ -59,35 +63,37 @@ class _Target:
 
 
 class Resolver:
-    def __init__(self, e):
-        self.e = e
-        self.failing = set(e.fail_types)
+    def __init__(self, builder):
+        self.builder = builder
+        self.failing = set(builder.fail_types)
         # The primitive result type of each failing function carried boxed, read back as it when unwrapped.
-        self.unbox = {n: t for n, (t, b) in e.fail_types.items() if b is not None}
+        self.unbox = {n: t for n, (t, b) in builder.fail_types.items() if b is not None}
         self.labels = 0
 
     def _errs(self, target, errs):
-        return self.e.mb.return_to(target.label, self.e.eresult_errs(target.result_type, errs))
+        return self.builder.module_builder.return_to(
+            target.label, self.builder.eresult_errors(target.result_type, errs)
+        )
 
     def _unwrap(self, target, call):
-        e = self.e
-        return e.match_er(call, "__fr", e.v("__fr"), self._errs(target, e.v("__fr")))
+        builder = self.builder
+        return builder.match_eresult(call, "__fr", builder.use("__fr"), self._errs(target, builder.use("__fr")))
 
     def _fresh(self):
         self.labels += 1
         return "__er" + str(self.labels)
 
-    def walk(self, x, target, top=False):
+    def walk(self, expression, target, top=False):
         """`x` with its failures resolved against `target` (None outside any failing function or boundary); `top`:
         `x` is in the top block of a failing function, where an unlabeled return returns from the function."""
-        if isinstance(x, list):
-            return [self.walk(i, target, top) for i in x]
-        if not _is_node(x):
-            if isinstance(x, dict):
-                return {k: self.walk(v, target, top) for k, v in x.items()}
-            return x
-        kind, v = _kind(x)
-        e = self.e
+        if isinstance(expression, list):
+            return [self.walk(i, target, top) for i in expression]
+        if not _is_node(expression):
+            if isinstance(expression, dict):
+                return {k: self.walk(v, target, top) for k, v in expression.items()}
+            return expression
+        kind, v = _kind(expression)
+        builder = self.builder
         if kind == FAIL:
             if target is None:
                 raise AssertionError("builders: a failure outside any failing host function or result boundary")
@@ -97,30 +103,30 @@ class Resolver:
         if kind == BOUNDARY:
             return self._boundary(v["expr"], v["result_type"], target)
         if kind == "stage":
-            return {"id": x["id"], "variant": {"stage": self.walk(v, None)}}
+            return {"id": expression["id"], "variant": {"stage": self.walk(v, None)}}
         if kind == "return" and target is not None and target.fn:
             label = v["label"]
             to_fn = label == {"some": "m"} or (label == {"none": None} and top)
             if to_fn and "some" in v["value"]:
                 returned = self.walk(v["value"]["some"], target)
                 if target.value_type is not None:
-                    returned = e.mb.as_(returned, target.result_type)
-                value = e.eresult_ok(target.result_type, returned)
-                return {"id": x["id"], "variant": {"return": {"label": label, "value": {"some": value}}}}
-        if kind == "call" and target is not None and _called_name(x) in self.failing:
-            name = _called_name(x)
-            unwrapped = self._unwrap(target, self._call(x, target))
+                    returned = builder.module_builder.as_(returned, target.result_type)
+                value = builder.eresult_ok(target.result_type, returned)
+                return {"id": expression["id"], "variant": {"return": {"label": label, "value": {"some": value}}}}
+        if kind == "call" and target is not None and _called_name(expression) in self.failing:
+            name = _called_name(expression)
+            unwrapped = self._unwrap(target, self._call(expression, target))
             if name in self.unbox:
-                return e.mb.as_(unwrapped, e.lower(self.unbox[name]))
+                return builder.module_builder.as_(unwrapped, builder.lower(self.unbox[name]))
             return unwrapped
         # A return inside a nested block returns to that block, not from the function.
         inner_top = top and kind not in ("seq", "labeled")
-        return {"id": x["id"], "variant": {kind: self.walk(v, target, inner_top)}}
+        return {"id": expression["id"], "variant": {kind: self.walk(v, target, inner_top)}}
 
-    def _call(self, x, target):
+    def _call(self, expression, target):
         """The call `x` with its argument resolved."""
-        v = _kind(x)[1]
-        return {"id": x["id"], "variant": {"call": {"func": v["func"], "arg": self.walk(v["arg"], target)}}}
+        v = _kind(expression)[1]
+        return {"id": expression["id"], "variant": {"call": {"func": v["func"], "arg": self.walk(v["arg"], target)}}}
 
     def _fn_body(self, body_, target):
         from .target_mb import returns_to
@@ -135,18 +141,20 @@ class Resolver:
         stmts = [self.walk(s, target, top=True) for s in _kind(seq_node)[1]]
         resolved = {"id": seq_node["id"], "variant": {"seq": stmts}}
         if returns_to(resolved, "m"):
-            return self.e.mb.labeled("m", resolved)
+            return self.builder.module_builder.labeled("m", resolved)
         return resolved
 
     def _boundary(self, expr, result_type, target):
-        e = self.e
+        builder = self.builder
         if _called_name(expr) in self.failing:
             # A failing call kept as the result it is.
             return self._call(expr, target)
         label = self._fresh()
         body_ = self.walk(expr, _Target(label, result_type, False))
-        return e.mb.labeled(label, e.seq(e.mb.return_to(label, e.eresult_ok(result_type, body_))))
+        return builder.module_builder.labeled(
+            label, builder.sequence(builder.module_builder.return_to(label, builder.eresult_ok(result_type, body_)))
+        )
 
 
-def resolve(e, exprs):
-    return Resolver(e).walk(exprs, None)
+def resolve(builder, exprs):
+    return Resolver(builder).walk(exprs, None)

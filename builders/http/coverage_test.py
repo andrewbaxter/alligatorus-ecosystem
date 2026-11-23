@@ -6,9 +6,17 @@ from ..llvm.app import coverage_app
 from . import http
 
 
-def module(e):
+def module(builder):
     return coverage_app(
-        e,
+        builder,
         [("http", http.FILE)],
-        [("h", e.call(e.fld(e.v("http"), "lib"), e.call(e.fld(e.v("http"), "setup"), e.tup())))],
+        [
+            (
+                "h",
+                builder.call(
+                    builder.field(builder.use("http"), "lib"),
+                    builder.call(builder.field(builder.use("http"), "setup"), builder.tuple()),
+                ),
+            )
+        ],
     )

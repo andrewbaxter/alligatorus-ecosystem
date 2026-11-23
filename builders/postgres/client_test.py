@@ -8,7 +8,7 @@ two fields, its one row of two columns, its tag); closing; a cleartext password 
 `server` with SQLSTATE 28P01."""
 
 from ..llvm.app import AppTest
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import client
 
 TEXTS = [
@@ -30,106 +30,140 @@ SYNTAX_ERROR = "42601"
 INVALID_PASSWORD = "28P01"
 
 
-def module(e):
-    mb = e.mb
-    app = AppTest(e)
+def module(builder):
+    mb = builder.module_builder
+    app = AppTest(builder)
     for prim in ["u8", "i1"]:
         app.prim(prim)
     for name, text in TEXTS:
-        app.let(name, e.call(e.fld(e.v("llvm"), "cstr_dep"), e.rec(p("name", e.s(name)), p("text", e.s(text)))))
+        app.let(
+            name,
+            builder.call(
+                builder.field(builder.use("llvm"), "cstr_dep"),
+                builder.record(entry("name", builder.string(name)), entry("text", builder.string(text))),
+            ),
+        )
     check = app.lower()
     top = app.top
     lo = app.lo
-    top.append(e.let("pg_lib", e.import_local("postgres", client.FILE)))
+    top.append(builder.let("pg_lib", builder.import_local("postgres", client.FILE)))
     top.append(
-        e.let(
+        builder.let(
             "pg",
-            e.call(e.fld(e.v("pg_lib"), "client"), e.call(e.fld(e.v("pg_lib"), "setup"), e.tup())),
+            builder.call(
+                builder.field(builder.use("pg_lib"), "client"),
+                builder.call(builder.field(builder.use("pg_lib"), "setup"), builder.tuple()),
+            ),
         )
     )
 
     def pg(name):
-        return e.lower(e.fld(e.v("pg"), name))
+        return builder.lower(builder.field(builder.use("pg"), name))
 
     def text(name):
-        return mb.as_(e.call(lo(name), e.tup()), pg("bytes_of"))
+        return mb.as_(builder.call(lo(name), builder.tuple()), pg("bytes_of"))
 
     def call(name, *args):
-        return e.call(pg(name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(pg(name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def true():
-        return mb.as_(e.b(True), lo("t_i1"))
+        return mb.as_(builder.boolean(True), lo("t_i1"))
 
     def false():
-        return mb.as_(e.b(False), lo("t_i1"))
+        return mb.as_(builder.boolean(False), lo("t_i1"))
 
     def u8(n):
-        return mb.as_(e.n(n), lo("t_u8"))
+        return mb.as_(builder.number(n), lo("t_u8"))
 
     def same(v, data):
         """Whether the byte vec expression `v` holds `data` (bytes or text)."""
         data = data.encode() if isinstance(data, str) else data
-        cond = e.eq(e.fld(v, "len"), e.n(len(data)))
+        cond = builder.equal(builder.field(v, "len"), builder.number(len(data)))
         for i, b in enumerate(data):
-            cond = e.if_else(cond, e.eq(e.call(e.fld(v, "at"), e.n(i)), e.n(b)), false())
+            cond = builder.if_else(
+                cond, builder.equal(builder.call(builder.field(v, "at"), builder.number(i)), builder.number(b)), false()
+            )
         return cond
 
     def col(r, row, i):
         """Column `i` of row `row` of the result binding `r` (a `Column`, in place)."""
-        return e.call(e.fld(e.fld(e.call(e.fld(e.fld(e.v(r), "rows"), "at"), e.n(row)), "columns"), "at"), e.n(i))
+        return builder.call(
+            builder.field(
+                builder.field(
+                    builder.call(builder.field(builder.field(builder.use(r), "rows"), "at"), builder.number(row)),
+                    "columns",
+                ),
+                "at",
+            ),
+            builder.number(i),
+        )
 
     def col_is(r, row, i, data):
-        return e.match_of(col(r, row, i), "__p", None, ("null", false()), ("value", same(e.v("__p"), data)))
+        return builder.match_of(
+            col(r, row, i), "__p", None, ("null", false()), ("value", same(builder.use("__p"), data))
+        )
 
     def col_null(r, row, i):
-        return e.match_of(col(r, row, i), "__p", None, ("null", true()), ("value", false()))
+        return builder.match_of(col(r, row, i), "__p", None, ("null", true()), ("value", false()))
 
     def len_is(v, n):
-        return e.eq(e.fld(v, "len"), e.n(n))
+        return builder.equal(builder.field(v, "len"), builder.number(n))
 
     def server_error(ok, body, sqlstate):
         """Statements: `body` must throw `server` whose field 'C' is `sqlstate`; `ok` (an i1 binding) says so. The
         fields are moved out of the error and read by popping them (an element holding a struct cannot be bound in
         place)."""
-        fields = e.v("__f")
+        fields = builder.use("__f")
         return [
-            e.let(ok, false()),
+            builder.let(ok, false()),
             mb.try_catch_finally(
                 body,
                 (
                     "__err",
                     pg("error"),
-                    e.match_of(
-                        e.call(e.fld(e.v("__err"), "move"), e.tup()),
+                    builder.match_of(
+                        builder.call(builder.field(builder.use("__err"), "move"), builder.tuple()),
                         "__p",
-                        e.seq(),
+                        builder.sequence(),
                         (
                             "server",
-                            e.seq(
-                                e.let("__f", e.call(e.fld(e.fld(e.v("__p"), "fields"), "move"), e.tup())),
+                            builder.sequence(
+                                builder.let(
+                                    "__f",
+                                    builder.call(
+                                        builder.field(builder.field(builder.use("__p"), "fields"), "move"),
+                                        builder.tuple(),
+                                    ),
+                                ),
                                 mb.labeled(
                                     "__pop",
-                                    e.foreach(
+                                    builder.foreach(
                                         app.loop(),
                                         "_",
-                                        e.match_of(
-                                            e.call(e.fld(fields, "pop"), e.tup()),
+                                        builder.match_of(
+                                            builder.call(builder.field(fields, "pop"), builder.tuple()),
                                             "__o",
                                             None,
                                             ("none", mb.return_label("__pop")),
                                             (
                                                 "some",
-                                                e.match_of(
-                                                    e.v("__o"),
+                                                builder.match_of(
+                                                    builder.use("__o"),
                                                     "__fv",
                                                     None,
-                                                    ("end", e.seq()),
+                                                    ("end", builder.sequence()),
                                                     (
                                                         "field",
-                                                        e.if_only(
-                                                            e.eq(e.fld(e.v("__fv"), "code"), u8(ord("C"))),
+                                                        builder.if_only(
+                                                            builder.equal(
+                                                                builder.field(builder.use("__fv"), "code"), u8(ord("C"))
+                                                            ),
                                                             mb.set(
-                                                                e.v(ok), same(e.fld(e.v("__fv"), "value"), sqlstate)
+                                                                builder.use(ok),
+                                                                same(
+                                                                    builder.field(builder.use("__fv"), "value"),
+                                                                    sqlstate,
+                                                                ),
                                                             ),
                                                         ),
                                                     ),
@@ -149,54 +183,94 @@ def module(e):
     def guarded(body_):
         """`body_` (statements binding what they use: a connection moved by `close` must not outlive the try), an
         `error` thrown out of it a failed check."""
-        return mb.try_catch_finally(e.seq(body_, e.seq()), ("__e", pg("error"), e.seq(check(false()), e.seq())), None)
+        return mb.try_catch_finally(
+            builder.sequence(body_, builder.sequence()),
+            ("__e", pg("error"), builder.sequence(check(false()), builder.sequence())),
+            None,
+        )
 
-    trusted = e.seq(
-        e.let("c", call("connect", text("s_path"), text("s_user"), text("s_db"), text("s_empty"))),
-        e.let("r1", call("query", e.v("c"), text("s_q1"))),
-        check(len_is(e.fld(e.v("r1"), "fields"), 3)),
-        check(same(e.fld(e.call(e.fld(e.fld(e.v("r1"), "fields"), "at"), e.n(1)), "name"), "two")),
-        check(len_is(e.fld(e.v("r1"), "rows"), 1)),
-        check(len_is(e.fld(e.call(e.fld(e.fld(e.v("r1"), "rows"), "at"), e.n(0)), "columns"), 3)),
+    trusted = builder.sequence(
+        builder.let("c", call("connect", text("s_path"), text("s_user"), text("s_db"), text("s_empty"))),
+        builder.let("r1", call("query", builder.use("c"), text("s_q1"))),
+        check(len_is(builder.field(builder.use("r1"), "fields"), 3)),
+        check(
+            same(
+                builder.field(
+                    builder.call(builder.field(builder.field(builder.use("r1"), "fields"), "at"), builder.number(1)),
+                    "name",
+                ),
+                "two",
+            )
+        ),
+        check(len_is(builder.field(builder.use("r1"), "rows"), 1)),
+        check(
+            len_is(
+                builder.field(
+                    builder.call(builder.field(builder.field(builder.use("r1"), "rows"), "at"), builder.number(0)),
+                    "columns",
+                ),
+                3,
+            )
+        ),
         check(col_is("r1", 0, 0, "1")),
         check(col_null("r1", 0, 1)),
         check(col_is("r1", 0, 2, "hé")),
-        check(same(e.fld(e.v("r1"), "tag"), "SELECT 1")),
-        e.let("r2", call("query", e.v("c"), text("s_q2"))),
-        check(same(e.fld(e.v("r2"), "tag"), "INSERT 0 2")),
-        check(len_is(e.fld(e.v("r2"), "fields"), 0)),
-        check(len_is(e.fld(e.v("r2"), "rows"), 0)),
-        e.let("r3", call("query", e.v("c"), text("s_q3"))),
-        check(len_is(e.fld(e.v("r3"), "rows"), 2)),
+        check(same(builder.field(builder.use("r1"), "tag"), "SELECT 1")),
+        builder.let("r2", call("query", builder.use("c"), text("s_q2"))),
+        check(same(builder.field(builder.use("r2"), "tag"), "INSERT 0 2")),
+        check(len_is(builder.field(builder.use("r2"), "fields"), 0)),
+        check(len_is(builder.field(builder.use("r2"), "rows"), 0)),
+        builder.let("r3", call("query", builder.use("c"), text("s_q3"))),
+        check(len_is(builder.field(builder.use("r3"), "rows"), 2)),
         check(col_is("r3", 1, 0, "2")),
         check(col_is("r3", 1, 1, "y")),
-        *server_error("syntax", e.seq(e.let("__r4", call("query", e.v("c"), text("s_q4")))), SYNTAX_ERROR),
-        check(e.v("syntax")),
-        e.let("r5", call("query", e.v("c"), text("s_q5"))),
+        *server_error(
+            "syntax", builder.sequence(builder.let("__r4", call("query", builder.use("c"), text("s_q4")))), SYNTAX_ERROR
+        ),
+        check(builder.use("syntax")),
+        builder.let("r5", call("query", builder.use("c"), text("s_q5"))),
         check(col_is("r5", 0, 0, "2")),
-        e.let("r7", call("query", e.v("c"), text("s_q6"))),
-        check(len_is(e.fld(e.v("r7"), "fields"), 2)),
-        check(same(e.fld(e.call(e.fld(e.fld(e.v("r7"), "fields"), "at"), e.n(1)), "name"), "c")),
-        check(len_is(e.fld(e.v("r7"), "rows"), 1)),
-        check(len_is(e.fld(e.call(e.fld(e.fld(e.v("r7"), "rows"), "at"), e.n(0)), "columns"), 2)),
+        builder.let("r7", call("query", builder.use("c"), text("s_q6"))),
+        check(len_is(builder.field(builder.use("r7"), "fields"), 2)),
+        check(
+            same(
+                builder.field(
+                    builder.call(builder.field(builder.field(builder.use("r7"), "fields"), "at"), builder.number(1)),
+                    "name",
+                ),
+                "c",
+            )
+        ),
+        check(len_is(builder.field(builder.use("r7"), "rows"), 1)),
+        check(
+            len_is(
+                builder.field(
+                    builder.call(builder.field(builder.field(builder.use("r7"), "rows"), "at"), builder.number(0)),
+                    "columns",
+                ),
+                2,
+            )
+        ),
         check(col_is("r7", 0, 0, "2")),
         check(col_is("r7", 0, 1, "3")),
-        check(same(e.fld(e.v("r7"), "tag"), "SELECT 1")),
-        call("close", e.v("c")),
+        check(same(builder.field(builder.use("r7"), "tag"), "SELECT 1")),
+        call("close", builder.use("c")),
     )
-    password = e.seq(
-        e.let("c2", call("connect", text("s_path"), text("s_pwuser"), text("s_db"), text("s_secret"))),
-        e.let("r6", call("query", e.v("c2"), text("s_q5"))),
-        check(len_is(e.fld(e.v("r6"), "rows"), 1)),
-        call("close", e.v("c2")),
+    password = builder.sequence(
+        builder.let("c2", call("connect", text("s_path"), text("s_pwuser"), text("s_db"), text("s_secret"))),
+        builder.let("r6", call("query", builder.use("c2"), text("s_q5"))),
+        check(len_is(builder.field(builder.use("r6"), "rows"), 1)),
+        call("close", builder.use("c2")),
     )
-    wrong = e.seq(
+    wrong = builder.sequence(
         *server_error(
             "password",
-            e.seq(e.let("__c3", call("connect", text("s_path"), text("s_pwuser"), text("s_db"), text("s_wrong")))),
+            builder.sequence(
+                builder.let("__c3", call("connect", text("s_path"), text("s_pwuser"), text("s_db"), text("s_wrong")))
+            ),
             INVALID_PASSWORD,
         ),
-        check(e.v("password")),
+        check(builder.use("password")),
     )
     # `wrong` is one expected-error try and a check: nothing in it throws past a catch, so it is not guarded
     return app.finish([guarded(trusted), guarded(password), wrong])

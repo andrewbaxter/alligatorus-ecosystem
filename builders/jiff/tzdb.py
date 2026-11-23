@@ -115,8 +115,9 @@ def time_zone_database_get(c):
         return c.eq(c.call("tzdb_cmp_ignore_ascii_case", c.text_k(text), c.p("name")), c.k(0, "i8"))
 
     def found(i):
-        zone = c.e.call(
-            c.op("f_time_zone_tzif"), c.e.tup(c.call("tzdb_name", c.v("db"), i()), c.call("tzdb_tzif", c.v("db"), i()))
+        zone = c.builder.call(
+            c.op("f_time_zone_tzif"),
+            c.builder.tuple(c.call("tzdb_name", c.v("db"), i()), c.call("tzdb_tzif", c.v("db"), i())),
         )
         return c.match(zone, [("ok", c.ret(c.v("tz"))), ("err", c.fail("tz_db_failed_time_zone"))], bind="tz")
 

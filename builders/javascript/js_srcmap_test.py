@@ -4,58 +4,63 @@ must chain each expanded statement to the call that produced it (tests/javascrip
 
 from .. import target_mb as tm
 
-from ..target_mb import body, const_eval_in, const_fn, loc, xx
+from ..target_mb import body, const_eval_in, const_function, loc, xx
 
 
-def _bytes_t(e):
-    return e.call(e.mb.types_array(), e.mb.types_byte())
+def _bytes_t(builder):
+    return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _utf8(e, text):
-    return e.call(e.mb.eval_str_utf8(), text)
+def _utf8(builder, text):
+    return builder.call(builder.module_builder.eval_str_utf8(), text)
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
+    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
     # `twice(())` expands to two calls of the caller's `f`: both statements' frames have the call as their parent.
-    const_fn(
-        e,
+    const_function(
+        builder,
         top,
         "twice_b",
         "twice",
         body(
-            e,
-            e.ret(
+            builder,
+            builder.return_(
                 const_eval_in(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.stage(e.seq(e.call(e.v("f"), e.s("a")), e.call(e.v("f"), e.s("b")))),
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(
+                        builder.sequence(
+                            builder.call(builder.use("f"), builder.string("a")),
+                            builder.call(builder.use("f"), builder.string("b")),
+                        )
+                    ),
                 )
             ),
         ),
     )
-    top.append(e.finish(e.v("d")))
-    top.append(e.let("twice", e.fld(e.v("twice_b"), "func")))
-    top.append(e.let("m", e.call(e.fld(e.v("js"), "new"), e.tup())))
+    top.append(builder.finish(builder.use("d")))
+    top.append(builder.let("twice", builder.field(builder.use("twice_b"), "func")))
+    top.append(builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
     # the global `f` is a declaration (a host value), lowered into the body that calls it
     top.append(
-        e.let(
+        builder.let(
             "f",
-            e.call(
-                e.fld(e.v("js"), "global_fn"),
-                e.rec(
-                    e.p("name", e.s("f")),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("js"), "global_fn"),
+                builder.record(
+                    builder.entry("name", builder.string("f")),
+                    builder.entry(
                         "ty",
-                        e.call(
-                            e.fld(e.v("js"), "fn"),
-                            e.rec(
-                                e.p("params", e.tup(e.fld(e.v("js"), "string"))),
-                                e.p("ret", e.fld(e.v("js"), "void")),
+                        builder.call(
+                            builder.field(builder.use("js"), "fn"),
+                            builder.record(
+                                builder.entry("params", builder.tuple(builder.field(builder.use("js"), "string"))),
+                                builder.entry("ret", builder.field(builder.use("js"), "void")),
                             ),
                         ),
                     ),
@@ -65,46 +70,51 @@ def module(e):
     )
     top.append(
         tm.module_must(
-            e,
-            e.call_m(
-                e.v("m"),
+            builder,
+            builder.call_method(
+                builder.use("m"),
                 "run",
-                e.stage(
-                    e.seq(
+                builder.stage(
+                    builder.sequence(
                         # the declaration lowered: the place `twice`'s expansion calls as `f`
-                        e.let("f", e.lower(e.v("f"))),
-                        e.call(e.v("f"), e.s("direct")),
-                        e.call(e.lower(e.v("twice")), e.tup()),
+                        builder.let("f", builder.lower(builder.use("f"))),
+                        builder.call(builder.use("f"), builder.string("direct")),
+                        builder.call(builder.lower(builder.use("twice")), builder.tuple()),
                     )
                 ),
             ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                ),
+            ),
         )
     )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("dir"),
-                e.map_new(
-                    e.mb.types_string(),
-                    _bytes_t(e),
-                    e.p(
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("dir"),
+                builder.map_new(
+                    builder.module_builder.types_string(),
+                    _bytes_t(builder),
+                    builder.entry(
                         "main.js",
                         _utf8(
-                            e,
-                            e.cat(
-                                e.fld(e.v("out"), "js"),
-                                e.s("//# sourceMappingURL=main.js.map\n"),
+                            builder,
+                            builder.concatenate(
+                                builder.field(builder.use("out"), "js"),
+                                builder.string("//# sourceMappingURL=main.js.map\n"),
                             ),
                         ),
                     ),
-                    e.p("main.js.map", _utf8(e, e.fld(e.v("out"), "map"))),
-                    e.p("frames.json", _utf8(e, e.fld(e.v("out"), "frames"))),
+                    builder.entry("main.js.map", _utf8(builder, builder.field(builder.use("out"), "map"))),
+                    builder.entry("frames.json", _utf8(builder, builder.field(builder.use("out"), "frames"))),
                 ),
             )
         )

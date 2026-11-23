@@ -9,7 +9,7 @@ document prints `json error <code>` and `main` returns 1 (what it holds dropped)
 from .. import target_mb as tm
 
 from ..root_mode import APP, platform_let, root_mode_finish
-from ..target_mb import lib_func_dep
+from ..target_mb import library_function_dependency
 
 ERROR_TEXT = "json error "
 PIECES = [
@@ -26,62 +26,79 @@ PIECES = [
 ]
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def _json_lets(e, top, lib_file, read, write):
+def _json_lets(builder, top, lib_file, read, write):
     """The parser over `read` and the writer over `write` (both with a plain pointer argument), as top-level values
     the body lowers: `jp_<new|next>` and `jw_<new|piece>`."""
-    top.append(e.let("json", e.import_local("json", lib_file)))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
+    top.append(builder.let("json", builder.import_local("json", lib_file)))
     top.append(
-        e.let(
+        builder.let(
+            "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
+        )
+    )
+    top.append(
+        builder.let(
             "jp",
-            e.call(
-                e.fld(e.v("json"), "parser"),
-                e.rec(e.p("name", e.s(read)), e.p("read", e.v(read)), e.p("ctx", e.v("t_pv"))),
+            builder.call(
+                builder.field(builder.use("json"), "parser"),
+                builder.record(
+                    builder.entry("name", builder.string(read)),
+                    builder.entry("read", builder.use(read)),
+                    builder.entry("ctx", builder.use("t_pv")),
+                ),
             ),
         )
     )
     for f in ["new", "next"]:
-        top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
+        top.append(builder.let("jp_" + f, builder.field(builder.use("jp"), f)))
     top.append(
-        e.let(
+        builder.let(
             "jw",
-            e.call(
-                e.fld(e.v("json"), "writer"),
-                e.rec(e.p("name", e.s(write)), e.p("write", e.v(write)), e.p("ctx", e.v("t_pv"))),
+            builder.call(
+                builder.field(builder.use("json"), "writer"),
+                builder.record(
+                    builder.entry("name", builder.string(write)),
+                    builder.entry("write", builder.use(write)),
+                    builder.entry("ctx", builder.use("t_pv")),
+                ),
             ),
         )
     )
     for f in ["new"] + PIECES:
-        top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
+        top.append(builder.let("jw_" + f, builder.field(builder.use("jw"), f)))
 
 
-def _echo(e, null, on_error, write_byte):
+def _echo(builder, null, on_error, write_byte):
     """The parse loop: every event of the document into the writer; `on_error(code)` reports and leaves `main`."""
 
     def piece(name, *args):
-        return e.p(name, e.call(_lo(e, "jw_" + name), e.tup(e.v("w"), *args) if args else e.v("w")))
+        return builder.entry(
+            name,
+            builder.call(
+                _lo(builder, "jw_" + name), builder.tuple(builder.use("w"), *args) if args else builder.use("w")
+            ),
+        )
 
-    return e.seq(
-        e.let("p", e.call(_lo(e, "jp_new"), null)),
-        e.let("w", e.call(_lo(e, "jw_new"), null)),
-        e.mb.labeled(
+    return builder.sequence(
+        builder.let("p", builder.call(_lo(builder, "jp_new"), null)),
+        builder.let("w", builder.call(_lo(builder, "jw_new"), null)),
+        builder.module_builder.labeled(
             "doc",
-            e.mb.loop(
-                e.match_of(
-                    e.call(_lo(e, "jp_next"), e.v("p")),
+            builder.module_builder.loop(
+                builder.match_of(
+                    builder.call(_lo(builder, "jp_next"), builder.use("p")),
                     "ev",
                     None,
-                    e.p("end", e.mb.return_label("doc")),
-                    e.p("error", on_error(e.v("ev"))),
+                    builder.entry("end", builder.module_builder.return_label("doc")),
+                    builder.entry("error", on_error(builder.use("ev"))),
                     piece("null"),
-                    piece("bool", e.v("ev")),
-                    piece("number", e.v("ev")),
-                    piece("string", e.v("ev")),
-                    piece("key", e.v("ev")),
+                    piece("bool", builder.use("ev")),
+                    piece("number", builder.use("ev")),
+                    piece("string", builder.use("ev")),
+                    piece("key", builder.use("ev")),
                     piece("object_begin"),
                     piece("object_end"),
                     piece("array_begin"),
@@ -89,91 +106,102 @@ def _echo(e, null, on_error, write_byte):
                 )
             ),
         ),
-        write_byte(e.n(ord("\n"))),
+        write_byte(builder.number(ord("\n"))),
     )
 
 
-def _error_report(e, null, write_byte, code):
+def _error_report(builder, null, write_byte, code):
     """`json error <code>` on its own line, through a fresh writer for the digits."""
-    return e.seq(
-        *[write_byte(e.n(ord(ch))) for ch in ERROR_TEXT],
-        e.seq(
-            e.let("w2", e.call(_lo(e, "jw_new"), null)),
-            e.call(_lo(e, "jw_int"), e.tup(e.v("w2"), code)),
+    return builder.sequence(
+        *[write_byte(builder.number(ord(ch))) for ch in ERROR_TEXT],
+        builder.sequence(
+            builder.let("w2", builder.call(_lo(builder, "jw_new"), null)),
+            builder.call(_lo(builder, "jw_int"), builder.tuple(builder.use("w2"), code)),
         ),
-        write_byte(e.n(ord("\n"))),
+        write_byte(builder.number(ord("\n"))),
     )
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     # The module, the reader and sink dependencies (typed by the library's contract) and the entry point's type.
     setup = []
-    setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    setup.append(e.let("json", e.import_local("json", "json-llvm.atz")))
-    setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
-    setup.append(e.let("main_fn_t", tm.lib_fn_t(e, "llvm", [], "t_i32")))
-    setup.append(e.let("null", e.call_m(e.v("ll"), "null", e.tup())))
-    setup.append(e.let("read_t", e.fld(e.v("json"), "read_t")))
-    setup.append(e.let("write_t", e.fld(e.v("json"), "write_t")))
-    lib_func_dep(
-        e,
+    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("json", builder.import_local("json", "json-llvm.atz")))
+    setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
+    setup.append(builder.let("main_fn_t", tm.library_function_type(builder, "llvm", [], "t_i32")))
+    setup.append(builder.let("null", builder.call_method(builder.use("ll"), "null", builder.tuple())))
+    setup.append(builder.let("read_t", builder.field(builder.use("json"), "read_t")))
+    setup.append(builder.let("write_t", builder.field(builder.use("json"), "write_t")))
+    library_function_dependency(
+        builder,
         setup,
         "llvm",
         "stdin_read",
         ["ctx"],
-        e.v("read_t"),
-        e.seq(e.ret(e.call(e.lower(e.fld(e.v("c"), "getchar")), e.tup()))),
+        builder.use("read_t"),
+        builder.sequence(
+            builder.return_(builder.call(builder.lower(builder.field(builder.use("c"), "getchar")), builder.tuple()))
+        ),
     )
-    lib_func_dep(
-        e,
+    library_function_dependency(
+        builder,
         setup,
         "llvm",
         "stdout_write",
         ["ctx", "b"],
-        e.v("write_t"),
-        e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), e.v("b")), e.seq()),
+        builder.use("write_t"),
+        builder.sequence(
+            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), builder.use("b")),
+            builder.sequence(),
+        ),
     )
     top = setup
-    _json_lets(e, top, "json-llvm.atz", "stdin_read", "stdout_write")
+    _json_lets(builder, top, "json-llvm.atz", "stdin_read", "stdout_write")
 
     def write_byte(b):
-        return e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), b), e.seq())
+        return builder.sequence(
+            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), b), builder.sequence()
+        )
 
     def on_error(code):
-        return e.seq(
-            _error_report(e, _lo(e, "null"), write_byte, code),
-            e.mb.return_to("main", status(1)),
+        return builder.sequence(
+            _error_report(builder, _lo(builder, "null"), write_byte, code),
+            builder.module_builder.return_to("main", status(1)),
         )
 
     def status(n):
         """The exit status `n` as `main`'s i32."""
-        return e.mb.as_(e.n(n), _lo(e, "t_i32"))
+        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
 
-    body = e.seq(
-        e.let(
+    body = builder.sequence(
+        builder.let(
             "main_status",
-            e.mb.labeled(
-                "main", e.seq(_echo(e, _lo(e, "null"), on_error, write_byte), e.mb.return_to("main", status(0)))
+            builder.module_builder.labeled(
+                "main",
+                builder.sequence(
+                    _echo(builder, _lo(builder, "null"), on_error, write_byte),
+                    builder.module_builder.return_to("main", status(0)),
+                ),
             ),
         ),
-        e.ret(e.v("main_status")),
+        builder.return_(builder.use("main_status")),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
     return top

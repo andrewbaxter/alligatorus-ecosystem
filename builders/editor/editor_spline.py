@@ -40,7 +40,7 @@ the active channel is drawn every 4 mm, faded.
 does). `ed_draw(ed, cv, alpha)`."""
 
 from ..collections import closure as closure_lib
-from ..eco_mb import p
+from ..eco_mb import entry
 from .component import (
     white,
     constant,
@@ -152,13 +152,13 @@ EXPORTS = [
 ]
 
 
-def module(e):
-    k = component.StateKit(e, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
+def module(builder):
+    k = component.StateKit(builder, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     imports(
-        e,
+        builder,
         x,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
@@ -179,23 +179,23 @@ def module(e):
         ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),
     )
-    use(e, x, "types", editor_types.EXPORTS)
+    use(builder, x, "types", editor_types.EXPORTS)
     # the selection: a stroke id and a node index, none when nothing is selected
     x.append(
-        e.let(
+        builder.let(
             "sel_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(p("stroke", e.v("t_i32")), p("node", e.v("t_usize"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(entry("stroke", builder.use("t_i32")), entry("node", builder.use("t_usize"))),
             ),
         )
     )
-    x.append(e.let("sel_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("sel_t"))))
+    x.append(builder.let("sel_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("sel_t"))))
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(e.let("sel_opt_" + f, e.fld(e.v("sel_opt_r"), g)))
-    use(e, x, "ui", UI_TYPES)
+        x.append(builder.let("sel_opt_" + f, builder.field(builder.use("sel_opt_r"), g)))
+    use(builder, x, "ui", UI_TYPES)
     use(
-        e,
+        builder,
         x,
         "canvas",
         [
@@ -206,37 +206,41 @@ def module(e):
             "rect_opt_none",
         ],
     )
-    use(e, x, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
-    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
-    use(e, x, "spline", SPLINE_TYPES)
-    enum(e, x, "chk", KINDS)
-    enum(e, x, "dragkind", DRAG_KINDS)
+    use(builder, x, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
+    use(builder, x, "state", ["st_t", "st_sref", "sec_t"])
+    use(builder, x, "spline", SPLINE_TYPES)
+    enum(builder, x, "chk", KINDS)
+    enum(builder, x, "dragkind", DRAG_KINDS)
     # a drag under way: what it moves, where it started, whether it moved past the tolerance, and whether it began on
     # the already selected node (a click there cycles the channel)
     x.append(
-        e.let(
+        builder.let(
             "dragging_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(*[p(f, e.v(t)) for f, t in DRAGGING_FIELDS]),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(*[entry(f, builder.use(t)) for f, t in DRAGGING_FIELDS]),
             ),
         )
     )
-    x.append(e.let("drag_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("dragging_t"))))
+    x.append(
+        builder.let("drag_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("dragging_t")))
+    )
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(e.let("drag_opt_" + f, e.fld(e.v("drag_opt_r"), g)))
+        x.append(builder.let("drag_opt_" + f, builder.field(builder.use("drag_opt_r"), g)))
     for pre, iface in HANDLES:
-        x.append(e.let("h_" + pre, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
+        x.append(
+            builder.let("h_" + pre, builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(iface)))
+        )
         for f in ["raw", "ref"]:
-            x.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), f)))
+            x.append(builder.let(pre + "_" + f, builder.field(builder.use("h_" + pre), f)))
     record(
-        e,
+        builder,
         x,
         "chd",
         [("kind", "chk_t"), ("slot", "t_usize"), ("scale", "t_f64"), ("name", "str_t")],
     )
     record(
-        e,
+        builder,
         x,
         "eff",
         [
@@ -247,11 +251,11 @@ def module(e):
             ("segs", "segs_t"),
         ],
     )
-    vec(e, x, "chds", "chd_t")
-    vec(e, x, "effs", "eff_t", lib="idmap")
+    vec(builder, x, "chds", "chd_t")
+    vec(builder, x, "effs", "eff_t", lib="idmap")
     # the controls' elements (the state's: what the handlers read)
     component.shared_record(
-        e,
+        builder,
         x,
         "ed",
         [
@@ -271,11 +275,11 @@ def module(e):
     )
     # the editor's callable, shared apart from the state: a control's closure calls it with the state released
     # (the editor then reads the layer again)
-    component.shared_cell(e, x, "chg", "ev_cb_t")
+    component.shared_cell(builder, x, "chg", "ev_cb_t")
     # the component: the controls (dropped first, in order: the geometry and interpolation selects, the reset
     # button), the state's owner and the editor's callable
     record(
-        e,
+        builder,
         x,
         "edc",
         [
@@ -288,27 +292,31 @@ def module(e):
     )
     # the controls as `ed_new` makes them under the state's writer
     x.append(
-        e.let(
+        builder.let(
             "edctl_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(p("geom_l", e.v("listener_t")), p("interp_l", e.v("listener_t")), p("reset", e.v("button_t"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(
+                    entry("geom_l", builder.use("listener_t")),
+                    entry("interp_l", builder.use("listener_t")),
+                    entry("reset", builder.use("button_t")),
+                ),
             ),
         )
     )
     for bind, kind, iface, member in HOOKS:
         x.append(
-            e.let(
+            builder.let(
                 bind,
-                e.call(
-                    e.fld(e.v("webidl"), kind),
-                    e.rec(p("iface", e.s(iface)), p("member", e.s(member))),
+                builder.call(
+                    builder.field(builder.use("webidl"), kind),
+                    builder.record(entry("iface", builder.string(iface)), entry("member", builder.string(member))),
                 ),
             )
         )
     for name, text in TEXTS.items():
         k.text(x, name, text)
-    v = e.v
+    v = builder.use
     f = k.f64
 
     def lib(name):
@@ -320,58 +328,58 @@ def module(e):
         return k.sconst(name)
 
     def down(pre, val):
-        return e.mb.as_(val, k.lo(pre + "_ref"))
+        return builder.module_builder.as_(val, k.lo(pre + "_ref"))
 
     def ed(name):
-        return e.fld(v("ed"), name)
+        return builder.field(v("ed"), name)
 
     def setv(name, val):
-        return e.mb.set(v(name), val)
+        return builder.module_builder.set(v(name), val)
 
     def at(vec_, name, i):
         """The place of the field `name` of element `i` of the vec `vec_` (samples)."""
-        return e.fld(k.m(vec_, "at", i), name)
+        return builder.field(k.m(vec_, "at", i), name)
 
     def nat(sp, name, i):
         """The place of the field `name` of node `i` of the spline `sp`."""
-        return e.fld(node_at(k, e, sp, i), name)
+        return builder.field(node_at(k, builder, sp, i), name)
 
     def nch(sp):
-        return e.fld(sp, "nch")
+        return builder.field(sp, "nch")
 
     def chan(sp, i, c):
-        return channel_at(k, e, sp, i, c)
+        return channel_at(k, builder, sp, i, c)
 
     def chani(sp, i, c):
-        return interp_at(k, e, sp, i, c)
+        return interp_at(k, builder, sp, i, c)
 
     def count(vec_):
-        return e.fld(vec_, "len")
+        return builder.field(vec_, "len")
 
     def chd_at(i):
         """Statements binding `ch` to a shared borrow of the channel descriptor `i`."""
-        return [e.let("ch", k.ref(k.m(ed("chans"), "at", i), "chd"))]
+        return [builder.let("ch", k.ref(k.m(ed("chans"), "at", i), "chd"))]
 
     def with_eff(id_, kind, *body_):
         """A statement running `body_` with `ea` a borrow (`kind`: ref or mut) of the edit record of stroke `id_`
         (one the order lists is in the map: a missing one traps)."""
-        return with_entry(e, k, ed("effs"), id_, "ea", kind, "eff", *body_)
+        return with_entry(builder, k, ed("effs"), id_, "ea", kind, "eff", *body_)
 
     def with_sp(id_, kind, *body_):
         """`with_eff`, with `sp` a borrow of the same kind of the edit's spline too."""
         return with_eff(
             id_,
             kind,
-            e.let("sp", getattr(k, kind)(e.fld(v("ea"), "sp"), "spline")),
+            builder.let("sp", getattr(k, kind)(builder.field(v("ea"), "sp"), "spline")),
             *body_,
         )
 
     def cd(name):
-        return e.fld(v("ch"), name)
+        return builder.field(v("ch"), name)
 
     def dk(name):
         """The drag kind constant `name`."""
-        return constant(e, k, "dragkind", name)
+        return constant(builder, k, "dragkind", name)
 
     def drag_start(kind, again):
         """Statement: the drag of `kind` begins at the event's world position (`wx`, `wy`)."""
@@ -392,13 +400,17 @@ def module(e):
 
     def kc(name):
         """The channel kind constant `name`."""
-        return constant(e, k, "chk", name)
+        return constant(builder, k, "chk", name)
 
     def bezier():
         """The Bézier geometry constant (vector-spline's enumeration, lowered from the import where used)."""
-        return e.call(
-            e.lower(e.call_m(e.fld(e.fld(e.v("spline"), "geom"), "make"), "get", e.s("bezier"))),
-            e.tup(),
+        return builder.call(
+            builder.lower(
+                builder.call_method(
+                    builder.field(builder.field(builder.use("spline"), "geom"), "make"), "get", builder.string("bezier")
+                )
+            ),
+            builder.tuple(),
         )
 
     k.dep(
@@ -407,14 +419,14 @@ def module(e):
         ["kind", "slot", "scale", "name"],
         ["chk_t", "t_usize", "t_f64", "str_t"],
         "chd_t",
-        e.ret(
+        builder.return_(
             k.call(
                 "chd_make",
-                e.rec(
-                    p("kind", v("kind")),
-                    p("slot", v("slot")),
-                    p("scale", v("scale")),
-                    p("name", v("name")),
+                builder.record(
+                    entry("kind", v("kind")),
+                    entry("slot", v("slot")),
+                    entry("scale", v("scale")),
+                    entry("name", v("name")),
                 ),
             )
         ),
@@ -425,25 +437,32 @@ def module(e):
         ["ed", "id"],
         ["ed_ref", "t_i32"],
         "t_bool",
-        e.ret(
-            e.match_of(
+        builder.return_(
+            builder.match_of(
                 k.m(ed("effs"), "index_of", v("id")),
                 "_",
                 None,
-                p("some", k.b(True)),
-                p("none", k.b(False)),
+                entry("some", k.b(True)),
+                entry("none", k.b(False)),
             )
         ),
     )
     # The strokes with splines, in id order.
-    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_usize", e.ret(k.val(e.fld(ed("effs"), "len"), "t_usize")))
+    k.dep(
+        x,
+        "ed_count",
+        ["ed"],
+        ["ed_ref"],
+        "t_usize",
+        builder.return_(k.val(builder.field(ed("effs"), "len"), "t_usize")),
+    )
     k.dep(
         x,
         "ed_id",
         ["ed", "i"],
         ["ed_ref", "t_usize"],
         "t_i32",
-        e.ret(k.m(ed("effs"), "id_at", v("i"))),
+        builder.return_(k.m(ed("effs"), "id_at", v("i"))),
     )
     # The extent of what a component draws: an accumulating rectangle, none until a point joins it.
     k.dep(
@@ -452,12 +471,12 @@ def module(e):
         ["ed"],
         ["ed_ref"],
         "rect_opt_t",
-        e.seq(
-            e.let("x0", k.f64(1e300)),
-            e.let("y0", k.f64(1e300)),
-            e.let("x1", k.f64(-1e300)),
-            e.let("y1", k.f64(-1e300)),
-            e.let("any", k.b(False)),
+        builder.sequence(
+            builder.let("x0", k.f64(1e300)),
+            builder.let("y0", k.f64(1e300)),
+            builder.let("x1", k.f64(-1e300)),
+            builder.let("y1", k.f64(-1e300)),
+            builder.let("any", k.b(False)),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
@@ -471,22 +490,22 @@ def module(e):
                         k.num(0, "t_usize"),
                         SP("sp_count", v("sp")),
                         "nodes",
-                        e.mb.set(v("any"), k.b(True)),
-                        e.mb.set(v("x0"), k.fmin(v("x0"), nat(v("sp"), "x", v("n")))),
-                        e.mb.set(v("x1"), k.fmax(v("x1"), nat(v("sp"), "x", v("n")))),
-                        e.mb.set(v("y0"), k.fmin(v("y0"), nat(v("sp"), "y", v("n")))),
-                        e.mb.set(v("y1"), k.fmax(v("y1"), nat(v("sp"), "y", v("n")))),
+                        builder.module_builder.set(v("any"), k.b(True)),
+                        builder.module_builder.set(v("x0"), k.fmin(v("x0"), nat(v("sp"), "x", v("n")))),
+                        builder.module_builder.set(v("x1"), k.fmax(v("x1"), nat(v("sp"), "x", v("n")))),
+                        builder.module_builder.set(v("y0"), k.fmin(v("y0"), nat(v("sp"), "y", v("n")))),
+                        builder.module_builder.set(v("y1"), k.fmax(v("y1"), nat(v("sp"), "y", v("n")))),
                     ),
                 ),
             ),
-            e.ret(
+            builder.return_(
                 k.if_else(
                     v("any"),
                     k.call(
                         "rect_opt_some",
                         k.make("rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")),
                     ),
-                    k.call("rect_opt_none", e.tup()),
+                    k.call("rect_opt_none", builder.tuple()),
                 )
             ),
         ),
@@ -503,18 +522,18 @@ def module(e):
         ["st", "sec", "id", "sp"],
         ["st_sref", "sec_t", "t_i32", "spline_mut"],
         "t_bool",
-        e.match_of(
+        builder.match_of(
             S("st_get", v("st"), v("sec"), v("id")),
             "text",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
+                builder.sequence(
                     SP("sp_clear", v("sp")),
-                    e.let("p", J("jp_new", v("text"))),
+                    builder.let("p", J("jp_new", v("text"))),
                     *read_object(
                         k,
-                        e,
+                        builder,
                         J,
                         v("p"),
                         [
@@ -522,17 +541,17 @@ def module(e):
                                 ts("k_n"),
                                 read_array(
                                     k,
-                                    e,
+                                    builder,
                                     v("p"),
                                     "nodes",
                                     "array_begin",
                                     # a node: the fixed values, the interpolations, the channel values
-                                    e.let("i", SP("sp_push", v("sp"))),
+                                    builder.let("i", SP("sp_push", v("sp"))),
                                     *[
                                         (
                                             expect(
                                                 k,
-                                                e,
+                                                builder,
                                                 v("p"),
                                                 "string",
                                                 k.set(
@@ -543,7 +562,7 @@ def module(e):
                                             if what == "geom"
                                             else expect(
                                                 k,
-                                                e,
+                                                builder,
                                                 v("p"),
                                                 "number",
                                                 k.set(
@@ -561,7 +580,7 @@ def module(e):
                                         "interps",
                                         expect(
                                             k,
-                                            e,
+                                            builder,
                                             v("p"),
                                             "string",
                                             k.set(
@@ -577,7 +596,7 @@ def module(e):
                                         "values",
                                         expect(
                                             k,
-                                            e,
+                                            builder,
                                             v("p"),
                                             "number",
                                             k.set(
@@ -586,7 +605,7 @@ def module(e):
                                             ),
                                         ),
                                     ),
-                                    expect(k, e, v("p"), "array_end"),
+                                    expect(k, builder, v("p"), "array_end"),
                                 ),
                             )
                         ],
@@ -594,7 +613,7 @@ def module(e):
                     k.ret(k.b(True)),
                 ),
             ),
-            p("none", k.ret(k.b(False))),
+            entry("none", k.ret(k.b(False))),
         ),
     )
     k.dep(
@@ -606,7 +625,7 @@ def module(e):
         with_sp(
             v("id"),
             "ref",
-            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
             J("jw_object_begin", v("w")),
             J("jw_key", v("w"), ts("k_a")),
             J("jw_num", v("w"), SM("sm_amount", v("sm"), v("id"))),
@@ -652,31 +671,31 @@ def module(e):
             ),
             J("jw_array_end", v("w")),
             J("jw_object_end", v("w")),
-            S("st_put", ed("st"), ed("sec"), v("id"), written(e, v("w"))),
+            S("st_put", ed("st"), ed("sec"), v("id"), written(builder, v("w"))),
         ),
     )
 
     def enum_at(opt):
         """The variant a select's index names (`opt`, an enumeration's `of_index`: the select's options are the
         variants, in order)."""
-        return e.match_of(opt, "__v", None, p("some", v("__v")), p("none", trap(e)))
+        return builder.match_of(opt, "__v", None, entry("some", v("__v")), entry("none", trap(builder)))
 
     def sel_widget(name):
         """A select control's element (a reference): the state's `<name>_sel`."""
-        return e.mb.as_(ed(name + "_sel"), k.lo("select_ref"))
+        return builder.module_builder.as_(ed(name + "_sel"), k.lo("select_ref"))
 
     def with_sel(none, *body):
         """A statement running `body` with `stroke` and `node` the selection, `none` when there is none."""
-        return e.match_of(
+        return builder.match_of(
             ed("sel"),
             "__sel",
             None,
-            p("none", none),
-            p(
+            entry("none", none),
+            entry(
                 "some",
-                e.seq(
-                    e.let("stroke", e.fld(v("__sel"), "stroke")),
-                    e.let("node", e.fld(v("__sel"), "node")),
+                builder.sequence(
+                    builder.let("stroke", builder.field(v("__sel"), "stroke")),
+                    builder.let("node", builder.field(v("__sel"), "node")),
                     *body,
                 ),
             ),
@@ -694,7 +713,7 @@ def module(e):
         ["ed"],
         ["ed_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             *chd_at(ed("active")),
             U("text", ed("label"), cd("name")),
             with_sel(
@@ -722,37 +741,37 @@ def module(e):
         ["ed", "sm"],
         ["ed_mut", "sm_sref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             # edited strokes rebuild
             k.for_(
                 "c",
                 k.num(0, "t_usize"),
                 S("st_changed_count", ed("st"), ed("sec")),
                 "changed",
-                e.let("cid", S("st_changed_at", ed("st"), ed("sec"), v("c"))),
+                builder.let("cid", S("st_changed_at", ed("st"), ed("sec"), v("c"))),
                 k.if_(
                     k.call("ed_has", v("ed"), v("cid")),
                     with_eff(
                         v("cid"),
                         "mut",
-                        k.set(e.fld(v("ea"), "fit_stamp"), k.call("opt_i32_none")),
+                        k.set(builder.field(v("ea"), "fit_stamp"), k.call("opt_i32_none")),
                     ),
                 ),
             ),
             S("st_changed_clear", ed("st"), ed("sec")),
             # strokes the smoothing layer no longer fits go (from the end: the positions shift)
-            e.seq(
-                e.let("effs", k.mut(ed("effs"), "effs")),
-                e.let("i", k.num(e.fld(v("effs"), "len"), "t_usize")),
+            builder.sequence(
+                builder.let("effs", k.mut(ed("effs"), "effs")),
+                builder.let("i", k.num(builder.field(v("effs"), "len"), "t_usize")),
                 k.loop(
                     "gone",
-                    k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
-                    setv("i", k.sub(v("i"), e.n(1))),
-                    e.let("gid", k.m(v("effs"), "id_at", v("i"))),
+                    k.if_(k.le(v("i"), builder.number(0)), k.brk("gone")),
+                    setv("i", k.sub(v("i"), builder.number(1))),
+                    builder.let("gid", k.m(v("effs"), "id_at", v("i"))),
                     k.if_(
                         k.not_(SM("sm_has", v("sm"), v("gid"))),
-                        e.seq(e.let("was", k.m(v("effs"), "remove", v("gid")))),
-                        k.set(ed("version"), k.add(ed("version"), e.n(1))),
+                        builder.sequence(builder.let("was", k.m(v("effs"), "remove", v("gid")))),
+                        k.set(ed("version"), k.add(ed("version"), builder.number(1))),
                     ),
                 ),
             ),
@@ -761,94 +780,94 @@ def module(e):
                 k.num(0, "t_usize"),
                 SM("sm_count", v("sm")),
                 "fits",
-                e.let("id", SM("sm_id", v("sm"), v("s"))),
+                builder.let("id", SM("sm_id", v("sm"), v("s"))),
                 k.if_(
                     k.not_(k.call("ed_has", v("ed"), v("id"))),
                     k.m(
                         ed("effs"),
                         "put",
-                        e.tup(
+                        builder.tuple(
                             v("id"),
                             k.call(
                                 "eff_make",
-                                e.rec(
-                                    p("id", v("id")),
-                                    p("fit_stamp", k.call("opt_i32_none")),
-                                    p("own", k.b(False)),
+                                builder.record(
+                                    entry("id", v("id")),
+                                    entry("fit_stamp", k.call("opt_i32_none")),
+                                    entry("own", k.b(False)),
                                     # the channel count is the fit's (a descriptor may span two channels)
-                                    p("sp", SP("sp_new", SM("sm_nch", v("sm")))),
-                                    p("segs", SP("segs_new")),
+                                    entry("sp", SP("sp_new", SM("sm_nch", v("sm")))),
+                                    entry("segs", SP("segs_new")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.let("fs", SM("sm_stamp", v("sm"), v("s"))),
+                builder.let("fs", SM("sm_stamp", v("sm"), v("s"))),
                 with_eff(
                     v("id"),
                     "mut",
-                    e.match_of(
-                        e.fld(v("ea"), "fit_stamp"),
+                    builder.match_of(
+                        builder.field(v("ea"), "fit_stamp"),
                         "efs",
                         None,
-                        p("some", k.if_(k.eq(v("efs"), v("fs")), k.cont("fits"))),
-                        p("none", e.seq()),
+                        entry("some", k.if_(k.eq(v("efs"), v("fs")), k.cont("fits"))),
+                        entry("none", builder.sequence()),
                     ),
-                    k.set(e.fld(v("ea"), "fit_stamp"), k.call("opt_i32_some", v("fs"))),
+                    k.set(builder.field(v("ea"), "fit_stamp"), k.call("opt_i32_some", v("fs"))),
                     k.set(
-                        e.fld(v("ea"), "own"),
+                        builder.field(v("ea"), "own"),
                         k.call(
                             "ed_read",
                             ed("st"),
                             ed("sec"),
                             v("id"),
-                            e.fld(v("ea"), "sp"),
+                            builder.field(v("ea"), "sp"),
                         ),
                     ),
                     k.if_(
-                        k.not_(e.fld(v("ea"), "own")),
+                        k.not_(builder.field(v("ea"), "own")),
                         # the smoothing layer's fit, borrowed through its map (its reader held)
-                        e.seq(
-                            *component.guarded(e, k, "sm", v("sm"), "smr", "ref"),
-                            e.match_of(
-                                k.m(e.fld(v("smr"), "fits"), "get", v("id")),
+                        builder.sequence(
+                            *component.guarded(builder, k, "sm", v("sm"), "smr", "ref"),
+                            builder.match_of(
+                                k.m(builder.field(v("smr"), "fits"), "get", v("id")),
                                 "fpl",
                                 None,
-                                p(
+                                entry(
                                     "some",
                                     SP(
                                         "sp_copy",
-                                        e.fld(v("ea"), "sp"),
-                                        e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                        builder.field(v("ea"), "sp"),
+                                        builder.field(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
                                     ),
                                 ),
-                                p("none", trap(e)),
+                                entry("none", trap(builder)),
                             ),
                         ),
                     ),
-                    SP("sp_prepare", e.fld(v("ea"), "sp"), e.fld(v("ea"), "segs")),
+                    SP("sp_prepare", builder.field(v("ea"), "sp"), builder.field(v("ea"), "segs")),
                 ),
-                k.set(ed("version"), k.add(ed("version"), e.n(1))),
+                k.set(ed("version"), k.add(ed("version"), builder.number(1))),
             ),
             # the selection follows
             with_sel(
-                e.seq(),
+                builder.sequence(),
                 k.if_else(
                     k.not_(k.call("ed_has", v("ed"), v("stroke"))),
                     sel_clear(),
-                    e.seq(
-                        e.let("sn", k.num(0, "t_usize")),
+                    builder.sequence(
+                        builder.let("sn", k.num(0, "t_usize")),
                         with_sp(
                             v("stroke"),
                             "ref",
-                            e.mb.set(v("sn"), SP("sp_count", v("sp"))),
+                            builder.module_builder.set(v("sn"), SP("sp_count", v("sp"))),
                         ),
                         k.if_(
                             k.ge(v("node"), v("sn")),
                             k.if_else(
-                                k.eq(v("sn"), e.n(0)),
+                                k.eq(v("sn"), builder.number(0)),
                                 sel_clear(),
-                                sel_set(v("stroke"), k.sub(v("sn"), e.n(1))),
+                                sel_set(v("stroke"), k.sub(v("sn"), builder.number(1))),
                             ),
                         ),
                     ),
@@ -863,18 +882,18 @@ def module(e):
         ["ed", "sm"],
         ["ed_mut", "sm_sref"],
         "t_void",
-        e.seq(
-            e.let("i", k.num(0, "t_usize")),
+        builder.sequence(
+            builder.let("i", k.num(0, "t_usize")),
             k.loop(
                 "entries",
                 k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
-                e.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
-                e.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
-                e.let("p", J("jp_new", v("text"))),
-                e.let("base", f(0)),
+                builder.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
+                builder.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
+                builder.let("p", J("jp_new", v("text"))),
+                builder.let("base", f(0)),
                 *read_object(
                     k,
-                    e,
+                    builder,
                     J,
                     v("p"),
                     [
@@ -883,10 +902,10 @@ def module(e):
                             [
                                 expect(
                                     k,
-                                    e,
+                                    builder,
                                     v("p"),
                                     "number",
-                                    e.mb.set(v("base"), J("jr_num", v("ev"))),
+                                    builder.module_builder.set(v("base"), J("jr_num", v("ev"))),
                                 )
                             ],
                         )
@@ -900,7 +919,7 @@ def module(e):
                     S("st_del", ed("st"), ed("sec"), v("id")),
                     k.cont("entries"),
                 ),
-                setv("i", k.add(v("i"), e.n(1))),
+                setv("i", k.add(v("i"), builder.number(1))),
             ),
         ),
     )
@@ -916,7 +935,7 @@ def module(e):
                 v("stroke"),
                 "mut",
                 *body,
-                SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
+                SP("sp_prepare", v("sp"), builder.field(v("ea"), "segs")),
             ),
             k.call("ed_write", v("ed"), v("sm"), v("stroke")),
             k.ret(k.b(True)),
@@ -943,7 +962,7 @@ def module(e):
         "t_bool",
         with_selection(
             *chd_at(ed("active")),
-            e.let(
+            builder.let(
                 "mode",
                 enum_at(SP("interp_of_index", U("selected", sel_widget("interp")))),
             ),
@@ -951,7 +970,7 @@ def module(e):
             # a 2D value's second slot goes along
             k.if_(
                 k.eq(cd("kind"), kc("point")),
-                k.set(chani(v("sp"), v("node"), k.add(cd("slot"), e.n(1))), v("mode")),
+                k.set(chani(v("sp"), v("node"), k.add(cd("slot"), builder.number(1))), v("mode")),
             ),
         ),
     )
@@ -977,31 +996,46 @@ def module(e):
         ("interp_make", "ed_on_interp", True),
         ("reset_make", "ed_on_reset", False),
     ]:
-        cap = e.fld(e.v("self"), "ed")
-        handled = k.call(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.call(handler, v("ed"))
-        call = e.mb.labeled("__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled)))
-        captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else []) + [p("chg", e.v("chg_t"))]
+        cap = builder.field(builder.use("self"), "ed")
+        handled = (
+            k.call(handler, v("ed"), builder.field(builder.use("self"), "sm")) if with_sm else k.call(handler, v("ed"))
+        )
+        call = builder.module_builder.labeled(
+            "__hd",
+            builder.sequence(
+                *component.guarded(builder, k, "ed", cap, "ed"), builder.module_builder.return_to("__hd", handled)
+            ),
+        )
+        captures = (
+            [entry("ed", builder.use("ed_t"))]
+            + ([entry("sm", builder.use("sm_t"))] if with_sm else [])
+            + [entry("chg", builder.use("chg_t"))]
+        )
         x.append(
-            e.let(
+            builder.let(
                 name,
-                e.fld(
-                    e.call(
-                        e.fld(e.v("closure"), "new"),
-                        e.rec(
-                            p("callable", e.v("ev_cb_t")),
-                            p("capture", e.rec(*captures)),
-                            p(
+                builder.field(
+                    builder.call(
+                        builder.field(builder.use("closure"), "new"),
+                        builder.record(
+                            entry("callable", builder.use("ev_cb_t")),
+                            entry("capture", builder.record(*captures)),
+                            entry(
                                 "body",
-                                e.stage(
+                                builder.stage(
                                     k.if_else(
                                         call,
                                         component.notify(
-                                            e, k, "chg", e.fld(e.v("self"), "chg"), k.m(e.v("arg"), "move", e.tup())
+                                            builder,
+                                            k,
+                                            "chg",
+                                            builder.field(builder.use("self"), "chg"),
+                                            k.m(builder.use("arg"), "move", builder.tuple()),
                                         ),
-                                        e.seq(
-                                            e.let(
+                                        builder.sequence(
+                                            builder.let(
                                                 "released",
-                                                k.m(e.v("arg"), "move", e.tup()),
+                                                k.m(builder.use("arg"), "move", builder.tuple()),
                                             )
                                         ),
                                     )
@@ -1017,20 +1051,20 @@ def module(e):
     def closure(name, with_sm=True):
         """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`) and of the
         editor's callable (in `ed_new`)."""
-        extra = [("sm", component.share(e, k, "sm", v("sm")))] if with_sm else []
-        return component.notifying_closure(e, k, name, "ed", extra)
+        extra = [("sm", component.share(builder, k, "sm", v("sm")))] if with_sm else []
+        return component.notifying_closure(builder, k, name, "ed", extra)
 
     def select_el(text, name, options):
         """Statements making the select `name`'s element with `options` in `parent`, bound as `<name>_sel` (the
         state's field)."""
         return [
-            e.let(name + "_sel", U("select_el", v("parent"), ts(text))),
+            builder.let(name + "_sel", U("select_el", v("parent"), ts(text))),
             *[U("option", v(name + "_sel"), ts(o)) for o in options],
         ]
 
     def select_listener(name):
         """The select `name`'s change listener (its closure), bound as `<name>_l` (the component's)."""
-        return e.let(
+        return builder.let(
             name + "_l",
             U("listen_change", ed(name + "_sel"), closure(name + "_make")),
         )
@@ -1041,41 +1075,41 @@ def module(e):
         ["st", "key", "chans", "parent", "sm", "changed"],
         ["st_sref", "str_t", "chds_t", "node_ref", "sm_sref", "ev_cb_t"],
         "edc_t",
-        e.seq(
-            e.let("label", U("el", v("parent"), ts("t_div"), ts("c_status"))),
+        builder.sequence(
+            builder.let("label", U("el", v("parent"), ts("t_div"), ts("c_status"))),
             *select_el("t_geom", "geom", ["g%d" % i for i in range(len(GEOMS))]),
             *select_el("t_interp", "interp", ["i%d" % i for i in range(len(INTERPS))]),
-            e.let("sec", S("st_section", v("st"), v("key"))),
-            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
-            e.let(
+            builder.let("sec", S("st_section", v("st"), v("key"))),
+            builder.let("chg_o", component.shared_value(builder, k, "chg", k.m(v("changed"), "move", builder.tuple()))),
+            builder.let(
                 "ed_o",
                 component.shared_new(
-                    e,
+                    builder,
                     k,
                     "ed",
                     [
                         # the component is an owner of the shared store
                         ("st", S("st_share", v("st"))),
                         ("sec", v("sec")),
-                        ("chans", k.m(v("chans"), "move", e.tup())),
-                        ("effs", k.call("effs_new", e.tup())),
+                        ("chans", k.m(v("chans"), "move", builder.tuple())),
+                        ("effs", k.call("effs_new", builder.tuple())),
                         ("smp", SP("samples_new")),
                         ("sel", k.call("sel_opt_none")),
                         ("active", k.num(0, "t_usize")),
                         ("drag", k.call("drag_opt_none")),
-                        ("label", k.m(v("label"), "move", e.tup())),
-                        ("geom_sel", k.m(v("geom_sel"), "move", e.tup())),
-                        ("interp_sel", k.m(v("interp_sel"), "move", e.tup())),
+                        ("label", k.m(v("label"), "move", builder.tuple())),
+                        ("geom_sel", k.m(v("geom_sel"), "move", builder.tuple())),
+                        ("interp_sel", k.m(v("interp_sel"), "move", builder.tuple())),
                         ("version", k.i32(0)),
                     ],
                 ),
             ),
             # the controls' listeners and the button, each with a closure sharing the state (the selects reached
             # under the state's writer, which ends with the block), then the component record once
-            e.let(
+            builder.let(
                 "ctl",
                 component.made_under(
-                    e,
+                    builder,
                     k,
                     "ed",
                     v("ed_o"),
@@ -1084,16 +1118,16 @@ def module(e):
                     ["geom_l", "interp_l", "reset"],
                     select_listener("geom"),
                     select_listener("interp"),
-                    e.let("reset", U("button", v("parent"), ts("t_reset"), closure("reset_make", with_sm=False))),
+                    builder.let("reset", U("button", v("parent"), ts("t_reset"), closure("reset_make", with_sm=False))),
                 ),
             ),
-            e.ret(
+            builder.return_(
                 k.call(
                     "edc_make",
-                    e.rec(
-                        *[p(c, e.fld(v("ctl"), c)) for c in ["geom_l", "interp_l", "reset"]],
-                        p("state", k.m(v("ed_o"), "move", e.tup())),
-                        p("chg", k.m(v("chg_o"), "move", e.tup())),
+                    builder.record(
+                        *[entry(c, builder.field(v("ctl"), c)) for c in ["geom_l", "interp_l", "reset"]],
+                        entry("state", k.m(v("ed_o"), "move", builder.tuple())),
+                        entry("chg", k.m(v("chg_o"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -1107,29 +1141,29 @@ def module(e):
         slot = cd("slot")
         scale = cd("scale")
         val0 = chan(sp, i, slot)
-        val1 = chan(sp, i, k.add(slot, e.n(1)))
-        rad = k.mul(val0, e.n(0.017453292519943295))
+        val1 = chan(sp, i, k.add(slot, builder.number(1)))
+        rad = k.mul(val0, builder.number(0.017453292519943295))
         return [
-            e.let(
+            builder.let(
                 "hx",
-                e.match_of(
+                builder.match_of(
                     kind,
                     "_",
                     None,
-                    p("radius", k.add(nat(sp, "x", i), k.mul(val0, scale))),
-                    p("angle", k.add(nat(sp, "x", i), k.mul(M("m_cos", rad), scale))),
-                    p("point", k.add(nat(sp, "x", i), k.mul(val0, scale))),
+                    entry("radius", k.add(nat(sp, "x", i), k.mul(val0, scale))),
+                    entry("angle", k.add(nat(sp, "x", i), k.mul(M("m_cos", rad), scale))),
+                    entry("point", k.add(nat(sp, "x", i), k.mul(val0, scale))),
                 ),
             ),
-            e.let(
+            builder.let(
                 "hy",
-                e.match_of(
+                builder.match_of(
                     kind,
                     "_",
                     None,
-                    p("radius", e.mb.as_(nat(sp, "y", i), k.lo("t_f64"))),
-                    p("angle", k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale))),
-                    p("point", k.add(nat(sp, "y", i), k.mul(val1, scale))),
+                    entry("radius", builder.module_builder.as_(nat(sp, "y", i), k.lo("t_f64"))),
+                    entry("angle", k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale))),
+                    entry("point", k.add(nat(sp, "y", i), k.mul(val1, scale))),
                 ),
             ),
         ]
@@ -1140,11 +1174,11 @@ def module(e):
     def bezier_before(sp, node):
         """Whether `node` has a segment before it, a Bézier one (`and_` short-circuits: the index is read only when
         there is one)."""
-        return k.and_(k.gt(node, e.n(0)), k.eq(nat(sp, "geom", k.sub(node, e.n(1))), bezier()))
+        return k.and_(k.gt(node, builder.number(0)), k.eq(nat(sp, "geom", k.sub(node, builder.number(1))), bezier()))
 
     def bezier_after(sp, node):
         return k.and_(
-            k.lt(node, k.sub(SP("sp_count", sp), e.n(1))),
+            k.lt(node, k.sub(SP("sp_count", sp), builder.number(1))),
             k.eq(nat(sp, "geom", node), bezier()),
         )
 
@@ -1161,18 +1195,18 @@ def module(e):
         ["ed", "sm", "cv", "ptr"],
         ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
-        e.seq(
-            e.let("kind", e.fld(v("ptr"), "kind")),
-            e.let("wx", e.fld(v("ptr"), "x")),
-            e.let("wy", e.fld(v("ptr"), "y")),
-            e.let("tol", k.div(e.n(HIT_PX), C("cv_scale", v("cv")))),
+        builder.sequence(
+            builder.let("kind", builder.field(v("ptr"), "kind")),
+            builder.let("wx", builder.field(v("ptr"), "x")),
+            builder.let("wy", builder.field(v("ptr"), "y")),
+            builder.let("tol", k.div(builder.number(HIT_PX), C("cv_scale", v("cv")))),
             k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "down")),
-                k.if_(k.ne(e.fld(v("ptr"), "button"), e.n(0)), k.ret(k.b(False))),
+                k.eq(v("kind"), constant(builder, k, "pkind", "down")),
+                k.if_(k.ne(builder.field(v("ptr"), "button"), builder.number(0)), k.ret(k.b(False))),
                 k.set(ed("drag"), k.call("drag_opt_none")),
                 # the selected node's widgets first
                 with_sel(
-                    e.seq(),
+                    builder.sequence(),
                     with_sp(
                         v("stroke"),
                         "ref",
@@ -1202,28 +1236,28 @@ def module(e):
                     ),
                 ),
                 # then the nodes, the selected stroke's first
-                e.let("best", f(1e300)),
-                e.let("found", k.b(False)),
-                e.let("bs", k.i32(0)),
-                e.let("bn", k.num(0, "t_usize")),
+                builder.let("best", f(1e300)),
+                builder.let("found", k.b(False)),
+                builder.let("bs", k.i32(0)),
+                builder.let("bn", k.num(0, "t_usize")),
                 k.for_(
                     "i",
                     k.num(0, "t_usize"),
                     k.call("ed_count", v("ed")),
                     "strokes",
-                    e.let("id", k.call("ed_id", v("ed"), v("i"))),
+                    builder.let("id", k.call("ed_id", v("ed"), v("i"))),
                     with_sp(
                         v("id"),
                         "ref",
-                        e.match_of(
+                        builder.match_of(
                             SP("sp_nearest_node", v("sp"), v("wx"), v("wy")),
                             "ni",
                             None,
-                            p("none", k.cont("strokes")),
-                            p(
+                            entry("none", k.cont("strokes")),
+                            entry(
                                 "some",
-                                e.seq(
-                                    e.let(
+                                builder.sequence(
+                                    builder.let(
                                         "d",
                                         M(
                                             "m_hypot",
@@ -1232,10 +1266,10 @@ def module(e):
                                         ),
                                     ),
                                     with_sel(
-                                        e.seq(),
+                                        builder.sequence(),
                                         k.if_(
                                             k.eq(v("id"), v("stroke")),
-                                            setv("d", k.mul(v("d"), e.n(0.5))),
+                                            setv("d", k.mul(v("d"), builder.number(0.5))),
                                         ),
                                     ),
                                     k.if_(
@@ -1252,9 +1286,9 @@ def module(e):
                 ),
                 k.if_(
                     k.and_(v("found"), k.lt(v("best"), v("tol"))),
-                    e.let("again", k.b(False)),
+                    builder.let("again", k.b(False)),
                     with_sel(
-                        e.seq(),
+                        builder.sequence(),
                         setv(
                             "again",
                             k.and_(k.eq(v("bs"), v("stroke")), k.eq(v("bn"), v("node"))),
@@ -1270,68 +1304,68 @@ def module(e):
                 SM("sm_select", v("sm"), k.call("opt_i32_none")),
                 k.ret(k.b(False)),
             ),
-            e.match_of(
+            builder.match_of(
                 ed("drag"),
                 "dg",
                 None,
-                p("none", k.ret(k.b(False))),
-                p(
+                entry("none", k.ret(k.b(False))),
+                entry(
                     "some",
-                    e.seq(
+                    builder.sequence(
                         # the drag moved once it left the tolerance around its start
-                        e.let(
+                        builder.let(
                             "moved",
                             k.or_(
-                                e.fld(v("dg"), "moved"),
+                                builder.field(v("dg"), "moved"),
                                 k.gt(
                                     M(
                                         "m_hypot",
-                                        k.sub(v("wx"), e.fld(v("dg"), "down_x")),
-                                        k.sub(v("wy"), e.fld(v("dg"), "down_y")),
+                                        k.sub(v("wx"), builder.field(v("dg"), "down_x")),
+                                        k.sub(v("wy"), builder.field(v("dg"), "down_y")),
                                     ),
-                                    k.mul(v("tol"), e.n(0.25)),
+                                    k.mul(v("tol"), builder.number(0.25)),
                                 ),
                             ),
                         ),
                         k.if_(
-                            k.and_(v("moved"), k.not_(e.fld(v("dg"), "moved"))),
+                            k.and_(v("moved"), k.not_(builder.field(v("dg"), "moved"))),
                             k.set(
                                 ed("drag"),
                                 k.call(
                                     "drag_opt_some",
                                     k.make(
                                         "dragging_t",
-                                        kind=e.fld(v("dg"), "kind"),
-                                        down_x=e.fld(v("dg"), "down_x"),
-                                        down_y=e.fld(v("dg"), "down_y"),
+                                        kind=builder.field(v("dg"), "kind"),
+                                        down_x=builder.field(v("dg"), "down_x"),
+                                        down_y=builder.field(v("dg"), "down_y"),
                                         moved=k.b(True),
-                                        again=e.fld(v("dg"), "again"),
+                                        again=builder.field(v("dg"), "again"),
                                     ),
                                 ),
                             ),
                         ),
                         with_sel(
-                            e.seq(),
-                            e.let("n", v("node")),
+                            builder.sequence(),
+                            builder.let("n", v("node")),
                             k.if_(
                                 v("moved"),
                                 with_sp(
                                     v("stroke"),
                                     "mut",
-                                    e.match_of(
-                                        e.fld(v("dg"), "kind"),
+                                    builder.match_of(
+                                        builder.field(v("dg"), "kind"),
                                         "_",
                                         None,
-                                        p(
+                                        entry(
                                             "node",
-                                            e.seq(
+                                            builder.sequence(
                                                 k.set(nat(v("sp"), "x", v("n")), v("wx")),
                                                 k.set(nat(v("sp"), "y", v("n")), v("wy")),
                                             ),
                                         ),
-                                        p(
+                                        entry(
                                             "handle_in",
-                                            e.seq(
+                                            builder.sequence(
                                                 k.set(
                                                     nat(v("sp"), "hix", v("n")),
                                                     k.sub(
@@ -1348,9 +1382,9 @@ def module(e):
                                                 ),
                                             ),
                                         ),
-                                        p(
+                                        entry(
                                             "handle_out",
-                                            e.seq(
+                                            builder.sequence(
                                                 k.set(
                                                     nat(v("sp"), "hox", v("n")),
                                                     k.sub(
@@ -1367,11 +1401,11 @@ def module(e):
                                                 ),
                                             ),
                                         ),
-                                        p(
+                                        entry(
                                             "channel",
-                                            e.seq(
+                                            builder.sequence(
                                                 *chd_at(ed("active")),
-                                                e.let(
+                                                builder.let(
                                                     "dx",
                                                     k.div(
                                                         k.sub(
@@ -1381,7 +1415,7 @@ def module(e):
                                                         cd("scale"),
                                                     ),
                                                 ),
-                                                e.let(
+                                                builder.let(
                                                     "dy",
                                                     k.div(
                                                         k.sub(
@@ -1391,11 +1425,11 @@ def module(e):
                                                         cd("scale"),
                                                     ),
                                                 ),
-                                                e.match_of(
+                                                builder.match_of(
                                                     cd("kind"),
                                                     "_",
                                                     None,
-                                                    p(
+                                                    entry(
                                                         "radius",
                                                         k.set(
                                                             chan(
@@ -1410,7 +1444,7 @@ def module(e):
                                                             ),
                                                         ),
                                                     ),
-                                                    p(
+                                                    entry(
                                                         "angle",
                                                         k.set(
                                                             chan(
@@ -1424,13 +1458,13 @@ def module(e):
                                                                     v("dy"),
                                                                     v("dx"),
                                                                 ),
-                                                                e.n(57.29577951308232),
+                                                                builder.number(57.29577951308232),
                                                             ),
                                                         ),
                                                     ),
-                                                    p(
+                                                    entry(
                                                         "point",
-                                                        e.seq(
+                                                        builder.sequence(
                                                             k.set(
                                                                 chan(
                                                                     v("sp"),
@@ -1445,7 +1479,7 @@ def module(e):
                                                                     v("n"),
                                                                     k.add(
                                                                         cd("slot"),
-                                                                        e.n(1),
+                                                                        builder.number(1),
                                                                     ),
                                                                 ),
                                                                 v("dy"),
@@ -1456,20 +1490,20 @@ def module(e):
                                             ),
                                         ),
                                     ),
-                                    SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
+                                    SP("sp_prepare", v("sp"), builder.field(v("ea"), "segs")),
                                 ),
-                                k.set(ed("version"), k.add(ed("version"), e.n(1))),
+                                k.set(ed("version"), k.add(ed("version"), builder.number(1))),
                             ),
                         ),
                         k.if_(
-                            k.ne(v("kind"), constant(e, k, "pkind", "up")),
+                            k.ne(v("kind"), constant(builder, k, "pkind", "up")),
                             k.ret(k.b(False)),
                         ),
                         k.set(ed("drag"), k.call("drag_opt_none")),
                         k.if_(
                             v("moved"),
                             with_sel(
-                                e.seq(),
+                                builder.sequence(),
                                 k.call("ed_write", v("ed"), v("sm"), v("stroke")),
                             ),
                             k.ret(k.b(True)),
@@ -1477,14 +1511,14 @@ def module(e):
                         # a click on the selected node: the next channel
                         k.if_(
                             k.and_(
-                                k.eq(e.fld(v("dg"), "kind"), dk("node")),
-                                e.fld(v("dg"), "again"),
+                                k.eq(builder.field(v("dg"), "kind"), dk("node")),
+                                builder.field(v("dg"), "again"),
                             ),
                             k.set(
                                 ed("active"),
                                 k.rem(
-                                    k.add(ed("active"), e.n(1)),
-                                    e.fld(ed("chans"), "len"),
+                                    k.add(ed("active"), builder.number(1)),
+                                    builder.field(ed("chans"), "len"),
                                 ),
                             ),
                             k.call("ed_show", v("ed")),
@@ -1501,58 +1535,58 @@ def module(e):
         ["ed", "sm", "cv", "ptr"],
         ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
-        e.seq(
-            e.let("wx", e.fld(v("ptr"), "x")),
-            e.let("wy", e.fld(v("ptr"), "y")),
-            e.let("tol", k.div(e.n(HIT_PX), C("cv_scale", v("cv")))),
+        builder.sequence(
+            builder.let("wx", builder.field(v("ptr"), "x")),
+            builder.let("wy", builder.field(v("ptr"), "y")),
+            builder.let("tol", k.div(builder.number(HIT_PX), C("cv_scale", v("cv")))),
             # the nearest point of any stroke's curve
-            e.let("best", f(1e300)),
-            e.let("found", k.b(False)),
-            e.let("bid", k.i32(0)),
-            e.let("bsi", k.num(0, "t_usize")),
-            e.let("bu", f(0)),
+            builder.let("best", f(1e300)),
+            builder.let("found", k.b(False)),
+            builder.let("bid", k.i32(0)),
+            builder.let("bsi", k.num(0, "t_usize")),
+            builder.let("bu", f(0)),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
                 k.call("ed_count", v("ed")),
                 "strokes",
-                e.let("id", k.call("ed_id", v("ed"), v("i"))),
+                builder.let("id", k.call("ed_id", v("ed"), v("i"))),
                 with_sp(
                     v("id"),
                     "ref",
-                    e.let("segs", k.ref(e.fld(v("ea"), "segs"), "segs")),
-                    e.match_of(
+                    builder.let("segs", k.ref(builder.field(v("ea"), "segs"), "segs")),
+                    builder.match_of(
                         SP("sp_nearest_seg", v("segs"), v("wx"), v("wy")),
                         "near",
                         None,
-                        p("none", e.seq()),
-                        p(
+                        entry("none", builder.sequence()),
+                        entry(
                             "some",
-                            e.seq(
-                                e.let(
+                            builder.sequence(
+                                builder.let(
                                     "pt",
                                     SP(
                                         "sp_point",
                                         v("segs"),
-                                        e.fld(v("near"), "seg"),
-                                        e.fld(v("near"), "u"),
+                                        builder.field(v("near"), "seg"),
+                                        builder.field(v("near"), "u"),
                                     ),
                                 ),
-                                e.let(
+                                builder.let(
                                     "d",
                                     M(
                                         "m_hypot",
-                                        k.sub(e.fld(v("pt"), "x"), v("wx")),
-                                        k.sub(e.fld(v("pt"), "y"), v("wy")),
+                                        k.sub(builder.field(v("pt"), "x"), v("wx")),
+                                        k.sub(builder.field(v("pt"), "y"), v("wy")),
                                     ),
                                 ),
                                 k.if_(
                                     k.lt(v("d"), v("best")),
-                                    e.mb.set(v("best"), v("d")),
-                                    e.mb.set(v("found"), k.b(True)),
-                                    e.mb.set(v("bid"), v("id")),
-                                    e.mb.set(v("bsi"), e.fld(v("near"), "seg")),
-                                    e.mb.set(v("bu"), e.fld(v("near"), "u")),
+                                    builder.module_builder.set(v("best"), v("d")),
+                                    builder.module_builder.set(v("found"), k.b(True)),
+                                    builder.module_builder.set(v("bid"), v("id")),
+                                    builder.module_builder.set(v("bsi"), builder.field(v("near"), "seg")),
+                                    builder.module_builder.set(v("bu"), builder.field(v("near"), "u")),
                                 ),
                             ),
                         ),
@@ -1563,10 +1597,10 @@ def module(e):
             with_sp(
                 v("bid"),
                 "mut",
-                e.let("segs", k.mut(e.fld(v("ea"), "segs"), "segs")),
+                builder.let("segs", k.mut(builder.field(v("ea"), "segs"), "segs")),
                 SP("sp_split", v("sp"), v("segs"), v("bsi"), v("bu")),
                 SP("sp_prepare", v("sp"), v("segs")),
-                sel_set(v("bid"), k.add(v("bsi"), e.n(1))),
+                sel_set(v("bid"), k.add(v("bsi"), builder.number(1))),
             ),
             SM("sm_select", v("sm"), k.call("opt_i32_some", v("bid"))),
             k.call("ed_write", v("ed"), v("sm"), v("bid")),
@@ -1580,9 +1614,9 @@ def module(e):
         ["ed", "sm", "ev"],
         ["ed_mut", "sm_sref", "key_ref"],
         "t_bool",
-        e.seq(
-            e.let("key", U("key", v("ev"))),
-            e.let("name", k.bytes_str(v("key"))),
+        builder.sequence(
+            builder.let("key", U("key", v("ev"))),
+            builder.let("name", k.bytes_str(v("key"))),
             k.if_(
                 k.not_(
                     k.or_(
@@ -1597,13 +1631,13 @@ def module(e):
                 with_sp(
                     v("stroke"),
                     "mut",
-                    k.if_(k.le(SP("sp_count", v("sp")), e.n(2)), k.ret(k.b(False))),
+                    k.if_(k.le(SP("sp_count", v("sp")), builder.number(2)), k.ret(k.b(False))),
                     SP("sp_remove", v("sp"), v("node")),
                     k.if_(
-                        k.gt(v("node"), e.n(0)),
-                        sel_set(v("stroke"), k.sub(v("node"), e.n(1))),
+                        k.gt(v("node"), builder.number(0)),
+                        sel_set(v("stroke"), k.sub(v("node"), builder.number(1))),
                     ),
-                    SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
+                    SP("sp_prepare", v("sp"), builder.field(v("ea"), "segs")),
                 ),
                 k.call("ed_write", v("ed"), v("sm"), v("stroke")),
                 k.call("ed_show", v("ed")),
@@ -1612,7 +1646,7 @@ def module(e):
             ),
         ),
     )
-    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", e.ret(k.val(ed("version"), "t_i32")))
+    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", builder.return_(k.val(ed("version"), "t_i32")))
 
     # --- drawing ---
     # A channel's glyph at (x, y) for the values `v0` (the channel's slot) and `v1` (the next).
@@ -1622,27 +1656,27 @@ def module(e):
         ["cv", "ch", "x", "y", "v0", "v1"],
         ["cv_sref", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
-        e.seq(
-            e.let("scale", cd("scale")),
-            e.match_of(
+        builder.sequence(
+            builder.let("scale", cd("scale")),
+            builder.match_of(
                 cd("kind"),
                 "_",
                 None,
-                p(
+                entry(
                     "radius",
                     C(
                         "cv_circle",
                         v("cv"),
                         v("x"),
                         v("y"),
-                        k.fmax(k.mul(k.fabs(v("v0")), v("scale")), e.n(0.01)),
+                        k.fmax(k.mul(k.fabs(v("v0")), v("scale")), builder.number(0.01)),
                         k.b(False),
                     ),
                 ),
-                p(
+                entry(
                     "angle",
-                    e.seq(
-                        e.let("rad", k.mul(v("v0"), e.n(0.017453292519943295))),
+                    builder.sequence(
+                        builder.let("rad", k.mul(v("v0"), builder.number(0.017453292519943295))),
                         C(
                             "cv_line",
                             v("cv"),
@@ -1653,9 +1687,9 @@ def module(e):
                         ),
                     ),
                 ),
-                p(
+                entry(
                     "point",
-                    e.seq(
+                    builder.sequence(
                         C(
                             "cv_line",
                             v("cv"),
@@ -1679,30 +1713,30 @@ def module(e):
         ["ed", "cv", "alpha"],
         ["ed_mut", "cv_sref", "t_f64"],
         "t_void",
-        e.seq(
-            e.let("px", k.div(e.n(1), C("cv_scale", v("cv")))),
+        builder.sequence(
+            builder.let("px", k.div(builder.number(1), C("cv_scale", v("cv")))),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
                 k.call("ed_count", v("ed")),
                 "strokes",
-                e.let("id", k.call("ed_id", v("ed"), v("i"))),
+                builder.let("id", k.call("ed_id", v("ed"), v("i"))),
                 with_sp(
                     v("id"),
                     "ref",
-                    e.let("segs", k.ref(e.fld(v("ea"), "segs"), "segs")),
+                    builder.let("segs", k.ref(builder.field(v("ea"), "segs"), "segs")),
                     # the sample scratch, written per stroke (the layer is taken mutably for it)
-                    e.let("smp", k.mut(ed("smp"), "samples")),
-                    e.let("selected", k.b(False)),
-                    with_sel(e.seq(), e.mb.set(v("selected"), k.eq(v("id"), v("stroke")))),
+                    builder.let("smp", k.mut(ed("smp"), "samples")),
+                    builder.let("selected", k.b(False)),
+                    with_sel(builder.sequence(), builder.module_builder.set(v("selected"), k.eq(v("id"), v("stroke")))),
                     C(
                         "cv_style",
                         v("cv"),
-                        white(e, k, v("alpha")),
+                        white(builder, k, v("alpha")),
                         k.if_else(v("selected"), f(2), f(1.25)),
-                        constant(e, k, "cblend", "normal"),
+                        constant(builder, k, "cblend", "normal"),
                     ),
-                    draw_segs(e, k, SP, C, v("cv"), v("segs")),
+                    draw_segs(builder, k, SP, C, v("cv"), v("segs")),
                     C("cv_stroke", v("cv")),
                     k.for_(
                         "n",
@@ -1725,9 +1759,9 @@ def module(e):
                     C(
                         "cv_style",
                         v("cv"),
-                        white(e, k, k.mul(v("alpha"), e.n(0.3))),
+                        white(builder, k, k.mul(v("alpha"), builder.number(0.3))),
                         f(1),
-                        constant(e, k, "cblend", "normal"),
+                        constant(builder, k, "cblend", "normal"),
                     ),
                     k.for_(
                         "g",
@@ -1738,41 +1772,41 @@ def module(e):
                             v("ch"),
                             at(v("smp"), "x", v("g")),
                             at(v("smp"), "y", v("g")),
-                            sample_channel_at(k, e, v("smp"), v("g"), cd("slot")),
-                            sample_channel_at(k, e, v("smp"), v("g"), k.add(cd("slot"), e.n(1))),
+                            sample_channel_at(k, builder, v("smp"), v("g"), cd("slot")),
+                            sample_channel_at(k, builder, v("smp"), v("g"), k.add(cd("slot"), builder.number(1))),
                         ),
                     ),
                     # the selected node's channels: the active one strong with its handle, the others faint
                     with_sel(
                         k.cont("strokes"),
-                        e.let("sn", v("node")),
+                        builder.let("sn", v("node")),
                         k.for_(
                             "c",
                             k.num(0, "t_usize"),
-                            e.fld(ed("chans"), "len"),
+                            builder.field(ed("chans"), "len"),
                             "chans",
-                            e.let("cc", k.ref(k.m(ed("chans"), "at", v("c")), "chd")),
-                            e.let("strong", k.eq(v("c"), ed("active"))),
+                            builder.let("cc", k.ref(k.m(ed("chans"), "at", v("c")), "chd")),
+                            builder.let("strong", k.eq(v("c"), ed("active"))),
                             C(
                                 "cv_style",
                                 v("cv"),
                                 white(
-                                    e,
+                                    builder,
                                     k,
                                     k.mul(v("alpha"), k.if_else(v("strong"), f(1), f(0.2))),
                                 ),
                                 k.if_else(v("strong"), f(2), f(1)),
-                                constant(e, k, "cblend", "normal"),
+                                constant(builder, k, "cblend", "normal"),
                             ),
                             glyph(
                                 v("cc"),
                                 nat(v("sp"), "x", v("sn")),
                                 nat(v("sp"), "y", v("sn")),
-                                chan(v("sp"), v("sn"), e.fld(v("cc"), "slot")),
+                                chan(v("sp"), v("sn"), builder.field(v("cc"), "slot")),
                                 chan(
                                     v("sp"),
                                     v("sn"),
-                                    k.add(e.fld(v("cc"), "slot"), e.n(1)),
+                                    k.add(builder.field(v("cc"), "slot"), builder.number(1)),
                                 ),
                             ),
                         ),
@@ -1780,25 +1814,25 @@ def module(e):
                         C(
                             "cv_style",
                             v("cv"),
-                            white(e, k, v("alpha")),
+                            white(builder, k, v("alpha")),
                             f(1),
-                            constant(e, k, "cblend", "normal"),
+                            constant(builder, k, "cblend", "normal"),
                         ),
                         C(
                             "cv_circle",
                             v("cv"),
                             v("hx"),
                             v("hy"),
-                            k.mul(v("px"), e.n(4)),
+                            k.mul(v("px"), builder.number(4)),
                             k.b(True),
                         ),
                         # Bézier handles of its segments
                         C(
                             "cv_style",
                             v("cv"),
-                            white(e, k, k.mul(v("alpha"), e.n(0.6))),
+                            white(builder, k, k.mul(v("alpha"), builder.number(0.6))),
                             f(1),
-                            constant(e, k, "cblend", "normal"),
+                            constant(builder, k, "cblend", "normal"),
                         ),
                         k.if_(
                             bezier_before(v("sp"), v("sn")),
@@ -1813,7 +1847,7 @@ def module(e):
                                 "cv_circle",
                                 v("cv"),
                                 *handle(v("sp"), v("sn"), "i"),
-                                k.mul(v("px"), e.n(3)),
+                                k.mul(v("px"), builder.number(3)),
                                 k.b(True),
                             ),
                         ),
@@ -1830,7 +1864,7 @@ def module(e):
                                 "cv_circle",
                                 v("cv"),
                                 *handle(v("sp"), v("sn"), "o"),
-                                k.mul(v("px"), e.n(3)),
+                                k.mul(v("px"), builder.number(3)),
                                 k.b(True),
                             ),
                         ),
@@ -1840,4 +1874,4 @@ def module(e):
         ),
     )
     k.finish(x)
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

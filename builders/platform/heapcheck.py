@@ -20,10 +20,10 @@ left to count, and the leak the code has is not seen. The IR is optimized by `op
 disabled as a library function (`-disable-builtin`, which the compiler drivers do not offer for IR input) and
 compiled by `llc -O2`; the compiler driver only links: every allocation the code makes is a call the count sees."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..llvm.extern import Extern, bind_types, llvm_top
 from ..llvm.kit import Kit
-from ..target_mb import a, str_
+from ..target_mb import argument, string_type
 from . import driver
 
 LEAK_STATUS = 86
@@ -49,11 +49,11 @@ def _heap_sigs(real):
     ]
 
 
-def counting_fns(e, k, real, count, ret):
+def counting_fns(builder, k, real, count, ret):
     """The counting heap functions' (name, parameter names, statements): each forwards to the real one (the
     module-level callable `real(name)`, called through the kit `k`) and keeps the count (the module's doc):
     `count(delta)` is the statement changing it by the int `delta`, `ret(value)` the statement returning `value`."""
-    v = e.v
+    v = builder.use
 
     def call(name, *args):
         return k.call(real(name), *args)
@@ -62,22 +62,26 @@ def counting_fns(e, k, real, count, ret):
         (
             "malloc",
             ["n"],
-            [e.let("r", call("malloc", v("n"))), k.if_(k.not_(k.is_null(v("r"))), count(1)), ret(v("r"))],
+            [builder.let("r", call("malloc", v("n"))), k.if_(k.not_(k.is_null(v("r"))), count(1)), ret(v("r"))],
         ),
         (
             "calloc",
             ["n", "size"],
-            [e.let("r", call("calloc", v("n"), v("size"))), k.if_(k.not_(k.is_null(v("r"))), count(1)), ret(v("r"))],
+            [
+                builder.let("r", call("calloc", v("n"), v("size"))),
+                k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                ret(v("r")),
+            ],
         ),
         (
             "realloc",
             ["q", "n"],
             [
-                e.let("r", call("realloc", v("q"), v("n"))),
+                builder.let("r", call("realloc", v("q"), v("n"))),
                 k.if_else(
                     k.is_null(v("q")),
                     k.if_(k.not_(k.is_null(v("r"))), count(1)),
-                    k.if_(k.and_(k.is_null(v("r")), k.eq(v("n"), e.n(0))), count(-1)),
+                    k.if_(k.and_(k.is_null(v("r")), k.eq(v("n"), builder.number(0))), count(-1)),
                 ),
                 ret(v("r")),
             ],
@@ -90,36 +94,48 @@ class HeapCheck:
     """A heap checking layer's module. `real(name)` names the real implementation of the heap function `name`;
     `externs` are the layer's own C functions (besides the reporting ones and the real heap functions)."""
 
-    def __init__(self, e, real, externs):
-        self.e = e
+    def __init__(self, builder, real, externs):
+        self.builder = builder
         self.real = real
-        self.llvm = llvm_top(e)
+        self.llvm = llvm_top(builder)
         self.defs = []
-        bind_types(e, self.defs, self.llvm)
+        bind_types(builder, self.defs, self.llvm)
         for ex in [*EXTERNS, *_heap_sigs(real), *externs]:
-            self.defs.append(e.let(ex.name + "_fn_t", ex.fn_type(e, self.llvm)))
-            self.defs.append(e.let(ex.name, ex.declare(e, self.llvm("extern_fn"), e.v(ex.name + "_fn_t"))))
+            self.defs.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, self.llvm)))
+            self.defs.append(
+                builder.let(ex.name, ex.declare(builder, self.llvm("extern_fn"), builder.use(ex.name + "_fn_t")))
+            )
         self.global_("heap_live", "t_i64")
         self.defs.append(
-            e.let(
+            builder.let(
                 "heap_live_text",
-                e.call(
+                builder.call(
                     self.llvm("cstr_dep"),
-                    e.rec(p("name", e.s("heap_live_text")), p("text", e.s("heap: %lld blocks live at exit\n"))),
+                    builder.record(
+                        entry("name", builder.string("heap_live_text")),
+                        entry("text", builder.string("heap: %lld blocks live at exit\n")),
+                    ),
                 ),
             )
         )
         # module-level dependencies (bodies one stage up), and the exported functions' bodies, staged in `main_fn`
         # (module-level names two stages up)
-        self.k1 = Kit(e, depth=1)
-        self.k = Kit(e, depth=2)
+        self.k1 = Kit(builder, depth=1)
+        self.k = Kit(builder, depth=2)
         self.main_defs = []
 
     def global_(self, name, ty):
         """A zeroed global of the type `ty` (a binding name, or an expression), a dependency bound under `name`."""
-        e = self.e
-        ty_expr = e.v(ty) if isinstance(ty, str) else ty
-        self.defs.append(e.let(name, e.call(self.llvm("alloc_dep"), e.rec(p("name", e.s(name)), p("ty", ty_expr)))))
+        builder = self.builder
+        ty_expr = builder.use(ty) if isinstance(ty, str) else ty
+        self.defs.append(
+            builder.let(
+                name,
+                builder.call(
+                    self.llvm("alloc_dep"), builder.record(entry("name", builder.string(name)), entry("ty", ty_expr))
+                ),
+            )
+        )
 
     def exit_handler(self, before, baseline, on_leak):
         """The exit handler `heap_at_exit` (a dependency): the statements `before` (at depth 1), then the verdict:
@@ -145,16 +161,16 @@ class HeapCheck:
     def export(self, name, params, ty_name, body):
         """The function `name` exported under that symbol, its parameter names, its type the binding `ty_name` (a
         module-level function type) and its body (at depth 2)."""
-        e = self.e
+        builder = self.builder
         self.main_defs.append(
-            e.call(
-                e.lower(self.llvm("export_fn")),
-                e.rec(
-                    p("mod", a(e, "mod")),
-                    p("name", e.s(name)),
-                    p("params", e.list_new(str_(e), *[e.s(pn) for pn in params])),
-                    p("ty", e.lower(e.v(ty_name))),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.lower(self.llvm("export_fn")),
+                builder.record(
+                    entry("mod", argument(builder, "mod")),
+                    entry("name", builder.string(name)),
+                    entry("params", builder.list_new(string_type(builder), *[builder.string(pn) for pn in params])),
+                    entry("ty", builder.lower(builder.use(ty_name))),
+                    entry("body", builder.stage(body)),
                 ),
             )
         )
@@ -162,9 +178,9 @@ class HeapCheck:
     def counting(self, prefix, count):
         """The counting heap functions (`counting_fns`), exported as `prefix + name`; `count(delta)` is the statement
         (at depth 2) changing the count by the int `delta`."""
-        e = self.e
-        for name, params, stmts in counting_fns(e, self.k, self.real, count, e.ret):
-            self.export(prefix + name, params, self.real(name) + "_fn_t", e.seq(*stmts))
+        builder = self.builder
+        for name, params, stmts in counting_fns(builder, self.k, self.real, count, builder.return_):
+            self.export(prefix + name, params, self.real(name) + "_fn_t", builder.sequence(*stmts))
 
     def module(self, triple, data_layout, entry, llc_args, cc, cc_args, runtime_libs, executor):
         """The layer's module over driver.py: the IR through `opt` (the heap functions disabled as library
@@ -174,7 +190,7 @@ class HeapCheck:
             ("llc", ["-O2", *llc_args, "-filetype=obj"], "app.o"),
         ]
         return driver.module(
-            self.e,
+            self.builder,
             triple,
             data_layout,
             entry,

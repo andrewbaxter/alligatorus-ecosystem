@@ -11,166 +11,198 @@ from ..memory.counted import adopt_block, malloc_block
 COUNT = 200
 
 
-def module(e):
-    app = AppTest(e)
+def module(builder):
+    app = AppTest(builder)
     app.prim("void")
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
+    app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
     app.block("count", "t_i32")
     check = app.lower()
     app.sibling("map")
     app.sibling("set")
     top = app.top
     lo = app.lo
-    lib = e.v(app.lib)
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
-    top.append(e.let("imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))))
-    top.append(e.let("iset", e.call(e.fld(e.v("set"), "type"), e.v("t_i32"))))
+    lib = builder.use(app.lib)
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(
+        builder.let(
+            "imap",
+            builder.call(
+                builder.field(builder.use("map"), "type"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+            ),
+        )
+    )
+    top.append(builder.let("iset", builder.call(builder.field(builder.use("set"), "type"), builder.use("t_i32"))))
     for tname in ["imap", "iset"]:
         for f in ["type", "new"]:
-            top.append(e.let(tname + "_" + f, e.fld(e.v(tname), f)))
+            top.append(builder.let(tname + "_" + f, builder.field(builder.use(tname), f)))
 
     def cell():
-        return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+        return tm.pointer_at(
+            builder,
+            tm.convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+            builder.number(0),
+        )
 
     # the owned block: its destroy counts into the cell (the block itself is a test's identity key, owned by several
     # keys in turn: the test frees it at the end)
     top.append(
         typed_func_dep(
-            e, lib, "destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))
+            builder,
+            lib,
+            "destroy",
+            ["p"],
+            ["t_pv"],
+            "t_void",
+            builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             "blk",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.stage(e.call(lo("destroy"), e.v("self"))))),
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("destroy", builder.stage(builder.call(lo("destroy"), builder.use("self")))),
+                ),
             ),
         )
     )
     for f in ["type", "ref", "own"]:
-        top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
+        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
     # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(e.let("blk_ref_raw", tm.sys_unchecked(e, e.v("lt"), e.v("blk_ref"))))
-    top.append(e.let("oset", e.call(e.fld(e.v("set"), "type"), e.v("blk_type"))))
-    top.append(e.let("omap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("blk_type"), e.v("t_i32")))))
+    top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("blk_ref_raw", tm.sys_unchecked(builder, builder.use("lt"), builder.use("blk_ref"))))
+    top.append(builder.let("oset", builder.call(builder.field(builder.use("set"), "type"), builder.use("blk_type"))))
+    top.append(
+        builder.let(
+            "omap",
+            builder.call(
+                builder.field(builder.use("map"), "type"), builder.tuple(builder.use("blk_type"), builder.use("t_i32"))
+            ),
+        )
+    )
     for tname in ["oset", "omap"]:
-        top.append(e.let(tname + "_new", e.fld(e.v(tname), "new")))
+        top.append(builder.let(tname + "_new", builder.field(builder.use(tname), "new")))
 
     def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def own(ptr):
-        return adopt_block(e, lo, e.v(ptr))
+        return adopt_block(builder, lo, builder.use(ptr))
 
     def ref(ptr):
-        return e.mb.as_(e.v(ptr), lo("blk_ref_raw"))
+        return builder.module_builder.as_(builder.use(ptr), lo("blk_ref_raw"))
 
     def got(m, key):
-        return opt_ptr_value(e, lo, method(m, "get", key))
+        return opt_ptr_value(builder, lo, method(m, "get", key))
 
     owned = [
-        e.mb.set(cell(), e.n(0)),
-        e.let("p1", malloc_block(e, lo)),
-        e.let("p2", malloc_block(e, lo)),
-        e.let("os", e.call(lo("oset_new"), e.tup())),
+        builder.module_builder.set(cell(), builder.number(0)),
+        builder.let("p1", malloc_block(builder, lo)),
+        builder.let("p2", malloc_block(builder, lo)),
+        builder.let("os", builder.call(lo("oset_new"), builder.tuple())),
         # the set: two blocks moved in, looked up by address, one removed (destroyed), the rest cleared (destroyed)
-        e.seq(
-            e.let("b1", own("p1")),
-            e.let("b2", own("p2")),
-            method("os", "add", e.v("b1")),
-            method("os", "add", e.v("b2")),
+        builder.sequence(
+            builder.let("b1", own("p1")),
+            builder.let("b2", own("p2")),
+            method("os", "add", builder.use("b1")),
+            method("os", "add", builder.use("b2")),
         ),
-        check(e.eq(e.fld(e.v("os"), "len"), e.n(2))),
+        check(builder.equal(builder.field(builder.use("os"), "len"), builder.number(2))),
         check(method("os", "has", ref("p1"))),
-        check(e.eq(cell(), e.n(0))),
+        check(builder.equal(cell(), builder.number(0))),
         check(method("os", "remove", ref("p1"))),
-        check(e.eq(cell(), e.n(1))),
-        check(e.not_(method("os", "has", ref("p1")))),
-        check(e.eq(e.fld(e.v("os"), "len"), e.n(1))),
+        check(builder.equal(cell(), builder.number(1))),
+        check(builder.not_(method("os", "has", ref("p1")))),
+        check(builder.equal(builder.field(builder.use("os"), "len"), builder.number(1))),
         # adding a present key drops the one passed and keeps the stored one
-        e.seq(e.let("b2b", own("p2")), method("os", "add", e.v("b2b"))),
-        check(e.eq(cell(), e.n(2))),
-        check(e.eq(e.fld(e.v("os"), "len"), e.n(1))),
-        method("os", "clear", e.tup()),
-        check(e.eq(cell(), e.n(3))),
-        check(e.eq(e.fld(e.v("os"), "len"), e.n(0))),
+        builder.sequence(builder.let("b2b", own("p2")), method("os", "add", builder.use("b2b"))),
+        check(builder.equal(cell(), builder.number(2))),
+        check(builder.equal(builder.field(builder.use("os"), "len"), builder.number(1))),
+        method("os", "clear", builder.tuple()),
+        check(builder.equal(cell(), builder.number(3))),
+        check(builder.equal(builder.field(builder.use("os"), "len"), builder.number(0))),
         # the map: a key put twice keeps the stored key, drops the one passed and takes the new value
-        e.let("om", e.call(lo("omap_new"), e.tup())),
-        e.seq(
-            e.let("b3", own("p1")),
-            e.let("b3b", own("p1")),
-            e.let("b4", own("p2")),
-            method("om", "put", e.v("b3"), e.n(7)),
-            method("om", "put", e.v("b4"), e.n(8)),
-            check(e.eq(cell(), e.n(3))),
-            method("om", "put", e.v("b3b"), e.n(9)),
-            check(e.eq(cell(), e.n(4))),
+        builder.let("om", builder.call(lo("omap_new"), builder.tuple())),
+        builder.sequence(
+            builder.let("b3", own("p1")),
+            builder.let("b3b", own("p1")),
+            builder.let("b4", own("p2")),
+            method("om", "put", builder.use("b3"), builder.number(7)),
+            method("om", "put", builder.use("b4"), builder.number(8)),
+            check(builder.equal(cell(), builder.number(3))),
+            method("om", "put", builder.use("b3b"), builder.number(9)),
+            check(builder.equal(cell(), builder.number(4))),
         ),
-        check(e.eq(got("om", ref("p1")), e.n(9))),
-        check(e.eq(got("om", ref("p2")), e.n(8))),
-        check(e.eq(e.fld(e.v("om"), "len"), e.n(2))),
+        check(builder.equal(got("om", ref("p1")), builder.number(9))),
+        check(builder.equal(got("om", ref("p2")), builder.number(8))),
+        check(builder.equal(builder.field(builder.use("om"), "len"), builder.number(2))),
         check(method("om", "remove", ref("p2"))),
-        check(e.eq(cell(), e.n(5))),
-        check(e.eq(got("om", ref("p2")), e.n(-1))),
-        method("om", "clear", e.tup()),
-        check(e.eq(cell(), e.n(6))),
-        e.call(e.fld(lo("c"), "free"), e.v("p1")),
-        e.call(e.fld(lo("c"), "free"), e.v("p2")),
+        check(builder.equal(cell(), builder.number(5))),
+        check(builder.equal(got("om", ref("p2")), builder.number(-1))),
+        method("om", "clear", builder.tuple()),
+        check(builder.equal(cell(), builder.number(6))),
+        builder.call(builder.field(lo("c"), "free"), builder.use("p1")),
+        builder.call(builder.field(lo("c"), "free"), builder.use("p2")),
     ]
 
     return app.finish(
         [
-            e.seq(
-                e.let("mp", e.call(lo("imap_new"), e.tup())),
+            builder.sequence(
+                builder.let("mp", builder.call(lo("imap_new"), builder.tuple())),
                 app.counted_loop(
                     "fill",
                     COUNT,
-                    method("mp", "put", e.v("i"), e.mb.operator_mul(e.v("i"), e.n(3))),
+                    method(
+                        "mp",
+                        "put",
+                        builder.use("i"),
+                        builder.module_builder.operator_mul(builder.use("i"), builder.number(3)),
+                    ),
                 ),
-                check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT))),
-                check(method("mp", "has", e.n(150))),
+                check(builder.equal(builder.field(builder.use("mp"), "len"), builder.number(COUNT))),
+                check(method("mp", "has", builder.number(150))),
                 check(
-                    e.eq(
-                        got("mp", e.n(7)),
-                        e.n(21),
+                    builder.equal(
+                        got("mp", builder.number(7)),
+                        builder.number(21),
                     )
                 ),
                 check(
-                    e.eq(
-                        got("mp", e.n(500)),
-                        e.n(-1),
+                    builder.equal(
+                        got("mp", builder.number(500)),
+                        builder.number(-1),
                     )
                 ),
-                check(e.not_(method("mp", "has", e.n(500)))),
-                check(method("mp", "remove", e.n(100))),
-                check(e.not_(method("mp", "has", e.n(100)))),
-                check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT - 1))),
-                method("mp", "put", e.n(100), e.n(5)),
+                check(builder.not_(method("mp", "has", builder.number(500)))),
+                check(method("mp", "remove", builder.number(100))),
+                check(builder.not_(method("mp", "has", builder.number(100)))),
+                check(builder.equal(builder.field(builder.use("mp"), "len"), builder.number(COUNT - 1))),
+                method("mp", "put", builder.number(100), builder.number(5)),
                 check(
-                    e.eq(
-                        got("mp", e.n(100)),
-                        e.n(5),
+                    builder.equal(
+                        got("mp", builder.number(100)),
+                        builder.number(5),
                     )
                 ),
-                check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT))),
-                check(e.not_(method("mp", "remove", e.n(999)))),
-                method("mp", "clear", e.tup()),
-                check(e.eq(e.fld(e.v("mp"), "len"), e.n(0))),
-                check(e.not_(method("mp", "has", e.n(7)))),
-                e.let("st", e.call(lo("iset_new"), e.tup())),
-                app.counted_loop("fills", 50, method("st", "add", e.v("i"))),
-                check(e.eq(e.fld(e.v("st"), "len"), e.n(50))),
-                check(method("st", "has", e.n(25))),
-                check(method("st", "remove", e.n(25))),
-                check(e.eq(e.fld(e.v("st"), "len"), e.n(49))),
-                check(e.not_(method("st", "has", e.n(25)))),
-                method("st", "add", e.n(25)),
-                method("st", "add", e.n(25)),
-                check(e.eq(e.fld(e.v("st"), "len"), e.n(50))),
+                check(builder.equal(builder.field(builder.use("mp"), "len"), builder.number(COUNT))),
+                check(builder.not_(method("mp", "remove", builder.number(999)))),
+                method("mp", "clear", builder.tuple()),
+                check(builder.equal(builder.field(builder.use("mp"), "len"), builder.number(0))),
+                check(builder.not_(method("mp", "has", builder.number(7)))),
+                builder.let("st", builder.call(lo("iset_new"), builder.tuple())),
+                app.counted_loop("fills", 50, method("st", "add", builder.use("i"))),
+                check(builder.equal(builder.field(builder.use("st"), "len"), builder.number(50))),
+                check(method("st", "has", builder.number(25))),
+                check(method("st", "remove", builder.number(25))),
+                check(builder.equal(builder.field(builder.use("st"), "len"), builder.number(49))),
+                check(builder.not_(method("st", "has", builder.number(25)))),
+                method("st", "add", builder.number(25)),
+                method("st", "add", builder.number(25)),
+                check(builder.equal(builder.field(builder.use("st"), "len"), builder.number(50))),
                 *owned,
             )
         ]

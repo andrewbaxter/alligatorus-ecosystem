@@ -9,90 +9,111 @@ root destroys the whole chain (counted into a cell). The exit status is the numb
 from .. import target_mb as tm
 from ..llvm.app import AppTest
 from ..memory import destructor
-from ..target_mb import conv
+from ..target_mb import convert
 from . import record
 
 
-def module(e):
-    app = AppTest(e)
+def module(builder):
+    app = AppTest(builder)
     lib = app.lib_v()
-    app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    app.setup.append(e.let("record", e.import_local("record", record.FILE)))
+    app.setup.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    app.setup.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.prim("void")
     app.ptr("t_pv", "t_void")
-    app.let("null_pv", e.call(e.fld(lib, "ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("t_pv")))))
+    app.let(
+        "null_pv",
+        builder.call(
+            builder.field(lib, "ref_fn"),
+            builder.record(builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("t_pv"))),
+        ),
+    )
     app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     app.block("count", "t_i32")
     app.let(
         "node_s",
-        e.call(
-            e.fld(lib, "record"),
-            e.rec(e.p("v", e.v("t_i32")), e.p("next", e.v("t_pv"))),
+        builder.call(
+            builder.field(lib, "record"),
+            builder.record(builder.entry("v", builder.use("t_i32")), builder.entry("next", builder.use("t_pv"))),
         ),
     )
-    app.setup.append(e.let("o", e.call(e.fld(e.v("record"), "over"), e.v("node_s"))))
-    app.let("node_raw", e.fld(e.v("o"), "raw"))
+    app.setup.append(
+        builder.let("o", builder.call(builder.field(builder.use("record"), "over"), builder.use("node_s")))
+    )
+    app.let("node_raw", builder.field(builder.use("o"), "raw"))
     app.fn_type("drop_fn_t", ["node_raw"], "t_void")
     check = app.lower()
-    app.top.append(e.let("record", e.import_local("record", record.FILE)))
+    app.top.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.top.append(
-        e.let(
+        builder.let(
             "node_drop",
-            e.call(
-                e.fld(lib, "func_declare"),
-                e.rec(
-                    e.p("name", e.s("node_drop")),
-                    e.p("params", e.tup(e.s("self"))),
-                    e.p("ty", e.v("drop_fn_t")),
+            builder.call(
+                builder.field(lib, "func_declare"),
+                builder.record(
+                    builder.entry("name", builder.string("node_drop")),
+                    builder.entry("params", builder.tuple(builder.string("self"))),
+                    builder.entry("ty", builder.use("drop_fn_t")),
                 ),
             ),
         )
     )
     app.top.append(
-        e.let(
+        builder.let(
             "nt",
-            e.call(
-                e.fld(e.v("record"), "owning"),
-                e.rec(e.p("struct", e.v("node_s")), e.p("drop", e.v("node_drop"))),
+            builder.call(
+                builder.field(builder.use("record"), "owning"),
+                builder.record(
+                    builder.entry("struct", builder.use("node_s")), builder.entry("drop", builder.use("node_drop"))
+                ),
             ),
         )
     )
-    app.top.append(e.let("node_new", e.fld(e.v("nt"), "new")))
+    app.top.append(builder.let("node_new", builder.field(builder.use("nt"), "new")))
     # the drop adopts the next node back from its plain pointer (a sys layer's adoption)
     app.top.append(
-        e.let(
+        builder.let(
             "node_own",
-            e.fld(e.call(e.fld(e.v("destructor"), "owner_parts"), e.fld(e.v("nt"), "type")), "own"),
+            builder.field(
+                builder.call(
+                    builder.field(builder.use("destructor"), "owner_parts"), builder.field(builder.use("nt"), "type")
+                ),
+                "own",
+            ),
         )
     )
     lo = app.lo
-    counter = tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+    counter = tm.pointer_at(
+        builder,
+        convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+        builder.number(0),
+    )
     null = lo("null_pv")
 
     def as_raw(pv):
-        return conv(e, lo("ptr_cast"), pv, lo("node_raw"))
+        return convert(builder, lo("ptr_cast"), pv, lo("node_raw"))
 
     def as_node(pv):
-        return e.mb.as_(as_raw(pv), lo("node_own"))
+        return builder.module_builder.as_(as_raw(pv), lo("node_own"))
 
     # The drop: counts, then adopts the next node (when there is one) so its drop runs too.
     app.top.append(
-        e.let(
+        builder.let(
             "node_drop",
-            e.call(
-                e.fld(lib, "func_impl"),
-                e.rec(
-                    e.p("dep", e.v("node_drop")),
-                    e.p(
+            builder.call(
+                builder.field(lib, "func_impl"),
+                builder.record(
+                    builder.entry("dep", builder.use("node_drop")),
+                    builder.entry(
                         "body",
-                        e.stage(
-                            e.seq(
-                                e.mb.set(counter, e.mb.operator_add(counter, e.n(1))),
-                                e.let("nx", e.fld(e.v("self"), "next")),
-                                e.if_only(
-                                    e.not_(e.eq(e.v("nx"), null)),
-                                    e.seq(e.let("__c", as_node(e.v("nx")))),
+                        builder.stage(
+                            builder.sequence(
+                                builder.module_builder.set(
+                                    counter, builder.module_builder.operator_add(counter, builder.number(1))
+                                ),
+                                builder.let("nx", builder.field(builder.use("self"), "next")),
+                                builder.if_only(
+                                    builder.not_(builder.equal(builder.use("nx"), null)),
+                                    builder.sequence(builder.let("__c", as_node(builder.use("nx")))),
                                 ),
                             )
                         ),
@@ -103,31 +124,38 @@ def module(e):
     )
 
     def node(v, next_):
-        return e.call(lo("node_new"), e.rec(e.p("v", e.n(v)), e.p("next", next_)))
+        return builder.call(
+            lo("node_new"), builder.record(builder.entry("v", builder.number(v)), builder.entry("next", next_))
+        )
 
     def forgotten(name):
-        return conv(
-            e, lo("ptr_cast"), tm.sys_forget(e, e.v(name), e.lower(e.fld(e.v("destructor"), "forget_key"))), lo("t_pv")
+        return convert(
+            builder,
+            lo("ptr_cast"),
+            tm.sys_forget(
+                builder, builder.use(name), builder.lower(builder.field(builder.use("destructor"), "forget_key"))
+            ),
+            lo("t_pv"),
         )
 
     return app.finish(
         [
-            e.mb.set(counter, e.n(0)),
-            e.seq(
-                e.let("a", node(1, null)),
-                e.let("b", node(2, forgotten("a"))),
-                e.let("c", node(3, forgotten("b"))),
-                check(e.eq(e.fld(e.v("c"), "v"), e.n(3))),
+            builder.module_builder.set(counter, builder.number(0)),
+            builder.sequence(
+                builder.let("a", node(1, null)),
+                builder.let("b", node(2, forgotten("a"))),
+                builder.let("c", node(3, forgotten("b"))),
+                check(builder.equal(builder.field(builder.use("c"), "v"), builder.number(3))),
                 # the chain is reachable through the plain pointers
                 check(
-                    e.eq(
-                        e.fld(as_raw(e.fld(e.v("c"), "next")), "v"),
-                        e.n(2),
+                    builder.equal(
+                        builder.field(as_raw(builder.field(builder.use("c"), "next")), "v"),
+                        builder.number(2),
                     )
                 ),
-                check(e.eq(counter, e.n(0))),
+                check(builder.equal(counter, builder.number(0))),
             ),
             # dropping the root destroyed all three nodes
-            check(e.eq(counter, e.n(3))),
+            check(builder.equal(counter, builder.number(3))),
         ]
     )

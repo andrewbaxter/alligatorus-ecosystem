@@ -47,80 +47,88 @@ IMPORTS = [
 RENDER_FIELDS = ["ir", "libs", "meta", "frames"]
 
 
-def _render_field_t(e, field):
+def _render_field_t(builder, field):
     if field == "meta":
-        return e.list_type(e.fld(e.v("llvm"), "meta_t"))
+        return builder.list_type(builder.field(builder.use("llvm"), "meta_t"))
     if field == "libs":
-        return e.list_type(e.mb.types_string())
-    return e.mb.types_string()
+        return builder.list_type(builder.module_builder.types_string())
+    return builder.module_builder.types_string()
 
 
-def module(e):
+def module(builder):
     setup = []
-    Kit(e).bind(setup)
+    Kit(builder).bind(setup)
     entries = []
     for name, params, ret in IMPORTS:
         param_types = []
         for param in params:
-            param_types.append(e.v("t_" + param))
+            param_types.append(builder.use("t_" + param))
         entries.append(
-            e.p(
+            builder.entry(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(e.p("params", e.tup(*param_types)), e.p("ret", e.v("t_" + ret))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "fn"),
+                    builder.record(
+                        builder.entry("params", builder.tuple(*param_types)),
+                        builder.entry("ret", builder.use("t_" + ret)),
+                    ),
                 ),
             )
         )
     # the host functions' types, a record an importer's dependencies can be typed by
-    setup.append(e.let("fn_types", e.rec(*entries)))
+    setup.append(builder.let("fn_types", builder.record(*entries)))
 
     top = setup
-    top.append(e.let("web", e.import_platform("web")))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    top.append(e.let("editor_o", e.def_object(e.v("d"), "editor")))
-    top.append(e.object_impl(e.v("editor_o"), e.rec(e.p("files", e.mb.builtin("types", "dir")))))
-    top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
+    top.append(builder.let("web", builder.import_platform("web")))
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    top.append(builder.let("editor_o", builder.define_object(builder.use("d"), "editor")))
+    top.append(
+        builder.object_implementation(
+            builder.use("editor_o"),
+            builder.record(builder.entry("files", builder.module_builder.builtin("types", "dir"))),
+        )
+    )
+    top.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
     body = []
     body.append(
-        e.let(
+        builder.let(
             "files",
-            e.call(
-                e.lower(e.fld(e.v("web"), "module_build")),
-                e.rec(
-                    *[e.p(f, e.fld(e.v("arg"), f)) for f in RENDER_FIELDS],
-                    e.p("host_module", e.s(MODULE)),
+            builder.call(
+                builder.lower(builder.field(builder.use("web"), "module_build")),
+                builder.record(
+                    *[builder.entry(f, builder.field(builder.use("arg"), f)) for f in RENDER_FIELDS],
+                    builder.entry("host_module", builder.string(MODULE)),
                 ),
             ),
         )
     )
     body.append(
-        e.ret(
-            e.call(
-                e.lower(e.fld(e.v("editor_o"), "new")),
-                e.rec(e.p("files", e.v("files"))),
+        builder.return_(
+            builder.call(
+                builder.lower(builder.field(builder.use("editor_o"), "new")),
+                builder.record(builder.entry("files", builder.use("files"))),
             )
         )
     )
     top.append(
-        e.func_impl(
-            e.v("build_b"),
-            e.rec(*[e.p(f, _render_field_t(e, f)) for f in RENDER_FIELDS]),
-            e.option_type_some(e.fld(e.v("editor_o"), "type")),
+        builder.function_implementation(
+            builder.use("build_b"),
+            builder.record(*[builder.entry(f, _render_field_t(builder, f)) for f in RENDER_FIELDS]),
+            builder.option_type_some(builder.field(builder.use("editor_o"), "type")),
             # a definition function: the web module it builds throws its compile errors to the module's top level
-            e.mb.opt_some_type(tm.errs_t(e)),
-            e.stage(e.mb.seq(body)),
+            builder.module_builder.option_some_type(tm.errors_type(builder)),
+            builder.stage(builder.module_builder.sequence(body)),
         )
     )
-    top.append(e.finish(e.v("d")))
+    top.append(builder.finish(builder.use("d")))
     top.append(
-        e.ret(
-            e.rec(
-                e.p("module", e.s(MODULE)),
-                e.p("fn_types", e.v("fn_types")),
-                e.p("editor_t", e.fld(e.v("editor_o"), "type")),
-                e.p("build", e.fld(e.v("build_b"), "func")),
+        builder.return_(
+            builder.record(
+                builder.entry("module", builder.string(MODULE)),
+                builder.entry("fn_types", builder.use("fn_types")),
+                builder.entry("editor_t", builder.field(builder.use("editor_o"), "type")),
+                builder.entry("build", builder.field(builder.use("build_b"), "func")),
             )
         )
     )

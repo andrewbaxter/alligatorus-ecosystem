@@ -4,48 +4,67 @@ pointer argument (`ptr(void)`: a reader yielding the end of input, a sink droppi
 it. The library's own byte-vec parser and writer (their arguments drop) are checked as it compiles."""
 
 from ..llvm.app import coverage_app
-from ..eco_mb import p
+from ..eco_mb import entry
 
 
-def module(e):
-    lib = e.v("llvm")
+def module(builder):
+    lib = builder.use("llvm")
     return coverage_app(
-        e,
+        builder,
         [("json", "json-llvm.atz")],
         [
-            ("read_t", e.fld(e.v("json"), "read_t")),
-            ("write_t", e.fld(e.v("json"), "write_t")),
+            ("read_t", builder.field(builder.use("json"), "read_t")),
+            ("write_t", builder.field(builder.use("json"), "write_t")),
             (
                 "cov_read",
-                _dep(e, lib, "cov_read", ["x"], "read_t", e.seq(e.ret(e.mb.as_(e.n(-1), e.lower(e.v("t_i32")))))),
+                _dep(
+                    builder,
+                    lib,
+                    "cov_read",
+                    ["x"],
+                    "read_t",
+                    builder.sequence(
+                        builder.return_(
+                            builder.module_builder.as_(builder.number(-1), builder.lower(builder.use("t_i32")))
+                        )
+                    ),
+                ),
             ),
-            ("cov_write", _dep(e, lib, "cov_write", ["x", "b"], "write_t", e.seq())),
+            ("cov_write", _dep(builder, lib, "cov_write", ["x", "b"], "write_t", builder.sequence())),
             (
                 "parser",
-                e.call(
-                    e.fld(e.v("json"), "parser"),
-                    e.rec(p("name", e.s("cov")), p("read", e.v("cov_read")), p("ctx", e.v("t_pv"))),
+                builder.call(
+                    builder.field(builder.use("json"), "parser"),
+                    builder.record(
+                        entry("name", builder.string("cov")),
+                        entry("read", builder.use("cov_read")),
+                        entry("ctx", builder.use("t_pv")),
+                    ),
                 ),
             ),
             (
                 "writer",
-                e.call(
-                    e.fld(e.v("json"), "writer"),
-                    e.rec(p("name", e.s("cov")), p("write", e.v("cov_write")), p("ctx", e.v("t_pv"))),
+                builder.call(
+                    builder.field(builder.use("json"), "writer"),
+                    builder.record(
+                        entry("name", builder.string("cov")),
+                        entry("write", builder.use("cov_write")),
+                        entry("ctx", builder.use("t_pv")),
+                    ),
                 ),
             ),
         ],
     )
 
 
-def _dep(e, lib, name, params, fn_t, body_):
+def _dep(builder, lib, name, params, fn_t, body_):
     """A function dependency `name` of the type binding `fn_t` (a reader's or a sink's)."""
-    return e.call(
-        e.fld(lib, "func_dep"),
-        e.rec(
-            p("name", e.s(name)),
-            p("params", e.tup(*[e.s(n) for n in params])),
-            p("ty", e.v(fn_t)),
-            p("body", e.stage(body_)),
+    return builder.call(
+        builder.field(lib, "func_dep"),
+        builder.record(
+            entry("name", builder.string(name)),
+            entry("params", builder.tuple(*[builder.string(n) for n in params])),
+            entry("ty", builder.use(fn_t)),
+            entry("body", builder.stage(body_)),
         ),
     )

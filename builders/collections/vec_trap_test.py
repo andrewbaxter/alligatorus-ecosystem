@@ -5,43 +5,43 @@ from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, llvm_top
 
 
-def module(e):
+def module(builder):
     setup = []
-    llvm_setup(e, setup)
+    llvm_setup(builder, setup)
     setup.append(
-        e.let(
+        builder.let(
             "main_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
             ),
         )
     )
 
     top = []
-    llvm_top(e, top, setup)
-    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    top.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
+    llvm_top(builder, top, setup)
+    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
     for f in ["type", "new"]:
-        top.append(e.let("ints_" + f, e.fld(e.v("ints"), f)))
-    body = e.seq(
-        e.let("v", e.call(e.lower(e.v("ints_new")), e.tup())),
-        e.let("x", e.call(e.fld(e.v("v"), "at"), e.n(0))),
-        e.ret(e.v("x")),
+        top.append(builder.let("ints_" + f, builder.field(builder.use("ints"), f)))
+    body = builder.sequence(
+        builder.let("v", builder.call(builder.lower(builder.use("ints_new")), builder.tuple())),
+        builder.let("x", builder.call(builder.field(builder.use("v"), "at"), builder.number(0))),
+        builder.return_(builder.use("x")),
     )
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

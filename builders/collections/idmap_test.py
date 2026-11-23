@@ -10,144 +10,188 @@ from .idmap import FILE
 ABSENT_LEN = 1000
 
 
-def module(e):
+def module(builder):
     setup = []
-    llvm_setup(e, setup)
-    setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
-    setup.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
+    llvm_setup(builder, setup)
+    setup.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
+    setup.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
     setup.append(
-        e.let(
+        builder.let(
             "main_fn_t",
-            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
         )
     )
     # the owned value type, a constant for the idmap over it
-    setup.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    setup.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
-    setup.append(e.let("ints_t", e.fld(e.v("ints"), "type")))
-    setup.append(e.let("ints_new", e.fld(e.v("ints"), "new")))
+    setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
+    setup.append(builder.let("ints_t", builder.field(builder.use("ints"), "type")))
+    setup.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
 
     top = []
-    printf = llvm_top(e, top, setup)
-    top.append(e.let("idmap", e.import_local("idmap", FILE)))
-    top.append(e.let("im", e.call(e.fld(e.v("idmap"), "type"), e.v("t_i32"))))
-    top.append(e.let("im_new", e.fld(e.v("im"), "new")))
-    top.append(e.let("vm", e.call(e.fld(e.v("idmap"), "type"), e.v("ints_t"))))
-    top.append(e.let("vm_new", e.fld(e.v("vm"), "new")))
-    top.append(e.let("vm_ref", e.fld(e.v("vm"), "ref")))
-    top.append(e.let("vm_mut", e.fld(e.v("vm"), "mut")))
+    printf = llvm_top(builder, top, setup)
+    top.append(builder.let("idmap", builder.import_local("idmap", FILE)))
+    top.append(builder.let("im", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("t_i32"))))
+    top.append(builder.let("im_new", builder.field(builder.use("im"), "new")))
+    top.append(builder.let("vm", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("ints_t"))))
+    top.append(builder.let("vm_new", builder.field(builder.use("vm"), "new")))
+    top.append(builder.let("vm_ref", builder.field(builder.use("vm"), "ref")))
+    top.append(builder.let("vm_mut", builder.field(builder.use("vm"), "mut")))
     # a record holding an idmap of owned values
-    top.append(e.let("record", e.import_local("record", "record-llvm.atz")))
+    top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
     top.append(
-        e.let(
+        builder.let(
             "hr",
-            e.call(
-                e.fld(e.v("record"), "type"),
-                e.rec(e.p("fields", e.rec(e.p("m", e.fld(e.v("vm"), "type"))))),
+            builder.call(
+                builder.field(builder.use("record"), "type"),
+                builder.record(
+                    builder.entry(
+                        "fields", builder.record(builder.entry("m", builder.field(builder.use("vm"), "type")))
+                    )
+                ),
             ),
         )
     )
-    top.append(e.let("hr_new", e.fld(e.v("hr"), "new")))
+    top.append(builder.let("hr_new", builder.field(builder.use("hr"), "new")))
 
     def lo(name):
-        return e.lower(e.v(name))
+        return builder.lower(builder.use(name))
 
-    check = llvm_check(e, printf, lo)
+    check = llvm_check(builder, printf, lo)
 
     def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def got(v, id_):
-        return opt_ptr_value(e, lo, method(v, "get", e.n(id_)))
+        return opt_ptr_value(builder, lo, method(v, "get", builder.number(id_)))
 
     def got_len(v, id_):
-        return e.match_of(
-            method(v, "get", e.n(id_)),
+        return builder.match_of(
+            method(v, "get", builder.number(id_)),
             "p",
             None,
-            e.p(
+            builder.entry(
                 "some",
-                e.mb.as_(e.fld(tm.ptr_at(e, e.v("p"), e.n(0)), "len"), lo("t_usize")),
+                builder.module_builder.as_(
+                    builder.field(tm.pointer_at(builder, builder.use("p"), builder.number(0)), "len"), lo("t_usize")
+                ),
             ),
-            e.p("none", e.mb.as_(e.n(ABSENT_LEN), lo("t_usize"))),
+            builder.entry("none", builder.module_builder.as_(builder.number(ABSENT_LEN), lo("t_usize"))),
         )
 
     def at(m, id_, index):
         """Whether `index_of(id_)` is `some(index)`."""
-        return e.match_of(
-            method(m, "index_of", e.n(id_)),
+        return builder.match_of(
+            method(m, "index_of", builder.number(id_)),
             "i",
             None,
-            e.p("some", e.eq(e.v("i"), e.n(index))),
-            e.p("none", i1(False)),
+            builder.entry("some", builder.equal(builder.use("i"), builder.number(index))),
+            builder.entry("none", i1(False)),
         )
 
     def absent(m, id_):
-        return e.match_of(
-            method(m, "index_of", e.n(id_)),
+        return builder.match_of(
+            method(m, "index_of", builder.number(id_)),
             "i",
             None,
-            e.p("some", i1(False)),
-            e.p("none", i1(True)),
+            builder.entry("some", i1(False)),
+            builder.entry("none", i1(True)),
         )
 
     def i1(b):
-        return e.mb.as_(e.b(b), lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(b), lo("t_i1"))
 
     checks = [
-        e.seq(
-            e.let("a", e.call(lo("im_new"), e.tup())),
-            check(e.eq(e.fld(e.v("a"), "len"), e.n(0))),
+        builder.sequence(
+            builder.let("a", builder.call(lo("im_new"), builder.tuple())),
+            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(0))),
             check(absent("a", 5)),
-            method("a", "put", e.n(30), e.n(300)),
-            method("a", "put", e.n(10), e.n(100)),
-            method("a", "put", e.n(20), e.n(200)),
-            check(e.eq(e.fld(e.v("a"), "len"), e.n(3))),
-            check(e.eq(method("a", "id_at", e.n(0)), e.n(10))),
-            check(e.eq(method("a", "id_at", e.n(1)), e.n(20))),
-            check(e.eq(method("a", "id_at", e.n(2)), e.n(30))),
+            method("a", "put", builder.number(30), builder.number(300)),
+            method("a", "put", builder.number(10), builder.number(100)),
+            method("a", "put", builder.number(20), builder.number(200)),
+            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(3))),
+            check(builder.equal(method("a", "id_at", builder.number(0)), builder.number(10))),
+            check(builder.equal(method("a", "id_at", builder.number(1)), builder.number(20))),
+            check(builder.equal(method("a", "id_at", builder.number(2)), builder.number(30))),
             check(at("a", 20, 1)),
             check(absent("a", 25)),
             check(absent("a", 5)),
-            check(e.eq(got("a", 20), e.n(200))),
-            check(e.eq(got("a", 25), e.n(-1))),
+            check(builder.equal(got("a", 20), builder.number(200))),
+            check(builder.equal(got("a", 25), builder.number(-1))),
             # an overwrite keeps one id
-            method("a", "put", e.n(20), e.n(201)),
-            check(e.eq(e.fld(e.v("a"), "len"), e.n(3))),
-            check(e.eq(got("a", 20), e.n(201))),
-            check(method("a", "remove", e.n(20))),
-            check(e.not_(method("a", "remove", e.n(20)))),
-            check(e.eq(e.fld(e.v("a"), "len"), e.n(2))),
-            check(e.eq(method("a", "id_at", e.n(1)), e.n(30))),
-            check(e.eq(got("a", 20), e.n(-1))),
+            method("a", "put", builder.number(20), builder.number(201)),
+            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(3))),
+            check(builder.equal(got("a", 20), builder.number(201))),
+            check(method("a", "remove", builder.number(20))),
+            check(builder.not_(method("a", "remove", builder.number(20)))),
+            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(2))),
+            check(builder.equal(method("a", "id_at", builder.number(1)), builder.number(30))),
+            check(builder.equal(got("a", 20), builder.number(-1))),
             # owned values: taken by put, borrowed by get, dropped with the map
-            e.let("b", e.call(lo("vm_new"), e.tup())),
-            e.let("x", e.call(lo("ints_new"), e.tup())),
-            method("x", "push", e.n(1)),
-            method("x", "push", e.n(2)),
-            method("b", "put", e.n(7), e.call(e.fld(e.v("x"), "move"), e.tup())),
-            method("b", "put", e.n(3), e.call(lo("ints_new"), e.tup())),
-            check(e.eq(e.fld(e.v("b"), "len"), e.n(2))),
-            check(e.eq(method("b", "id_at", e.n(0)), e.n(3))),
-            check(e.eq(got_len("b", 7), e.n(2))),
-            check(e.eq(got_len("b", 3), e.n(0))),
-            check(method("b", "remove", e.n(3))),
-            check(e.eq(e.fld(e.v("b"), "len"), e.n(1))),
+            builder.let("b", builder.call(lo("vm_new"), builder.tuple())),
+            builder.let("x", builder.call(lo("ints_new"), builder.tuple())),
+            method("x", "push", builder.number(1)),
+            method("x", "push", builder.number(2)),
+            method(
+                "b", "put", builder.number(7), builder.call(builder.field(builder.use("x"), "move"), builder.tuple())
+            ),
+            method("b", "put", builder.number(3), builder.call(lo("ints_new"), builder.tuple())),
+            check(builder.equal(builder.field(builder.use("b"), "len"), builder.number(2))),
+            check(builder.equal(method("b", "id_at", builder.number(0)), builder.number(3))),
+            check(builder.equal(got_len("b", 7), builder.number(2))),
+            check(builder.equal(got_len("b", 3), builder.number(0))),
+            check(method("b", "remove", builder.number(3))),
+            check(builder.equal(builder.field(builder.use("b"), "len"), builder.number(1))),
             # through borrows: mutable ones put and remove, a shared one reads
-            e.call(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "put"), e.tup(e.n(5), e.call(lo("ints_new"), e.tup()))),
-            check(e.eq(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "len"), e.n(2))),
-            check(e.eq(e.call(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "id_at"), e.n(0)), e.n(5))),
-            check(e.call(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "remove"), e.n(5))),
-            e.let("br", e.mb.as_(e.v("b"), lo("vm_ref"))),
-            check(e.eq(e.fld(e.v("br"), "len"), e.n(1))),
+            builder.call(
+                builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "put"),
+                builder.tuple(builder.number(5), builder.call(lo("ints_new"), builder.tuple())),
+            ),
+            check(
+                builder.equal(
+                    builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "len"), builder.number(2)
+                )
+            ),
+            check(
+                builder.equal(
+                    builder.call(
+                        builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "id_at"),
+                        builder.number(0),
+                    ),
+                    builder.number(5),
+                )
+            ),
+            check(
+                builder.call(
+                    builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "remove"),
+                    builder.number(5),
+                )
+            ),
+            builder.let("br", builder.module_builder.as_(builder.use("b"), lo("vm_ref"))),
+            check(builder.equal(builder.field(builder.use("br"), "len"), builder.number(1))),
             check(at("br", 7, 0)),
-            check(e.eq(got_len("br", 7), e.n(2))),
+            check(builder.equal(got_len("br", 7), builder.number(2))),
             # an idmap in a record field: its in-place use
-            e.let("h", e.call(lo("hr_new"), e.rec(e.p("m", e.call(lo("vm_new"), e.tup()))))),
-            e.call(e.fld(e.fld(e.v("h"), "m"), "put"), e.tup(e.n(4), e.call(lo("ints_new"), e.tup()))),
-            check(e.eq(e.fld(e.fld(e.v("h"), "m"), "len"), e.n(1))),
-            check(e.eq(e.call(e.fld(e.fld(e.v("h"), "m"), "id_at"), e.n(0)), e.n(4))),
+            builder.let(
+                "h",
+                builder.call(
+                    lo("hr_new"), builder.record(builder.entry("m", builder.call(lo("vm_new"), builder.tuple())))
+                ),
+            ),
+            builder.call(
+                builder.field(builder.field(builder.use("h"), "m"), "put"),
+                builder.tuple(builder.number(4), builder.call(lo("ints_new"), builder.tuple())),
+            ),
+            check(builder.equal(builder.field(builder.field(builder.use("h"), "m"), "len"), builder.number(1))),
+            check(
+                builder.equal(
+                    builder.call(builder.field(builder.field(builder.use("h"), "m"), "id_at"), builder.number(0)),
+                    builder.number(4),
+                )
+            ),
         )
     ]
-    llvm_finish(e, top, checks)
+    llvm_finish(builder, top, checks)
     return top

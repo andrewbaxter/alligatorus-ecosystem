@@ -16,48 +16,50 @@ class Body:
     (a declared record: `d.record(name)`, its fields given by `impl`, so it can be named before), union, interface
     or implementation is its builder's, defined once in the block."""
 
-    def __init__(self, e, where, decls, params=None):
-        self.e = e
+    def __init__(self, builder, where, decls, params=None):
+        self.builder = builder
         self.where = where
         self.decls = decls
         self.params = params or {}
 
     def _b(self, name):
         """The block's binding `name`."""
-        return self.e.lower(self.e.v(name)) if self.where == INNER else self.e.v(name)
+        return self.builder.lower(self.builder.use(name)) if self.where == INNER else self.builder.use(name)
 
     def ty(self, name):
-        return self.e.mb.builtin("types", name)
+        return self.builder.module_builder.builtin("types", name)
 
     def bool_t(self):
-        return self.e.mb.types_bool()
+        return self.builder.module_builder.types_bool()
 
     def matrix(self):
-        return self._b("matrix") if self.where != TOP else self.e.v("matrix")
+        return self._b("matrix") if self.where != TOP else self.builder.use("matrix")
 
     def fn(self, key):
         if self.where == TOP:
-            return self.e.fld(self.e.v("defs"), "fn_" + key)
-        func = self.e.fld(self.e.v("fb_" + key), "func")
-        return self.e.lower(func) if self.where == INNER else func
+            return self.builder.field(self.builder.use("defs"), "fn_" + key)
+        func = self.builder.field(self.builder.use("fb_" + key), "func")
+        return self.builder.lower(func) if self.where == INNER else func
 
     def decl(self, key):
         d = self.decls[key]
-        e = self.e
+        builder = self.builder
         if d.kind == "option":
             ((_, ty),) = d.members
-            return e.call(e.mb.types_option(), ty(self))
+            return builder.call(builder.module_builder.types_option(), ty(self))
         if self.where == TOP:
-            return e.fld(e.v("defs"), "decl_" + key)
+            return builder.field(builder.use("defs"), "decl_" + key)
         if d.kind == "struct":
             return self._b("rt_" + key)
         if d.kind == "union":
             variants = [(name, self._b("uv_" + key + "_" + str(i))) for i, (name, _) in enumerate(d.members)]
-            return keys.rec_of(e, [("type", e.fld(self._b("ub_" + key), "type")), *variants], self.where == INNER)
+            return keys.rec_of(
+                builder, [("type", builder.field(self._b("ub_" + key), "type")), *variants], self.where == INNER
+            )
         if d.kind == "iface":
-            return e.fld(self._b("ib_" + key), "type")
+            return builder.field(self._b("ib_" + key), "type")
         if d.kind == "impl":
-            return e.rec(e.p("new", e.fld(self._b("ob_" + key), "new")))
+            return builder.record(builder.entry("new", builder.field(self._b("ob_" + key), "new")))
         raise AssertionError(d.kind)
 
     def decl_type(self, key):
@@ -66,90 +68,115 @@ class Body:
             return self.decl(key)
         assert self.where != TOP, "checks don't name declared types"
         prefix = {"union": "ub_", "impl": "ob_"}[d.kind]
-        return self.e.fld(self._b(prefix + key), "type")
+        return self.builder.field(self._b(prefix + key), "type")
 
     def param(self, name):
         return self.params[name]
 
     def fail(self, index, message):
-        return self.e.mb.panic(self.e.s("matrix: " + message))
+        return self.builder.module_builder.panic(self.builder.string("matrix: " + message))
 
 
-def _decl(e, out, decl, body, decls):
+def _decl(builder, out, decl, body, decls):
     """The block's statements defining `decl`'s builders (an option needs none; a struct is declared already)."""
     key = decl.key
     if decl.kind == "struct":
-        out.append(e.call_m(e.v("rb_" + key), "impl", keys.rec_of(e, [(name, ty(body)) for name, ty in decl.members])))
+        out.append(
+            builder.call_method(
+                builder.use("rb_" + key), "impl", keys.rec_of(builder, [(name, ty(body)) for name, ty in decl.members])
+            )
+        )
     elif decl.kind == "union":
-        out.append(e.let("ub_" + key, e.call(e.fld(e.v("d"), "union"), e.tup())))
+        out.append(builder.let("ub_" + key, builder.call(builder.field(builder.use("d"), "union"), builder.tuple())))
         for i, (name, ty) in enumerate(decl.members):
-            payload = e.tup() if ty is None else ty(body)
+            payload = builder.tuple() if ty is None else ty(body)
             out.append(
-                e.let(
+                builder.let(
                     "uv_" + key + "_" + str(i),
-                    e.call(
-                        e.fld(e.v("ub_" + key), "variant"),
-                        e.rec(e.p("tag", keys.key_expr(e, name)), e.p("type_ref", payload)),
+                    builder.call(
+                        builder.field(builder.use("ub_" + key), "variant"),
+                        builder.record(
+                            builder.entry("tag", keys.key_expr(builder, name)), builder.entry("type_ref", payload)
+                        ),
                     ),
                 )
             )
     elif decl.kind == "iface":
-        out.append(e.let("ib_" + key, e.call_m0(e.v("d"), "interface")))
-        out.append(e.interface_impl(e.v("ib_" + key), False))
+        out.append(builder.let("ib_" + key, builder.call_method_no_argument(builder.use("d"), "interface")))
+        out.append(builder.interface_implementation(builder.use("ib_" + key), False))
         for name, ty in decl.members:
             out.append(
-                e.call_m(
-                    e.v("ib_" + key),
+                builder.call_method(
+                    builder.use("ib_" + key),
                     "func",
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("arg", e.tup()),
-                        e.p("ret", e.mb.opt_some_type(ty(body))),
-                        e.p("exception_type", e.mb.opt_none_type()),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("arg", builder.tuple()),
+                        builder.entry("ret", builder.module_builder.option_some_type(ty(body))),
+                        builder.entry("exception_type", builder.module_builder.option_none_type()),
                     ),
                 )
             )
     elif decl.kind == "impl":
-        out.append(e.let("ob_" + key, e.def_object(e.v("d"), key)))
-        out.append(e.object_impl(e.v("ob_" + key), decl.inner(body)))
-        inner = Body(e, INNER, decls, {"inner": e.v("inner")})
+        out.append(builder.let("ob_" + key, builder.define_object(builder.use("d"), key)))
+        out.append(builder.object_implementation(builder.use("ob_" + key), decl.inner(body)))
+        inner = Body(builder, INNER, decls, {"inner": builder.use("inner")})
         methods = [(name, call(inner)) for name, call in decl.members]
-        out.append(e.impl_interface(e.v("ob_" + key), body.decl_type(decl.iface), *methods))
+        out.append(builder.implement_interface(builder.use("ob_" + key), body.decl_type(decl.iface), *methods))
 
 
-def program(e, matrix_file, decls, fns, stmts):
+def program(builder, matrix_file, decls, fns, stmts):
     """The root: the case's declared types and functions defined in a block (a function's body is an expression:
     its value is the return value; it takes its parameter, or its parameters as a tuple), then the checks
     `stmts(body)`, run as the module compiles."""
     by_key = {d.key: d for d in decls}
-    top = [e.let("matrix", e.import_local("matrix", matrix_file))]
+    top = [builder.let("matrix", builder.import_local("matrix", matrix_file))]
     if decls or fns:
-        blk = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("d", e.define())]
-        block = Body(e, BLOCK, by_key)
+        blk = [builder.let("matrix", builder.import_local("matrix", matrix_file)), builder.let("d", builder.define())]
+        block = Body(builder, BLOCK, by_key)
         # Every struct is declared first, so any declaration can name it.
         for decl in decls:
             if decl.kind == "struct":
-                blk.append(e.let("rb_" + decl.key, e.call_m(e.v("d"), "record", e.s(decl.key))))
-                blk.append(e.let("rt_" + decl.key, e.fld(e.v("rb_" + decl.key), "type")))
+                blk.append(
+                    builder.let(
+                        "rb_" + decl.key, builder.call_method(builder.use("d"), "record", builder.string(decl.key))
+                    )
+                )
+                blk.append(builder.let("rt_" + decl.key, builder.field(builder.use("rb_" + decl.key), "type")))
         for decl in decls:
-            _decl(e, blk, decl, block, by_key)
+            _decl(builder, blk, decl, block, by_key)
         for fn in fns:
-            blk.append(e.let("fb_" + fn.key, e.def_func(e.v("d"), fn.key)))
+            blk.append(builder.let("fb_" + fn.key, builder.define_function(builder.use("d"), fn.key)))
         for fn in fns:
             types = [ty(block) for _, ty in fn.params]
             if len(fn.params) == 1:
                 arg = types[0]
-                params = {fn.params[0][0]: e.v("arg")}
+                params = {fn.params[0][0]: builder.use("arg")}
             else:
-                arg = e.tup(*types)
-                params = {name: e.mb.field(e.v("arg"), e.n(i)) for i, (name, _) in enumerate(fn.params)}
-            ret = e.mb.opt_none_type() if fn.ret is None else e.mb.opt_some_type(fn.ret(block))
-            code = fn.call(Body(e, INNER, by_key, params))
-            blk.append(e.func_impl(e.v("fb_" + fn.key), arg, ret, e.mb.opt_none_type(), e.stage(code)))
-        blk.append(e.finish(e.v("d")))
-        exported = [e.p("fn_" + fn.key, e.fld(e.v("fb_" + fn.key), "func")) for fn in fns]
-        exported += [e.p("decl_" + d.key, block.decl(d.key)) for d in decls if d.kind != "option"]
-        blk.append(e.ret(e.rec(*exported)))
-        top.append(e.let("defs", e.lower(e.seq(*blk))))
-    top.extend(stmts(Body(e, TOP, by_key)))
+                arg = builder.tuple(*types)
+                params = {
+                    name: builder.module_builder.field(builder.use("arg"), builder.number(i))
+                    for i, (name, _) in enumerate(fn.params)
+                }
+            ret = (
+                builder.module_builder.option_none_type()
+                if fn.ret is None
+                else builder.module_builder.option_some_type(fn.ret(block))
+            )
+            code = fn.call(Body(builder, INNER, by_key, params))
+            blk.append(
+                builder.function_implementation(
+                    builder.use("fb_" + fn.key),
+                    arg,
+                    ret,
+                    builder.module_builder.option_none_type(),
+                    builder.stage(code),
+                )
+            )
+        blk.append(builder.finish(builder.use("d")))
+        exported = [builder.entry("fn_" + fn.key, builder.field(builder.use("fb_" + fn.key), "func")) for fn in fns]
+        exported += [builder.entry("decl_" + d.key, block.decl(d.key)) for d in decls if d.kind != "option"]
+        blk.append(builder.return_(builder.record(*exported)))
+        top.append(builder.let("defs", builder.lower(builder.sequence(*blk))))
+    top.extend(stmts(Body(builder, TOP, by_key)))
     return top

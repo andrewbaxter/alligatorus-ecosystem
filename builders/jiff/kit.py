@@ -14,7 +14,7 @@ a kit's `Body`, which gives each op's value where the body is staged:
     param(name)         a parameter of the function the body belongs to
     core(area)          the core module of the area (core.file_of)"""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import core, spec, table
 
 
@@ -28,21 +28,30 @@ def public(f):
     return spec.is_printer(f) or any(ty == "text" for _, ty in f.params)
 
 
-def fn_t(e, lib, params, ret):
+def fn_t(builder, lib, params, ret):
     """The function type over the parameter types `params` returning `ret`, by the target library bound as `lib`'s
     `fn` (llvm `lib`, js `js`)."""
-    return e.call(e.fld(e.v(lib), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
+    return builder.call(
+        builder.field(builder.use(lib), "fn"),
+        builder.record(entry("params", builder.tuple(*params)), entry("ret", ret)),
+    )
 
 
-def printer_result(e, union, call, text):
+def printer_result(builder, union, call, text):
     """A fallible printer's exported result (spec.PRINTER_RESULT, the op value `union()`) of its `call`: `ok` with
     the printed `text` (evaluated once the call succeeded), else the call's error."""
 
     def result(variant, value):
-        return e.mb.as_(e.call(e.fld(union(), variant), value), e.fld(union(), "type"))
+        return builder.module_builder.as_(
+            builder.call(builder.field(union(), variant), value), builder.field(union(), "type")
+        )
 
-    return e.match_of(
-        call, "__printed", None, e.p("ok", result("ok", text)), e.p("err", result("err", e.v("__printed")))
+    return builder.match_of(
+        call,
+        "__printed",
+        None,
+        builder.entry("ok", result("ok", text)),
+        builder.entry("err", result("err", builder.use("__printed"))),
     )
 
 
@@ -53,10 +62,10 @@ TZDB_NAME = 0
 TZDB_TZIF = 2
 
 
-def tzdb_entry(e, i, k, num):
+def tzdb_entry(builder, i, k, num):
     """The position in a `tzdb`'s index of the name `i`'s entry `k` (`i`: the target's index expression; `num(n)`
     the target's int constant `n`)."""
-    return e.mb.operator_add(e.mb.operator_mul(i, num(TZDB_STRIDE)), num(k))
+    return builder.module_builder.operator_add(builder.module_builder.operator_mul(i, num(TZDB_STRIDE)), num(k))
 
 
 def ty_of(body, ty):
@@ -76,7 +85,7 @@ def ty_of(body, ty):
     return body.struct(ty)
 
 
-def op_value(e, body, f, name):
+def op_value(builder, body, f, name):
     if name.startswith("t_"):
         return body.prim(name[2:])
     if name.startswith("s_"):
@@ -99,12 +108,12 @@ def op_value(e, body, f, name):
     return body.param(name)
 
 
-def core_call(e, body, f, repr):
+def core_call(builder, body, f, repr):
     """The call of `f`'s const function in its area's core module for the i128 representation `repr` (the kit's):
     the function's body, staged here (a kit function has none: the kit writes its body)."""
     assert not spec.is_kit_fn(f), f.name
-    ops = [e.p(name, op_value(e, body, f, name)) for name in core.ops(f, repr)]
-    return e.call(e.fld(body.core(spec.area_of(f)), core.export_name(f, repr)), e.rec(*ops))
+    ops = [builder.entry(name, op_value(builder, body, f, name)) for name in core.ops(f, repr)]
+    return builder.call(builder.field(body.core(spec.area_of(f)), core.export_name(f, repr)), builder.record(*ops))
 
 
 def enums(kit):
@@ -133,14 +142,16 @@ def unions(kit):
     return out
 
 
-def core_imports(e, kit):
+def core_imports(builder, kit):
     """The bindings `jiff_<area>` of the core module of every area the kit `kit` builds."""
     return [
-        e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a))) for a in table.AREAS if kit in table.kits_of(a)
+        builder.let("jiff_" + a, builder.import_local("jiff_" + a, core.file_of(a)))
+        for a in table.AREAS
+        if kit in table.kits_of(a)
     ]
 
 
-def managed_bodies(e, ret, struct, param):
+def managed_bodies(builder, ret, struct, param):
     """{kit function: body} of the buffer and handle kit functions (spec.BUF_TYPES, spec.handle) where memory is
     managed (dynamic, js): a buffer is its text or bytes and a counted struct the struct, so each is the identity, but
     a handle's view, which makes the view struct of the owned one's fields (or yields its one field). `ret(x)`: the
@@ -156,9 +167,12 @@ def managed_bodies(e, ret, struct, param):
         out[h.name + "_new"] = lambda: ret(v("value"))
         out[h.name + "_clone"] = lambda: ret(v("h"))
         if h.field is not None:
-            out[h.name + "_view"] = lambda h=h: ret(e.fld(v("h"), h.field))
+            out[h.name + "_view"] = lambda h=h: ret(builder.field(v("h"), h.field))
         else:
             out[h.name + "_view"] = lambda h=h: ret(
-                e.mb.as_(e.rec(*[p(n, e.fld(v("h"), n)) for n, _ in spec.struct_named(h.owned).fields]), struct(h.view))
+                builder.module_builder.as_(
+                    builder.record(*[entry(n, builder.field(v("h"), n)) for n, _ in spec.struct_named(h.owned).fields]),
+                    struct(h.view),
+                )
             )
     return out

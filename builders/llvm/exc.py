@@ -26,453 +26,615 @@ Panics are not exceptions: `llvm.trap` stays a trap.
 """
 
 from .. import target_mb
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
-    a,
+    argument,
     append_code,
-    asp,
-    bim,
+    aspect_of,
+    interface_call,
     body,
     callable_type,
     code_none,
-    code_t,
-    cv_of,
-    cve_code,
-    cve_t,
-    err_cve,
-    fn_impl,
-    has,
-    hf,
-    hf_rec,
-    im0,
+    code_type,
+    code_value_of,
+    code_value_code,
+    code_value_type,
+    error_code_value,
+    function_implementation,
+    has_aspect,
+    host_call,
+    host_call_record,
+    lowered_interface_call_no_argument,
     is_target_code,
     loc,
-    lookup_v,
-    lower_wrap,
-    lt,
-    lty,
-    t,
-    mk,
-    ok_cve,
-    p_,
+    aspect_of_type,
+    lower_wrapper,
+    lowered_object_type,
+    lowered_type_instance,
+    object_type,
+    construct,
+    ok_code_value,
+    parameter_field,
     push,
-    ret_m,
-    str_,
-    as_er,
-    ty,
-    unwrap_m,
+    return_method,
+    string_type,
+    as_eresult,
+    eval_type,
+    unwrap_method,
     xx,
 )
 from . import llvm_ir as li
 
 
-def opt_ty(e):
-    return e.call(e.mb.types_option(), ty(e))
+def opt_ty(builder):
+    return builder.call(builder.module_builder.types_option(), eval_type(builder))
 
 
-def abi_of(e, xx_, fn_ty):
+def abi_of(builder, xx_, fn_ty):
     """Host expression: the ABI result type of the function type `fn_ty` (an `lfn`)."""
-    return hf_rec(
-        e,
+    return host_call_record(
+        builder,
         "h_abi_ret",
-        p("xx", xx_),
-        p("ret", im0(e, "lfn", "ret", asp(e, xx_, fn_ty, "lfn"))),
-        p("throws", im0(e, "lfn", "throws", asp(e, xx_, fn_ty, "lfn"))),
+        entry("xx", xx_),
+        entry("ret", lowered_interface_call_no_argument(builder, "lfn", "ret", aspect_of(builder, xx_, fn_ty, "lfn"))),
+        entry(
+            "throws",
+            lowered_interface_call_no_argument(builder, "lfn", "throws", aspect_of(builder, xx_, fn_ty, "lfn")),
+        ),
     )
 
 
-def abi_ret(e, xx_, ret, throws):
-    return hf_rec(e, "h_abi_ret", p("xx", xx_), p("ret", ret), p("throws", throws))
+def abi_ret(builder, xx_, ret, throws):
+    return host_call_record(builder, "h_abi_ret", entry("xx", xx_), entry("ret", ret), entry("throws", throws))
 
 
-def exc_slot(e, mod, label, ty_):
+def exc_slot(builder, mod, label, ty_):
     """Host expression: the slot (its pointer name) carrying the exception into the landing `label`."""
-    return hf_rec(e, "h_exc_slot", p("mod", mod), p("label", label), p("ty", ty_))
+    return host_call_record(builder, "h_exc_slot", entry("mod", mod), entry("label", label), entry("ty", ty_))
 
 
-def throw_inst(e, loc_, exc):
-    return li._inst(e, loc_, "throw", p("exc", exc))
+def throw_inst(builder, loc_, exc):
+    return li._inst(builder, loc_, "throw", entry("exc", exc))
 
 
-def transfer(e, out, dest, exc, mod, loc_):
+def transfer(builder, out, dest, exc, mod, loc_):
     """Statement: onto `out`, the exception value `exc` (an lval) sent to the landing `dest` (an `option(jump_key)`):
     stored into the landing's slot, then the branch; past the last landing, the `throw` instruction."""
-    return e.match_of(
+    return builder.match_of(
         dest,
         "__d",
         None,
-        p(
+        entry(
             "some",
-            e.seq(
-                e.let("__lbl", e.call_m(mod, "label_of", e.v("__d"))),
-                push(e, out, li._store_inst(e, loc_, exc, exc_slot(e, mod, e.v("__lbl"), li._lv_ty(e, exc)))),
-                push(e, out, li._br_inst(e, e.v("__lbl"))),
+            builder.sequence(
+                builder.let("__lbl", builder.call_method(mod, "label_of", builder.use("__d"))),
+                push(
+                    builder,
+                    out,
+                    li._store_inst(
+                        builder, loc_, exc, exc_slot(builder, mod, builder.use("__lbl"), li._lv_ty(builder, exc))
+                    ),
+                ),
+                push(builder, out, li._br_inst(builder, builder.use("__lbl"))),
             ),
         ),
-        p("none", push(e, out, throw_inst(e, loc_, exc))),
+        entry("none", push(builder, out, throw_inst(builder, loc_, exc))),
     )
 
 
-def _exc_t(e, xx_):
+def _exc_t(builder, xx_):
     """Host expression: the exception type in flight in the context `xx_` (set: the compiler builds exception
     chains only inside a function with one)."""
-    return e.match_of(
-        e.fld(xx_, "current_exception_type"),
+    return builder.match_of(
+        builder.field(xx_, "current_exception_type"),
         "__t",
         None,
-        p("some", e.v("__t")),
-        p("none", e.mb.panic(e.s("llvm: an exception chain in a context without an exception type"))),
+        entry("some", builder.use("__t")),
+        entry(
+            "none",
+            builder.module_builder.panic(
+                builder.string("llvm: an exception chain in a context without an exception type")
+            ),
+        ),
     )
 
 
-def _initial_bind(e, xx_, loc_, type_, slot):
+def _initial_bind(builder, xx_, loc_, type_, slot):
     """Host expression: the eresult of the binding of `type_` over the parameter slot `slot` (an `lparam`; its own
     `initial_bind`)."""
-    return bim(
-        e,
-        e.mb.eval_aspect_initial_bind(),
+    return interface_call(
+        builder,
+        builder.module_builder.eval_aspect_initial_bind(),
         "initial_bind",
-        lookup_v(e, xx_, type_, e.mb.eval_aspect_initial_bind()),
-        e.rec(p("xx", xx_), p("loc", loc_), p("slot", slot)),
+        aspect_of_type(builder, xx_, type_, builder.module_builder.eval_aspect_initial_bind()),
+        builder.record(entry("xx", xx_), entry("loc", loc_), entry("slot", slot)),
     )
 
 
-def h_defs(e, x):
+def h_defs(builder, x):
     """The host functions: `h_abi_ret`, `h_exc_slot`, `h_guard` (an `excheck` resolved to a landing), `h_exc_lower`
     (the unguarded ones to `throw`s) and `h_fn_exits` (`ret`/`throw` to the ABI aggregate)."""
-    inst_t = t(e, "linst")
-    insts_t = e.list_type(inst_t)
-    i1 = li._int_ty(e, "i1")
-    li._fn_def(e, x, "h_abi_ret", e.rec(p("xx", target_mb.xx_t(e)), p("ret", ty(e)), p("throws", opt_ty(e))), ty(e))
-    fn_impl(
-        e,
+    inst_t = object_type(builder, "linst")
+    insts_t = builder.list_type(inst_t)
+    i1 = li._int_ty(builder, "i1")
+    li._fn_def(
+        builder,
+        x,
+        "h_abi_ret",
+        builder.record(
+            entry("xx", target_mb.xx_type(builder)), entry("ret", eval_type(builder)), entry("throws", opt_ty(builder))
+        ),
+        eval_type(builder),
+    )
+    function_implementation(
+        builder,
         x,
         "h_abi_ret",
         body(
-            e,
-            e.if_only(e.not_(e.fld(a(e, "throws"), "is_some")), ret_m(e, a(e, "ret"))),
-            e.let("elems", e.list_new(ty(e), i1)),
-            e.if_only(e.not_(has(e, a(e, "xx"), a(e, "ret"), "lvoid")), push(e, e.v("elems"), a(e, "ret"))),
-            push(e, e.v("elems"), e.fld(a(e, "throws"), "value")),
-            e.let("keys", e.list_new(e.mb.types_constkey())),
-            target_mb.count_let(e, "ki"),
-            e.foreach(
-                e.v("elems"),
+            builder,
+            builder.if_only(
+                builder.not_(builder.field(argument(builder, "throws"), "is_some")),
+                return_method(builder, argument(builder, "ret")),
+            ),
+            builder.let("elems", builder.list_new(eval_type(builder), i1)),
+            builder.if_only(
+                builder.not_(has_aspect(builder, argument(builder, "xx"), argument(builder, "ret"), "lvoid")),
+                push(builder, builder.use("elems"), argument(builder, "ret")),
+            ),
+            push(builder, builder.use("elems"), builder.field(argument(builder, "throws"), "value")),
+            builder.let("keys", builder.list_new(builder.module_builder.types_constkey())),
+            target_mb.count_let(builder, "ki"),
+            builder.foreach(
+                builder.use("elems"),
                 "_",
-                e.seq(
-                    push(e, e.v("keys"), target_mb.index_key(e, e.fld(e.v("ki"), "v"))),
-                    e.incr(e.fld(e.v("ki"), "v")),
+                builder.sequence(
+                    push(
+                        builder,
+                        builder.use("keys"),
+                        target_mb.index_key(builder, builder.field(builder.use("ki"), "v")),
+                    ),
+                    builder.increment(builder.field(builder.use("ki"), "v")),
                 ),
             ),
-            e.ret(li._composite_type(e, e.v("elems"), e.v("keys"), li._held_new(e))),
+            builder.return_(
+                li._composite_type(builder, builder.use("elems"), builder.use("keys"), li._held_new(builder))
+            ),
         ),
     )
-    li._fn_def(e, x, "h_exc_slot", e.rec(p("mod", li._lmod_t(e)), p("label", str_(e)), p("ty", ty(e))), str_(e))
-    fn_impl(
-        e,
+    li._fn_def(
+        builder,
+        x,
+        "h_exc_slot",
+        builder.record(
+            entry("mod", li._lmod_t(builder)), entry("label", string_type(builder)), entry("ty", eval_type(builder))
+        ),
+        string_type(builder),
+    )
+    function_implementation(
+        builder,
         x,
         "h_exc_slot",
         body(
-            e,
-            e.let("slots", e.call_m(a(e, "mod"), "exc_slots", e.tup())),
-            e.if_only(
-                e.call_m(e.v("slots"), "has", a(e, "label")), ret_m(e, e.call_m(e.v("slots"), "get", a(e, "label")))
+            builder,
+            builder.let("slots", builder.call_method(argument(builder, "mod"), "exc_slots", builder.tuple())),
+            builder.if_only(
+                builder.call_method(builder.use("slots"), "has", argument(builder, "label")),
+                return_method(builder, builder.call_method(builder.use("slots"), "get", argument(builder, "label"))),
             ),
-            e.let("s", e.call_m(a(e, "mod"), "slot", a(e, "ty"))),
-            e.call_m(e.v("slots"), "put", e.tup(a(e, "label"), e.v("s"))),
-            e.ret(e.v("s")),
+            builder.let("s", builder.call_method(argument(builder, "mod"), "slot", argument(builder, "ty"))),
+            builder.call_method(
+                builder.use("slots"), "put", builder.tuple(argument(builder, "label"), builder.use("s"))
+            ),
+            builder.return_(builder.use("s")),
         ),
     )
-    li._fn_def(e, x, "h_guard", e.rec(p("mod", li._lmod_t(e)), p("insts", insts_t), p("label", str_(e))), insts_t)
-    fn_impl(
-        e,
+    li._fn_def(
+        builder,
+        x,
+        "h_guard",
+        builder.record(
+            entry("mod", li._lmod_t(builder)), entry("insts", insts_t), entry("label", string_type(builder))
+        ),
+        insts_t,
+    )
+    function_implementation(
+        builder,
         x,
         "h_guard",
         body(
-            e,
-            e.let("out", li._insts_new(e)),
-            e.foreach(
-                a(e, "insts"),
+            builder,
+            builder.let("out", li._insts_new(builder)),
+            builder.foreach(
+                argument(builder, "insts"),
                 "i0",
-                e.match_of(
-                    e.call_m(e.v("i0"), "k", e.tup()),
+                builder.match_of(
+                    builder.call_method(builder.use("i0"), "k", builder.tuple()),
                     "p",
-                    push(e, e.v("out"), e.v("i0")),
-                    p(
+                    push(builder, builder.use("out"), builder.use("i0")),
+                    entry(
                         "excheck",
-                        e.seq(
-                            e.let("lc", li._fresh_label(e, a(e, "mod"))),
-                            e.let("exc", p_(e, "exc")),
+                        builder.sequence(
+                            builder.let("lc", li._fresh_label(builder, argument(builder, "mod"))),
+                            builder.let("exc", parameter_field(builder, "exc")),
                             push(
-                                e,
-                                e.v("out"),
+                                builder,
+                                builder.use("out"),
                                 li._inst_bare(
-                                    e,
+                                    builder,
                                     "store",
-                                    p("val", e.v("exc")),
-                                    p("ptr", exc_slot(e, a(e, "mod"), a(e, "label"), li._lv_ty(e, e.v("exc")))),
+                                    entry("val", builder.use("exc")),
+                                    entry(
+                                        "ptr",
+                                        exc_slot(
+                                            builder,
+                                            argument(builder, "mod"),
+                                            argument(builder, "label"),
+                                            li._lv_ty(builder, builder.use("exc")),
+                                        ),
+                                    ),
                                 ),
                             ),
                             push(
-                                e,
-                                e.v("out"),
+                                builder,
+                                builder.use("out"),
                                 li._inst_bare(
-                                    e, "condbr", p("cond", p_(e, "flag")), p("t", a(e, "label")), p("f", e.v("lc"))
+                                    builder,
+                                    "condbr",
+                                    entry("cond", parameter_field(builder, "flag")),
+                                    entry("t", argument(builder, "label")),
+                                    entry("f", builder.use("lc")),
                                 ),
                             ),
-                            push(e, e.v("out"), li._label_inst(e, e.v("lc"))),
+                            push(builder, builder.use("out"), li._label_inst(builder, builder.use("lc"))),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
-    li._fn_def(e, x, "h_exc_lower", e.rec(p("mod", li._lmod_t(e)), p("insts", insts_t)), insts_t)
-    fn_impl(
-        e,
+    li._fn_def(
+        builder, x, "h_exc_lower", builder.record(entry("mod", li._lmod_t(builder)), entry("insts", insts_t)), insts_t
+    )
+    function_implementation(
+        builder,
         x,
         "h_exc_lower",
         body(
-            e,
-            e.let("out", li._insts_new(e)),
-            e.foreach(
-                a(e, "insts"),
+            builder,
+            builder.let("out", li._insts_new(builder)),
+            builder.foreach(
+                argument(builder, "insts"),
                 "i0",
-                e.match_of(
-                    e.call_m(e.v("i0"), "k", e.tup()),
+                builder.match_of(
+                    builder.call_method(builder.use("i0"), "k", builder.tuple()),
                     "p",
-                    push(e, e.v("out"), e.v("i0")),
-                    p(
+                    push(builder, builder.use("out"), builder.use("i0")),
+                    entry(
                         "excheck",
-                        e.seq(
-                            e.let("lt_", li._fresh_label(e, a(e, "mod"))),
-                            e.let("lc", li._fresh_label(e, a(e, "mod"))),
+                        builder.sequence(
+                            builder.let("lt_", li._fresh_label(builder, argument(builder, "mod"))),
+                            builder.let("lc", li._fresh_label(builder, argument(builder, "mod"))),
                             push(
-                                e,
-                                e.v("out"),
+                                builder,
+                                builder.use("out"),
                                 li._inst_bare(
-                                    e, "condbr", p("cond", p_(e, "flag")), p("t", e.v("lt_")), p("f", e.v("lc"))
+                                    builder,
+                                    "condbr",
+                                    entry("cond", parameter_field(builder, "flag")),
+                                    entry("t", builder.use("lt_")),
+                                    entry("f", builder.use("lc")),
                                 ),
                             ),
-                            push(e, e.v("out"), li._label_inst(e, e.v("lt_"))),
+                            push(builder, builder.use("out"), li._label_inst(builder, builder.use("lt_"))),
                             push(
-                                e,
-                                e.v("out"),
-                                mk(
-                                    e,
+                                builder,
+                                builder.use("out"),
+                                construct(
+                                    builder,
                                     "linst",
-                                    p("k", e.call(e.lower_v("li_throw"), e.rec(p("exc", p_(e, "exc"))))),
-                                    p("loc", e.call_m(e.v("i0"), "loc", e.tup())),
+                                    entry(
+                                        "k",
+                                        builder.call(
+                                            builder.lower_use("li_throw"),
+                                            builder.record(entry("exc", parameter_field(builder, "exc"))),
+                                        ),
+                                    ),
+                                    entry("loc", builder.call_method(builder.use("i0"), "loc", builder.tuple())),
                                 ),
                             ),
-                            push(e, e.v("out"), li._label_inst(e, e.v("lc"))),
+                            push(builder, builder.use("out"), li._label_inst(builder, builder.use("lc"))),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
     # `h_fn_exits{mod, loc, insts, abi, throws, is_void}`: with `throws`, every `ret` returns `{0, value, undef}` and
     # every `throw` `{1, undef, exception}` (the value at 1, the exception last) of the aggregate `abi`; without,
     # the instructions stand (a `throw` cannot occur: the body had no exception type to throw along).
     li._fn_def(
-        e,
+        builder,
         x,
         "h_fn_exits",
-        e.rec(
-            p("mod", li._lmod_t(e)),
-            p("loc", target_mb.loc_t(e)),
-            p("insts", insts_t),
-            p("abi", ty(e)),
-            p("throws", opt_ty(e)),
-            p("is_void", e.mb.types_bool()),
+        builder.record(
+            entry("mod", li._lmod_t(builder)),
+            entry("loc", target_mb.loc_type(builder)),
+            entry("insts", insts_t),
+            entry("abi", eval_type(builder)),
+            entry("throws", opt_ty(builder)),
+            entry("is_void", builder.module_builder.types_bool()),
         ),
         insts_t,
     )
 
     def insv(res, agg_opt, val, idx):
         return li._inst(
-            e,
-            a(e, "loc"),
+            builder,
+            argument(builder, "loc"),
             "insv",
-            p("res", agg_lv(res)),
-            p("ty", a(e, "abi")),
-            p("agg", agg_opt),
-            p("val", val),
-            p("idx", idx),
+            entry("res", agg_lv(res)),
+            entry("ty", argument(builder, "abi")),
+            entry("agg", agg_opt),
+            entry("val", val),
+            entry("idx", idx),
         )
 
     def agg_lv(reg):
-        return li._lval_new(e, a(e, "abi"), reg)
+        return li._lval_new(builder, argument(builder, "abi"), reg)
 
     def exit_stmts(flag, part_opt, idx):
         """Statements pushing the aggregate `{flag, [part at idx]}` and its `ret` onto `out`."""
-        return e.seq(
-            e.let("r0", li._fresh(e, a(e, "mod"))),
+        return builder.sequence(
+            builder.let("r0", li._fresh(builder, argument(builder, "mod"))),
             push(
-                e, e.v("out"), insv(e.v("r0"), e.opt_none(lt(e, "lval")), li._lval_new(e, i1, e.s(flag)), e.int_of(0))
+                builder,
+                builder.use("out"),
+                insv(
+                    builder.use("r0"),
+                    builder.option_none(lowered_object_type(builder, "lval")),
+                    li._lval_new(builder, i1, builder.string(flag)),
+                    builder.int_of(0),
+                ),
             ),
             # (`flag`: `false` for a return, `true` for a throw)
-            e.match_of(
+            builder.match_of(
                 part_opt,
                 "pv",
                 None,
-                p(
+                entry(
                     "some",
-                    e.seq(
-                        e.let("r1", li._fresh(e, a(e, "mod"))),
+                    builder.sequence(
+                        builder.let("r1", li._fresh(builder, argument(builder, "mod"))),
                         push(
-                            e, e.v("out"), insv(e.v("r1"), e.opt_some(lt(e, "lval"), agg_lv(e.v("r0"))), e.v("pv"), idx)
+                            builder,
+                            builder.use("out"),
+                            insv(
+                                builder.use("r1"),
+                                builder.option_some(lowered_object_type(builder, "lval"), agg_lv(builder.use("r0"))),
+                                builder.use("pv"),
+                                idx,
+                            ),
                         ),
                         push(
-                            e,
-                            e.v("out"),
-                            li._inst(e, a(e, "loc"), "ret", p("val", e.opt_some(lt(e, "lval"), agg_lv(e.v("r1"))))),
+                            builder,
+                            builder.use("out"),
+                            li._inst(
+                                builder,
+                                argument(builder, "loc"),
+                                "ret",
+                                entry(
+                                    "val",
+                                    builder.option_some(
+                                        lowered_object_type(builder, "lval"), agg_lv(builder.use("r1"))
+                                    ),
+                                ),
+                            ),
                         ),
                     ),
                 ),
-                p(
+                entry(
                     "none",
                     push(
-                        e,
-                        e.v("out"),
-                        li._inst(e, a(e, "loc"), "ret", p("val", e.opt_some(lt(e, "lval"), agg_lv(e.v("r0"))))),
+                        builder,
+                        builder.use("out"),
+                        li._inst(
+                            builder,
+                            argument(builder, "loc"),
+                            "ret",
+                            entry(
+                                "val",
+                                builder.option_some(lowered_object_type(builder, "lval"), agg_lv(builder.use("r0"))),
+                            ),
+                        ),
                     ),
                 ),
             ),
         )
 
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "h_fn_exits",
         body(
-            e,
-            e.if_only(e.not_(e.fld(a(e, "throws"), "is_some")), ret_m(e, a(e, "insts"))),
-            e.let("out", li._insts_new(e)),
-            e.let("exc_idx", e.if_else(a(e, "is_void"), e.int_of(1), e.int_of(2))),
-            e.foreach(
-                a(e, "insts"),
+            builder,
+            builder.if_only(
+                builder.not_(builder.field(argument(builder, "throws"), "is_some")),
+                return_method(builder, argument(builder, "insts")),
+            ),
+            builder.let("out", li._insts_new(builder)),
+            builder.let("exc_idx", builder.if_else(argument(builder, "is_void"), builder.int_of(1), builder.int_of(2))),
+            builder.foreach(
+                argument(builder, "insts"),
                 "i0",
-                e.match_of(
-                    e.call_m(e.v("i0"), "k", e.tup()),
+                builder.match_of(
+                    builder.call_method(builder.use("i0"), "k", builder.tuple()),
                     "p",
-                    push(e, e.v("out"), e.v("i0")),
-                    p("ret", exit_stmts("false", p_(e, "val"), e.int_of(1))),
-                    p("throw", exit_stmts("true", e.opt_some(lt(e, "lval"), p_(e, "exc")), e.v("exc_idx"))),
+                    push(builder, builder.use("out"), builder.use("i0")),
+                    entry("ret", exit_stmts("false", parameter_field(builder, "val"), builder.int_of(1))),
+                    entry(
+                        "throw",
+                        exit_stmts(
+                            "true",
+                            builder.option_some(lowered_object_type(builder, "lval"), parameter_field(builder, "exc")),
+                            builder.use("exc_idx"),
+                        ),
+                    ),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
 
 
-def type_defs(e, x):
+def type_defs(builder, x):
     """`lthrow_t`: its call raises its argument, converted to the enclosing function's exception type, along the
     exception destination."""
     callable_type(
-        e,
+        builder,
         x,
         "lthrow_t",
-        e.s("throw"),
+        builder.string("throw"),
         [],
         None,
         "lebinding",
         [
-            e.let("mod", li._xmod(e)),
+            builder.let("mod", li._xmod(builder)),
             # the argument's conversion (to the enclosing function's exception type) and the exception destination
             # are both taken before any failure leaves
-            *target_mb.deferred_m(
-                e,
-                e.mb.types_cve(),
+            *target_mb.deferred_method(
+                builder,
+                builder.module_builder.types_cve(),
                 (
                     "v",
-                    e.match_of(
-                        e.fld(xx(e), "current_exception_type"),
+                    builder.match_of(
+                        builder.field(xx(builder), "current_exception_type"),
                         "__t",
                         None,
-                        p(
+                        entry(
                             "some",
-                            as_er(e, li._operand(e, xx(e), loc(e), e.v("mod"), e.v("__t"), a(e, "argument")), cve_t(e)),
+                            as_eresult(
+                                builder,
+                                li._operand(
+                                    builder,
+                                    xx(builder),
+                                    loc(builder),
+                                    builder.use("mod"),
+                                    builder.use("__t"),
+                                    argument(builder, "argument"),
+                                ),
+                                code_value_type(builder),
+                            ),
                         ),
-                        p(
+                        entry(
                             "none",
-                            err_cve(e, loc(e), "llvm throw: the enclosing function declares no exception type"),
+                            error_code_value(
+                                builder, loc(builder), "llvm throw: the enclosing function declares no exception type"
+                            ),
                         ),
                     ),
                 ),
-                ("dest", e.call(e.eval_builtin("exc_dest"), e.rec(p("xx", xx(e)), p("loc", loc(e))))),
+                (
+                    "dest",
+                    builder.call(
+                        builder.eval_builtin("exc_dest"),
+                        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                    ),
+                ),
             ),
-            e.let("out", li._insts_new(e)),
-            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-            transfer(e, e.v("out"), e.v("dest"), li._lval_of(e, e.v("v")), e.v("mod"), loc(e)),
-            e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), li._code_of(e, e.v("out"))))),
+            builder.let("out", li._insts_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
+            transfer(
+                builder,
+                builder.use("out"),
+                builder.use("dest"),
+                li._lval_of(builder, builder.use("v")),
+                builder.use("mod"),
+                loc(builder),
+            ),
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    builder.call(
+                        builder.eval_builtin("codevalue_control_ended"), li._code_of(builder, builder.use("out"))
+                    ),
+                )
+            ),
         ],
     )
 
 
-def target_hooks(e):
+def target_hooks(builder):
     """The exception hooks of `ltarget` (see the module docstring)."""
-    opt_code_t = e.call(e.mb.types_option(), code_t(e))
-    mod = li._mod(e)
+    opt_code_t = builder.call(builder.module_builder.types_option(), code_type(builder))
+    mod = li._mod(builder)
 
     def label_of(key):
-        return e.call_m(mod, "label_of", key)
+        return builder.call_method(mod, "label_of", key)
 
     return [
-        p(
+        entry(
             "initial_bind",
             body(
-                e,
+                builder,
                 # a fresh slot, handed back with the binding the type's `initial_bind` made over it (the catch's
                 # `try_catch_finally` stores the exception into it)
-                e.let(
+                builder.let(
                     "ps",
-                    mk(
-                        e,
+                    construct(
+                        builder,
                         "lparam",
-                        p("ty", a(e, "type")),
-                        p("ptr", e.call_m(mod, "slot", a(e, "type"))),
-                        p("parts", e.list_new(target_mb.lt(e, "lparam"))),
+                        entry("ty", argument(builder, "type")),
+                        entry("ptr", builder.call_method(mod, "slot", argument(builder, "type"))),
+                        entry("parts", builder.list_new(target_mb.lowered_object_type(builder, "lparam"))),
                     ),
                 ),
-                e.let(
+                builder.let(
                     "b",
-                    unwrap_m(
-                        e,
-                        _initial_bind(e, xx(e), loc(e), a(e, "type"), e.v("ps")),
-                        e.mb.types_initial_bind_result(),
+                    unwrap_method(
+                        builder,
+                        _initial_bind(builder, xx(builder), loc(builder), argument(builder, "type"), builder.use("ps")),
+                        builder.module_builder.types_initial_bind_result(),
                     ),
                 ),
-                e.ret(
-                    e.eresult_ok(
-                        e.mb.types_initial_bind_result(),
-                        e.call(e.mb.eval_initial_bind_result(), e.rec(p("binding", e.v("b")), p("slot", e.v("ps")))),
+                builder.return_(
+                    builder.eresult_ok(
+                        builder.module_builder.types_initial_bind_result(),
+                        builder.call(
+                            builder.module_builder.eval_initial_bind_result(),
+                            builder.record(entry("binding", builder.use("b")), entry("slot", builder.use("ps"))),
+                        ),
                     )
                 ),
             ),
         ),
-        p(
+        entry(
             "cast_exception",
             body(
-                e,
-                e.let("k", label_of(a(e, "key"))),
-                e.let("s", exc_slot(e, mod, e.v("k"), a(e, "callee_exc"))),
+                builder,
+                builder.let("k", label_of(argument(builder, "key"))),
+                builder.let("s", exc_slot(builder, mod, builder.use("k"), argument(builder, "callee_exc"))),
                 # the callee's exception as a value (a load of the slot, emitted only with a conversion), converted
-                e.let("r", li._fresh(e, mod)),
-                e.let(
+                builder.let("r", li._fresh(builder, mod)),
+                builder.let(
                     "cast",
-                    unwrap_m(
-                        e,
-                        e.call(
-                            e.eval_builtin("cast_value"),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("type", a(e, "caller_exc")),
-                                p("cv", cv_of(e, code_none(e, loc(e)), li._lval_new(e, a(e, "callee_exc"), e.v("r")))),
+                    unwrap_method(
+                        builder,
+                        builder.call(
+                            builder.eval_builtin("cast_value"),
+                            builder.record(
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("type", argument(builder, "caller_exc")),
+                                entry(
+                                    "cv",
+                                    code_value_of(
+                                        builder,
+                                        code_none(builder, loc(builder)),
+                                        li._lval_new(builder, argument(builder, "callee_exc"), builder.use("r")),
+                                    ),
+                                ),
                             ),
                         ),
                         opt_code_t,
@@ -480,141 +642,213 @@ def target_hooks(e):
                 ),
                 # A conversion without code only changes the static type (the llvm value is the same): no block,
                 # so the core guards the call straight to `next`, or not at all when there is no `next`.
-                e.if_only(
-                    e.not_(is_target_code(e, cve_code(e, e.v("cast")))),
-                    ret_m(e, e.eresult_ok(opt_code_t, e.opt_none(code_t(e)))),
+                builder.if_only(
+                    builder.not_(is_target_code(builder, code_value_code(builder, builder.use("cast")))),
+                    return_method(builder, builder.eresult_ok(opt_code_t, builder.option_none(code_type(builder)))),
                 ),
-                e.let("out", li._insts_new(e)),
-                push(e, e.v("out"), li._label_inst(e, e.v("k"))),
-                push(e, e.v("out"), li._load_inst(e, loc(e), e.v("r"), a(e, "callee_exc"), e.v("s"))),
-                append_code(e, e.v("out"), cve_code(e, e.v("cast"))),
-                transfer(e, e.v("out"), a(e, "next"), li._lval_of(e, e.v("cast")), mod, loc(e)),
-                e.ret(e.eresult_ok(opt_code_t, e.opt_some(code_t(e), li._code_of(e, e.v("out"))))),
+                builder.let("out", li._insts_new(builder)),
+                push(builder, builder.use("out"), li._label_inst(builder, builder.use("k"))),
+                push(
+                    builder,
+                    builder.use("out"),
+                    li._load_inst(
+                        builder, loc(builder), builder.use("r"), argument(builder, "callee_exc"), builder.use("s")
+                    ),
+                ),
+                append_code(builder, builder.use("out"), code_value_code(builder, builder.use("cast"))),
+                transfer(
+                    builder,
+                    builder.use("out"),
+                    argument(builder, "next"),
+                    li._lval_of(builder, builder.use("cast")),
+                    mod,
+                    loc(builder),
+                ),
+                builder.return_(
+                    builder.eresult_ok(
+                        opt_code_t, builder.option_some(code_type(builder), li._code_of(builder, builder.use("out")))
+                    )
+                ),
             ),
         ),
-        p(
+        entry(
             "exc_cleanup",
             body(
-                e,
-                e.let("t", _exc_t(e, xx(e))),
-                e.let("k", label_of(a(e, "key"))),
-                e.let("out", li._insts_new(e)),
-                push(e, e.v("out"), li._label_inst(e, e.v("k"))),
-                append_code(e, e.v("out"), a(e, "cleanup")),
-                e.let("r", li._fresh(e, mod)),
-                push(e, e.v("out"), li._load_inst(e, loc(e), e.v("r"), e.v("t"), exc_slot(e, mod, e.v("k"), e.v("t")))),
-                transfer(e, e.v("out"), a(e, "parent"), li._lval_new(e, e.v("t"), e.v("r")), mod, loc(e)),
-                e.ret(e.eresult_ok(code_t(e), li._code_of(e, e.v("out")))),
+                builder,
+                builder.let("t", _exc_t(builder, xx(builder))),
+                builder.let("k", label_of(argument(builder, "key"))),
+                builder.let("out", li._insts_new(builder)),
+                push(builder, builder.use("out"), li._label_inst(builder, builder.use("k"))),
+                append_code(builder, builder.use("out"), argument(builder, "cleanup")),
+                builder.let("r", li._fresh(builder, mod)),
+                push(
+                    builder,
+                    builder.use("out"),
+                    li._load_inst(
+                        builder,
+                        loc(builder),
+                        builder.use("r"),
+                        builder.use("t"),
+                        exc_slot(builder, mod, builder.use("k"), builder.use("t")),
+                    ),
+                ),
+                transfer(
+                    builder,
+                    builder.use("out"),
+                    argument(builder, "parent"),
+                    li._lval_new(builder, builder.use("t"), builder.use("r")),
+                    mod,
+                    loc(builder),
+                ),
+                builder.return_(builder.eresult_ok(code_type(builder), li._code_of(builder, builder.use("out")))),
             ),
         ),
-        p(
+        entry(
             "guarded",
             body(
-                e,
-                e.ret(
-                    e.eresult_ok(
-                        code_t(e),
+                builder,
+                builder.return_(
+                    builder.eresult_ok(
+                        code_type(builder),
                         li._code_of(
-                            e,
-                            hf_rec(
-                                e,
+                            builder,
+                            host_call_record(
+                                builder,
                                 "h_guard",
-                                p("mod", mod),
-                                p("insts", hf(e, "h_insts", a(e, "inner"))),
-                                p("label", label_of(a(e, "dest"))),
+                                entry("mod", mod),
+                                entry("insts", host_call(builder, "h_insts", argument(builder, "inner"))),
+                                entry("label", label_of(argument(builder, "dest"))),
                             ),
                         ),
                     )
                 ),
             ),
         ),
-        p(
+        entry(
             "try_catch_finally",
             body(
-                e,
-                e.let("mod", mod),
-                e.let("out", li._insts_new(e)),
-                e.let("end", li._fresh_label(e, e.v("mod"))),
-                target_mb.arms_state(e, p("slot", e.dstr(""))),
+                builder,
+                builder.let("mod", mod),
+                builder.let("out", li._insts_new(builder)),
+                builder.let("end", li._fresh_label(builder, builder.use("mod"))),
+                target_mb.arms_state(builder, entry("slot", builder.string_constant(""))),
                 # the body's and the catch's results are both checked before any failure leaves
-                target_mb.gather_let(e, "__trc"),
-                e.mb.labeled(
+                target_mb.gather_let(builder, "__trc"),
+                builder.module_builder.labeled(
                     "__trb",
-                    e.seq(
-                        e.let("b", a(e, "body")),
-                        li._if_branch_stmts(e, "b", target_mb.fail_collect(e, "__trc", e.mb.return_label("__trb"))),
+                    builder.sequence(
+                        builder.let("b", argument(builder, "body")),
+                        li._if_branch_stmts(
+                            builder,
+                            "b",
+                            target_mb.fail_collect(builder, "__trc", builder.module_builder.return_label("__trb")),
+                        ),
                     ),
                 ),
-                e.match_of(
-                    a(e, "catch"),
+                builder.match_of(
+                    argument(builder, "catch"),
                     "c",
                     None,
-                    p("none", e.seq()),
-                    p(
+                    entry("none", builder.sequence()),
+                    entry(
                         "some",
-                        e.mb.labeled(
+                        builder.module_builder.labeled(
                             "__trk",
-                            e.seq(
-                                e.let("k", label_of(e.fld(a(e, "catch_handler"), "value"))),
-                                e.let("t", e.fld(e.v("c"), "exc_type")),
-                                push(e, e.v("out"), li._label_inst(e, e.v("k"))),
-                                e.let("r", li._fresh(e, e.v("mod"))),
+                            builder.sequence(
+                                builder.let("k", label_of(builder.field(argument(builder, "catch_handler"), "value"))),
+                                builder.let("t", builder.field(builder.use("c"), "exc_type")),
+                                push(builder, builder.use("out"), li._label_inst(builder, builder.use("k"))),
+                                builder.let("r", li._fresh(builder, builder.use("mod"))),
                                 push(
-                                    e,
-                                    e.v("out"),
+                                    builder,
+                                    builder.use("out"),
                                     li._load_inst(
-                                        e, loc(e), e.v("r"), e.v("t"), exc_slot(e, e.v("mod"), e.v("k"), e.v("t"))
+                                        builder,
+                                        loc(builder),
+                                        builder.use("r"),
+                                        builder.use("t"),
+                                        exc_slot(builder, builder.use("mod"), builder.use("k"), builder.use("t")),
                                     ),
                                 ),
                                 # the catch binding's slot (made by `initial_bind`)
-                                e.let(
+                                builder.let(
                                     "bptr",
-                                    e.call_m(
-                                        e.call(
-                                            e.mb.must_reinterpret(), e.tup(e.fld(e.v("c"), "slot"), lt(e, "lparam"))
+                                    builder.call_method(
+                                        builder.call(
+                                            builder.module_builder.must_reinterpret(),
+                                            builder.tuple(
+                                                builder.field(builder.use("c"), "slot"),
+                                                lowered_object_type(builder, "lparam"),
+                                            ),
                                         ),
                                         "ptr",
-                                        e.tup(),
+                                        builder.tuple(),
                                     ),
                                 ),
                                 push(
-                                    e,
-                                    e.v("out"),
-                                    li._store_inst(e, loc(e), li._lval_new(e, e.v("t"), e.v("r")), e.v("bptr")),
+                                    builder,
+                                    builder.use("out"),
+                                    li._store_inst(
+                                        builder,
+                                        loc(builder),
+                                        li._lval_new(builder, builder.use("t"), builder.use("r")),
+                                        builder.use("bptr"),
+                                    ),
                                 ),
-                                e.let("b", e.fld(e.v("c"), "body")),
+                                builder.let("b", builder.field(builder.use("c"), "body")),
                                 li._if_branch_stmts(
-                                    e, "b", target_mb.fail_collect(e, "__trc", e.mb.return_label("__trk"))
+                                    builder,
+                                    "b",
+                                    target_mb.fail_collect(
+                                        builder, "__trc", builder.module_builder.return_label("__trk")
+                                    ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                target_mb.fail_gathered(e, "__trc", target_mb.fail_ret(e)),
-                e.if_only(
-                    e.fld(e.v("st"), "ended"),
-                    ret_m(e, ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), li._code_of(e, e.v("out"))))),
+                target_mb.fail_gathered(builder, "__trc", target_mb.fail_return(builder)),
+                builder.if_only(
+                    builder.field(builder.use("st"), "ended"),
+                    return_method(
+                        builder,
+                        ok_code_value(
+                            builder,
+                            builder.call(
+                                builder.eval_builtin("codevalue_control_ended"),
+                                li._code_of(builder, builder.use("out")),
+                            ),
+                        ),
+                    ),
                 ),
-                push(e, e.v("out"), li._label_inst(e, e.v("end"))),
-                e.match_of(
-                    a(e, "finally_normal"),
+                push(builder, builder.use("out"), li._label_inst(builder, builder.use("end"))),
+                builder.match_of(
+                    argument(builder, "finally_normal"),
                     "f",
                     None,
-                    p("some", append_code(e, e.v("out"), e.v("f"))),
-                    p("none", e.seq()),
+                    entry("some", append_code(builder, builder.use("out"), builder.use("f"))),
+                    entry("none", builder.sequence()),
                 ),
-                *target_mb.arms_finish(e, li._code_of(e, e.v("out")), "try"),
-                e.let("rv", li._fresh(e, e.v("mod"))),
+                *target_mb.arms_finish(builder, li._code_of(builder, builder.use("out")), "try"),
+                builder.let("rv", li._fresh(builder, builder.use("mod"))),
                 push(
-                    e,
-                    e.v("out"),
-                    li._load_inst(e, loc(e), e.v("rv"), e.fld(e.v("st"), "ty", "value"), e.fld(e.v("st"), "slot")),
+                    builder,
+                    builder.use("out"),
+                    li._load_inst(
+                        builder,
+                        loc(builder),
+                        builder.use("rv"),
+                        builder.field(builder.use("st"), "ty", "value"),
+                        builder.field(builder.use("st"), "slot"),
+                    ),
                 ),
-                e.ret(
-                    ok_cve(
-                        e,
-                        cv_of(
-                            e, li._code_of(e, e.v("out")), li._lval_new(e, e.fld(e.v("st"), "ty", "value"), e.v("rv"))
+                builder.return_(
+                    ok_code_value(
+                        builder,
+                        code_value_of(
+                            builder,
+                            li._code_of(builder, builder.use("out")),
+                            li._lval_new(builder, builder.field(builder.use("st"), "ty", "value"), builder.use("rv")),
                         ),
                     )
                 ),
@@ -623,7 +857,7 @@ def target_hooks(e):
     ]
 
 
-def y_defs(e, y, exported):
+def y_defs(builder, y, exported):
     """`llvm.throw`: the throw callable's lowering wrapper (`fn_throws` is a type factory, exported with `fn`)."""
     exported.append("throw")
-    y.append(e.let("throw", lower_wrap(e, lty(e, "lthrow_t", e.tup()))))
+    y.append(builder.let("throw", lower_wrapper(builder, lowered_type_instance(builder, "lthrow_t", builder.tuple()))))

@@ -1,22 +1,22 @@
 """LLVM extern declarations (C functions) and the primitive type bindings they reference."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 
 # The primitive types every module binds as `t_<name>` (`bind_types`; with `t_pv` = ptr(void), `t_pu8` = ptr(u8)).
 PRIMS = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
 
 
-def llvm_top(e):
+def llvm_top(builder):
     """Field accessor over the module-level `llvm` binding."""
-    return lambda name: e.fld(e.v("llvm"), name)
+    return lambda name: builder.field(builder.use("llvm"), name)
 
 
-def bind_types(e, out, llvm):
+def bind_types(builder, out, llvm):
     """Binds `PRIMS` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
     for t in PRIMS:
-        out.append(e.let("t_" + t, llvm(t)))
-    out.append(e.let("t_pv", e.call(llvm("ptr"), e.v("t_void"))))
-    out.append(e.let("t_pu8", e.call(llvm("ptr"), e.v("t_u8"))))
+        out.append(builder.let("t_" + t, llvm(t)))
+    out.append(builder.let("t_pv", builder.call(llvm("ptr"), builder.use("t_void"))))
+    out.append(builder.let("t_pu8", builder.call(llvm("ptr"), builder.use("t_u8"))))
 
 
 class Extern:
@@ -26,22 +26,22 @@ class Extern:
         self.ret = ret
         self.varargs = varargs
 
-    def fn_type(self, e, llvm):
+    def fn_type(self, builder, llvm):
         ps = []
         for param in self.params:
-            ps.append(e.v("t_" + param))
-        return e.call(
+            ps.append(builder.use("t_" + param))
+        return builder.call(
             llvm("fn_varargs" if self.varargs else "fn"),
-            e.rec(p("params", e.tup(*ps)), p("ret", e.v("t_" + self.ret))),
+            builder.record(entry("params", builder.tuple(*ps)), entry("ret", builder.use("t_" + self.ret))),
         )
 
-    def declare(self, e, extern_fn, const_fn_type, *libs):
-        lib_exprs = [e.s(lib) for lib in libs]
-        return e.call(
+    def declare(self, builder, extern_fn, const_fn_type, *libs):
+        lib_exprs = [builder.string(lib) for lib in libs]
+        return builder.call(
             extern_fn,
-            e.rec(
-                p("name", e.s(self.name)),
-                p("ty", const_fn_type),
-                p("libs", e.tup(*lib_exprs)),
+            builder.record(
+                entry("name", builder.string(self.name)),
+                entry("ty", const_fn_type),
+                entry("libs", builder.tuple(*lib_exprs)),
             ),
         )

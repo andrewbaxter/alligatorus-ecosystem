@@ -17,11 +17,11 @@ FILE = "editor-mem.atz"
 EXPORTS = ["mem_alloc", "mem_free"]
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     k.dep(
         x,
         "mem_alloc",
@@ -30,9 +30,9 @@ def module(e):
         "t_pu8",
         k.ret(
             k.cast(
-                tm.alloc_or_trap(
-                    e,
-                    k.lib("libc", "calloc", e.v("n"), k.num(1, "t_usize")),
+                tm.allocate_or_trap(
+                    builder,
+                    k.lib("libc", "calloc", builder.use("n"), k.num(1, "t_usize")),
                     k.lof("llvm", "ptr_to_int"),
                     k.lo("t_isize"),
                     k.trap(),
@@ -41,5 +41,5 @@ def module(e):
             )
         ),
     )
-    k.dep(x, "mem_free", ["a"], ["t_pu8"], "t_void", k.lib("libc", "free", k.cast(e.v("a"), "t_pv")))
-    return library(e, x, [], EXPORTS)
+    k.dep(x, "mem_free", ["a"], ["t_pu8"], "t_void", k.lib("libc", "free", k.cast(builder.use("a"), "t_pv")))
+    return library(builder, x, [], EXPORTS)

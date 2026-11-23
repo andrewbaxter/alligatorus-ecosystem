@@ -17,7 +17,7 @@ its parts and dropped under the test of the tag. Matching, taking, assigning and
 the borrows of it."""
 
 from .. import target_mb as tm
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..memory.borrows import (
     bk,
     cast_held,
@@ -39,51 +39,51 @@ from ..memory.borrows import (
     use_m,
 )
 from ..target_mb import (
-    drop_id,
-    a,
-    acc,
-    and_b,
-    asp_id,
-    asp_iface,
-    bim,
+    drop_aspect_id,
+    argument,
+    aspect_call,
+    and_bool,
+    aspect_id,
+    aspect_interface,
+    interface_call,
     body,
-    bool_t,
+    bool_type,
     cast_to_panic,
     cast_value,
     code_none,
-    code_seq,
-    code_t,
+    code_sequence,
+    code_type,
     const_eval_in,
     count_let,
-    cv_no,
-    cv_of,
-    cve_code,
-    cve_value,
-    cve_t,
-    def_iface,
-    def_obj,
+    code_value_no_value,
+    code_value_of,
+    code_value_code,
+    code_value_value,
+    code_value_type,
+    define_interface,
+    define_object,
     graft,
-    has,
-    in_,
-    int_t,
+    has_aspect,
+    inner_field,
+    int_type,
     is_equal,
-    key_eq,
-    key_str,
+    key_equals,
+    key_string,
     loc,
-    lookup,
-    lv,
-    mk,
-    ok_cve,
-    or_b,
+    aspect_lookup,
+    lower_use,
+    construct,
+    ok_code_value,
+    or_bool,
     outer,
     reinterpret,
-    ret_m,
+    return_method,
     retag_values,
     self_type,
-    t,
-    ty,
-    ty_desc,
-    unwrap_m,
+    object_type,
+    eval_type,
+    type_description,
+    unwrap_method,
     xx,
 )
 
@@ -104,177 +104,96 @@ class Shape:
         self.pair_in = pair_in
 
 
-def component(e, pair_cv, index_expr, ret_t):
+def component(builder, pair_cv, index_expr, ret_t):
     """The component `index_expr` (a host int: a component index plus one, after the tag) of the tuple `pair_cv`,
     projected (the tuple's record aspect: reading it takes nothing else out of the tuple, whose other components
     belong to inactive variants); its errors leave the method as an eresult of `ret_t`."""
-    return unwrap_m(e, e.call_m(tm.composite_parts(e, pair_cv, "record"), "get", tm.index_key(e, index_expr)), ret_t)
-
-
-def _storage_view(e, ty_, parts):
-    """The value of `ty_` held whole in the storage, the one part of `parts` (the target's `union_view`)."""
-    return e.call(
-        e.lower(e.fld(e.v("lib"), "union_view")),
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", ty_), p("cv", e.call_m(parts, "get", e.int_of(0)))),
+    return unwrap_method(
+        builder,
+        builder.call_method(tm.composite_parts(builder, pair_cv, "record"), "get", tm.index_key(builder, index_expr)),
+        ret_t,
     )
 
 
-def storage_store(e, storage_t, cv_opt):
+def _storage_view(builder, ty_, parts):
+    """The value of `ty_` held whole in the storage, the one part of `parts` (the target's `union_view`)."""
+    return builder.call(
+        builder.lower(builder.field(builder.use("lib"), "union_view")),
+        builder.record(
+            entry("xx", xx(builder)),
+            entry("loc", loc(builder)),
+            entry("ty", ty_),
+            entry("cv", builder.call_method(parts, "get", builder.int_of(0))),
+        ),
+    )
+
+
+def storage_store(builder, storage_t, cv_opt):
     """The storage `storage_t` holding the payload `cv_opt` (an option of a code value; none: the storage's zero), the
     target's `union_store`: an eresult(cve)."""
-    return e.call(
-        e.lower(e.fld(e.v("lib"), "union_store")),
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", storage_t), p("cv", cv_opt)),
+    return builder.call(
+        builder.lower(builder.field(builder.use("lib"), "union_store")),
+        builder.record(
+            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("ty", storage_t), entry("cv", cv_opt)
+        ),
     )
 
 
-def storage_type(e, elems):
+def storage_type(builder, elems):
     """The storage type for the payload types `elems` (a host list), the target's `union_storage`."""
-    return e.call(e.lower(e.fld(e.v("lib"), "union_storage")), e.rec(p("xx", xx(e)), p("elems", elems)))
+    return builder.call(
+        builder.lower(builder.field(builder.use("lib"), "union_storage")),
+        builder.record(entry("xx", xx(builder)), entry("elems", elems)),
+    )
 
 
-def payload_of(e, sh, ut, pair_cv, vix, ret_t):
+def payload_of(builder, sh, ut, pair_cv, vix, ret_t):
     """The payload of the variant `vix` (a host int) of the tagged type `ut` in its tuple `pair_cv`: the unit (no code)
     for a variant without storage, else the payload read from its parts (code values of the tuple's components named by
     `pooled`: the storage, `_storage_view`), a value of the payload type; errors leave the method as an eresult of
     `ret_t`."""
-    return e.match_of(
-        e.call_m(sh.f(e, ut, "pooled"), "get", vix),
+    return builder.match_of(
+        builder.call_method(sh.f(builder, ut, "pooled"), "get", vix),
         "__pl",
         None,
-        p("none", cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), sh.f(e, ut, "unit")))),
-        p(
+        entry(
+            "none",
+            code_value_of(
+                builder,
+                code_none(builder, loc(builder)),
+                builder.call(builder.eval_builtin("value_empty"), sh.f(builder, ut, "unit")),
+            ),
+        ),
+        entry(
             "some",
-            e.mb.labeled(
+            builder.module_builder.labeled(
                 "__po",
-                e.seq(
-                    e.let("__pps", tm.composite_parts(e, pair_cv, "record")),
-                    e.let("__pls", e.list_new(cve_t(e))),
-                    e.foreach(
-                        e.v("__pl"),
+                builder.sequence(
+                    builder.let("__pps", tm.composite_parts(builder, pair_cv, "record")),
+                    builder.let("__pls", builder.list_new(code_value_type(builder))),
+                    builder.foreach(
+                        builder.use("__pl"),
                         "__pj",
-                        e.push(
-                            e.v("__pls"),
-                            unwrap_m(
-                                e,
-                                e.call_m(
-                                    e.v("__pps"),
+                        builder.push(
+                            builder.use("__pls"),
+                            unwrap_method(
+                                builder,
+                                builder.call_method(
+                                    builder.use("__pps"),
                                     "get",
-                                    tm.index_key(e, e.mb.operator_add(e.v("__pj"), e.int_of(1))),
+                                    tm.index_key(
+                                        builder,
+                                        builder.module_builder.operator_add(builder.use("__pj"), builder.int_of(1)),
+                                    ),
                                 ),
                                 ret_t,
                             ),
                         ),
                     ),
-                    e.mb.return_to("__po", _storage_view(e, e.call_m(sh.f(e, ut, "elems"), "get", vix), e.v("__pls"))),
-                ),
-            ),
-        ),
-    )
-
-
-def _codes(e, *codes):
-    """The target's sequence of the host code values `codes`; errors return an eresult(cve)."""
-    return unwrap_m(e, code_seq(e, *codes), e.mb.types_cve())
-
-
-def _bt(e):
-    return e.mb.eval_binding()
-
-
-def _st(e):
-    return e.mb.builtin("eval", "binding_setter")
-
-
-def _ub_new(e, ut, pair, active, moved, st, id_):
-    return mk(
-        e,
-        "ubinding",
-        p("ut", ut),
-        p("pair", pair),
-        p("active", active),
-        p("moved", moved),
-        p("st", st),
-        p("id", id_),
-    )
-
-
-def _ub_with(e, ub, pair, active, moved):
-    """The union binding `ub` with a new storage binding and variant state: the same root (its type, tracker state
-    and id)."""
-    return _ub_new(
-        e,
-        e.call_m(ub, "ut", e.tup()),
-        pair,
-        active,
-        moved,
-        e.call_m(ub, "st", e.tup()),
-        e.call_m(ub, "id", e.tup()),
-    )
-
-
-def _ub_origin(e, ub, setter):
-    """The provenance of a reference to the union binding `ub`: the binding as the root, reached through `setter`
-    (the reference's handle)."""
-    return origin_of(e, rref(e, e.call_m(ub, "id", e.tup()), setter))
-
-
-def _ub_use(e, ub, kind, ret_t):
-    """Statement, inside a `uref` method: a `kind` use of the union binding `ub` (a temporary one, checked against
-    the borrows of it)."""
-    return e.let(
-        "__u",
-        use_m(e, _ub_origin(e, ub, in_(e, "setter")), empty_path(e), kind, e.opt_none(int_t(e)), ret_t, "union use"),
-    )
-
-
-def _ub_get(e, ret_t):
-    """Inside a `uref` method (errors leaving as `ret_t`): statements binding `ub` to the union binding the
-    reference's handle leads to in the method's context (the current fork's own); a handle leading nowhere (the
-    binding left its scope, or was consumed) is the error."""
-    return [
-        e.let(
-            "ub",
-            e.match_of(
-                tm.setter_get(e, in_(e, "setter")),
-                "__g",
-                None,
-                p(
-                    "none",
-                    tm.ret_m(
-                        e, e.eresult_err(ret_t, loc(e), e.s("union reference: its binding is no longer in scope"))
-                    ),
-                ),
-                p("some", reinterpret(e, e.v("__g"), "ubinding")),
-            ),
-        )
-    ]
-
-
-def _ub_mark(e, active, moved, drop_modified):
-    """Inside a `uref` method: the setting (whether the handle led somewhere) of the tracker state of the referenced
-    binding as it is now (`gb`): its active variants `active(gb)` and moved flags `moved(gb)`, the storage binding
-    kept."""
-    return e.match_of(
-        tm.setter_get(e, in_(e, "setter")),
-        "__g",
-        None,
-        p("none", e.mb.as_(e.b(False), bool_t(e))),
-        p(
-            "some",
-            e.mb.labeled(
-                "__mkb",
-                e.seq(
-                    e.let("gb", reinterpret(e, e.v("__g"), "ubinding")),
-                    e.mb.return_to(
-                        "__mkb",
-                        _set_through(
-                            e,
-                            in_(e, "setter"),
-                            _ub_with(
-                                e, e.v("gb"), e.call_m(e.v("gb"), "pair", e.tup()), active(e.v("gb")), moved(e.v("gb"))
-                            ),
-                            e.mb.as_(e.b(drop_modified), bool_t(e)),
+                    builder.module_builder.return_to(
+                        "__po",
+                        _storage_view(
+                            builder, builder.call_method(sh.f(builder, ut, "elems"), "get", vix), builder.use("__pls")
                         ),
                     ),
                 ),
@@ -283,96 +202,124 @@ def _ub_mark(e, active, moved, drop_modified):
     )
 
 
-def _usetter(e):
-    """Inside a `uref` method: the handle to the storage binding of the referenced binding."""
-    return mk(e, "usetter", p("setter", in_(e, "setter")))
+def _codes(builder, *codes):
+    """The target's sequence of the host code values `codes`; errors return an eresult(cve)."""
+    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_cve())
 
 
-def _use(e, binding, setter, ret_t):
-    """Inside a method yielding an eresult of `ret_t`: the use of `binding` through `setter` (its errors leave)."""
-    return unwrap_m(
-        e,
-        bim(
-            e,
-            _bt(e),
-            "use",
-            binding,
-            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("setter", setter), p("code", code_none(e, loc(e)))),
+def _bt(builder):
+    return builder.module_builder.eval_binding()
+
+
+def _st(builder):
+    return builder.module_builder.builtin("eval", "binding_setter")
+
+
+def _ub_new(builder, ut, pair, active, moved, st, id_):
+    return construct(
+        builder,
+        "ubinding",
+        entry("ut", ut),
+        entry("pair", pair),
+        entry("active", active),
+        entry("moved", moved),
+        entry("st", st),
+        entry("id", id_),
+    )
+
+
+def _ub_with(builder, ub, pair, active, moved):
+    """The union binding `ub` with a new storage binding and variant state: the same root (its type, tracker state
+    and id)."""
+    return _ub_new(
+        builder,
+        builder.call_method(ub, "ut", builder.tuple()),
+        pair,
+        active,
+        moved,
+        builder.call_method(ub, "st", builder.tuple()),
+        builder.call_method(ub, "id", builder.tuple()),
+    )
+
+
+def _ub_origin(builder, ub, setter):
+    """The provenance of a reference to the union binding `ub`: the binding as the root, reached through `setter`
+    (the reference's handle)."""
+    return origin_of(builder, rref(builder, builder.call_method(ub, "id", builder.tuple()), setter))
+
+
+def _ub_use(builder, ub, kind, ret_t):
+    """Statement, inside a `uref` method: a `kind` use of the union binding `ub` (a temporary one, checked against
+    the borrows of it)."""
+    return builder.let(
+        "__u",
+        use_m(
+            builder,
+            _ub_origin(builder, ub, inner_field(builder, "setter")),
+            empty_path(builder),
+            kind,
+            builder.option_none(int_type(builder)),
+            ret_t,
+            "union use",
         ),
-        ret_t,
     )
 
 
-def _set_through(e, setter, binding, drop_modified):
-    return bim(
-        e,
-        _st(e),
-        "set",
-        setter,
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("new_binding", binding), p("drop_modified", drop_modified)),
-    )
-
-
-def _consumed(e):
-    return e.call(e.mb.eval_binding_setter_consumed(), e.tup())
-
-
-def _per_variant(e, sh, ut, value, lbl):
-    """A list with `value(i)` (a bool) for every variant index `i` of `ut` (a valued block labeled `lbl`)."""
-    return e.mb.labeled(
-        lbl,
-        e.seq(
-            e.let(lbl + "_l", e.list_new(bool_t(e))),
-            count_let(e, lbl + "_i"),
-            e.foreach(
-                sh.f(e, ut, "names"),
-                "_",
-                e.seq(
-                    e.push(e.v(lbl + "_l"), value(e.fld(e.v(lbl + "_i"), "v"))),
-                    e.incr(e.fld(e.v(lbl + "_i"), "v")),
+def _ub_get(builder, ret_t):
+    """Inside a `uref` method (errors leaving as `ret_t`): statements binding `ub` to the union binding the
+    reference's handle leads to in the method's context (the current fork's own); a handle leading nowhere (the
+    binding left its scope, or was consumed) is the error."""
+    return [
+        builder.let(
+            "ub",
+            builder.match_of(
+                tm.setter_get(builder, inner_field(builder, "setter")),
+                "__g",
+                None,
+                entry(
+                    "none",
+                    tm.return_method(
+                        builder,
+                        builder.eresult_error(
+                            ret_t, loc(builder), builder.string("union reference: its binding is no longer in scope")
+                        ),
+                    ),
                 ),
+                entry("some", reinterpret(builder, builder.use("__g"), "ubinding")),
             ),
-            e.mb.return_to(lbl, e.v(lbl + "_l")),
-        ),
-    )
+        )
+    ]
 
 
-def _active_all(e, sh, ut):
-    """Every variant index of `ut`."""
-    return e.mb.labeled(
-        "aa",
-        e.seq(
-            e.let("aal", e.list_new(int_t(e))),
-            count_let(e, "aai"),
-            e.foreach(
-                sh.f(e, ut, "names"),
-                "_",
-                e.seq(e.push(e.v("aal"), e.fld(e.v("aai"), "v")), e.incr(e.fld(e.v("aai"), "v"))),
-            ),
-            e.mb.return_to("aa", e.v("aal")),
-        ),
-    )
-
-
-def _bound_of(e, sh, ut, br, br_t):
-    """The bind result (an eresult of `br_t`) of the union binding over the tuple's binding of the bind result `br`,
-    every variant active and none moved, its code `br`'s."""
-    return e.eresult_ok(
-        br_t,
-        e.call(
-            e.mb.eval_bind_result(),
-            e.rec(
-                p("code", e.fld(br, "code")),
-                p(
-                    "binding",
-                    _ub_new(
-                        e,
-                        ut,
-                        e.fld(br, "binding"),
-                        _active_all(e, sh, ut),
-                        _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(False), bool_t(e)), "mn"),
-                        e.call_m(tr(e), "state_new", e.tup()),
-                        e.call_m(tr(e), "next_id", e.tup()),
+def _ub_mark(builder, active, moved, drop_modified):
+    """Inside a `uref` method: the setting (whether the handle led somewhere) of the tracker state of the referenced
+    binding as it is now (`gb`): its active variants `active(gb)` and moved flags `moved(gb)`, the storage binding
+    kept."""
+    return builder.match_of(
+        tm.setter_get(builder, inner_field(builder, "setter")),
+        "__g",
+        None,
+        entry("none", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
+        entry(
+            "some",
+            builder.module_builder.labeled(
+                "__mkb",
+                builder.sequence(
+                    builder.let("gb", reinterpret(builder, builder.use("__g"), "ubinding")),
+                    builder.module_builder.return_to(
+                        "__mkb",
+                        _set_through(
+                            builder,
+                            inner_field(builder, "setter"),
+                            _ub_with(
+                                builder,
+                                builder.use("gb"),
+                                builder.call_method(builder.use("gb"), "pair", builder.tuple()),
+                                active(builder.use("gb")),
+                                moved(builder.use("gb")),
+                            ),
+                            builder.module_builder.as_(builder.boolean(drop_modified), bool_type(builder)),
+                        ),
                     ),
                 ),
             ),
@@ -380,7 +327,123 @@ def _bound_of(e, sh, ut, br, br_t):
     )
 
 
-def bound(e, sh, x):
+def _usetter(builder):
+    """Inside a `uref` method: the handle to the storage binding of the referenced binding."""
+    return construct(builder, "usetter", entry("setter", inner_field(builder, "setter")))
+
+
+def _use(builder, binding, setter, ret_t):
+    """Inside a method yielding an eresult of `ret_t`: the use of `binding` through `setter` (its errors leave)."""
+    return unwrap_method(
+        builder,
+        interface_call(
+            builder,
+            _bt(builder),
+            "use",
+            binding,
+            builder.record(
+                entry("xx", xx(builder)),
+                entry("loc", loc(builder)),
+                entry("setter", setter),
+                entry("code", code_none(builder, loc(builder))),
+            ),
+        ),
+        ret_t,
+    )
+
+
+def _set_through(builder, setter, binding, drop_modified):
+    return interface_call(
+        builder,
+        _st(builder),
+        "set",
+        setter,
+        builder.record(
+            entry("xx", xx(builder)),
+            entry("loc", loc(builder)),
+            entry("new_binding", binding),
+            entry("drop_modified", drop_modified),
+        ),
+    )
+
+
+def _consumed(builder):
+    return builder.call(builder.module_builder.eval_binding_setter_consumed(), builder.tuple())
+
+
+def _per_variant(builder, sh, ut, value, lbl):
+    """A list with `value(i)` (a bool) for every variant index `i` of `ut` (a valued block labeled `lbl`)."""
+    return builder.module_builder.labeled(
+        lbl,
+        builder.sequence(
+            builder.let(lbl + "_l", builder.list_new(bool_type(builder))),
+            count_let(builder, lbl + "_i"),
+            builder.foreach(
+                sh.f(builder, ut, "names"),
+                "_",
+                builder.sequence(
+                    builder.push(builder.use(lbl + "_l"), value(builder.field(builder.use(lbl + "_i"), "v"))),
+                    builder.increment(builder.field(builder.use(lbl + "_i"), "v")),
+                ),
+            ),
+            builder.module_builder.return_to(lbl, builder.use(lbl + "_l")),
+        ),
+    )
+
+
+def _active_all(builder, sh, ut):
+    """Every variant index of `ut`."""
+    return builder.module_builder.labeled(
+        "aa",
+        builder.sequence(
+            builder.let("aal", builder.list_new(int_type(builder))),
+            count_let(builder, "aai"),
+            builder.foreach(
+                sh.f(builder, ut, "names"),
+                "_",
+                builder.sequence(
+                    builder.push(builder.use("aal"), builder.field(builder.use("aai"), "v")),
+                    builder.increment(builder.field(builder.use("aai"), "v")),
+                ),
+            ),
+            builder.module_builder.return_to("aa", builder.use("aal")),
+        ),
+    )
+
+
+def _bound_of(builder, sh, ut, br, br_t):
+    """The bind result (an eresult of `br_t`) of the union binding over the tuple's binding of the bind result `br`,
+    every variant active and none moved, its code `br`'s."""
+    return builder.eresult_ok(
+        br_t,
+        builder.call(
+            builder.module_builder.eval_bind_result(),
+            builder.record(
+                entry("code", builder.field(br, "code")),
+                entry(
+                    "binding",
+                    _ub_new(
+                        builder,
+                        ut,
+                        builder.field(br, "binding"),
+                        _active_all(builder, sh, ut),
+                        _per_variant(
+                            builder,
+                            sh,
+                            ut,
+                            lambda i: builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
+                            "mn",
+                        ),
+                        builder.call_method(tr(builder), "state_new", builder.tuple()),
+                        builder.call_method(tr(builder), "next_id", builder.tuple()),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def bound(builder, sh, x):
     """The union binding `ubinding{ut, pair, active, moved, st, id}` of a union whose payloads drop, its use's
     reference type `uref{ut, setter}` and the storage setter `usetter{setter}`. `pair` is the plain binding of the tuple
     (the storage); `active` the variants the value may be (every one when bound; the one a match case extracts, there);
@@ -400,73 +463,85 @@ def bound(e, sh, x):
     drops, for each active variant whose payload drops and was not moved, its payload rebuilt from the slots when the
     tag is that variant. Branches merge their active sets and their storage; a variant's moved flag merges over the
     branches where the variant is active, which must agree."""
-    bt = _bt(e)
-    st = _st(e)
-    ints_t = e.list_type(int_t(e))
-    bools_t = e.list_type(bool_t(e))
-    def_obj(
-        e,
+    bt = _bt(builder)
+    st = _st(builder)
+    ints_t = builder.list_type(int_type(builder))
+    bools_t = builder.list_type(bool_type(builder))
+    define_object(
+        builder,
         x,
         "ubinding",
         "union binding",
-        e.rec(
-            p("ut", ty(e)),
-            p("pair", bt),
-            p("active", ints_t),
-            p("moved", bools_t),
-            p("st", rstate_t(e, module=True)),
-            p("id", int_t(e)),
+        builder.record(
+            entry("ut", eval_type(builder)),
+            entry("pair", bt),
+            entry("active", ints_t),
+            entry("moved", bools_t),
+            entry("st", rstate_t(builder, module=True)),
+            entry("id", int_type(builder)),
         ),
     )
-    tm.accessor(e, x, "ubinding", "ut", ty(e))
-    tm.accessor(e, x, "ubinding", "pair", bt)
-    tm.accessor(e, x, "ubinding", "active", ints_t)
-    tm.accessor(e, x, "ubinding", "moved", bools_t)
-    tm.accessor(e, x, "ubinding", "st", rstate_t(e, module=True))
-    tm.accessor(e, x, "ubinding", "id", int_t(e))
-    x.append(e.impl_interface(e.v("ubinding"), t(e, "root_m"), p("tracked", in_(e, "st"))))
-    def_obj(e, x, "usetter", "union storage setter", e.rec(p("setter", st)))
+    tm.accessor(builder, x, "ubinding", "ut", eval_type(builder))
+    tm.accessor(builder, x, "ubinding", "pair", bt)
+    tm.accessor(builder, x, "ubinding", "active", ints_t)
+    tm.accessor(builder, x, "ubinding", "moved", bools_t)
+    tm.accessor(builder, x, "ubinding", "st", rstate_t(builder, module=True))
+    tm.accessor(builder, x, "ubinding", "id", int_type(builder))
     x.append(
-        e.impl_interface(
-            e.v("usetter"),
+        builder.implement_interface(
+            builder.use("ubinding"), object_type(builder, "root_m"), entry("tracked", inner_field(builder, "st"))
+        )
+    )
+    define_object(builder, x, "usetter", "union storage setter", builder.record(entry("setter", st)))
+    x.append(
+        builder.implement_interface(
+            builder.use("usetter"),
             st,
-            p(
+            entry(
                 "get",
-                e.match_of(
-                    tm.setter_get(e, in_(e, "setter")),
+                builder.match_of(
+                    tm.setter_get(builder, inner_field(builder, "setter")),
                     "__g",
                     None,
-                    p("none", e.opt_none(bt)),
-                    p("some", e.opt_some(bt, e.call_m(reinterpret(e, e.v("__g"), "ubinding"), "pair", e.tup()))),
+                    entry("none", builder.option_none(bt)),
+                    entry(
+                        "some",
+                        builder.option_some(
+                            bt,
+                            builder.call_method(
+                                reinterpret(builder, builder.use("__g"), "ubinding"), "pair", builder.tuple()
+                            ),
+                        ),
+                    ),
                 ),
             ),
             # the binding as it is now keeps its tracker state
-            p(
+            entry(
                 "set",
-                e.match_of(
-                    tm.setter_get(e, in_(e, "setter")),
+                builder.match_of(
+                    tm.setter_get(builder, inner_field(builder, "setter")),
                     "__g",
                     None,
-                    p("none", e.mb.as_(e.b(False), bool_t(e))),
-                    p(
+                    entry("none", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
+                    entry(
                         "some",
-                        e.mb.labeled(
+                        builder.module_builder.labeled(
                             "us",
-                            e.seq(
-                                e.let("gb", reinterpret(e, e.v("__g"), "ubinding")),
-                                e.mb.return_to(
+                            builder.sequence(
+                                builder.let("gb", reinterpret(builder, builder.use("__g"), "ubinding")),
+                                builder.module_builder.return_to(
                                     "us",
                                     _set_through(
-                                        e,
-                                        in_(e, "setter"),
+                                        builder,
+                                        inner_field(builder, "setter"),
                                         _ub_with(
-                                            e,
-                                            e.v("gb"),
-                                            a(e, "new_binding"),
-                                            e.call_m(e.v("gb"), "active", e.tup()),
-                                            e.call_m(e.v("gb"), "moved", e.tup()),
+                                            builder,
+                                            builder.use("gb"),
+                                            argument(builder, "new_binding"),
+                                            builder.call_method(builder.use("gb"), "active", builder.tuple()),
+                                            builder.call_method(builder.use("gb"), "moved", builder.tuple()),
                                         ),
-                                        a(e, "drop_modified"),
+                                        argument(builder, "drop_modified"),
                                     ),
                                 ),
                             ),
@@ -476,92 +551,135 @@ def bound(e, sh, x):
             ),
         )
     )
-    def_iface(e, x, "uref_m", p("ut", ty(e)))
-    def_obj(e, x, "uref", "union reference", e.rec(p("ut", ty(e)), p("setter", st)))
-    x.append(e.impl_interface(e.v("uref"), t(e, "uref_m"), p("ut", in_(e, "ut"))))
+    define_interface(builder, x, "uref_m", entry("ut", eval_type(builder)))
+    define_object(
+        builder, x, "uref", "union reference", builder.record(entry("ut", eval_type(builder)), entry("setter", st))
+    )
+    x.append(
+        builder.implement_interface(
+            builder.use("uref"), object_type(builder, "uref_m"), entry("ut", inner_field(builder, "ut"))
+        )
+    )
 
     def rec_xl(*fields):
-        return e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields)
+        return builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), *fields)
 
     def has_int(list_, v, lbl):
-        return tm.any_of(e, list_, lbl + "_q", e.eq(e.v(lbl + "_q"), v), lbl)
+        return tm.any_of(builder, list_, lbl + "_q", builder.equal(builder.use(lbl + "_q"), v), lbl)
 
     def merge_moved():
         """Inside the union binding's merge: `mmoved`, each variant's moved flag over the branches where the variant
         is active (this branch's own when none is), which must agree."""
         return [
-            e.let("mmoved", e.list_new(bool_t(e))),
-            count_let(e, "mvi"),
-            e.foreach(
-                in_(e, "moved"),
+            builder.let("mmoved", builder.list_new(bool_type(builder))),
+            count_let(builder, "mvi"),
+            builder.foreach(
+                inner_field(builder, "moved"),
                 "mself",
-                e.seq(
-                    e.let("vi", e.fld(e.v("mvi"), "v")),
-                    e.let("mf", e.rec(p("set", e.mb.as_(e.b(False), bool_t(e))), p("v", e.v("mself")))),
-                    e.if_only(
-                        has_int(in_(e, "active"), e.v("vi"), "ma_self"),
-                        e.mb.set(e.fld(e.v("mf"), "set"), e.mb.as_(e.b(True), bool_t(e))),
+                builder.sequence(
+                    builder.let("vi", builder.field(builder.use("mvi"), "v")),
+                    builder.let(
+                        "mf",
+                        builder.record(
+                            entry("set", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
+                            entry("v", builder.use("mself")),
+                        ),
                     ),
-                    e.foreach(
-                        e.v("obs"),
+                    builder.if_only(
+                        has_int(inner_field(builder, "active"), builder.use("vi"), "ma_self"),
+                        builder.module_builder.set(
+                            builder.field(builder.use("mf"), "set"),
+                            builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+                        ),
+                    ),
+                    builder.foreach(
+                        builder.use("obs"),
                         "ob",
-                        e.if_only(
-                            has_int(e.call_m(e.v("ob"), "active", e.tup()), e.v("vi"), "ma_other"),
-                            e.seq(
-                                e.let("om", e.call_m(e.call_m(e.v("ob"), "moved", e.tup()), "get", e.v("vi"))),
-                                e.if_else(
-                                    e.fld(e.v("mf"), "set"),
-                                    e.if_only(
-                                        e.not_(e.eq(e.v("om"), e.fld(e.v("mf"), "v"))),
-                                        tm.ret_m(
-                                            e,
-                                            e.eresult_err(
+                        builder.if_only(
+                            has_int(
+                                builder.call_method(builder.use("ob"), "active", builder.tuple()),
+                                builder.use("vi"),
+                                "ma_other",
+                            ),
+                            builder.sequence(
+                                builder.let(
+                                    "om",
+                                    builder.call_method(
+                                        builder.call_method(builder.use("ob"), "moved", builder.tuple()),
+                                        "get",
+                                        builder.use("vi"),
+                                    ),
+                                ),
+                                builder.if_else(
+                                    builder.field(builder.use("mf"), "set"),
+                                    builder.if_only(
+                                        builder.not_(
+                                            builder.equal(builder.use("om"), builder.field(builder.use("mf"), "v"))
+                                        ),
+                                        tm.return_method(
+                                            builder,
+                                            builder.eresult_error(
                                                 bt,
-                                                loc(e),
-                                                e.cat(
-                                                    e.s("owned payload "),
-                                                    tm.key_str(
-                                                        e, e.call_m(sh.f(e, in_(e, "ut"), "names"), "get", e.v("vi"))
+                                                loc(builder),
+                                                builder.concatenate(
+                                                    builder.string("owned payload "),
+                                                    tm.key_string(
+                                                        builder,
+                                                        builder.call_method(
+                                                            sh.f(builder, inner_field(builder, "ut"), "names"),
+                                                            "get",
+                                                            builder.use("vi"),
+                                                        ),
                                                     ),
-                                                    e.s(" of "),
-                                                    ty_desc(e, in_(e, "ut")),
-                                                    e.s(" moved in some branches but not others"),
+                                                    builder.string(" of "),
+                                                    type_description(builder, inner_field(builder, "ut")),
+                                                    builder.string(" moved in some branches but not others"),
                                                 ),
                                             ),
                                         ),
                                     ),
-                                    e.seq(
-                                        e.mb.set(e.fld(e.v("mf"), "set"), e.mb.as_(e.b(True), bool_t(e))),
-                                        e.mb.set(e.fld(e.v("mf"), "v"), e.v("om")),
+                                    builder.sequence(
+                                        builder.module_builder.set(
+                                            builder.field(builder.use("mf"), "set"),
+                                            builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+                                        ),
+                                        builder.module_builder.set(
+                                            builder.field(builder.use("mf"), "v"), builder.use("om")
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
                     ),
-                    e.push(e.v("mmoved"), e.fld(e.v("mf"), "v")),
-                    e.incr(e.fld(e.v("mvi"), "v")),
+                    builder.push(builder.use("mmoved"), builder.field(builder.use("mf"), "v")),
+                    builder.increment(builder.field(builder.use("mvi"), "v")),
                 ),
             ),
         ]
 
     x.append(
-        e.impl_interface(
-            e.v("ubinding"),
+        builder.implement_interface(
+            builder.use("ubinding"),
             bt,
-            p(
+            entry(
                 "use",
-                e.seq(
-                    e.ret(
-                        e.eresult_ok(
-                            cve_t(e),
-                            cv_of(
-                                e,
-                                a(e, "code"),
-                                e.call(
-                                    e.eval_builtin("value_empty"),
-                                    e.mb.as_(
-                                        mk(e, "uref", p("ut", in_(e, "ut")), p("setter", a(e, "setter"))),
-                                        e.mb.eval_type(),
+                builder.sequence(
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_value_type(builder),
+                            code_value_of(
+                                builder,
+                                argument(builder, "code"),
+                                builder.call(
+                                    builder.eval_builtin("value_empty"),
+                                    builder.module_builder.as_(
+                                        construct(
+                                            builder,
+                                            "uref",
+                                            entry("ut", inner_field(builder, "ut")),
+                                            entry("setter", argument(builder, "setter")),
+                                        ),
+                                        builder.module_builder.eval_type(),
                                     ),
                                 ),
                             ),
@@ -570,63 +688,86 @@ def bound(e, sh, x):
                 ),
             ),
             # dropped: refused while borrowed; then the live payloads, by the tag
-            p(
+            entry(
                 "drop",
                 body(
-                    e,
-                    e.let("__rd", root_drop_m(e, in_(e, "st"), "dropped (union binding)", code_t(e))),
-                    *_ub_drop_live(e, sh, lambda f: in_(e, f), code_t(e)),
-                    e.ret(_ub_codes(e, e.v("dcodes"))),
+                    builder,
+                    builder.let(
+                        "__rd",
+                        root_drop_m(builder, inner_field(builder, "st"), "dropped (union binding)", code_type(builder)),
+                    ),
+                    *_ub_drop_live(builder, sh, lambda f: inner_field(builder, f), code_type(builder)),
+                    builder.return_(_ub_codes(builder, builder.use("dcodes"))),
                 ),
             ),
-            p(
+            entry(
                 "fork",
                 _ub_new(
-                    e,
-                    in_(e, "ut"),
-                    tm.fork_inner(e, bt, in_(e, "pair")),
-                    in_(e, "active"),
-                    in_(e, "moved"),
-                    state_copy(e, in_(e, "st")),
-                    in_(e, "id"),
+                    builder,
+                    inner_field(builder, "ut"),
+                    tm.fork_inner(builder, bt, inner_field(builder, "pair")),
+                    inner_field(builder, "active"),
+                    inner_field(builder, "moved"),
+                    state_copy(builder, inner_field(builder, "st")),
+                    inner_field(builder, "id"),
                 ),
             ),
-            p(
+            entry(
                 "merge",
                 body(
-                    e,
-                    e.let("obs", e.list_new(tm.lt(e, "ubinding"))),
-                    e.let("opairs", e.list_new(bt)),
-                    e.let("mact", e.list_new(int_t(e))),
-                    e.foreach(in_(e, "active"), "sa", e.push(e.v("mact"), e.v("sa"))),
-                    e.foreach(
-                        a(e, "others"),
+                    builder,
+                    builder.let("obs", builder.list_new(tm.lowered_object_type(builder, "ubinding"))),
+                    builder.let("opairs", builder.list_new(bt)),
+                    builder.let("mact", builder.list_new(int_type(builder))),
+                    builder.foreach(
+                        inner_field(builder, "active"), "sa", builder.push(builder.use("mact"), builder.use("sa"))
+                    ),
+                    builder.foreach(
+                        argument(builder, "others"),
                         "o",
-                        e.seq(
-                            e.let("ob", reinterpret(e, e.v("o"), "ubinding")),
-                            e.push(e.v("obs"), e.v("ob")),
-                            e.push(e.v("opairs"), e.call_m(e.v("ob"), "pair", e.tup())),
-                            e.foreach(
-                                e.call_m(e.v("ob"), "active", e.tup()),
+                        builder.sequence(
+                            builder.let("ob", reinterpret(builder, builder.use("o"), "ubinding")),
+                            builder.push(builder.use("obs"), builder.use("ob")),
+                            builder.push(
+                                builder.use("opairs"), builder.call_method(builder.use("ob"), "pair", builder.tuple())
+                            ),
+                            builder.foreach(
+                                builder.call_method(builder.use("ob"), "active", builder.tuple()),
                                 "oa",
-                                e.if_only(
-                                    e.not_(has_int(e.v("mact"), e.v("oa"), "ct_merged")),
-                                    e.push(e.v("mact"), e.v("oa")),
+                                builder.if_only(
+                                    builder.not_(has_int(builder.use("mact"), builder.use("oa"), "ct_merged")),
+                                    builder.push(builder.use("mact"), builder.use("oa")),
                                 ),
                             ),
                         ),
                     ),
                     *merge_moved(),
-                    e.let(
+                    builder.let(
                         "mpair",
-                        unwrap_m(e, bim(e, bt, "merge", in_(e, "pair"), rec_xl(p("others", e.v("opairs")))), bt),
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                bt,
+                                "merge",
+                                inner_field(builder, "pair"),
+                                rec_xl(entry("others", builder.use("opairs"))),
+                            ),
+                            bt,
+                        ),
                     ),
-                    *states_merge(e, in_(e, "st"), a(e, "others"), "ubinding", "mst"),
-                    e.ret(
-                        e.eresult_ok(
+                    *states_merge(builder, inner_field(builder, "st"), argument(builder, "others"), "ubinding", "mst"),
+                    builder.return_(
+                        builder.eresult_ok(
                             bt,
                             _ub_new(
-                                e, in_(e, "ut"), e.v("mpair"), e.v("mact"), e.v("mmoved"), e.v("mst"), in_(e, "id")
+                                builder,
+                                inner_field(builder, "ut"),
+                                builder.use("mpair"),
+                                builder.use("mact"),
+                                builder.use("mmoved"),
+                                builder.use("mst"),
+                                inner_field(builder, "id"),
                             ),
                         )
                     ),
@@ -634,81 +775,99 @@ def bound(e, sh, x):
             ),
         )
     )
-    _bound_ref(e, sh, x)
+    _bound_ref(builder, sh, x)
 
 
-def _ub_codes(e, codes):
+def _ub_codes(builder, codes):
     """The target's sequence of the code list `codes` (an eresult of a code)."""
-    return bim(
-        e,
-        e.mb.eval_target(),
+    return interface_call(
+        builder,
+        builder.module_builder.eval_target(),
         "seq",
-        e.fld(xx(e), "target"),
-        e.rec(p("loc", loc(e)), p("entries", codes)),
+        builder.field(xx(builder), "target"),
+        builder.record(entry("loc", loc(builder)), entry("entries", codes)),
     )
 
 
-def _ub_drop_live(e, sh, field, ret_t):
+def _ub_drop_live(builder, sh, field, ret_t):
     """Statements binding `dcodes`, the drops of a union binding's live payloads (`field(name)` reads the binding's
     fields): for each active variant whose payload drops and was not moved, the payload rebuilt from the slots and
     dropped, under the test of the tag against its variant; errors leave as `ret_t`."""
     ut = field("ut")
     return [
-        e.let("dcodes", e.list_new(code_t(e))),
-        e.foreach(
+        builder.let("dcodes", builder.list_new(code_type(builder))),
+        builder.foreach(
             field("active"),
             "aj",
-            e.if_only(
-                and_b(
-                    e,
-                    e.call_m(sh.f(e, ut, "drops"), "get", e.v("aj")),
-                    e.not_(e.call_m(field("moved"), "get", e.v("aj"))),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.call_method(sh.f(builder, ut, "drops"), "get", builder.use("aj")),
+                    builder.not_(builder.call_method(field("moved"), "get", builder.use("aj"))),
                 ),
-                e.seq(
-                    e.let("dpv", _use(e, field("pair"), _consumed(e), ret_t)),
-                    e.let("dpay", payload_of(e, sh, ut, e.v("dpv"), e.v("aj"), ret_t)),
-                    e.let("pdc", unwrap_m(e, drop_value(e, e.v("dpay")), ret_t)),
-                    e.let("pcond", sh.tag_test(e, component(e, e.v("dpv"), e.int_of(0), ret_t), ut, e.v("aj"), ret_t)),
-                    e.let(
+                builder.sequence(
+                    builder.let("dpv", _use(builder, field("pair"), _consumed(builder), ret_t)),
+                    builder.let("dpay", payload_of(builder, sh, ut, builder.use("dpv"), builder.use("aj"), ret_t)),
+                    builder.let("pdc", unwrap_method(builder, drop_value(builder, builder.use("dpay")), ret_t)),
+                    builder.let(
+                        "pcond",
+                        sh.tag_test(
+                            builder,
+                            component(builder, builder.use("dpv"), builder.int_of(0), ret_t),
+                            ut,
+                            builder.use("aj"),
+                            ret_t,
+                        ),
+                    ),
+                    builder.let(
                         "pst",
-                        unwrap_m(
-                            e,
+                        unwrap_method(
+                            builder,
                             const_eval_in(
-                                e,
-                                xx(e),
-                                loc(e),
-                                e.stage(e.if_only(graft(e, e.v("pcond")), e.seq(graft(e, cv_no(e, e.v("pdc")))))),
+                                builder,
+                                xx(builder),
+                                loc(builder),
+                                builder.stage(
+                                    builder.if_only(
+                                        graft(builder, builder.use("pcond")),
+                                        builder.sequence(
+                                            graft(builder, code_value_no_value(builder, builder.use("pdc")))
+                                        ),
+                                    )
+                                ),
                             ),
                             ret_t,
                         ),
                     ),
-                    e.push(e.v("dcodes"), cve_code(e, e.v("pst"))),
+                    builder.push(builder.use("dcodes"), code_value_code(builder, builder.use("pst"))),
                 ),
             ),
         ),
     ]
 
 
-def _refuse_moved(e, sh, ub, ret_t, what):
+def _refuse_moved(builder, sh, ub, ret_t, what):
     """Inside a `uref` method: statement leaving with the error (an eresult of `ret_t`) when an active variant of the
     union binding `ub` was moved out; `what` ends the message (the use refused)."""
-    ut = in_(e, "ut")
-    return e.foreach(
-        e.call_m(ub, "active", e.tup()),
+    ut = inner_field(builder, "ut")
+    return builder.foreach(
+        builder.call_method(ub, "active", builder.tuple()),
         "rmv",
-        e.if_only(
-            e.call_m(e.call_m(ub, "moved", e.tup()), "get", e.v("rmv")),
-            tm.ret_m(
-                e,
-                e.eresult_err(
+        builder.if_only(
+            builder.call_method(builder.call_method(ub, "moved", builder.tuple()), "get", builder.use("rmv")),
+            tm.return_method(
+                builder,
+                builder.eresult_error(
                     ret_t,
-                    loc(e),
-                    e.cat(
-                        e.s("the payload of "),
-                        tm.key_str(e, e.call_m(sh.f(e, ut, "names"), "get", e.v("rmv"))),
-                        e.s(" was moved out of this "),
-                        ty_desc(e, ut),
-                        e.s(what),
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string("the payload of "),
+                        tm.key_string(
+                            builder, builder.call_method(sh.f(builder, ut, "names"), "get", builder.use("rmv"))
+                        ),
+                        builder.string(" was moved out of this "),
+                        type_description(builder, ut),
+                        builder.string(what),
                     ),
                 ),
             ),
@@ -716,325 +875,455 @@ def _refuse_moved(e, sh, ub, ret_t, what):
     )
 
 
-def _uref_take(e, sh, ret_t):
+def _uref_take(builder, sh, ret_t):
     """Inside a `uref` method: statements binding `ub` and `uv`, the union value the reference loads whole (a
     mutable use of the binding, refused when an active variant was moved out): the tuple read from the storage
     binding and viewed as the union; every variant whose payload drops is marked moved (the binding holds nothing
     to drop after)."""
-    ut = in_(e, "ut")
+    ut = inner_field(builder, "ut")
     return [
-        *_ub_get(e, ret_t),
-        _ub_use(e, e.v("ub"), bk(e, True), ret_t),
-        _refuse_moved(e, sh, e.v("ub"), ret_t, ": the union can't be taken whole"),
-        e.let("tpv", _use(e, e.call_m(e.v("ub"), "pair", e.tup()), _usetter(e), ret_t)),
-        e.let(
+        *_ub_get(builder, ret_t),
+        _ub_use(builder, builder.use("ub"), bk(builder, True), ret_t),
+        _refuse_moved(builder, sh, builder.use("ub"), ret_t, ": the union can't be taken whole"),
+        builder.let(
+            "tpv",
+            _use(builder, builder.call_method(builder.use("ub"), "pair", builder.tuple()), _usetter(builder), ret_t),
+        ),
+        builder.let(
             "__mk",
             _ub_mark(
-                e,
-                lambda gb: e.call_m(gb, "active", e.tup()),
-                lambda gb: _per_variant(e, sh, ut, lambda i: e.call_m(sh.f(e, ut, "drops"), "get", i), "mall"),
+                builder,
+                lambda gb: builder.call_method(gb, "active", builder.tuple()),
+                lambda gb: _per_variant(
+                    builder, sh, ut, lambda i: builder.call_method(sh.f(builder, ut, "drops"), "get", i), "mall"
+                ),
                 True,
             ),
         ),
-        e.let("uv", retag_values(e, e.v("tpv"), ut)),
+        builder.let("uv", retag_values(builder, builder.use("tpv"), ut)),
     ]
 
 
-def bound_type(e, sh, x):
+def bound_type(builder, sh, x):
     """The union type's `bind`, `initial_bind` and drop when a payload drops (its dispatch routes them here only
     then): the tuple's plain binding, taken over as the union binding (a parameter's emits no code: it is a view of
     the slots plus the tracker state); a dropped value is bound and its binding dropped."""
-    br_t = e.mb.types_bind_result()
+    br_t = builder.module_builder.types_bind_result()
 
     def pair_bind(cv, ret_t):
-        return unwrap_m(
-            e,
-            bim(
-                e,
-                e.mb.eval_aspect_bind(),
+        return unwrap_method(
+            builder,
+            interface_call(
+                builder,
+                builder.module_builder.eval_aspect_bind(),
                 "bind",
-                e.fld(lookup(e, xx(e), sh.pair_in(e), e.mb.eval_aspect_bind()), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", retag_values(e, cv, sh.pair_in(e)))),
+                builder.field(
+                    aspect_lookup(builder, xx(builder), sh.pair_in(builder), builder.module_builder.eval_aspect_bind()),
+                    "value",
+                ),
+                builder.record(
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("cv", retag_values(builder, cv, sh.pair_in(builder))),
+                ),
             ),
             ret_t,
         )
 
     x.append(
-        e.impl_interface(
-            e.v(sh.obj),
-            e.mb.eval_aspect_bind(),
-            p(
+        builder.implement_interface(
+            builder.use(sh.obj),
+            builder.module_builder.eval_aspect_bind(),
+            entry(
                 "bind",
-                body(e, e.let("ubr", pair_bind(a(e, "cv"), br_t)), e.ret(_bound_of(e, sh, outer(e), e.v("ubr"), br_t))),
+                body(
+                    builder,
+                    builder.let("ubr", pair_bind(argument(builder, "cv"), br_t)),
+                    builder.return_(_bound_of(builder, sh, outer(builder), builder.use("ubr"), br_t)),
+                ),
             ),
         )
     )
     x.append(
-        e.impl_interface(
-            e.v(sh.obj),
-            e.mb.eval_aspect_initial_bind(),
-            p(
+        builder.implement_interface(
+            builder.use(sh.obj),
+            builder.module_builder.eval_aspect_initial_bind(),
+            entry(
                 "initial_bind",
                 body(
-                    e,
-                    e.let(
+                    builder,
+                    builder.let(
                         "uib",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                e.mb.eval_aspect_initial_bind(),
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                builder.module_builder.eval_aspect_initial_bind(),
                                 "initial_bind",
-                                e.fld(lookup(e, xx(e), sh.pair_in(e), e.mb.eval_aspect_initial_bind()), "value"),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p(
+                                builder.field(
+                                    aspect_lookup(
+                                        builder,
+                                        xx(builder),
+                                        sh.pair_in(builder),
+                                        builder.module_builder.eval_aspect_initial_bind(),
+                                    ),
+                                    "value",
+                                ),
+                                builder.record(
+                                    entry("xx", xx(builder)),
+                                    entry("loc", loc(builder)),
+                                    entry(
                                         "slot",
-                                        slot_retagged(e, sh.pair_in(e)),
+                                        slot_retagged(builder, sh.pair_in(builder)),
                                     ),
                                 ),
                             ),
-                            _bt(e),
+                            _bt(builder),
                         ),
                     ),
-                    e.let("ibr", e.rec(p("code", code_none(e, loc(e))), p("binding", e.v("uib")))),
-                    e.let(
-                        "ibound",
-                        unwrap_m(e, _bound_of(e, sh, outer(e), e.v("ibr"), br_t), _bt(e)),
+                    builder.let(
+                        "ibr",
+                        builder.record(
+                            entry("code", code_none(builder, loc(builder))), entry("binding", builder.use("uib"))
+                        ),
                     ),
-                    e.ret(e.eresult_ok(_bt(e), e.fld(e.v("ibound"), "binding"))),
+                    builder.let(
+                        "ibound",
+                        unwrap_method(
+                            builder, _bound_of(builder, sh, outer(builder), builder.use("ibr"), br_t), _bt(builder)
+                        ),
+                    ),
+                    builder.return_(builder.eresult_ok(_bt(builder), builder.field(builder.use("ibound"), "binding"))),
                 ),
             ),
         )
     )
     x.append(
-        e.impl_interface(
-            e.v(sh.obj),
-            e.v("drop_i"),
-            p(
+        builder.implement_interface(
+            builder.use(sh.obj),
+            builder.use("drop_i"),
+            entry(
                 "drop",
                 body(
-                    e,
-                    e.let("dbr", pair_bind(a(e, "cv"), code_t(e))),
-                    e.let(
+                    builder,
+                    builder.let("dbr", pair_bind(argument(builder, "cv"), code_type(builder))),
+                    builder.let(
                         "dub",
-                        unwrap_m(e, _bound_of(e, sh, outer(e), e.v("dbr"), br_t), code_t(e)),
-                    ),
-                    e.let(
-                        "ddc",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e, _bt(e), "drop", e.fld(e.v("dub"), "binding"), e.rec(p("xx", xx(e)), p("loc", loc(e)))
-                            ),
-                            code_t(e),
+                        unwrap_method(
+                            builder,
+                            _bound_of(builder, sh, outer(builder), builder.use("dbr"), br_t),
+                            code_type(builder),
                         ),
                     ),
-                    e.ret(code_seq(e, e.fld(e.v("dub"), "code"), e.v("ddc"))),
+                    builder.let(
+                        "ddc",
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                _bt(builder),
+                                "drop",
+                                builder.field(builder.use("dub"), "binding"),
+                                builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                            ),
+                            code_type(builder),
+                        ),
+                    ),
+                    builder.return_(
+                        code_sequence(builder, builder.field(builder.use("dub"), "code"), builder.use("ddc"))
+                    ),
                 ),
             ),
         )
     )
 
 
-def raw_set_impl(e, sh, x):
+def raw_set_impl(builder, sh, x):
     """The union type's assignment (its dispatch routes `set` here when a payload drops): a place of the union type
     itself is a raw place (a bound union is assigned through its reference, `uref`; an element in its container's
     storage through its view; a mutable borrow's place through the borrow): refused (`raw_place_refused`)."""
-    x.append(e.impl_interface(e.v(sh.obj), e.mb.eval_aspect_set(), p("set", tm.raw_place_refused(e, outer(e)))))
+    x.append(
+        builder.implement_interface(
+            builder.use(sh.obj),
+            builder.module_builder.eval_aspect_set(),
+            entry("set", tm.raw_place_refused(builder, outer(builder))),
+        )
+    )
 
 
-def elem_impl(e, sh, x):
+def elem_impl(builder, sh, x):
     """values.atz's element aspect of the union type (its dispatch routes it here when a payload drops): used in
     its container's storage, the element is its view (elem-view.atz: `match` on it borrows the payload in place); put,
     the value (cast to the union: a binding's use moves) is put as its tuple; taken, the place is read as the union
     value."""
     x.append(
-        e.impl_interface(
-            e.v(sh.obj),
-            e.v("elem_i"),
-            p(
+        builder.implement_interface(
+            builder.use(sh.obj),
+            builder.use("elem_i"),
+            entry(
                 "use",
                 body(
-                    e,
-                    e.ret(
-                        ok_cve(e, retag_values(e, a(e, "cv"), e.call(e.lower(e.fld(e.v("elem_view"), "of")), outer(e))))
-                    ),
-                ),
-            ),
-            p(
-                "put",
-                body(
-                    e,
-                    e.let("uv", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "cv")), e.mb.types_cve())),
-                    e.ret(
-                        e.call(
-                            e.lower(e.fld(e.v("values"), "elem_put_fn")),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("place", retag_values(e, a(e, "place"), sh.pair_in(e))),
-                                p("cv", retag_values(e, e.v("uv"), sh.pair_in(e))),
+                    builder,
+                    builder.return_(
+                        ok_code_value(
+                            builder,
+                            retag_values(
+                                builder,
+                                argument(builder, "cv"),
+                                builder.call(
+                                    builder.lower(builder.field(builder.use("elem_view"), "of")), outer(builder)
+                                ),
                             ),
                         )
                     ),
                 ),
             ),
-            p("take", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
+            entry(
+                "put",
+                body(
+                    builder,
+                    builder.let(
+                        "uv",
+                        unwrap_method(
+                            builder,
+                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "cv")),
+                            builder.module_builder.types_cve(),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.call(
+                            builder.lower(builder.field(builder.use("values"), "elem_put_fn")),
+                            builder.record(
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("place", retag_values(builder, argument(builder, "place"), sh.pair_in(builder))),
+                                entry("cv", retag_values(builder, builder.use("uv"), sh.pair_in(builder))),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            entry("take", body(builder, builder.return_(ok_code_value(builder, argument(builder, "cv"))))),
         )
     )
 
 
-def _bound_ref(e, sh, x):
+def _bound_ref(builder, sh, x):
     """The `uref` type's aspects (see `bound`)."""
-    br_t = e.mb.types_bind_result()
-    ut = in_(e, "ut")
-    ub = e.v("ub")
+    br_t = builder.module_builder.types_bind_result()
+    ut = inner_field(builder, "ut")
+    ub = builder.use("ub")
     self_type(
-        e,
+        builder,
         x,
         "uref",
-        e.cat(e.s("reference to "), ty_desc(e, ut)),
-        e.mb.if_of(
+        builder.concatenate(builder.string("reference to "), type_description(builder, ut)),
+        builder.module_builder.if_of(
             [
-                (e.eq(a(e, "key"), k), e.opt_some(e.mb.types_aspect(), outer(e)))
+                (
+                    builder.equal(argument(builder, "key"), k),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+                )
                 for k in [
-                    asp_id(e, "union"),
-                    asp_id(e, "field"),
-                    asp_id(e, "bind"),
-                    asp_id(e, "set"),
-                    asp_id(e, "field"),
-                    drop_id(e),
-                    lv(e, "uref_m_id"),
+                    aspect_id(builder, "union"),
+                    aspect_id(builder, "field"),
+                    aspect_id(builder, "bind"),
+                    aspect_id(builder, "set"),
+                    aspect_id(builder, "field"),
+                    drop_aspect_id(builder),
+                    lower_use(builder, "uref_m_id"),
                 ]
             ],
-            e.opt_none(e.mb.types_aspect()),
+            builder.option_none(builder.module_builder.types_aspect()),
         ),
-        e.mb.as_(e.b(False), bool_t(e)),
-        tm.cast_from_panic(e),
+        builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
+        tm.cast_from_panic(builder),
         # taken as the union itself (a parameter, a return, a store): loaded whole; as a borrow type over what the
         # union reads as (its tuple: lifetimes' `owner_m`): borrowed in place
-        or_b(e, is_equal(e, xx(e), ut, a(e, "dest_type")), is_lb_over(e, ut, a(e, "dest_type"))),
-        body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), ut, a(e, "dest_type")),
-                e.seq(*_uref_take(e, sh, cve_t(e)), tm.ret_m(e, ok_cve(e, e.v("uv")))),
-            ),
-            e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
-            *_ub_get(e, cve_t(e)),
-            _ub_use(e, ub, e.v("bk"), cve_t(e)),
-            _refuse_moved(e, sh, ub, cve_t(e), " (by a match): nothing to borrow"),
-            e.let("uv", retag_values(e, _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e)), ut)),
-            e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
-            # the borrow is the address of the union's place (read as the borrow's under: itself, what it reads as,
-            # or a type it converts to)
-            e.let(
-                "uc",
-                unwrap_m(
-                    e,
-                    ref_make_er(
-                        e,
-                        e.v("du"),
-                        e.if_else(
-                            or_b(e, is_equal(e, xx(e), ut, e.v("du")), is_owner_over(e, ut, e.v("du"))),
-                            retag_values(e, e.v("uv"), e.v("du")),
-                            unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("uv")), cve_t(e)),
-                        ),
-                        e.v("bk"),
-                    ),
-                    cve_t(e),
-                ),
-            ),
-            e.let(
-                "blt",
-                lb(
-                    e,
-                    e.v("bk"),
-                    e.v("du"),
-                    lb_acc(e, a(e, "dest_type"), "owned"),
-                    e.b(True),
-                    _ub_origin(e, ub, in_(e, "setter")),
-                    empty_path(e),
-                    cast_held(
-                        e, e.v("bk"), rref(e, e.call_m(ub, "id", e.tup()), in_(e, "setter")), empty_path(e), cve_t(e)
-                    ),
-                ),
-            ),
-            e.ret(ok_cve(e, retag_values(e, e.v("uc"), e.v("blt")))),
+        or_bool(
+            builder,
+            is_equal(builder, xx(builder), ut, argument(builder, "dest_type")),
+            is_lb_over(builder, ut, argument(builder, "dest_type")),
         ),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "uref_m"),
-                    is_equal(e, xx(e), ut, acc(e, xx(e), a(e, "other"), "uref_m", "ut")),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), ut, argument(builder, "dest_type")),
+                builder.sequence(
+                    *_uref_take(builder, sh, code_value_type(builder)),
+                    tm.return_method(builder, ok_code_value(builder, builder.use("uv"))),
+                ),
+            ),
+            builder.let("bk", lb_acc(builder, argument(builder, "dest_type"), "kind")),
+            *_ub_get(builder, code_value_type(builder)),
+            _ub_use(builder, ub, builder.use("bk"), code_value_type(builder)),
+            _refuse_moved(builder, sh, ub, code_value_type(builder), " (by a match): nothing to borrow"),
+            builder.let(
+                "uv",
+                retag_values(
+                    builder,
+                    _use(
+                        builder,
+                        builder.call_method(ub, "pair", builder.tuple()),
+                        _usetter(builder),
+                        code_value_type(builder),
+                    ),
+                    ut,
+                ),
+            ),
+            builder.let("du", lb_acc(builder, argument(builder, "dest_type"), "under")),
+            # the borrow is the address of the union's place (read as the borrow's under: itself, what it reads as,
+            # or a type it converts to)
+            builder.let(
+                "uc",
+                unwrap_method(
+                    builder,
+                    ref_make_er(
+                        builder,
+                        builder.use("du"),
+                        builder.if_else(
+                            or_bool(
+                                builder,
+                                is_equal(builder, xx(builder), ut, builder.use("du")),
+                                is_owner_over(builder, ut, builder.use("du")),
+                            ),
+                            retag_values(builder, builder.use("uv"), builder.use("du")),
+                            unwrap_method(
+                                builder,
+                                cast_value(builder, xx(builder), loc(builder), builder.use("du"), builder.use("uv")),
+                                code_value_type(builder),
+                            ),
+                        ),
+                        builder.use("bk"),
+                    ),
+                    code_value_type(builder),
+                ),
+            ),
+            builder.let(
+                "blt",
+                lb(
+                    builder,
+                    builder.use("bk"),
+                    builder.use("du"),
+                    lb_acc(builder, argument(builder, "dest_type"), "owned"),
+                    builder.boolean(True),
+                    _ub_origin(builder, ub, inner_field(builder, "setter")),
+                    empty_path(builder),
+                    cast_held(
+                        builder,
+                        builder.use("bk"),
+                        rref(builder, builder.call_method(ub, "id", builder.tuple()), inner_field(builder, "setter")),
+                        empty_path(builder),
+                        code_value_type(builder),
+                    ),
+                ),
+            ),
+            builder.return_(ok_code_value(builder, retag_values(builder, builder.use("uc"), builder.use("blt")))),
+        ),
+        body(
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "uref_m"),
+                    is_equal(
+                        builder,
+                        xx(builder),
+                        ut,
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "uref_m", "ut"),
+                    ),
                 )
             ),
         ),
     )
     # `move()`: the union taken whole as itself (the cast a parameter, a return or a store makes: the binding ends
     # moved), wherever the reference was reached (a binding, or a field of a record)
-    tm.def_obj(e, x, "umove", "union move", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
+    tm.define_object(
+        builder,
+        x,
+        "umove",
+        "union move",
+        builder.record(entry("ref", eval_type(builder)), entry("self", code_value_type(builder))),
+    )
     tm.call_object(
-        e,
+        builder,
         x,
         "umove",
         "union move",
         body(
-            e,
-            e.ret(cast_value(e, xx(e), loc(e), acc(e, xx(e), in_(e, "ref"), "uref_m", "ut"), in_(e, "self"))),
+            builder,
+            builder.return_(
+                cast_value(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    aspect_call(builder, xx(builder), inner_field(builder, "ref"), "uref_m", "ut"),
+                    inner_field(builder, "self"),
+                )
+            ),
         ),
     )
-    _udrop(e, sh, x)
+    _udrop(builder, sh, x)
     # fields: `.move()` and `.drop()` (the ones the reference answers: a union has no fields)
     x.append(
-        e.impl_interface(
-            e.v("uref"),
-            asp_iface(e, "field"),
-            p(
+        builder.implement_interface(
+            builder.use("uref"),
+            aspect_interface(builder, "field"),
+            entry(
                 "field",
                 body(
-                    e,
-                    e.if_only(
-                        tm.key_eq(e, a(e, "key"), "move"),
-                        tm.ret_m(
-                            e,
-                            ok_cve(
-                                e,
-                                cv_of(
-                                    e,
-                                    code_none(e, loc(e)),
-                                    e.call(
-                                        e.eval_builtin("value_empty"),
-                                        mk(e, "umove", p("ref", outer(e)), p("self", a(e, "value"))),
+                    builder,
+                    builder.if_only(
+                        tm.key_equals(builder, argument(builder, "key"), "move"),
+                        tm.return_method(
+                            builder,
+                            ok_code_value(
+                                builder,
+                                code_value_of(
+                                    builder,
+                                    code_none(builder, loc(builder)),
+                                    builder.call(
+                                        builder.eval_builtin("value_empty"),
+                                        construct(
+                                            builder,
+                                            "umove",
+                                            entry("ref", outer(builder)),
+                                            entry("self", argument(builder, "value")),
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(key_eq(e, a(e, "key"), "drop")),
-                        ret_m(
-                            e,
-                            e.eresult_err(
-                                cve_t(e),
-                                loc(e),
-                                e.cat(ty_desc(e, ut), e.s(" has no field "), key_str(e, a(e, "key"))),
+                    builder.if_only(
+                        builder.not_(key_equals(builder, argument(builder, "key"), "drop")),
+                        return_method(
+                            builder,
+                            builder.eresult_error(
+                                code_value_type(builder),
+                                loc(builder),
+                                builder.concatenate(
+                                    type_description(builder, ut),
+                                    builder.string(" has no field "),
+                                    key_string(builder, argument(builder, "key")),
+                                ),
                             ),
                         ),
                     ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                code_none(e, loc(e)),
-                                e.call(
-                                    e.eval_builtin("value_empty"),
-                                    mk(e, "udrop", p("ut", ut), p("setter", in_(e, "setter"))),
+                    builder.return_(
+                        ok_code_value(
+                            builder,
+                            code_value_of(
+                                builder,
+                                code_none(builder, loc(builder)),
+                                builder.call(
+                                    builder.eval_builtin("value_empty"),
+                                    construct(
+                                        builder,
+                                        "udrop",
+                                        entry("ut", ut),
+                                        entry("setter", inner_field(builder, "setter")),
+                                    ),
                                 ),
                             ),
                         )
@@ -1045,21 +1334,26 @@ def _bound_ref(e, sh, x):
     )
     # bound: loaded whole into the new binding
     x.append(
-        e.impl_interface(
-            e.v("uref"),
-            e.mb.eval_aspect_bind(),
-            p(
+        builder.implement_interface(
+            builder.use("uref"),
+            builder.module_builder.eval_aspect_bind(),
+            entry(
                 "bind",
                 body(
-                    e,
-                    *_uref_take(e, sh, br_t),
-                    e.ret(
-                        bim(
-                            e,
-                            e.mb.eval_aspect_bind(),
+                    builder,
+                    *_uref_take(builder, sh, br_t),
+                    builder.return_(
+                        interface_call(
+                            builder,
+                            builder.module_builder.eval_aspect_bind(),
                             "bind",
-                            e.fld(lookup(e, xx(e), ut, e.mb.eval_aspect_bind()), "value"),
-                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("uv"))),
+                            builder.field(
+                                aspect_lookup(builder, xx(builder), ut, builder.module_builder.eval_aspect_bind()),
+                                "value",
+                            ),
+                            builder.record(
+                                entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", builder.use("uv"))
+                            ),
                         )
                     ),
                 ),
@@ -1068,94 +1362,160 @@ def _bound_ref(e, sh, x):
     )
     # an unused reference drops nothing
     x.append(
-        e.impl_interface(
-            e.v("uref"),
-            e.v("drop_i"),
-            p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
+        builder.implement_interface(
+            builder.use("uref"),
+            builder.use("drop_i"),
+            entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )
     # assigned: the new value binds, then the old one's live payload drops (refused while borrowed), and the
     # binding is the new one, the same root
     x.append(
-        e.impl_interface(
-            e.v("uref"),
-            e.mb.eval_aspect_set(),
-            p(
+        builder.implement_interface(
+            builder.use("uref"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
                 body(
-                    e,
-                    e.let(
+                    builder,
+                    builder.let(
                         "nbr",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                e.mb.eval_aspect_bind(),
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                builder.module_builder.eval_aspect_bind(),
                                 "bind",
-                                e.fld(lookup(e, xx(e), ut, e.mb.eval_aspect_bind()), "value"),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p("cv", unwrap_m(e, cast_value(e, xx(e), loc(e), ut, a(e, "value")), cve_t(e))),
+                                builder.field(
+                                    aspect_lookup(builder, xx(builder), ut, builder.module_builder.eval_aspect_bind()),
+                                    "value",
+                                ),
+                                builder.record(
+                                    entry("xx", xx(builder)),
+                                    entry("loc", loc(builder)),
+                                    entry(
+                                        "cv",
+                                        unwrap_method(
+                                            builder,
+                                            cast_value(
+                                                builder, xx(builder), loc(builder), ut, argument(builder, "value")
+                                            ),
+                                            code_value_type(builder),
+                                        ),
+                                    ),
                                 ),
                             ),
-                            cve_t(e),
+                            code_value_type(builder),
                         ),
                     ),
-                    *_ub_get(e, cve_t(e)),
-                    e.let(
+                    *_ub_get(builder, code_value_type(builder)),
+                    builder.let(
                         "__rd",
-                        root_drop_m(e, e.call_m(ub, "st", e.tup()), "reassigned", cve_t(e)),
+                        root_drop_m(
+                            builder,
+                            builder.call_method(ub, "st", builder.tuple()),
+                            "reassigned",
+                            code_value_type(builder),
+                        ),
                     ),
-                    *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
-                    e.let("odc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
+                    *_ub_drop_live(
+                        builder, sh, lambda f: builder.call_method(ub, f, builder.tuple()), code_value_type(builder)
+                    ),
+                    builder.let(
+                        "odc",
+                        unwrap_method(builder, _ub_codes(builder, builder.use("dcodes")), code_value_type(builder)),
+                    ),
                     # the new value's tuple, read from its temporary binding, is stored into the binding's own
                     # storage (through the tuple's `set`): the storage stays the binding's, so branches that assign
                     # it and branches that don't merge one storage
-                    e.let("nb", reinterpret(e, e.fld(e.v("nbr"), "binding"), "ubinding")),
-                    e.let("ntup", _use(e, e.call_m(e.v("nb"), "pair", e.tup()), _consumed(e), cve_t(e))),
-                    e.let("stgt", _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e))),
-                    e.let(
+                    builder.let("nb", reinterpret(builder, builder.field(builder.use("nbr"), "binding"), "ubinding")),
+                    builder.let(
+                        "ntup",
+                        _use(
+                            builder,
+                            builder.call_method(builder.use("nb"), "pair", builder.tuple()),
+                            _consumed(builder),
+                            code_value_type(builder),
+                        ),
+                    ),
+                    builder.let(
+                        "stgt",
+                        _use(
+                            builder,
+                            builder.call_method(ub, "pair", builder.tuple()),
+                            _usetter(builder),
+                            code_value_type(builder),
+                        ),
+                    ),
+                    builder.let(
                         "sr",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                e.mb.eval_aspect_set(),
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                builder.module_builder.eval_aspect_set(),
                                 "set",
-                                e.fld(lookup(e, xx(e), sh.f(e, ut, "pt"), e.mb.eval_aspect_set()), "value"),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p("target", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("stgt")))),
-                                    p("value", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("ntup")))),
+                                builder.field(
+                                    aspect_lookup(
+                                        builder,
+                                        xx(builder),
+                                        sh.f(builder, ut, "pt"),
+                                        builder.module_builder.eval_aspect_set(),
+                                    ),
+                                    "value",
+                                ),
+                                builder.record(
+                                    entry("xx", xx(builder)),
+                                    entry("loc", loc(builder)),
+                                    entry(
+                                        "target",
+                                        code_value_of(
+                                            builder,
+                                            code_none(builder, loc(builder)),
+                                            code_value_value(builder, builder.use("stgt")),
+                                        ),
+                                    ),
+                                    entry(
+                                        "value",
+                                        code_value_of(
+                                            builder,
+                                            code_none(builder, loc(builder)),
+                                            code_value_value(builder, builder.use("ntup")),
+                                        ),
+                                    ),
                                 ),
                             ),
-                            cve_t(e),
+                            code_value_type(builder),
                         ),
                     ),
                     # the binding holds the new value: every variant may be active, none moved
-                    e.let(
+                    builder.let(
                         "__mk",
                         _ub_mark(
-                            e,
-                            lambda gb: _active_all(e, sh, ut),
-                            lambda gb: _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(False), bool_t(e)), "mn"),
+                            builder,
+                            lambda gb: _active_all(builder, sh, ut),
+                            lambda gb: _per_variant(
+                                builder,
+                                sh,
+                                ut,
+                                lambda i: builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
+                                "mn",
+                            ),
                             True,
                         ),
                     ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_no(
-                                e,
+                    builder.return_(
+                        ok_code_value(
+                            builder,
+                            code_value_no_value(
+                                builder,
                                 _codes(
-                                    e,
-                                    e.fld(e.v("nbr"), "code"),
-                                    cve_code(e, e.v("ntup")),
-                                    cve_code(e, e.v("stgt")),
-                                    e.v("odc"),
-                                    cve_code(e, e.v("sr")),
+                                    builder,
+                                    builder.field(builder.use("nbr"), "code"),
+                                    code_value_code(builder, builder.use("ntup")),
+                                    code_value_code(builder, builder.use("stgt")),
+                                    builder.use("odc"),
+                                    code_value_code(builder, builder.use("sr")),
                                 ),
                             ),
                         )
@@ -1168,173 +1528,233 @@ def _bound_ref(e, sh, x):
     # reads the payload from its parts: one that drops is moved out to the case (a mutable use; refused when it
     # was moved already)
     x.append(
-        e.impl_interface(
-            e.v("uref"),
-            e.eval_builtin("aspect_union"),
-            p(
+        builder.implement_interface(
+            builder.use("uref"),
+            builder.eval_builtin("aspect_union"),
+            entry(
                 "variants",
                 variants(
-                    e,
-                    sh.f_bare(e, ut, "names"),
-                    sh.f_bare(e, ut, "elems"),
+                    builder,
+                    sh.f_bare(builder, ut, "names"),
+                    sh.f_bare(builder, ut, "elems"),
                 ),
             ),
-            p(
+            entry(
                 "test",
                 body(
-                    e,
-                    *_ub_get(e, cve_t(e)),
-                    _ub_use(e, ub, bk(e, False), cve_t(e)),
-                    e.let("tpv", _use(e, e.call_m(ub, "pair", e.tup()), _consumed(e), cve_t(e))),
-                    e.ret(
-                        e.eresult_ok(
-                            cve_t(e),
+                    builder,
+                    *_ub_get(builder, code_value_type(builder)),
+                    _ub_use(builder, ub, bk(builder, False), code_value_type(builder)),
+                    builder.let(
+                        "tpv",
+                        _use(
+                            builder,
+                            builder.call_method(ub, "pair", builder.tuple()),
+                            _consumed(builder),
+                            code_value_type(builder),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_value_type(builder),
                             sh.tag_test(
-                                e, component(e, e.v("tpv"), e.int_of(0), cve_t(e)), ut, a(e, "variant_index"), cve_t(e)
+                                builder,
+                                component(builder, builder.use("tpv"), builder.int_of(0), code_value_type(builder)),
+                                ut,
+                                argument(builder, "variant_index"),
+                                code_value_type(builder),
                             ),
                         )
                     ),
                 ),
             ),
-            p(
+            entry(
                 "extract",
                 body(
-                    e,
-                    *_ub_get(e, cve_t(e)),
-                    e.let("xv", a(e, "variant_index")),
-                    e.let("xd", e.call_m(sh.f(e, ut, "drops"), "get", e.v("xv"))),
-                    _ub_use(e, ub, e.if_else(e.v("xd"), bk(e, True), bk(e, False)), cve_t(e)),
-                    e.if_only(
-                        and_b(e, e.v("xd"), e.call_m(e.call_m(ub, "moved", e.tup()), "get", e.v("xv"))),
-                        tm.ret_m(
-                            e,
-                            e.eresult_err(
-                                cve_t(e),
-                                loc(e),
-                                e.cat(
-                                    e.s("owned payload "),
-                                    tm.key_str(e, e.call_m(sh.f(e, ut, "names"), "get", e.v("xv"))),
-                                    e.s(" of "),
-                                    ty_desc(e, ut),
-                                    e.s(" already moved"),
+                    builder,
+                    *_ub_get(builder, code_value_type(builder)),
+                    builder.let("xv", argument(builder, "variant_index")),
+                    builder.let("xd", builder.call_method(sh.f(builder, ut, "drops"), "get", builder.use("xv"))),
+                    _ub_use(
+                        builder,
+                        ub,
+                        builder.if_else(builder.use("xd"), bk(builder, True), bk(builder, False)),
+                        code_value_type(builder),
+                    ),
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.use("xd"),
+                            builder.call_method(
+                                builder.call_method(ub, "moved", builder.tuple()), "get", builder.use("xv")
+                            ),
+                        ),
+                        tm.return_method(
+                            builder,
+                            builder.eresult_error(
+                                code_value_type(builder),
+                                loc(builder),
+                                builder.concatenate(
+                                    builder.string("owned payload "),
+                                    tm.key_string(
+                                        builder,
+                                        builder.call_method(sh.f(builder, ut, "names"), "get", builder.use("xv")),
+                                    ),
+                                    builder.string(" of "),
+                                    type_description(builder, ut),
+                                    builder.string(" already moved"),
                                 ),
                             ),
                         ),
                     ),
-                    e.let(
+                    builder.let(
                         "__mk",
-                        e.if_else(
-                            e.v("xd"),
+                        builder.if_else(
+                            builder.use("xd"),
                             _ub_mark(
-                                e,
-                                lambda gb: e.list_new(int_t(e), e.v("xv")),
+                                builder,
+                                lambda gb: builder.list_new(int_type(builder), builder.use("xv")),
                                 lambda gb: _per_variant(
-                                    e,
+                                    builder,
                                     sh,
                                     ut,
-                                    lambda i: or_b(
-                                        e, e.eq(i, e.v("xv")), e.call_m(e.call_m(gb, "moved", e.tup()), "get", i)
+                                    lambda i: or_bool(
+                                        builder,
+                                        builder.equal(i, builder.use("xv")),
+                                        builder.call_method(
+                                            builder.call_method(gb, "moved", builder.tuple()), "get", i
+                                        ),
                                     ),
                                     "mx",
                                 ),
                                 True,
                             ),
                             _ub_mark(
-                                e,
-                                lambda gb: e.list_new(int_t(e), e.v("xv")),
-                                lambda gb: e.call_m(gb, "moved", e.tup()),
+                                builder,
+                                lambda gb: builder.list_new(int_type(builder), builder.use("xv")),
+                                lambda gb: builder.call_method(gb, "moved", builder.tuple()),
                                 False,
                             ),
                         ),
                     ),
-                    e.let("xpv", _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e))),
-                    e.ret(e.eresult_ok(cve_t(e), payload_of(e, sh, ut, e.v("xpv"), e.v("xv"), cve_t(e)))),
+                    builder.let(
+                        "xpv",
+                        _use(
+                            builder,
+                            builder.call_method(ub, "pair", builder.tuple()),
+                            _usetter(builder),
+                            code_value_type(builder),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_value_type(builder),
+                            payload_of(
+                                builder, sh, ut, builder.use("xpv"), builder.use("xv"), code_value_type(builder)
+                            ),
+                        )
+                    ),
                 ),
             ),
         )
     )
 
 
-def _udrop(e, sh, x):
+def _udrop(builder, sh, x):
     """`udrop{ut, setter}`, the `.drop()` of a reference to a union binding (the owned binding's `odrop`): called, it
     drops the binding's live payloads now, as its scope's end would (each active variant whose payload drops and was
     not moved, read from its parts and dropped under the test of the tag), and marks every variant whose payload
     drops moved; refused while the binding is borrowed. It yields no value."""
-    def_obj(e, x, "udrop", "union drop", e.rec(p("ut", ty(e)), p("setter", _st(e))))
-    no = e.mb.as_(e.b(False), bool_t(e))
-    self_type(
-        e,
+    define_object(
+        builder,
         x,
         "udrop",
-        e.s("union drop"),
-        e.aspect_dispatch(asp_id(e, "function")),
+        "union drop",
+        builder.record(entry("ut", eval_type(builder)), entry("setter", _st(builder))),
+    )
+    no = builder.module_builder.as_(builder.boolean(False), bool_type(builder))
+    self_type(
+        builder,
+        x,
+        "udrop",
+        builder.string("union drop"),
+        builder.aspect_dispatch(aspect_id(builder, "function")),
         no,
-        cast_to_panic(e),
+        cast_to_panic(builder),
         no,
-        cast_to_panic(e),
+        cast_to_panic(builder),
         no,
     )
-    ub = e.v("ub")
+    ub = builder.use("ub")
     x.append(
-        e.impl_interface(
-            e.v("udrop"),
-            asp_iface(e, "function"),
-            p(
+        builder.implement_interface(
+            builder.use("udrop"),
+            aspect_interface(builder, "function"),
+            entry(
                 "call",
                 body(
-                    e,
-                    *_ub_get(e, cve_t(e)),
-                    e.let(
+                    builder,
+                    *_ub_get(builder, code_value_type(builder)),
+                    builder.let(
                         "__rd",
-                        root_drop_m(e, e.call_m(ub, "st", e.tup()), "dropped", cve_t(e)),
+                        root_drop_m(
+                            builder, builder.call_method(ub, "st", builder.tuple()), "dropped", code_value_type(builder)
+                        ),
                     ),
-                    *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
-                    e.let("ddc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
-                    e.let(
+                    *_ub_drop_live(
+                        builder, sh, lambda f: builder.call_method(ub, f, builder.tuple()), code_value_type(builder)
+                    ),
+                    builder.let(
+                        "ddc",
+                        unwrap_method(builder, _ub_codes(builder, builder.use("dcodes")), code_value_type(builder)),
+                    ),
+                    builder.let(
                         "__mk",
                         _ub_mark(
-                            e,
-                            lambda gb: e.call_m(gb, "active", e.tup()),
+                            builder,
+                            lambda gb: builder.call_method(gb, "active", builder.tuple()),
                             lambda gb: _per_variant(
-                                e,
+                                builder,
                                 sh,
-                                in_(e, "ut"),
-                                lambda i: e.call_m(sh.f(e, in_(e, "ut"), "drops"), "get", i),
+                                inner_field(builder, "ut"),
+                                lambda i: builder.call_method(
+                                    sh.f(builder, inner_field(builder, "ut"), "drops"), "get", i
+                                ),
                                 "mall",
                             ),
                             True,
                         ),
                     ),
-                    e.ret(ok_cve(e, cv_no(e, e.v("ddc")))),
+                    builder.return_(ok_code_value(builder, code_value_no_value(builder, builder.use("ddc")))),
                 ),
             ),
-            p("exception_type", e.option_type_lowered_none()),
+            entry("exception_type", builder.option_type_lowered_none()),
         )
     )
 
 
-def variants(e, names, elems):
+def variants(builder, names, elems):
     """The `aspect_union` variants of a union type (its `names` and payload `elems`): one per name with its
     payload type."""
-    return e.seq(
-        e.let("vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))),
-        e.let("vi", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
+    return builder.sequence(
+        builder.let("vs", builder.list_new(builder.module_builder.builtin("types", "aspect_union_variant"))),
+        builder.let("vi", builder.record(entry("v", builder.int_of(0)))),
+        builder.foreach(
             names,
             "n",
-            e.seq(
-                e.push(
-                    e.v("vs"),
-                    e.call(
-                        e.eval_builtin("aspect_union_variant"),
-                        e.rec(
-                            p("key", e.v("n")),
-                            p("type", e.call_m(elems, "get", e.fld(e.v("vi"), "v"))),
+            builder.sequence(
+                builder.push(
+                    builder.use("vs"),
+                    builder.call(
+                        builder.eval_builtin("aspect_union_variant"),
+                        builder.record(
+                            entry("key", builder.use("n")),
+                            entry("type", builder.call_method(elems, "get", builder.field(builder.use("vi"), "v"))),
                         ),
                     ),
                 ),
-                e.incr(e.fld(e.v("vi"), "v")),
+                builder.increment(builder.field(builder.use("vi"), "v")),
             ),
         ),
-        e.ret(e.v("vs")),
+        builder.return_(builder.use("vs")),
     )

@@ -33,36 +33,36 @@ checks the reference's function type against the callback's signature.
 
 from .. import target_mb as tm
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
-    func_dep,
+    function_dependency,
     argument_fields,
-    cve_has,
-    a,
-    bim0,
+    code_value_has_value,
+    argument,
+    interface_call_no_argument,
     body,
     call_result,
     const_eval_in,
-    const_fn,
-    const_type_arg,
-    conv,
-    cve_type,
-    cve_value,
-    err_cve,
-    fn_type_of,
+    const_function,
+    const_type_argument,
+    convert,
+    code_value_value_type,
+    code_value_value,
+    error_code_value,
+    function_type_of,
     graft,
-    has_b,
-    in_,
+    has_aspect_type,
+    inner_field,
     is_equal,
     loc,
-    lookup,
-    lookup_v,
-    ok_cve,
-    ret_m,
+    aspect_lookup,
+    aspect_of_type,
+    ok_code_value,
+    return_method,
     staged_in,
-    ty,
-    ty_desc,
-    up,
+    eval_type,
+    type_description,
+    lower_times,
     xx,
 )
 from . import iface, record
@@ -71,37 +71,40 @@ from .record import BODY_MOD, alloc
 FILE = "closure-llvm.atz"
 
 
-def _cctor(e, x, tg):
+def _cctor(builder, x, tg):
     """The callable constructor types: `cctor_make` (the record, then the pair of its pointer and the vtable's
     address, as the callable type `raw`) and `cctor_of` (the pair over a null pointer).
     """
 
     def pair():
-        return e.mb.as_(
-            e.mb.as_(
-                e.tup(
-                    e.mb.as_(e.v("__p"), e.lower(in_(e, "pv"))),
-                    e.mb.as_(e.call(e.lower(in_(e, "vt")), e.tup()), e.lower(in_(e, "pvt"))),
+        return builder.module_builder.as_(
+            builder.module_builder.as_(
+                builder.tuple(
+                    builder.module_builder.as_(builder.use("__p"), builder.lower(inner_field(builder, "pv"))),
+                    builder.module_builder.as_(
+                        builder.call(builder.lower(inner_field(builder, "vt")), builder.tuple()),
+                        builder.lower(inner_field(builder, "pvt")),
+                    ),
                 ),
-                e.lower(in_(e, "pt")),
+                builder.lower(inner_field(builder, "pt")),
             ),
-            e.lower(in_(e, "raw")),
+            builder.lower(inner_field(builder, "raw")),
         )
 
     make = [
         *call_result(
-            e,
+            builder,
             staged_in(
-                e,
-                e.mb.labeled(
+                builder,
+                builder.module_builder.labeled(
                     "m",
-                    e.seq(
-                        e.let("__p", alloc(e, tg, e.lower(in_(e, "size")))),
-                        e.call(
-                            e.lower(in_(e, "store")),
-                            e.tup(e.v("__p"), graft(e, a(e, "argument"))),
+                    builder.sequence(
+                        builder.let("__p", alloc(builder, tg, builder.lower(inner_field(builder, "size")))),
+                        builder.call(
+                            builder.lower(inner_field(builder, "store")),
+                            builder.tuple(builder.use("__p"), graft(builder, argument(builder, "argument"))),
                         ),
-                        e.mb.return_to("m", pair()),
+                        builder.module_builder.return_to("m", pair()),
                     ),
                 ),
             ),
@@ -109,223 +112,284 @@ def _cctor(e, x, tg):
     ]
     of = [
         *call_result(
-            e,
+            builder,
             staged_in(
-                e,
-                e.mb.labeled("m", e.seq(e.let("__p", tg.null(e, BODY_MOD)), e.mb.return_to("m", pair()))),
+                builder,
+                builder.module_builder.labeled(
+                    "m",
+                    builder.sequence(
+                        builder.let("__p", tg.null(builder, BODY_MOD)), builder.module_builder.return_to("m", pair())
+                    ),
+                ),
             ),
         )
     ]
     # `vt` (the vtable segment dependency) and `store` (the layout's constructor) are lowering wrappers.
     extra = [
-        ("raw", ty(e)),
-        ("vt", e.mb.eval_value()),
-        ("pvt", ty(e)),
-        ("pt", ty(e)),
-        ("store", e.mb.eval_value()),
+        ("raw", eval_type(builder)),
+        ("vt", builder.module_builder.eval_value()),
+        ("pvt", eval_type(builder)),
+        ("pt", eval_type(builder)),
+        ("store", builder.module_builder.eval_value()),
     ]
-    record.ctor_type(e, x, "cctor_make", "closure constructor make", make, extra)
-    record.ctor_type(e, x, "cctor_of", "closure constructor of", of, extra)
+    record.ctor_type(builder, x, "cctor_make", "closure constructor make", make, extra)
+    record.ctor_type(builder, x, "cctor_of", "closure constructor of", of, extra)
 
 
 CALLABLE_TYPES = ["ct0", "raw", "margt", "mret", "pt"]
 
 
-def _callable_lets(e):
+def _callable_lets(builder):
     """Host statements binding the target types the constructors take and the owned and interface aspects
     (`owned_m`, `it_m`) `_callable_part` reads."""
     return [
-        *record.host_lets(e),
-        e.let("pvt", e.lower(e.v("pvt"))),
-        e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
-        e.let("it_m", e.lower(e.fld(e.v("iface"), "it_m"))),
+        *record.host_lets(builder),
+        builder.let("pvt", builder.lower(builder.use("pvt"))),
+        builder.let("owned_m", builder.lower(builder.field(builder.use("destructor"), "owned_m"))),
+        builder.let("it_m", builder.lower(builder.field(builder.use("iface"), "it_m"))),
     ]
 
 
-def _callable_part(e, label, c):
+def _callable_part(builder, label, c):
     """The statement binding `cl_o` to an option (none when it failed, its errors added to the expr_err list `c`) of
     the record of `CALLABLE_TYPES`: `ct0` (the argument's `callable`, the owned callable type), `raw` (its callable
     interface type), the method's `margt` and `mret`, and `pt`."""
 
     def stmts(fail):
         return [
-            *const_type_arg(
-                e, label, tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("callable")), fail), "ct0", fail
+            *const_type_argument(
+                builder,
+                label,
+                tm.unwrap_or(
+                    builder, builder.call_method(builder.use("fields"), "get", builder.string("callable")), fail
+                ),
+                "ct0",
+                fail,
             ),
-            e.if_only(
-                e.not_(has_b(e, xx(e), e.v("ct0"), e.v("owned_m"))),
-                fail(e.cat(e.s(label + ": callable must be the owned callable type, not "), ty_desc(e, e.v("ct0")))),
-            ),
-            e.let(
-                "raw",
-                bim0(
-                    e,
-                    e.v("owned_m"),
-                    "under",
-                    e.fld(lookup(e, xx(e), e.v("ct0"), e.v("owned_m")), "value"),
+            builder.if_only(
+                builder.not_(has_aspect_type(builder, xx(builder), builder.use("ct0"), builder.use("owned_m"))),
+                fail(
+                    builder.concatenate(
+                        builder.string(label + ": callable must be the owned callable type, not "),
+                        type_description(builder, builder.use("ct0")),
+                    )
                 ),
             ),
-            e.if_only(
-                e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))),
-                fail(e.cat(e.s(label + ": callable is not an interface: "), ty_desc(e, e.v("raw")))),
+            builder.let(
+                "raw",
+                interface_call_no_argument(
+                    builder,
+                    builder.use("owned_m"),
+                    "under",
+                    builder.field(
+                        aspect_lookup(builder, xx(builder), builder.use("ct0"), builder.use("owned_m")), "value"
+                    ),
+                ),
             ),
-            e.let(
+            builder.if_only(
+                builder.not_(has_aspect_type(builder, xx(builder), builder.use("raw"), builder.use("it_m"))),
+                fail(
+                    builder.concatenate(
+                        builder.string(label + ": callable is not an interface: "),
+                        type_description(builder, builder.use("raw")),
+                    )
+                ),
+            ),
+            builder.let(
                 "methods",
-                bim0(e, e.v("it_m"), "methods", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
+                interface_call_no_argument(
+                    builder,
+                    builder.use("it_m"),
+                    "methods",
+                    aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("it_m")),
+                ),
             ),
-            e.let("n", e.rec(p("v", e.int_of(0)))),
-            e.foreach(e.v("methods"), "_", e.incr(e.fld(e.v("n"), "v"))),
-            e.if_only(
-                e.not_(e.eq(e.fld(e.v("n"), "v"), e.int_of(1))),
+            builder.let("n", builder.record(entry("v", builder.int_of(0)))),
+            builder.foreach(builder.use("methods"), "_", builder.increment(builder.field(builder.use("n"), "v"))),
+            builder.if_only(
+                builder.not_(builder.equal(builder.field(builder.use("n"), "v"), builder.int_of(1))),
                 fail(label + ": callable must have exactly one method, call"),
             ),
-            e.let("m", e.call_m(e.v("methods"), "get", e.int_of(0))),
-            e.if_only(
-                e.not_(tm.key_eq(e, e.call_m(e.v("m"), "key", e.tup()), "call")),
+            builder.let("m", builder.call_method(builder.use("methods"), "get", builder.int_of(0))),
+            builder.if_only(
+                builder.not_(
+                    tm.key_equals(builder, builder.call_method(builder.use("m"), "key", builder.tuple()), "call")
+                ),
                 fail(label + ": callable's method must be call"),
             ),
-            e.let(
+            builder.let(
                 "cl",
-                e.rec(
-                    p("ct0", e.v("ct0")),
-                    p("raw", e.v("raw")),
-                    p("margt", e.call_m(e.v("m"), "arg", e.tup())),
-                    p("mret", e.call_m(e.v("m"), "ret", e.tup())),
-                    p("pt", bim0(e, e.v("it_m"), "pt", lookup_v(e, xx(e), e.v("raw"), e.v("it_m")))),
+                builder.record(
+                    entry("ct0", builder.use("ct0")),
+                    entry("raw", builder.use("raw")),
+                    entry("margt", builder.call_method(builder.use("m"), "arg", builder.tuple())),
+                    entry("mret", builder.call_method(builder.use("m"), "ret", builder.tuple())),
+                    entry(
+                        "pt",
+                        interface_call_no_argument(
+                            builder,
+                            builder.use("it_m"),
+                            "pt",
+                            aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("it_m")),
+                        ),
+                    ),
                 ),
             ),
         ]
 
-    return tm.part_opt(e, c, "cl", e.rec(*[p(n, ty(e)) for n in CALLABLE_TYPES]), stmts)
+    return tm.part_option(
+        builder, c, "cl", builder.record(*[entry(n, eval_type(builder)) for n in CALLABLE_TYPES]), stmts
+    )
 
 
-def _callable_bind(e):
+def _callable_bind(builder):
     """Host statements after `_callable_part` passed: `CALLABLE_TYPES` bound, `cown` (the callable's adopting type)
     and `noarg`."""
     return [
-        *[e.let(n, e.fld(e.fld(e.v("cl_o"), "value"), n)) for n in CALLABLE_TYPES],
-        e.let("cown", e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("ct0"))),
-        e.let("noarg", is_equal(e, xx(e), e.v("margt"), e.lower(e.v("void")))),
+        *[builder.let(n, builder.field(builder.field(builder.use("cl_o"), "value"), n)) for n in CALLABLE_TYPES],
+        builder.let(
+            "cown", builder.call(builder.lower(builder.field(builder.use("destructor"), "adopt")), builder.use("ct0"))
+        ),
+        builder.let("noarg", is_equal(builder, xx(builder), builder.use("margt"), builder.lower(builder.use("void")))),
     ]
 
 
-def _ctor_out(e, ctor, call_dep, destroy_dep):
+def _ctor_out(builder, ctor, call_dep, destroy_dep):
     """Host expression: the owning constructor type (destructor.owning_of over the callable's adopting type) of the
     constructor `ctor` (`make` or `of`) over the vtable of the two dependency types (the call first, the destroy last)
     and the host's record and callable types."""
-    keys = [e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", d))) for d in [call_dep, destroy_dep]]
-    vt = iface.vtable(e, "closure_vtable", e.v("pv"), e.list_new(e.lower(e.fld(e.v("lib"), "fnkey_t")), *keys))
+    keys = [
+        builder.call(builder.lower(builder.field(builder.use("lib"), "dep_key")), builder.record(entry("dep", d)))
+        for d in [call_dep, destroy_dep]
+    ]
+    vt = iface.vtable(
+        builder,
+        "closure_vtable",
+        builder.use("pv"),
+        builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")), *keys),
+    )
     # The constructor as host code holds it: its lowering wrapper.
-    inner = tm.lower_wrap(
-        e,
-        e.call(
-            e.lower(e.fld(e.v("cctor_" + ctor), "new")),
-            e.rec(
-                p("size", e.v("size")),
-                p("rt", e.v("rtt")),
-                *[p(f, e.v(f)) for f in ["pv", "pvt", "raw", "pt", "store"]],
-                p("vt", vt),
+    inner = tm.lower_wrapper(
+        builder,
+        builder.call(
+            builder.lower(builder.field(builder.use("cctor_" + ctor), "new")),
+            builder.record(
+                entry("size", builder.use("size")),
+                entry("rt", builder.use("rtt")),
+                *[entry(f, builder.use(f)) for f in ["pv", "pvt", "raw", "pt", "store"]],
+                entry("vt", vt),
             ),
         ),
     )
-    return e.call(
-        e.lower(e.fld(e.v("destructor"), "owning_of")),
-        e.rec(p("own", e.v("cown")), p("new", inner)),
+    return builder.call(
+        builder.lower(builder.field(builder.use("destructor"), "owning_of")),
+        builder.record(entry("own", builder.use("cown")), entry("new", inner)),
     )
 
 
-def _destroy_dep(e, name, body_expr):
+def _destroy_dep(builder, name, body_expr):
     """Host expression: the destroy dependency over the record handle type `rtt` running the staged body
     `body_expr` (a `types.expr` host value)."""
-    return func_dep(
-        e,
-        e.lower(e.fld(e.v("lib"), "h_func_dep")),
-        e.s(name),
+    return function_dependency(
+        builder,
+        builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+        builder.string(name),
         ["self"],
-        fn_type_of(e, e.lower(e.v("lib")), [e.v("rtt")], e.lower(e.v("void"))),
+        function_type_of(
+            builder, builder.lower(builder.use("lib")), [builder.use("rtt")], builder.lower(builder.use("void"))
+        ),
         body_expr,
     )
 
 
-def _layout_macro(e, label, fields_expr, fail):
+def _layout_macro(builder, label, fields_expr, fail):
     """Host statements laying out the captures' record `fields_expr` (a staged record of types) as the struct
     `llvm.record(fields)` through `record.over` (record-llvm.atz), its errors leaving by `fail`: bind `lay_raw` (the
     handle type), `lay_store` (the store constructor) and `lay_destroy` (the record's staged destroy body)."""
     return [
-        e.let(
+        builder.let(
             "lay_cv",
             tm.unwrap_or(
-                e,
+                builder,
                 tm.macro_result(
-                    e,
-                    e.fld(e.v("record"), "over"),
-                    e.call(up(e, e.fld(e.v("lib"), "record"), BODY_MOD), fields_expr),
+                    builder,
+                    builder.field(builder.use("record"), "over"),
+                    builder.call(
+                        lower_times(builder, builder.field(builder.use("lib"), "record"), BODY_MOD), fields_expr
+                    ),
                 ),
                 fail,
             ),
         ),
-        *tm.macro_fields(e, label, "lay", ["raw"], ["store", "destroy"], fail),
+        *tm.macro_fields(builder, label, "lay", ["raw"], ["store", "destroy"], fail),
     ]
 
 
-def _layout_rest(e):
+def _layout_rest(builder):
     """Host statements over `_layout_macro`'s bindings: `rtt` (the handle type), `size`, `store` and `destroy_body`
     (a `types.expr`)."""
     return [
-        e.let("rtt", e.v("lay_raw")),
-        e.let("store", e.v("lay_store")),
-        e.let("rt_m", e.lower(e.v("handle_m"))),
-        e.let(
+        builder.let("rtt", builder.use("lay_raw")),
+        builder.let("store", builder.use("lay_store")),
+        builder.let("rt_m", builder.lower(builder.use("handle_m"))),
+        builder.let(
             "size",
-            bim0(e, e.v("rt_m"), "size", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m"))),
+            interface_call_no_argument(
+                builder,
+                builder.use("rt_m"),
+                "size",
+                aspect_of_type(builder, xx(builder), builder.use("rtt"), builder.use("rt_m")),
+            ),
         ),
-        e.let("destroy_body", e.call(e.eval_builtin("expr_cell"), e.v("lay_destroy"))),
+        builder.let("destroy_body", builder.call(builder.eval_builtin("expr_cell"), builder.use("lay_destroy"))),
     ]
 
 
-def _callable(e, x):
+def _callable(builder, x):
     """`closure.callable`: `iface.declare` of the one method `call`."""
     parts = []
-    parts += argument_fields(e, "closure.callable", "fields")
+    parts += argument_fields(builder, "closure.callable", "fields")
     # the argument and result types: the errors of both together
-    parts.append(tm.gather_let(e, "__cc"))
+    parts.append(tm.gather_let(builder, "__cc"))
     for name, bind in [("arg", "argt"), ("ret", "rett")]:
         parts.append(
-            tm.part_opt(
-                e,
+            tm.part_option(
+                builder,
                 "__cc",
                 bind,
-                ty(e),
-                lambda fail, name=name, bind=bind: const_type_arg(
-                    e,
+                eval_type(builder),
+                lambda fail, name=name, bind=bind: const_type_argument(
+                    builder,
                     "closure.callable",
-                    tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(name)), fail),
+                    tm.unwrap_or(
+                        builder, builder.call_method(builder.use("fields"), "get", builder.string(name)), fail
+                    ),
                     bind,
                     fail,
                 ),
             )
         )
-    parts.append(tm.fail_gathered(e, "__cc", tm.fail_ret(e)))
-    parts += [tm.part_value(e, "argt"), tm.part_value(e, "rett")]
+    parts.append(tm.fail_gathered(builder, "__cc", tm.fail_return(builder)))
+    parts += [tm.part_value(builder, "argt"), tm.part_value(builder, "rett")]
     parts.append(
-        e.ret(
+        builder.return_(
             const_eval_in(
-                e,
-                xx(e),
-                loc(e),
-                e.stage(
-                    e.call(
-                        up(e, e.fld(e.v("iface"), "declare"), BODY_MOD),
-                        e.rec(
-                            p(
+                builder,
+                xx(builder),
+                loc(builder),
+                builder.stage(
+                    builder.call(
+                        lower_times(builder, builder.field(builder.use("iface"), "declare"), BODY_MOD),
+                        builder.record(
+                            entry(
                                 "methods",
-                                e.rec(
-                                    p(
+                                builder.record(
+                                    entry(
                                         "call",
-                                        e.rec(
-                                            p("arg", e.lower(e.v("argt"))),
-                                            p("ret", e.lower(e.v("rett"))),
-                                            p("self", e.s("mut")),
+                                        builder.record(
+                                            entry("arg", builder.lower(builder.use("argt"))),
+                                            entry("ret", builder.lower(builder.use("rett"))),
+                                            entry("self", builder.string("mut")),
                                         ),
                                     )
                                 ),
@@ -336,103 +400,141 @@ def _callable(e, x):
             )
         )
     )
-    const_fn(
-        e,
+    const_function(
+        builder,
         x,
         "callable_b",
         "closure.callable",
-        body(e, *parts),
+        body(builder, *parts),
         result=tm.owner_result(),
         arg=("rec", [("arg", "type"), ("ret", "type")]),
     )
 
 
-def _new(e, x):
+def _new(builder, x):
     """`closure.new`: the captures' record, the destroy dependency, and (in the staged result, where the body's
     stage is a value) the call dependency over the body, the vtable and the `make` constructor.
     """
     parts = []
-    parts += argument_fields(e, "closure.new", "fields")
-    parts += _callable_lets(e)
+    parts += argument_fields(builder, "closure.new", "fields")
+    parts += _callable_lets(builder)
     # the callable, the captures' layout and the body: the errors of all of them together
-    parts.append(tm.gather_let(e, "__nc"))
-    parts.append(_callable_part(e, "closure.new", "__nc"))
-    lay_t = e.rec(p("raw", ty(e)), p("store", e.mb.eval_value()), p("destroy", e.mb.eval_value()))
+    parts.append(tm.gather_let(builder, "__nc"))
+    parts.append(_callable_part(builder, "closure.new", "__nc"))
+    lay_t = builder.record(
+        entry("raw", eval_type(builder)),
+        entry("store", builder.module_builder.eval_value()),
+        entry("destroy", builder.module_builder.eval_value()),
+    )
     parts.append(
-        tm.part_opt(
-            e,
+        tm.part_option(
+            builder,
             "__nc",
             "lay",
             lay_t,
             lambda fail: [
-                e.let("capcv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("capture")), fail)),
-                *_layout_macro(e, "closure.new", graft(e, e.v("capcv")), fail),
-                e.let("lay", e.rec(*[p(f, e.v("lay_" + f)) for f in ["raw", "store", "destroy"]])),
+                builder.let(
+                    "capcv",
+                    tm.unwrap_or(
+                        builder, builder.call_method(builder.use("fields"), "get", builder.string("capture")), fail
+                    ),
+                ),
+                *_layout_macro(builder, "closure.new", graft(builder, builder.use("capcv")), fail),
+                builder.let(
+                    "lay", builder.record(*[entry(f, builder.use("lay_" + f)) for f in ["raw", "store", "destroy"]])
+                ),
             ],
         )
     )
     parts.append(
-        tm.part_opt(
-            e,
+        tm.part_option(
+            builder,
             "__nc",
             "bodycv",
-            tm.cve_t(e),
+            tm.code_value_type(builder),
             lambda fail: [
-                e.let("bodycv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("body")), fail)),
-                e.if_only(
-                    e.not_(tm.type_can_cast_from(e, xx(e), loc(e), e.mb.types_expr(), cve_type(e, e.v("bodycv")))),
+                builder.let(
+                    "bodycv",
+                    tm.unwrap_or(
+                        builder, builder.call_method(builder.use("fields"), "get", builder.string("body")), fail
+                    ),
+                ),
+                builder.if_only(
+                    builder.not_(
+                        tm.type_can_cast_from(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            builder.module_builder.types_expr(),
+                            code_value_value_type(builder, builder.use("bodycv")),
+                        )
+                    ),
                     fail("closure.new: body must be a staged body"),
                 ),
             ],
         )
     )
-    parts.append(tm.fail_gathered(e, "__nc", tm.fail_ret(e)))
-    parts += _callable_bind(e)
-    parts += [e.let("lay_" + f, e.fld(e.fld(e.v("lay_o"), "value"), f)) for f in ["raw", "store", "destroy"]]
-    parts += _layout_rest(e)
-    parts.append(tm.part_value(e, "bodycv"))
+    parts.append(tm.fail_gathered(builder, "__nc", tm.fail_return(builder)))
+    parts += _callable_bind(builder)
+    parts += [
+        builder.let("lay_" + f, builder.field(builder.field(builder.use("lay_o"), "value"), f))
+        for f in ["raw", "store", "destroy"]
+    ]
+    parts += _layout_rest(builder)
+    parts.append(tm.part_value(builder, "bodycv"))
     parts.append(
-        e.let(
+        builder.let(
             "call_t",
-            e.if_else(
-                e.v("noarg"),
-                fn_type_of(e, e.lower(e.v("lib")), [e.v("rtt")], e.v("mret")),
-                fn_type_of(e, e.lower(e.v("lib")), [e.v("rtt"), e.v("margt")], e.v("mret")),
+            builder.if_else(
+                builder.use("noarg"),
+                function_type_of(builder, builder.lower(builder.use("lib")), [builder.use("rtt")], builder.use("mret")),
+                function_type_of(
+                    builder,
+                    builder.lower(builder.use("lib")),
+                    [builder.use("rtt"), builder.use("margt")],
+                    builder.use("mret"),
+                ),
             ),
         )
     )
-    parts.append(e.let("destroy", _destroy_dep(e, "closure_destroy", e.v("destroy_body"))))
+    parts.append(builder.let("destroy", _destroy_dep(builder, "closure_destroy", builder.use("destroy_body"))))
     parts.append(
-        e.let(
+        builder.let(
             "__cd",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                e.rec(
-                    p("name", e.s("closure_call")),
-                    p(
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.record(
+                    entry("name", builder.string("closure_call")),
+                    entry(
                         "params",
-                        e.if_else(
-                            e.v("noarg"),
-                            e.list_new(e.mb.types_string(), e.s("self")),
-                            e.list_new(e.mb.types_string(), e.s("self"), e.s("arg")),
+                        builder.if_else(
+                            builder.use("noarg"),
+                            builder.list_new(builder.module_builder.types_string(), builder.string("self")),
+                            builder.list_new(
+                                builder.module_builder.types_string(), builder.string("self"), builder.string("arg")
+                            ),
                         ),
                     ),
-                    p("ty", e.v("call_t")),
-                    p(
+                    entry("ty", builder.use("call_t")),
+                    entry(
                         "body",
-                        e.call(e.eval_builtin("expr_cell"), cve_value(e, e.v("bodycv"))),
+                        builder.call(
+                            builder.eval_builtin("expr_cell"), code_value_value(builder, builder.use("bodycv"))
+                        ),
                     ),
                 ),
             ),
         )
     )
-    parts.append(tm.const_result(e, ("make", _ctor_out(e, "make", e.v("__cd"), e.v("destroy")))))
-    const_fn(
-        e,
+    parts.append(
+        tm.const_result(builder, ("make", _ctor_out(builder, "make", builder.use("__cd"), builder.use("destroy"))))
+    )
+    const_function(
+        builder,
         x,
         "new_b",
         "closure.new",
-        body(e, *parts),
+        body(builder, *parts),
         result=("rec", [("make", "wrapper")]),
         arg=(
             "rec",
@@ -441,192 +543,265 @@ def _new(e, x):
     )
 
 
-def _of(e, x):
+def _of(builder, x):
     """`closure.of`: a vtable over the plain function (checked against the callable's signature) and a no-op
     destroy; `make(())` yields the value."""
     parts = []
-    parts += argument_fields(e, "closure.of", "fields")
-    parts += _callable_lets(e)
+    parts += argument_fields(builder, "closure.of", "fields")
+    parts += _callable_lets(builder)
     # the callable and the function: the errors of both together
-    parts.append(tm.gather_let(e, "__oc"))
-    parts.append(_callable_part(e, "closure.of", "__oc"))
+    parts.append(tm.gather_let(builder, "__oc"))
+    parts.append(_callable_part(builder, "closure.of", "__oc"))
     parts.append(
-        tm.part_opt(
-            e,
+        tm.part_option(
+            builder,
             "__oc",
             "fnt",
-            e.mb.eval_value(),
+            builder.module_builder.eval_value(),
             lambda fail: [
-                e.let("fncv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("fn")), fail)),
-                *tm.const_arg(e, "closure.of", e.v("fncv"), "wrapper", "fnt", fail=fail),
+                builder.let(
+                    "fncv",
+                    tm.unwrap_or(
+                        builder, builder.call_method(builder.use("fields"), "get", builder.string("fn")), fail
+                    ),
+                ),
+                *tm.const_argument(builder, "closure.of", builder.use("fncv"), "wrapper", "fnt", fail=fail),
             ],
         )
     )
-    parts.append(tm.fail_gathered(e, "__oc", tm.fail_ret(e)))
-    parts += _callable_bind(e)
-    parts.append(tm.part_value(e, "fnt"))
+    parts.append(tm.fail_gathered(builder, "__oc", tm.fail_return(builder)))
+    parts += _callable_bind(builder)
+    parts.append(tm.part_value(builder, "fnt"))
     parts.append(
-        e.let(
+        builder.let(
             "fkey",
-            e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", e.v("fnt")))),
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "dep_key")),
+                builder.record(entry("dep", builder.use("fnt"))),
+            ),
         )
     )
     parts.append(
-        e.let(
+        builder.let(
             "ffn",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "key_fn")),
-                e.rec(p("xx", xx(e)), p("key", e.v("fkey"))),
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "key_fn")),
+                builder.record(entry("xx", xx(builder)), entry("key", builder.use("fkey"))),
             ),
         )
     )
     parts.append(
-        e.let(
+        builder.let(
             "expected",
-            e.if_else(
-                e.v("noarg"),
-                fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.v("mret")),
-                fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("margt")], e.v("mret")),
+            builder.if_else(
+                builder.use("noarg"),
+                function_type_of(builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.use("mret")),
+                function_type_of(
+                    builder,
+                    builder.lower(builder.use("lib")),
+                    [builder.use("pv"), builder.use("margt")],
+                    builder.use("mret"),
+                ),
             ),
         )
     )
     parts.append(
-        e.if_only(
-            e.not_(is_equal(e, xx(e), e.v("ffn"), e.v("expected"))),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("closure.of: fn has type "),
-                        ty_desc(e, e.v("ffn")),
-                        e.s(", not "),
-                        ty_desc(e, e.v("expected")),
+        builder.if_only(
+            builder.not_(is_equal(builder, xx(builder), builder.use("ffn"), builder.use("expected"))),
+            return_method(
+                builder,
+                error_code_value(
+                    builder,
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string("closure.of: fn has type "),
+                        type_description(builder, builder.use("ffn")),
+                        builder.string(", not "),
+                        type_description(builder, builder.use("expected")),
                     ),
                 ),
             ),
         )
     )
     # the static function's record type: no fields, no storage
-    parts += _layout_macro(e, "closure.of", e.rec(), tm.fail_ret(e))
-    parts += _layout_rest(e)
+    parts += _layout_macro(builder, "closure.of", builder.record(), tm.fail_return(builder))
+    parts += _layout_rest(builder)
     parts.append(
-        e.let(
+        builder.let(
             "noop_t",
-            fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.lower(e.v("void"))),
+            function_type_of(
+                builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.lower(builder.use("void"))
+            ),
         )
     )
     parts.append(
-        e.let(
+        builder.let(
             "__dd",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                e.rec(
-                    p("name", e.s("closure_noop")),
-                    p("params", e.list_new(e.mb.types_string(), e.s("v"))),
-                    p("ty", e.v("noop_t")),
-                    p("body", e.stage(e.seq())),
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.record(
+                    entry("name", builder.string("closure_noop")),
+                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("v"))),
+                    entry("ty", builder.use("noop_t")),
+                    entry("body", builder.stage(builder.sequence())),
                 ),
             ),
         )
     )
-    parts.append(tm.const_result(e, ("make", _ctor_out(e, "of", e.v("fnt"), e.v("__dd")))))
-    const_fn(
-        e,
+    parts.append(tm.const_result(builder, ("make", _ctor_out(builder, "of", builder.use("fnt"), builder.use("__dd")))))
+    const_function(
+        builder,
         x,
         "of_b",
         "closure.of",
-        body(e, *parts),
+        body(builder, *parts),
         result=("rec", [("make", "wrapper")]),
         arg=("rec", [("callable", "type"), ("fn", "wrapper")]),
     )
 
 
-def _callback_of(e, x):
+def _callback_of(builder, x):
     """`closure.callback_of`: the owned callable temporary taken by move (its pair), as the owned
     callback over the triple of the reference to its `call` function (its vtable's first entry, a retag of the
     function pointer to the pointer to the call's function type), its object pointer and the reference to its destroy
     (the vtable's last entry); dropping it destroys the object."""
     parts = []
-    parts.append(e.let("argv", a(e, "argument")))
+    parts.append(builder.let("argv", argument(builder, "argument")))
     parts.append(
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "closure.callback_of: argument has no value")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            return_method(
+                builder, error_code_value(builder, loc(builder), "closure.callback_of: argument has no value")
+            ),
         )
     )
-    parts.append(e.let("ct0", cve_type(e, e.v("argv"))))
-    parts.append(e.let("it_m", e.lower(e.fld(e.v("iface"), "it_m"))))
-    parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
+    parts.append(builder.let("ct0", code_value_value_type(builder, builder.use("argv"))))
+    parts.append(builder.let("it_m", builder.lower(builder.field(builder.use("iface"), "it_m"))))
+    parts.append(builder.let("owned_m", builder.lower(builder.field(builder.use("destructor"), "owned_m"))))
 
     def not_callable():
-        return ret_m(
-            e,
-            err_cve(
-                e,
-                loc(e),
-                e.cat(e.s("closure.callback_of: not an owned callable: "), ty_desc(e, e.v("ct0"))),
+        return return_method(
+            builder,
+            error_code_value(
+                builder,
+                loc(builder),
+                builder.concatenate(
+                    builder.string("closure.callback_of: not an owned callable: "),
+                    type_description(builder, builder.use("ct0")),
+                ),
             ),
         )
 
-    parts.append(e.if_only(e.not_(has_b(e, xx(e), e.v("ct0"), e.v("owned_m"))), not_callable()))
+    parts.append(
+        builder.if_only(
+            builder.not_(has_aspect_type(builder, xx(builder), builder.use("ct0"), builder.use("owned_m"))),
+            not_callable(),
+        )
+    )
     # the callable's interface type: what the owned value is over
     parts.append(
-        e.let("raw", bim0(e, e.v("owned_m"), "under", lookup_v(e, xx(e), e.v("ct0"), e.v("owned_m")))),
+        builder.let(
+            "raw",
+            interface_call_no_argument(
+                builder,
+                builder.use("owned_m"),
+                "under",
+                aspect_of_type(builder, xx(builder), builder.use("ct0"), builder.use("owned_m")),
+            ),
+        ),
     )
-    parts.append(e.if_only(e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))), not_callable()))
-    for name in ["pt", "pv", "methods"]:
-        parts.append(e.let(name, bim0(e, e.v("it_m"), name, lookup_v(e, xx(e), e.v("raw"), e.v("it_m")))))
-    parts.append(e.let("m", e.call_m(e.v("methods"), "get", e.int_of(0))))
-    parts.append(e.let("margt", e.call_m(e.v("m"), "arg", e.tup())))
-    parts.append(e.let("mret", e.call_m(e.v("m"), "ret", e.tup())))
     parts.append(
-        e.let(
+        builder.if_only(
+            builder.not_(has_aspect_type(builder, xx(builder), builder.use("raw"), builder.use("it_m"))), not_callable()
+        )
+    )
+    for name in ["pt", "pv", "methods"]:
+        parts.append(
+            builder.let(
+                name,
+                interface_call_no_argument(
+                    builder,
+                    builder.use("it_m"),
+                    name,
+                    aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("it_m")),
+                ),
+            )
+        )
+    parts.append(builder.let("m", builder.call_method(builder.use("methods"), "get", builder.int_of(0))))
+    parts.append(builder.let("margt", builder.call_method(builder.use("m"), "arg", builder.tuple())))
+    parts.append(builder.let("mret", builder.call_method(builder.use("m"), "ret", builder.tuple())))
+    parts.append(
+        builder.let(
             "call_t",
-            e.if_else(
-                is_equal(e, xx(e), e.v("margt"), e.lower(e.v("void"))),
-                fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.v("mret")),
-                fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("margt")], e.v("mret")),
+            builder.if_else(
+                is_equal(builder, xx(builder), builder.use("margt"), builder.lower(builder.use("void"))),
+                function_type_of(builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.use("mret")),
+                function_type_of(
+                    builder,
+                    builder.lower(builder.use("lib")),
+                    [builder.use("pv"), builder.use("margt")],
+                    builder.use("mret"),
+                ),
             ),
         )
     )
-    parts.append(e.let("fr_t", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("call_t"))))
-    parts.append(e.let("dfn_t", fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.lower(e.v("void")))))
-    parts.append(e.let("dr_t", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("dfn_t"))))
     parts.append(
-        e.let(
+        builder.let(
+            "fr_t", builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("call_t"))
+        )
+    )
+    parts.append(
+        builder.let(
+            "dfn_t",
+            function_type_of(
+                builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.lower(builder.use("void"))
+            ),
+        )
+    )
+    parts.append(
+        builder.let(
+            "dr_t", builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("dfn_t"))
+        )
+    )
+    parts.append(
+        builder.let(
             "trip_t",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_tuple")),
-                e.list_new(e.mb.eval_type(), e.v("fr_t"), e.v("pv"), e.v("dr_t")),
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "h_tuple")),
+                builder.list_new(
+                    builder.module_builder.eval_type(), builder.use("fr_t"), builder.use("pv"), builder.use("dr_t")
+                ),
             ),
         )
     )
 
     def cast(name, value, to):
-        return conv(e, up(e, e.fld(e.v("lib"), name), BODY_MOD), value, to)
+        return convert(builder, lower_times(builder, builder.field(builder.use("lib"), name), BODY_MOD), value, to)
 
     # the owned callback: its destroy calls the closure's destroy on the object
     parts.append(
-        e.let(
+        builder.let(
             "cbo",
-            e.call(
-                e.lower(e.fld(e.v("destructor"), "owned_of")),
-                e.rec(
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("under", e.v("trip_t")),
-                    p(
+            builder.call(
+                builder.lower(builder.field(builder.use("destructor"), "owned_of")),
+                builder.record(
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("under", builder.use("trip_t")),
+                    entry(
                         "destroy",
-                        e.stage(
-                            e.call(
+                        builder.stage(
+                            builder.call(
                                 cast(
                                     "ptr_to_fn",
-                                    cast("ptr_cast", e.mb.field(e.v("self"), e.n(2)), e.lower(e.v("pv"))),
-                                    e.lower(e.v("dfn_t")),
+                                    cast(
+                                        "ptr_cast",
+                                        builder.module_builder.field(builder.use("self"), builder.number(2)),
+                                        builder.lower(builder.use("pv")),
+                                    ),
+                                    builder.lower(builder.use("dfn_t")),
                                 ),
-                                e.mb.field(e.v("self"), e.n(1)),
+                                builder.module_builder.field(builder.use("self"), builder.number(1)),
                             )
                         ),
                     ),
@@ -635,51 +810,59 @@ def _callback_of(e, x):
         )
     )
     # the destroy's vtable entry: after the methods'
-    parts.append(tm.count_let(e, "nm"))
-    parts.append(tm.count_loop(e, "nm", e.v("methods")))
+    parts.append(tm.count_let(builder, "nm"))
+    parts.append(tm.count_loop(builder, "nm", builder.use("methods")))
     parts.append(
-        e.ret(
-            ok_cve(
-                e,
+        builder.return_(
+            ok_code_value(
+                builder,
                 staged_in(
-                    e,
-                    e.mb.labeled(
+                    builder,
+                    builder.module_builder.labeled(
                         "c",
-                        e.seq(
-                            e.let("__o", graft(e, e.v("argv"))),
-                            e.let(
+                        builder.sequence(
+                            builder.let("__o", graft(builder, builder.use("argv"))),
+                            builder.let(
                                 "__s",
-                                e.mb.as_(
+                                builder.module_builder.as_(
                                     tm.sys_forget(
-                                        e,
-                                        e.v("__o"),
-                                        up(e, e.fld(e.v("destructor"), "forget_key"), BODY_MOD),
+                                        builder,
+                                        builder.use("__o"),
+                                        lower_times(
+                                            builder, builder.field(builder.use("destructor"), "forget_key"), BODY_MOD
+                                        ),
                                     ),
-                                    e.lower(e.v("pt")),
+                                    builder.lower(builder.use("pt")),
                                 ),
                             ),
-                            e.mb.return_to(
+                            builder.module_builder.return_to(
                                 "c",
-                                e.mb.as_(
-                                    e.mb.as_(
-                                        e.tup(
+                                builder.module_builder.as_(
+                                    builder.module_builder.as_(
+                                        builder.tuple(
                                             cast(
                                                 "ptr_cast",
-                                                tm.ptr_at(e, e.mb.field(e.v("__s"), e.n(1)), e.n(0)),
-                                                e.lower(e.v("fr_t")),
-                                            ),
-                                            e.mb.field(e.v("__s"), e.n(0)),
-                                            cast(
-                                                "ptr_cast",
-                                                tm.ptr_at(
-                                                    e, e.mb.field(e.v("__s"), e.n(1)), e.lower(e.fld(e.v("nm"), "v"))
+                                                tm.pointer_at(
+                                                    builder,
+                                                    builder.module_builder.field(builder.use("__s"), builder.number(1)),
+                                                    builder.number(0),
                                                 ),
-                                                e.lower(e.v("dr_t")),
+                                                builder.lower(builder.use("fr_t")),
+                                            ),
+                                            builder.module_builder.field(builder.use("__s"), builder.number(0)),
+                                            cast(
+                                                "ptr_cast",
+                                                tm.pointer_at(
+                                                    builder,
+                                                    builder.module_builder.field(builder.use("__s"), builder.number(1)),
+                                                    builder.lower(builder.field(builder.use("nm"), "v")),
+                                                ),
+                                                builder.lower(builder.use("dr_t")),
                                             ),
                                         ),
-                                        e.lower(e.v("trip_t")),
+                                        builder.lower(builder.use("trip_t")),
                                     ),
-                                    e.lower(e.fld(e.v("cbo"), "own")),
+                                    builder.lower(builder.field(builder.use("cbo"), "own")),
                                 ),
                             ),
                         ),
@@ -688,25 +871,32 @@ def _callback_of(e, x):
             )
         )
     )
-    const_fn(e, x, "callback_of_b", "closure.callback_of", body(e, *parts))
+    const_function(builder, x, "callback_of_b", "closure.callback_of", body(builder, *parts))
 
 
-def module(e):
+def module(builder):
     tg = tm.TargetLlvm()
     x = []
-    record.module_lets(e, x, tg)
-    x.append(e.let("iface", e.import_local("iface", iface.FILE)))
-    x.append(e.let("record", e.import_local("record", record.FILE)))
-    x.append(e.let("handle_m", e.fld(e.v("record"), "handle_m")))
-    x.append(e.let("pvt", iface.vtable_ptr_t(e)))
-    x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pvt")))))
-    _cctor(e, x, tg)
-    _callable(e, x)
-    _new(e, x)
-    _of(e, x)
-    _callback_of(e, x)
-    x.append(e.finish(e.v("d")))
+    record.module_lets(builder, x, tg)
+    x.append(builder.let("iface", builder.import_local("iface", iface.FILE)))
+    x.append(builder.let("record", builder.import_local("record", record.FILE)))
+    x.append(builder.let("handle_m", builder.field(builder.use("record"), "handle_m")))
+    x.append(builder.let("pvt", iface.vtable_ptr_t(builder)))
+    x.append(
+        builder.let(
+            "pt",
+            builder.call(
+                builder.field(builder.use("lib"), "tuple"), builder.tuple(builder.use("pv"), builder.use("pvt"))
+            ),
+        )
+    )
+    _cctor(builder, x, tg)
+    _callable(builder, x)
+    _new(builder, x)
+    _of(builder, x)
+    _callback_of(builder, x)
+    x.append(builder.finish(builder.use("d")))
     names = ["callable", "new", "of", "callback_of"]
-    x.append(e.ret(e.rec(*[p(n, e.fld(e.v(n + "_b"), "func")) for n in names])))
+    x.append(builder.return_(builder.record(*[entry(n, builder.field(builder.use(n + "_b"), "func")) for n in names])))
 
     return x

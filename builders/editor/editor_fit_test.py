@@ -21,9 +21,9 @@ RAW = [
 ]
 
 
-def module(e):
+def module(builder):
     def checks(k):
-        v = e.v
+        v = builder.use
 
         def S(f, *args):
             return k.lib("spline", f, *args)
@@ -32,28 +32,28 @@ def module(e):
             return k.lib("fit", f, *args)
 
         def near(a, b, tol):
-            return k.le(k.fabs(k.sub(a, b)), e.n(tol))
+            return k.le(k.fabs(k.sub(a, b)), builder.number(tol))
 
         def col(vec_, name, i):
             """The field `name` of element `i` of the vec `vec_` (samples)."""
-            return e.fld(k.m(vec_, "at", i), name)
+            return builder.field(k.m(vec_, "at", i), name)
 
         def nat(sp, name, i):
-            return e.fld(
-                e.mb.as_(
-                    k.m(e.fld(sp, "nodes"), "at", i),
-                    e.lower(e.fld(e.v("spline"), "node_mut")),
+            return builder.field(
+                builder.module_builder.as_(
+                    k.m(builder.field(sp, "nodes"), "at", i),
+                    builder.lower(builder.field(builder.use("spline"), "node_mut")),
                 ),
                 name,
             )
 
         def count(vec_):
-            return e.fld(vec_, "len")
+            return builder.field(vec_, "len")
 
-        out = [e.let("segs", S("segs_new")), e.let("smp", S("samples_new"))]
+        out = [builder.let("segs", S("segs_new")), builder.let("smp", S("samples_new"))]
         # fitting the quarter circle: few nodes, ends near the ends, the curve near the circle, pressure kept and the
         # speed (channel 1, computed into the track: a quarter of a 100 mm circle per second)
-        out.append(e.let("track", F("track_new")))
+        out.append(builder.let("track", F("track_new")))
         for i, (t, x, y, pr) in enumerate(RAW):
             if i == 0:
                 speed = 0
@@ -63,39 +63,39 @@ def module(e):
             if i == 0:
                 speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - t)
             out += [
-                e.let("cs", k.call("f64s_new", e.tup())),
+                builder.let("cs", k.call("f64s_new", builder.tuple())),
                 *[k.m(v("cs"), "push", k.f64(val)) for val in [pr, speed]],
                 k.m(
                     v("track"),
                     "push",
-                    e.call(
-                        e.lower(e.fld(e.v("fit"), "tsample_make")),
-                        e.rec(
-                            e.p("t", k.f64(t)),
-                            e.p("x", k.f64(x)),
-                            e.p("y", k.f64(y)),
-                            e.p("c", k.m(v("cs"), "move", e.tup())),
+                    builder.call(
+                        builder.lower(builder.field(builder.use("fit"), "tsample_make")),
+                        builder.record(
+                            builder.entry("t", k.f64(t)),
+                            builder.entry("x", k.f64(x)),
+                            builder.entry("y", k.f64(y)),
+                            builder.entry("c", k.m(v("cs"), "move", builder.tuple())),
                         ),
                     ),
                 ),
             ]
         out += [
-            e.let("fit", S("sp_new", e.n(2))),
-            F("fit_spline", v("track"), e.n(2), k.f64(0.5), v("fit")),
-            k.check(k.ge(S("sp_count", v("fit")), e.n(3))),
-            k.check(k.le(S("sp_count", v("fit")), e.n(20))),
-            k.check(near(nat(v("fit"), "x", e.n(0)), e.n(50), 1.0)),
-            k.check(near(nat(v("fit"), "y", e.n(0)), e.n(0), 1.0)),
+            builder.let("fit", S("sp_new", builder.number(2))),
+            F("fit_spline", v("track"), builder.number(2), k.f64(0.5), v("fit")),
+            k.check(k.ge(S("sp_count", v("fit")), builder.number(3))),
+            k.check(k.le(S("sp_count", v("fit")), builder.number(20))),
+            k.check(near(nat(v("fit"), "x", builder.number(0)), builder.number(50), 1.0)),
+            k.check(near(nat(v("fit"), "y", builder.number(0)), builder.number(0), 1.0)),
             S("sp_prepare", v("fit"), v("segs")),
-            k.check(near(S("sp_length", v("segs")), e.n(math.pi * 25), 2.0)),
+            k.check(near(S("sp_length", v("segs")), builder.number(math.pi * 25), 2.0)),
             S("sp_sample", v("fit"), v("segs"), k.f64(2), v("smp")),
-            e.let("worst", k.f64(0)),
+            builder.let("worst", k.f64(0)),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
                 count(v("smp")),
                 "circle",
-                e.let(
+                builder.let(
                     "off",
                     k.fabs(
                         k.sub(
@@ -105,28 +105,36 @@ def module(e):
                                 col(v("smp"), "x", v("i")),
                                 col(v("smp"), "y", v("i")),
                             ),
-                            e.n(50),
+                            builder.number(50),
                         )
                     ),
                 ),
-                k.if_(k.gt(v("off"), v("worst")), e.mb.set(v("worst"), v("off"))),
+                k.if_(k.gt(v("off"), v("worst")), builder.module_builder.set(v("worst"), v("off"))),
             ),
-            k.check(k.lt(v("worst"), e.n(0.3))),
-            e.let("mid", k.div(count(v("smp")), e.n(2))),
-            k.check(near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(0)), e.n(0.5), 0.1)),
+            k.check(k.lt(v("worst"), builder.number(0.3))),
+            builder.let("mid", k.div(count(v("smp")), builder.number(2))),
+            k.check(
+                near(sample_channel_at(k, builder, v("smp"), v("mid"), builder.number(0)), builder.number(0.5), 0.1)
+            ),
             k.check(
                 near(
-                    sample_channel_at(k, e, v("smp"), v("mid"), e.n(1)),
-                    e.n(math.pi * 25),
+                    sample_channel_at(k, builder, v("smp"), v("mid"), builder.number(1)),
+                    builder.number(math.pi * 25),
                     3.0,
                 )
             ),
-            k.check(near(track_channel_at(k, e, v("track"), e.n(50), e.n(0)), e.n(0.5), 1e-9)),
+            k.check(
+                near(
+                    track_channel_at(k, builder, v("track"), builder.number(50), builder.number(0)),
+                    builder.number(0.5),
+                    1e-9,
+                )
+            ),
         ]
         return out
 
     return wasi_test.module(
-        e,
+        builder,
         [
             ("math", math_llvm.FILE),
             ("spline", vector_spline.FILE),

@@ -14,7 +14,7 @@ model (`value(...)`) are Python values: ints, bools, floats, `bytes`, `str`, lis
 
 import itertools
 
-from ..eco_mb import p
+from ..eco_mb import entry
 
 RUST_INTS = {f"{s}{b}": ("int", s == "i", b) for s in "ui" for b in [8, 16, 32, 64]}
 
@@ -120,8 +120,8 @@ def _accepts(cons, t_):
 class Mirror:
     """One schema (`name` its label, the prefix of its emitted bindings)."""
 
-    def __init__(self, e, name, fns=None):
-        self.e = e
+    def __init__(self, builder, name, fns=None):
+        self.builder = builder
         self.name = name
         self.fns = fns or {}
         self.emitting = False
@@ -142,7 +142,7 @@ class Mirror:
         """Emits `expr` bound to a fresh name (second run), returning the name."""
         v = self.var(prefix)
         if self.emitting:
-            self.blk.append(self.e.let(v, expr))
+            self.blk.append(self.builder.let(v, expr))
         return v
 
     def stmt(self, expr):
@@ -150,28 +150,32 @@ class Mirror:
             self.blk.append(expr)
 
     def ib(self, name, *args):
-        e = self.e
-        f = e.fld(e.v("ib"), name)
+        builder = self.builder
+        f = builder.field(builder.use("ib"), name)
         if len(args) == 1:
-            return e.call(f, args[0])
-        return e.call(f, e.tup(*args))
+            return builder.call(f, args[0])
+        return builder.call(f, builder.tuple(*args))
 
     def h(self, name):
-        return self.e.v(f"{self.name}_h_{name}")
+        return self.builder.use(f"{self.name}_h_{name}")
 
     def ref(self, t_):
         """The themodel ref of a mirror type."""
-        e = self.e
-        r = lambda n, *a: e.call(e.fld(e.v("tm"), "ref", n), a[0] if a else e.tup())  # noqa: E731
+        builder = self.builder
+        r = lambda n, *a: builder.call(
+            builder.field(builder.use("tm"), "ref", n), a[0] if a else builder.tuple()
+        )  # noqa: E731
         t_ = data_of(t_)
         if t_[0] == "vec":
             return r("bytes")
         if t_[0] == "int":
-            return r("int", e.rec(p("signed", e.b(t_[1])), p("bits", e.int_of(t_[2]))))
+            return r(
+                "int", builder.record(entry("signed", builder.boolean(t_[1])), entry("bits", builder.int_of(t_[2])))
+            )
         if t_[0] == "bool":
             return r("bool")
         if t_[0] == "float":
-            return r("float", e.rec(p("bits", e.int_of(t_[1]))))
+            return r("float", builder.record(entry("bits", builder.int_of(t_[1]))))
         if t_[0] == "string":
             return r("string")
         if t_[0] == "list":
@@ -197,66 +201,86 @@ class Mirror:
         self.scopes = []
         self.blk = []
         if emitting:
-            self.blk.append(self.e.let(f"{self.name}_s", self.ib("schema", self.e.tup())))
+            self.blk.append(self.builder.let(f"{self.name}_s", self.ib("schema", self.builder.tuple())))
         return self
 
     def _emit_model(self):
-        e = self.e
+        builder = self.builder
         mv = f"{self.name}_m"
-        self.blk.append(e.let(mv, e.call(e.fld(e.v("tm"), "model", "new"), e.tup())))
+        self.blk.append(
+            builder.let(mv, builder.call(builder.field(builder.use("tm"), "model", "new"), builder.tuple()))
+        )
         for name in list(self.records) + list(self.unions):
             self.blk.append(
-                e.let(
+                builder.let(
                     f"{self.name}_h_{name}",
-                    e.call_m(e.v(mv), "declare", e.rec(p("name", e.s(name)), p("description", e.s("")))),
+                    builder.call_method(
+                        builder.use(mv),
+                        "declare",
+                        builder.record(entry("name", builder.string(name)), entry("description", builder.string(""))),
+                    ),
                 )
             )
         for name, fields in self.records.items():
-            self.blk.append(e.call_m(self.h(name), "struct", e.tup()))
+            self.blk.append(builder.call_method(self.h(name), "struct", builder.tuple()))
             for f, t_ in fields:
                 if t_ is None:
                     raise ValueError(f"{self.name}: field {name}.{f} has no type")
                 self.blk.append(
-                    e.let(
+                    builder.let(
                         f"{self.name}_f_{name}_{f}",
-                        e.call_m(
+                        builder.call_method(
                             self.h(name),
                             "field",
-                            e.rec(p("name", e.s(f)), p("description", e.s("")), p("type", self.ref(t_))),
+                            builder.record(
+                                entry("name", builder.string(f)),
+                                entry("description", builder.string("")),
+                                entry("type", self.ref(t_)),
+                            ),
                         ),
                     )
                 )
         for name, variants in self.unions.items():
-            self.blk.append(e.call_m(self.h(name), "union", e.tup()))
-            opt_ref = e.call(e.mb.types_option(), e.fld(e.v("tm"), "ref", "type"))
+            self.blk.append(builder.call_method(self.h(name), "union", builder.tuple()))
+            opt_ref = builder.call(
+                builder.module_builder.types_option(), builder.field(builder.use("tm"), "ref", "type")
+            )
             for vname, t_ in variants:
-                payload = e.call_m(opt_ref, "none", e.tup()) if t_ is None else e.call_m(opt_ref, "some", self.ref(t_))
+                payload = (
+                    builder.call_method(opt_ref, "none", builder.tuple())
+                    if t_ is None
+                    else builder.call_method(opt_ref, "some", self.ref(t_))
+                )
                 self.blk.append(
-                    e.let(
+                    builder.let(
                         f"{self.name}_v_{name}_{vname}",
-                        e.call_m(
+                        builder.call_method(
                             self.h(name),
                             "variant",
-                            e.rec(p("name", e.s(vname)), p("description", e.s("")), p("payload", payload)),
+                            builder.record(
+                                entry("name", builder.string(vname)),
+                                entry("description", builder.string("")),
+                                entry("payload", payload),
+                            ),
                         ),
                     )
                 )
-        self.blk.append(e.call_m(e.v(mv), "finish", e.tup()))
+        self.blk.append(builder.call_method(builder.use(mv), "finish", builder.tuple()))
 
     # --- the crate's API ---
 
     def scope(self, id_, prefix="", read=True, write=True):
-        e = self.e
+        builder = self.builder
         v = self.let(
             "sc",
             self.ib(
                 "scope",
-                e.rec(
-                    p("schema", e.v(f"{self.name}_s")),
-                    p("id", e.s(id_)),
-                    p("prefix", e.s(prefix)),
-                    p("read", e.b(read)),
-                    p("write", e.b(write)),
+                builder.record(
+                    entry("schema", builder.use(f"{self.name}_s")),
+                    entry("id", builder.string(id_)),
+                    entry("prefix", builder.string(prefix)),
+                    entry("read", builder.boolean(read)),
+                    entry("write", builder.boolean(write)),
                 ),
             ),
         )
@@ -265,8 +289,14 @@ class Mirror:
         return s
 
     def procedure(self, id_):
-        e = self.e
-        v = self.let("pr", self.ib("procedure", e.rec(p("schema", e.v(f"{self.name}_s")), p("id", e.s(id_)))))
+        builder = self.builder
+        v = self.let(
+            "pr",
+            self.ib(
+                "procedure",
+                builder.record(entry("schema", builder.use(f"{self.name}_s")), entry("id", builder.string(id_))),
+            ),
+        )
         return Scope(self, v, procedure=True)
 
     def connect(self, a, b):
@@ -302,7 +332,7 @@ class Mirror:
 
 
 def _pf(m, var, field):
-    return lambda: m.e.fld(m.e.v(var), field)
+    return lambda: m.builder.field(m.builder.use(var), field)
 
 
 class Node:
@@ -325,12 +355,14 @@ class Custom(Node):
         return self._output
 
     def _add(self, fn_name, name, type_=None):
-        m, e = self.m, self.m.e
-        args = [p("node", e.fld(e.v(self.var), "node")), p("name", e.s(name))]
+        m, builder = self.m, self.m.builder
+        args = [entry("node", builder.field(builder.use(self.var), "node")), entry("name", builder.string(name))]
         if type_ is not None:
-            args.append(p("type", m.ref(type_)))
-        v = m.let("in", m.ib(fn_name, e.rec(*args)))
-        port = Port(m, lambda: e.v(v), True, ("any",) if type_ is None else ("exact", type_), name=f"{self.var}.{name}")
+            args.append(entry("type", m.ref(type_)))
+        v = m.let("in", m.ib(fn_name, builder.record(*args)))
+        port = Port(
+            m, lambda: builder.use(v), True, ("any",) if type_ is None else ("exact", type_), name=f"{self.var}.{name}"
+        )
         self.inputs.append(port)
         return port
 
@@ -356,18 +388,19 @@ class Obj(Node):
         return self._output
 
     def field(self, name):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         if m.emitting:
             v = m.let(
                 "fp",
                 m.ib(
                     "field",
-                    e.rec(
-                        p("obj", e.fld(e.v(self.var), "node")), p("field", e.v(f"{m.name}_f_{self.type_name}_{name}"))
+                    builder.record(
+                        entry("obj", builder.field(builder.use(self.var), "node")),
+                        entry("field", builder.use(f"{m.name}_f_{self.type_name}_{name}")),
                     ),
                 ),
             )
-            port = Port(m, lambda: e.v(v), True, name=f"{self.var}.{name}")
+            port = Port(m, lambda: builder.use(v), True, name=f"{self.var}.{name}")
             known = dict(m.records[self.type_name])[name]
             port.net.type = known
         else:
@@ -399,16 +432,18 @@ class Enum(Node):
         return tag_value(self.m, value)
 
     def variant(self, id_, name, tag):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         v = m.let(
             "vs",
             m.ib(
                 "variant",
-                e.rec(
-                    p("enum_", e.fld(e.v(self.var), "node")),
-                    p("id", e.s(id_)),
-                    p("variant", e.v(f"{m.name}_v_{self.type_name}_{name}") if m.emitting else e.tup()),
-                    p("tag", self._tag_value(tag)),
+                builder.record(
+                    entry("enum_", builder.field(builder.use(self.var), "node")),
+                    entry("id", builder.string(id_)),
+                    entry(
+                        "variant", builder.use(f"{m.name}_v_{self.type_name}_{name}") if m.emitting else builder.tuple()
+                    ),
+                    entry("tag", self._tag_value(tag)),
                 ),
             ),
         )
@@ -417,34 +452,38 @@ class Enum(Node):
         return s
 
     def variant_unit(self, name, tag):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         m.stmt(
             m.ib(
                 "variant_unit",
-                e.rec(
-                    p("enum_", e.fld(e.v(self.var), "node")),
-                    p("variant", e.v(f"{m.name}_v_{self.type_name}_{name}") if m.emitting else e.tup()),
-                    p("tag", self._tag_value(tag)),
+                builder.record(
+                    entry("enum_", builder.field(builder.use(self.var), "node")),
+                    entry(
+                        "variant", builder.use(f"{m.name}_v_{self.type_name}_{name}") if m.emitting else builder.tuple()
+                    ),
+                    entry("tag", self._tag_value(tag)),
                 ),
             )
         )
         self.variants.append((name, None))
 
     def default(self, id_, name):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         tt = self._tag.type()
         v = m.let(
             "dv",
             m.ib(
                 "default",
-                e.rec(
-                    p("enum_", e.fld(e.v(self.var), "node")),
-                    p("id", e.s(id_)),
-                    p("variant", e.v(f"{m.name}_v_{self.type_name}_{name}") if m.emitting else e.tup()),
+                builder.record(
+                    entry("enum_", builder.field(builder.use(self.var), "node")),
+                    entry("id", builder.string(id_)),
+                    entry(
+                        "variant", builder.use(f"{m.name}_v_{self.type_name}_{name}") if m.emitting else builder.tuple()
+                    ),
                 ),
             ),
         )
-        s = Scope(m, f"{v}__scope", parent=self.scope, expr=lambda: e.fld(e.v(v), "scope"))
+        s = Scope(m, f"{v}__scope", parent=self.scope, expr=lambda: builder.field(builder.use(v), "scope"))
         dummy = Port(m, _pf(m, v, "tag"), False, type_=tt, name=f"{v}.tag")
         self.default_ = (name, s)
         return s, Custom1(dummy)
@@ -467,16 +506,18 @@ class Custom1:
 
 
 def tag_value(m, value):
-    e = m.e
+    builder = m.builder
     if isinstance(value, bool):
-        return m.ib("tag_bool", e.b(value))
+        return m.ib("tag_bool", builder.boolean(value))
     if isinstance(value, int):
-        return m.ib("tag_int", e.mb.as_(e.n(value), e.mb.types_long()))
+        return m.ib("tag_int", builder.module_builder.as_(builder.number(value), builder.module_builder.types_long()))
     if isinstance(value, str):
-        return m.ib("tag_str", e.s(value))
+        return m.ib("tag_str", builder.string(value))
     if isinstance(value, (bytes, bytearray)):
-        ub = e.mb.builtin("types", "ubyte")
-        return m.ib("tag_bytes", e.list_new(ub, *[e.mb.as_(e.n(b), ub) for b in value]))
+        ub = builder.module_builder.builtin("types", "ubyte")
+        return m.ib(
+            "tag_bytes", builder.list_new(ub, *[builder.module_builder.as_(builder.number(b), ub) for b in value])
+        )
     raise ValueError(value)
 
 
@@ -490,7 +531,7 @@ class Scope:
         self._expr = expr
 
     def expr(self):
-        return self._expr() if self._expr is not None else self.m.e.v(self.var)
+        return self._expr() if self._expr is not None else self.m.builder.use(self.var)
 
     def root_type(self):
         return None if self.root is None else self.root.type()
@@ -499,18 +540,34 @@ class Scope:
         return Serial(self)
 
     def _sid(self, id_, *more):
-        e = self.m.e
-        return e.rec(p("scope", self.expr()), p("id", e.s(id_)), *more)
+        builder = self.m.builder
+        return builder.record(entry("scope", self.expr()), entry("id", builder.string(id_)), *more)
 
     def param(self, name, type_text):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         t_ = rust_type(type_text)
-        v = m.let("pa", m.ib("param", e.rec(p("scope", self.expr()), p("name", e.s(name)), p("type", m.ref(t_)))))
-        return Port(m, lambda: e.v(v), False, type_=t_, name=f"param {name}")
+        v = m.let(
+            "pa",
+            m.ib(
+                "param",
+                builder.record(
+                    entry("scope", self.expr()), entry("name", builder.string(name)), entry("type", m.ref(t_))
+                ),
+            ),
+        )
+        return Port(m, lambda: builder.use(v), False, type_=t_, name=f"param {name}")
 
     def int(self, id_, endian, signed):
-        m, e = self.m, self.m.e
-        v = m.let("int", m.ib("int", self._sid(id_, p("big", e.b(endian == "big")), p("signed", e.b(signed)))))
+        m, builder = self.m, self.m.builder
+        v = m.let(
+            "int",
+            m.ib(
+                "int",
+                self._sid(
+                    id_, entry("big", builder.boolean(endian == "big")), entry("signed", builder.boolean(signed))
+                ),
+            ),
+        )
         n = Node(m, v)
         inp = n.port("input", True, ("bytes_or_bits",))
 
@@ -529,7 +586,9 @@ class Scope:
     def _named(self, fn_name, id_, type_name):
         """A node of `fn_name` over the model type `type_name` (its handle once emitting)."""
         m = self.m
-        return m.let(fn_name, m.ib(fn_name, self._sid(id_, p("type", m.h(type_name) if m.emitting else m.e.tup()))))
+        return m.let(
+            fn_name, m.ib(fn_name, self._sid(id_, entry("type", m.h(type_name) if m.emitting else m.builder.tuple())))
+        )
 
     def object(self, id_, type_name):
         m = self.m
@@ -538,18 +597,18 @@ class Scope:
         return o
 
     def rust_root(self, port):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         root_in = Port(m, lambda: None, True, name=f"{self.var} root")
         # the root node's input takes the port's type (as `root` connects them)
         root_in.net = port.net
         port.net.ports.append(root_in)
         self.root = port
-        m.stmt(m.ib("root", e.rec(p("scope", self.expr()), p("port", port.expr()))))
+        m.stmt(m.ib("root", builder.record(entry("scope", self.expr()), entry("port", port.expr()))))
 
     def _typed_custom(self, fn_name, id_, type_text, fns, context_only=False):
         """A custom-like node of `fn_name` over the Rust type `type_text`, its functions `fns` ((field, name))."""
         m = self.m
-        fields = [p("type", m.ref(rust_type(type_text)))] + [p(f, m.fn(name)) for f, name in fns]
+        fields = [entry("type", m.ref(rust_type(type_text)))] + [entry(f, m.fn(name)) for f, name in fns]
         v = m.let(fn_name, m.ib(fn_name, self._sid(id_, *fields)))
         return Custom(m, v, rust_type(type_text), context_only=context_only)
 
@@ -561,21 +620,21 @@ class Scope:
 
     def check(self, id_, code):
         m = self.m
-        v = m.let("ch", m.ib("check", self._sid(id_, p("code", m.fn(code)))))
+        v = m.let("ch", m.ib("check", self._sid(id_, entry("code", m.fn(code)))))
         return Custom(m, v)
 
     def computed(self, id_, check, compute):
         m = self.m
-        v = m.let("cm", m.ib("computed", self._sid(id_, p("check", m.fn(check)), p("compute", m.fn(compute)))))
+        v = m.let("cm", m.ib("computed", self._sid(id_, entry("check", m.fn(check)), entry("compute", m.fn(compute)))))
         return Custom(m, v)
 
     def assert_eq(self, id_, a, b):
         m = self.m
-        m.let("ae", m.ib("assert_eq", self._sid(id_, p("a", a.expr()), p("b", b.expr()))))
+        m.let("ae", m.ib("assert_eq", self._sid(id_, entry("a", a.expr()), entry("b", b.expr()))))
 
     def _over(self, fn_name, id_, serial, out_type, *more):
         m = self.m
-        v = m.let(fn_name, m.ib(fn_name, self._sid(id_, p("serial", serial.expr()), *more)))
+        v = m.let(fn_name, m.ib(fn_name, self._sid(id_, entry("serial", serial.expr()), *more)))
         inp = Port(m, lambda: None, True)
         m_connect_types(serial, inp)
         return Custom1(Node(m, v).port("output", False, type_=out_type))
@@ -587,14 +646,16 @@ class Scope:
         t_ = serial.type()
         if t_ not in (("bytes", 4), ("bytes", 8)):
             raise ValueError(f"float over {t_}")
-        return self._over("float", id_, serial, ("float", t_[1] * 8), p("big", self.m.e.b(endian == "big")))
+        return self._over(
+            "float", id_, serial, ("float", t_[1] * 8), entry("big", self.m.builder.boolean(endian == "big"))
+        )
 
     def string_utf8(self, id_, serial):
         return self._over("string_utf8", id_, serial, ("string",))
 
     def const_(self, id_, serial, value):
         m = self.m
-        m.let("co", m.ib("const_", self._sid(id_, p("serial", serial.expr()), p("value", tag_value(m, value)))))
+        m.let("co", m.ib("const_", self._sid(id_, entry("serial", serial.expr()), entry("value", tag_value(m, value)))))
         m_connect_types(serial, Port(m, lambda: None, True))
 
 
@@ -624,45 +685,50 @@ class Range:
         return ("bits", nbytes * 8 + bits)
 
     def port(self):
-        m, e = self.m, self.m.e
-        v = m.let("rp", m.ib("range_port", e.v(self.var)))
-        return Port(m, lambda: e.v(v), False, type_=("bytes", self.n), name=f"{self.var}.port")
+        m, builder = self.m, self.m.builder
+        v = m.let("rp", m.ib("range_port", builder.use(self.var)))
+        return Port(m, lambda: builder.use(v), False, type_=("bytes", self.n), name=f"{self.var}.port")
 
     def msb_first(self):
-        m, e = self.m, self.m.e
-        v = m.let("rm", m.ib("range_msb_first", e.v(self.var)))
+        m, builder = self.m, self.m.builder
+        v = m.let("rm", m.ib("range_msb_first", builder.use(self.var)))
         return Range(self.scope, v, self.n, [self.cursor[0]], True)
 
     def sub(self, nbytes, bits):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         start = self.cursor[0]
         self.cursor[0] += nbytes * 8 + bits
         v = m.let(
             "rs",
             m.ib(
-                "range_sub", e.rec(p("range", e.v(self.var)), p("bytes", e.int_of(nbytes)), p("bits", e.int_of(bits)))
+                "range_sub",
+                builder.record(
+                    entry("range", builder.use(self.var)),
+                    entry("bytes", builder.int_of(nbytes)),
+                    entry("bits", builder.int_of(bits)),
+                ),
             ),
         )
-        return Port(m, lambda: e.v(v), False, type_=self._sub_type(start, nbytes, bits), name=f"{self.var}.sub")
+        return Port(m, lambda: builder.use(v), False, type_=self._sub_type(start, nbytes, bits), name=f"{self.var}.sub")
 
     def sub_at(self, start_bytes, start_bits, nbytes, bits):
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         v = m.let(
             "ra",
             m.ib(
                 "range_sub_at",
-                e.rec(
-                    p("range", e.v(self.var)),
-                    p("start_bytes", e.int_of(start_bytes)),
-                    p("start_bits", e.int_of(start_bits)),
-                    p("bytes", e.int_of(nbytes)),
-                    p("bits", e.int_of(bits)),
+                builder.record(
+                    entry("range", builder.use(self.var)),
+                    entry("start_bytes", builder.int_of(start_bytes)),
+                    entry("start_bits", builder.int_of(start_bits)),
+                    entry("bytes", builder.int_of(nbytes)),
+                    entry("bits", builder.int_of(bits)),
                 ),
             ),
         )
         return Port(
             m,
-            lambda: e.v(v),
+            lambda: builder.use(v),
             False,
             type_=self._sub_type(start_bytes * 8 + start_bits, nbytes, bits),
             name=f"{self.var}.sub_at",
@@ -683,12 +749,19 @@ class Serial:
 
     def fixed_range(self, id_, n):
         m = self.m
-        v = m.let("fr", m.ib("fixed_range", self._sid(id_, p("bytes", m.e.int_of(n)))))
+        v = m.let("fr", m.ib("fixed_range", self._sid(id_, entry("bytes", m.builder.int_of(n)))))
         return Range(self.scope, v, n)
 
     def align(self, id_, shift, alignment):
         m = self.m
-        m.stmt(m.ib("align", self._sid(id_, p("shift", m.e.int_of(shift)), p("alignment", m.e.int_of(alignment)))))
+        m.stmt(
+            m.ib(
+                "align",
+                self._sid(
+                    id_, entry("shift", m.builder.int_of(shift)), entry("alignment", m.builder.int_of(alignment))
+                ),
+            )
+        )
 
     def _bytes_node(self, fn_name, id_, *more, with_len=False):
         m = self.m
@@ -705,10 +778,15 @@ class Serial:
         return self._bytes_node("dynamic_bytes", id_, with_len=True)
 
     def delimited_bytes(self, id_, delimiter):
-        e = self.m.e
-        ub = e.mb.builtin("types", "ubyte")
+        builder = self.m.builder
+        ub = builder.module_builder.builtin("types", "ubyte")
         return self._bytes_node(
-            "delimited_bytes", id_, p("delimiter", e.list_new(ub, *[e.mb.as_(e.n(b), ub) for b in delimiter]))
+            "delimited_bytes",
+            id_,
+            entry(
+                "delimiter",
+                builder.list_new(ub, *[builder.module_builder.as_(builder.number(b), ub) for b in delimiter]),
+            ),
         )
 
     def remaining_bytes(self, id_):
@@ -716,7 +794,7 @@ class Serial:
 
     def varint(self, id_, zigzag):
         m = self.m
-        v = m.let("vi", m.ib("varint", self._sid(id_, p("zigzag", m.e.b(zigzag)))))
+        v = m.let("vi", m.ib("varint", self._sid(id_, entry("zigzag", m.builder.boolean(zigzag)))))
         n = Node(m, v)
         out = n.port("output", False, type_=("int", zigzag, 64))
         n.output = lambda: out
@@ -725,10 +803,10 @@ class Serial:
     def _nested(self, fn_name, id_, ports, out_wrap, *more):
         """A nesting node: `ports` (name, input, cons, type) of its record; the element scope; `out_wrap(t)` the
         output type over the element root's type."""
-        m, e = self.m, self.m.e
+        m, builder = self.m, self.m.builder
         v = m.let(fn_name, m.ib(fn_name, self._sid(id_, *more)))
         n = Node(m, v)
-        el = Scope(m, f"{v}__el", parent=self.scope, expr=lambda: e.fld(e.v(v), "element"))
+        el = Scope(m, f"{v}__el", parent=self.scope, expr=lambda: builder.field(builder.use(v), "element"))
 
         def out_type():
             rt = el.root_type()
@@ -746,7 +824,7 @@ class Serial:
 
     def fixed_array(self, id_, count):
         return self._nested(
-            "fixed_array", id_, [], lambda t_: ("list", data_of(t_)), p("count", self.m.e.int_of(count))
+            "fixed_array", id_, [], lambda t_: ("list", data_of(t_)), entry("count", self.m.builder.int_of(count))
         )
 
     def remaining_array(self, id_):
@@ -767,15 +845,21 @@ class Serial:
         return self._nested("at_end", id_, [("pos", True, ("any_int",), None)], lambda t_: t_)
 
     def scan_back(self, id_, signature, max_distance):
-        e = self.m.e
-        ub = e.mb.builtin("types", "ubyte")
+        builder = self.m.builder
+        ub = builder.module_builder.builtin("types", "ubyte")
         return self._nested(
             "scan_back",
             id_,
             [],
             lambda t_: t_,
-            p("signature", e.list_new(ub, *[e.mb.as_(e.n(b), ub) for b in signature])),
-            p("max_distance", e.mb.as_(e.n(max_distance), e.mb.types_long())),
+            entry(
+                "signature",
+                builder.list_new(ub, *[builder.module_builder.as_(builder.number(b), ub) for b in signature]),
+            ),
+            entry(
+                "max_distance",
+                builder.module_builder.as_(builder.number(max_distance), builder.module_builder.types_long()),
+            ),
         )
 
     def option(self, id_):
@@ -793,15 +877,23 @@ class Serial:
         return en
 
     def call(self, id_, procedure):
-        m, e = self.m, self.m.e
-        v = m.let("ca", m.ib("call", self._sid(id_, p("procedure", procedure.expr()))))
+        m, builder = self.m, self.m.builder
+        v = m.let("ca", m.ib("call", self._sid(id_, entry("procedure", procedure.expr()))))
         n = Node(m, v)
         out = n.port("output", False, derive=procedure.root_type)
         n.output = lambda: out
 
         def param(name, type_=None):
-            pv = m.let("cp", m.ib("call_param", e.rec(p("call", e.fld(e.v(v), "node")), p("name", e.s(name)))))
-            return Port(m, lambda: e.v(pv), True, name=f"{v}.{name}")
+            pv = m.let(
+                "cp",
+                m.ib(
+                    "call_param",
+                    builder.record(
+                        entry("call", builder.field(builder.use(v), "node")), entry("name", builder.string(name))
+                    ),
+                ),
+            )
+            return Port(m, lambda: builder.use(pv), True, name=f"{v}.{name}")
 
         n.param = param
         return n
@@ -812,33 +904,33 @@ class Serial:
 
 def type_expr(m, k, t_):
     """The target type of a mirror type in the test module (`k` the staged setup's record: `t_<Name>`)."""
-    e = m.e
+    builder = m.builder
     t_ = data_of(t_)
     names = {(s, b): ("" if not s else "") for s in [True, False] for b in [8]}
     del names
     if t_[0] == "int":
         base = {8: "byte", 16: "short", 32: "int", 64: "long"}[t_[2]]
-        return e.mb.builtin("types", base if t_[1] else "u" + base)
+        return builder.module_builder.builtin("types", base if t_[1] else "u" + base)
     if t_[0] == "vec":
-        return e.list_type(e.mb.builtin("types", "ubyte"))
+        return builder.list_type(builder.module_builder.builtin("types", "ubyte"))
     if t_[0] == "bool":
-        return e.mb.types_bool()
+        return builder.module_builder.types_bool()
     if t_[0] == "float":
-        return e.types_float() if t_[1] == 32 else e.types_double()
+        return builder.types_float() if t_[1] == 32 else builder.types_double()
     if t_[0] == "string":
-        return e.mb.types_string()
+        return builder.module_builder.types_string()
     if t_[0] == "list":
-        return e.list_type(type_expr(m, k, t_[1]))
+        return builder.list_type(type_expr(m, k, t_[1]))
     if t_[0] == "option":
-        return e.call(e.mb.types_option(), type_expr(m, k, t_[1]))
+        return builder.call(builder.module_builder.types_option(), type_expr(m, k, t_[1]))
     if t_[0] == "named":
-        return e.fld(k, f"{m.name}_t_{t_[1]}")
+        return builder.field(k, f"{m.name}_t_{t_[1]}")
     raise ValueError(t_)
 
 
 def value(m, k, t_, v):
     """A value of the mirror type `t_` in the test module."""
-    e = m.e
+    builder = m.builder
     t_ = data_of(t_)
     if t_[0] == "named":
         name = t_[1]
@@ -848,50 +940,51 @@ def value(m, k, t_, v):
             fields = dict(m.records[name])
             if set(fields) != set(v.fields):
                 raise ValueError(f"{name}: fields {sorted(fields)} vs {sorted(v.fields)}")
-            return e.mb.as_(
-                e.rec(*[p(f, value(m, k, ft, v.fields[f])) for f, ft in m.records[name]]), type_expr(m, k, t_)
+            return builder.module_builder.as_(
+                builder.record(*[entry(f, value(m, k, ft, v.fields[f])) for f, ft in m.records[name]]),
+                type_expr(m, k, t_),
             )
         variants = dict(m.unions[name])
         if not isinstance(v, Var) or v.union != name:
             raise ValueError(f"{name} variant expected, got {v}")
         pt = variants[v.variant]
-        payload = e.tup() if pt is None else value(m, k, pt, v.payload)
-        return e.call(
-            e.fld(e.v("tmd"), "make"),
-            e.tup(e.fld(k, "g_" + m.name), e.fld(k, f"{m.name}_v_{name}_{v.variant}"), payload),
+        payload = builder.tuple() if pt is None else value(m, k, pt, v.payload)
+        return builder.call(
+            builder.field(builder.use("tmd"), "make"),
+            builder.tuple(builder.field(k, "g_" + m.name), builder.field(k, f"{m.name}_v_{name}_{v.variant}"), payload),
         )
     if t_[0] == "int":
-        return e.mb.as_(e.n(v), type_expr(m, k, t_))
+        return builder.module_builder.as_(builder.number(v), type_expr(m, k, t_))
     if t_[0] == "vec":
-        ub = e.mb.builtin("types", "ubyte")
-        return e.list_new(ub, *[e.mb.as_(e.n(b), ub) for b in v])
+        ub = builder.module_builder.builtin("types", "ubyte")
+        return builder.list_new(ub, *[builder.module_builder.as_(builder.number(b), ub) for b in v])
     if t_[0] == "bool":
-        return e.mb.as_(e.b(v), e.mb.types_bool())
+        return builder.module_builder.as_(builder.boolean(v), builder.module_builder.types_bool())
     if t_[0] == "float":
-        return e.mb.as_(e.n(v), type_expr(m, k, t_))
+        return builder.module_builder.as_(builder.number(v), type_expr(m, k, t_))
     if t_[0] == "string":
-        return e.s(v)
+        return builder.string(v)
     if t_[0] == "list":
-        return e.list_new(type_expr(m, k, t_[1]), *[value(m, k, t_[1], x) for x in v])
+        return builder.list_new(type_expr(m, k, t_[1]), *[value(m, k, t_[1], x) for x in v])
     if t_[0] == "option":
-        ot = e.call(e.mb.types_option(), type_expr(m, k, t_[1]))
+        ot = builder.call(builder.module_builder.types_option(), type_expr(m, k, t_[1]))
         if v is None:
-            return e.call_m(ot, "none", e.tup())
-        return e.call_m(ot, "some", value(m, k, t_[1], v.value))
+            return builder.call_method(ot, "none", builder.tuple())
+        return builder.call_method(ot, "some", value(m, k, t_[1], v.value))
     raise ValueError(t_)
 
 
 def exports(m):
     """The setup record's entries for a mirror schema: its types and variant handles (and its graph and codec, bound
     by the caller as `g_<name>`/`c_<name>`)."""
-    e = m.e
+    builder = m.builder
     out = []
     for name in m.records:
-        out.append(p(f"{m.name}_t_{name}", e.call_m(e.v("g_" + m.name), "type", m.h(name))))
+        out.append(entry(f"{m.name}_t_{name}", builder.call_method(builder.use("g_" + m.name), "type", m.h(name))))
     for name, variants in m.unions.items():
-        out.append(p(f"{m.name}_t_{name}", e.call_m(e.v("g_" + m.name), "type", m.h(name))))
+        out.append(entry(f"{m.name}_t_{name}", builder.call_method(builder.use("g_" + m.name), "type", m.h(name))))
         for vname, _ in variants:
-            out.append(p(f"{m.name}_v_{name}_{vname}", e.v(f"{m.name}_v_{name}_{vname}")))
+            out.append(entry(f"{m.name}_v_{name}_{vname}", builder.use(f"{m.name}_v_{name}_{vname}")))
     return out
 
 

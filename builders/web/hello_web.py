@@ -10,113 +10,119 @@ TAG = "h1"
 MESSAGE = "Hello world"
 
 
-def _len(e, s):
-    return e.n(len(s.encode()))
+def _len(builder, s):
+    return builder.number(len(s.encode()))
 
 
-def _some(e, opt, value):
-    return e.call(e.lower(e.fld(e.v(opt), "some")), value)
+def _some(builder, opt, value):
+    return builder.call(builder.lower(builder.field(builder.use(opt), "some")), value)
 
 
-def _none(e, opt):
-    return e.call(e.lower(e.fld(e.v(opt), "none")), e.tup())
+def _none(builder, opt):
+    return builder.call(builder.lower(builder.field(builder.use(opt), "none")), builder.tuple())
 
 
-def _hook(e, kind, iface, member):
-    return e.call(
-        e.fld(e.v("webidl"), kind),
-        e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))),
+def _hook(builder, kind, iface, member):
+    return builder.call(
+        builder.field(builder.use("webidl"), kind),
+        builder.record(builder.entry("iface", builder.string(iface)), builder.entry("member", builder.string(member))),
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
+    k = Kit(builder)
     k.bind(top)
-    top.append(e.let("target", e.v("llvm")))
-    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+    top.append(builder.let("target", builder.use("llvm")))
+    top.append(builder.let("m", builder.call(k.llvm("new"), builder.tuple())))
     for name, text in [("tag", TAG), ("text", MESSAGE)]:
         k.text(top, name, text)
     top.append(
-        e.let(
+        builder.let(
             "start_fn_t",
-            e.call(
-                e.fld(e.v("target"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            builder.call(
+                builder.field(builder.use("target"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_void"))),
             ),
         )
     )
-    top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(platform_let(e))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    top.append(platform_let(builder))
+    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     # the option of a hook's optional text argument
     top.append(
-        e.let(
+        builder.let(
             "opt_bytes",
-            e.call(e.fld(e.v("option"), "type"), e.fld(e.v("webidl"), "bytes_t")),
+            builder.call(builder.field(builder.use("option"), "type"), builder.field(builder.use("webidl"), "bytes_t")),
         )
     )
-    top.append(e.let("document", _hook(e, "get", "Window", "document")))
-    top.append(e.let("create", _hook(e, "op", "Document", "createElement")))
-    top.append(e.let("set_text", _hook(e, "set", "Node", "textContent")))
-    top.append(e.let("body", _hook(e, "get", "Document", "body")))
-    top.append(e.let("append", _hook(e, "op", "Node", "appendChild")))
+    top.append(builder.let("document", _hook(builder, "get", "Window", "document")))
+    top.append(builder.let("create", _hook(builder, "op", "Document", "createElement")))
+    top.append(builder.let("set_text", _hook(builder, "set", "Node", "textContent")))
+    top.append(builder.let("body", _hook(builder, "get", "Document", "body")))
+    top.append(builder.let("append", _hook(builder, "op", "Node", "appendChild")))
     top.append(
-        e.let(
+        builder.let(
             "start",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("start_fn_t")),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("m")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("start_fn_t")),
+                    builder.entry(
                         "body",
-                        e.stage(
-                            e.seq(
-                                e.let(
+                        builder.stage(
+                            builder.sequence(
+                                builder.let(
                                     "win",
-                                    e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup()),
+                                    builder.call(
+                                        builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple()
+                                    ),
                                 ),
-                                e.let("doc", e.call(e.lower(e.v("document")), e.v("win"))),
-                                e.let(
+                                builder.let(
+                                    "doc", builder.call(builder.lower(builder.use("document")), builder.use("win"))
+                                ),
+                                builder.let(
                                     "h1",
-                                    e.call(
-                                        e.lower(e.v("create")),
-                                        e.tup(
-                                            e.v("doc"),
+                                    builder.call(
+                                        builder.lower(builder.use("create")),
+                                        builder.tuple(
+                                            builder.use("doc"),
                                             k.cstr("tag"),
-                                            _len(e, TAG),
-                                            _none(e, "opt_bytes"),
+                                            _len(builder, TAG),
+                                            _none(builder, "opt_bytes"),
                                         ),
                                     ),
                                 ),
-                                e.call(
-                                    e.lower(e.v("set_text")),
-                                    e.tup(
-                                        e.v("h1"),
+                                builder.call(
+                                    builder.lower(builder.use("set_text")),
+                                    builder.tuple(
+                                        builder.use("h1"),
                                         _some(
-                                            e,
+                                            builder,
                                             "opt_bytes",
-                                            e.tup(k.cstr("text"), _len(e, MESSAGE)),
+                                            builder.tuple(k.cstr("text"), _len(builder, MESSAGE)),
                                         ),
                                     ),
                                 ),
                                 # `Document.body` is nullable: its option is matched (a document without one traps).
-                                e.match_of(
-                                    e.call(e.lower(e.v("body")), e.v("doc")),
+                                builder.match_of(
+                                    builder.call(builder.lower(builder.use("body")), builder.use("doc")),
                                     "b",
                                     None,
-                                    e.p(
+                                    builder.entry(
                                         "some",
-                                        e.call(
-                                            e.lower(e.v("append")),
-                                            e.tup(e.v("b"), e.v("h1")),
+                                        builder.call(
+                                            builder.lower(builder.use("append")),
+                                            builder.tuple(builder.use("b"), builder.use("h1")),
                                         ),
                                     ),
-                                    e.p(
+                                    builder.entry(
                                         "none",
-                                        e.call(e.lower(e.fld(e.v("target"), "trap")), e.tup()),
+                                        builder.call(
+                                            builder.lower(builder.field(builder.use("target"), "trap")), builder.tuple()
+                                        ),
                                     ),
                                 ),
                             )
@@ -126,5 +132,5 @@ def module(e):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("m")))
     return top

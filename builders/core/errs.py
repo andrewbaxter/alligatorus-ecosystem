@@ -11,27 +11,27 @@ as `eresult(T).errs(c)`; `target_mb.deferred`/`deferred_m` bind independent resu
 throws them (its top level declares `list(expr_err)`).
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
-    a,
-    and_b,
-    asp_iface,
+    argument,
+    and_bool,
+    aspect_interface,
     body,
     cast_value,
     const_eval_in,
-    const_fn,
-    cve_has,
-    cve_t,
-    cve_type,
-    err_cve,
-    errs_t,
-    fn_def,
-    fn_impl,
+    const_function,
+    code_value_has_value,
+    code_value_type,
+    code_value_value_type,
+    error_code_value,
+    errors_type,
+    function_definition,
+    function_implementation,
     loc,
-    lookup,
-    ret_m,
+    aspect_lookup,
+    return_method,
     tuple_parts,
-    unwrap_cve_m,
+    unwrap_code_value_method,
     xx,
 )
 from . import values
@@ -41,108 +41,132 @@ FILE = "errs.atz"
 TARGET = "errs"
 
 
-def _ok_type(e, name, rt):
+def _ok_type(builder, name, rt):
     """The `ok` variant's type of the eresult type `rt` (statements binding it to `okt`, leaving the const function
     with an error when `rt` is no eresult)."""
-    union_t = asp_iface(e, "union")
-    variant_key = e.mb.types_constkey()
+    union_t = aspect_interface(builder, "union")
+    variant_key = builder.module_builder.types_constkey()
 
     def key_is(i, name):
-        return e.eq(
-            e.fld(e.call_m(e.v("vs"), "get", e.int_of(i)), "key"),
-            e.mb.as_(e.s(name), variant_key),
+        return builder.equal(
+            builder.field(builder.call_method(builder.use("vs"), "get", builder.int_of(i)), "key"),
+            builder.module_builder.as_(builder.string(name), variant_key),
         )
 
     return [
-        e.let("uk", lookup(e, xx(e), rt, union_t)),
-        e.if_only(
-            e.not_(e.fld(e.v("uk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), name + ": the result is not an eresult")),
+        builder.let("uk", aspect_lookup(builder, xx(builder), rt, union_t)),
+        builder.if_only(
+            builder.not_(builder.field(builder.use("uk"), "is_some")),
+            return_method(builder, error_code_value(builder, loc(builder), name + ": the result is not an eresult")),
         ),
-        e.let("vs", e.pipe(e.fld(e.v("uk"), "value"), e.fld(union_t, "variants"), e.tup())),
-        e.if_only(
-            e.not_(
-                and_b(
-                    e,
-                    e.eq(e.fld(e.v("vs"), "len"), e.int_of(3)),
-                    and_b(e, key_is(0, "ok"), and_b(e, key_is(1, "errs"), key_is(2, "mixed"))),
+        builder.let(
+            "vs",
+            builder.pipe(
+                builder.field(builder.use("uk"), "value"), builder.field(union_t, "variants"), builder.tuple()
+            ),
+        ),
+        builder.if_only(
+            builder.not_(
+                and_bool(
+                    builder,
+                    builder.equal(builder.field(builder.use("vs"), "len"), builder.int_of(3)),
+                    and_bool(builder, key_is(0, "ok"), and_bool(builder, key_is(1, "errs"), key_is(2, "mixed"))),
                 )
             ),
-            ret_m(e, err_cve(e, loc(e), name + ": the result is not an eresult")),
+            return_method(builder, error_code_value(builder, loc(builder), name + ": the result is not an eresult")),
         ),
-        e.let("okt", e.fld(e.call_m(e.v("vs"), "get", e.int_of(0)), "type")),
+        builder.let("okt", builder.field(builder.call_method(builder.use("vs"), "get", builder.int_of(0)), "type")),
     ]
 
 
-def _pair_arg(e, name):
+def _pair_arg(builder, name):
     """Statements reading the const function `name`'s argument `(collector, result)`: `ccv` the collector, `rcv` the
     result, `rt` its eresult type and `okt` the `ok` type, leaving with the parts' errors together."""
     return [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), name + ": argument has no value")),
+        builder.let("argv", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            return_method(builder, error_code_value(builder, loc(builder), name + ": argument has no value")),
         ),
-        e.let("tk", tuple_parts(e, xx(e), loc(e), e.v("argv"))),
-        e.if_only(
-            e.not_(
-                and_b(
-                    e,
-                    e.fld(e.v("tk"), "is_some"),
-                    e.eq(e.fld(e.fld(e.v("tk"), "value"), "len"), e.int_of(2)),
+        builder.let("tk", tuple_parts(builder, xx(builder), loc(builder), builder.use("argv"))),
+        builder.if_only(
+            builder.not_(
+                and_bool(
+                    builder,
+                    builder.field(builder.use("tk"), "is_some"),
+                    builder.equal(builder.field(builder.field(builder.use("tk"), "value"), "len"), builder.int_of(2)),
                 )
             ),
-            ret_m(e, err_cve(e, loc(e), name + ": argument must be a tuple (collector, result)")),
+            return_method(
+                builder,
+                error_code_value(builder, loc(builder), name + ": argument must be a tuple (collector, result)"),
+            ),
         ),
-        e.let("cpart", e.call_m(e.fld(e.v("tk"), "value"), "get", e.int_of(0))),
-        e.let("rpart", e.call_m(e.fld(e.v("tk"), "value"), "get", e.int_of(1))),
+        builder.let("cpart", builder.call_method(builder.field(builder.use("tk"), "value"), "get", builder.int_of(0))),
+        builder.let("rpart", builder.call_method(builder.field(builder.use("tk"), "value"), "get", builder.int_of(1))),
         # Both parts' errors together.
-        e.let("perrs", e.list_new(e.mb.builtin("types", "expr_err"))),
+        builder.let("perrs", builder.list_new(builder.module_builder.builtin("types", "expr_err"))),
         *[
-            e.match_er(e.v(part), "__pe", e.seq(), e.foreach(e.v("__pe"), "__e", e.push(e.v("perrs"), e.v("__e"))))
+            builder.match_eresult(
+                builder.use(part),
+                "__pe",
+                builder.sequence(),
+                builder.foreach(builder.use("__pe"), "__e", builder.push(builder.use("perrs"), builder.use("__e"))),
+            )
             for part in ("cpart", "rpart")
         ],
-        e.if_only(
-            e.not_(e.eq(e.fld(e.v("perrs"), "len"), e.int_of(0))),
-            ret_m(e, e.eresult_errs(cve_t(e), e.v("perrs"))),
+        builder.if_only(
+            builder.not_(builder.equal(builder.field(builder.use("perrs"), "len"), builder.int_of(0))),
+            return_method(builder, builder.eresult_errors(code_value_type(builder), builder.use("perrs"))),
         ),
-        e.let(
+        builder.let(
             "ccv",
-            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), errs_t(e), unwrap_cve_m(e, e.v("cpart")))),
+            unwrap_code_value_method(
+                builder,
+                cast_value(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    errors_type(builder),
+                    unwrap_code_value_method(builder, builder.use("cpart")),
+                ),
+            ),
         ),
-        e.let("rcv", unwrap_cve_m(e, e.v("rpart"))),
-        e.if_only(
-            e.not_(cve_has(e, e.v("rcv"))),
-            ret_m(e, err_cve(e, loc(e), name + ": the result has no value")),
+        builder.let("rcv", unwrap_code_value_method(builder, builder.use("rpart"))),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("rcv"))),
+            return_method(builder, error_code_value(builder, loc(builder), name + ": the result has no value")),
         ),
-        e.let("rt", cve_type(e, e.v("rcv"))),
-        *_ok_type(e, name, e.v("rt")),
+        builder.let("rt", code_value_value_type(builder, builder.use("rcv"))),
+        *_ok_type(builder, name, builder.use("rt")),
     ]
 
 
-def _add(e, x):
+def _add(builder, x):
     """`add((c, res))`: the failure `res`'s errors go into the collector `c`, staged in the caller; no value."""
-    const_fn(
-        e,
+    const_function(
+        builder,
         x,
         "add_b",
         "errs.add",
         body(
-            e,
-            *_pair_arg(e, "errs.add"),
-            e.ret(
+            builder,
+            *_pair_arg(builder, "errs.add"),
+            builder.return_(
                 const_eval_in(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.stage(
-                        e.seq(
-                            e.let("__c", e.mb.graft(e.v("ccv"))),
-                            e.match_er(
-                                e.mb.graft(e.v("rcv")),
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(
+                        builder.sequence(
+                            builder.let("__c", builder.module_builder.graft(builder.use("ccv"))),
+                            builder.match_eresult(
+                                builder.module_builder.graft(builder.use("rcv")),
                                 "__x",
-                                e.seq(),
-                                e.foreach(e.v("__x"), "__e", e.push(e.v("__c"), e.v("__e"))),
+                                builder.sequence(),
+                                builder.foreach(
+                                    builder.use("__x"), "__e", builder.push(builder.use("__c"), builder.use("__e"))
+                                ),
                             ),
                         )
                     ),
@@ -152,20 +176,25 @@ def _add(e, x):
     )
 
 
-def module(e):
+def module(builder):
     x = []
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    fn_def(e, x, TARGET, "collector", e.tup(), errs_t(e))
-    fn_impl(e, x, "collector", body(e, e.ret(e.list_new(e.mb.builtin("types", "expr_err")))))
-    _add(e, x)
-    x.append(e.finish(e.v("d")))
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
+    function_definition(builder, x, TARGET, "collector", builder.tuple(), errors_type(builder))
+    function_implementation(
+        builder,
+        x,
+        "collector",
+        body(builder, builder.return_(builder.list_new(builder.module_builder.builtin("types", "expr_err")))),
+    )
+    _add(builder, x)
+    x.append(builder.finish(builder.use("d")))
     x.append(
-        e.ret(
-            e.rec(
-                p("collector", e.v("collector")),
-                p("add", e.fld(e.v("add_b"), "func")),
+        builder.return_(
+            builder.record(
+                entry("collector", builder.use("collector")),
+                entry("add", builder.field(builder.use("add_b"), "func")),
             )
         )
     )

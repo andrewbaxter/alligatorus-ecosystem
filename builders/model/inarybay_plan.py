@@ -2,7 +2,7 @@
 emission): the nodes and nets of a scope, a node's dependencies in a pass, the order its code runs in, which
 streams a scope reads, and the schema's validation. See inarybay.py for the module's description."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from .inarybay_graph import ROLE_READER, ROLE_WRITER, is_kind, match_kind
 
 FUNCTIONS = [
@@ -29,17 +29,17 @@ FUNCTIONS = [
 ]
 
 
-def _key(e, uid):
-    return e.mb.as_(uid, e.mb.types_constkey())
+def _key(builder, uid):
+    return builder.module_builder.as_(uid, builder.module_builder.types_constkey())
 
 
-def functions(e, L, top):
+def functions(builder, L, top):
     scope_t = L.T("scope")
     node_t = L.T("node")
     port_t = L.T("port")
     net_t = L.T("net")
     a0, a1, a2 = L.argn(0), L.argn(1), L.argn(2)
-    nodes_t = e.list_type(node_t)
+    nodes_t = builder.list_type(node_t)
 
     # all_nodes(scope): the scope's nodes and those of the scopes nested in them (not entering procedures)
     L.func(
@@ -47,21 +47,25 @@ def functions(e, L, top):
         "all_nodes",
         scope_t,
         nodes_t,
-        e.seq(
-            e.let("__out", L.new_list(L.rt("node"))),
-            e.foreach(
-                e.fld(e.v("arg"), "nodes"),
+        builder.sequence(
+            builder.let("__out", L.new_list(L.rt("node"))),
+            builder.foreach(
+                builder.field(builder.use("arg"), "nodes"),
                 "__n",
-                e.seq(
-                    e.push(e.v("__out"), e.v("__n")),
-                    e.foreach(
-                        L.call("nested", e.v("__n")),
+                builder.sequence(
+                    builder.push(builder.use("__out"), builder.use("__n")),
+                    builder.foreach(
+                        L.call("nested", builder.use("__n")),
                         "__s",
-                        e.foreach(L.call("all_nodes", e.v("__s")), "__m", e.push(e.v("__out"), e.v("__m"))),
+                        builder.foreach(
+                            L.call("all_nodes", builder.use("__s")),
+                            "__m",
+                            builder.push(builder.use("__out"), builder.use("__m")),
+                        ),
                     ),
                 ),
             ),
-            e.ret(e.v("__out")),
+            builder.return_(builder.use("__out")),
         ),
     )
     # all_nets(scope): the nets touched by the scope's nodes (all of them), ordered by their first port
@@ -69,58 +73,83 @@ def functions(e, L, top):
         top,
         "all_nets",
         scope_t,
-        e.list_type(net_t),
-        e.seq(
-            e.let("__seen", e.map_new(e.mb.types_constkey(), e.mb.builtin("types", "bool_box"))),
-            e.let("__out", L.new_list(L.rt("net"))),
-            e.foreach(
-                L.call("all_nodes", e.v("arg")),
+        builder.list_type(net_t),
+        builder.sequence(
+            builder.let(
+                "__seen",
+                builder.map_new(
+                    builder.module_builder.types_constkey(), builder.module_builder.builtin("types", "bool_box")
+                ),
+            ),
+            builder.let("__out", L.new_list(L.rt("net"))),
+            builder.foreach(
+                L.call("all_nodes", builder.use("arg")),
                 "__n",
-                e.foreach(
-                    e.fld(e.v("__n"), "ports"),
+                builder.foreach(
+                    builder.field(builder.use("__n"), "ports"),
                     "__p",
-                    e.seq(
-                        e.let("__net", L.call("net_of", e.v("__p"))),
-                        e.let("__k", _key(e, e.fld(e.v("__net"), "uid"))),
-                        e.if_only(
-                            e.not_(e.call_m(e.v("__seen"), "has", e.v("__k"))),
-                            e.seq(
-                                e.call_m(e.v("__seen"), "put", e.tup(e.v("__k"), L.true())),
+                    builder.sequence(
+                        builder.let("__net", L.call("net_of", builder.use("__p"))),
+                        builder.let("__k", _key(builder, builder.field(builder.use("__net"), "uid"))),
+                        builder.if_only(
+                            builder.not_(builder.call_method(builder.use("__seen"), "has", builder.use("__k"))),
+                            builder.sequence(
+                                builder.call_method(
+                                    builder.use("__seen"), "put", builder.tuple(builder.use("__k"), L.true())
+                                ),
                                 # insert by the first port's creation sequence
-                                e.let("__seq", e.fld(L.first(e.fld(e.v("__net"), "ports")), "seq")),
-                                e.push(e.v("__out"), e.v("__net")),
-                                e.let("__j", e.mb.operator_sub(L.length(e.v("__out")), e.int_of(1))),
+                                builder.let(
+                                    "__seq", builder.field(L.first(builder.field(builder.use("__net"), "ports")), "seq")
+                                ),
+                                builder.push(builder.use("__out"), builder.use("__net")),
+                                builder.let(
+                                    "__j",
+                                    builder.module_builder.operator_sub(
+                                        L.length(builder.use("__out")), builder.int_of(1)
+                                    ),
+                                ),
                                 L.while_(
                                     "__l",
                                     L.and_(
-                                        e.mb.operator_gt(e.v("__j"), e.int_of(0)),
-                                        e.mb.operator_gt(
-                                            e.fld(
+                                        builder.module_builder.operator_gt(builder.use("__j"), builder.int_of(0)),
+                                        builder.module_builder.operator_gt(
+                                            builder.field(
                                                 L.first(
-                                                    e.fld(
-                                                        L.get(e.v("__out"), e.mb.operator_sub(e.v("__j"), e.int_of(1))),
+                                                    builder.field(
+                                                        L.get(
+                                                            builder.use("__out"),
+                                                            builder.module_builder.operator_sub(
+                                                                builder.use("__j"), builder.int_of(1)
+                                                            ),
+                                                        ),
                                                         "ports",
                                                     )
                                                 ),
                                                 "seq",
                                             ),
-                                            e.v("__seq"),
+                                            builder.use("__seq"),
                                         ),
                                     ),
                                     L.set_at(
-                                        e.v("__out"),
-                                        e.v("__j"),
-                                        L.get(e.v("__out"), e.mb.operator_sub(e.v("__j"), e.int_of(1))),
+                                        builder.use("__out"),
+                                        builder.use("__j"),
+                                        L.get(
+                                            builder.use("__out"),
+                                            builder.module_builder.operator_sub(builder.use("__j"), builder.int_of(1)),
+                                        ),
                                     ),
-                                    e.mb.set(e.v("__j"), e.mb.operator_sub(e.v("__j"), e.int_of(1))),
+                                    builder.module_builder.set(
+                                        builder.use("__j"),
+                                        builder.module_builder.operator_sub(builder.use("__j"), builder.int_of(1)),
+                                    ),
                                 ),
-                                L.set_at(e.v("__out"), e.v("__j"), e.v("__net")),
+                                L.set_at(builder.use("__out"), builder.use("__j"), builder.use("__net")),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.v("__out")),
+            builder.return_(builder.use("__out")),
         ),
     )
     # serial_before(node): the serial node before it in its scope, if any
@@ -129,21 +158,23 @@ def functions(e, L, top):
         "serial_before",
         node_t,
         nodes_t,
-        e.seq(
-            e.let("__prev", e.rec(p("v", L.new_list(L.rt("node"))), p("done", L.false()))),
-            e.foreach(
-                e.fld(e.v("arg"), "scope", "serial_nodes"),
+        builder.sequence(
+            builder.let("__prev", builder.record(entry("v", L.new_list(L.rt("node"))), entry("done", L.false()))),
+            builder.foreach(
+                builder.field(builder.use("arg"), "scope", "serial_nodes"),
                 "__s",
-                e.if_only(
-                    e.not_(e.fld(e.v("__prev"), "done")),
-                    e.if_else(
-                        L.same(e.v("__s"), e.v("arg")),
-                        e.mb.set(e.fld(e.v("__prev"), "done"), L.true()),
-                        e.mb.set(e.fld(e.v("__prev"), "v"), L.new_list(L.rt("node"), e.v("__s"))),
+                builder.if_only(
+                    builder.not_(builder.field(builder.use("__prev"), "done")),
+                    builder.if_else(
+                        L.same(builder.use("__s"), builder.use("arg")),
+                        builder.module_builder.set(builder.field(builder.use("__prev"), "done"), L.true()),
+                        builder.module_builder.set(
+                            builder.field(builder.use("__prev"), "v"), L.new_list(L.rt("node"), builder.use("__s"))
+                        ),
                     ),
                 ),
             ),
-            e.ret(e.fld(e.v("__prev"), "v")),
+            builder.return_(builder.field(builder.use("__prev"), "v")),
         ),
     )
     # resolve_to((port, scope)): the node of `scope` that must run for the port's node to have run: the node itself,
@@ -151,27 +182,31 @@ def functions(e, L, top):
     L.func(
         top,
         "resolve_to",
-        e.tup(port_t, scope_t),
+        builder.tuple(port_t, scope_t),
         nodes_t,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
-                e.if_only(
-                    L.same(e.fld(a0, "node", "scope"), a1),
-                    e.mb.return_to("m", L.new_list(L.rt("node"), e.fld(a0, "node"))),
+            builder.sequence(
+                builder.if_only(
+                    L.same(builder.field(a0, "node", "scope"), a1),
+                    builder.module_builder.return_to("m", L.new_list(L.rt("node"), builder.field(a0, "node"))),
                 ),
-                e.let("__at", e.rec(p("s", e.fld(a0, "node", "scope")))),
+                builder.let("__at", builder.record(entry("s", builder.field(a0, "node", "scope")))),
                 L.while_(
                     "__l",
-                    L.nonempty(e.fld(e.v("__at"), "s", "parent")),
-                    e.let("__p", L.first(e.fld(e.v("__at"), "s", "parent"))),
-                    e.if_only(
-                        L.same(e.fld(e.v("__p"), "scope"), a1),
-                        e.mb.return_to("m", L.new_list(L.rt("node"), e.fld(e.v("__p"), "node"))),
+                    L.nonempty(builder.field(builder.use("__at"), "s", "parent")),
+                    builder.let("__p", L.first(builder.field(builder.use("__at"), "s", "parent"))),
+                    builder.if_only(
+                        L.same(builder.field(builder.use("__p"), "scope"), a1),
+                        builder.module_builder.return_to(
+                            "m", L.new_list(L.rt("node"), builder.field(builder.use("__p"), "node"))
+                        ),
                     ),
-                    e.mb.set(e.fld(e.v("__at"), "s"), e.fld(e.v("__p"), "scope")),
+                    builder.module_builder.set(
+                        builder.field(builder.use("__at"), "s"), builder.field(builder.use("__p"), "scope")
+                    ),
                 ),
-                e.mb.return_to("m", L.new_list(L.rt("node"))),
+                builder.module_builder.return_to("m", L.new_list(L.rt("node"))),
             ),
         ),
     )
@@ -180,76 +215,94 @@ def functions(e, L, top):
     L.func(
         top,
         "collect_ports",
-        e.tup(node_t, L.bool_t(), L.int_t(), e.list_type(port_t)),
+        builder.tuple(node_t, L.bool_t(), L.int_t(), builder.list_type(port_t)),
         None,
-        e.seq(
-            e.foreach(
-                e.fld(a0, "ports"),
+        builder.sequence(
+            builder.foreach(
+                builder.field(a0, "ports"),
                 "__p",
-                e.if_only(e.eq(L.call("role", e.v("__p"), a1), a2), e.push(L.argn(3), e.v("__p"))),
+                builder.if_only(
+                    builder.equal(L.call("role", builder.use("__p"), a1), a2),
+                    builder.push(L.argn(3), builder.use("__p")),
+                ),
             ),
-            e.foreach(
+            builder.foreach(
                 L.call("nested", a0),
                 "__s",
-                e.foreach(e.fld(e.v("__s"), "nodes"), "__n", L.call("collect_ports", e.v("__n"), a1, a2, L.argn(3))),
+                builder.foreach(
+                    builder.field(builder.use("__s"), "nodes"),
+                    "__n",
+                    L.call("collect_ports", builder.use("__n"), a1, a2, L.argn(3)),
+                ),
             ),
         ),
     )
     # deps((node, write)): the nodes of the node's scope that run before it in the pass
-    push = lambda n: e.seq(  # noqa: E731
-        e.let("__c", n),
-        e.if_only(
-            e.not_(L.same(e.v("__c"), a0)),
-            e.seq(
-                *L.any_("__dup", e.v("__out"), "__o", L.same(e.v("__o"), e.v("__c"))),
-                e.if_only(e.not_(e.fld(e.v("__dup"), "v")), e.push(e.v("__out"), e.v("__c"))),
+    push = lambda n: builder.sequence(  # noqa: E731
+        builder.let("__c", n),
+        builder.if_only(
+            builder.not_(L.same(builder.use("__c"), a0)),
+            builder.sequence(
+                *L.any_("__dup", builder.use("__out"), "__o", L.same(builder.use("__o"), builder.use("__c"))),
+                builder.if_only(
+                    builder.not_(builder.field(builder.use("__dup"), "v")),
+                    builder.push(builder.use("__out"), builder.use("__c")),
+                ),
             ),
         ),
     )
     L.func(
         top,
         "deps",
-        e.tup(node_t, L.bool_t()),
+        builder.tuple(node_t, L.bool_t()),
         nodes_t,
-        e.seq(
-            e.let("__scope", e.fld(a0, "scope")),
-            e.let("__out", L.new_list(L.rt("node"))),
-            e.if_only(
-                L.and_(e.not_(a1), e.fld(a0, "serial")),
-                e.foreach(L.call("serial_before", a0), "__prev", push(e.v("__prev"))),
+        builder.sequence(
+            builder.let("__scope", builder.field(a0, "scope")),
+            builder.let("__out", L.new_list(L.rt("node"))),
+            builder.if_only(
+                L.and_(builder.not_(a1), builder.field(a0, "serial")),
+                builder.foreach(L.call("serial_before", a0), "__prev", push(builder.use("__prev"))),
             ),
-            e.let("__readers", L.new_list(L.rt("port"))),
-            L.call("collect_ports", a0, a1, e.int_of(ROLE_READER), e.v("__readers")),
-            e.foreach(
-                e.v("__readers"),
+            builder.let("__readers", L.new_list(L.rt("port"))),
+            L.call("collect_ports", a0, a1, builder.int_of(ROLE_READER), builder.use("__readers")),
+            builder.foreach(
+                builder.use("__readers"),
                 "__r",
-                e.foreach(
-                    L.call("writers", L.call("net_of", e.v("__r")), a1),
+                builder.foreach(
+                    L.call("writers", L.call("net_of", builder.use("__r")), a1),
                     "__w",
-                    e.foreach(L.call("resolve_to", e.v("__w"), e.v("__scope")), "__d", push(e.v("__d"))),
+                    builder.foreach(
+                        L.call("resolve_to", builder.use("__w"), builder.use("__scope")),
+                        "__d",
+                        push(builder.use("__d")),
+                    ),
                 ),
             ),
             # skipped derived writers check against the winning value, so they run after it
-            e.if_only(
+            builder.if_only(
                 a1,
-                e.seq(
-                    e.let("__ws", L.new_list(L.rt("port"))),
-                    L.call("collect_ports", a0, a1, e.int_of(ROLE_WRITER), e.v("__ws")),
-                    e.foreach(
-                        e.v("__ws"),
+                builder.sequence(
+                    builder.let("__ws", L.new_list(L.rt("port"))),
+                    L.call("collect_ports", a0, a1, builder.int_of(ROLE_WRITER), builder.use("__ws")),
+                    builder.foreach(
+                        builder.use("__ws"),
                         "__p",
-                        e.if_only(
-                            e.fld(e.v("__p"), "derived"),
-                            e.foreach(
-                                L.call("overriding", L.call("net_of", e.v("__p")), a1, e.v("__p")),
+                        builder.if_only(
+                            builder.field(builder.use("__p"), "derived"),
+                            builder.foreach(
+                                L.call("overriding", L.call("net_of", builder.use("__p")), a1, builder.use("__p")),
                                 "__w",
-                                e.foreach(L.call("resolve_to", e.v("__w"), e.v("__scope")), "__d", push(e.v("__d"))),
+                                builder.foreach(
+                                    L.call("resolve_to", builder.use("__w"), builder.use("__scope")),
+                                    "__d",
+                                    push(builder.use("__d")),
+                                ),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.v("__out")),
+            builder.return_(builder.use("__out")),
         ),
     )
     # exhaustive(node): exactly one of the node's nested scopes runs on every successful path through it
@@ -258,27 +311,30 @@ def functions(e, L, top):
         "exhaustive",
         node_t,
         L.bool_t(),
-        e.seq(
-            e.ret(
+        builder.sequence(
+            builder.return_(
                 match_kind(
-                    e,
-                    e.v("arg"),
+                    builder,
+                    builder.use("arg"),
                     "__k",
                     L.false(),
-                    p(
+                    entry(
                         "enum_",
                         L.block(
                             "__b",
                             *L.any_(
-                                "__unit", e.fld(e.v("arg"), "variants"), "__v", L.empty(e.fld(e.v("__v"), "element"))
+                                "__unit",
+                                builder.field(builder.use("arg"), "variants"),
+                                "__v",
+                                L.empty(builder.field(builder.use("__v"), "element")),
                             ),
-                            e.not_(e.fld(e.v("__unit"), "v")),
+                            builder.not_(builder.field(builder.use("__unit"), "v")),
                         ),
                     ),
-                    p("sized", L.true()),
-                    p("captured", L.true()),
-                    p("at", L.true()),
-                    p("scan_back", L.true()),
+                    entry("sized", L.true()),
+                    entry("captured", L.true()),
+                    entry("at", L.true()),
+                    entry("scan_back", L.true()),
                 ),
             )
         ),
@@ -288,79 +344,94 @@ def functions(e, L, top):
     L.func(
         top,
         "provided_in",
-        e.tup(e.list_type(port_t), scope_t),
+        builder.tuple(builder.list_type(port_t), scope_t),
         L.bool_t(),
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
-                e.foreach(
-                    a0, "__w", e.if_only(L.same(e.fld(e.v("__w"), "node", "scope"), a1), e.mb.return_to("m", L.true()))
+            builder.sequence(
+                builder.foreach(
+                    a0,
+                    "__w",
+                    builder.if_only(
+                        L.same(builder.field(builder.use("__w"), "node", "scope"), a1),
+                        builder.module_builder.return_to("m", L.true()),
+                    ),
                 ),
-                e.foreach(
-                    e.fld(a1, "nodes"),
+                builder.foreach(
+                    builder.field(a1, "nodes"),
                     "__n",
-                    e.seq(
-                        e.let("__nested", L.call("nested", e.v("__n"))),
-                        e.if_only(
-                            L.and_(L.nonempty(e.v("__nested")), L.call("exhaustive", e.v("__n"))),
-                            e.seq(
+                    builder.sequence(
+                        builder.let("__nested", L.call("nested", builder.use("__n"))),
+                        builder.if_only(
+                            L.and_(L.nonempty(builder.use("__nested")), L.call("exhaustive", builder.use("__n"))),
+                            builder.sequence(
                                 *L.any_(
-                                    "__miss", e.v("__nested"), "__s", e.not_(L.call("provided_in", a0, e.v("__s")))
+                                    "__miss",
+                                    builder.use("__nested"),
+                                    "__s",
+                                    builder.not_(L.call("provided_in", a0, builder.use("__s"))),
                                 ),
-                                e.if_only(e.not_(e.fld(e.v("__miss"), "v")), e.mb.return_to("m", L.true())),
+                                builder.if_only(
+                                    builder.not_(builder.field(builder.use("__miss"), "v")),
+                                    builder.module_builder.return_to("m", L.true()),
+                                ),
                             ),
                         ),
                     ),
                 ),
-                e.mb.return_to("m", L.false()),
+                builder.module_builder.return_to("m", L.false()),
             ),
         ),
     )
     # visit((st, node, write)): the node appended to `st.out` after its dependencies (`st`: {seen, visiting, out,
     # cache}); a cycle panics
     st_t = L.T("plan")
-    seen = e.fld(a0, "seen")
+    seen = builder.field(a0, "seen")
     L.func(
         top,
         "visit",
-        e.tup(st_t, node_t, L.bool_t()),
+        builder.tuple(st_t, node_t, L.bool_t()),
         None,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
-                e.let("__k", _key(e, e.fld(a1, "uid"))),
-                e.if_only(e.call_m(seen, "has", e.v("__k")), e.mb.return_label("m")),
-                *L.any_("__cyc", L.first(e.fld(a0, "visiting_cell")), "__v", L.same(e.v("__v"), a1)),
-                e.if_only(
-                    e.fld(e.v("__cyc"), "v"),
-                    e.seq(
-                        e.let("__ids", L.new_list(L.str_t())),
-                        e.foreach(
-                            L.first(e.fld(a0, "visiting_cell")), "__v", e.push(e.v("__ids"), e.fld(e.v("__v"), "id"))
+            builder.sequence(
+                builder.let("__k", _key(builder, builder.field(a1, "uid"))),
+                builder.if_only(
+                    builder.call_method(seen, "has", builder.use("__k")), builder.module_builder.return_label("m")
+                ),
+                *L.any_("__cyc", L.first(builder.field(a0, "visiting_cell")), "__v", L.same(builder.use("__v"), a1)),
+                builder.if_only(
+                    builder.field(builder.use("__cyc"), "v"),
+                    builder.sequence(
+                        builder.let("__ids", L.new_list(L.str_t())),
+                        builder.foreach(
+                            L.first(builder.field(a0, "visiting_cell")),
+                            "__v",
+                            builder.push(builder.use("__ids"), builder.field(builder.use("__v"), "id")),
                         ),
-                        e.push(e.v("__ids"), e.fld(a1, "id")),
+                        builder.push(builder.use("__ids"), builder.field(a1, "id")),
                         L.panic(
-                            e.s("dependency cycle during "),
-                            e.if_else(a2, e.dstr("write"), e.dstr("read")),
-                            e.s(": "),
-                            e.join(e.v("__ids"), " -> "),
+                            builder.string("dependency cycle during "),
+                            builder.if_else(a2, builder.string_constant("write"), builder.string_constant("read")),
+                            builder.string(": "),
+                            builder.join(builder.use("__ids"), " -> "),
                         ),
                     ),
                 ),
-                e.push(L.first(e.fld(a0, "visiting_cell")), a1),
-                e.foreach(L.call("plan_deps", a0, a1, a2), "__d", L.call("visit", a0, e.v("__d"), a2)),
+                builder.push(L.first(builder.field(a0, "visiting_cell")), a1),
+                builder.foreach(L.call("plan_deps", a0, a1, a2), "__d", L.call("visit", a0, builder.use("__d"), a2)),
                 # pop: rebuild without the last element (a list keeps its elements)
-                e.let("__vs", L.first(e.fld(a0, "visiting_cell"))),
-                e.let("__keep", L.new_list(L.rt("node"))),
+                builder.let("__vs", L.first(builder.field(a0, "visiting_cell"))),
+                builder.let("__keep", L.new_list(L.rt("node"))),
                 L.for_range(
                     "__l",
                     "__i",
-                    e.mb.operator_sub(L.length(e.v("__vs")), e.int_of(1)),
-                    e.push(e.v("__keep"), L.get(e.v("__vs"), e.v("__i"))),
+                    builder.module_builder.operator_sub(L.length(builder.use("__vs")), builder.int_of(1)),
+                    builder.push(builder.use("__keep"), L.get(builder.use("__vs"), builder.use("__i"))),
                 ),
-                L.call("plan_reset_visiting", a0, e.v("__keep")),
-                e.call_m(seen, "put", e.tup(e.v("__k"), L.true())),
-                e.push(e.fld(a0, "out"), a1),
+                L.call("plan_reset_visiting", a0, builder.use("__keep")),
+                builder.call_method(seen, "put", builder.tuple(builder.use("__k"), L.true())),
+                builder.push(builder.field(a0, "out"), a1),
             ),
         ),
     )
@@ -369,24 +440,37 @@ def functions(e, L, top):
     # what became ready), then the rest in creation order
     eager = L.while_(
         "__eager",
-        e.fld(e.v("__prog"), "v"),
-        e.mb.set(e.fld(e.v("__prog"), "v"), L.false()),
-        e.foreach(
-            e.fld(a0, "nodes"),
+        builder.field(builder.use("__prog"), "v"),
+        builder.module_builder.set(builder.field(builder.use("__prog"), "v"), L.false()),
+        builder.foreach(
+            builder.field(a0, "nodes"),
             "__n",
-            e.if_only(
-                e.not_(e.call_m(e.fld(e.v("__st"), "seen"), "has", _key(e, e.fld(e.v("__n"), "uid")))),
-                e.seq(
+            builder.if_only(
+                builder.not_(
+                    builder.call_method(
+                        builder.field(builder.use("__st"), "seen"),
+                        "has",
+                        _key(builder, builder.field(builder.use("__n"), "uid")),
+                    )
+                ),
+                builder.sequence(
                     *L.any_(
                         "__wait",
-                        L.call("plan_deps", e.v("__st"), e.v("__n"), a1),
+                        L.call("plan_deps", builder.use("__st"), builder.use("__n"), a1),
                         "__d",
-                        e.not_(e.call_m(e.fld(e.v("__st"), "seen"), "has", _key(e, e.fld(e.v("__d"), "uid")))),
+                        builder.not_(
+                            builder.call_method(
+                                builder.field(builder.use("__st"), "seen"),
+                                "has",
+                                _key(builder, builder.field(builder.use("__d"), "uid")),
+                            )
+                        ),
                     ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("__wait"), "v")),
-                        e.seq(
-                            L.call("visit", e.v("__st"), e.v("__n"), a1), e.mb.set(e.fld(e.v("__prog"), "v"), L.true())
+                    builder.if_only(
+                        builder.not_(builder.field(builder.use("__wait"), "v")),
+                        builder.sequence(
+                            L.call("visit", builder.use("__st"), builder.use("__n"), a1),
+                            builder.module_builder.set(builder.field(builder.use("__prog"), "v"), L.true()),
                         ),
                     ),
                 ),
@@ -395,57 +479,66 @@ def functions(e, L, top):
     )
 
     def run_eager():
-        return e.seq(e.mb.set(e.fld(e.v("__prog"), "v"), L.true()), eager)
+        return builder.sequence(builder.module_builder.set(builder.field(builder.use("__prog"), "v"), L.true()), eager)
 
     L.func(
         top,
         "order",
-        e.tup(scope_t, L.bool_t()),
+        builder.tuple(scope_t, L.bool_t()),
         nodes_t,
-        e.seq(
-            e.let(
+        builder.sequence(
+            builder.let(
                 "__st",
                 L.mk(
                     "plan",
-                    p("seen", e.map_new(e.mb.types_constkey(), e.mb.builtin("types", "bool_box"))),
-                    p("visiting_cell", L.new_list(L.list_t(L.rt("node")), L.new_list(L.rt("node")))),
-                    p("out", L.new_list(L.rt("node"))),
-                    p("cache", e.map_new(e.mb.types_constkey(), L.list_t(L.rt("node")))),
+                    entry(
+                        "seen",
+                        builder.map_new(
+                            builder.module_builder.types_constkey(), builder.module_builder.builtin("types", "bool_box")
+                        ),
+                    ),
+                    entry("visiting_cell", L.new_list(L.list_t(L.rt("node")), L.new_list(L.rt("node")))),
+                    entry("out", L.new_list(L.rt("node"))),
+                    entry("cache", builder.map_new(builder.module_builder.types_constkey(), L.list_t(L.rt("node")))),
                 ),
             ),
-            e.let("__prog", e.rec(p("v", L.true()))),
+            builder.let("__prog", builder.record(entry("v", L.true()))),
             run_eager(),
-            e.foreach(
-                e.fld(a0, "serial_nodes"),
+            builder.foreach(
+                builder.field(a0, "serial_nodes"),
                 "__s",
-                e.seq(L.call("visit", e.v("__st"), e.v("__s"), a1), run_eager()),
+                builder.sequence(L.call("visit", builder.use("__st"), builder.use("__s"), a1), run_eager()),
             ),
-            e.foreach(e.fld(a0, "nodes"), "__n", L.call("visit", e.v("__st"), e.v("__n"), a1)),
-            e.ret(e.fld(e.v("__st"), "out")),
+            builder.foreach(
+                builder.field(a0, "nodes"), "__n", L.call("visit", builder.use("__st"), builder.use("__n"), a1)
+            ),
+            builder.return_(builder.field(builder.use("__st"), "out")),
         ),
     )
     # plan_deps((st, node, write)): deps, cached per node
     L.func(
         top,
         "plan_deps",
-        e.tup(st_t, node_t, L.bool_t()),
+        builder.tuple(st_t, node_t, L.bool_t()),
         nodes_t,
-        e.seq(
-            e.let("__k", _key(e, e.fld(a1, "uid"))),
-            e.if_only(
-                e.not_(e.call_m(e.fld(a0, "cache"), "has", e.v("__k"))),
-                e.call_m(e.fld(a0, "cache"), "put", e.tup(e.v("__k"), L.call("deps", a1, a2))),
+        builder.sequence(
+            builder.let("__k", _key(builder, builder.field(a1, "uid"))),
+            builder.if_only(
+                builder.not_(builder.call_method(builder.field(a0, "cache"), "has", builder.use("__k"))),
+                builder.call_method(
+                    builder.field(a0, "cache"), "put", builder.tuple(builder.use("__k"), L.call("deps", a1, a2))
+                ),
             ),
-            e.ret(e.call_m(e.fld(a0, "cache"), "get", e.v("__k"))),
+            builder.return_(builder.call_method(builder.field(a0, "cache"), "get", builder.use("__k"))),
         ),
     )
     # plan_reset_visiting((st, nodes)): the visiting stack's elements replaced by `nodes` (a cell: a list of one list)
     L.func(
         top,
         "plan_reset_visiting",
-        e.tup(st_t, nodes_t),
+        builder.tuple(st_t, nodes_t),
         None,
-        L.set_at(e.fld(a0, "visiting_cell"), e.int_of(0), a1),
+        L.set_at(builder.field(a0, "visiting_cell"), builder.int_of(0), a1),
     )
 
     # --- streams ---
@@ -454,9 +547,12 @@ def functions(e, L, top):
         "is_isolated",
         scope_t,
         L.bool_t(),
-        e.seq(
-            e.ret(
-                L.and_(L.nonempty(e.fld(e.v("arg"), "parent")), e.fld(L.first(e.fld(e.v("arg"), "parent")), "isolated"))
+        builder.sequence(
+            builder.return_(
+                L.and_(
+                    L.nonempty(builder.field(builder.use("arg"), "parent")),
+                    builder.field(L.first(builder.field(builder.use("arg"), "parent")), "isolated"),
+                )
             )
         ),
     )
@@ -467,11 +563,14 @@ def functions(e, L, top):
         "is_stream_root",
         scope_t,
         L.bool_t(),
-        e.seq(
-            e.ret(
+        builder.sequence(
+            builder.return_(
                 L.or_(
-                    L.and_(L.empty(e.fld(e.v("arg"), "parent")), e.not_(e.fld(e.v("arg"), "procedure"))),
-                    L.call("is_isolated", e.v("arg")),
+                    L.and_(
+                        L.empty(builder.field(builder.use("arg"), "parent")),
+                        builder.not_(builder.field(builder.use("arg"), "procedure")),
+                    ),
+                    L.call("is_isolated", builder.use("arg")),
                 )
             )
         ),
@@ -481,24 +580,34 @@ def functions(e, L, top):
         "stream_root",
         scope_t,
         scope_t,
-        e.seq(
-            e.let("__at", e.rec(p("s", e.v("arg")))),
+        builder.sequence(
+            builder.let("__at", builder.record(entry("s", builder.use("arg")))),
             L.while_(
                 "__l",
                 L.and_(
-                    e.not_(L.call("is_stream_root", e.fld(e.v("__at"), "s"))),
-                    L.nonempty(e.fld(e.v("__at"), "s", "parent")),
+                    builder.not_(L.call("is_stream_root", builder.field(builder.use("__at"), "s"))),
+                    L.nonempty(builder.field(builder.use("__at"), "s", "parent")),
                 ),
-                e.mb.set(e.fld(e.v("__at"), "s"), e.fld(L.first(e.fld(e.v("__at"), "s", "parent")), "scope")),
+                builder.module_builder.set(
+                    builder.field(builder.use("__at"), "s"),
+                    builder.field(L.first(builder.field(builder.use("__at"), "s", "parent")), "scope"),
+                ),
             ),
-            e.ret(e.fld(e.v("__at"), "s")),
+            builder.return_(builder.field(builder.use("__at"), "s")),
         ),
     )
     for name, test in [
-        ("needs_seek", is_kind(e, L, e.v("__n"), "at", "scan_back")),
+        ("needs_seek", is_kind(builder, L, builder.use("__n"), "at", "scan_back")),
         (
             "seeks_from_end",
-            match_kind(e, e.v("__n"), "__k", L.false(), p("at", e.fld(e.v("__k"), "end")), p("scan_back", L.true())),
+            match_kind(
+                builder,
+                builder.use("__n"),
+                "__k",
+                L.false(),
+                entry("at", builder.field(builder.use("__k"), "end")),
+                entry("scan_back", L.true()),
+            ),
         ),
     ]:
         L.func(
@@ -506,66 +615,80 @@ def functions(e, L, top):
             name,
             scope_t,
             L.bool_t(),
-            e.mb.labeled(
+            builder.module_builder.labeled(
                 "m",
-                e.seq(
-                    e.foreach(
-                        e.fld(e.v("arg"), "nodes"),
+                builder.sequence(
+                    builder.foreach(
+                        builder.field(builder.use("arg"), "nodes"),
                         "__n",
-                        e.seq(
-                            e.if_only(test, e.mb.return_to("m", L.true())),
-                            e.foreach(
-                                L.call("nested", e.v("__n")),
+                        builder.sequence(
+                            builder.if_only(test, builder.module_builder.return_to("m", L.true())),
+                            builder.foreach(
+                                L.call("nested", builder.use("__n")),
                                 "__s",
-                                e.if_only(
-                                    L.and_(e.not_(L.call("is_isolated", e.v("__s"))), L.call(name, e.v("__s"))),
-                                    e.mb.return_to("m", L.true()),
+                                builder.if_only(
+                                    L.and_(
+                                        builder.not_(L.call("is_isolated", builder.use("__s"))),
+                                        L.call(name, builder.use("__s")),
+                                    ),
+                                    builder.module_builder.return_to("m", L.true()),
                                 ),
                             ),
                         ),
                     ),
-                    e.mb.return_to("m", L.false()),
+                    builder.module_builder.return_to("m", L.false()),
                 ),
             ),
         )
 
-    _validation(e, L, top)
-    _text(e, L, top)
+    _validation(builder, L, top)
+    _text(builder, L, top)
 
 
-def _validation(e, L, top):
+def _validation(builder, L, top):
     scope_t = L.T("scope")
     node_t = L.T("node")
     name = lambda x: L.call("port_full_name", x)  # noqa: E731
     # validate(scope): a top level scope's or procedure's graph has no problem that would make confusing code
-    pass_body = e.seq(
-        e.let("__ws", L.call("writers", e.v("__net"), e.v("__pass"))),
-        e.foreach(
-            L.call("readers", e.v("__net"), e.v("__pass")),
+    pass_body = builder.sequence(
+        builder.let("__ws", L.call("writers", builder.use("__net"), builder.use("__pass"))),
+        builder.foreach(
+            L.call("readers", builder.use("__net"), builder.use("__pass")),
             "__r",
             # a range's buffer is written in place by whichever variant runs; nothing consumes the value
-            e.if_only(
-                e.not_(L.and_(L.and_(e.v("__pass"), e.v("__in_range")), e.not_(e.fld(e.v("__r"), "input")))),
-                e.seq(
+            builder.if_only(
+                builder.not_(
+                    L.and_(
+                        L.and_(builder.use("__pass"), builder.use("__in_range")),
+                        builder.not_(builder.field(builder.use("__r"), "input")),
+                    )
+                ),
+                builder.sequence(
                     *L.any_(
                         "__ok",
-                        L.call("ancestry", e.fld(e.v("__r"), "node", "scope")),
+                        L.call("ancestry", builder.field(builder.use("__r"), "node", "scope")),
                         "__a",
-                        L.call("provided_in", e.v("__ws"), e.v("__a")),
+                        L.call("provided_in", builder.use("__ws"), builder.use("__a")),
                     ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("__ok"), "v")),
-                        e.seq(
-                            e.let("__wn", L.new_list(L.str_t())),
-                            e.foreach(e.v("__ws"), "__w", e.push(e.v("__wn"), name(e.v("__w")))),
+                    builder.if_only(
+                        builder.not_(builder.field(builder.use("__ok"), "v")),
+                        builder.sequence(
+                            builder.let("__wn", L.new_list(L.str_t())),
+                            builder.foreach(
+                                builder.use("__ws"), "__w", builder.push(builder.use("__wn"), name(builder.use("__w")))
+                            ),
                             L.panic(
-                                e.s("port "),
-                                name(e.v("__r")),
-                                e.s(" reads a value during "),
-                                e.if_else(e.v("__pass"), e.dstr("write"), e.dstr("read")),
-                                e.s(" but no value is produced on every path that reaches it (producers: "),
-                                e.join(e.v("__wn"), ", "),
-                                e.s(")"),
+                                builder.string("port "),
+                                name(builder.use("__r")),
+                                builder.string(" reads a value during "),
+                                builder.if_else(
+                                    builder.use("__pass"),
+                                    builder.string_constant("write"),
+                                    builder.string_constant("read"),
+                                ),
+                                builder.string(" but no value is produced on every path that reaches it (producers: "),
+                                builder.join(builder.use("__wn"), ", "),
+                                builder.string(")"),
                             ),
                         ),
                     ),
@@ -578,146 +701,217 @@ def _validation(e, L, top):
         "validate",
         scope_t,
         None,
-        e.seq(
-            e.foreach(
-                L.call("all_nets", e.v("arg")),
+        builder.sequence(
+            builder.foreach(
+                L.call("all_nets", builder.use("arg")),
                 "__net",
-                e.mb.labeled(
+                builder.module_builder.labeled(
                     "__n",
-                    e.seq(
-                        *L.any_("__hi", e.fld(e.v("__net"), "ports"), "__p", e.fld(e.v("__p"), "input")),
-                        *L.any_("__ho", e.fld(e.v("__net"), "ports"), "__p", e.not_(e.fld(e.v("__p"), "input"))),
-                        e.if_only(
-                            L.and_(e.fld(e.v("__hi"), "v"), e.not_(e.fld(e.v("__ho"), "v"))),
+                    builder.sequence(
+                        *L.any_(
+                            "__hi",
+                            builder.field(builder.use("__net"), "ports"),
+                            "__p",
+                            builder.field(builder.use("__p"), "input"),
+                        ),
+                        *L.any_(
+                            "__ho",
+                            builder.field(builder.use("__net"), "ports"),
+                            "__p",
+                            builder.not_(builder.field(builder.use("__p"), "input")),
+                        ),
+                        builder.if_only(
+                            L.and_(
+                                builder.field(builder.use("__hi"), "v"),
+                                builder.not_(builder.field(builder.use("__ho"), "v")),
+                            ),
                             L.panic(
-                                e.s("input port "),
-                                L.call("net_describe", e.v("__net")),
-                                e.s(" is not connected to anything"),
+                                builder.string("input port "),
+                                L.call("net_describe", builder.use("__net")),
+                                builder.string(" is not connected to anything"),
                             ),
                         ),
                         # an unused output is fine
-                        e.if_only(e.not_(e.fld(e.v("__hi"), "v")), e.mb.return_label("__n")),
-                        e.if_only(
-                            L.empty(e.fld(e.v("__net"), "type")),
-                            L.panic(e.s("net ["), L.call("net_describe", e.v("__net")), e.s("] has no type")),
+                        builder.if_only(
+                            builder.not_(builder.field(builder.use("__hi"), "v")),
+                            builder.module_builder.return_label("__n"),
                         ),
-                        e.let(
+                        builder.if_only(
+                            L.empty(builder.field(builder.use("__net"), "type")),
+                            L.panic(
+                                builder.string("net ["),
+                                L.call("net_describe", builder.use("__net")),
+                                builder.string("] has no type"),
+                            ),
+                        ),
+                        builder.let(
                             "__in_range",
-                            e.match_of(e.fld(e.v("__net"), "store"), "__s", L.true(), p("var", L.false())),
+                            builder.match_of(
+                                builder.field(builder.use("__net"), "store"), "__s", L.true(), entry("var", L.false())
+                            ),
                         ),
-                        e.let("__pass", L.false()),
+                        builder.let("__pass", L.false()),
                         pass_body,
-                        e.mb.set(e.v("__pass"), L.true()),
+                        builder.module_builder.set(builder.use("__pass"), L.true()),
                         pass_body,
                     ),
                 ),
             ),
-            e.foreach(
-                L.call("all_nodes", e.v("arg")),
+            builder.foreach(
+                L.call("all_nodes", builder.use("arg")),
                 "__n",
-                e.seq(
-                    L.call("validate_node", e.v("__n")),
-                    e.if_only(
-                        L.and_(e.fld(e.v("arg"), "procedure"), is_kind(e, L, e.v("__n"), "at", "scan_back")),
+                builder.sequence(
+                    L.call("validate_node", builder.use("__n")),
+                    builder.if_only(
+                        L.and_(
+                            builder.field(builder.use("arg"), "procedure"),
+                            is_kind(builder, L, builder.use("__n"), "at", "scan_back"),
+                        ),
                         L.panic(
-                            e.s("node "),
-                            e.fld(e.v("__n"), "id"),
-                            e.s(" seeks, which isn't supported inside procedures (procedure "),
-                            e.fld(e.v("arg"), "id"),
-                            e.s(")"),
+                            builder.string("node "),
+                            builder.field(builder.use("__n"), "id"),
+                            builder.string(" seeks, which isn't supported inside procedures (procedure "),
+                            builder.field(builder.use("arg"), "id"),
+                            builder.string(")"),
                         ),
                     ),
                 ),
             ),
             # every scope has a root
-            L.call("root_port", e.v("arg")),
-            e.foreach(
-                L.call("all_nodes", e.v("arg")),
+            L.call("root_port", builder.use("arg")),
+            builder.foreach(
+                L.call("all_nodes", builder.use("arg")),
                 "__n",
-                e.foreach(L.call("nested", e.v("__n")), "__s", L.call("root_port", e.v("__s"))),
+                builder.foreach(L.call("nested", builder.use("__n")), "__s", L.call("root_port", builder.use("__s"))),
             ),
         ),
     )
     # validate_node(node): the node kinds' own checks
-    variant_ids = lambda v: e.call_m0(e.fld(v, "variant"), "id")  # noqa: E731
+    variant_ids = lambda v: builder.call_method_no_argument(builder.field(v, "variant"), "id")  # noqa: E731
     BAD = L.panic(
-        e.s("enum "),
-        e.fld(e.v("arg"), "id"),
-        e.s(": the tag of variant "),
-        e.call_m0(e.fld(e.v("__v"), "variant"), "name"),
-        e.s(" does not match the tag's type"),
+        builder.string("enum "),
+        builder.field(builder.use("arg"), "id"),
+        builder.string(": the tag of variant "),
+        builder.call_method_no_argument(builder.field(builder.use("__v"), "variant"), "name"),
+        builder.string(" does not match the tag's type"),
     )
-    tag_ok = e.match_of(
-        L.call("resolved_type", L.call("port_named", e.v("arg"), e.s("tag"))),
+    tag_ok = builder.match_of(
+        L.call("resolved_type", L.call("port_named", builder.use("arg"), builder.string("tag"))),
         "__tt",
         None,
-        p(
+        entry(
             "bytes",
-            e.match_of(
-                e.fld(e.v("__v"), "tag"),
+            builder.match_of(
+                builder.field(builder.use("__v"), "tag"),
                 "__tv",
                 BAD,
-                p("bytes", e.if_only(e.not_(e.eq(L.length(e.fld(e.v("__tv"), "v")), e.fld(e.v("__tt"), "n"))), BAD)),
+                entry(
+                    "bytes",
+                    builder.if_only(
+                        builder.not_(
+                            builder.equal(
+                                L.length(builder.field(builder.use("__tv"), "v")),
+                                builder.field(builder.use("__tt"), "n"),
+                            )
+                        ),
+                        BAD,
+                    ),
+                ),
             ),
         ),
-        p("bits", e.match_of(e.fld(e.v("__v"), "tag"), "__tv", BAD, p("int", e.seq()))),
-        p(
+        entry(
+            "bits",
+            builder.match_of(builder.field(builder.use("__v"), "tag"), "__tv", BAD, entry("int", builder.sequence())),
+        ),
+        entry(
             "data",
-            e.match_of(
-                e.call_m0(e.fld(e.v("__tt"), "ref"), "view"),
+            builder.match_of(
+                builder.call_method_no_argument(builder.field(builder.use("__tt"), "ref"), "view"),
                 "__rv",
                 BAD,
-                p("int", e.match_of(e.fld(e.v("__v"), "tag"), "__tv", BAD, p("int", e.seq()))),
-                p("bool", e.match_of(e.fld(e.v("__v"), "tag"), "__tv", BAD, p("bool", e.seq()))),
-                p("string", e.match_of(e.fld(e.v("__v"), "tag"), "__tv", BAD, p("str", e.seq()))),
-                p("bytes", e.match_of(e.fld(e.v("__v"), "tag"), "__tv", BAD, p("bytes", e.seq()))),
+                entry(
+                    "int",
+                    builder.match_of(
+                        builder.field(builder.use("__v"), "tag"), "__tv", BAD, entry("int", builder.sequence())
+                    ),
+                ),
+                entry(
+                    "bool",
+                    builder.match_of(
+                        builder.field(builder.use("__v"), "tag"), "__tv", BAD, entry("bool", builder.sequence())
+                    ),
+                ),
+                entry(
+                    "string",
+                    builder.match_of(
+                        builder.field(builder.use("__v"), "tag"), "__tv", BAD, entry("str", builder.sequence())
+                    ),
+                ),
+                entry(
+                    "bytes",
+                    builder.match_of(
+                        builder.field(builder.use("__v"), "tag"), "__tv", BAD, entry("bytes", builder.sequence())
+                    ),
+                ),
             ),
         ),
     )
-    payload_ok = e.seq(
-        e.let("__pl", e.call_m0(e.fld(e.v("__v"), "variant"), "payload")),
-        e.match_of(
-            e.v("__pl"),
+    payload_ok = builder.sequence(
+        builder.let("__pl", builder.call_method_no_argument(builder.field(builder.use("__v"), "variant"), "payload")),
+        builder.match_of(
+            builder.use("__pl"),
             "__pr",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
-                    e.if_only(
-                        L.empty(e.fld(e.v("__v"), "element")),
+                builder.sequence(
+                    builder.if_only(
+                        L.empty(builder.field(builder.use("__v"), "element")),
                         L.panic(
-                            e.s("variant "),
-                            e.call_m0(e.fld(e.v("__v"), "variant"), "name"),
-                            e.s(" has a payload but no scope"),
+                            builder.string("variant "),
+                            builder.call_method_no_argument(builder.field(builder.use("__v"), "variant"), "name"),
+                            builder.string(" has a payload but no scope"),
                         ),
                     ),
-                    e.let("__rt", L.call("resolved_type", L.call("root_port", L.first(e.fld(e.v("__v"), "element"))))),
-                    e.if_only(
-                        e.not_(
-                            e.eq(
-                                e.call(e.lower(e.fld(e.v("tm"), "ref_text")), L.call("ptype_ref", e.v("__rt"))),
-                                e.call(e.lower(e.fld(e.v("tm"), "ref_text")), e.v("__pr")),
+                    builder.let(
+                        "__rt",
+                        L.call(
+                            "resolved_type", L.call("root_port", L.first(builder.field(builder.use("__v"), "element")))
+                        ),
+                    ),
+                    builder.if_only(
+                        builder.not_(
+                            builder.equal(
+                                builder.call(
+                                    builder.lower(builder.field(builder.use("tm"), "ref_text")),
+                                    L.call("ptype_ref", builder.use("__rt")),
+                                ),
+                                builder.call(
+                                    builder.lower(builder.field(builder.use("tm"), "ref_text")), builder.use("__pr")
+                                ),
                             )
                         ),
                         L.panic(
-                            e.s("variant "),
-                            e.call_m0(e.fld(e.v("__v"), "variant"), "name"),
-                            e.s(" carries "),
-                            e.call(e.lower(e.fld(e.v("tm"), "ref_text")), e.v("__pr")),
-                            e.s(" but its scope's root is "),
-                            L.call("ptype_text", e.v("__rt")),
+                            builder.string("variant "),
+                            builder.call_method_no_argument(builder.field(builder.use("__v"), "variant"), "name"),
+                            builder.string(" carries "),
+                            builder.call(
+                                builder.lower(builder.field(builder.use("tm"), "ref_text")), builder.use("__pr")
+                            ),
+                            builder.string(" but its scope's root is "),
+                            L.call("ptype_text", builder.use("__rt")),
                         ),
                     ),
                 ),
             ),
-            p(
+            entry(
                 "none",
-                e.if_only(
-                    L.nonempty(e.fld(e.v("__v"), "element")),
+                builder.if_only(
+                    L.nonempty(builder.field(builder.use("__v"), "element")),
                     L.panic(
-                        e.s("variant "),
-                        e.call_m0(e.fld(e.v("__v"), "variant"), "name"),
-                        e.s(" carries nothing but has a scope"),
+                        builder.string("variant "),
+                        builder.call_method_no_argument(builder.field(builder.use("__v"), "variant"), "name"),
+                        builder.string(" carries nothing but has a scope"),
                     ),
                 ),
             ),
@@ -729,65 +923,79 @@ def _validation(e, L, top):
         node_t,
         None,
         match_kind(
-            e,
-            e.v("arg"),
+            builder,
+            builder.use("arg"),
             "__k",
-            e.seq(),
-            p(
+            builder.sequence(),
+            entry(
                 "fixed_range",
                 # overlapping sub-ranges only in mutually exclusive enum variants
-                e.seq(
-                    e.let("__subs", e.fld(e.v("arg"), "subs")),
+                builder.sequence(
+                    builder.let("__subs", builder.field(builder.use("arg"), "subs")),
                     L.for_range(
                         "__l",
                         "__i",
-                        L.length(e.v("__subs")),
-                        e.let("__a", L.get(e.v("__subs"), e.v("__i"))),
+                        L.length(builder.use("__subs")),
+                        builder.let("__a", L.get(builder.use("__subs"), builder.use("__i"))),
                         L.for_range(
                             "__l2",
                             "__j",
-                            L.length(e.v("__subs")),
-                            e.let("__b", L.get(e.v("__subs"), e.v("__j"))),
-                            e.if_only(
+                            L.length(builder.use("__subs")),
+                            builder.let("__b", L.get(builder.use("__subs"), builder.use("__j"))),
+                            builder.if_only(
                                 L.and_(
-                                    e.mb.operator_gt(e.v("__j"), e.v("__i")),
+                                    builder.module_builder.operator_gt(builder.use("__j"), builder.use("__i")),
                                     L.and_(
-                                        e.mb.operator_lt(
-                                            e.fld(e.v("__a"), "start"),
-                                            e.mb.operator_add(e.fld(e.v("__b"), "start"), e.fld(e.v("__b"), "len")),
+                                        builder.module_builder.operator_lt(
+                                            builder.field(builder.use("__a"), "start"),
+                                            builder.module_builder.operator_add(
+                                                builder.field(builder.use("__b"), "start"),
+                                                builder.field(builder.use("__b"), "len"),
+                                            ),
                                         ),
-                                        e.mb.operator_lt(
-                                            e.fld(e.v("__b"), "start"),
-                                            e.mb.operator_add(e.fld(e.v("__a"), "start"), e.fld(e.v("__a"), "len")),
+                                        builder.module_builder.operator_lt(
+                                            builder.field(builder.use("__b"), "start"),
+                                            builder.module_builder.operator_add(
+                                                builder.field(builder.use("__a"), "start"),
+                                                builder.field(builder.use("__a"), "len"),
+                                            ),
                                         ),
                                     ),
                                 ),
-                                e.foreach(
-                                    L.call("readers", L.call("net_of", e.fld(e.v("__a"), "port")), L.false()),
+                                builder.foreach(
+                                    L.call(
+                                        "readers",
+                                        L.call("net_of", builder.field(builder.use("__a"), "port")),
+                                        L.false(),
+                                    ),
                                     "__ar",
-                                    e.foreach(
-                                        L.call("readers", L.call("net_of", e.fld(e.v("__b"), "port")), L.false()),
+                                    builder.foreach(
+                                        L.call(
+                                            "readers",
+                                            L.call("net_of", builder.field(builder.use("__b"), "port")),
+                                            L.false(),
+                                        ),
                                         "__br",
-                                        e.if_only(
-                                            e.not_(
+                                        builder.if_only(
+                                            builder.not_(
                                                 L.call(
                                                     "exclusive",
-                                                    e.fld(e.v("__ar"), "node", "scope"),
-                                                    e.fld(e.v("__br"), "node", "scope"),
+                                                    builder.field(builder.use("__ar"), "node", "scope"),
+                                                    builder.field(builder.use("__br"), "node", "scope"),
                                                 )
                                             ),
                                             L.panic(
-                                                e.s("range "),
-                                                e.fld(e.v("arg"), "id"),
-                                                e.s(" is used by overlapping ports "),
-                                                name(e.fld(e.v("__a"), "port")),
-                                                e.s(" (-> "),
-                                                name(e.v("__ar")),
-                                                e.s(") and "),
-                                                name(e.fld(e.v("__b"), "port")),
-                                                e.s(" (-> "),
-                                                name(e.v("__br")),
-                                                e.s(") which aren't in mutually exclusive enum variants"),
+                                                builder.string("range "),
+                                                builder.field(builder.use("arg"), "id"),
+                                                builder.string(" is used by overlapping ports "),
+                                                name(builder.field(builder.use("__a"), "port")),
+                                                builder.string(" (-> "),
+                                                name(builder.use("__ar")),
+                                                builder.string(") and "),
+                                                name(builder.field(builder.use("__b"), "port")),
+                                                builder.string(" (-> "),
+                                                name(builder.use("__br")),
+                                                builder.string(") which aren't in mutually exclusive enum variants"),
                                             ),
                                         ),
                                     ),
@@ -797,135 +1005,167 @@ def _validation(e, L, top):
                     ),
                 ),
             ),
-            p(
+            entry(
                 "enum_",
-                e.seq(
-                    e.if_only(
-                        L.and_(L.empty(e.fld(e.v("arg"), "variants")), L.empty(e.fld(e.v("arg"), "default"))),
-                        L.panic(e.s("enum "), e.fld(e.v("arg"), "id"), e.s(" has no variants")),
+                builder.sequence(
+                    builder.if_only(
+                        L.and_(
+                            L.empty(builder.field(builder.use("arg"), "variants")),
+                            L.empty(builder.field(builder.use("arg"), "default")),
+                        ),
+                        L.panic(
+                            builder.string("enum "),
+                            builder.field(builder.use("arg"), "id"),
+                            builder.string(" has no variants"),
+                        ),
                     ),
-                    e.foreach(
-                        e.fld(e.v("arg"), "default"),
+                    builder.foreach(
+                        builder.field(builder.use("arg"), "default"),
                         "__d",
-                        e.seq(
+                        builder.sequence(
                             *L.any_(
                                 "__used",
-                                e.fld(
-                                    L.call("net_of", L.call("port_named", e.fld(e.v("__d"), "dummy"), e.s("output"))),
+                                builder.field(
+                                    L.call(
+                                        "net_of",
+                                        L.call(
+                                            "port_named",
+                                            builder.field(builder.use("__d"), "dummy"),
+                                            builder.string("output"),
+                                        ),
+                                    ),
                                     "ports",
                                 ),
                                 "__p",
-                                e.fld(e.v("__p"), "input"),
+                                builder.field(builder.use("__p"), "input"),
                             ),
-                            e.if_only(
-                                e.not_(e.fld(e.v("__used"), "v")),
+                            builder.if_only(
+                                builder.not_(builder.field(builder.use("__used"), "v")),
                                 L.panic(
-                                    e.s("the default variant tag of enum "),
-                                    e.fld(e.v("arg"), "id"),
-                                    e.s(
+                                    builder.string("the default variant tag of enum "),
+                                    builder.field(builder.use("arg"), "id"),
+                                    builder.string(
                                         " (returned by `default`) must be connected to something (e.g. a field of the"
                                         " variant's object) so the tag can be reproduced when writing"
                                     ),
                                 ),
                             ),
-                            e.let("__rt", L.call("resolved_type", L.call("root_port", e.fld(e.v("__d"), "element")))),
-                            e.match_of(
-                                e.call_m0(e.fld(e.v("__d"), "variant"), "payload"),
+                            builder.let(
+                                "__rt",
+                                L.call(
+                                    "resolved_type", L.call("root_port", builder.field(builder.use("__d"), "element"))
+                                ),
+                            ),
+                            builder.match_of(
+                                builder.call_method_no_argument(
+                                    builder.field(builder.use("__d"), "variant"), "payload"
+                                ),
                                 "__pr",
                                 L.panic(
-                                    e.s("the default variant of enum "),
-                                    e.fld(e.v("arg"), "id"),
-                                    e.s(" must carry a payload"),
+                                    builder.string("the default variant of enum "),
+                                    builder.field(builder.use("arg"), "id"),
+                                    builder.string(" must carry a payload"),
                                 ),
-                                p("some", e.seq()),
+                                entry("some", builder.sequence()),
                             ),
                         ),
                     ),
                     # the enum covers every variant of its union (a value of an uncovered one could not be written)
-                    e.foreach(
-                        e.call_m0(e.fld(e.v("__k"), "type"), "variants"),
+                    builder.foreach(
+                        builder.call_method_no_argument(builder.field(builder.use("__k"), "type"), "variants"),
                         "__hv",
-                        e.seq(
+                        builder.sequence(
                             *L.any_(
                                 "__cv",
-                                e.fld(e.v("arg"), "variants"),
+                                builder.field(builder.use("arg"), "variants"),
                                 "__x",
-                                e.eq(variant_ids(e.v("__x")), e.call_m0(e.v("__hv"), "id")),
-                            ),
-                            e.foreach(
-                                e.fld(e.v("arg"), "default"),
-                                "__x",
-                                e.if_only(
-                                    e.eq(variant_ids(e.v("__x")), e.call_m0(e.v("__hv"), "id")),
-                                    e.mb.set(e.fld(e.v("__cv"), "v"), L.true()),
+                                builder.equal(
+                                    variant_ids(builder.use("__x")),
+                                    builder.call_method_no_argument(builder.use("__hv"), "id"),
                                 ),
                             ),
-                            e.if_only(
-                                e.not_(e.fld(e.v("__cv"), "v")),
+                            builder.foreach(
+                                builder.field(builder.use("arg"), "default"),
+                                "__x",
+                                builder.if_only(
+                                    builder.equal(
+                                        variant_ids(builder.use("__x")),
+                                        builder.call_method_no_argument(builder.use("__hv"), "id"),
+                                    ),
+                                    builder.module_builder.set(builder.field(builder.use("__cv"), "v"), L.true()),
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.not_(builder.field(builder.use("__cv"), "v")),
                                 L.panic(
-                                    e.s("enum "),
-                                    e.fld(e.v("arg"), "id"),
-                                    e.s(" is missing variant "),
-                                    e.call_m0(e.v("__hv"), "name"),
-                                    e.s(" of "),
-                                    e.call_m0(e.fld(e.v("__k"), "type"), "name"),
+                                    builder.string("enum "),
+                                    builder.field(builder.use("arg"), "id"),
+                                    builder.string(" is missing variant "),
+                                    builder.call_method_no_argument(builder.use("__hv"), "name"),
+                                    builder.string(" of "),
+                                    builder.call_method_no_argument(builder.field(builder.use("__k"), "type"), "name"),
                                 ),
                             ),
                         ),
                     ),
-                    e.foreach(
-                        e.fld(e.v("arg"), "variants"),
+                    builder.foreach(
+                        builder.field(builder.use("arg"), "variants"),
                         "__v",
-                        e.seq(tag_ok, payload_ok),
+                        builder.sequence(tag_ok, payload_ok),
                     ),
                 ),
             ),
-            p(
+            entry(
                 "call",
-                e.foreach(
-                    e.fld(e.fld(e.v("__k"), "procedure"), "params"),
+                builder.foreach(
+                    builder.field(builder.field(builder.use("__k"), "procedure"), "params"),
                     "__pp",
-                    e.seq(
+                    builder.sequence(
                         *L.any_(
                             "__has",
-                            e.fld(e.v("arg"), "ports"),
+                            builder.field(builder.use("arg"), "ports"),
                             "__p",
-                            e.eq(e.fld(e.v("__p"), "name"), e.fld(e.v("__pp"), "name")),
+                            builder.equal(
+                                builder.field(builder.use("__p"), "name"), builder.field(builder.use("__pp"), "name")
+                            ),
                         ),
-                        e.if_only(
-                            e.not_(e.fld(e.v("__has"), "v")),
+                        builder.if_only(
+                            builder.not_(builder.field(builder.use("__has"), "v")),
                             L.panic(
-                                e.s("call "),
-                                e.fld(e.v("arg"), "id"),
-                                e.s(" doesn't connect parameter "),
-                                e.fld(e.v("__pp"), "name"),
-                                e.s(" of procedure "),
-                                e.fld(e.fld(e.v("__k"), "procedure"), "id"),
+                                builder.string("call "),
+                                builder.field(builder.use("arg"), "id"),
+                                builder.string(" doesn't connect parameter "),
+                                builder.field(builder.use("__pp"), "name"),
+                                builder.string(" of procedure "),
+                                builder.field(builder.field(builder.use("__k"), "procedure"), "id"),
                             ),
                         ),
                     ),
                 ),
             ),
-            p(
+            entry(
                 "object",
                 # every field of the struct is connected (its value could not be made otherwise)
-                e.foreach(
-                    e.call_m0(e.fld(e.v("__k"), "type"), "fields"),
+                builder.foreach(
+                    builder.call_method_no_argument(builder.field(builder.use("__k"), "type"), "fields"),
                     "__f",
-                    e.seq(
+                    builder.sequence(
                         *L.any_(
                             "__has",
-                            e.fld(e.v("arg"), "fields"),
+                            builder.field(builder.use("arg"), "fields"),
                             "__x",
-                            e.eq(e.call_m0(e.fld(e.v("__x"), "field"), "id"), e.call_m0(e.v("__f"), "id")),
+                            builder.equal(
+                                builder.call_method_no_argument(builder.field(builder.use("__x"), "field"), "id"),
+                                builder.call_method_no_argument(builder.use("__f"), "id"),
+                            ),
                         ),
-                        e.if_only(
-                            e.not_(e.fld(e.v("__has"), "v")),
+                        builder.if_only(
+                            builder.not_(builder.field(builder.use("__has"), "v")),
                             L.panic(
-                                e.s("object "),
-                                e.fld(e.v("arg"), "id"),
-                                e.s(" doesn't connect field "),
-                                e.call_m0(e.v("__f"), "name"),
+                                builder.string("object "),
+                                builder.field(builder.use("arg"), "id"),
+                                builder.string(" doesn't connect field "),
+                                builder.call_method_no_argument(builder.use("__f"), "name"),
                             ),
                         ),
                     ),
@@ -940,31 +1180,34 @@ def _validation(e, L, top):
         "validate_schema",
         L.T("schema"),
         None,
-        e.seq(
-            e.foreach(e.fld(e.v("arg"), "tops"), "__s", L.call("validate", e.v("__s"))),
-            e.foreach(e.fld(e.v("arg"), "procs"), "__s", L.call("validate", e.v("__s"))),
-            e.foreach(
-                e.fld(e.v("arg"), "procs"),
+        builder.sequence(
+            builder.foreach(builder.field(builder.use("arg"), "tops"), "__s", L.call("validate", builder.use("__s"))),
+            builder.foreach(builder.field(builder.use("arg"), "procs"), "__s", L.call("validate", builder.use("__s"))),
+            builder.foreach(
+                builder.field(builder.use("arg"), "procs"),
                 "__pr",
-                e.foreach(
-                    e.fld(e.v("arg"), "tops"),
+                builder.foreach(
+                    builder.field(builder.use("arg"), "tops"),
                     "__s",
-                    e.match_of(
-                        e.fld(e.v("__s"), "config"),
+                    builder.match_of(
+                        builder.field(builder.use("__s"), "config"),
                         "__c",
                         None,
-                        p(
+                        entry(
                             "some",
-                            e.if_only(
-                                e.eq(e.fld(e.v("__c"), "prefix"), e.fld(e.v("__pr"), "id")),
+                            builder.if_only(
+                                builder.equal(
+                                    builder.field(builder.use("__c"), "prefix"),
+                                    builder.field(builder.use("__pr"), "id"),
+                                ),
                                 L.panic(
-                                    e.s("procedure id "),
-                                    e.fld(e.v("__pr"), "id"),
-                                    e.s(" collides with a top level scope prefix"),
+                                    builder.string("procedure id "),
+                                    builder.field(builder.use("__pr"), "id"),
+                                    builder.string(" collides with a top level scope prefix"),
                                 ),
                             ),
                         ),
-                        p("none", e.seq()),
+                        entry("none", builder.sequence()),
                     ),
                 ),
             ),
@@ -972,7 +1215,7 @@ def _validation(e, L, top):
     )
 
 
-def _text(e, L, top):
+def _text(builder, L, top):
     """`schema_text(schema)`: one line per top level scope and procedure, an indented line per node (its id and
     kind), the scopes nested in a node indented below it."""
     tags = [
@@ -1010,28 +1253,41 @@ def _text(e, L, top):
     L.func(
         top,
         "scope_text",
-        e.tup(L.T("scope"), L.str_t(), e.list_type(L.str_t())),
+        builder.tuple(L.T("scope"), L.str_t(), builder.list_type(L.str_t())),
         None,
-        e.seq(
-            e.push(L.argn(2), e.cat(L.argn(1), e.s("scope "), e.fld(L.argn(0), "id"))),
-            e.foreach(
-                e.fld(L.argn(0), "nodes"),
+        builder.sequence(
+            builder.push(
+                L.argn(2), builder.concatenate(L.argn(1), builder.string("scope "), builder.field(L.argn(0), "id"))
+            ),
+            builder.foreach(
+                builder.field(L.argn(0), "nodes"),
                 "__n",
-                e.seq(
-                    e.push(
+                builder.sequence(
+                    builder.push(
                         L.argn(2),
-                        e.cat(
+                        builder.concatenate(
                             L.argn(1),
-                            e.s("  "),
-                            e.fld(e.v("__n"), "id"),
-                            e.s(": "),
-                            match_kind(e, e.v("__n"), "__k", None, *[p(tag, e.dstr(tag)) for tag in tags]),
+                            builder.string("  "),
+                            builder.field(builder.use("__n"), "id"),
+                            builder.string(": "),
+                            match_kind(
+                                builder,
+                                builder.use("__n"),
+                                "__k",
+                                None,
+                                *[entry(tag, builder.string_constant(tag)) for tag in tags],
+                            ),
                         ),
                     ),
-                    e.foreach(
-                        L.call("nested", e.v("__n")),
+                    builder.foreach(
+                        L.call("nested", builder.use("__n")),
                         "__s",
-                        L.call("scope_text", e.v("__s"), e.cat(L.argn(1), e.s("    ")), L.argn(2)),
+                        L.call(
+                            "scope_text",
+                            builder.use("__s"),
+                            builder.concatenate(L.argn(1), builder.string("    ")),
+                            L.argn(2),
+                        ),
                     ),
                 ),
             ),
@@ -1042,15 +1298,19 @@ def _text(e, L, top):
         "schema_text",
         L.T("schema"),
         L.str_t(),
-        e.seq(
-            e.let("__lines", L.new_list(L.str_t())),
-            e.foreach(e.fld(e.v("arg"), "tops"), "__s", L.call("scope_text", e.v("__s"), e.s(""), e.v("__lines"))),
-            e.foreach(
-                e.fld(e.v("arg"), "procs"),
+        builder.sequence(
+            builder.let("__lines", L.new_list(L.str_t())),
+            builder.foreach(
+                builder.field(builder.use("arg"), "tops"),
                 "__s",
-                L.call("scope_text", e.v("__s"), e.s("procedure "), e.v("__lines")),
+                L.call("scope_text", builder.use("__s"), builder.string(""), builder.use("__lines")),
             ),
-            e.ret(e.join(e.v("__lines"), "\n")),
+            builder.foreach(
+                builder.field(builder.use("arg"), "procs"),
+                "__s",
+                L.call("scope_text", builder.use("__s"), builder.string("procedure "), builder.use("__lines")),
+            ),
+            builder.return_(builder.join(builder.use("__lines"), "\n")),
         ),
     )
 
@@ -1058,14 +1318,19 @@ def _text(e, L, top):
 FUNCTIONS += ["plan_deps", "plan_reset_visiting"]
 
 
-def plan_record(e, L, top):
+def plan_record(builder, L, top):
     """The traversal state record (declared with the others)."""
     L.record(top, "plan")
     L.impl(
         top,
         "plan",
-        p("seen", e.map_type(e.mb.types_constkey(), e.mb.builtin("types", "bool_box"))),
-        p("visiting_cell", e.list_type(e.list_type(L.T("node")))),
-        p("out", e.list_type(L.T("node"))),
-        p("cache", e.map_type(e.mb.types_constkey(), e.list_type(L.T("node")))),
+        entry(
+            "seen",
+            builder.map_type(
+                builder.module_builder.types_constkey(), builder.module_builder.builtin("types", "bool_box")
+            ),
+        ),
+        entry("visiting_cell", builder.list_type(builder.list_type(L.T("node")))),
+        entry("out", builder.list_type(L.T("node"))),
+        entry("cache", builder.map_type(builder.module_builder.types_constkey(), builder.list_type(L.T("node")))),
     )

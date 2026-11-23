@@ -29,9 +29,9 @@ from . import heapcheck, linux
 MUTEX_WORDS = 5
 
 
-def module(e, triple):
+def module(builder, triple):
     hc = heapcheck.HeapCheck(
-        e,
+        builder,
         lambda name: "__libc_" + name,
         [
             Extern("__real_main", ["i32", "pv", "pv"], "i32", False),
@@ -40,7 +40,15 @@ def module(e, triple):
             Extern("pthread_mutex_unlock", ["pv"], "i32", False),
         ],
     )
-    hc.global_("heap_lock", e.call(hc.llvm("array"), e.rec(e.p("elem", e.v("t_i64")), e.p("count", e.n(MUTEX_WORDS)))))
+    hc.global_(
+        "heap_lock",
+        builder.call(
+            hc.llvm("array"),
+            builder.record(
+                builder.entry("elem", builder.use("t_i64")), builder.entry("count", builder.number(MUTEX_WORDS))
+            ),
+        ),
+    )
     k1 = hc.k1
     live1 = k1.at(k1.gptr("heap_live"))
     k1.dep(
@@ -50,20 +58,20 @@ def module(e, triple):
         ["t_i64"],
         "t_void",
         k1.call("pthread_mutex_lock", k1.cast(k1.gptr("heap_lock"), "t_pv")),
-        k1.set(live1, k1.add(live1, e.v("delta"))),
+        k1.set(live1, k1.add(live1, builder.use("delta"))),
         k1.call("pthread_mutex_unlock", k1.cast(k1.gptr("heap_lock"), "t_pv")),
     )
-    hc.exit_handler([k1.call("__libc_freeres", e.tup())], e.n(0), [])
+    hc.exit_handler([k1.call("__libc_freeres", builder.tuple())], builder.number(0), [])
     k = hc.k
     hc.counting("heapcheck_", lambda delta: k.call("heap_count", k.num(delta, "t_i64")))
-    v = e.v
+    v = builder.use
     hc.export(
         "__wrap_main",
         ["argc", "argv", "envp"],
         "__real_main_fn_t",
-        e.seq(
+        builder.sequence(
             k.call("atexit", k.fn_ptr("heap_at_exit")),
-            e.ret(k.call("__real_main", v("argc"), v("argv"), v("envp"))),
+            builder.return_(k.call("__real_main", v("argc"), v("argv"), v("envp"))),
         ),
     )
     links = ["--wrap=main", *[f"--defsym={name}=heapcheck_{name}" for name in heapcheck.HEAP_FNS]]
@@ -75,5 +83,5 @@ def module(e, triple):
         "clang",
         ["-Wl," + ",".join(links)],
         ["m"],
-        e.opt_none(e.mb.types_string()),
+        builder.option_none(builder.module_builder.types_string()),
     )

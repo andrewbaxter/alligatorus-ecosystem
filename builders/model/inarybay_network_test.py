@@ -17,8 +17,8 @@ tests/model/inarybay-network-test.att compares the log with the lines the crate'
 import itertools
 import os
 
-from ..eco_mb import p
-from ..target_mb import body, ret_m
+from ..eco_mb import entry
+from ..target_mb import body, return_method
 from . import (
     iby_fns,
     iby_mirror,
@@ -123,154 +123,187 @@ WHITESPACE = [
 ]
 
 
-def _ub(e, n):
-    return e.mb.as_(e.n(n), e.mb.builtin("types", "ubyte"))
+def _ub(builder, n):
+    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ubyte"))
 
 
-def _us(e, n):
-    return e.mb.as_(e.n(n), e.mb.builtin("types", "ushort"))
+def _us(builder, n):
+    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ushort"))
 
 
-def _ul(e, n):
-    return e.mb.as_(e.n(n), e.mb.builtin("types", "ulong"))
+def _ul(builder, n):
+    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ulong"))
 
 
-def tuple_t(e, *types):
-    return e.call(e.mb.builtin("types", "tuple"), e.list_new(e.mb.eval_type(), *types))
+def tuple_t(builder, *types):
+    return builder.call(
+        builder.module_builder.builtin("types", "tuple"), builder.list_new(builder.module_builder.eval_type(), *types)
+    )
 
 
-def model_t(e, case, name):
+def model_t(builder, case, name):
     """At the setup block's level: the target type of the declared type `name` of the case's model."""
-    return e.call_m(e.v("g_" + case), "type", e.v(f"{case}_h_{name}"))
+    return builder.call_method(builder.use("g_" + case), "type", builder.use(f"{case}_h_{name}"))
 
 
-def _make(e, case, union, variant, payload):
+def _make(builder, case, union, variant, payload):
     """In a body: the union value of the case's variant over `payload`."""
-    return e.call(
-        e.lower(e.fld(e.v("tmd"), "make")),
-        e.tup(e.lower(e.v("g_" + case)), e.lower(e.v(f"{case}_v_{union}_{variant}")), payload),
+    return builder.call(
+        builder.lower(builder.field(builder.use("tmd"), "make")),
+        builder.tuple(
+            builder.lower(builder.use("g_" + case)), builder.lower(builder.use(f"{case}_v_{union}_{variant}")), payload
+        ),
     )
 
 
 def helpers(f):
     """Byte and text helpers of the HTTP functions."""
-    e, L = f.e, f.L
+    builder, L = f.builder, f.L
     ub = L.ubyte_t()
     bt = L.ubytes_t()
-    a = e.v("arg")
+    a = builder.use("arg")
     nth = L.nth
     it = L.int_t()
-    ul = e.mb.builtin("types", "ulong")
+    ul = builder.module_builder.builtin("types", "ulong")
     f.plain(
         "utf8",
         L.str_t(),
         bt,
-        e.seq(
-            e.let("__out", L.new_list(ub)),
-            e.foreach(e.call(e.mb.eval_str_utf8(), a), "__sb", e.push(e.v("__out"), e.call_m(e.v("__sb"), "wrap", ub))),
-            e.ret(e.v("__out")),
+        builder.sequence(
+            builder.let("__out", L.new_list(ub)),
+            builder.foreach(
+                builder.call(builder.module_builder.eval_str_utf8(), a),
+                "__sb",
+                builder.push(builder.use("__out"), builder.call_method(builder.use("__sb"), "wrap", ub)),
+            ),
+            builder.return_(builder.use("__out")),
         ),
     )
     f.plain(
         "text",
         bt,
         L.opt_t(L.str_t()),
-        e.seq(
-            e.let("__signed", L.new_list(e.mb.types_byte())),
-            e.foreach(a, "__b", e.push(e.v("__signed"), e.call_m(e.v("__b"), "wrap", e.mb.types_byte()))),
-            e.ret(e.call(e.eval_builtin("str_from_utf8"), e.v("__signed"))),
+        builder.sequence(
+            builder.let("__signed", L.new_list(builder.module_builder.types_byte())),
+            builder.foreach(
+                a,
+                "__b",
+                builder.push(
+                    builder.use("__signed"),
+                    builder.call_method(builder.use("__b"), "wrap", builder.module_builder.types_byte()),
+                ),
+            ),
+            builder.return_(builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__signed"))),
         ),
     )
     # slice((bytes, start, end))
     f.plain(
         "slice",
-        tuple_t(e, bt, it, it),
+        tuple_t(builder, bt, it, it),
         bt,
-        e.seq(
-            e.let("__out", L.new_list(ub)),
-            e.let("__i", nth(a, 1)),
+        builder.sequence(
+            builder.let("__out", L.new_list(ub)),
+            builder.let("__i", nth(a, 1)),
             L.while_(
                 "__l",
-                e.mb.operator_lt(e.v("__i"), nth(a, 2)),
-                e.push(e.v("__out"), L.get(nth(a, 0), e.v("__i"))),
-                e.incr(e.v("__i")),
+                builder.module_builder.operator_lt(builder.use("__i"), nth(a, 2)),
+                builder.push(builder.use("__out"), L.get(nth(a, 0), builder.use("__i"))),
+                builder.increment(builder.use("__i")),
             ),
-            e.ret(e.v("__out")),
+            builder.return_(builder.use("__out")),
         ),
     )
 
     # ieq((a, b)): ASCII case-insensitive equality (`eq_ignore_ascii_case`)
     def low(x):
-        return e.if_else(
-            L.and_(e.mb.operator_ge(x, _ub(e, 65)), e.mb.operator_le(x, _ub(e, 90))),
-            e.mb.operator_add(x, _ub(e, 32)),
+        return builder.if_else(
+            L.and_(
+                builder.module_builder.operator_ge(x, _ub(builder, 65)),
+                builder.module_builder.operator_le(x, _ub(builder, 90)),
+            ),
+            builder.module_builder.operator_add(x, _ub(builder, 32)),
             x,
         )
 
     f.plain(
         "ieq",
-        tuple_t(e, bt, bt),
+        tuple_t(builder, bt, bt),
         L.bool_t(),
         body(
-            e,
-            e.if_only(e.not_(e.eq(L.length(nth(a, 0)), L.length(nth(a, 1)))), ret_m(e, L.false())),
+            builder,
+            builder.if_only(
+                builder.not_(builder.equal(L.length(nth(a, 0)), L.length(nth(a, 1)))), return_method(builder, L.false())
+            ),
             L.for_range(
                 "__l",
                 "__i",
                 L.length(nth(a, 0)),
-                e.if_only(
-                    e.not_(e.eq(low(L.get(nth(a, 0), e.v("__i"))), low(L.get(nth(a, 1), e.v("__i"))))),
-                    ret_m(e, L.false()),
+                builder.if_only(
+                    builder.not_(
+                        builder.equal(
+                            low(L.get(nth(a, 0), builder.use("__i"))), low(L.get(nth(a, 1), builder.use("__i")))
+                        )
+                    ),
+                    return_method(builder, L.false()),
                 ),
             ),
-            ret_m(e, L.true()),
+            return_method(builder, L.true()),
         ),
     )
 
     def matches(bytes_, at, pat):
         cond = L.true()
         for i in reversed(range(len(pat))):
-            cond = L.and_(e.eq(L.get(bytes_, e.mb.operator_add(at, e.int_of(i))), _ub(e, pat[i])), cond)
+            cond = L.and_(
+                builder.equal(
+                    L.get(bytes_, builder.module_builder.operator_add(at, builder.int_of(i))), _ub(builder, pat[i])
+                ),
+                cond,
+            )
         return cond
 
     # ws_at((bytes, i, end)): the length of the whitespace code point at i (before end), 0 for none
     f.plain(
         "ws_at",
-        tuple_t(e, bt, it, it),
+        tuple_t(builder, bt, it, it),
         it,
         body(
-            e,
+            builder,
             *[
-                e.if_only(
+                builder.if_only(
                     L.and_(
-                        e.mb.operator_le(e.mb.operator_add(nth(a, 1), e.int_of(len(w))), nth(a, 2)),
+                        builder.module_builder.operator_le(
+                            builder.module_builder.operator_add(nth(a, 1), builder.int_of(len(w))), nth(a, 2)
+                        ),
                         matches(nth(a, 0), nth(a, 1), w),
                     ),
-                    ret_m(e, e.int_of(len(w))),
+                    return_method(builder, builder.int_of(len(w))),
                 )
                 for w in WHITESPACE
             ],
-            ret_m(e, e.int_of(0)),
+            return_method(builder, builder.int_of(0)),
         ),
     )
     # ws_before((bytes, start, j)): the length of the whitespace code point ending at j (after start), 0 for none
     f.plain(
         "ws_before",
-        tuple_t(e, bt, it, it),
+        tuple_t(builder, bt, it, it),
         it,
         body(
-            e,
+            builder,
             *[
-                e.if_only(
+                builder.if_only(
                     L.and_(
-                        e.mb.operator_ge(e.mb.operator_sub(nth(a, 2), e.int_of(len(w))), nth(a, 1)),
-                        matches(nth(a, 0), e.mb.operator_sub(nth(a, 2), e.int_of(len(w))), w),
+                        builder.module_builder.operator_ge(
+                            builder.module_builder.operator_sub(nth(a, 2), builder.int_of(len(w))), nth(a, 1)
+                        ),
+                        matches(nth(a, 0), builder.module_builder.operator_sub(nth(a, 2), builder.int_of(len(w))), w),
                     ),
-                    ret_m(e, e.int_of(len(w))),
+                    return_method(builder, builder.int_of(len(w))),
                 )
                 for w in WHITESPACE
             ],
-            ret_m(e, e.int_of(0)),
+            return_method(builder, builder.int_of(0)),
         ),
     )
     # trim(bytes): without leading and trailing whitespace (`str::trim` over UTF-8 text)
@@ -278,263 +311,358 @@ def helpers(f):
         "trim",
         bt,
         bt,
-        e.seq(
-            e.let("__s", e.int_of(0)),
-            e.let("__t", L.length(a)),
-            e.mb.labeled(
+        builder.sequence(
+            builder.let("__s", builder.int_of(0)),
+            builder.let("__t", L.length(a)),
+            builder.module_builder.labeled(
                 "__ls",
-                e.mb.loop(
-                    e.seq(
-                        e.let("__n", f.call("ws_at", a, e.v("__s"), e.v("__t"))),
-                        e.if_only(e.eq(e.v("__n"), e.int_of(0)), e.mb.return_label("__ls")),
-                        e.mb.set(e.v("__s"), e.mb.operator_add(e.v("__s"), e.v("__n"))),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.let("__n", f.call("ws_at", a, builder.use("__s"), builder.use("__t"))),
+                        builder.if_only(
+                            builder.equal(builder.use("__n"), builder.int_of(0)),
+                            builder.module_builder.return_label("__ls"),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("__s"),
+                            builder.module_builder.operator_add(builder.use("__s"), builder.use("__n")),
+                        ),
                     )
                 ),
             ),
-            e.mb.labeled(
+            builder.module_builder.labeled(
                 "__lt",
-                e.mb.loop(
-                    e.seq(
-                        e.let("__n", f.call("ws_before", a, e.v("__s"), e.v("__t"))),
-                        e.if_only(e.eq(e.v("__n"), e.int_of(0)), e.mb.return_label("__lt")),
-                        e.mb.set(e.v("__t"), e.mb.operator_sub(e.v("__t"), e.v("__n"))),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.let("__n", f.call("ws_before", a, builder.use("__s"), builder.use("__t"))),
+                        builder.if_only(
+                            builder.equal(builder.use("__n"), builder.int_of(0)),
+                            builder.module_builder.return_label("__lt"),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("__t"),
+                            builder.module_builder.operator_sub(builder.use("__t"), builder.use("__n")),
+                        ),
                     )
                 ),
             ),
-            e.ret(f.call("slice", a, e.v("__s"), e.v("__t"))),
+            builder.return_(f.call("slice", a, builder.use("__s"), builder.use("__t"))),
         ),
     )
     # parse((bytes, radix)): an unsigned 64-bit integer (Rust's `u64::from_str_radix`: an optional `+`, then at
     # least one digit of the radix, without overflow), none when it is not one
-    c = e.v("__c")
-    digit = e.if_else(
-        L.and_(e.mb.operator_ge(c, _ub(e, 48)), e.mb.operator_le(c, _ub(e, 57))),
-        e.mb.operator_sub(e.call_m(c, "wrap", ul), _ul(e, 48)),
-        e.if_else(
-            L.and_(e.mb.operator_ge(c, _ub(e, 97)), e.mb.operator_le(c, _ub(e, 122))),
-            e.mb.operator_sub(e.call_m(c, "wrap", ul), _ul(e, 87)),
-            e.if_else(
-                L.and_(e.mb.operator_ge(c, _ub(e, 65)), e.mb.operator_le(c, _ub(e, 90))),
-                e.mb.operator_sub(e.call_m(c, "wrap", ul), _ul(e, 55)),
-                _ul(e, 99),
+    c = builder.use("__c")
+    digit = builder.if_else(
+        L.and_(
+            builder.module_builder.operator_ge(c, _ub(builder, 48)),
+            builder.module_builder.operator_le(c, _ub(builder, 57)),
+        ),
+        builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 48)),
+        builder.if_else(
+            L.and_(
+                builder.module_builder.operator_ge(c, _ub(builder, 97)),
+                builder.module_builder.operator_le(c, _ub(builder, 122)),
+            ),
+            builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 87)),
+            builder.if_else(
+                L.and_(
+                    builder.module_builder.operator_ge(c, _ub(builder, 65)),
+                    builder.module_builder.operator_le(c, _ub(builder, 90)),
+                ),
+                builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 55)),
+                _ul(builder, 99),
             ),
         ),
     )
     b, radix = nth(a, 0), nth(a, 1)
     f.plain(
         "parse",
-        tuple_t(e, bt, ul),
+        tuple_t(builder, bt, ul),
         L.opt_t(ul),
         body(
-            e,
-            e.let("__i", e.int_of(0)),
-            e.if_only(L.and_(L.nonempty(b), e.eq(L.first(b), _ub(e, ord("+")))), e.mb.set(e.v("__i"), e.int_of(1))),
-            e.if_only(e.eq(e.v("__i"), L.length(b)), ret_m(e, L.none(ul))),
-            e.let("__v", _ul(e, 0)),
-            e.let("__max", e.call_m(e.mb.as_(e.n(-1), e.mb.types_long()), "wrap", ul)),
+            builder,
+            builder.let("__i", builder.int_of(0)),
+            builder.if_only(
+                L.and_(L.nonempty(b), builder.equal(L.first(b), _ub(builder, ord("+")))),
+                builder.module_builder.set(builder.use("__i"), builder.int_of(1)),
+            ),
+            builder.if_only(builder.equal(builder.use("__i"), L.length(b)), return_method(builder, L.none(ul))),
+            builder.let("__v", _ul(builder, 0)),
+            builder.let(
+                "__max",
+                builder.call_method(
+                    builder.module_builder.as_(builder.number(-1), builder.module_builder.types_long()), "wrap", ul
+                ),
+            ),
             L.while_(
                 "__l",
-                e.mb.operator_lt(e.v("__i"), L.length(b)),
-                e.let("__c", L.get(b, e.v("__i"))),
-                e.let("__d", digit),
-                e.if_only(e.mb.operator_ge(e.v("__d"), radix), ret_m(e, L.none(ul))),
-                e.if_only(
-                    e.mb.operator_gt(e.v("__v"), e.mb.operator_div(e.mb.operator_sub(e.v("__max"), e.v("__d")), radix)),
-                    ret_m(e, L.none(ul)),
+                builder.module_builder.operator_lt(builder.use("__i"), L.length(b)),
+                builder.let("__c", L.get(b, builder.use("__i"))),
+                builder.let("__d", digit),
+                builder.if_only(
+                    builder.module_builder.operator_ge(builder.use("__d"), radix), return_method(builder, L.none(ul))
                 ),
-                e.mb.set(e.v("__v"), e.mb.operator_add(e.mb.operator_mul(e.v("__v"), radix), e.v("__d"))),
-                e.incr(e.v("__i")),
+                builder.if_only(
+                    builder.module_builder.operator_gt(
+                        builder.use("__v"),
+                        builder.module_builder.operator_div(
+                            builder.module_builder.operator_sub(builder.use("__max"), builder.use("__d")), radix
+                        ),
+                    ),
+                    return_method(builder, L.none(ul)),
+                ),
+                builder.module_builder.set(
+                    builder.use("__v"),
+                    builder.module_builder.operator_add(
+                        builder.module_builder.operator_mul(builder.use("__v"), radix), builder.use("__d")
+                    ),
+                ),
+                builder.increment(builder.use("__i")),
             ),
-            ret_m(e, L.some(ul, e.v("__v"))),
+            return_method(builder, L.some(ul, builder.use("__v"))),
         ),
     )
 
     # unhex(text): the bytes of lowercase hex digits (the tests' inputs: a string constant is far smaller code than
     # a list of byte literals)
     def hexval(x):
-        return e.if_else(
-            e.mb.operator_le(x, _ub(e, 57)), e.mb.operator_sub(x, _ub(e, 48)), e.mb.operator_sub(x, _ub(e, 87))
+        return builder.if_else(
+            builder.module_builder.operator_le(x, _ub(builder, 57)),
+            builder.module_builder.operator_sub(x, _ub(builder, 48)),
+            builder.module_builder.operator_sub(x, _ub(builder, 87)),
         )
 
     f.plain(
         "unhex",
         L.str_t(),
         bt,
-        e.seq(
-            e.let("__b", f.call("utf8", a)),
-            e.let("__out", L.new_list(ub)),
+        builder.sequence(
+            builder.let("__b", f.call("utf8", a)),
+            builder.let("__out", L.new_list(ub)),
             L.for_range(
                 "__l",
                 "__i",
-                e.mb.operator_div(L.length(e.v("__b")), e.int_of(2)),
-                e.push(
-                    e.v("__out"),
-                    e.mb.operator_add(
-                        e.mb.operator_mul(
-                            hexval(L.get(e.v("__b"), e.mb.operator_mul(e.v("__i"), e.int_of(2)))), _ub(e, 16)
+                builder.module_builder.operator_div(L.length(builder.use("__b")), builder.int_of(2)),
+                builder.push(
+                    builder.use("__out"),
+                    builder.module_builder.operator_add(
+                        builder.module_builder.operator_mul(
+                            hexval(
+                                L.get(
+                                    builder.use("__b"),
+                                    builder.module_builder.operator_mul(builder.use("__i"), builder.int_of(2)),
+                                )
+                            ),
+                            _ub(builder, 16),
                         ),
                         hexval(
                             L.get(
-                                e.v("__b"), e.mb.operator_add(e.mb.operator_mul(e.v("__i"), e.int_of(2)), e.int_of(1))
+                                builder.use("__b"),
+                                builder.module_builder.operator_add(
+                                    builder.module_builder.operator_mul(builder.use("__i"), builder.int_of(2)),
+                                    builder.int_of(1),
+                                ),
                             )
                         ),
                     ),
                 ),
             ),
-            e.ret(e.v("__out")),
+            builder.return_(builder.use("__out")),
         ),
     )
     # hex(value): lowercase hex digits (`format!("{:x}")`)
-    nib = e.call_m(e.mb.operator_mod(e.v("__v"), _ul(e, 16)), "wrap", ub)
+    nib = builder.call_method(builder.module_builder.operator_mod(builder.use("__v"), _ul(builder, 16)), "wrap", ub)
     f.plain(
         "hex",
         ul,
         bt,
         body(
-            e,
-            e.if_only(e.eq(a, _ul(e, 0)), ret_m(e, L.new_list(ub, _ub(e, ord("0"))))),
-            e.let("__rev", L.new_list(ub)),
-            e.let("__v", a),
+            builder,
+            builder.if_only(
+                builder.equal(a, _ul(builder, 0)), return_method(builder, L.new_list(ub, _ub(builder, ord("0"))))
+            ),
+            builder.let("__rev", L.new_list(ub)),
+            builder.let("__v", a),
             L.while_(
                 "__l",
-                e.mb.operator_gt(e.v("__v"), _ul(e, 0)),
-                e.let("__n", nib),
-                e.push(
-                    e.v("__rev"),
-                    e.if_else(
-                        e.mb.operator_lt(e.v("__n"), _ub(e, 10)),
-                        e.mb.operator_add(e.v("__n"), _ub(e, 48)),
-                        e.mb.operator_add(e.v("__n"), _ub(e, 87)),
+                builder.module_builder.operator_gt(builder.use("__v"), _ul(builder, 0)),
+                builder.let("__n", nib),
+                builder.push(
+                    builder.use("__rev"),
+                    builder.if_else(
+                        builder.module_builder.operator_lt(builder.use("__n"), _ub(builder, 10)),
+                        builder.module_builder.operator_add(builder.use("__n"), _ub(builder, 48)),
+                        builder.module_builder.operator_add(builder.use("__n"), _ub(builder, 87)),
                     ),
                 ),
-                e.mb.set(e.v("__v"), e.mb.operator_div(e.v("__v"), _ul(e, 16))),
+                builder.module_builder.set(
+                    builder.use("__v"), builder.module_builder.operator_div(builder.use("__v"), _ul(builder, 16))
+                ),
             ),
-            e.let("__out", L.new_list(ub)),
-            e.let("__i", L.length(e.v("__rev"))),
+            builder.let("__out", L.new_list(ub)),
+            builder.let("__i", L.length(builder.use("__rev"))),
             L.while_(
                 "__l2",
-                e.mb.operator_gt(e.v("__i"), e.int_of(0)),
-                e.mb.set(e.v("__i"), e.mb.operator_sub(e.v("__i"), e.int_of(1))),
-                e.push(e.v("__out"), L.get(e.v("__rev"), e.v("__i"))),
+                builder.module_builder.operator_gt(builder.use("__i"), builder.int_of(0)),
+                builder.module_builder.set(
+                    builder.use("__i"), builder.module_builder.operator_sub(builder.use("__i"), builder.int_of(1))
+                ),
+                builder.push(builder.use("__out"), L.get(builder.use("__rev"), builder.use("__i"))),
             ),
-            ret_m(e, e.v("__out")),
+            return_method(builder, builder.use("__out")),
         ),
     )
 
 
-def functions(e):
-    f = Fns(e, QUAL)
+def functions(builder):
+    f = Fns(builder, QUAL)
     L = f.L
     ub = L.ubyte_t()
-    us = e.mb.builtin("types", "ushort")
-    ul = e.mb.builtin("types", "ulong")
+    us = builder.module_builder.builtin("types", "ushort")
+    ul = builder.module_builder.builtin("types", "ulong")
     bt = L.ubytes_t()
     it = L.int_t()
-    s = e.fld(e.v("arg"), "inputs")
-    v = e.fld(e.v("arg"), "value")
-    cx = e.fld(e.v("arg"), "context")
-    none_ctx = p("context", e.tup())
+    s = builder.field(builder.use("arg"), "inputs")
+    v = builder.field(builder.use("arg"), "value")
+    cx = builder.field(builder.use("arg"), "context")
+    none_ctx = entry("context", builder.tuple())
     helpers(f)
     # ethernet: the UDP payload length (the UDP length less its 8 byte header), and back
     f.func(
         "minus8_read",
-        [p("inputs", us), none_ctx],
+        [entry("inputs", us), none_ctx],
         us,
         body(
-            e,
-            e.if_only(e.mb.operator_lt(s, _us(e, 8)), f.throw("length below header size")),
-            ret_m(e, e.mb.operator_sub(s, _us(e, 8))),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_lt(s, _us(builder, 8)), f.throw("length below header size")
+            ),
+            return_method(builder, builder.module_builder.operator_sub(s, _us(builder, 8))),
         ),
     )
     f.func(
         "minus8_write",
-        [p("value", us), none_ctx],
+        [entry("value", us), none_ctx],
         us,
         body(
-            e,
-            e.if_only(e.mb.operator_gt(v, _us(e, 0xFFFF - 8)), f.throw("length too large")),
-            ret_m(e, e.mb.operator_add(v, _us(e, 8))),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_gt(v, _us(builder, 0xFFFF - 8)), f.throw("length too large")
+            ),
+            return_method(builder, builder.module_builder.operator_add(v, _us(builder, 8))),
         ),
     )
     # ethernet: a header length in 32-bit words to the options' length after the 20 byte fixed header, and back
     f.func(
         "words_read",
-        [p("inputs", ub), none_ctx],
+        [entry("inputs", ub), none_ctx],
         ub,
         body(
-            e,
-            e.if_only(e.mb.operator_lt(s, _ub(e, 5)), f.throw("header length below the minimum header size")),
-            ret_m(e, e.mb.operator_sub(e.mb.operator_mul(s, _ub(e, 4)), _ub(e, 20))),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_lt(s, _ub(builder, 5)),
+                f.throw("header length below the minimum header size"),
+            ),
+            return_method(
+                builder,
+                builder.module_builder.operator_sub(
+                    builder.module_builder.operator_mul(s, _ub(builder, 4)), _ub(builder, 20)
+                ),
+            ),
         ),
     )
     f.func(
         "words_write",
-        [p("value", ub), none_ctx],
+        [entry("value", ub), none_ctx],
         ub,
         body(
-            e,
-            e.if_only(
-                L.or_(e.not_(e.eq(e.mb.operator_mod(v, _ub(e, 4)), _ub(e, 0))), e.mb.operator_gt(v, _ub(e, 40))),
+            builder,
+            builder.if_only(
+                L.or_(
+                    builder.not_(
+                        builder.equal(builder.module_builder.operator_mod(v, _ub(builder, 4)), _ub(builder, 0))
+                    ),
+                    builder.module_builder.operator_gt(v, _ub(builder, 40)),
+                ),
                 f.throw("options must be a multiple of 4 bytes, at most 40"),
             ),
-            ret_m(e, e.mb.operator_div(e.mb.operator_add(v, _ub(e, 20)), _ub(e, 4))),
+            return_method(
+                builder,
+                builder.module_builder.operator_div(
+                    builder.module_builder.operator_add(v, _ub(builder, 20)), _ub(builder, 4)
+                ),
+            ),
         ),
     )
     # ethernet: the IPv4 payload length (the total length less the header length, the IHL in context), and back
-    header = e.mb.operator_mul(e.call_m(cx, "wrap", us), _us(e, 4))
+    header = builder.module_builder.operator_mul(builder.call_method(cx, "wrap", us), _us(builder, 4))
     f.func(
         "ip4_payload_len_read",
-        [p("inputs", us), p("context", ub)],
+        [entry("inputs", us), entry("context", ub)],
         us,
         body(
-            e,
-            e.let("__h", header),
-            e.if_only(e.mb.operator_lt(s, e.v("__h")), f.throw("total length below header length")),
-            ret_m(e, e.mb.operator_sub(s, e.v("__h"))),
+            builder,
+            builder.let("__h", header),
+            builder.if_only(
+                builder.module_builder.operator_lt(s, builder.use("__h")), f.throw("total length below header length")
+            ),
+            return_method(builder, builder.module_builder.operator_sub(s, builder.use("__h"))),
         ),
     )
     f.func(
         "ip4_payload_len_write",
-        [p("value", us), p("context", ub)],
+        [entry("value", us), entry("context", ub)],
         us,
         body(
-            e,
-            e.let(
+            builder,
+            builder.let(
                 "__t",
-                e.mb.operator_add(e.call_m(v, "wrap", it), e.mb.operator_mul(e.call_m(cx, "wrap", it), e.int_of(4))),
+                builder.module_builder.operator_add(
+                    builder.call_method(v, "wrap", it),
+                    builder.module_builder.operator_mul(builder.call_method(cx, "wrap", it), builder.int_of(4)),
+                ),
             ),
-            e.if_only(e.mb.operator_gt(e.v("__t"), e.int_of(0xFFFF)), f.throw("packet too long")),
-            ret_m(e, e.call_m(e.v("__t"), "wrap", us)),
+            builder.if_only(
+                builder.module_builder.operator_gt(builder.use("__t"), builder.int_of(0xFFFF)),
+                f.throw("packet too long"),
+            ),
+            return_method(builder, builder.call_method(builder.use("__t"), "wrap", us)),
         ),
     )
     # dns: a compression pointer's 14-bit offset from its two parts, and back
     f.func(
         "dns_pointer_read",
-        [p("inputs", tuple_t(e, ub, ub)), none_ctx],
+        [entry("inputs", tuple_t(builder, ub, ub)), none_ctx],
         us,
-        e.seq(
-            e.ret(
-                e.mb.operator_add(
-                    e.mb.operator_mul(e.call_m(L.nth(s, 0), "wrap", us), _us(e, 256)), e.call_m(L.nth(s, 1), "wrap", us)
+        builder.sequence(
+            builder.return_(
+                builder.module_builder.operator_add(
+                    builder.module_builder.operator_mul(
+                        builder.call_method(L.nth(s, 0), "wrap", us), _us(builder, 256)
+                    ),
+                    builder.call_method(L.nth(s, 1), "wrap", us),
                 )
             )
         ),
     )
     f.func(
         "dns_pointer_write",
-        [p("value", us), none_ctx],
-        tuple_t(e, ub, ub),
+        [entry("value", us), none_ctx],
+        tuple_t(builder, ub, ub),
         body(
-            e,
-            e.if_only(e.mb.operator_ge(v, _us(e, 0x4000)), f.throw("compression pointer offset must be below 0x4000")),
-            ret_m(
-                e,
-                e.mb.as_(
-                    e.tup(
-                        e.call_m(e.mb.operator_div(v, _us(e, 256)), "wrap", ub),
-                        e.call_m(e.mb.operator_mod(v, _us(e, 256)), "wrap", ub),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_ge(v, _us(builder, 0x4000)),
+                f.throw("compression pointer offset must be below 0x4000"),
+            ),
+            return_method(
+                builder,
+                builder.module_builder.as_(
+                    builder.tuple(
+                        builder.call_method(builder.module_builder.operator_div(v, _us(builder, 256)), "wrap", ub),
+                        builder.call_method(builder.module_builder.operator_mod(v, _us(builder, 256)), "wrap", ub),
                     ),
-                    e.lower(tuple_t(e, ub, ub)),
+                    builder.lower(tuple_t(builder, ub, ub)),
                 ),
             ),
         ),
@@ -543,25 +671,25 @@ def functions(e):
     if "dhcp" in inarybay_network.CASES:
         f.func(
             "dhcp_is_end",
-            [p("context", model_t(e, "dhcp", "DhcpOption"))],
+            [entry("context", model_t(builder, "dhcp", "DhcpOption"))],
             L.bool_t(),
-            e.seq(e.ret(e.match_of(cx, "__o", L.false(), p("End", L.true())))),
+            builder.sequence(builder.return_(builder.match_of(cx, "__o", L.false(), entry("End", L.true())))),
         )
     # http: a header name, its first byte read as the line's tag
     f.func(
         "header_name_read",
-        [p("inputs", tuple_t(e, ub, bt)), none_ctx],
+        [entry("inputs", tuple_t(builder, ub, bt)), none_ctx],
         L.str_t(),
-        e.seq(
-            e.let("__b", L.new_list(ub, L.nth(s, 0))),
-            e.foreach(L.nth(s, 1), "__c", e.push(e.v("__b"), e.v("__c"))),
-            e.ret(
-                e.match_of(
-                    f.call("text", e.v("__b")),
+        builder.sequence(
+            builder.let("__b", L.new_list(ub, L.nth(s, 0))),
+            builder.foreach(L.nth(s, 1), "__c", builder.push(builder.use("__b"), builder.use("__c"))),
+            builder.return_(
+                builder.match_of(
+                    f.call("text", builder.use("__b")),
                     "__t",
                     None,
-                    p("some", e.v("__t")),
-                    p("none", f.throw("header name isn't utf8")),
+                    entry("some", builder.use("__t")),
+                    entry("none", f.throw("header name isn't utf8")),
                 )
             ),
         ),
@@ -570,160 +698,194 @@ def functions(e):
 
     def any_of(x, cs):
         """`x` is one of the bytes `cs`."""
-        return L.or_(e.eq(x, _ub(e, cs[0])), any_of(x, cs[1:])) if len(cs) > 1 else e.eq(x, _ub(e, cs[0]))
+        return (
+            L.or_(builder.equal(x, _ub(builder, cs[0])), any_of(x, cs[1:]))
+            if len(cs) > 1
+            else builder.equal(x, _ub(builder, cs[0]))
+        )
 
     f.func(
         "header_name_write",
-        [p("value", L.str_t()), none_ctx],
-        tuple_t(e, ub, bt),
-        e.seq(
-            e.let("__b", f.call("utf8", v)),
-            e.if_only(
-                L.empty(e.v("__b")), f.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)")
+        [entry("value", L.str_t()), none_ctx],
+        tuple_t(builder, ub, bt),
+        builder.sequence(
+            builder.let("__b", f.call("utf8", v)),
+            builder.if_only(
+                L.empty(builder.use("__b")),
+                f.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
             ),
-            e.foreach(
-                e.v("__b"),
+            builder.foreach(
+                builder.use("__b"),
                 "__c",
-                e.if_only(
-                    any_of(e.v("__c"), bad_name),
+                builder.if_only(
+                    any_of(builder.use("__c"), bad_name),
                     f.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
                 ),
             ),
-            e.ret(
-                e.mb.as_(
-                    e.tup(L.first(e.v("__b")), f.call("slice", e.v("__b"), e.int_of(1), L.length(e.v("__b")))),
-                    e.lower(tuple_t(e, ub, bt)),
+            builder.return_(
+                builder.module_builder.as_(
+                    builder.tuple(
+                        L.first(builder.use("__b")),
+                        f.call("slice", builder.use("__b"), builder.int_of(1), L.length(builder.use("__b"))),
+                    ),
+                    builder.lower(tuple_t(builder, ub, bt)),
                 )
             ),
         ),
     )
     f.func(
         "header_value_read",
-        [p("inputs", bt), none_ctx],
+        [entry("inputs", bt), none_ctx],
         L.str_t(),
-        e.seq(
-            e.let("__i", e.int_of(0)),
+        builder.sequence(
+            builder.let("__i", builder.int_of(0)),
             L.while_(
                 "__l",
-                L.and_(e.mb.operator_lt(e.v("__i"), L.length(s)), any_of(L.get(s, e.v("__i")), [ord(" "), ord("\t")])),
-                e.incr(e.v("__i")),
+                L.and_(
+                    builder.module_builder.operator_lt(builder.use("__i"), L.length(s)),
+                    any_of(L.get(s, builder.use("__i")), [ord(" "), ord("\t")]),
+                ),
+                builder.increment(builder.use("__i")),
             ),
-            e.ret(
-                e.match_of(
-                    f.call("text", f.call("slice", s, e.v("__i"), L.length(s))),
+            builder.return_(
+                builder.match_of(
+                    f.call("text", f.call("slice", s, builder.use("__i"), L.length(s))),
                     "__t",
                     None,
-                    p("some", e.v("__t")),
-                    p("none", f.throw("header value isn't utf8")),
+                    entry("some", builder.use("__t")),
+                    entry("none", f.throw("header value isn't utf8")),
                 )
             ),
         ),
     )
     f.func(
         "header_value_write",
-        [p("value", L.str_t()), none_ctx],
+        [entry("value", L.str_t()), none_ctx],
         bt,
-        e.seq(
-            e.let("__b", f.call("utf8", v)),
-            e.foreach(
-                e.v("__b"),
+        builder.sequence(
+            builder.let("__b", f.call("utf8", v)),
+            builder.foreach(
+                builder.use("__b"),
                 "__c",
-                e.if_only(any_of(e.v("__c"), [13, 10]), f.throw("header values can't contain CR or LF")),
+                builder.if_only(any_of(builder.use("__c"), [13, 10]), f.throw("header values can't contain CR or LF")),
             ),
-            e.let("__out", L.new_list(ub, _ub(e, ord(" ")))),
-            e.foreach(e.v("__b"), "__c", e.push(e.v("__out"), e.v("__c"))),
-            e.ret(e.v("__out")),
+            builder.let("__out", L.new_list(ub, _ub(builder, ord(" ")))),
+            builder.foreach(builder.use("__b"), "__c", builder.push(builder.use("__out"), builder.use("__c"))),
+            builder.return_(builder.use("__out")),
         ),
     )
 
     def is_name(h, name):
-        return f.call("ieq", f.call("utf8", e.fld(h, "name")), f.call("utf8", e.s(name)))
+        return f.call("ieq", f.call("utf8", builder.field(h, "name")), f.call("utf8", builder.string(name)))
 
     for case in [c_ for c_ in ["http_request", "http_response"] if c_ in inarybay_network.CASES]:
-        hl = model_t(e, case, "HeaderLine")
-        hd = model_t(e, case, "Header")
+        hl = model_t(builder, case, "HeaderLine")
+        hd = model_t(builder, case, "Header")
         f.func(
             f"{case}_line_is_end",
-            [p("context", hl)],
+            [entry("context", hl)],
             L.bool_t(),
-            e.seq(e.ret(e.match_of(cx, "__l", L.false(), p("End", L.true())))),
+            builder.sequence(builder.return_(builder.match_of(cx, "__l", L.false(), entry("End", L.true())))),
         )
         f.func(
             f"{case}_headers_read",
-            [p("inputs", e.list_type(hl)), none_ctx],
-            e.list_type(hd),
-            e.seq(
-                e.let("__out", L.new_list(e.lower(hd))),
-                e.foreach(
+            [entry("inputs", builder.list_type(hl)), none_ctx],
+            builder.list_type(hd),
+            builder.sequence(
+                builder.let("__out", L.new_list(builder.lower(hd))),
+                builder.foreach(
                     s,
                     "__l",
-                    e.match_of(
-                        e.v("__l"), "__h", None, p("Field", e.push(e.v("__out"), e.v("__h"))), p("End", e.seq())
+                    builder.match_of(
+                        builder.use("__l"),
+                        "__h",
+                        None,
+                        entry("Field", builder.push(builder.use("__out"), builder.use("__h"))),
+                        entry("End", builder.sequence()),
                     ),
                 ),
-                e.ret(e.v("__out")),
+                builder.return_(builder.use("__out")),
             ),
         )
         f.func(
             f"{case}_headers_write",
-            [p("value", e.list_type(hd)), none_ctx],
-            e.list_type(hl),
-            e.seq(
-                e.let("__out", L.new_list(e.lower(hl))),
-                e.foreach(v, "__h", e.push(e.v("__out"), _make(e, case, "HeaderLine", "Field", e.v("__h")))),
-                e.push(
-                    e.v("__out"),
-                    _make(e, case, "HeaderLine", "End", e.mb.as_(e.rec(), e.lower(model_t(e, case, "EndOfHeaders")))),
+            [entry("value", builder.list_type(hd)), none_ctx],
+            builder.list_type(hl),
+            builder.sequence(
+                builder.let("__out", L.new_list(builder.lower(hl))),
+                builder.foreach(
+                    v,
+                    "__h",
+                    builder.push(builder.use("__out"), _make(builder, case, "HeaderLine", "Field", builder.use("__h"))),
                 ),
-                e.ret(e.v("__out")),
+                builder.push(
+                    builder.use("__out"),
+                    _make(
+                        builder,
+                        case,
+                        "HeaderLine",
+                        "End",
+                        builder.module_builder.as_(
+                            builder.record(), builder.lower(model_t(builder, case, "EndOfHeaders"))
+                        ),
+                    ),
+                ),
+                builder.return_(builder.use("__out")),
             ),
         )
         f.func(
             f"{case}_body_mode",
-            [p("context", e.list_type(hd))],
+            [entry("context", builder.list_type(hd))],
             ub,
-            e.seq(
-                e.let("__mode", _ub(e, 0)),
-                e.foreach(
+            builder.sequence(
+                builder.let("__mode", _ub(builder, 0)),
+                builder.foreach(
                     cx,
                     "__h",
-                    e.if_else(
+                    builder.if_else(
                         L.and_(
-                            is_name(e.v("__h"), "transfer-encoding"),
+                            is_name(builder.use("__h"), "transfer-encoding"),
                             f.call(
                                 "ieq",
-                                f.call("trim", f.call("utf8", e.fld(e.v("__h"), "value"))),
-                                f.call("utf8", e.s("chunked")),
+                                f.call("trim", f.call("utf8", builder.field(builder.use("__h"), "value"))),
+                                f.call("utf8", builder.string("chunked")),
                             ),
                         ),
-                        e.mb.set(e.v("__mode"), _ub(e, 2)),
-                        e.if_only(
-                            L.and_(is_name(e.v("__h"), "content-length"), e.eq(e.v("__mode"), _ub(e, 0))),
-                            e.mb.set(e.v("__mode"), _ub(e, 1)),
+                        builder.module_builder.set(builder.use("__mode"), _ub(builder, 2)),
+                        builder.if_only(
+                            L.and_(
+                                is_name(builder.use("__h"), "content-length"),
+                                builder.equal(builder.use("__mode"), _ub(builder, 0)),
+                            ),
+                            builder.module_builder.set(builder.use("__mode"), _ub(builder, 1)),
                         ),
                     ),
                 ),
-                e.ret(e.v("__mode")),
+                builder.return_(builder.use("__mode")),
             ),
         )
         # the first Content-Length header's value
         f.func(
             f"{case}_content_length",
-            [p("context", e.list_type(hd))],
+            [entry("context", builder.list_type(hd))],
             ul,
             body(
-                e,
-                e.foreach(
+                builder,
+                builder.foreach(
                     cx,
                     "__h",
-                    e.if_only(
-                        is_name(e.v("__h"), "content-length"),
-                        e.match_of(
-                            f.call("parse", f.call("trim", f.call("utf8", e.fld(e.v("__h"), "value"))), _ul(e, 10)),
+                    builder.if_only(
+                        is_name(builder.use("__h"), "content-length"),
+                        builder.match_of(
+                            f.call(
+                                "parse",
+                                f.call("trim", f.call("utf8", builder.field(builder.use("__h"), "value"))),
+                                _ul(builder, 10),
+                            ),
                             "__v",
                             None,
-                            p("some", ret_m(e, e.v("__v"))),
-                            p("none", f.throw("invalid content-length")),
+                            entry("some", return_method(builder, builder.use("__v"))),
+                            entry("none", f.throw("invalid content-length")),
                         ),
                     ),
                 ),
@@ -733,156 +895,202 @@ def functions(e):
     # http: a chunk's size line (hex digits, extensions after a `;`), and back
     f.func(
         "chunk_size_read",
-        [p("inputs", bt), none_ctx],
+        [entry("inputs", bt), none_ctx],
         ul,
-        e.seq(
-            e.let("__e", e.int_of(0)),
+        builder.sequence(
+            builder.let("__e", builder.int_of(0)),
             L.while_(
                 "__l",
-                L.and_(e.mb.operator_lt(e.v("__e"), L.length(s)), e.not_(e.eq(L.get(s, e.v("__e")), _ub(e, ord(";"))))),
-                e.incr(e.v("__e")),
+                L.and_(
+                    builder.module_builder.operator_lt(builder.use("__e"), L.length(s)),
+                    builder.not_(builder.equal(L.get(s, builder.use("__e")), _ub(builder, ord(";")))),
+                ),
+                builder.increment(builder.use("__e")),
             ),
-            e.let("__hex", f.call("slice", s, e.int_of(0), e.v("__e"))),
-            e.ret(
-                e.match_of(
-                    f.call("text", e.v("__hex")),
+            builder.let("__hex", f.call("slice", s, builder.int_of(0), builder.use("__e"))),
+            builder.return_(
+                builder.match_of(
+                    f.call("text", builder.use("__hex")),
                     "__t",
                     None,
-                    p(
+                    entry(
                         "some",
-                        e.match_of(
-                            f.call("parse", f.call("trim", e.v("__hex")), _ul(e, 16)),
+                        builder.match_of(
+                            f.call("parse", f.call("trim", builder.use("__hex")), _ul(builder, 16)),
                             "__v",
                             None,
-                            p("some", e.v("__v")),
-                            p("none", f.throw("invalid chunk size")),
+                            entry("some", builder.use("__v")),
+                            entry("none", f.throw("invalid chunk size")),
                         ),
                     ),
-                    p("none", f.throw("invalid chunk size")),
+                    entry("none", f.throw("invalid chunk size")),
                 )
             ),
         ),
     )
-    f.func("chunk_size_write", [p("value", ul), none_ctx], bt, e.seq(e.ret(f.call("hex", v))))
-    f.func("chunk_has_data", [p("context", ul)], L.bool_t(), e.seq(e.ret(e.not_(e.eq(cx, _ul(e, 0))))))
-    f.func("chunk_last", [p("context", ul)], L.bool_t(), e.seq(e.ret(e.eq(cx, _ul(e, 0)))))
+    f.func("chunk_size_write", [entry("value", ul), none_ctx], bt, builder.sequence(builder.return_(f.call("hex", v))))
+    f.func(
+        "chunk_has_data",
+        [entry("context", ul)],
+        L.bool_t(),
+        builder.sequence(builder.return_(builder.not_(builder.equal(cx, _ul(builder, 0))))),
+    )
+    f.func(
+        "chunk_last",
+        [entry("context", ul)],
+        L.bool_t(),
+        builder.sequence(builder.return_(builder.equal(cx, _ul(builder, 0)))),
+    )
     # the crate's check is empty: the size read is the size the data takes, nothing more to check
     f.func(
         "chunk_size_of_check",
-        [p("inputs", ul), p("context", L.opt_t(bt))],
+        [entry("inputs", ul), entry("context", L.opt_t(bt))],
         None,
-        e.mb.labeled("m", e.mb.return_label("m")),
+        builder.module_builder.labeled("m", builder.module_builder.return_label("m")),
     )
     f.func(
         "chunk_size_of_compute",
-        [p("context", L.opt_t(bt))],
+        [entry("context", L.opt_t(bt))],
         ul,
-        e.seq(
-            e.ret(
-                e.match_of(cx, "__c", None, p("some", e.call_m(L.length(e.v("__c")), "wrap", ul)), p("none", _ul(e, 0)))
+        builder.sequence(
+            builder.return_(
+                builder.match_of(
+                    cx,
+                    "__c",
+                    None,
+                    entry("some", builder.call_method(L.length(builder.use("__c")), "wrap", ul)),
+                    entry("none", _ul(builder, 0)),
+                )
             )
         ),
     )
     f.func(
         "data_chunks_read",
-        [p("inputs", e.list_type(L.opt_t(bt))), none_ctx],
-        e.list_type(bt),
-        e.seq(
-            e.let("__out", L.new_list(bt)),
-            e.foreach(
+        [entry("inputs", builder.list_type(L.opt_t(bt))), none_ctx],
+        builder.list_type(bt),
+        builder.sequence(
+            builder.let("__out", L.new_list(bt)),
+            builder.foreach(
                 s,
                 "__c",
-                e.match_of(e.v("__c"), "__d", None, p("some", e.push(e.v("__out"), e.v("__d"))), p("none", e.seq())),
+                builder.match_of(
+                    builder.use("__c"),
+                    "__d",
+                    None,
+                    entry("some", builder.push(builder.use("__out"), builder.use("__d"))),
+                    entry("none", builder.sequence()),
+                ),
             ),
-            e.ret(e.v("__out")),
+            builder.return_(builder.use("__out")),
         ),
     )
     f.func(
         "data_chunks_write",
-        [p("value", e.list_type(bt)), none_ctx],
-        e.list_type(L.opt_t(bt)),
-        e.seq(
-            e.let("__out", L.new_list(L.opt_t(bt))),
-            e.foreach(v, "__c", e.push(e.v("__out"), L.some(bt, e.v("__c")))),
-            e.push(e.v("__out"), L.none(bt)),
-            e.ret(e.v("__out")),
+        [entry("value", builder.list_type(bt)), none_ctx],
+        builder.list_type(L.opt_t(bt)),
+        builder.sequence(
+            builder.let("__out", L.new_list(L.opt_t(bt))),
+            builder.foreach(v, "__c", builder.push(builder.use("__out"), L.some(bt, builder.use("__c")))),
+            builder.push(builder.use("__out"), L.none(bt)),
+            builder.return_(builder.use("__out")),
         ),
     )
     # http: a status code (three digits), and back
     f.func(
         "status_read",
-        [p("inputs", bt), none_ctx],
+        [entry("inputs", bt), none_ctx],
         us,
         body(
-            e,
-            e.if_only(e.not_(e.eq(L.length(s), e.int_of(3))), f.throw("invalid status code")),
-            e.if_only(
-                e.eq(e.match_of(f.call("text", s), "__t", None, p("some", L.true()), p("none", L.false())), L.false()),
+            builder,
+            builder.if_only(
+                builder.not_(builder.equal(L.length(s), builder.int_of(3))), f.throw("invalid status code")
+            ),
+            builder.if_only(
+                builder.equal(
+                    builder.match_of(f.call("text", s), "__t", None, entry("some", L.true()), entry("none", L.false())),
+                    L.false(),
+                ),
                 f.throw("invalid status code"),
             ),
-            e.match_of(
-                f.call("parse", s, _ul(e, 10)),
+            builder.match_of(
+                f.call("parse", s, _ul(builder, 10)),
                 "__v",
                 None,
-                p(
+                entry(
                     "some",
-                    e.if_only(e.mb.operator_le(e.v("__v"), _ul(e, 0xFFFF)), ret_m(e, e.call_m(e.v("__v"), "wrap", us))),
+                    builder.if_only(
+                        builder.module_builder.operator_le(builder.use("__v"), _ul(builder, 0xFFFF)),
+                        return_method(builder, builder.call_method(builder.use("__v"), "wrap", us)),
+                    ),
                 ),
-                p("none", e.seq()),
+                entry("none", builder.sequence()),
             ),
             f.throw("invalid status code"),
         ),
     )
     f.func(
         "status_write",
-        [p("value", us), none_ctx],
+        [entry("value", us), none_ctx],
         bt,
         body(
-            e,
-            e.if_only(
-                L.or_(e.mb.operator_lt(v, _us(e, 100)), e.mb.operator_gt(v, _us(e, 999))),
+            builder,
+            builder.if_only(
+                L.or_(
+                    builder.module_builder.operator_lt(v, _us(builder, 100)),
+                    builder.module_builder.operator_gt(v, _us(builder, 999)),
+                ),
                 f.throw("status codes have three digits"),
             ),
-            ret_m(e, f.call("utf8", e.to_str(v))),
+            return_method(builder, f.call("utf8", builder.to_string(v))),
         ),
     )
     return f
 
 
-def setup(e, fns):
+def setup(builder, fns):
     """The staged setup statements: each case's model and its graph, the test's target functions (their own
     definition set: they take the graphs' types), each case's schema and codec; the record of what the tests use
     (`c_<case>`, `g_<case>`, the types and variant handles, the helpers `fn_ieq`/`fn_utf8`/`fn_unhex`) is returned.
     Yields (statements, mirrors)."""
     blk = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)),
-        e.let("ib", e.import_local("ib", inarybay.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
     ]
     mirrors = {}
     tails = []
     for name, build in inarybay_network.CASES.items():
-        m = iby_mirror.Mirror(e, name, fns.names)
+        m = iby_mirror.Mirror(builder, name, fns.names)
         head, tail = iby_mirror.run_parts(m, build)
         blk += head
-        blk.append(e.let("g_" + name, e.call(e.fld(e.v("tmd"), "build"), e.v(name + "_m"))))
+        blk.append(
+            builder.let("g_" + name, builder.call(builder.field(builder.use("tmd"), "build"), builder.use(name + "_m")))
+        )
         tails.append((name, tail))
         mirrors[name] = m
-    blk += [e.let("d", e.define()), e.option_type_let(), *fns.stmts, e.finish(e.v("d"))]
-    exports = [p("fn_ieq", e.v("fn_ieq")), p("fn_utf8", e.v("fn_utf8")), p("fn_unhex", e.v("fn_unhex"))]
+    blk += [builder.let("d", builder.define()), builder.option_type_let(), *fns.stmts, builder.finish(builder.use("d"))]
+    exports = [
+        entry("fn_ieq", builder.use("fn_ieq")),
+        entry("fn_utf8", builder.use("fn_utf8")),
+        entry("fn_unhex", builder.use("fn_unhex")),
+    ]
     for name, tail in tails:
         blk += tail
         blk.append(
-            e.let(
+            builder.let(
                 "c_" + name,
-                e.call(e.fld(e.v("ibd"), "build"), e.rec(p("schema", e.v(name + "_s")), p("graph", e.v("g_" + name)))),
+                builder.call(
+                    builder.field(builder.use("ibd"), "build"),
+                    builder.record(entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))),
+                ),
             )
         )
-        exports += [p("c_" + name, e.v("c_" + name)), p("g_" + name, e.v("g_" + name))] + iby_mirror.exports(
-            mirrors[name]
-        )
-    blk.append(e.ret(e.rec(*exports)))
+        exports += [
+            entry("c_" + name, builder.use("c_" + name)),
+            entry("g_" + name, builder.use("g_" + name)),
+        ] + iby_mirror.exports(mirrors[name])
+    blk.append(builder.return_(builder.record(*exports)))
     return blk, mirrors
 
 
@@ -890,8 +1098,8 @@ class Checks:
     """Checks beyond iby_check.Case's, over a case's statements: variants, whole lists, values found in lists, whole
     values compared by their bytes, values updated deep inside, a byte list built from a value."""
 
-    def __init__(self, e, k):
-        self.e = e
+    def __init__(self, builder, k):
+        self.builder = builder
         self.k = k
         self.ids = itertools.count()
 
@@ -899,17 +1107,19 @@ class Checks:
         return f"__{base}{next(self.ids)}"
 
     def at(self, c, var, path):
-        return c._at(self.e.v(var), c.types[var], path)
+        return c._at(self.builder.use(var), c.types[var], path)
 
     def variant(self, c, var, path, expected):
         """The variant of the union value at `path` is `expected`."""
-        e = self.e
+        builder = self.builder
         expr, t_ = self.at(c, var, path)
         names = [vn for vn, _ in c.m.unions[t_[1]]]
         c._log(
-            e.cat(
-                e.s(_path_text(path) + " is "),
-                e.match_of(expr, self.fresh("vn"), None, *[p(vn, e.dstr(vn)) for vn in names]),
+            builder.concatenate(
+                builder.string(_path_text(path) + " is "),
+                builder.match_of(
+                    expr, self.fresh("vn"), None, *[entry(vn, builder.string_constant(vn)) for vn in names]
+                ),
             )
         )
         c.expected.append(f"{c.label}: {_path_text(path)} is {expected}")
@@ -922,10 +1132,15 @@ class Checks:
 
     def same(self, c, a, b):
         """The byte lists bound as `a` and `b` are equal."""
-        e = self.e
+        builder = self.builder
         c._log(
-            e.cat(
-                e.s(f"{a} == {b}: "), e.if_else(e.eq(c._hex(e.v(a)), c._hex(e.v(b))), e.dstr("true"), e.dstr("false"))
+            builder.concatenate(
+                builder.string(f"{a} == {b}: "),
+                builder.if_else(
+                    builder.equal(c._hex(builder.use(a)), c._hex(builder.use(b))),
+                    builder.string_constant("true"),
+                    builder.string_constant("false"),
+                ),
             )
         )
         c.expected.append(f"{c.label}: {a} == {b}: true")
@@ -933,19 +1148,21 @@ class Checks:
     def part(self, c, new, var, path):
         """Binds `new` to the value at `path` of `var` (a layer's payload bytes, for the next layer's parser)."""
         expr, t_ = self.at(c, var, path)
-        c.stmts.append(self.e.let(new, expr))
+        c.stmts.append(self.builder.let(new, expr))
         c.types[new] = t_
 
     def layer(self, c, var, data_var, prefix):
         """`var` read by the layer `prefix` from the bytes bound as `data_var`, which it writes again."""
-        e = self.e
+        builder = self.builder
         c.read_var(var, data_var, prefix)
         c.write_var(var + "__rt", var, prefix)
         c._log(
-            e.cat(
-                e.s(prefix + " "),
-                e.if_else(
-                    e.eq(c._hex(e.v(var + "__rt")), c._hex(e.v(data_var))), e.dstr("rt same"), e.dstr("rt differs")
+            builder.concatenate(
+                builder.string(prefix + " "),
+                builder.if_else(
+                    builder.equal(c._hex(builder.use(var + "__rt")), c._hex(builder.use(data_var))),
+                    builder.string_constant("rt same"),
+                    builder.string_constant("rt differs"),
                 ),
             )
         )
@@ -953,7 +1170,7 @@ class Checks:
 
     def wrap(self, c, new, var, path, inner):
         """Binds `new` to `var` with the bytes at `path` (its payload) replaced by the bytes bound as `inner`."""
-        self.update(c, new, var, path, lambda expr, t_: self.e.v(inner))
+        self.update(c, new, var, path, lambda expr, t_: self.builder.use(inner))
 
     def same_after_read(self, c, out, var, prefix=""):
         """The value read back from the bytes `out` (written from `var`) is `var`'s value: it writes `out` again."""
@@ -965,22 +1182,29 @@ class Checks:
     def find(self, c, var, path, variant, sub, label, expected):
         """Logs `label` = the value at `sub` in the payload of the first element of the list at `path` that is the
         variant `variant`, or `none` (`expected` the value, as `Case.check` takes it)."""
-        e = self.e
+        builder = self.builder
         lst, lt = self.at(c, var, path)
         et = iby_mirror.data_of(lt[1])
         pt = dict(c.m.unions[et[1]])[variant]
         lbl, x, pv = self.fresh("fl"), self.fresh("fx"), self.fresh("fp")
-        expr, t_ = c._at(e.v(pv), pt, sub)
+        expr, t_ = c._at(builder.use(pv), pt, sub)
         c._log(
-            e.cat(
-                e.s(label + " = "),
-                e.mb.labeled(
+            builder.concatenate(
+                builder.string(label + " = "),
+                builder.module_builder.labeled(
                     lbl,
-                    e.seq(
-                        e.foreach(
-                            lst, x, e.match_of(e.v(x), pv, e.seq(), p(variant, e.mb.return_to(lbl, c._text(expr, t_))))
+                    builder.sequence(
+                        builder.foreach(
+                            lst,
+                            x,
+                            builder.match_of(
+                                builder.use(x),
+                                pv,
+                                builder.sequence(),
+                                entry(variant, builder.module_builder.return_to(lbl, c._text(expr, t_))),
+                            ),
                         ),
-                        e.mb.return_to(lbl, e.dstr("none")),
+                        builder.module_builder.return_to(lbl, builder.string_constant("none")),
                     ),
                 ),
             )
@@ -990,42 +1214,45 @@ class Checks:
     def contains(self, c, var, path, variant, value, label, expected):
         """Logs `label` = whether the list payload of the first `variant` element of the list at `path` contains the
         int `value` (`expected` True or False), `none` without one (`expected` None)."""
-        e = self.e
+        builder = self.builder
         lst, lt = self.at(c, var, path)
         et = iby_mirror.data_of(iby_mirror.data_of(lt)[1])
         pt = iby_mirror.data_of(dict(c.m.unions[et[1]])[variant])
         lbl, el, pv, y = self.fresh("cl"), self.fresh("ce"), self.fresh("cp"), self.fresh("cy")
         vt = iby_mirror.type_expr(c.m, self.k, pt[1])
         c._log(
-            e.cat(
-                e.s(label + " = "),
-                e.mb.labeled(
+            builder.concatenate(
+                builder.string(label + " = "),
+                builder.module_builder.labeled(
                     lbl,
-                    e.seq(
-                        e.foreach(
+                    builder.sequence(
+                        builder.foreach(
                             lst,
                             el,
-                            e.match_of(
-                                e.v(el),
+                            builder.match_of(
+                                builder.use(el),
                                 pv,
-                                e.seq(),
-                                p(
+                                builder.sequence(),
+                                entry(
                                     variant,
-                                    e.seq(
-                                        e.foreach(
-                                            e.v(pv),
+                                    builder.sequence(
+                                        builder.foreach(
+                                            builder.use(pv),
                                             y,
-                                            e.if_only(
-                                                e.eq(e.v(y), e.mb.as_(e.n(value), vt)),
-                                                e.mb.return_to(lbl, e.dstr("true")),
+                                            builder.if_only(
+                                                builder.equal(
+                                                    builder.use(y),
+                                                    builder.module_builder.as_(builder.number(value), vt),
+                                                ),
+                                                builder.module_builder.return_to(lbl, builder.string_constant("true")),
                                             ),
                                         ),
-                                        e.mb.return_to(lbl, e.dstr("false")),
+                                        builder.module_builder.return_to(lbl, builder.string_constant("false")),
                                     ),
                                 ),
                             ),
                         ),
-                        e.mb.return_to(lbl, e.dstr("none")),
+                        builder.module_builder.return_to(lbl, builder.string_constant("none")),
                     ),
                 ),
             )
@@ -1034,35 +1261,37 @@ class Checks:
 
     def selected(self, c, var, path, value):
         """Logs whether the list at `path` contains the ServerExtension `SelectedVersion(value)`."""
-        e = self.e
+        builder = self.builder
         lst, lt = self.at(c, var, path)
         et = iby_mirror.data_of(lt[1])
         pt = iby_mirror.data_of(dict(c.m.unions[et[1]])["SelectedVersion"])
         lbl, el, pv = self.fresh("sl"), self.fresh("se"), self.fresh("sp")
         vt = iby_mirror.type_expr(c.m, self.k, pt)
         c._log(
-            e.cat(
-                e.s(f"selected version {value:04x} = "),
-                e.mb.labeled(
+            builder.concatenate(
+                builder.string(f"selected version {value:04x} = "),
+                builder.module_builder.labeled(
                     lbl,
-                    e.seq(
-                        e.foreach(
+                    builder.sequence(
+                        builder.foreach(
                             lst,
                             el,
-                            e.match_of(
-                                e.v(el),
+                            builder.match_of(
+                                builder.use(el),
                                 pv,
-                                e.seq(),
-                                p(
+                                builder.sequence(),
+                                entry(
                                     "SelectedVersion",
-                                    e.if_only(
-                                        e.eq(e.v(pv), e.mb.as_(e.n(value), vt)),
-                                        e.mb.return_to(lbl, e.dstr("true")),
+                                    builder.if_only(
+                                        builder.equal(
+                                            builder.use(pv), builder.module_builder.as_(builder.number(value), vt)
+                                        ),
+                                        builder.module_builder.return_to(lbl, builder.string_constant("true")),
                                     ),
                                 ),
                             ),
                         ),
-                        e.mb.return_to(lbl, e.dstr("false")),
+                        builder.module_builder.return_to(lbl, builder.string_constant("false")),
                     ),
                 ),
             )
@@ -1076,11 +1305,11 @@ class Checks:
     def update(self, c, new, var, path, leaf):
         """Binds `new` to the value of `var` with the value at `path` replaced by `leaf(expr, type)` (an expression
         over the old value); records, union payloads and list elements on the way are copies."""
-        c.stmts.append(self.e.let(new, self._upd(c, self.e.v(var), c.types[var], path, leaf)))
+        c.stmts.append(self.builder.let(new, self._upd(c, self.builder.use(var), c.types[var], path, leaf)))
         c.types[new] = c.types[var]
 
     def _upd(self, c, expr, t_, path, leaf):
-        e, m, k = self.e, c.m, self.k
+        builder, m, k = self.builder, c.m, self.k
         t_ = iby_mirror.data_of(t_)
         if not path:
             return leaf(expr, t_)
@@ -1088,41 +1317,55 @@ class Checks:
         lbl, tmp = self.fresh("ul"), self.fresh("ut")
         if isinstance(step, tuple) and step[0] == "var":
             pt = dict(m.unions[t_[1]])[step[1]]
-            payload = self._upd(c, e.v(tmp), pt, rest, leaf)
-            made = e.call(
-                e.fld(e.v("tmd"), "make"),
-                e.tup(e.fld(k, "g_" + m.name), e.fld(k, f"{m.name}_v_{t_[1]}_{step[1]}"), payload),
+            payload = self._upd(c, builder.use(tmp), pt, rest, leaf)
+            made = builder.call(
+                builder.field(builder.use("tmd"), "make"),
+                builder.tuple(
+                    builder.field(k, "g_" + m.name), builder.field(k, f"{m.name}_v_{t_[1]}_{step[1]}"), payload
+                ),
             )
-            return e.match_of(expr, tmp, e.mb.panic(e.s("update: another variant than " + step[1])), p(step[1], made))
+            return builder.match_of(
+                expr,
+                tmp,
+                builder.module_builder.panic(builder.string("update: another variant than " + step[1])),
+                entry(step[1], made),
+            )
         if isinstance(step, int):
             out, i, x = self.fresh("uo"), self.fresh("ui"), self.fresh("ux")
             et = _elem(t_)
-            return e.mb.labeled(
+            return builder.module_builder.labeled(
                 lbl,
-                e.seq(
-                    e.let(out, e.list_new(iby_mirror.type_expr(m, k, et))),
-                    e.let(i, e.int_of(0)),
-                    e.foreach(
+                builder.sequence(
+                    builder.let(out, builder.list_new(iby_mirror.type_expr(m, k, et))),
+                    builder.let(i, builder.int_of(0)),
+                    builder.foreach(
                         expr,
                         x,
-                        e.seq(
-                            e.push(
-                                e.v(out),
-                                e.if_else(e.eq(e.v(i), e.int_of(step)), self._upd(c, e.v(x), et, rest, leaf), e.v(x)),
+                        builder.sequence(
+                            builder.push(
+                                builder.use(out),
+                                builder.if_else(
+                                    builder.equal(builder.use(i), builder.int_of(step)),
+                                    self._upd(c, builder.use(x), et, rest, leaf),
+                                    builder.use(x),
+                                ),
                             ),
-                            e.incr(e.v(i)),
+                            builder.increment(builder.use(i)),
                         ),
                     ),
-                    e.mb.return_to(lbl, e.v(out)),
+                    builder.module_builder.return_to(lbl, builder.use(out)),
                 ),
             )
         ft = dict(m.records[t_[1]])[step]
-        return e.mb.labeled(
+        return builder.module_builder.labeled(
             lbl,
-            e.seq(
-                e.let(tmp, expr),
-                e.mb.set(e.fld(e.v(tmp), step), self._upd(c, e.fld(e.v(tmp), step), ft, rest, leaf)),
-                e.mb.return_to(lbl, e.v(tmp)),
+            builder.sequence(
+                builder.let(tmp, expr),
+                builder.module_builder.set(
+                    builder.field(builder.use(tmp), step),
+                    self._upd(c, builder.field(builder.use(tmp), step), ft, rest, leaf),
+                ),
+                builder.module_builder.return_to(lbl, builder.use(tmp)),
             ),
         )
 
@@ -1135,30 +1378,30 @@ class Checks:
     def rebuild(self, c, keep, extra_before=None, extra_after=()):
         """A list rebuilt: the elements `keep(x)` (an expression) holds for (all for None), the mirror values
         `extra_after` appended, and `extra_before = (index, value)` inserted before the element at the index."""
-        e = self.e
+        builder = self.builder
 
         def leaf(expr, t_):
             et = _elem(t_)
             lbl, out, i, x = self.fresh("rl"), self.fresh("ro"), self.fresh("ri"), self.fresh("rx")
-            push = e.push(e.v(out), e.v(x))
+            push = builder.push(builder.use(out), builder.use(x))
             stmts = []
             if extra_before is not None:
                 stmts.append(
-                    e.if_only(
-                        e.eq(e.v(i), e.int_of(extra_before[0])),
-                        e.push(e.v(out), iby_mirror.value(c.m, self.k, et, extra_before[1])),
+                    builder.if_only(
+                        builder.equal(builder.use(i), builder.int_of(extra_before[0])),
+                        builder.push(builder.use(out), iby_mirror.value(c.m, self.k, et, extra_before[1])),
                     )
                 )
-            stmts.append(push if keep is None else e.if_only(keep(e.v(x)), push))
-            stmts.append(e.incr(e.v(i)))
-            return e.mb.labeled(
+            stmts.append(push if keep is None else builder.if_only(keep(builder.use(x)), push))
+            stmts.append(builder.increment(builder.use(i)))
+            return builder.module_builder.labeled(
                 lbl,
-                e.seq(
-                    e.let(out, e.list_new(iby_mirror.type_expr(c.m, self.k, et))),
-                    e.let(i, e.int_of(0)),
-                    e.foreach(expr, x, e.seq(*stmts)),
-                    *[e.push(e.v(out), iby_mirror.value(c.m, self.k, et, v)) for v in extra_after],
-                    e.mb.return_to(lbl, e.v(out)),
+                builder.sequence(
+                    builder.let(out, builder.list_new(iby_mirror.type_expr(c.m, self.k, et))),
+                    builder.let(i, builder.int_of(0)),
+                    builder.foreach(expr, x, builder.sequence(*stmts)),
+                    *[builder.push(builder.use(out), iby_mirror.value(c.m, self.k, et, v)) for v in extra_after],
+                    builder.module_builder.return_to(lbl, builder.use(out)),
                 ),
             )
 
@@ -1170,19 +1413,26 @@ class Checks:
 
     def map_(self, c, cond, path, leaf):
         """A list whose elements `cond(x)` holds for are updated at `path` by `leaf`."""
-        e = self.e
+        builder = self.builder
 
         def outer(expr, t_):
             et = _elem(t_)
             lbl, out, x = self.fresh("ml"), self.fresh("mo"), self.fresh("mx")
-            return e.mb.labeled(
+            return builder.module_builder.labeled(
                 lbl,
-                e.seq(
-                    e.let(out, e.list_new(iby_mirror.type_expr(c.m, self.k, et))),
-                    e.foreach(
-                        expr, x, e.push(e.v(out), e.if_else(cond(e.v(x)), self._upd(c, e.v(x), et, path, leaf), e.v(x)))
+                builder.sequence(
+                    builder.let(out, builder.list_new(iby_mirror.type_expr(c.m, self.k, et))),
+                    builder.foreach(
+                        expr,
+                        x,
+                        builder.push(
+                            builder.use(out),
+                            builder.if_else(
+                                cond(builder.use(x)), self._upd(c, builder.use(x), et, path, leaf), builder.use(x)
+                            ),
+                        ),
                     ),
-                    e.mb.return_to(lbl, e.v(out)),
+                    builder.module_builder.return_to(lbl, builder.use(out)),
                 ),
             )
 
@@ -1190,32 +1440,33 @@ class Checks:
 
     def ieq(self, a, b):
         """At the test's level: ASCII case-insensitive equality of the text `a` and the Python text `b`."""
-        e, k = self.e, self.k
+        builder, k = self.builder, self.k
 
         def u(x):
-            return e.call(e.fld(k, "fn_utf8"), x)
+            return builder.call(builder.field(k, "fn_utf8"), x)
 
-        return e.call(e.fld(k, "fn_ieq"), e.tup(u(a), u(e.s(b))))
+        return builder.call(builder.field(k, "fn_ieq"), builder.tuple(u(a), u(builder.string(b))))
 
     def header(self, c, var, path, name, expected):
         """Logs the value of the first header named `name` (ASCII case-insensitively) in the list at `path`."""
-        e = self.e
+        builder = self.builder
         lst, _ = self.at(c, var, path)
         lbl, x = self.fresh("hl"), self.fresh("hx")
         c._log(
-            e.cat(
-                e.s(f"header {name} = "),
-                e.mb.labeled(
+            builder.concatenate(
+                builder.string(f"header {name} = "),
+                builder.module_builder.labeled(
                     lbl,
-                    e.seq(
-                        e.foreach(
+                    builder.sequence(
+                        builder.foreach(
                             lst,
                             x,
-                            e.if_only(
-                                self.ieq(e.fld(e.v(x), "name"), name), e.mb.return_to(lbl, e.fld(e.v(x), "value"))
+                            builder.if_only(
+                                self.ieq(builder.field(builder.use(x), "name"), name),
+                                builder.module_builder.return_to(lbl, builder.field(builder.use(x), "value")),
                             ),
                         ),
-                        e.mb.return_to(lbl, e.dstr("none")),
+                        builder.module_builder.return_to(lbl, builder.string_constant("none")),
                     ),
                 ),
             )
@@ -1226,43 +1477,48 @@ class Checks:
         """Logs the name at `path` (dns_full's `Name`) followed through compression pointers against the message bytes
         bound as `msg` (the crate's `dns_name_string`): a pointer's name is read by the name procedure's own reader
         (the `dns_name` case `cn`, sharing `c`'s statements) from the message at the pointer's offset."""
-        e, k = self.e, self.k
+        builder, k = self.builder, self.k
         expr, _ = self.at(c, var, path)
         parts, ptr = self.fresh("dp"), self.fresh("dq")
-        ub = e.mb.builtin("types", "ubyte")
+        ub = builder.module_builder.builtin("types", "ubyte")
 
         def walk(start):
             at, lbl, a, lb = self.fresh("da"), self.fresh("dl"), self.fresh("dv"), self.fresh("dw")
-            return e.seq(
-                e.let(at, start),
-                e.mb.labeled(
+            return builder.sequence(
+                builder.let(at, start),
+                builder.module_builder.labeled(
                     lbl,
-                    e.mb.loop(
-                        e.match_of(
-                            e.v(at),
+                    builder.module_builder.loop(
+                        builder.match_of(
+                            builder.use(at),
                             a,
                             None,
-                            p(
+                            entry(
                                 "Labels",
-                                e.match_of(
-                                    e.v(a),
+                                builder.match_of(
+                                    builder.use(a),
                                     lb,
                                     None,
-                                    p("End", e.mb.return_label(lbl)),
-                                    p(
+                                    entry("End", builder.module_builder.return_label(lbl)),
+                                    entry(
                                         "Part",
-                                        e.seq(
-                                            e.push(e.v(parts), e.fld(e.v(lb), "text")),
-                                            e.mb.set(e.v(at), e.fld(e.v(lb), "next")),
+                                        builder.sequence(
+                                            builder.push(builder.use(parts), builder.field(builder.use(lb), "text")),
+                                            builder.module_builder.set(
+                                                builder.use(at), builder.field(builder.use(lb), "next")
+                                            ),
                                         ),
                                     ),
                                 ),
                             ),
-                            p(
+                            entry(
                                 "Pointer",
-                                e.seq(
-                                    e.mb.set(e.v(ptr), e.call_m(e.v(a), "wrap", e.mb.types_int())),
-                                    e.mb.return_label(lbl),
+                                builder.sequence(
+                                    builder.module_builder.set(
+                                        builder.use(ptr),
+                                        builder.call_method(builder.use(a), "wrap", builder.module_builder.types_int()),
+                                    ),
+                                    builder.module_builder.return_label(lbl),
                                 ),
                             ),
                         )
@@ -1271,58 +1527,73 @@ class Checks:
             )
 
         tail, i, lp, lc = self.fresh("dt"), self.fresh("di"), self.fresh("dz"), self.fresh("dc")
-        read = e.call(e.fld(e.v("ibd"), "read"), e.tup(e.fld(k, "c_" + cn.m.name), e.s(""), e.v(tail)))
+        read = builder.call(
+            builder.field(builder.use("ibd"), "read"),
+            builder.tuple(builder.field(k, "c_" + cn.m.name), builder.string(""), builder.use(tail)),
+        )
         c.stmts += [
-            e.let(parts, e.list_new(e.mb.types_string())),
-            e.let(ptr, e.int_of(-1)),
+            builder.let(parts, builder.list_new(builder.module_builder.types_string())),
+            builder.let(ptr, builder.int_of(-1)),
             walk(expr),
-            e.mb.labeled(
+            builder.module_builder.labeled(
                 lp,
-                e.mb.loop(
-                    e.seq(
-                        e.if_only(e.mb.operator_lt(e.v(ptr), e.int_of(0)), e.mb.return_label(lp)),
-                        e.let(tail, e.list_new(ub)),
-                        e.let(i, e.v(ptr)),
-                        e.mb.labeled(
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_lt(builder.use(ptr), builder.int_of(0)),
+                            builder.module_builder.return_label(lp),
+                        ),
+                        builder.let(tail, builder.list_new(ub)),
+                        builder.let(i, builder.use(ptr)),
+                        builder.module_builder.labeled(
                             lc,
-                            e.mb.loop(
-                                e.seq(
-                                    e.if_only(e.mb.operator_ge(e.v(i), e.fld(e.v(msg), "len")), e.mb.return_label(lc)),
-                                    e.push(e.v(tail), e.call_m(e.v(msg), "get", e.v(i))),
-                                    e.incr(e.v(i)),
+                            builder.module_builder.loop(
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.module_builder.operator_ge(
+                                            builder.use(i), builder.field(builder.use(msg), "len")
+                                        ),
+                                        builder.module_builder.return_label(lc),
+                                    ),
+                                    builder.push(
+                                        builder.use(tail), builder.call_method(builder.use(msg), "get", builder.use(i))
+                                    ),
+                                    builder.increment(builder.use(i)),
                                 )
                             ),
                         ),
-                        e.mb.set(e.v(ptr), e.int_of(-1)),
+                        builder.module_builder.set(builder.use(ptr), builder.int_of(-1)),
                         walk(read),
                     )
                 ),
             ),
         ]
-        c._log(e.cat(e.s(_path_text(path) + " name = "), e.join(e.v(parts), ".")))
+        c._log(
+            builder.concatenate(builder.string(_path_text(path) + " name = "), builder.join(builder.use(parts), "."))
+        )
         c.expected.append(f"{c.label}: {_path_text(path)} name = {expected}")
 
     def data(self, data):
         """The bytes `data` (a Python byte string) at the test's level."""
-        return self.e.call(self.e.fld(self.k, "fn_unhex"), self.e.s(bytes(data).hex()))
+        return self.builder.call(self.builder.field(self.k, "fn_unhex"), self.builder.string(bytes(data).hex()))
 
     def bytes_of(self, c, var, data):
         """Binds `var` to the bytes `data` (a Python byte string)."""
-        c.stmts.append(self.e.let(var, self.data(data)))
+        c.stmts.append(self.builder.let(var, self.data(data)))
         c.types[var] = ("vec",)
 
     def rt(self, c, var, data):
         """`Case.round_trip` over `data` given as hex text: `var` read from it writes it again."""
-        e = self.e
+        builder = self.builder
         src = self.fresh("src")
         self.bytes_of(c, src, data)
         c.read_var(var, src)
         c.write_var(var + "__rt", var)
         c._log(
-            e.if_else(
-                e.eq(c._hex(e.v(var + "__rt")), e.s(bytes(data).hex())),
-                e.dstr("rt same"),
-                e.cat(e.s("rt differs "), c._hex(e.v(var + "__rt"))),
+            builder.if_else(
+                builder.equal(c._hex(builder.use(var + "__rt")), builder.string(bytes(data).hex())),
+                builder.string_constant("rt same"),
+                builder.concatenate(builder.string("rt differs "), c._hex(builder.use(var + "__rt"))),
             )
         )
         c.expected.append(f"{c.label}: rt same")
@@ -1334,21 +1605,26 @@ class Checks:
     def plaintext_handshake(self, c, out, var):
         """Binds `out` to the plaintext handshake layer of the record stream `var` (the crate's
         `captures::plaintext_handshake`): handshake fragments up to the first ChangeCipherSpec."""
-        e = self.e
-        ub = e.mb.builtin("types", "ubyte")
+        builder = self.builder
+        ub = builder.module_builder.builtin("types", "ubyte")
         lbl, r, b = self.fresh("pl"), self.fresh("pr"), self.fresh("pb")
-        ct = e.fld(e.v(r), "content_type")
+        ct = builder.field(builder.use(r), "content_type")
         c.stmts += [
-            e.let(out, e.list_new(ub)),
-            e.mb.labeled(
+            builder.let(out, builder.list_new(ub)),
+            builder.module_builder.labeled(
                 lbl,
-                e.foreach(
-                    e.fld(e.v(var), "records"),
+                builder.foreach(
+                    builder.field(builder.use(var), "records"),
                     r,
-                    e.seq(
-                        e.if_only(e.eq(ct, _ub(e, 20)), e.mb.return_label(lbl)),
-                        e.if_only(
-                            e.eq(ct, _ub(e, 22)), e.foreach(e.fld(e.v(r), "fragment"), b, e.push(e.v(out), e.v(b)))
+                    builder.sequence(
+                        builder.if_only(builder.equal(ct, _ub(builder, 20)), builder.module_builder.return_label(lbl)),
+                        builder.if_only(
+                            builder.equal(ct, _ub(builder, 22)),
+                            builder.foreach(
+                                builder.field(builder.use(r), "fragment"),
+                                b,
+                                builder.push(builder.use(out), builder.use(b)),
+                            ),
                         ),
                     ),
                 ),
@@ -1358,12 +1634,20 @@ class Checks:
 
     def ints(self, c, var, path, field, expected):
         """Logs the int field `field` of each element of the list at `path`, comma separated."""
-        e = self.e
+        builder = self.builder
         lst, _ = self.at(c, var, path)
         parts, x = self.fresh("ip"), self.fresh("ix")
-        c.stmts.append(e.let(parts, e.list_new(e.mb.types_string())))
-        c.stmts.append(e.foreach(lst, x, e.push(e.v(parts), e.to_str(e.fld(e.v(x), field)))))
-        c._log(e.cat(e.s(f"{_path_text(path)} {field}s = "), e.join(e.v(parts), ",")))
+        c.stmts.append(builder.let(parts, builder.list_new(builder.module_builder.types_string())))
+        c.stmts.append(
+            builder.foreach(
+                lst, x, builder.push(builder.use(parts), builder.to_string(builder.field(builder.use(x), field)))
+            )
+        )
+        c._log(
+            builder.concatenate(
+                builder.string(f"{_path_text(path)} {field}s = "), builder.join(builder.use(parts), ",")
+            )
+        )
         c.expected.append(f"{c.label}: {_path_text(path)} {field}s = {','.join(str(v) for v in expected)}")
 
 
@@ -1374,7 +1658,7 @@ def _elem(t_):
 
 def shared(c, m, label):
     """A case over the mirror `m` sharing `c`'s statements, bindings and expected lines."""
-    o = Case(c.e, c.k, m, label)
+    o = Case(c.builder, c.k, m, label)
     o.stmts, o.expected, o.types = c.stmts, c.expected, c.types
     return o
 
@@ -1609,10 +1893,10 @@ def real_cases(mirrors, x, case):
     """The crate's real.rs assertions as case scripts (as `network_cases`)."""
 
     def is_header(name):
-        return lambda h: x.ieq(x.e.fld(h, "name"), name)
+        return lambda h: x.ieq(x.builder.field(h, "name"), name)
 
     def not_header(name):
-        return lambda h: x.e.not_(x.ieq(x.e.fld(h, "name"), name))
+        return lambda h: x.builder.not_(x.ieq(x.builder.field(h, "name"), name))
 
     if "http_request" in mirrors:
         # http_request_curl
@@ -1749,24 +2033,24 @@ def real_cases(mirrors, x, case):
     h.check("h", ["messages", 1, ("var", "Other"), "hs_type"], 16)
 
 
-def cases(e, k, mirrors):
+def cases(builder, k, mirrors):
     out = []
 
     def case(schema, label):
-        c = Case(e, k, mirrors[schema], label)
+        c = Case(builder, k, mirrors[schema], label)
         out.append(c)
         return c
 
-    x = Checks(e, k)
+    x = Checks(builder, k)
     network_cases(mirrors, x, case)
     real_cases(mirrors, x, case)
     return out
 
 
-def module(e):
-    return iby_fns.test_module(e, functions(e), setup, cases)
+def module(builder):
+    return iby_fns.test_module(builder, functions(builder), setup, cases)
 
 
-def expected_text(e):
+def expected_text(builder):
     """The expected log: the lines the crate's assertions call for."""
-    return iby_fns.expected_log(e, functions(e), setup, cases)
+    return iby_fns.expected_log(builder, functions(builder), setup, cases)

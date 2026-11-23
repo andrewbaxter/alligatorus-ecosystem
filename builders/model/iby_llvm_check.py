@@ -26,8 +26,17 @@ import itertools
 
 from ..llvm.app import AppTest
 from ..core import values
-from ..eco_mb import p
-from ..target_mb import bind_value_aspects, body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, xx
+from ..eco_mb import entry
+from ..target_mb import (
+    bind_value_aspects,
+    body,
+    const_eval_in,
+    loc,
+    ok_code_value,
+    return_method,
+    unwrap_code_value_method,
+    xx,
+)
 from . import iby_mirror, inarybay, inarybay_llvm, themodel, themodel_llvm
 from .gen import cf_impl
 from .iby_mirror import Rec, Var, data_of
@@ -121,82 +130,116 @@ def option_info(case, et):
     return f"{case}_opt_{tname(et)}"
 
 
-def _prims(e, out):
+def _prims(builder, out):
     for prim in PRIMS:
-        out.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
+        out.append(builder.let("t_" + prim, builder.field(builder.use("llvm"), prim)))
 
 
-def error_lets(e, out):
+def error_lets(builder, out):
     """`err_t`, `ek_custom` and `ekp_custom` from the `ibl` binding."""
-    out.append(e.let("err_t", e.fld(e.v("ibl"), "error", "type")))
-    out.append(e.let("ek_custom", e.fld(e.v("ibl"), "error", "make", "custom")))
-    out.append(e.let("ekp_custom", e.fld(e.v("ibl"), "error", "payloads", "custom")))
+    out.append(builder.let("err_t", builder.field(builder.use("ibl"), "error", "type")))
+    out.append(builder.let("ek_custom", builder.field(builder.use("ibl"), "error", "make", "custom")))
+    out.append(builder.let("ekp_custom", builder.field(builder.use("ibl"), "error", "payloads", "custom")))
 
 
-def setup_module(e, qual, cases, fns):
+def setup_module(builder, qual, cases, fns):
     """The setup module: the constant function `setup(())` making the cases' models, schemas, graphs and codecs in
     its body with the node functions `fns` (an iby_llvm_fns.LlvmFns, filled) and yielding the graphs, codecs, type
     handles and variant handles (constants), as inarybay_llvm_test.setup_module."""
     top = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("ib", e.import_local("ib", inarybay.FILE)),
-        e.let("tml", e.import_local("tml", themodel_llvm.FILE)),
-        e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)),
-        e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")),
-        e.let("lt", e.import_local("lifetimes", "lifetimes.atz")),
-        e.let("values", e.import_local("values", values.FILE)),
+        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)),
+        builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)),
+        builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
+        builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")),
+        builder.let("values", builder.import_local("values", values.FILE)),
     ]
-    _prims(e, top)
-    error_lets(e, top)
-    bind_value_aspects(e, top)
+    _prims(builder, top)
+    error_lets(builder, top)
+    bind_value_aspects(builder, top)
     top += [
-        e.let("d", e.define()),
-        e.option_type_let(),
-        e.let("setup_b", e.call_m(e.v("d"), "const_func", e.s(qual + ".setup"))),
+        builder.let("d", builder.define()),
+        builder.option_type_let(),
+        builder.let("setup_b", builder.call_method(builder.use("d"), "const_func", builder.string(qual + ".setup"))),
         *fns.decls,
     ]
-    blk = [e.let("tm", e.lower(e.v("tm"))), e.let("ib", e.lower(e.v("ib")))]
-    xl = [p("xx", xx(e)), p("loc", loc(e))]
+    blk = [builder.let("tm", builder.lower(builder.use("tm"))), builder.let("ib", builder.lower(builder.use("ib")))]
+    xl = [entry("xx", xx(builder)), entry("loc", loc(builder))]
     exports = []
     for name, build in cases.items():
-        m = iby_mirror.Mirror(e, name, fns.names)
+        m = iby_mirror.Mirror(builder, name, fns.names)
         blk += m.run(build)
         for var, fn, fields in [
-            ("g_", "tml", [p("model", e.v(name + "_m"))]),
-            ("c_", "ibl", [p("schema", e.v(name + "_s")), p("graph", e.v("g_" + name))]),
+            ("g_", "tml", [entry("model", builder.use(name + "_m"))]),
+            ("c_", "ibl", [entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))]),
         ]:
             blk.append(
-                e.let(var + name, unwrap_cve_m(e, e.call(e.lower(e.fld(e.v(fn), "build_h")), e.rec(*xl, *fields))))
+                builder.let(
+                    var + name,
+                    unwrap_code_value_method(
+                        builder,
+                        builder.call(
+                            builder.lower(builder.field(builder.use(fn), "build_h")), builder.record(*xl, *fields)
+                        ),
+                    ),
+                )
             )
-        exports += [p("g_" + name, e.v("g_" + name)), p("c_" + name, e.v("c_" + name))]
-        exports += [p(f"{name}_h_{r}", m.h(r)) for r in [*m.records, *m.unions]]
-        exports += [p(f"{name}_v_{u}_{vn}", e.v(f"{name}_v_{u}_{vn}")) for u, vs in m.unions.items() for vn, _ in vs]
+        exports += [entry("g_" + name, builder.use("g_" + name)), entry("c_" + name, builder.use("c_" + name))]
+        exports += [entry(f"{name}_h_{r}", m.h(r)) for r in [*m.records, *m.unions]]
+        exports += [
+            entry(f"{name}_v_{u}_{vn}", builder.use(f"{name}_v_{u}_{vn}")) for u, vs in m.unions.items() for vn, _ in vs
+        ]
         # one borrow type per union (types compare by identity: a match through a borrow made per use would not
         # convert between uses), as inarybay-llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
         # (`_r_`) and mutable (`_m_`) borrow of a union that drops, the union itself (a copy) otherwise
         for u in m.unions:
-            ty = e.call_m(e.v("g_" + name), "type", m.h(u))
-            drops = e.fld(e.call(e.mb.eval_aspect_lookup(), e.tup(ty, e.lower(e.v("drop_i")), xx(e))), "is_some")
+            ty = builder.call_method(builder.use("g_" + name), "type", m.h(u))
+            drops = builder.field(
+                builder.call(
+                    builder.module_builder.eval_aspect_lookup(),
+                    builder.tuple(ty, builder.lower(builder.use("drop_i")), xx(builder)),
+                ),
+                "is_some",
+            )
             for part, fn in [("r", "ref"), ("m", "mut")]:
                 blk.append(
-                    e.let(
+                    builder.let(
                         f"{name}_{part}_{u}",
-                        e.if_else(drops, e.call(e.lower(e.fld(e.v("lt"), fn)), e.rec(*xl, p("type", ty))), ty),
+                        builder.if_else(
+                            drops,
+                            builder.call(
+                                builder.lower(builder.field(builder.use("lt"), fn)),
+                                builder.record(*xl, entry("type", ty)),
+                            ),
+                            ty,
+                        ),
                     )
                 )
-                exports.append(p(f"{name}_{part}_{u}", e.v(f"{name}_{part}_{u}")))
+                exports.append(entry(f"{name}_{part}_{u}", builder.use(f"{name}_{part}_{u}")))
     cf_impl(
-        e,
+        builder,
         top,
         "setup",
         body(
-            e,
+            builder,
             *blk,
-            ret_m(e, ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.rec(*exports))))))),
+            return_method(
+                builder,
+                ok_code_value(
+                    builder,
+                    unwrap_code_value_method(
+                        builder,
+                        const_eval_in(
+                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.record(*exports)))
+                        ),
+                    ),
+                ),
+            ),
         ),
     )
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(p("setup", e.fld(e.v("setup_b"), "func")))))
+    top.append(builder.finish(builder.use("d")))
+    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_b"), "func")))))
     return top
 
 
@@ -205,9 +248,9 @@ class Suite:
     variants and collection infos bound; `finish_case(label)` is the app of one case, its statement run by `main`
     (`current` is the case whose C strings and data constants are being made)."""
 
-    def __init__(self, e, cases, fn_names, setup_file):
-        self.e = e
-        self.app = AppTest(e)
+    def __init__(self, builder, cases, fn_names, setup_file):
+        self.builder = builder
+        self.app = AppTest(builder)
         for prim in PRIMS:
             self.app.prim(prim)
         self.app.top.extend(self.app.setup)
@@ -219,115 +262,142 @@ class Suite:
         self.datas = {}
         self.late = {}
         top = self.top
-        top.append(e.let("s_fail", e.call_m(e.v("ll"), "cstr", e.s("fail %d\n"))))
-        top.append(e.let("s_error", e.call_m(e.v("ll"), "cstr", e.s("error"))))
-        top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-        top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
-        top.append(e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)))
-        top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
-        top.append(e.let("values", e.import_local("values", values.FILE)))
-        top.append(e.let("ts", e.import_local("ts", setup_file)))
-        top.append(e.let("k", e.call(e.fld(e.v("ts"), "setup"), e.tup())))
-        error_lets(e, top)
-        top.append(e.let("sl_u8", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-        top.append(e.let("sl_u8_of", e.fld(e.v("sl_u8"), "of")))
-        dummies = {name: e.tup() for name in fn_names}
+        top.append(builder.let("s_fail", builder.call_method(builder.use("ll"), "cstr", builder.string("fail %d\n"))))
+        top.append(builder.let("s_error", builder.call_method(builder.use("ll"), "cstr", builder.string("error"))))
+        top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+        top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
+        top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
+        top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+        top.append(builder.let("values", builder.import_local("values", values.FILE)))
+        top.append(builder.let("ts", builder.import_local("ts", setup_file)))
+        top.append(builder.let("k", builder.call(builder.field(builder.use("ts"), "setup"), builder.tuple())))
+        error_lets(builder, top)
+        top.append(builder.let("sl_u8", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8"))))
+        top.append(builder.let("sl_u8_of", builder.field(builder.use("sl_u8"), "of")))
+        dummies = {name: builder.tuple() for name in fn_names}
         self.mirrors = {}
         self.boxed = {}
-        k = e.v("k")
+        k = builder.use("k")
         for name, build in cases.items():
-            m = iby_mirror.Mirror(e, name, dummies)
+            m = iby_mirror.Mirror(builder, name, dummies)
             m.run(build)
             self.mirrors[name] = m
-            top.append(e.let("g_" + name, e.fld(k, "g_" + name)))
-            top.append(e.let("c_" + name, e.fld(k, "c_" + name)))
+            top.append(builder.let("g_" + name, builder.field(k, "g_" + name)))
+            top.append(builder.let("c_" + name, builder.field(k, "c_" + name)))
             for r in [*m.records, *m.unions]:
-                top.append(e.let(f"{name}_h_{r}", e.fld(k, f"{name}_h_{r}")))
-                top.append(e.let(f"{name}_t_{r}", e.call_m(e.v("g_" + name), "type", e.v(f"{name}_h_{r}"))))
+                top.append(builder.let(f"{name}_h_{r}", builder.field(k, f"{name}_h_{r}")))
+                top.append(
+                    builder.let(
+                        f"{name}_t_{r}",
+                        builder.call_method(builder.use("g_" + name), "type", builder.use(f"{name}_h_{r}")),
+                    )
+                )
             for u, vs in m.unions.items():
                 for vn, _ in vs:
-                    top.append(e.let(f"{name}_v_{u}_{vn}", e.fld(k, f"{name}_v_{u}_{vn}")))
+                    top.append(builder.let(f"{name}_v_{u}_{vn}", builder.field(k, f"{name}_v_{u}_{vn}")))
                 for part in ["r", "m"]:
-                    top.append(e.let(f"{name}_{part}_{u}", e.fld(k, f"{name}_{part}_{u}")))
+                    top.append(builder.let(f"{name}_{part}_{u}", builder.field(k, f"{name}_{part}_{u}")))
             self.boxed[name] = boxed_types(m)
-            top.append(e.let("bytes_" + name, e.call_m0(e.v("g_" + name), "bytes")))
+            top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("g_" + name), "bytes")))
             for part in ["new", "ref"]:
-                top.append(e.let(f"bytes_{name}_{part}", e.call_m0(e.v("bytes_" + name), part)))
+                top.append(
+                    builder.let(
+                        f"bytes_{name}_{part}", builder.call_method_no_argument(builder.use("bytes_" + name), part)
+                    )
+                )
             lists, options = collect_types(m)
             for et in lists:
                 info = list_info(name, et)
-                top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-                top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
+                top.append(
+                    builder.let(info, builder.call_method(builder.use("g_" + name), "list", m.ref(("list", et))))
+                )
+                top.append(builder.let(info + "_new", builder.call_method_no_argument(builder.use(info), "new")))
             for et in options:
                 info = option_info(name, et)
-                top.append(e.let(info, e.call_m(e.v("g_" + name), "option", m.ref(("option", et)))))
+                top.append(
+                    builder.let(info, builder.call_method(builder.use("g_" + name), "option", m.ref(("option", et))))
+                )
                 for part in ["some", "none", "ref", "mut"]:
-                    top.append(e.let(info + "_" + part, e.call_m0(e.v(info), part)))
+                    top.append(builder.let(info + "_" + part, builder.call_method_no_argument(builder.use(info), part)))
 
     def lo(self, name):
-        return self.e.lower(self.e.v(name))
+        return self.builder.lower(self.builder.use(name))
 
     def fresh(self, base):
         return f"__{base}_{next(self.ids)}"
 
     def loop(self):
-        return self.e.lower(self.e.fld(self.e.v("llvm"), "loop"))
+        return self.builder.lower(self.builder.field(self.builder.use("llvm"), "loop"))
 
     def late_let(self, name, value):
         """A binding of the current case's app, after the common part."""
-        self.late.setdefault(self.current, []).append(self.e.let(name, value))
+        self.late.setdefault(self.current, []).append(self.builder.let(name, value))
 
     def cstr(self, text):
         """The C string `text` (bound once per case), lowered."""
         if (self.current, text) not in self.cstrs:
             name = f"s_{len(self.cstrs)}_{''.join(c if c.isalnum() else '_' for c in text)}"
             self.cstrs[self.current, text] = name
-            self.late_let(name, self.e.call_m(self.e.v("ll"), "cstr", self.e.s(text)))
+            self.late_let(name, self.builder.call_method(self.builder.use("ll"), "cstr", self.builder.string(text)))
         return self.lo(self.cstrs[self.current, text])
 
     def check(self, cond, index):
         """The check `index` of the current case: a failure prints `fail N` and counts (`fails`); `index` None is
         the case's unexpected error (`error`)."""
-        e = self.e
-        printf, puts = e.lower(e.fld(e.v("c"), "printf")), e.lower(e.fld(e.v("c"), "puts"))
-        report = (
-            e.call(puts, self.lo("s_error"))
-            if index is None
-            else e.call(printf, e.tup(self.lo("s_fail"), e.mb.as_(e.n(index), self.lo("t_i32"))))
+        builder = self.builder
+        printf, puts = builder.lower(builder.field(builder.use("c"), "printf")), builder.lower(
+            builder.field(builder.use("c"), "puts")
         )
-        count = e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.mb.as_(e.n(1), self.lo("t_i32"))))
-        return e.if_only(e.not_(cond), e.seq(e.let(self.fresh("fr"), report), count))
+        report = (
+            builder.call(puts, self.lo("s_error"))
+            if index is None
+            else builder.call(
+                printf,
+                builder.tuple(self.lo("s_fail"), builder.module_builder.as_(builder.number(index), self.lo("t_i32"))),
+            )
+        )
+        count = builder.module_builder.set(
+            builder.use("fails"),
+            builder.module_builder.operator_add(
+                builder.use("fails"), builder.module_builder.as_(builder.number(1), self.lo("t_i32"))
+            ),
+        )
+        return builder.if_only(builder.not_(cond), builder.sequence(builder.let(self.fresh("fr"), report), count))
 
     def data_ptr(self, data):
         """The pointer to the constant bytes `data` (a data dependency, bound once per case), in a body. The values
         are decoded at the module from one hex string literal by a short loop: a literal of thousands of bytes (a
         tuple, or a push per byte) is host code the JVM method splitter cannot cut."""
-        e = self.e
+        builder = self.builder
         if (self.current, data) not in self.datas:
             name = f"d_{len(self.datas)}"
             self.datas[self.current, data] = name
             lv, hv = name + "_v", name + "_h"
-            nib = e.if_else(
-                e.mb.operator_lt(e.v("__hb"), e.int_of(58)),
-                e.mb.operator_sub(e.v("__hb"), e.int_of(48)),
-                e.mb.operator_sub(e.v("__hb"), e.int_of(87)),
+            nib = builder.if_else(
+                builder.module_builder.operator_lt(builder.use("__hb"), builder.int_of(58)),
+                builder.module_builder.operator_sub(builder.use("__hb"), builder.int_of(48)),
+                builder.module_builder.operator_sub(builder.use("__hb"), builder.int_of(87)),
             )
-            self.late_let(lv, e.list_new(e.mb.types_int()))
-            self.late_let(hv, e.int_of(-1))
+            self.late_let(lv, builder.list_new(builder.module_builder.types_int()))
+            self.late_let(hv, builder.int_of(-1))
             self.late.setdefault(self.current, []).append(
-                e.foreach(
-                    e.call(e.mb.eval_str_utf8(), e.s(data.hex())),
+                builder.foreach(
+                    builder.call(builder.module_builder.eval_str_utf8(), builder.string(data.hex())),
                     "__hb",
-                    e.seq(
-                        e.let("__hn", nib),
-                        e.if_else(
-                            e.mb.operator_lt(e.v(hv), e.int_of(0)),
-                            e.mb.set(e.v(hv), e.v("__hn")),
-                            e.seq(
-                                e.push(
-                                    e.v(lv), e.mb.operator_add(e.mb.operator_mul(e.v(hv), e.int_of(16)), e.v("__hn"))
+                    builder.sequence(
+                        builder.let("__hn", nib),
+                        builder.if_else(
+                            builder.module_builder.operator_lt(builder.use(hv), builder.int_of(0)),
+                            builder.module_builder.set(builder.use(hv), builder.use("__hn")),
+                            builder.sequence(
+                                builder.push(
+                                    builder.use(lv),
+                                    builder.module_builder.operator_add(
+                                        builder.module_builder.operator_mul(builder.use(hv), builder.int_of(16)),
+                                        builder.use("__hn"),
+                                    ),
                                 ),
-                                e.mb.set(e.v(hv), e.int_of(-1)),
+                                builder.module_builder.set(builder.use(hv), builder.int_of(-1)),
                             ),
                         ),
                     ),
@@ -335,12 +405,16 @@ class Suite:
             )
             self.late_let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "data_dep"),
-                    e.rec(p("name", e.s(name)), p("elem", e.v("t_u8")), p("values", e.v(name + "_v"))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "data_dep"),
+                    builder.record(
+                        entry("name", builder.string(name)),
+                        entry("elem", builder.use("t_u8")),
+                        entry("values", builder.use(name + "_v")),
+                    ),
                 ),
             )
-        return e.call(self.lo(self.datas[self.current, data]), e.tup())
+        return builder.call(self.lo(self.datas[self.current, data]), builder.tuple())
 
     def case(self, schema, label):
         if any(c.label == label for c in self.cases):
@@ -353,18 +427,24 @@ class Suite:
     def finish_case(self, label):
         """The module's statements for the case `label`: its app, `main` running its statement and returning the
         number of failed checks."""
-        e = self.e
+        builder = self.builder
         c = next(c for c in self.cases if c.label == label)
         self.current = label
         stmt = c.stmt()
         self.top.extend(self.late.get(label, []))
-        return self.app.entry(e.seq(e.let("fails", e.mb.as_(e.n(0), self.lo("t_i32"))), stmt, e.ret(e.v("fails"))))
+        return self.app.entry(
+            builder.sequence(
+                builder.let("fails", builder.module_builder.as_(builder.number(0), self.lo("t_i32"))),
+                stmt,
+                builder.return_(builder.use("fails")),
+            )
+        )
 
 
 class Case:
     def __init__(self, suite, m, label):
         self.s = suite
-        self.e = suite.e
+        self.builder = suite.builder
         self.m = m
         self.label = label
         self.checks = itertools.count()
@@ -385,52 +465,57 @@ class Case:
         return self.s.fresh(self.label + "_" + base)
 
     def lit(self, t_, v):
-        e = self.e
+        builder = self.builder
         t_ = data_of(t_)
         if t_[0] == "bool":
-            return e.mb.as_(e.b(v), self.lo("t_i1"))
-        return e.mb.as_(e.n(v), self.lo("t_" + prim_of(t_)))
+            return builder.module_builder.as_(builder.boolean(v), self.lo("t_i1"))
+        return builder.module_builder.as_(builder.number(v), self.lo("t_" + prim_of(t_)))
 
     def usize(self, x):
         """The usize constant `x` (an index, a length)."""
-        return self.e.mb.as_(self.e.n(x), self.lo("t_usize"))
+        return self.builder.module_builder.as_(self.builder.number(x), self.lo("t_usize"))
 
     def true(self):
-        return self.e.mb.as_(self.e.b(True), self.lo("t_i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(True), self.lo("t_i1"))
 
     def false(self):
-        return self.e.mb.as_(self.e.b(False), self.lo("t_i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(False), self.lo("t_i1"))
 
     def and_(self, x, y):
-        return self.e.if_else(x, y, self.false())
+        return self.builder.if_else(x, y, self.false())
 
     def at(self, x, i):
-        return self.e.call(self.e.fld(x, "at"), i)
+        return self.builder.call(self.builder.field(x, "at"), i)
 
     def length(self, x):
-        return self.e.fld(x, "len")
+        return self.builder.field(x, "len")
 
     def bytes_new(self):
-        e = self.e
-        return e.call(self.lo(f"bytes_{self.m.name}_new"), e.tup())
+        builder = self.builder
+        return builder.call(self.lo(f"bytes_{self.m.name}_new"), builder.tuple())
 
     def move(self, name):
-        return self.e.call(self.e.fld(self.e.v(name), "move"), self.e.tup())
+        return self.builder.call(self.builder.field(self.builder.use(name), "move"), self.builder.tuple())
 
     def loop(self, label, i, limit, *stmts):
         """`stmts` for `i` (a binding made here) from 0 below `limit`."""
-        e = self.e
-        return e.seq(
-            e.let(i, self.usize(0)),
-            e.mb.labeled(
+        builder = self.builder
+        return builder.sequence(
+            builder.let(i, self.usize(0)),
+            builder.module_builder.labeled(
                 label,
-                e.foreach(
+                builder.foreach(
                     self.s.loop(),
                     "_",
-                    e.seq(
-                        e.if_only(e.not_(e.mb.operator_lt(e.v(i), limit)), e.mb.return_label(label)),
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(builder.module_builder.operator_lt(builder.use(i), limit)),
+                            builder.module_builder.return_label(label),
+                        ),
                         *stmts,
-                        e.mb.set(e.v(i), e.mb.operator_add(e.v(i), self.usize(1))),
+                        builder.module_builder.set(
+                            builder.use(i), builder.module_builder.operator_add(builder.use(i), self.usize(1))
+                        ),
                     ),
                 ),
             ),
@@ -438,41 +523,53 @@ class Case:
 
     def bytes_lit(self, data):
         """Statements binding a fresh owned byte vec holding `data`; yields (statements, name)."""
-        e = self.e
+        builder = self.builder
         data = bytes(data)
         name = self.fresh("lit")
-        out = [e.let(name, self.bytes_new())]
+        out = [builder.let(name, self.bytes_new())]
         if len(data) <= SMALL_LITERAL:
-            out += [e.call(e.fld(e.v(name), "push"), self.lit(("int", False, 8), b)) for b in data]
+            out += [
+                builder.call(builder.field(builder.use(name), "push"), self.lit(("int", False, 8), b)) for b in data
+            ]
         else:
-            sl = e.mb.as_(e.tup(self.s.data_ptr(data), self.usize(len(data))), self.lo("sl_u8_of"))
-            out.append(e.call(e.fld(e.v(name), "extend"), sl))
+            sl = builder.module_builder.as_(
+                builder.tuple(self.s.data_ptr(data), self.usize(len(data))), self.lo("sl_u8_of")
+            )
+            out.append(builder.call(builder.field(builder.use(name), "extend"), sl))
         return out, name
 
     def bytes_copy(self, src):
         """Statements binding a fresh owned byte vec holding the bytes of `src` (an expression); (statements, name)."""
-        e = self.e
+        builder = self.builder
         name = self.fresh("copy")
         return [
-            e.let(name, self.bytes_new()),
-            e.call(e.fld(e.v(name), "extend"), e.call(e.fld(src, "slice"), e.tup())),
+            builder.let(name, self.bytes_new()),
+            builder.call(
+                builder.field(builder.use(name), "extend"), builder.call(builder.field(src, "slice"), builder.tuple())
+            ),
         ], name
 
     def bytes_same(self, x, y):
         """Whether the byte vecs `x` and `y` (expressions, evaluated more than once) hold the same bytes."""
-        e = self.e
+        builder = self.builder
         lbl, i = self.fresh("bs"), self.fresh("bi")
-        return e.mb.labeled(
+        return builder.module_builder.labeled(
             lbl,
-            e.seq(
-                e.if_only(e.not_(e.eq(self.length(x), self.length(y))), e.mb.return_to(lbl, self.false())),
+            builder.sequence(
+                builder.if_only(
+                    builder.not_(builder.equal(self.length(x), self.length(y))),
+                    builder.module_builder.return_to(lbl, self.false()),
+                ),
                 self.loop(
                     lbl + "_l",
                     i,
                     self.length(x),
-                    e.if_only(e.not_(e.eq(self.at(x, e.v(i)), self.at(y, e.v(i)))), e.mb.return_to(lbl, self.false())),
+                    builder.if_only(
+                        builder.not_(builder.equal(self.at(x, builder.use(i)), self.at(y, builder.use(i)))),
+                        builder.module_builder.return_to(lbl, self.false()),
+                    ),
                 ),
-                e.mb.return_to(lbl, self.true()),
+                builder.module_builder.return_to(lbl, self.true()),
             ),
         )
 
@@ -485,23 +582,24 @@ class Case:
 
     def deref(self, expr, t_):
         """The place of the value `expr` of the mirror type `t_` holds: the pointee of a box, else `expr` itself."""
-        return self.e.call(self.e.fld(expr, "get"), self.e.tup()) if self.boxed(t_) else expr
+        return self.builder.call(self.builder.field(expr, "get"), self.builder.tuple()) if self.boxed(t_) else expr
 
     def union_ref(self, expr, t_, mut):
         """The union value `expr` (of the mirror type `t_`) as the one borrow type a match reads it through (the
         setup's `_r_`/`_m_` types; a union that drops is matched through a borrow, a copied one as itself)."""
-        return self.e.mb.as_(expr, self.lo(f"{self.m.name}_{'m' if mut else 'r'}_{data_of(t_)[1]}"))
+        return self.builder.module_builder.as_(expr, self.lo(f"{self.m.name}_{'m' if mut else 'r'}_{data_of(t_)[1]}"))
 
     def value(self, t_, v, held=False):
         """Statements and the expression of the mirror value `v` of the mirror type `t_`; (statements, expression).
         `held`: the value is a field, payload or element of another: of a boxed type, it is boxed (`tml.box`)."""
-        e, m = self.e, self.m
+        builder, m = self.builder, self.m
         t_ = data_of(t_)
         if t_[0] == "named":
             stmts, x = self._named(t_[1], v)
             if held and self.boxed(t_):
-                x = e.call(
-                    e.lower(e.fld(e.v("tml"), "box")), e.tup(self.lo("g_" + m.name), self.lo(f"{m.name}_h_{t_[1]}"), x)
+                x = builder.call(
+                    builder.lower(builder.field(builder.use("tml"), "box")),
+                    builder.tuple(self.lo("g_" + m.name), self.lo(f"{m.name}_h_{t_[1]}"), x),
                 )
             return stmts, x
         if t_[0] in ("int", "bool", "float"):
@@ -512,23 +610,23 @@ class Case:
         if t_[0] == "list":
             info = list_info(m.name, t_[1])
             name = self.fresh("list")
-            stmts = [e.let(name, e.call(self.lo(info + "_new"), e.tup()))]
+            stmts = [builder.let(name, builder.call(self.lo(info + "_new"), builder.tuple()))]
             for x in v:
                 xs, xv = self.value(t_[1], x, True)
                 stmts += xs
-                stmts.append(e.call(e.fld(e.v(name), "push"), xv))
+                stmts.append(builder.call(builder.field(builder.use(name), "push"), xv))
             return stmts, self.move(name)
         if t_[0] == "option":
             info = option_info(m.name, t_[1])
             if v is None:
-                return [], e.call(self.lo(info + "_none"), e.tup())
+                return [], builder.call(self.lo(info + "_none"), builder.tuple())
             stmts, x = self.value(t_[1], v.value, True)
-            return stmts, e.call(self.lo(info + "_some"), x)
+            return stmts, builder.call(self.lo(info + "_some"), x)
         raise ValueError(t_)
 
     def _named(self, name, v):
         """`value` of the named type `name` (unboxed)."""
-        e, m = self.e, self.m
+        builder, m = self.builder, self.m
         if name in m.records:
             if not isinstance(v, Rec) or v.name != name:
                 raise ValueError(f"{name} value expected, got {v}")
@@ -539,28 +637,33 @@ class Case:
             for f, ft in m.records[name]:
                 fs, fx = self.value(ft, v.fields[f], True)
                 stmts += fs
-                parts.append(p(f, fx))
+                parts.append(entry(f, fx))
             if not parts:
-                return stmts, e.call(e.lower(e.fld(e.v("values"), "zero")), self.lo(f"{m.name}_t_{name}"))
-            return stmts, e.mb.as_(e.rec(*parts), self.lo(f"{m.name}_t_{name}"))
+                return stmts, builder.call(
+                    builder.lower(builder.field(builder.use("values"), "zero")), self.lo(f"{m.name}_t_{name}")
+                )
+            return stmts, builder.module_builder.as_(builder.record(*parts), self.lo(f"{m.name}_t_{name}"))
         variants = dict(m.unions[name])
         if not isinstance(v, Var) or v.union != name:
             raise ValueError(f"{name} variant expected, got {v}")
         pt = variants[v.variant]
-        stmts, payload = ([], e.tup()) if pt is None else self.value(pt, v.payload, True)
-        return stmts, e.call(
-            e.lower(e.fld(e.v("tml"), "make")),
-            e.tup(self.lo("g_" + m.name), self.lo(f"{m.name}_v_{name}_{v.variant}"), payload),
+        stmts, payload = ([], builder.tuple()) if pt is None else self.value(pt, v.payload, True)
+        return stmts, builder.call(
+            builder.lower(builder.field(builder.use("tml"), "make")),
+            builder.tuple(self.lo("g_" + m.name), self.lo(f"{m.name}_v_{name}_{v.variant}"), payload),
         )
 
     # --- variables ---
 
     def _call(self, fn, prefix, arg):
         """`fn` (`read`: over the byte vec `arg`'s slice; `write`) of the message `prefix`."""
-        e = self.e
+        builder = self.builder
         if fn == "read":
-            arg = e.call(e.fld(arg, "slice"), e.tup())
-        return e.call(e.lower(e.fld(e.v("ibl"), fn)), e.tup(self.lo("c_" + self.m.name), e.s(prefix), arg))
+            arg = builder.call(builder.field(arg, "slice"), builder.tuple())
+        return builder.call(
+            builder.lower(builder.field(builder.use("ibl"), fn)),
+            builder.tuple(self.lo("c_" + self.m.name), builder.string(prefix), arg),
+        )
 
     def _run(self, fn, prefix, arg):
         """`_call` outside an expected-error `try`: its error reaches the case's catch (`uncaught` records it)."""
@@ -584,14 +687,17 @@ class Case:
         """The live binding of `var` (made again when a modified copy took it over)."""
         if self.live[var] is None:
             self._materialize(var)
-        return self.e.v(self.live[var])
+        return self.builder.use(self.live[var])
 
     def _def_read(self, var, data_name, prefix):
-        e = self.e
+        builder = self.builder
 
         def recipe(name):
             r = self.fresh("r")
-            return [e.let(r, self._run("read", prefix, e.v(data_name))), e.let(name, e.fld(e.v(r), "value"))]
+            return [
+                builder.let(r, self._run("read", prefix, builder.use(data_name))),
+                builder.let(name, builder.field(builder.use(r), "value")),
+            ]
 
         self._define(var, iby_mirror.root_type(self.m, prefix), recipe)
 
@@ -623,14 +729,14 @@ class Case:
         """The expression and mirror type of the variable `var`: a value (its live binding) or bytes (a `vec`)."""
         if var in self.recipes:
             return self.use(var), self.types[var]
-        return self.e.v(self.data[var]), ("vec",)
+        return self.builder.use(self.data[var]), ("vec",)
 
     def path(self, expr, t_, path, default, mut=False):
         """The expression and type at `path` from `expr` of the mirror type `t_`, and the wrappers (functions over an
         inner expression) of the matches on the way (a variant's payload, an option's value), each yielding
         `default` on the other arms. A union or option is matched through its borrow type (`mut`: the mutable one,
         for a path a change goes through), a boxed value reached through its box (`deref`)."""
-        e, m = self.e, self.m
+        builder, m = self.builder, self.m
         wraps = []
         for step in path:
             t_ = data_of(t_)
@@ -640,19 +746,21 @@ class Case:
                 info, pv = option_info(m.name, t_[1]), self.fresh("so")
                 ref = self.lo(info + ("_mut" if mut else "_ref"))
                 wraps.append(
-                    lambda inner, x=expr, pv=pv, ref=ref: e.match_of(
-                        e.mb.as_(x, ref), pv, None, p("some", inner), p("none", default)
+                    lambda inner, x=expr, pv=pv, ref=ref: builder.match_of(
+                        builder.module_builder.as_(x, ref), pv, None, entry("some", inner), entry("none", default)
                     )
                 )
-                expr, t_ = e.v(pv), t_[1]
+                expr, t_ = builder.use(pv), t_[1]
             elif isinstance(step, int):
                 expr, t_ = self.at(expr, self.usize(step)), ("int", False, 8) if t_[0] == "vec" else t_[1]
             elif isinstance(step, tuple) and step[0] == "var":
                 pv, base = self.fresh("vp"), self.union_ref(expr, t_, mut)
-                wraps.append(lambda inner, x=base, pv=pv, vn=step[1]: e.match_of(x, pv, default, p(vn, inner)))
-                expr, t_ = e.v(pv), dict(m.unions[t_[1]])[step[1]]
+                wraps.append(
+                    lambda inner, x=base, pv=pv, vn=step[1]: builder.match_of(x, pv, default, entry(vn, inner))
+                )
+                expr, t_ = builder.use(pv), dict(m.unions[t_[1]])[step[1]]
             else:
-                expr, t_ = e.fld(expr, step), dict(m.records[t_[1]])[step]
+                expr, t_ = builder.field(expr, step), dict(m.records[t_[1]])[step]
             if t_ is not None:
                 expr = self.deref(expr, t_)
         return expr, None if t_ is None else data_of(t_), wraps
@@ -665,25 +773,29 @@ class Case:
     def cond(self, expr, t_, expected):
         """Whether `expr` of the mirror type `t_` is `expected` (a Python value as iby_check.Case.check takes);
         statements a comparison needs first go to the case."""
-        e = self.e
+        builder = self.builder
         if t_[0] == "option":
             if expected is not None:
                 raise ValueError("an option's value is checked through the `some` step")
             info, pv = option_info(self.m.name, t_[1]), self.fresh("on")
-            return e.match_of(
-                e.mb.as_(expr, self.lo(info + "_ref")), pv, None, p("some", self.false()), p("none", self.true())
+            return builder.match_of(
+                builder.module_builder.as_(expr, self.lo(info + "_ref")),
+                pv,
+                None,
+                entry("some", self.false()),
+                entry("none", self.true()),
             )
         if t_[0] in ("vec", "string"):
             stmts, lit = self.bytes_lit(expected.encode() if isinstance(expected, str) else expected)
             self.stmts += stmts
-            return self.bytes_same(expr, e.v(lit))
+            return self.bytes_same(expr, builder.use(lit))
         if t_[0] == "int" and expected >= 1 << 63:
             hi, lo_ = expected >> 32, expected & 0xFFFFFFFF
             return self.and_(
-                e.eq(e.mb.operator_ushr(expr, self.lit(t_, 32)), self.lit(t_, hi)),
-                e.eq(e.mb.operator_and(expr, self.lit(t_, 0xFFFFFFFF)), self.lit(t_, lo_)),
+                builder.equal(builder.module_builder.operator_ushr(expr, self.lit(t_, 32)), self.lit(t_, hi)),
+                builder.equal(builder.module_builder.operator_and(expr, self.lit(t_, 0xFFFFFFFF)), self.lit(t_, lo_)),
             )
-        return e.eq(expr, self.lit(t_, expected))
+        return builder.equal(expr, self.lit(t_, expected))
 
     # --- the crate's assertions ---
 
@@ -700,10 +812,10 @@ class Case:
 
     def _written_back(self, var, src, prefix):
         """The value `var` written by `prefix` is the bytes bound as `src`."""
-        e = self.e
+        builder = self.builder
         out = self.fresh("rt")
-        self.stmts.append(e.let(out, self._run("write", prefix, self.use(var))))
-        self._check(self.bytes_same(e.v(out), e.v(src)))
+        self.stmts.append(builder.let(out, self._run("write", prefix, self.use(var))))
+        self._check(self.bytes_same(builder.use(out), builder.use(src)))
 
     def check(self, var, path, expected):
         expr, t_, wraps = self.path(*self.start(var), path, self.false())
@@ -711,22 +823,22 @@ class Case:
 
     def check_variant(self, var, path, expected):
         """The value at `path` is a union value of the variant `expected`."""
-        e = self.e
+        builder = self.builder
         expr, t_, wraps = self.path(*self.start(var), path, self.false())
         pv = self.fresh("vn")
         base = self.union_ref(expr, t_, False)
-        self._check(self.wrap(wraps, e.match_of(base, pv, self.false(), p(expected, self.true()))))
+        self._check(self.wrap(wraps, builder.match_of(base, pv, self.false(), entry(expected, self.true()))))
 
     def write(self, var, value, prefix=""):
         """`var` is the bytes the mirror value `value` writes (bound first: the writer lends it)."""
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
         name = self.fresh("wv")
-        self.stmts += stmts + [self.e.let(name, x)]
-        self._bind_written(var, prefix, self.e.v(name))
+        self.stmts += stmts + [self.builder.let(name, x)]
+        self._bind_written(var, prefix, self.builder.use(name))
 
     def _bind_written(self, var, prefix, x):
         name = self.fresh(var)
-        self.stmts.append(self.e.let(name, self._run("write", prefix, x)))
+        self.stmts.append(self.builder.let(name, self._run("write", prefix, x)))
         self.data[var] = name
 
     def write_var(self, out, var, prefix=""):
@@ -743,47 +855,62 @@ class Case:
         self.update(new, var, path, self.to(value))
 
     def check_bytes(self, var, index, expected):
-        e = self.e
-        self._check(e.eq(self.at(e.v(self.data[var]), self.usize(index)), self.lit(("int", False, 8), expected)))
+        builder = self.builder
+        self._check(
+            builder.equal(
+                self.at(builder.use(self.data[var]), self.usize(index)), self.lit(("int", False, 8), expected)
+            )
+        )
 
     def bytes_equal(self, var, data):
         stmts, lit = self.bytes_lit(data)
         self.stmts += stmts
-        self._check(self.bytes_same(self.e.v(self.data[var]), self.e.v(lit)))
+        self._check(self.bytes_same(self.builder.use(self.data[var]), self.builder.use(lit)))
 
     def _fails(self, fn, prefix, arg_stmts, arg, kind, node, offset):
         """Running `fn` over `arg` (made by `arg_stmts`, inside the try) throws the error of `kind` at the node `node`,
         read at `offset` (None: a write error, its offset `none`). The body and the catch are sequences (neither
         yields a value)."""
-        e = self.e
+        builder = self.builder
         err, ek, eo = self.fresh("err"), self.fresh("ek"), self.fresh("eo")
         if offset is None:
-            at = e.match_of(e.fld(e.v(err), "offset"), eo, None, p("some", self.false()), p("none", self.true()))
-        else:
-            at = e.match_of(
-                e.fld(e.v(err), "offset"),
+            at = builder.match_of(
+                builder.field(builder.use(err), "offset"),
                 eo,
                 None,
-                p("some", e.eq(e.v(eo), self.usize(offset))),
-                p("none", self.false()),
+                entry("some", self.false()),
+                entry("none", self.true()),
+            )
+        else:
+            at = builder.match_of(
+                builder.field(builder.use(err), "offset"),
+                eo,
+                None,
+                entry("some", builder.equal(builder.use(eo), self.usize(offset))),
+                entry("none", self.false()),
             )
         ok = self.and_(
-            e.match_of(e.fld(e.v(err), "kind"), ek, self.false(), p(kind, self.true())),
+            builder.match_of(builder.field(builder.use(err), "kind"), ek, self.false(), entry(kind, self.true())),
             self.and_(
-                e.eq(
-                    e.call(e.lower(e.fld(e.v("c"), "strcmp")), e.tup(e.fld(e.v(err), "node"), self.s.cstr(node))),
-                    e.mb.as_(e.n(0), self.lo("t_i32")),
+                builder.equal(
+                    builder.call(
+                        builder.lower(builder.field(builder.use("c"), "strcmp")),
+                        builder.tuple(builder.field(builder.use(err), "node"), self.s.cstr(node)),
+                    ),
+                    builder.module_builder.as_(builder.number(0), self.lo("t_i32")),
                 ),
                 at,
             ),
         )
         index = next(self.checks)
         self.stmts.append(
-            e.mb.try_catch_finally(
-                e.seq(
-                    *arg_stmts, e.let(self.fresh("x"), self._call(fn, prefix, arg)), self.s.check(self.false(), index)
+            builder.module_builder.try_catch_finally(
+                builder.sequence(
+                    *arg_stmts,
+                    builder.let(self.fresh("x"), self._call(fn, prefix, arg)),
+                    self.s.check(self.false(), index),
                 ),
-                (err, self.lo("err_t"), e.seq(self.s.check(ok, index))),
+                (err, self.lo("err_t"), builder.sequence(self.s.check(ok, index))),
                 None,
             )
         )
@@ -791,14 +918,14 @@ class Case:
     def write_err(self, value, kind, node, prefix=""):
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
         name = self.fresh("wv")
-        self._fails("write", prefix, stmts + [self.e.let(name, x)], self.e.v(name), kind, node, None)
+        self._fails("write", prefix, stmts + [self.builder.let(name, x)], self.builder.use(name), kind, node, None)
 
     def write_var_err(self, var, kind, node, prefix=""):
         self._fails("write", prefix, [], self.use(var), kind, node, None)
 
     def read_err(self, data, kind, node, offset, prefix=""):
         stmts, lit = self.bytes_lit(data)
-        self._fails("read", prefix, stmts, self.e.v(lit), kind, node, offset)
+        self._fails("read", prefix, stmts, self.builder.use(lit), kind, node, offset)
 
     # --- the network tests' checks ---
 
@@ -816,7 +943,7 @@ class Case:
 
     def part(self, new, var, path):
         """`new` is a copy of the bytes at `path` of `var`."""
-        expr, t_, wraps = self.path(*self.start(var), path, self.e.seq())
+        expr, t_, wraps = self.path(*self.start(var), path, self.builder.sequence())
         if wraps or t_[0] not in ("vec", "string"):
             raise ValueError("part: a byte field reached without matches")
         stmts, name = self.bytes_copy(expr)
@@ -825,21 +952,21 @@ class Case:
 
     def wrap_bytes(self, new, var, path, inner):
         """`new` is `var` with the bytes at `path` replaced by a copy of the bytes `inner`."""
-        e = self.e
+        builder = self.builder
 
         def leaf(place, t_):
-            stmts, name = self.bytes_copy(e.v(self.data[inner]))
-            return stmts + [e.mb.set(place, self.move(name))]
+            stmts, name = self.bytes_copy(builder.use(self.data[inner]))
+            return stmts + [builder.module_builder.set(place, self.move(name))]
 
         self.update(new, var, path, leaf)
 
     def update(self, new, var, path, leaf):
         """`new` is `var` with the value at `path` changed by `leaf(place, type)` (statements over the place)."""
-        e = self.e
+        builder = self.builder
 
         def mutate(name):
-            place, t_, wraps = self.path(e.v(name), self.types[var], path, e.seq(), True)
-            return [self.wrap(wraps, e.seq(*leaf(place, t_)))]
+            place, t_, wraps = self.path(builder.use(name), self.types[var], path, builder.sequence(), True)
+            return [self.wrap(wraps, builder.sequence(*leaf(place, t_)))]
 
         self._derive(new, var, mutate)
 
@@ -848,7 +975,7 @@ class Case:
 
         def leaf(place, t_):
             stmts, x = self.value(t_, value)
-            return stmts + [self.e.mb.set(place, x)]
+            return stmts + [self.builder.module_builder.set(place, x)]
 
         return leaf
 
@@ -861,14 +988,14 @@ class Case:
             for v in values:
                 stmts, x = self.value(et, v, True)
                 out += stmts
-                out.append(self.e.call(self.e.fld(place, "push"), x))
+                out.append(self.builder.call(self.builder.field(place, "push"), x))
             return out
 
         return leaf
 
     def same(self, a, b):
         """The byte variables `a` and `b` hold the same bytes."""
-        self._check(self.bytes_same(self.e.v(self.data[a]), self.e.v(self.data[b])))
+        self._check(self.bytes_same(self.builder.use(self.data[a]), self.builder.use(self.data[b])))
 
     def same_after_read(self, out, var, prefix=""):
         """The value read back from the bytes `out` (written from `var`) writes `out` again."""
@@ -890,15 +1017,15 @@ class Case:
     def _search(self, var, path, found, missing):
         """A block over the list at `path`: `found(element, type)` yields the statements for each element (returning
         to the block's label ends the search), `missing` the block's value after them."""
-        e = self.e
+        builder = self.builder
         lst, lt, wraps = self.path(*self.start(var), path, self.false())
         lbl, i = self.fresh("fl"), self.fresh("fi")
         et = data_of(lt[1])
-        block = e.mb.labeled(
+        block = builder.module_builder.labeled(
             lbl,
-            e.seq(
-                self.loop(lbl + "_l", i, self.length(lst), *found(self.at(lst, e.v(i)), et, lbl)),
-                e.mb.return_to(lbl, missing),
+            builder.sequence(
+                self.loop(lbl + "_l", i, self.length(lst), *found(self.at(lst, builder.use(i)), et, lbl)),
+                builder.module_builder.return_to(lbl, missing),
             ),
         )
         return self.wrap(wraps, block)
@@ -906,61 +1033,78 @@ class Case:
     def find(self, var, path, variant, sub, expected):
         """The value at `sub` in the payload of the first element of the list at `path` that is the variant
         `variant` is `expected` (None: no element is)."""
-        e = self.e
+        builder = self.builder
 
         def found(el, et, lbl):
             pv, base = self.fresh("fp"), self.union_ref(el, et, False)
             if expected is None:
-                return [e.match_of(base, pv, e.seq(), p(variant, e.mb.return_to(lbl, self.false())))]
+                return [
+                    builder.match_of(
+                        base,
+                        pv,
+                        builder.sequence(),
+                        entry(variant, builder.module_builder.return_to(lbl, self.false())),
+                    )
+                ]
             pt = dict(self.m.unions[et[1]])[variant]
-            expr, t_, wraps = self.path(self.deref(e.v(pv), pt), pt, sub, self.false())
+            expr, t_, wraps = self.path(self.deref(builder.use(pv), pt), pt, sub, self.false())
             inner = self.wrap(wraps, self.cond(expr, t_, expected))
-            return [e.match_of(base, pv, e.seq(), p(variant, e.mb.return_to(lbl, inner)))]
+            return [
+                builder.match_of(
+                    base, pv, builder.sequence(), entry(variant, builder.module_builder.return_to(lbl, inner))
+                )
+            ]
 
         self._check(self._search(var, path, found, self.true() if expected is None else self.false()))
 
     def contains(self, var, path, variant, value, expected):
         """Whether the list payload of the first `variant` element of the list at `path` contains the int `value`:
         `expected` True, False, or None when no element is that variant."""
-        e = self.e
+        builder = self.builder
 
         def found(el, et, lbl):
             pv, j = self.fresh("cp"), self.fresh("cj")
             pt = data_of(dict(self.m.unions[et[1]])[variant])
-            inner = e.seq(
+            inner = builder.sequence(
                 self.loop(
                     lbl + "_i",
                     j,
-                    self.length(e.v(pv)),
-                    e.if_only(
-                        e.eq(self.at(e.v(pv), e.v(j)), self.lit(pt[1], value)),
-                        e.mb.return_to(lbl, self.lit(("bool",), expected is True)),
+                    self.length(builder.use(pv)),
+                    builder.if_only(
+                        builder.equal(self.at(builder.use(pv), builder.use(j)), self.lit(pt[1], value)),
+                        builder.module_builder.return_to(lbl, self.lit(("bool",), expected is True)),
                     ),
                 ),
-                e.mb.return_to(lbl, self.lit(("bool",), expected is False)),
+                builder.module_builder.return_to(lbl, self.lit(("bool",), expected is False)),
             )
-            return [e.match_of(self.union_ref(el, et, False), pv, e.seq(), p(variant, inner))]
+            return [builder.match_of(self.union_ref(el, et, False), pv, builder.sequence(), entry(variant, inner))]
 
         self._check(self._search(var, path, found, self.lit(("bool",), expected is None)))
 
     def plaintext_handshake(self, out, var):
         """`out` is the plaintext handshake layer of the record stream `var` (the crate's
         `captures::plaintext_handshake`): handshake fragments up to the first ChangeCipherSpec."""
-        e = self.e
-        recs = e.fld(self.use(var), "records")
+        builder = self.builder
+        recs = builder.field(self.use(var), "records")
         name, lbl, i = self.fresh(out), self.fresh("ph"), self.fresh("pi")
         u8 = ("int", False, 8)
-        r = self.at(recs, e.v(i))
+        r = self.at(recs, builder.use(i))
         self.stmts += [
-            e.let(name, self.bytes_new()),
+            builder.let(name, self.bytes_new()),
             self.loop(
                 lbl,
                 i,
                 self.length(recs),
-                e.if_only(e.eq(e.fld(r, "content_type"), self.lit(u8, 20)), e.mb.return_label(lbl)),
-                e.if_only(
-                    e.eq(e.fld(r, "content_type"), self.lit(u8, 22)),
-                    e.call(e.fld(e.v(name), "extend"), e.call(e.fld(e.fld(r, "fragment"), "slice"), e.tup())),
+                builder.if_only(
+                    builder.equal(builder.field(r, "content_type"), self.lit(u8, 20)),
+                    builder.module_builder.return_label(lbl),
+                ),
+                builder.if_only(
+                    builder.equal(builder.field(r, "content_type"), self.lit(u8, 22)),
+                    builder.call(
+                        builder.field(builder.use(name), "extend"),
+                        builder.call(builder.field(builder.field(r, "fragment"), "slice"), builder.tuple()),
+                    ),
                 ),
             ),
         ]
@@ -971,11 +1115,13 @@ class Case:
     def stmt(self):
         """The case's statement: a `try` failing the case on an error, unless every codec call is inside an
         expected-error `try` (then the catch could never run)."""
-        e = self.e
+        builder = self.builder
         if not self.uncaught:
-            return e.seq(*self.stmts)
-        return e.mb.try_catch_finally(
-            e.seq(*self.stmts), (self.fresh("err"), self.lo("err_t"), e.seq(self.s.check(self.false(), None))), None
+            return builder.sequence(*self.stmts)
+        return builder.module_builder.try_catch_finally(
+            builder.sequence(*self.stmts),
+            (self.fresh("err"), self.lo("err_t"), builder.sequence(self.s.check(self.false(), None))),
+            None,
         )
 
 

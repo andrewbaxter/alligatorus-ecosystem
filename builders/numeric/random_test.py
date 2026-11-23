@@ -9,34 +9,41 @@ SEED = 1
 STEPS = 3
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     top = []
     k.bind(top)
     k.text(top, "nl", "\n")
     k.text(top, "ok_s", "ok")
     k.text(top, "bad_s", "bad")
-    v = e.v
+    v = builder.use
 
     def line(s):
-        return text_test_llvm.line(e, k, s)
+        return text_test_llvm.line(builder, k, s)
 
     def sconst(name):
-        return text_test_llvm.sconst(e, k, name)
+        return text_test_llvm.sconst(builder, k, name)
 
     def i32(n):
         return k.num(n, "t_i32")
 
     body = [
-        e.let("out", k.call("bytes_new", e.tup())),
-        e.let("state", i32(SEED)),
-        e.let("good", i32(1)),
+        builder.let("out", k.call("bytes_new", builder.tuple())),
+        builder.let("state", i32(SEED)),
+        builder.let("good", i32(1)),
     ]
     for _ in range(STEPS):
-        body.append(e.mb.set(v("state"), k.lib("random", "r_next", v("state"))))
-        body.append(line(k.lib("text", "int_text", e.mb.as_(v("out"), k.lo("bytes_mut")), v("state"))))
-        body.append(e.let("u", k.lib("random", "r_unit", v("state"))))
-        body.append(k.if_(k.or_(k.lt(v("u"), e.n(0.0)), k.ge(v("u"), e.n(1.0))), e.mb.set(v("good"), i32(0))))
-    body.append(line(k.if_else(k.ne(v("good"), e.n(0)), sconst("ok_s"), sconst("bad_s"))))
+        body.append(builder.module_builder.set(v("state"), k.lib("random", "r_next", v("state"))))
+        body.append(
+            line(k.lib("text", "int_text", builder.module_builder.as_(v("out"), k.lo("bytes_mut")), v("state")))
+        )
+        body.append(builder.let("u", k.lib("random", "r_unit", v("state"))))
+        body.append(
+            k.if_(
+                k.or_(k.lt(v("u"), builder.number(0.0)), k.ge(v("u"), builder.number(1.0))),
+                builder.module_builder.set(v("good"), i32(0)),
+            )
+        )
+    body.append(line(k.if_else(k.ne(v("good"), builder.number(0)), sconst("ok_s"), sconst("bad_s"))))
     imports = [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("random", random.FILE, [])]
-    return text_test_llvm.app_main(e, k, top, imports, body)
+    return text_test_llvm.app_main(builder, k, top, imports, body)

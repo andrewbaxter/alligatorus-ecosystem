@@ -95,7 +95,7 @@ streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved
 `ptype_text(ptype)` types; `schema_text(schema)` a description, one line per scope and an indented one per node.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import inarybay_graph, inarybay_nodes, inarybay_plan, themodel
 from .iby import Lib
 
@@ -136,24 +136,24 @@ ANALYSIS = [
 TYPES = ["schema", "scope", "node", "port", "net", "range", "variant", "default", "sub", "objfield", "param", "parent"]
 
 
-def module(e):
-    L = Lib(e, "inarybay", "inarybay")
+def module(builder):
+    L = Lib(builder, "inarybay", "inarybay")
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    inarybay_graph.records(e, L, top)
-    inarybay_plan.plan_record(e, L, top)
+    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    inarybay_graph.records(builder, L, top)
+    inarybay_plan.plan_record(builder, L, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     names = inarybay_graph.FUNCTIONS + inarybay_nodes.FUNCTIONS + inarybay_plan.FUNCTIONS
     assert len(names) == len(set(names)), [n for n in names if names.count(n) > 1]
     for name in names:
         L.declare(top, name)
-    inarybay_graph.functions(e, L, top)
-    inarybay_nodes.functions(e, L, top)
-    inarybay_plan.functions(e, L, top)
-    top.append(e.finish(e.v("d")))
-    exports = [p(name, e.v(name)) for name in inarybay_nodes.EXPORTED + ANALYSIS]
-    exports.append(p("types", e.rec(*[p(name, L.T(name)) for name in TYPES])))
-    top.append(e.ret(e.rec(*exports)))
+    inarybay_graph.functions(builder, L, top)
+    inarybay_nodes.functions(builder, L, top)
+    inarybay_plan.functions(builder, L, top)
+    top.append(builder.finish(builder.use("d")))
+    exports = [entry(name, builder.use(name)) for name in inarybay_nodes.EXPORTED + ANALYSIS]
+    exports.append(entry("types", builder.record(*[entry(name, L.T(name)) for name in TYPES])))
+    top.append(builder.return_(builder.record(*exports)))
     return top

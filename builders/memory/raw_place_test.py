@@ -23,149 +23,194 @@ KINDS = ["own", "option", "record"]
 ERRS = KINDS + ["field"]
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, err=None):
+def module(builder, err=None):
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    top.append(e.let("heap", e.import_local("libc", "libc-hosted.atz")))
-    lib = e.v("llvm")
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("heap", builder.import_local("libc", "libc-hosted.atz")))
+    lib = builder.use("llvm")
     for t in ["i32", "void"]:
-        top.append(e.let("t_" + t, e.fld(lib, t)))
-    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
-    top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
-    top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
+        top.append(builder.let("t_" + t, builder.field(lib, t)))
+    top.append(builder.let("t_pv", builder.call(builder.field(lib, "ptr"), builder.use("t_void"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(lib, "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("ptr_cast", builder.field(lib, "ptr_cast")))
 
     def static(name, ty):
         """A zeroed static block of the type binding `ty`."""
-        return e.call(e.fld(lib, "alloc_dep"), e.rec(e.p("name", e.s(name)), e.p("ty", e.v(ty))))
+        return builder.call(
+            builder.field(lib, "alloc_dep"),
+            builder.record(builder.entry("name", builder.string(name)), builder.entry("ty", builder.use(ty))),
+        )
 
-    top.append(e.let("count", static("destroy_count", "t_i32")))
+    top.append(builder.let("count", static("destroy_count", "t_i32")))
 
     def at0(block, ptr_t):
-        return tm.ptr_at(e, tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, block), e.tup()), _lo(e, ptr_t)), e.n(0))
+        return tm.pointer_at(
+            builder,
+            tm.convert(
+                builder,
+                _lo(builder, "ptr_cast"),
+                builder.call(_lo(builder, block), builder.tuple()),
+                _lo(builder, ptr_t),
+            ),
+            builder.number(0),
+        )
 
     def count():
         return at0("count", "t_pi32")
 
     top.append(
         typed_func_dep(
-            e,
+            builder,
             lib,
             "destroy",
             ["p"],
             ["t_pv"],
             "t_void",
-            e.seq(
-                e.mb.set(count(), e.mb.operator_add(count(), e.n(1))), e.call(e.fld(_lo(e, "heap"), "free"), e.v("p"))
+            builder.sequence(
+                builder.module_builder.set(count(), builder.module_builder.operator_add(count(), builder.number(1))),
+                builder.call(builder.field(_lo(builder, "heap"), "free"), builder.use("p")),
             ),
         )
     )
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
-    top.append(e.let("values", e.import_local("values", "values.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("values", builder.import_local("values", "values.atz")))
     top.append(
-        e.let(
+        builder.let(
             "blk",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self"))))),
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry(
+                        "destroy",
+                        builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
+                    ),
+                ),
             ),
         )
     )
     for f in ["type", "own"]:
-        top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("ob", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
-    top.append(e.let("ob_mut", e.fld(e.v("ob"), "mut")))
+        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("ob", builder.call(builder.field(builder.use("option"), "type"), builder.use("blk_type"))))
+    top.append(builder.let("ob_mut", builder.field(builder.use("ob"), "mut")))
     kind_types = {
-        "own": e.v("blk_type"),
-        "option": e.fld(e.v("ob"), "type"),
-        "record": e.call(e.fld(lib, "record"), e.rec(e.p("a", e.v("blk_type")), e.p("n", e.v("t_i32")))),
+        "own": builder.use("blk_type"),
+        "option": builder.field(builder.use("ob"), "type"),
+        "record": builder.call(
+            builder.field(lib, "record"),
+            builder.record(builder.entry("a", builder.use("blk_type")), builder.entry("n", builder.use("t_i32"))),
+        ),
     }
     for k, t in kind_types.items():
-        top.append(e.let("t_" + k, t))
-        top.append(e.let("p_" + k, e.call(e.fld(lib, "ptr"), e.v("t_" + k))))
-        top.append(e.let("c_" + k, static("cell_" + k, "t_" + k)))
+        top.append(builder.let("t_" + k, t))
+        top.append(builder.let("p_" + k, builder.call(builder.field(lib, "ptr"), builder.use("t_" + k))))
+        top.append(builder.let("c_" + k, static("cell_" + k, "t_" + k)))
 
     def i32(n):
-        return e.mb.as_(e.n(n), _lo(e, "t_i32"))
+        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
 
     def block():
-        return e.mb.as_(e.call(e.fld(_lo(e, "heap"), "malloc"), e.n(16)), _lo(e, "blk_own"))
+        return builder.module_builder.as_(
+            builder.call(builder.field(_lo(builder, "heap"), "malloc"), builder.number(16)), _lo(builder, "blk_own")
+        )
 
     def some(x):
-        return e.call(e.lower(e.fld(e.v("ob"), "some")), x)
+        return builder.call(builder.lower(builder.field(builder.use("ob"), "some")), x)
 
     def value(k):
         if k == "own":
             return block()
         if k == "option":
             return some(block())
-        return e.mb.as_(e.rec(e.p("a", block()), e.p("n", i32(1))), _lo(e, "t_record"))
+        return builder.module_builder.as_(
+            builder.record(builder.entry("a", block()), builder.entry("n", i32(1))), _lo(builder, "t_record")
+        )
 
     def place(k):
         return at0("c_" + k, "p_" + k)
 
     def values_op(name, arg):
-        return e.call(e.lower(e.fld(e.v("values"), name)), arg)
+        return builder.call(builder.lower(builder.field(builder.use("values"), name)), arg)
 
     numbers = iter(range(1, 100))
 
     def check(cond):
         """The first failed check's number is the status."""
         number = next(numbers)
-        return e.if_only(
-            e.mb.operator_and(e.not_(cond), e.eq(e.v("fails"), e.n(0))), e.mb.set(e.v("fails"), i32(number))
+        return builder.if_only(
+            builder.module_builder.operator_and(
+                builder.not_(cond), builder.equal(builder.use("fails"), builder.number(0))
+            ),
+            builder.module_builder.set(builder.use("fails"), i32(number)),
         )
 
     def destroyed(n):
-        return check(e.eq(count(), e.n(n)))
+        return check(builder.equal(count(), builder.number(n)))
 
-    stmts = [e.let("fails", i32(0))]
+    stmts = [builder.let("fails", i32(0))]
     if err is None:
         destroys = 0
         for k in KINDS:
             for _ in range(2):
                 stmts += [
-                    values_op("elem_put", e.tup(place(k), value(k))),
+                    values_op("elem_put", builder.tuple(place(k), value(k))),
                     destroyed(destroys),
-                    e.seq(e.let("old", values_op("elem_take", place(k))), destroyed(destroys)),
+                    builder.sequence(builder.let("old", values_op("elem_take", place(k))), destroyed(destroys)),
                 ]
                 destroys += 1
                 stmts.append(destroyed(destroys))
         stmts += [
-            e.seq(
-                e.let("o", some(block())),
-                e.seq(e.let("m", e.mb.as_(e.v("o"), _lo(e, "ob_mut"))), e.mb.set(e.v("m"), some(block()))),
+            builder.sequence(
+                builder.let("o", some(block())),
+                builder.sequence(
+                    builder.let("m", builder.module_builder.as_(builder.use("o"), _lo(builder, "ob_mut"))),
+                    builder.module_builder.set(builder.use("m"), some(block())),
+                ),
                 destroyed(destroys + 1),
             ),
             destroyed(destroys + 2),
         ]
     elif err == "field":
         stmts += [
-            values_op("elem_put", e.tup(place("record"), value("record"))),
-            e.mb.set(e.fld(place("record"), "a"), block()),
+            values_op("elem_put", builder.tuple(place("record"), value("record"))),
+            builder.module_builder.set(builder.field(place("record"), "a"), block()),
         ]
     else:
-        stmts += [values_op("elem_put", e.tup(place(err), value(err))), e.mb.set(place(err), value(err))]
-    top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
-    top.append(platform_let(e))
+        stmts += [
+            values_op("elem_put", builder.tuple(place(err), value(err))),
+            builder.module_builder.set(place(err), value(err)),
+        ]
     top.append(
-        e.let(
+        builder.let(
+            "main_fn_t",
+            builder.call(
+                builder.field(lib, "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
+        )
+    )
+    top.append(platform_let(builder))
+    top.append(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(e.seq(*stmts, e.ret(e.v("fails"))))),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry(
+                        "body", builder.stage(builder.sequence(*stmts, builder.return_(builder.use("fails"))))
+                    ),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

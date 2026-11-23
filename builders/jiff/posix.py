@@ -266,7 +266,7 @@ def _hms(c, hour, fail, hour_digits, hour_max, hour_variant):
     m, s = hour + "_m", hour + "_s"
     return [
         c.let(hour, c.k32(0)),
-        *_field(c, hour, hour_digits, False, 0, hour_max, lambda e: fail(hour_variant, e)),
+        *_field(c, hour, hour_digits, False, 0, hour_max, lambda builder: fail(hour_variant, builder)),
         c.let(m, c.k32(0)),
         c.let(s, c.k32(0)),
         c.if_(
@@ -274,13 +274,13 @@ def _hms(c, hour, fail, hour_digits, hour_max, hour_variant):
             c.seq(
                 _bump(c),
                 c.if_(_is_done(c), fail("incomplete_minutes")),
-                *_field(c, m, 2, True, 0, 59, lambda e: fail("minute", e)),
+                *_field(c, m, 2, True, 0, 59, lambda builder: fail("minute", builder)),
                 c.if_(
                     _byte_is(c, _is(c, ":")),
                     c.seq(
                         _bump(c),
                         c.if_(_is_done(c), fail("incomplete_seconds")),
-                        *_field(c, s, 2, True, 0, 59, lambda e: fail("second", e)),
+                        *_field(c, s, 2, True, 0, 59, lambda builder: fail("second", builder)),
                     ),
                 ),
             ),
@@ -393,7 +393,7 @@ def _date(c, fail):
     field = lambda out, digits, exactly, lo, hi, wrap: _field(c, out, digits, exactly, lo, hi, wrap)  # noqa: E731
     julian = lambda kind, lo: c.seq(  # noqa: E731
         c.let("n", c.k32(0)),
-        *field("n", 3, False, lo, 365, lambda e: fail(c.enum(DATE_ERROR, kind, e))),
+        *field("n", 3, False, lo, 365, lambda builder: fail(c.enum(DATE_ERROR, kind, builder))),
         c.yield_(
             label, c.enum(DAY, "julian_one" if kind == "julian_no_leap" else "julian_zero", c.wrap(c.v("n"), "i16"))
         ),
@@ -415,13 +415,13 @@ def _date(c, fail):
         _bump(c),
         c.if_(_is_done(c), fail(c.enum(DATE_ERROR, "expected_month_week_weekday"))),
         c.let("month", c.k32(0)),
-        *field("month", 2, False, 1, 12, lambda e: wom("month", e)),
+        *field("month", 2, False, 1, 12, lambda builder: wom("month", builder)),
         *dot("expected_dot_after_month", "expected_week_after_month"),
         c.let("week", c.k32(0)),
-        *field("week", 1, True, 1, 5, lambda e: wom("week_of_month", e)),
+        *field("week", 1, True, 1, 5, lambda builder: wom("week_of_month", builder)),
         *dot("expected_dot_after_week", "expected_day_of_week_after_week"),
         c.let("wd", c.k32(0)),
-        *field("wd", 1, True, 0, 6, lambda e: wom("weekday", e)),
+        *field("wd", 1, True, 0, 6, lambda builder: wom("weekday", builder)),
         c.let("mo", monday_one()),
         c.yield_(
             label,
@@ -475,7 +475,7 @@ def _datetime_fn(name, side):
         )
         return c.seq(
             *_start(c),
-            c.let("day", _date(c, lambda e: fail("date", e))),
+            c.let("day", _date(c, lambda builder: fail("date", builder))),
             c.let("time", c.k32(TIME_DEFAULT)),
             c.if_(_byte_is(c, _is(c, "/")), time),
             _parsed(
@@ -1011,12 +1011,12 @@ def posix_dst_info_wall(c):
 @fn("posix_dst_info_in_dst", [("info", DST_INFO), ("dt", DATETIME)], "bool", calls=["posix_datetime_lt"])
 def posix_dst_info_in_dst(c):
     """jiff-core's `DstInfo::in_dst`."""
-    s, e, dt = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end")), (lambda: c.p("dt"))
+    s, builder, dt = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end")), (lambda: c.p("dt"))
     return c.ret(
         c.if_(
-            c.not_(_lt(c, e(), s())),
-            c.and_(c.not_(_lt(c, dt(), s())), _lt(c, dt(), e())),
-            c.not_(c.and_(c.not_(_lt(c, dt(), e())), _lt(c, dt(), s()))),
+            c.not_(_lt(c, builder(), s())),
+            c.and_(c.not_(_lt(c, dt(), s())), _lt(c, dt(), builder())),
+            c.not_(c.and_(c.not_(_lt(c, dt(), builder())), _lt(c, dt(), s()))),
         )
     )
 
@@ -1024,9 +1024,13 @@ def posix_dst_info_in_dst(c):
 @fn("posix_dst_info_ordered", [("info", DST_INFO)], DST_INFO, calls=["posix_datetime_lt"])
 def posix_dst_info_ordered(c):
     """jiff-core's `DstInfo::ordered`: the range's earlier datetime as `start`, its later as `end`."""
-    s, e = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end"))
+    s, builder = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end"))
     return c.ret(
-        c.if_(c.not_(_lt(c, e(), s())), c.new(DST_INFO, start=s(), end=e()), c.new(DST_INFO, start=e(), end=s()))
+        c.if_(
+            c.not_(_lt(c, builder(), s())),
+            c.new(DST_INFO, start=s(), end=builder()),
+            c.new(DST_INFO, start=builder(), end=s()),
+        )
     )
 
 

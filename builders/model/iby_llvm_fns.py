@@ -17,7 +17,7 @@ literal, `arg(field)` an argument record field (a scope use of its binding: the 
 `wrap(x, prim)` an int conversion, `valued(label, *stmts)` a block yielding its last element, `throw(detail)` the
 custom error at the node's position (`ctx`)."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from .iby_snip import up
 
 # The argument record's fields by the mode a node's function runs in (inarybay_llvm.py); every one also holds
@@ -31,8 +31,8 @@ COMPUTE = ["ctx", "context"]
 
 
 class LlvmFns:
-    def __init__(self, e, qual):
-        self.e = e
+    def __init__(self, builder, qual):
+        self.builder = builder
         self.qual = qual
         self.decls = []
         self.names = {}
@@ -42,92 +42,108 @@ class LlvmFns:
 
     def U(self, name):
         """In a body: the module binding `name` (a body is staged inside the setup function: two lowerings)."""
-        return up(self.e, self.e.v(name))
+        return up(self.builder, self.builder.use(name))
 
     def T(self, prim):
         return self.U("t_" + prim)
 
     def n(self, x, prim):
-        return self.e.mb.as_(self.e.n(x), self.T(prim))
+        return self.builder.module_builder.as_(self.builder.number(x), self.T(prim))
 
     def true(self):
-        return self.e.mb.as_(self.e.b(True), self.T("i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(True), self.T("i1"))
 
     def false(self):
-        return self.e.mb.as_(self.e.b(False), self.T("i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(False), self.T("i1"))
 
     def arg(self, field):
         """In a body: the field of the argument record, bound under its name in the generator's nested scope where the
         body is evaluated (inarybay_llvm_nodes `_fn_lets`): a plain scope use."""
-        return self.e.v(field)
+        return self.builder.use(field)
 
     def wrap(self, x, prim):
-        return self.e.call(self.e.fld(x, "wrap"), self.T(prim))
+        return self.builder.call(self.builder.field(x, "wrap"), self.T(prim))
 
     def new_bytes(self):
         """In a body: a new owned byte vec (the argument record's `bytes_new`)."""
-        e = self.e
-        return e.call(self.arg("bytes_new"), e.tup())
+        builder = self.builder
+        return builder.call(self.arg("bytes_new"), builder.tuple())
 
     def list_new(self, port):
         """In a custom node's body: a new owned vec of the list-typed port `port` of the node (`output` the value's;
         the argument record's `lists`)."""
-        e = self.e
-        return e.call(e.fld(self.arg("lists"), port), e.tup())
+        builder = self.builder
+        return builder.call(builder.field(self.arg("lists"), port), builder.tuple())
 
     def model_type(self, name):
         """In a custom node's body: the llvm type of the model's named type `name` (the argument record's `types`)."""
-        return self.e.fld(self.arg("types"), name)
+        return self.builder.field(self.arg("types"), name)
 
     def make(self, union, variant, payload):
         """In a custom node's body: the union value of the model union `union`'s variant `variant` over `payload`
         (the argument record's `ctors`; `()` for a variant carrying nothing), typed by the union."""
-        e = self.e
-        return e.mb.as_(e.call(e.fld(self.arg("ctors"), union, variant), payload), self.model_type(union))
+        builder = self.builder
+        return builder.module_builder.as_(
+            builder.call(builder.field(self.arg("ctors"), union, variant), payload), self.model_type(union)
+        )
 
     def valued(self, label, *stmts):
-        e = self.e
-        return e.mb.labeled(label, e.seq(*stmts[:-1], e.mb.return_to(label, stmts[-1])))
+        builder = self.builder
+        return builder.module_builder.labeled(
+            label, builder.sequence(*stmts[:-1], builder.module_builder.return_to(label, stmts[-1]))
+        )
 
     def loop(self):
         """The llvm infinite loop value (a `foreach` over it runs until a labeled return leaves it)."""
-        return up(self.e, self.e.fld(self.e.v("llvm"), "loop"))
+        return up(self.builder, self.builder.field(self.builder.use("llvm"), "loop"))
 
     def while_(self, label, cond, *stmts):
-        e = self.e
-        return e.mb.labeled(
-            label, e.foreach(self.loop(), "_", e.seq(e.if_only(e.not_(cond), e.mb.return_label(label)), *stmts))
+        builder = self.builder
+        return builder.module_builder.labeled(
+            label,
+            builder.foreach(
+                self.loop(),
+                "_",
+                builder.sequence(
+                    builder.if_only(builder.not_(cond), builder.module_builder.return_label(label)), *stmts
+                ),
+            ),
         )
 
     def and_(self, x, y):
-        return self.e.if_else(x, y, self.false())
+        return self.builder.if_else(x, y, self.false())
 
     def or_(self, x, y):
-        return self.e.if_else(x, self.true(), y)
+        return self.builder.if_else(x, self.true(), y)
 
     def throw(self, detail):
         """The codec's `custom` error with the detail text, at the node and offset of the function's `ctx`."""
-        e = self.e
+        builder = self.builder
         if detail not in self._details:
             name = f"s_detail_{len(self._details)}"
             self._details[detail] = name
             self.decls.append(
-                e.let(
+                builder.let(
                     name,
-                    e.call(e.fld(e.v("llvm"), "cstr_dep"), e.rec(p("name", e.s(name)), p("text", e.s(detail)))),
+                    builder.call(
+                        builder.field(builder.use("llvm"), "cstr_dep"),
+                        builder.record(entry("name", builder.string(name)), entry("text", builder.string(detail))),
+                    ),
                 )
             )
-        text = e.mb.field(e.call(self.U(self._details[detail]), e.tup()), e.n(0))
-        payload = e.mb.as_(e.rec(p("detail", text)), self.U("ekp_custom"))
-        err = e.mb.as_(
-            e.rec(
-                p("kind", e.call(self.U("ek_custom"), payload)),
-                p("node", e.fld(self.arg("ctx"), "node")),
-                p("offset", e.fld(self.arg("ctx"), "offset")),
+        text = builder.module_builder.field(
+            builder.call(self.U(self._details[detail]), builder.tuple()), builder.number(0)
+        )
+        payload = builder.module_builder.as_(builder.record(entry("detail", text)), self.U("ekp_custom"))
+        err = builder.module_builder.as_(
+            builder.record(
+                entry("kind", builder.call(self.U("ek_custom"), payload)),
+                entry("node", builder.field(self.arg("ctx"), "node")),
+                entry("offset", builder.field(self.arg("ctx"), "offset")),
             ),
             self.U("err_t"),
         )
-        return e.call(up(e, e.fld(e.v("llvm"), "throw")), err)
+        return builder.call(up(builder, builder.field(builder.use("llvm"), "throw")), err)
 
     # --- module level ---
 
@@ -139,4 +155,4 @@ class LlvmFns:
         (inside the setup function: a module-level constant lowered in would resolve the names at the module).
         Module references in it (`U`) are two lowerings. The value is the constant expression a `stage` in a constant
         function's body yields (the schema's `value` fields hold host values; `node_fn` casts it to `types.expr`)."""
-        self.names[name] = self.e.stage(expr)
+        self.names[name] = self.builder.stage(expr)

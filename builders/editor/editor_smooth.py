@@ -42,7 +42,7 @@ from .component import (
     vec,
     with_entry,
 )
-from ..eco_mb import p
+from ..eco_mb import entry
 from .editor_json import expect, read_object, written
 from .vector_spline import draw_segs
 from . import (
@@ -139,12 +139,12 @@ SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "ref"
 FIT_TYPES = ["track_" + f for f in ["t", "ref", "mut"]] + ["tsample_make"]
 
 
-def module(e):
-    k = component.StateKit(e, "sm", [n for n in EXPORTS if n != "sm_new"])
+def module(builder):
+    k = component.StateKit(builder, "sm", [n for n in EXPORTS if n != "sm_new"])
     x = []
     k.bind(x)
     imports(
-        e,
+        builder,
         x,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
@@ -162,22 +162,22 @@ def module(e):
         ("math", math_llvm.FILE),
         ("closure", closure_lib.FILE),
     )
-    use(e, x, "types", editor_types.EXPORTS)
-    use(e, x, "ui", UI_TYPES)
-    use(e, x, "canvas", ["cv_sref"])
+    use(builder, x, "types", editor_types.EXPORTS)
+    use(builder, x, "ui", UI_TYPES)
+    use(builder, x, "canvas", ["cv_sref"])
     use(
-        e,
+        builder,
         x,
         "rec",
         ["rc_ref", "stroke_ref", "points_ref", "pchan_t"] + ["pchan_" + s for s in SELECTORS[1:]],
     )
-    enum(e, x, "ssel", SELECTORS)
-    vec(e, x, "ssels", "ssel_t")
-    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
-    use(e, x, "spline", SPLINE_TYPES)
-    use(e, x, "fit", FIT_TYPES)
+    enum(builder, x, "ssel", SELECTORS)
+    vec(builder, x, "ssels", "ssel_t")
+    use(builder, x, "state", ["st_t", "st_sref", "sec_t"])
+    use(builder, x, "spline", SPLINE_TYPES)
+    use(builder, x, "fit", FIT_TYPES)
     record(
-        e,
+        builder,
         x,
         "fit",
         [
@@ -189,20 +189,26 @@ def module(e):
             ("segs", "segs_t"),
         ],
     )
-    vec(e, x, "fits", "fit_t", lib="idmap")
-    x.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
-    x.append(e.let("cell", e.import_local("cell", "cell-llvm.atz")))
-    x.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
-    component.shared_record(e, x, "sm", STATE_FIELDS)
-    component.shared_cell(e, x, "chg", "ev_cb_t")
-    record(e, x, "smc", COMPONENT_FIELDS)
+    vec(builder, x, "fits", "fit_t", lib="idmap")
+    x.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
+    x.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    x.append(builder.let("mem", builder.import_local("mem", editor_mem.FILE)))
+    component.shared_record(builder, x, "sm", STATE_FIELDS)
+    component.shared_cell(builder, x, "chg", "ev_cb_t")
+    record(builder, x, "smc", COMPONENT_FIELDS)
     # the controls as `sm_new` makes them under the state's writer
     x.append(
-        e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]])))
+        builder.let(
+            "smctl_t",
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(*[entry(n, builder.use(t)) for n, t in COMPONENT_FIELDS[:3]]),
+            ),
+        )
     )
     for name, text in TEXTS.items():
         k.text(x, name, text)
-    v = e.v
+    v = builder.use
     f = k.f64
 
     def lib(name):
@@ -227,16 +233,16 @@ def module(e):
         return k.sconst(name)
 
     def sm(name):
-        return e.fld(v("sm"), name)
+        return builder.field(v("sm"), name)
 
     def with_fit(id_, kind, *body_):
         """A statement running `body_` with `fa` a borrow (`kind`: ref or mut) of the fit of stroke `id_` (one the
         order lists is in the map: a missing one traps)."""
-        return with_entry(e, k, sm("fits"), id_, "fa", kind, "fit", *body_)
+        return with_entry(builder, k, sm("fits"), id_, "fa", kind, "fit", *body_)
 
     def at(vec_, name, i):
         """The place of the field `name` of element `i` of the vec `vec_` (a track, a stroke's points)."""
-        return e.fld(k.m(vec_, "at", i), name)
+        return builder.field(k.m(vec_, "at", i), name)
 
     # The amount of entry `id` of the section `sec` (the strokes' or the layer's), none when it has none.
     k.dep(
@@ -245,18 +251,18 @@ def module(e):
         ["sm", "sec", "id"],
         ["sm_ref", "sec_t", "t_i32"],
         "opt_f64_t",
-        e.match_of(
+        builder.match_of(
             S("st_get", sm("st"), v("sec"), v("id")),
             "text",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
-                    e.let("p", J("jp_new", v("text"))),
-                    e.let("a", f(0)),
+                builder.sequence(
+                    builder.let("p", J("jp_new", v("text"))),
+                    builder.let("a", f(0)),
                     *read_object(
                         k,
-                        e,
+                        builder,
                         J,
                         v("p"),
                         [
@@ -265,10 +271,10 @@ def module(e):
                                 [
                                     expect(
                                         k,
-                                        e,
+                                        builder,
                                         v("p"),
                                         "number",
-                                        e.mb.set(v("a"), J("jr_num", v("ev"))),
+                                        builder.module_builder.set(v("a"), J("jr_num", v("ev"))),
                                     )
                                 ],
                             )
@@ -277,7 +283,7 @@ def module(e):
                     k.ret(k.call("opt_f64_some", v("a"))),
                 ),
             ),
-            p("none", k.ret(k.call("opt_f64_none"))),
+            entry("none", k.ret(k.call("opt_f64_none"))),
         ),
     )
     # The layer's own amount (its section's one entry), the default when it has none.
@@ -287,13 +293,13 @@ def module(e):
         ["sm"],
         ["sm_ref"],
         "t_f64",
-        e.ret(
-            e.match_of(
+        builder.return_(
+            builder.match_of(
                 k.call("sm_entry_in", v("sm"), sm("lsec"), k.i32(0)),
                 "shared",
                 None,
-                p("some", v("shared")),
-                p("none", f(DEFAULT_AMOUNT)),
+                entry("some", v("shared")),
+                entry("none", f(DEFAULT_AMOUNT)),
             )
         ),
     )
@@ -304,13 +310,13 @@ def module(e):
         ["sm", "id"],
         ["sm_ref", "t_i32"],
         "t_f64",
-        e.ret(
-            e.match_of(
+        builder.return_(
+            builder.match_of(
                 k.call("sm_entry_in", v("sm"), sm("sec"), v("id")),
                 "own",
                 None,
-                p("some", v("own")),
-                p("none", k.call("sm_layer", v("sm"))),
+                entry("some", v("own")),
+                entry("none", k.call("sm_layer", v("sm"))),
             )
         ),
     )
@@ -320,27 +326,27 @@ def module(e):
         ["sm", "sec", "id", "amount"],
         ["sm_mut", "sec_t", "t_i32", "t_f64"],
         "t_void",
-        e.seq(
-            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+        builder.sequence(
+            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
             J("jw_object_begin", v("w")),
             J("jw_key", v("w"), ts("k_a")),
             J("jw_num", v("w"), v("amount")),
             J("jw_object_end", v("w")),
-            S("st_put", sm("st"), v("sec"), v("id"), written(e, v("w"))),
+            S("st_put", sm("st"), v("sec"), v("id"), written(builder, v("w"))),
         ),
     )
 
     def or0(opt):
         """A recorded field's value, 0 where the device gave none."""
-        return e.match_of(opt, "__f", None, p("some", v("__f")), p("none", f(0)))
+        return builder.match_of(opt, "__f", None, entry("some", v("__f")), entry("none", f(0)))
 
     def nch():
         """The channel count: the map's length (the selectors the fits' channels read)."""
-        return k.num(e.fld(sm("map"), "len"), "t_usize")
+        return k.num(builder.field(sm("map"), "len"), "t_usize")
 
     def widget_el(name):
         """A range control's input element (`amount_in`, `own_in`) as a reference."""
-        return e.mb.as_(sm(name), k.lo("input_ref"))
+        return builder.module_builder.as_(sm(name), k.lo("input_ref"))
 
     # The controls show the layer's amount and the selected stroke's.
     k.dep(
@@ -349,13 +355,13 @@ def module(e):
         ["sm"],
         ["sm_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             U("set_value", widget_el("amount_in"), k.call("sm_layer", v("sm"))),
-            e.match_of(
+            builder.match_of(
                 sm("selected"),
                 "s",
                 None,
-                p(
+                entry(
                     "some",
                     U(
                         "set_value",
@@ -363,7 +369,7 @@ def module(e):
                         k.call("sm_amount", v("sm"), v("s")),
                     ),
                 ),
-                p(
+                entry(
                     "none",
                     U("set_value", widget_el("own_in"), k.call("sm_layer", v("sm"))),
                 ),
@@ -376,7 +382,7 @@ def module(e):
         ["sm", "id"],
         ["sm_mut", "opt_i32_t"],
         "t_void",
-        e.seq(k.set(sm("selected"), v("id")), k.call("sm_show", v("sm"))),
+        builder.sequence(k.set(sm("selected"), v("id")), k.call("sm_show", v("sm"))),
     )
     # The controls' handlers: the layer's amount, the selected stroke's own amount, back to the shared amount.
     k.dep(
@@ -387,8 +393,8 @@ def module(e):
         "t_void",
         # the section is read before the call (as in sm_on_own): a call's arguments coexist, so `sm.lsec` beside
         # `sm` borrowed mutably is refused
-        e.seq(
-            e.let("ls", sm("lsec")),
+        builder.sequence(
+            builder.let("ls", sm("lsec")),
             k.call(
                 "sm_put_in",
                 v("sm"),
@@ -404,14 +410,14 @@ def module(e):
         ["sm"],
         ["sm_mut"],
         "t_void",
-        e.match_of(
+        builder.match_of(
             sm("selected"),
             "s",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
-                    e.let("ss", sm("sec")),
+                builder.sequence(
+                    builder.let("ss", sm("sec")),
                     k.call(
                         "sm_put_in",
                         v("sm"),
@@ -421,7 +427,7 @@ def module(e):
                     ),
                 ),
             ),
-            p("none", e.seq()),
+            entry("none", builder.sequence()),
         ),
     )
     k.dep(
@@ -430,12 +436,12 @@ def module(e):
         ["sm"],
         ["sm_mut"],
         "t_void",
-        e.match_of(
+        builder.match_of(
             sm("selected"),
             "s",
             None,
-            p("some", S("st_del", sm("st"), sm("sec"), v("s"))),
-            p("none", e.seq()),
+            entry("some", S("st_del", sm("st"), sm("sec"), v("s"))),
+            entry("none", builder.sequence()),
         ),
     )
     # The controls' closures (editor-ui's `ev_cb`): each captures the layer and the editor's callable, runs its
@@ -446,23 +452,30 @@ def module(e):
         ("own_make", "sm_on_own"),
         ("shared_make", "sm_on_shared"),
     ]:
-        cap = e.fld(e.v("self"), "sm")
-        chg = e.fld(e.v("self"), "chg")
+        cap = builder.field(builder.use("self"), "sm")
+        chg = builder.field(builder.use("self"), "chg")
         x.append(
-            e.let(
+            builder.let(
                 name,
-                e.fld(
-                    e.call(
-                        e.fld(e.v("closure"), "new"),
-                        e.rec(
-                            p("callable", e.v("ev_cb_t")),
-                            p("capture", e.rec(p("sm", e.v("sm_t")), p("chg", e.v("chg_t")))),
-                            p(
+                builder.field(
+                    builder.call(
+                        builder.field(builder.use("closure"), "new"),
+                        builder.record(
+                            entry("callable", builder.use("ev_cb_t")),
+                            entry(
+                                "capture",
+                                builder.record(entry("sm", builder.use("sm_t")), entry("chg", builder.use("chg_t"))),
+                            ),
+                            entry(
                                 "body",
-                                e.stage(
-                                    e.seq(
-                                        e.seq(*component.guarded(e, k, "sm", cap, "sm"), k.call(handler, v("sm"))),
-                                        component.notify(e, k, "chg", chg, k.m(e.v("arg"), "move", e.tup())),
+                                builder.stage(
+                                    builder.sequence(
+                                        builder.sequence(
+                                            *component.guarded(builder, k, "sm", cap, "sm"), k.call(handler, v("sm"))
+                                        ),
+                                        component.notify(
+                                            builder, k, "chg", chg, k.m(builder.use("arg"), "move", builder.tuple())
+                                        ),
                                     )
                                 ),
                             ),
@@ -475,7 +488,7 @@ def module(e):
 
     def closure(name):
         """An owned closure owning a share of the layer's state and of the editor's callable (in `sm_new`)."""
-        return component.notifying_closure(e, k, name, "sm")
+        return component.notifying_closure(builder, k, name, "sm")
 
     k.dep(
         x,
@@ -483,16 +496,16 @@ def module(e):
         ["st", "key", "layer_key", "map", "parent", "changed"],
         ["st_sref", "str_t", "str_t", "ssels_t", "node_ref", "ev_cb_t"],
         "smc_t",
-        e.seq(
-            e.let("sec", S("st_section", v("st"), v("key"))),
-            e.let("lsec", S("st_section", v("st"), v("layer_key"))),
+        builder.sequence(
+            builder.let("sec", S("st_section", v("st"), v("key"))),
+            builder.let("lsec", S("st_section", v("st"), v("layer_key"))),
             # the controls' rows and inputs (the state owns the inputs; their listeners come after the state)
             *[
                 stmt
                 for name, text in [("amount_in", "t_amount"), ("own_in", "t_own")]
                 for stmt in [
-                    e.let("row", U("row", v("parent"), ts(text))),
-                    e.let(
+                    builder.let("row", U("row", v("parent"), ts(text))),
+                    builder.let(
                         name,
                         U(
                             "input_range",
@@ -505,11 +518,11 @@ def module(e):
                     ),
                 ]
             ],
-            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
-            e.let(
+            builder.let("chg_o", component.shared_value(builder, k, "chg", k.m(v("changed"), "move", builder.tuple()))),
+            builder.let(
                 "sm_o",
                 component.shared_new(
-                    e,
+                    builder,
                     k,
                     "sm",
                     [
@@ -517,23 +530,23 @@ def module(e):
                         ("st", S("st_share", v("st"))),
                         ("sec", v("sec")),
                         ("lsec", v("lsec")),
-                        ("map", k.m(v("map"), "move", e.tup())),
-                        ("fits", k.call("fits_new", e.tup())),
+                        ("map", k.m(v("map"), "move", builder.tuple())),
+                        ("fits", k.call("fits_new", builder.tuple())),
                         ("selected", k.call("opt_i32_none")),
-                        ("amount_in", k.m(v("amount_in"), "move", e.tup())),
-                        ("own_in", k.m(v("own_in"), "move", e.tup())),
+                        ("amount_in", k.m(v("amount_in"), "move", builder.tuple())),
+                        ("own_in", k.m(v("own_in"), "move", builder.tuple())),
                         ("stamp", k.i32(0)),
                         ("track", F("track_new")),
-                        ("speeds", k.call("f64s_new", e.tup())),
+                        ("speeds", k.call("f64s_new", builder.tuple())),
                     ],
                 ),
             ),
             # the controls' listeners and the button, each with a closure sharing the state (the inputs reached under
             # the state's writer, which ends with the block), then the component record once
-            e.let(
+            builder.let(
                 "ctl",
                 component.made_under(
-                    e,
+                    builder,
                     k,
                     "sm",
                     v("sm_o"),
@@ -541,22 +554,22 @@ def module(e):
                     "smctl_t",
                     [n for n, _ in COMPONENT_FIELDS[:3]],
                     *[
-                        e.let(ctl, U("listen_input", sm(name), closure(make)))
+                        builder.let(ctl, U("listen_input", sm(name), closure(make)))
                         for ctl, name, make in [
                             ("amount_l", "amount_in", "amount_make"),
                             ("own_l", "own_in", "own_make"),
                         ]
                     ],
-                    e.let("shared_b", U("button", v("parent"), ts("t_shared"), closure("shared_make"))),
+                    builder.let("shared_b", U("button", v("parent"), ts("t_shared"), closure("shared_make"))),
                 ),
             ),
-            e.ret(
+            builder.return_(
                 k.call(
                     "smc_make",
-                    e.rec(
-                        *[p(c, e.fld(v("ctl"), c)) for c in ["amount_l", "own_l", "shared_b"]],
-                        p("state", k.m(v("sm_o"), "move", e.tup())),
-                        p("chg", k.m(v("chg_o"), "move", e.tup())),
+                    builder.record(
+                        *[entry(c, builder.field(v("ctl"), c)) for c in ["amount_l", "own_l", "shared_b"]],
+                        entry("state", k.m(v("sm_o"), "move", builder.tuple())),
+                        entry("chg", k.m(v("chg_o"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -568,13 +581,13 @@ def module(e):
         ["sm", "id"],
         ["sm_ref", "t_i32"],
         "t_bool",
-        e.ret(
-            e.match_of(
+        builder.return_(
+            builder.match_of(
                 k.m(sm("fits"), "index_of", v("id")),
                 "_",
                 None,
-                p("some", k.b(True)),
-                p("none", k.b(False)),
+                entry("some", k.b(True)),
+                entry("none", k.b(False)),
             )
         ),
     )
@@ -586,18 +599,18 @@ def module(e):
         ["sm", "s"],
         ["sm_mut", "stroke_ref"],
         "t_void",
-        e.seq(
-            e.let("track", k.mut(sm("track"), "track")),
-            e.let("speeds", k.mut(sm("speeds"), "f64s")),
-            e.let("points", k.ref(e.fld(v("s"), "points"), "points")),
-            k.m(v("track"), "clear", e.tup()),
-            e.let("n", k.num(e.fld(v("points"), "len"), "t_usize")),
+        builder.sequence(
+            builder.let("track", k.mut(sm("track"), "track")),
+            builder.let("speeds", k.mut(sm("speeds"), "f64s")),
+            builder.let("points", k.ref(builder.field(v("s"), "points"), "points")),
+            k.m(v("track"), "clear", builder.tuple()),
+            builder.let("n", k.num(builder.field(v("points"), "len"), "t_usize")),
             k.for_(
                 "j",
                 k.num(0, "t_usize"),
                 v("n"),
                 "samples",
-                e.let("cs", k.call("f64s_new", e.tup())),
+                builder.let("cs", k.call("f64s_new", builder.tuple())),
                 k.for_(
                     "c",
                     k.num(0, "t_usize"),
@@ -606,19 +619,19 @@ def module(e):
                     k.m(
                         v("cs"),
                         "push",
-                        e.match_of(
+                        builder.match_of(
                             k.m(sm("map"), "at", v("c")),
                             "_",
                             None,
-                            p("speed", f(0)),
+                            entry("speed", f(0)),
                             *[
-                                p(
+                                entry(
                                     name,
                                     or0(
                                         R(
                                             "rec_stroke_channel",
                                             v("s"),
-                                            constant(e, k, "pchan", name),
+                                            constant(builder, k, "pchan", name),
                                             v("j"),
                                         )
                                     ),
@@ -633,10 +646,10 @@ def module(e):
                     "push",
                     k.call(
                         "tsample_make",
-                        e.rec(
+                        builder.record(
                             # the sample's time and position, 0 where the device gave none
-                            *[p(c, or0(at(v("points"), c, v("j")))) for c in ["t", "x", "y"]],
-                            p("c", k.m(v("cs"), "move", e.tup())),
+                            *[entry(c, or0(at(v("points"), c, v("j")))) for c in ["t", "x", "y"]],
+                            entry("c", k.m(v("cs"), "move", builder.tuple())),
                         ),
                     ),
                 ),
@@ -652,18 +665,18 @@ def module(e):
                     k.num(0, "t_usize"),
                     nch(),
                     "chs",
-                    e.match_of(
+                    builder.match_of(
                         k.m(sm("map"), "at", v("c")),
                         "_",
                         None,
-                        p(
+                        entry(
                             "speed",
                             k.set(
                                 k.m(at(v("track"), "c", v("j")), "at", v("c")),
                                 k.m(v("speeds"), "at", v("j")),
                             ),
                         ),
-                        *[p(name, e.seq()) for name in SELECTORS[1:]],
+                        *[entry(name, builder.sequence()) for name in SELECTORS[1:]],
                     ),
                 ),
             ),
@@ -675,20 +688,20 @@ def module(e):
         ["sm", "rec"],
         ["sm_mut", "rc_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             S("st_changed_clear", sm("st"), sm("sec")),
             # fits of strokes no longer recorded go (from the end: the positions shift)
-            e.seq(
-                e.let("fits", k.mut(sm("fits"), "fits")),
-                e.let("i", k.num(e.fld(v("fits"), "len"), "t_usize")),
+            builder.sequence(
+                builder.let("fits", k.mut(sm("fits"), "fits")),
+                builder.let("i", k.num(builder.field(v("fits"), "len"), "t_usize")),
                 k.loop(
                     "gone",
-                    k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
-                    e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
-                    e.let("gid", k.m(v("fits"), "id_at", v("i"))),
+                    k.if_(k.le(v("i"), builder.number(0)), k.brk("gone")),
+                    builder.module_builder.set(v("i"), k.sub(v("i"), builder.number(1))),
+                    builder.let("gid", k.m(v("fits"), "id_at", v("i"))),
                     k.if_(
                         k.not_(R("rec_has", v("rec"), v("gid"))),
-                        e.seq(e.let("was", k.m(v("fits"), "remove", v("gid")))),
+                        builder.sequence(builder.let("was", k.m(v("fits"), "remove", v("gid")))),
                     ),
                 ),
             ),
@@ -697,56 +710,56 @@ def module(e):
                 k.num(0, "t_usize"),
                 R("rec_count", v("rec")),
                 "strokes",
-                e.let("id", R("rec_id", v("rec"), v("r"))),
-                e.let("amount", k.call("sm_amount", v("sm"), v("id"))),
+                builder.let("id", R("rec_id", v("rec"), v("r"))),
+                builder.let("amount", k.call("sm_amount", v("sm"), v("id"))),
                 k.if_(
                     k.not_(k.call("sm_has", v("sm"), v("id"))),
                     k.m(
                         sm("fits"),
                         "put",
-                        e.tup(
+                        builder.tuple(
                             v("id"),
                             k.call(
                                 "fit_make",
-                                e.rec(
-                                    p("id", v("id")),
-                                    p("raw_stamp", k.call("opt_i32_none")),
-                                    p("stamp", k.i32(0)),
-                                    p("amount", f(0)),
-                                    p("sp", SP("sp_new", nch())),
-                                    p("segs", SP("segs_new")),
+                                builder.record(
+                                    entry("id", v("id")),
+                                    entry("raw_stamp", k.call("opt_i32_none")),
+                                    entry("stamp", k.i32(0)),
+                                    entry("amount", f(0)),
+                                    entry("sp", SP("sp_new", nch())),
+                                    entry("segs", SP("segs_new")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.let("rs", R("rec_stamp", v("rec"), v("r"))),
+                builder.let("rs", R("rec_stamp", v("rec"), v("r"))),
                 # the fit is borrowed in short blocks: the track is made between them through `sm` itself
                 with_fit(
                     v("id"),
                     "ref",
-                    e.match_of(
-                        e.fld(v("fa"), "raw_stamp"),
+                    builder.match_of(
+                        builder.field(v("fa"), "raw_stamp"),
                         "frs",
                         None,
-                        p(
+                        entry(
                             "some",
                             k.if_(
                                 k.and_(
                                     k.eq(v("frs"), v("rs")),
-                                    k.eq(e.fld(v("fa"), "amount"), v("amount")),
+                                    k.eq(builder.field(v("fa"), "amount"), v("amount")),
                                 ),
                                 k.cont("strokes"),
                             ),
                         ),
-                        p("none", e.seq()),
+                        entry("none", builder.sequence()),
                     ),
                 ),
-                e.match_of(
-                    k.m(e.fld(v("rec"), "strokes"), "get", v("id")),
+                builder.match_of(
+                    k.m(builder.field(v("rec"), "strokes"), "get", v("id")),
                     "spl",
                     None,
-                    p(
+                    entry(
                         "some",
                         k.call(
                             "sm_track",
@@ -754,37 +767,44 @@ def module(e):
                             k.ref(k.at(v("spl"), 0), "stroke"),
                         ),
                     ),
-                    p("none", trap(e)),
+                    entry("none", trap(builder)),
                 ),
-                k.set(sm("stamp"), k.add(sm("stamp"), e.n(1))),
+                k.set(sm("stamp"), k.add(sm("stamp"), builder.number(1))),
                 with_fit(
                     v("id"),
                     "mut",
-                    k.set(e.fld(v("fa"), "raw_stamp"), k.call("opt_i32_some", v("rs"))),
-                    k.set(e.fld(v("fa"), "amount"), v("amount")),
+                    k.set(builder.field(v("fa"), "raw_stamp"), k.call("opt_i32_some", v("rs"))),
+                    k.set(builder.field(v("fa"), "amount"), v("amount")),
                     F(
                         "fit_spline",
                         sm("track"),
                         nch(),
                         v("amount"),
-                        e.fld(v("fa"), "sp"),
+                        builder.field(v("fa"), "sp"),
                     ),
-                    SP("sp_prepare", e.fld(v("fa"), "sp"), e.fld(v("fa"), "segs")),
-                    k.set(e.fld(v("fa"), "stamp"), sm("stamp")),
+                    SP("sp_prepare", builder.field(v("fa"), "sp"), builder.field(v("fa"), "segs")),
+                    k.set(builder.field(v("fa"), "stamp"), sm("stamp")),
                 ),
             ),
             k.call("sm_show", v("sm")),
         ),
     )
-    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_usize", e.ret(k.val(e.fld(sm("fits"), "len"), "t_usize")))
-    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_usize", e.ret(nch()))
+    k.dep(
+        x,
+        "sm_count",
+        ["sm"],
+        ["sm_ref"],
+        "t_usize",
+        builder.return_(k.val(builder.field(sm("fits"), "len"), "t_usize")),
+    )
+    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_usize", builder.return_(nch()))
     k.dep(
         x,
         "sm_id",
         ["sm", "i"],
         ["sm_ref", "t_usize"],
         "t_i32",
-        e.ret(k.m(sm("fits"), "id_at", v("i"))),
+        builder.return_(k.m(sm("fits"), "id_at", v("i"))),
     )
     k.dep(
         x,
@@ -792,7 +812,7 @@ def module(e):
         ["sm", "i"],
         ["sm_ref", "t_usize"],
         "t_i32",
-        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(k.val(e.fld(v("fa"), "stamp"), "t_i32"))),
+        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(k.val(builder.field(v("fa"), "stamp"), "t_i32"))),
     )
     k.dep(
         x,
@@ -800,13 +820,13 @@ def module(e):
         ["sm", "cv", "alpha"],
         ["sm_ref", "cv_sref", "t_f64"],
         "t_void",
-        e.seq(
+        builder.sequence(
             C(
                 "cv_style",
                 v("cv"),
-                white(e, k, v("alpha")),
+                white(builder, k, v("alpha")),
                 f(1.5),
-                constant(e, k, "cblend", "normal"),
+                constant(builder, k, "cblend", "normal"),
             ),
             k.for_(
                 "i",
@@ -816,8 +836,8 @@ def module(e):
                 with_fit(
                     k.m(sm("fits"), "id_at", v("i")),
                     "ref",
-                    e.let("segs", k.ref(e.fld(v("fa"), "segs"), "segs")),
-                    draw_segs(e, k, SP, C, v("cv"), v("segs")),
+                    builder.let("segs", k.ref(builder.field(v("fa"), "segs"), "segs")),
+                    draw_segs(builder, k, SP, C, v("cv"), v("segs")),
                 ),
                 C("cv_stroke", v("cv")),
             ),
@@ -829,20 +849,20 @@ def module(e):
         ["sm", "rec"],
         ["sm_mut", "rc_ref"],
         "t_void",
-        e.seq(
-            e.let("i", k.num(0, "t_usize")),
+        builder.sequence(
+            builder.let("i", k.num(0, "t_usize")),
             k.loop(
                 "entries",
                 k.if_(k.ge(v("i"), S("st_count", sm("st"), sm("sec"))), k.brk("entries")),
-                e.let("id", S("st_id_at", sm("st"), sm("sec"), v("i"))),
+                builder.let("id", S("st_id_at", sm("st"), sm("sec"), v("i"))),
                 k.if_(
                     k.not_(R("rec_has", v("rec"), v("id"))),
                     S("st_del", sm("st"), sm("sec"), v("id")),
                     k.cont("entries"),
                 ),
-                e.mb.set(v("i"), k.add(v("i"), e.n(1))),
+                builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1))),
             ),
         ),
     )
     k.finish(x)
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

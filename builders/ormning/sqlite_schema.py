@@ -2,7 +2,7 @@
 custom types) and the migration graph nodes (the crate's `sqlite::types`, `sqlite::schema`, `sqlite::graph` and the
 `Version` handles of `sqlite/mod.rs`)."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import schema_common
 from .common import sorted_put
 from .schema_common import check_open, mk_type, new_field
@@ -70,7 +70,7 @@ USER_PRIM_TAG = {"str": "string"}
 
 
 def declare(L):
-    e = L.e
+    builder = L.builder
     schema_common.declare_types(L, PRIMS, PRIM_DEBUG, SQL_TYPE, USER_PRIMS, USER_PRIM_TAG, None)
     schema_common.declare_versions(L)
     L.func(
@@ -79,18 +79,18 @@ def declare(L):
         "field",
         lambda: [
             check_open(L, L.g(L.a(0), "version")),
-            e.let(
+            builder.let(
                 "f",
                 new_field(
                     L,
                     L.a(0),
                     L.s("rowid"),
                     L.opt_or(L.a(1), "id", L.s("rowid")),
-                    L.mk("field_type", p("migration_default", L.none("expr")), p("type", mk_type(L, "auto"))),
+                    L.mk("field_type", entry("migration_default", L.none("expr")), entry("type", mk_type(L, "auto"))),
                 ),
             ),
-            sorted_put(L, L.g(L.a(0), "fields"), e.v("f"), lambda f: L.g(f, "key")),
-            L.ret(e.v("f")),
+            sorted_put(L, L.g(L.a(0), "fields"), builder.use("f"), lambda f: L.g(f, "key")),
+            L.ret(builder.use("f")),
         ],
     )
     schema_common.declare_nodes(L, [])

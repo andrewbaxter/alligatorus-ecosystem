@@ -9,16 +9,20 @@ from . import kit_native, kits
 NATIVE = kit_native.Native(
     lib="llvm-ir-22.atz",
     mod="ll",
-    entry=lambda e, fields: e.call(e.fld(e.v("platform"), "main_fn"), e.rec(*fields)),
+    entry=lambda builder, fields: builder.call(
+        builder.field(builder.use("platform"), "main_fn"), builder.record(*fields)
+    ),
     entry_ret="i32",
     prims=kits.LLVM.types["int"] + kits.LLVM.types["uint"] + kits.LLVM.types["float"] + ["i1", "void"],
     libraries={"option": "option-llvm.atz", "union": "union-llvm.atz", "iface": "iface-tagged-llvm.atz"},
-    fail=lambda e, body, index: e.ret(e.mb.as_(e.n(index), body.ty("i32"))),
-    exit_ok=lambda e, body: [e.ret(e.mb.as_(e.n(0), body.ty("i32")))],
-    imports=lambda e, top: top.append(platform_let(e)),
-    finish=lambda e: root_mode_finish(APP, e, e.v("platform"), e.v("ll")),
+    fail=lambda builder, body, index: builder.return_(
+        builder.module_builder.as_(builder.number(index), body.ty("i32"))
+    ),
+    exit_ok=lambda builder, body: [builder.return_(builder.module_builder.as_(builder.number(0), body.ty("i32")))],
+    imports=lambda builder, top: top.append(platform_let(builder)),
+    finish=lambda builder: root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")),
 )
 
 
-def program(e, matrix_file, decls, fns, stmts):
-    return kit_native.program(NATIVE, e, matrix_file, decls, fns, stmts)
+def program(builder, matrix_file, decls, fns, stmts):
+    return kit_native.program(NATIVE, builder, matrix_file, decls, fns, stmts)

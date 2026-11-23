@@ -32,7 +32,7 @@ The module is wasm32's alone (the browser's), so it hard-codes ILP32 (`BITS`: `l
 wide, `long long` 64) in the generated musl headers and in the llvm code (the memory intrinsics' length type)."""
 
 from .. import target_mb as tm
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..libc import libc_core
 from ..llvm.extern import Extern
 from ..llvm.kit import Kit
@@ -190,18 +190,24 @@ def _headers():
     ]
 
 
-def _bytes_t(e):
-    return e.call(e.mb.types_array(), e.mb.types_byte())
+def _bytes_t(builder):
+    return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _read(e, file):
+def _read(builder, file):
     """The bytes of the imported file `file` (opened and read in one expression)."""
-    return e.seq(
-        e.let("f", file),
-        e.ret(
-            e.mb.as_(
-                e.call_m(e.v("f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len")))),
-                _bytes_t(e),
+    return builder.sequence(
+        builder.let("f", file),
+        builder.return_(
+            builder.module_builder.as_(
+                builder.call_method(
+                    builder.use("f"),
+                    "read",
+                    builder.record(
+                        entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("f"), "len"))
+                    ),
+                ),
+                _bytes_t(builder),
             )
         ),
     )
@@ -212,14 +218,14 @@ class Crt:
     functions (`fn`, each `no-builtins`), the functions exported to the host (`host_fn`) and dlmalloc's extra flags
     (`dlmalloc_flags`), the module's own (the module's doc) added first; `finish` is the module's expressions."""
 
-    def __init__(self, e):
-        self.e = e
-        k = self.k = Kit(e)
+    def __init__(self, builder):
+        self.builder = builder
+        k = self.k = Kit(builder)
         top = self.top = []
         k.bind(top)
-        top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
-        top.append(e.let("t_pi32", k.ptr_t("t_i32")))
-        top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+        top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+        top.append(builder.let("t_pi32", k.ptr_t("t_i32")))
+        top.append(builder.let("m", builder.call(k.llvm("new"), builder.tuple())))
         self.externs = []
         self.globals = []
         self.fns = []
@@ -257,21 +263,21 @@ class Crt:
         self.host_fns.append((name, ty, stmts))
 
     def _own_fns(self):
-        e = self.e
+        builder = self.builder
         k = self.k
-        v = e.v
+        v = builder.use
         no = k.b(False)
         i, n = v("i"), v("n")
 
         def byte_loop(label, *body):
             """`i` (usize) from 0 while the loop runs: `body` per byte, then the next."""
             return [
-                e.let("i", k.num(0, "t_usize")),
-                k.loop(label, *body, k.set(i, k.add(i, e.n(1)))),
+                builder.let("i", k.num(0, "t_usize")),
+                k.loop(label, *body, k.set(i, k.add(i, builder.number(1)))),
             ]
 
         def minus_one():
-            return tm.conv(e, k.lof("llvm", "int_to_ptr"), k.num(-1, "t_isize"), k.lo("t_pv"))
+            return tm.convert(builder, k.lof("llvm", "int_to_ptr"), k.num(-1, "t_isize"), k.lo("t_pv"))
 
         self.fn("memcpy", ["d", "s", "n"], [k.call("i_memcpy", v("d"), v("s"), n, no), k.ret(v("d"))])
         self.fn("memmove", ["d", "s", "n"], [k.call("i_memmove", v("d"), v("s"), n, no), k.ret(v("d"))])
@@ -280,19 +286,19 @@ class Crt:
             "memcmp",
             ["a", "b", "n"],
             [
-                e.let("pa", k.cast(v("a"), "t_pu8")),
-                e.let("pb", k.cast(v("b"), "t_pu8")),
+                builder.let("pa", k.cast(v("a"), "t_pu8")),
+                builder.let("pb", k.cast(v("b"), "t_pu8")),
                 *byte_loop(
                     "l",
                     k.if_(k.ge(i, n), k.brk("l")),
-                    e.let("x", k.numc(k.at(v("pa"), i), "t_i32")),
-                    e.let("y", k.numc(k.at(v("pb"), i), "t_i32")),
+                    builder.let("x", k.numc(k.at(v("pa"), i), "t_i32")),
+                    builder.let("y", k.numc(k.at(v("pb"), i), "t_i32")),
                     k.if_(k.ne(v("x"), v("y")), k.ret(k.sub(v("x"), v("y")))),
                 ),
                 k.ret(k.i32(0)),
             ],
         )
-        self.fn("strlen", ["s"], byte_loop("l", k.if_(k.eq(k.at(v("s"), i), e.n(0)), k.ret(i))))
+        self.fn("strlen", ["s"], byte_loop("l", k.if_(k.eq(k.at(v("s"), i), builder.number(0)), k.ret(i))))
         self.fn("fmin", ["x", "y"], [k.ret(k.call("i_fmin", v("x"), v("y")))])
         self.fn("fmax", ["x", "y"], [k.ret(k.call("i_fmax", v("x"), v("y")))])
         for op in ["sqrt", "floor", "ceil", "fabs"]:
@@ -303,35 +309,44 @@ class Crt:
             "sbrk",
             ["n"],
             [
-                k.if_(k.lt(n, e.n(0)), k.ret(minus_one())),
-                k.if_(k.ne(k.rem(n, e.n(PAGE)), e.n(0)), k.trap()),
-                e.let("old", e.call(k.lof("wasm32", "memory_grow"), e.tup(k.i32(0), k.div(n, e.n(PAGE))))),
+                k.if_(k.lt(n, builder.number(0)), k.ret(minus_one())),
+                k.if_(k.ne(k.rem(n, builder.number(PAGE)), builder.number(0)), k.trap()),
+                builder.let(
+                    "old",
+                    builder.call(
+                        k.lof("wasm32", "memory_grow"), builder.tuple(k.i32(0), k.div(n, builder.number(PAGE)))
+                    ),
+                ),
                 k.if_(
                     k.eq(v("old"), k.num(-1, "t_isize")),
                     k.set(k.at(k.gptr("errno")), k.i32(ENOMEM)),
                     k.ret(minus_one()),
                 ),
-                k.ret(tm.conv(e, k.lof("llvm", "int_to_ptr"), k.mul(v("old"), e.n(PAGE)), k.lo("t_pv"))),
+                k.ret(
+                    tm.convert(
+                        builder, k.lof("llvm", "int_to_ptr"), k.mul(v("old"), builder.number(PAGE)), k.lo("t_pv")
+                    )
+                ),
             ],
         )
         self.fn("___errno_location", [], [k.ret(k.gptr("errno"))])
 
     def finish(self):
         """The module's expressions: the llvm code (`ir`) and the files its objects are built from (`files`)."""
-        e = self.e
+        builder = self.builder
         k = self.k
         top = self.top
-        v = e.v
+        v = builder.use
         for name, sym, params, ret in self.externs:
             top.append(
-                e.let(
+                builder.let(
                     name,
-                    e.call(
+                    builder.call(
                         k.llvm("extern_fn"),
-                        e.rec(
-                            p("name", e.s(sym)),
-                            p("ty", k.fn_t(["t_" + t for t in params], "t_" + ret)),
-                            p("libs", e.tup()),
+                        builder.record(
+                            entry("name", builder.string(sym)),
+                            entry("ty", k.fn_t(["t_" + t for t in params], "t_" + ret)),
+                            entry("libs", builder.tuple()),
                         ),
                     ),
                 )
@@ -341,57 +356,68 @@ class Crt:
         for name, params, body in self.fns:
             ex = self.types[name]
             top.append(
-                e.let(
+                builder.let(
                     "d_" + name,
-                    e.call(
+                    builder.call(
                         k.llvm("export_attrs_fn"),
-                        e.rec(
-                            p("mod", v("m")),
-                            p("name", e.s(name)),
-                            p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-                            p("ty", k.fn_t(["t_" + t for t in ex.params], "t_" + ex.ret)),
-                            p("body", e.stage(k.fn_body(body))),
-                            p("attrs", e.s('"no-builtins"')),
+                        builder.record(
+                            entry("mod", v("m")),
+                            entry("name", builder.string(name)),
+                            entry(
+                                "params",
+                                builder.list_new(
+                                    builder.module_builder.types_string(), *[builder.string(pn) for pn in params]
+                                ),
+                            ),
+                            entry("ty", k.fn_t(["t_" + t for t in ex.params], "t_" + ex.ret)),
+                            entry("body", builder.stage(k.fn_body(body))),
+                            entry("attrs", builder.string('"no-builtins"')),
                         ),
                     ),
                 )
             )
         for name, ty, body in self.host_fns:
             top.append(
-                e.let(
+                builder.let(
                     "d_" + name,
-                    e.call(
-                        e.fld(v("wasm32"), "export_host_fn"),
-                        e.rec(
-                            p("mod", v("m")),
-                            p("name", e.s(name)),
-                            p("params", e.list_new(e.mb.types_string())),
-                            p("ty", ty),
-                            p("body", e.stage(k.fn_body(body))),
+                    builder.call(
+                        builder.field(v("wasm32"), "export_host_fn"),
+                        builder.record(
+                            entry("mod", v("m")),
+                            entry("name", builder.string(name)),
+                            entry("params", builder.list_new(builder.module_builder.types_string())),
+                            entry("ty", ty),
+                            entry("body", builder.stage(k.fn_body(body))),
                         ),
                     ),
                 )
             )
-        top.append(e.let("render", tm.module_must(e, e.call_m0(v("m"), "render"))))
-        utf8 = e.mb.eval_str_utf8()
-        entries = [p("crt/build.sh", e.call(utf8, e.s(_script(self.dlmalloc_flags))))]
-        entries += [p(f"{GEN}/{path}", e.call(utf8, e.s(text))) for path, text in _headers()]
-        musl = e.import_git("musl", MUSL_REPO, MUSL_COMMIT)
+        top.append(builder.let("render", tm.module_must(builder, builder.call_method_no_argument(v("m"), "render"))))
+        utf8 = builder.module_builder.eval_str_utf8()
+        entries = [entry("crt/build.sh", builder.call(utf8, builder.string(_script(self.dlmalloc_flags))))]
+        entries += [entry(f"{GEN}/{path}", builder.call(utf8, builder.string(text))) for path, text in _headers()]
+        musl = builder.import_git("musl", MUSL_REPO, MUSL_COMMIT)
         for path in MUSL_SOURCES + MUSL_HEADERS:
-            entries.append(p("crt/musl/" + path, _read(e, e.fld(musl, *path.split("/")))))
-        entries.append(p("crt/dlmalloc/malloc.c", _read(e, e.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))))
+            entries.append(entry("crt/musl/" + path, _read(builder, builder.field(musl, *path.split("/")))))
+        entries.append(
+            entry(
+                "crt/dlmalloc/malloc.c", _read(builder, builder.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))
+            )
+        )
         for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
-            entries.append(p(f"{RT}/{name}", _read(e, e.import_http(name, compiler_rt.URL + name, sha256))))
+            entries.append(
+                entry(f"{RT}/{name}", _read(builder, builder.import_http(name, compiler_rt.URL + name, sha256)))
+            )
         top.append(
-            e.ret(
-                e.rec(
-                    p("ir", e.fld(v("render"), "ir")),
-                    p("files", e.map_new(e.mb.types_string(), _bytes_t(e), *entries)),
+            builder.return_(
+                builder.record(
+                    entry("ir", builder.field(v("render"), "ir")),
+                    entry("files", builder.map_new(builder.module_builder.types_string(), _bytes_t(builder), *entries)),
                 )
             )
         )
         return top
 
 
-def module(e):
-    return Crt(e).finish()
+def module(builder):
+    return Crt(builder).finish()

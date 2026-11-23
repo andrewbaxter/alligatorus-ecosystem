@@ -1,15 +1,15 @@
 """Shorthand builders over `Mb` shared by every ecosystem module."""
 
-from .mb import Mb
+from .mb import ModuleBuilder
 from .registry import ARCH_OF, ARCH_X86_64, SYS_FILES, SYS_IMPORTERS, platform_of, resolve
 
 
-def p(key, value):
+def entry(key, value):
     """Record pair: (key string, value expr)."""
     return (key, value)
 
 
-class EcoMb:
+class SourceBuilder:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
     `import_local` uses to place other modules, None for a builder outside the registry; `build` the build of the
     module (registry.py: an architecture, a target triple, or None for a module importing no llvm target), whose
@@ -21,184 +21,193 @@ class EcoMb:
 
     def __init__(self, project, build, builder=None, name=None):
         self.project = project
-        self.builder = builder
+        self.builder_module = builder
         self.name = name
         self.build = build
         self.triple = build if build in ARCH_OF else None
         self.arch = ARCH_OF.get(build, build)
-        self.fn_sigs = {}
+        self.function_signatures = {}
         # The result type of each host function by name, and of those that fail (`target_mb.fn_fails`).
-        self.fn_ret_types = {}
+        self.function_return_types = {}
         self.fail_types = {}
-        self.mb = Mb()
+        self.module_builder = ModuleBuilder()
 
-    def v(self, name):
-        return self.mb.scope_use(name)
+    def use(self, name):
+        return self.module_builder.scope_use(name)
 
-    def s(self, value):
-        return self.mb.str(value)
+    def string(self, value):
+        return self.module_builder.string(value)
 
-    def n(self, value):
-        return self.mb.num(value)
+    def number(self, value):
+        return self.module_builder.number(value)
 
-    def b(self, value):
-        return self.mb.bool(value)
+    def boolean(self, value):
+        return self.module_builder.bool(value)
 
     def int_of(self, value):
-        return self.mb.as_(self.mb.num(value), self.mb.types_int())
+        return self.module_builder.as_(self.module_builder.number(value), self.module_builder.types_int())
 
     def let(self, name, value):
-        return self.mb.bind(name, value)
+        return self.module_builder.bind(name, value)
 
-    def fld(self, base, *keys):
+    def field(self, base, *keys):
         expr = base
         for key in keys:
-            expr = self.mb.field(expr, self.mb.str(key))
+            expr = self.module_builder.field(expr, self.module_builder.string(key))
         return expr
 
     def call(self, func, arg):
-        return self.mb.call(func, arg)
+        return self.module_builder.call(func, arg)
 
     def pipe(self, self_, func, arg):
-        return self.mb.pipe(self_, func, arg)
+        return self.module_builder.pipe(self_, func, arg)
 
-    def call_m(self, receiver, method, arg):
-        return self.mb.call(self.fld(receiver, method), arg)
+    def call_method(self, receiver, method, arg):
+        return self.module_builder.call(self.field(receiver, method), arg)
 
-    def call_m0(self, receiver, method):
-        return self.call_m(receiver, method, self.mb.tuple_of())
+    def call_method_no_argument(self, receiver, method):
+        return self.call_method(receiver, method, self.module_builder.tuple_of())
 
-    def p(self, key, value):
-        return p(key, value)
+    def entry(self, key, value):
+        return entry(key, value)
 
-    def rec(self, *pairs):
-        return self.mb.record_of(list(pairs))
+    def record(self, *pairs):
+        return self.module_builder.record_of(list(pairs))
 
-    def seq(self, *exprs):
-        return self.mb.seq_of(*exprs)
+    def sequence(self, *exprs):
+        return self.module_builder.sequence_of(*exprs)
 
-    def tup(self, *exprs):
-        return self.mb.tuple_of(*exprs)
+    def tuple(self, *exprs):
+        return self.module_builder.tuple_of(*exprs)
 
-    def ret(self, value):
-        return self.mb.return_(value)
+    def return_(self, value):
+        return self.module_builder.return_(value)
 
     def list_type(self, element_type):
-        return self.mb.call(self.mb.types_list(), element_type)
+        return self.module_builder.call(self.module_builder.types_list(), element_type)
 
     def list_new(self, element_type, *elements):
-        return self.call_m(self.list_type(element_type), "new", self.mb.tuple_of(*elements))
+        return self.call_method(self.list_type(element_type), "new", self.module_builder.tuple_of(*elements))
 
-    def str_list(self, *elements):
-        return self.list_new(self.mb.types_string(), *elements)
+    def string_list(self, *elements):
+        return self.list_new(self.module_builder.types_string(), *elements)
 
     def push(self, list_, element):
-        return self.call_m(list_, "push", element)
+        return self.call_method(list_, "push", element)
 
     def join(self, list_, separator):
-        return self.call_m(list_, "join", self.mb.str(separator))
+        return self.call_method(list_, "join", self.module_builder.string(separator))
 
-    def cat(self, *parts):
-        return self.join(self.str_list(*parts), "")
+    def concatenate(self, *parts):
+        return self.join(self.string_list(*parts), "")
 
-    def to_str(self, value):
-        return self.call_m0(value, "to_string")
+    def to_string(self, value):
+        return self.call_method_no_argument(value, "to_string")
 
     def foreach(self, base, element_name, body):
-        return self.mb.foreach(base, self.mb.str(element_name), body)
+        return self.module_builder.foreach(base, self.module_builder.string(element_name), body)
 
     def if_else(self, condition, then, else_):
-        return self.mb.if_of([(condition, then)], else_)
+        return self.module_builder.if_of([(condition, then)], else_)
 
     def if_only(self, condition, then):
-        return self.mb.if_of([(condition, then)], None)
+        return self.module_builder.if_of([(condition, then)], None)
 
-    def incr(self, base):
-        return self.mb.set(base, self.mb.operator_add(base, self.int_of(1)))
+    def increment(self, base):
+        return self.module_builder.set(base, self.module_builder.operator_add(base, self.int_of(1)))
 
-    def opt_some(self, element_type, value):
-        return self.call_m(self.mb.call(self.mb.types_option(), element_type), "some", value)
+    def option_some(self, element_type, value):
+        return self.call_method(
+            self.module_builder.call(self.module_builder.types_option(), element_type), "some", value
+        )
 
-    def opt_none(self, element_type):
-        return self.call_m(
-            self.mb.call(self.mb.types_option(), element_type),
+    def option_none(self, element_type):
+        return self.call_method(
+            self.module_builder.call(self.module_builder.types_option(), element_type),
             "none",
-            self.mb.tuple_of(),
+            self.module_builder.tuple_of(),
         )
 
     def option_type_let(self):
-        return self.let("option_type", self.mb.call(self.mb.types_option(), self.mb.eval_type()))
+        return self.let(
+            "option_type", self.module_builder.call(self.module_builder.types_option(), self.module_builder.eval_type())
+        )
 
     def option_type_some(self, type_expr):
-        return self.call_m(self.v("option_type"), "some", type_expr)
+        return self.call_method(self.use("option_type"), "some", type_expr)
 
     def option_type_none(self):
-        return self.call_m(self.v("option_type"), "none", self.mb.tuple_of())
+        return self.call_method(self.use("option_type"), "none", self.module_builder.tuple_of())
 
     def option_type_lowered_some(self, type_expr):
-        return self.call_m(self.lower_v("option_type"), "some", type_expr)
+        return self.call_method(self.lower_use("option_type"), "some", type_expr)
 
     def option_type_lowered_none(self):
-        return self.call_m(self.lower_v("option_type"), "none", self.mb.tuple_of())
+        return self.call_method(self.lower_use("option_type"), "none", self.module_builder.tuple_of())
 
     def stage(self, expr):
-        return self.mb.stage(expr)
+        return self.module_builder.stage(expr)
 
     def lower(self, expr):
-        return self.mb.lower(expr)
+        return self.module_builder.lower(expr)
 
-    def lower_v(self, name):
-        return self.mb.lower(self.mb.scope_use(name))
+    def lower_use(self, name):
+        return self.module_builder.lower(self.module_builder.scope_use(name))
 
     def define(self):
-        return self.mb.call(self.mb.define(), self.mb.tuple_of())
+        return self.module_builder.call(self.module_builder.define(), self.module_builder.tuple_of())
 
-    def def_func(self, definer, name):
-        return self.call_m(definer, "func", self.mb.str(name))
+    def define_function(self, definer, name):
+        return self.call_method(definer, "func", self.module_builder.string(name))
 
-    def def_object(self, definer, name):
-        return self.call_m(definer, "object", self.mb.str(name))
+    def define_object(self, definer, name):
+        return self.call_method(definer, "object", self.module_builder.string(name))
 
     def finish(self, definer):
-        return self.call_m0(definer, "finish")
+        return self.call_method_no_argument(definer, "finish")
 
-    def func_impl(self, func_builder, arg, ret, exception_type, staged_body):
-        return self.call_m(
+    def function_implementation(self, func_builder, arg, ret, exception_type, staged_body):
+        return self.call_method(
             func_builder,
             "impl",
-            self.rec(
-                p("arg", arg),
-                p("ret", ret),
-                p("impl_body", staged_body),
-                p("exception_type", exception_type),
-                p("description", self.opt_none(self.mb.types_string())),
+            self.record(
+                entry("arg", arg),
+                entry("ret", ret),
+                entry("impl_body", staged_body),
+                entry("exception_type", exception_type),
+                entry("description", self.option_none(self.module_builder.types_string())),
             ),
         )
 
-    def method_impl(self, object_builder, name, arg, ret, exception_type, staged_body):
-        return self.call_m(
-            self.call_m(object_builder, "func", self.mb.str(name)),
+    def method_implementation(self, object_builder, name, arg, ret, exception_type, staged_body):
+        return self.call_method(
+            self.call_method(object_builder, "func", self.module_builder.string(name)),
             "impl",
-            self.rec(p("arg", arg), p("ret", ret), p("impl_body", staged_body), p("exception_type", exception_type)),
+            self.record(
+                entry("arg", arg),
+                entry("ret", ret),
+                entry("impl_body", staged_body),
+                entry("exception_type", exception_type),
+            ),
         )
 
-    def object_impl(self, object_builder, inner):
-        return self.call_m(
+    def object_implementation(self, object_builder, inner):
+        return self.call_method(
             object_builder,
             "impl",
-            self.rec(
-                p("inner", inner),
-                p("description", self.opt_none(self.mb.types_string())),
+            self.record(
+                entry("inner", inner),
+                entry("description", self.option_none(self.module_builder.types_string())),
             ),
         )
 
-    def interface_impl(self, interface_builder, is_aspect):
-        return self.call_m(
+    def interface_implementation(self, interface_builder, is_aspect):
+        return self.call_method(
             interface_builder,
             "impl",
-            self.rec(
-                p("is_aspect", self.b(is_aspect)),
-                p("description", self.opt_none(self.mb.types_string())),
+            self.record(
+                entry("is_aspect", self.boolean(is_aspect)),
+                entry("description", self.option_none(self.module_builder.types_string())),
             ),
         )
 
@@ -207,9 +216,9 @@ class EcoMb:
         registry, relative to this builder's project; a module with several builds by its name, the build this module
         imports: registry.py `resolve`), or any other file by a path relative to this module's.
         """
-        return self.mb.field(
-            self.mb.import_record([(self.mb.str(key), self.source_local(path))]),
-            self.mb.str(key),
+        return self.module_builder.field(
+            self.module_builder.import_record([(self.module_builder.string(key), self.source_local(path))]),
+            self.module_builder.string(key),
         )
 
     def source_local(self, path):
@@ -218,19 +227,19 @@ class EcoMb:
         path's form (its bare registered name or a relative path to it): the gate is on the file, not on the
         registration."""
         file = path.rsplit("/", 1)[-1]
-        if file in SYS_FILES and (self.project, self.builder) not in SYS_IMPORTERS:
+        if file in SYS_FILES and (self.project, self.builder_module) not in SYS_IMPORTERS:
             raise ValueError(
-                f"{self.project}.{self.builder} imports the sys-only module {file}: only the sys layers (registry.py "
+                f"{self.project}.{self.builder_module} imports the sys-only module {file}: only the sys layers (registry.py "
                 "SYS_IMPORTERS) may"
             )
         registered = resolve(path, self.build)
         if registered is None:
-            return self.mb.source_local(self.mb.str(path))
+            return self.module_builder.source_local(self.module_builder.string(path))
         if self.project is None:
             raise ValueError("import of the module " + path + " from a builder with no project")
         target, file = registered
         rel = file if target == self.project else "../" + target + "/" + file
-        return self.mb.source_local(self.mb.str(rel))
+        return self.module_builder.source_local(self.module_builder.string(rel))
 
     def import_platform(self, key):
         """Imports the platform layer this app runs on (registry.py `platform_of`: its triple's, or its test layer)."""
@@ -238,145 +247,156 @@ class EcoMb:
 
     def import_git(self, key, url, commit):
         entry = (
-            self.mb.str(key),
-            self.mb.source_git(self.mb.str(url), self.mb.str(commit)),
+            self.module_builder.string(key),
+            self.module_builder.source_git(self.module_builder.string(url), self.module_builder.string(commit)),
         )
-        return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
+        return self.module_builder.field(self.module_builder.import_record([entry]), self.module_builder.string(key))
 
     def import_http(self, key, url, sha256):
         """Imports the remote file at `url` whose SHA-256 digest is `sha256` (hex), under `key`."""
         digest = bytes.fromhex(sha256)
-        hash_ = self.mb.call(
-            self.mb.builtin("source", "sha256"),
-            self.mb.call(self.mb.builtin("zbase32", "decode"), self.mb.str(_zbase32(digest))),
+        hash_ = self.module_builder.call(
+            self.module_builder.builtin("source", "sha256"),
+            self.module_builder.call(
+                self.module_builder.builtin("zbase32", "decode"), self.module_builder.string(_z_base_32(digest))
+            ),
         )
         entry = (
-            self.mb.str(key),
-            self.mb.call(self.mb.builtin("source", "remote", "http"), self.mb.tuple([self.mb.str(url), hash_])),
+            self.module_builder.string(key),
+            self.module_builder.call(
+                self.module_builder.builtin("source", "remote", "http"),
+                self.module_builder.tuple([self.module_builder.string(url), hash_]),
+            ),
         )
-        return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
+        return self.module_builder.field(self.module_builder.import_record([entry]), self.module_builder.string(key))
 
-    def impl_interface(self, object_builder, iface_ref, *methods):
+    def implement_interface(self, object_builder, iface_ref, *methods):
         staged = []
         for key, value in methods:
-            staged.append((key, self.mb.stage(value)))
-        record = self.mb.call(
-            self.mb.field(
-                self.mb.call(
-                    self.mb.types_map(),
-                    self.mb.tuple_of(self.mb.types_constkey(), self.mb.types_expr()),
+            staged.append((key, self.module_builder.stage(value)))
+        record = self.module_builder.call(
+            self.module_builder.field(
+                self.module_builder.call(
+                    self.module_builder.types_map(),
+                    self.module_builder.tuple_of(
+                        self.module_builder.types_constkey(), self.module_builder.types_expr()
+                    ),
                 ),
-                self.mb.str("new"),
+                self.module_builder.string("new"),
             ),
-            self.mb.record_of(staged),
+            self.module_builder.record_of(staged),
         )
-        return self.call_m(
+        return self.call_method(
             object_builder,
             "impl_interface",
-            self.rec(p("iface_ref", iface_ref), p("record", record)),
+            self.record(entry("iface_ref", iface_ref), entry("record", record)),
         )
 
     def eresult_ok(self, result_type, value):
-        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "ok", value)
+        return self.call_method(self.module_builder.call(self.module_builder.types_eresult(), result_type), "ok", value)
 
-    def eresult_err(self, result_type, loc, message):
-        return self.call_m(
-            self.mb.call(self.mb.types_eresult(), result_type),
+    def eresult_error(self, result_type, loc, message):
+        return self.call_method(
+            self.module_builder.call(self.module_builder.types_eresult(), result_type),
             "err",
-            self.mb.tuple_of(loc, message),
+            self.module_builder.tuple_of(loc, message),
         )
 
-    def eresult_errs(self, result_type, errors):
-        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "errs", errors)
+    def eresult_errors(self, result_type, errors):
+        return self.call_method(
+            self.module_builder.call(self.module_builder.types_eresult(), result_type), "errs", errors
+        )
 
     def types_double(self):
-        return self.mb.builtin("types", "double")
+        return self.module_builder.builtin("types", "double")
 
     def types_float(self):
-        return self.mb.builtin("types", "float")
+        return self.module_builder.builtin("types", "float")
 
     def types_expr_context(self):
-        return self.mb.builtin("types", "expr_context")
+        return self.module_builder.builtin("types", "expr_context")
 
     def types_loc(self):
-        return self.mb.builtin("types", "qexpr_id")
+        return self.module_builder.builtin("types", "qexpr_id")
 
     def types_jump_key(self):
-        return self.mb.builtin("types", "jump_key")
+        return self.module_builder.builtin("types", "jump_key")
 
     def eval_builtin(self, name):
-        return self.mb.builtin("eval", name)
+        return self.module_builder.builtin("eval", name)
 
-    def dstr(self, value):
-        return self.mb.as_(self.mb.str(value), self.mb.types_string())
+    def string_constant(self, value):
+        return self.module_builder.as_(self.module_builder.string(value), self.module_builder.types_string())
 
     def match_of(self, base, key, fallback, *branches):
         """`fallback`: expr or None; `branches`: (tag, body) pairs."""
         out = []
         for tag, body in branches:
-            out.append((self.mb.str(tag), body))
-        return self.mb.match_of(base, self.mb.str(key), out, fallback)
+            out.append((self.module_builder.string(tag), body))
+        return self.module_builder.match_of(base, self.module_builder.string(key), out, fallback)
 
-    def match_er(self, base, key, ok, errs):
+    def match_eresult(self, base, key, ok, errs):
         """A match on the eresult `base` naming every variant, its payload bound as `key`: `ok` is the `ok` arm's
         body, `errs` the `errs` arm's (`key` the errors); the `mixed` arm takes the errors path too, its value set
         aside: a copy of `errs` where `key` reads the payload's `errs`."""
-        return self.match_of(base, key, None, ("ok", ok), ("errs", errs), ("mixed", self._mixed_errs(errs, key)))
+        return self.match_of(base, key, None, ("ok", ok), ("errs", errs), ("mixed", self._mixed_errors(errs, key)))
 
-    def _mixed_errs(self, body, key):
+    def _mixed_errors(self, body, key):
         """A copy of `body` (fresh node ids) with each use of `key` read as `key.errs`."""
         if isinstance(body, list):
-            return [self._mixed_errs(x, key) for x in body]
+            return [self._mixed_errors(x, key) for x in body]
         if not isinstance(body, dict):
             return body
         variant = body.get("variant")
         if isinstance(variant, dict) and len(variant) == 1:
             ((kind, v),) = variant.items()
             if kind == "scope_use" and v["variant"].get("literal", {}).get("str") == key:
-                return self.fld(self.v(key), "errs")
-        out = {k: self._mixed_errs(x, key) for k, x in body.items()}
+                return self.field(self.use(key), "errs")
+        out = {k: self._mixed_errors(x, key) for k, x in body.items()}
         if "id" in out and isinstance(out["id"], int):
-            out["id"] = self.mb._id()
+            out["id"] = self.module_builder._fresh_id()
         return out
 
     def map_type(self, key_type, value_type):
-        return self.mb.call(self.mb.types_map(), self.mb.tuple_of(key_type, value_type))
+        return self.module_builder.call(
+            self.module_builder.types_map(), self.module_builder.tuple_of(key_type, value_type)
+        )
 
     def map_new(self, key_type, value_type, *entries):
-        return self.call_m(self.map_type(key_type, value_type), "new", self.rec(*entries))
+        return self.call_method(self.map_type(key_type, value_type), "new", self.record(*entries))
 
     def not_(self, a):
-        return self.mb.operator_bit_not(a)
+        return self.module_builder.operator_bit_not(a)
 
-    def eq(self, a, b):
-        return self.mb.operator_eq(a, b)
+    def equal(self, a, b):
+        return self.module_builder.operator_eq(a, b)
 
     def aspect_dispatch(self, *aspect_ids):
         branches = []
         for aspect_id in aspect_ids:
             branches.append(
                 (
-                    self.mb.operator_eq(self.fld(self.v("arg"), "key"), aspect_id),
-                    self.opt_some(self.mb.types_aspect(), self.v("outer")),
+                    self.module_builder.operator_eq(self.field(self.use("arg"), "key"), aspect_id),
+                    self.option_some(self.module_builder.types_aspect(), self.use("outer")),
                 )
             )
-        return self.mb.if_of(branches, self.opt_none(self.mb.types_aspect()))
+        return self.module_builder.if_of(branches, self.option_none(self.module_builder.types_aspect()))
 
 
 # z-base-32 (the compiler's `zbase32`): 5-bit groups, most significant first, the last group padded with zero bits.
-ZBASE32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
+Z_BASE_32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
 
 
-def _zbase32(data):
+def _z_base_32(data):
     out, buffer, bits = [], 0, 0
     for b in data:
         buffer = (buffer << 8) | b
         bits += 8
         while bits >= 5:
             bits -= 5
-            out.append(ZBASE32[(buffer >> bits) & 31])
+            out.append(Z_BASE_32[(buffer >> bits) & 31])
     if bits > 0:
-        out.append(ZBASE32[(buffer << (5 - bits)) & 31])
+        out.append(Z_BASE_32[(buffer << (5 - bits)) & 31])
     return "".join(out)
 
 
@@ -385,8 +405,8 @@ def sys_gate_check():
     module by its registered name and by a relative path to its file alike (`source_local` raises), and a sys layer is
     admitted either way. The builders named here are registry.py's: a test outside the memory project and the memory
     surface itself."""
-    outsider = EcoMb("net", ARCH_X86_64, "socket_test", "socket-test.atz")
-    insider = EcoMb("memory", ARCH_X86_64, "lifetimes", "lifetimes.atz")
+    outsider = SourceBuilder("net", ARCH_X86_64, "socket_test", "socket-test.atz")
+    insider = SourceBuilder("memory", ARCH_X86_64, "lifetimes", "lifetimes.atz")
     for path in [
         "lifetimes-sys.atz",
         "../memory/lifetimes-sys.atz",

@@ -7,78 +7,92 @@ from .. import target_mb as tm
 from .js_test_mb import log_num as _log
 
 
-def _bytes_t(e):
-    return e.call(e.mb.types_array(), e.mb.types_byte())
+def _bytes_t(builder):
+    return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _utf8(e, text):
-    return e.call(e.mb.eval_str_utf8(), text)
+def _utf8(builder, text):
+    return builder.call(builder.module_builder.eval_str_utf8(), text)
 
 
-def _fn(e, params, ret):
-    return e.call(e.fld(e.v("js"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
+def _fn(builder, params, ret):
+    return builder.call(
+        builder.field(builder.use("js"), "fn"),
+        builder.record(builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret)),
+    )
 
 
-def _incr(e, var):
-    return e.mb.set(e.lower(e.v(var)), e.mb.operator_add(e.lower(e.v(var)), e.n(1)))
+def _incr(builder, var):
+    return builder.module_builder.set(
+        builder.lower(builder.use(var)),
+        builder.module_builder.operator_add(builder.lower(builder.use(var)), builder.number(1)),
+    )
 
 
-def _is(e, var, n):
-    return e.mb.operator_eq(e.lower(e.v(var)), e.n(n))
+def _is(builder, var, n):
+    return builder.module_builder.operator_eq(builder.lower(builder.use(var)), builder.number(n))
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("m", e.call(e.fld(e.v("js"), "new"), e.tup())))
-    number = e.fld(e.v("js"), "number")
-    string = e.fld(e.v("js"), "string")
+    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
+    number = builder.field(builder.use("js"), "number")
+    string = builder.field(builder.use("js"), "string")
     for name, js_name, ty_ in [
-        ("log", "console.log", _fn(e, [string], e.fld(e.v("js"), "void"))),
-        ("str", "String", _fn(e, [number], string)),
+        ("log", "console.log", _fn(builder, [string], builder.field(builder.use("js"), "void"))),
+        ("str", "String", _fn(builder, [number], string)),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("js"), "global_fn"),
-                    e.rec(e.p("name", e.s(js_name)), e.p("ty", ty_)),
+                builder.call(
+                    builder.field(builder.use("js"), "global_fn"),
+                    builder.record(builder.entry("name", builder.string(js_name)), builder.entry("ty", ty_)),
                 ),
             )
         )
     for var in ["cnt", "o"]:
         top.append(
-            e.let(
+            builder.let(
                 var,
-                e.call(
-                    e.fld(e.v("js"), "var_fn"),
-                    e.rec(e.p("mod", e.v("m")), e.p("name", e.s(var)), e.p("ty", number)),
+                builder.call(
+                    builder.field(builder.use("js"), "var_fn"),
+                    builder.record(
+                        builder.entry("mod", builder.use("m")),
+                        builder.entry("name", builder.string(var)),
+                        builder.entry("ty", number),
+                    ),
                 ),
             )
         )
     # `drain(limit)` counts `cnt` up to `limit`, returning from the function inside its loop.
     top.append(
-        e.let(
+        builder.let(
             "drain",
-            e.call(
-                e.fld(e.v("js"), "func_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("name", e.s("drain")),
-                    e.p("params", e.tup(e.s("limit"))),
-                    e.p("ty", _fn(e, [number], number)),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("js"), "func_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("m")),
+                    builder.entry("name", builder.string("drain")),
+                    builder.entry("params", builder.tuple(builder.string("limit"))),
+                    builder.entry("ty", _fn(builder, [number], number)),
+                    builder.entry(
                         "body",
-                        e.stage(
-                            e.mb.labeled(
+                        builder.stage(
+                            builder.module_builder.labeled(
                                 "drain",
-                                e.mb.loop(
-                                    e.seq(
-                                        e.if_only(
-                                            e.mb.operator_eq(e.lower(e.v("cnt")), e.v("limit")),
-                                            e.mb.return_to("drain", e.lower(e.v("cnt"))),
+                                builder.module_builder.loop(
+                                    builder.sequence(
+                                        builder.if_only(
+                                            builder.module_builder.operator_eq(
+                                                builder.lower(builder.use("cnt")), builder.use("limit")
+                                            ),
+                                            builder.module_builder.return_to(
+                                                "drain", builder.lower(builder.use("cnt"))
+                                            ),
                                         ),
-                                        _incr(e, "cnt"),
+                                        _incr(builder, "cnt"),
                                     )
                                 ),
                             )
@@ -88,77 +102,87 @@ def module(e):
             ),
         )
     )
-    string_s = e.lower(string)
+    string_s = builder.lower(string)
     top.append(
         tm.module_must(
-            e,
-            e.call_m(
-                e.v("m"),
+            builder,
+            builder.call_method(
+                builder.use("m"),
                 "run",
-                e.stage(
-                    e.seq(
-                        e.mb.set(e.lower(e.v("cnt")), e.n(0)),
-                        e.mb.labeled(
+                builder.stage(
+                    builder.sequence(
+                        builder.module_builder.set(builder.lower(builder.use("cnt")), builder.number(0)),
+                        builder.module_builder.labeled(
                             "count",
-                            e.mb.loop(
-                                e.seq(
-                                    _incr(e, "cnt"),
-                                    e.if_only(_is(e, "cnt", 3), e.mb.return_label("count")),
+                            builder.module_builder.loop(
+                                builder.sequence(
+                                    _incr(builder, "cnt"),
+                                    builder.if_only(
+                                        _is(builder, "cnt", 3), builder.module_builder.return_label("count")
+                                    ),
                                 )
                             ),
                         ),
-                        _log(e, "count", e.lower(e.v("cnt"))),
-                        e.let(
+                        _log(builder, "count", builder.lower(builder.use("cnt"))),
+                        builder.let(
                             "found",
-                            e.mb.labeled(
+                            builder.module_builder.labeled(
                                 "found",
-                                e.mb.loop(
-                                    e.seq(
-                                        _incr(e, "cnt"),
-                                        e.if_only(
-                                            _is(e, "cnt", 5),
-                                            e.mb.return_to("found", e.lower(e.v("cnt"))),
+                                builder.module_builder.loop(
+                                    builder.sequence(
+                                        _incr(builder, "cnt"),
+                                        builder.if_only(
+                                            _is(builder, "cnt", 5),
+                                            builder.module_builder.return_to(
+                                                "found", builder.lower(builder.use("cnt"))
+                                            ),
                                         ),
                                     )
                                 ),
                             ),
                         ),
-                        _log(e, "found", e.v("found")),
-                        e.let(
+                        _log(builder, "found", builder.use("found")),
+                        builder.let(
                             "pick",
-                            e.mb.labeled(
+                            builder.module_builder.labeled(
                                 "pick",
-                                e.seq(
-                                    e.if_only(
-                                        _is(e, "cnt", 4),
-                                        e.mb.return_to("pick", e.mb.as_(e.s("four"), string_s)),
+                                builder.sequence(
+                                    builder.if_only(
+                                        _is(builder, "cnt", 4),
+                                        builder.module_builder.return_to(
+                                            "pick", builder.module_builder.as_(builder.string("four"), string_s)
+                                        ),
                                     ),
-                                    e.mb.return_to("pick", e.mb.as_(e.s("five"), string_s)),
+                                    builder.module_builder.return_to(
+                                        "pick", builder.module_builder.as_(builder.string("five"), string_s)
+                                    ),
                                 ),
                             ),
                         ),
-                        e.call(
-                            e.lower(e.v("log")),
-                            e.mb.operator_add(e.mb.as_(e.s("pick "), string_s), e.v("pick")),
+                        builder.call(
+                            builder.lower(builder.use("log")),
+                            builder.module_builder.operator_add(
+                                builder.module_builder.as_(builder.string("pick "), string_s), builder.use("pick")
+                            ),
                         ),
-                        e.mb.set(e.lower(e.v("o")), e.n(0)),
-                        e.mb.labeled(
+                        builder.module_builder.set(builder.lower(builder.use("o")), builder.number(0)),
+                        builder.module_builder.labeled(
                             "outer",
-                            e.mb.loop(
-                                e.seq(
-                                    _incr(e, "o"),
-                                    e.mb.labeled(
+                            builder.module_builder.loop(
+                                builder.sequence(
+                                    _incr(builder, "o"),
+                                    builder.module_builder.labeled(
                                         "inner",
-                                        e.mb.loop(
-                                            e.seq(
-                                                _incr(e, "cnt"),
-                                                e.if_only(
-                                                    _is(e, "cnt", 7),
-                                                    e.mb.return_label("inner"),
+                                        builder.module_builder.loop(
+                                            builder.sequence(
+                                                _incr(builder, "cnt"),
+                                                builder.if_only(
+                                                    _is(builder, "cnt", 7),
+                                                    builder.module_builder.return_label("inner"),
                                                 ),
-                                                e.if_only(
-                                                    _is(e, "cnt", 9),
-                                                    e.mb.return_label("outer"),
+                                                builder.if_only(
+                                                    _is(builder, "cnt", 9),
+                                                    builder.module_builder.return_label("outer"),
                                                 ),
                                             )
                                         ),
@@ -167,44 +191,51 @@ def module(e):
                             ),
                         ),
                         _log(
-                            e,
+                            builder,
                             "nested",
-                            e.mb.operator_add(
-                                e.mb.operator_mul(e.lower(e.v("o")), e.n(10)),
-                                e.lower(e.v("cnt")),
+                            builder.module_builder.operator_add(
+                                builder.module_builder.operator_mul(
+                                    builder.lower(builder.use("o")), builder.number(10)
+                                ),
+                                builder.lower(builder.use("cnt")),
                             ),
                         ),
-                        _log(e, "drain", e.call(e.lower(e.v("drain")), e.n(12))),
+                        _log(builder, "drain", builder.call(builder.lower(builder.use("drain")), builder.number(12))),
                     )
                 ),
             ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                ),
+            ),
         )
     )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("dir"),
-                e.map_new(
-                    e.mb.types_string(),
-                    _bytes_t(e),
-                    e.p(
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("dir"),
+                builder.map_new(
+                    builder.module_builder.types_string(),
+                    _bytes_t(builder),
+                    builder.entry(
                         "main.js",
                         _utf8(
-                            e,
-                            e.cat(
-                                e.fld(e.v("out"), "js"),
-                                e.s("//# sourceMappingURL=main.js.map\n"),
+                            builder,
+                            builder.concatenate(
+                                builder.field(builder.use("out"), "js"),
+                                builder.string("//# sourceMappingURL=main.js.map\n"),
                             ),
                         ),
                     ),
-                    e.p("main.js.map", _utf8(e, e.fld(e.v("out"), "map"))),
-                    e.p("frames.json", _utf8(e, e.fld(e.v("out"), "frames"))),
+                    builder.entry("main.js.map", _utf8(builder, builder.field(builder.use("out"), "map"))),
+                    builder.entry("frames.json", _utf8(builder, builder.field(builder.use("out"), "frames"))),
                 ),
             )
         )

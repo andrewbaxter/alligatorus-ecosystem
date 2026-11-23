@@ -36,58 +36,60 @@ IHDR_CRC = zlib.crc32(b"IHDR" + IHDR)
 PNG_LEN = 8 + (12 + 13) + (12 + 9) + (12 + 2 + 5 + H * (1 + 3 * W) + 4) + 12
 
 
-def module(e):
+def module(builder):
     def checks(k):
-        v = e.v
+        v = builder.use
 
         def S(f, *args):
             return k.lib("spline", f, *args)
 
         def nat(sp, name, i):
             """The field `name` of node `i` of the spline `sp`."""
-            node = e.mb.as_(
-                k.m(e.fld(sp, "nodes"), "at", i),
-                e.lower(e.fld(e.v("spline"), "node_mut")),
+            node = builder.module_builder.as_(
+                k.m(builder.field(sp, "nodes"), "at", i),
+                builder.lower(builder.field(builder.use("spline"), "node_mut")),
             )
-            return e.fld(node, name)
+            return builder.field(node, name)
 
         def stroke(name, pts):
             """Statements binding `name` to an owned samples record of the line through `pts`, sampled a quarter
             millimetre apart."""
-            out = [e.let(name + "_n", S("sp_new", e.n(0)))]
+            out = [builder.let(name + "_n", S("sp_new", builder.number(0)))]
             for i, (px_, py_) in enumerate(pts):
                 out += [
-                    e.let("nd", S("sp_push", v(name + "_n"))),
+                    builder.let("nd", S("sp_push", v(name + "_n"))),
                     k.set(nat(v(name + "_n"), "x", v("nd")), k.f64(px_)),
                     k.set(nat(v(name + "_n"), "y", v("nd")), k.f64(py_)),
                     k.set(nat(v(name + "_n"), "t", v("nd")), k.f64(i * 1000.0)),
                 ]
             out += [
-                e.let(name + "_s", S("segs_new")),
+                builder.let(name + "_s", S("segs_new")),
                 S("sp_prepare", v(name + "_n"), v(name + "_s")),
-                e.let(name, S("samples_new")),
+                builder.let(name, S("samples_new")),
                 S("sp_sample", v(name + "_n"), v(name + "_s"), k.f64(0.25), v(name)),
             ]
             return out
 
         def cm(name):
             """The color model constant `name` (`rgb` or `km`)."""
-            return e.call(e.lower(e.fld(e.v("color"), "cmodel_" + name)), e.tup())
+            return builder.call(builder.lower(builder.field(builder.use("color"), "cmodel_" + name)), builder.tuple())
 
         def paint(model, stroke_name, color):
             """Paints the stroke `stroke_name` (sampled again: the job takes the samples) in `color` (the model
             `model`, a name) on `img` with a job of its own."""
             return [
-                e.let("st", e.call(e.lower(e.fld(e.v("color"), "rgbs_new")), e.tup())),
+                builder.let(
+                    "st", builder.call(builder.lower(builder.field(builder.use("color"), "rgbs_new")), builder.tuple())
+                ),
                 k.m(
                     v("st"),
                     "push",
-                    e.mb.as_(
-                        e.tup(*[k.f64(c) for c in color]),
-                        e.lower(e.fld(e.v("color"), "rgb_t")),
+                    builder.module_builder.as_(
+                        builder.tuple(*[k.f64(c) for c in color]),
+                        builder.lower(builder.field(builder.use("color"), "rgb_t")),
                     ),
                 ),
-                e.let("copy", S("samples_new")),
+                builder.let("copy", S("samples_new")),
                 S(
                     "sp_sample",
                     v(stroke_name + "_n"),
@@ -95,7 +97,7 @@ def module(e):
                     k.f64(0.25),
                     v("copy"),
                 ),
-                e.let(
+                builder.let(
                     "job",
                     k.lib(
                         "brush",
@@ -106,48 +108,48 @@ def module(e):
                     ),
                 ),
                 # the samples as dabs: full pressure, no speed or tilt
-                e.let("dabs", k.lib("brush", "dabs_new", e.tup())),
+                builder.let("dabs", k.lib("brush", "dabs_new", builder.tuple())),
                 k.for_(
                     "j",
                     k.num(0, "t_usize"),
-                    e.fld(v("copy"), "len"),
+                    builder.field(v("copy"), "len"),
                     "dabs",
                     k.m(
                         v("dabs"),
                         "push",
-                        e.mb.as_(
-                            e.rec(
+                        builder.module_builder.as_(
+                            builder.record(
                                 *[
-                                    e.p(name, val)
+                                    builder.entry(name, val)
                                     for name, val in zip(
                                         DAB_FIELDS,
                                         [
-                                            e.fld(k.m(v("copy"), "at", v("j")), "x"),
-                                            e.fld(k.m(v("copy"), "at", v("j")), "y"),
-                                            e.fld(k.m(v("copy"), "at", v("j")), "tx"),
-                                            e.fld(k.m(v("copy"), "at", v("j")), "ty"),
+                                            builder.field(k.m(v("copy"), "at", v("j")), "x"),
+                                            builder.field(k.m(v("copy"), "at", v("j")), "y"),
+                                            builder.field(k.m(v("copy"), "at", v("j")), "tx"),
+                                            builder.field(k.m(v("copy"), "at", v("j")), "ty"),
                                             k.f64(1),
                                             k.f64(0),
                                             k.f64(0),
                                             k.f64(0),
-                                            e.fld(k.m(v("copy"), "at", v("j")), "t"),
+                                            builder.field(k.m(v("copy"), "at", v("j")), "t"),
                                         ],
                                     )
                                 ]
                             ),
-                            e.lower(e.fld(e.v("brush"), "dab_t")),
+                            builder.lower(builder.field(builder.use("brush"), "dab_t")),
                         ),
                     ),
                 ),
-                k.lib("brush", "br_stroke", v("job"), k.m(v("dabs"), "move", e.tup())),
+                k.lib("brush", "br_stroke", v("job"), k.m(v("dabs"), "move", builder.tuple())),
                 k.lib("brush", "br_start", v("job")),
-                k.check(k.eq(k.lib("brush", "br_step", v("job"), v("img"), e.n(3)), e.n(3))),
+                k.check(k.eq(k.lib("brush", "br_step", v("job"), v("img"), builder.number(3)), builder.number(3))),
                 k.loop(
                     "paint",
                     k.if_(
                         k.lt(
-                            k.lib("brush", "br_step", v("job"), v("img"), e.n(50)),
-                            e.n(50),
+                            k.lib("brush", "br_step", v("job"), v("img"), builder.number(50)),
+                            builder.number(50),
                         ),
                         k.brk("paint"),
                     ),
@@ -157,40 +159,40 @@ def module(e):
         def rgb_at(px_, py_):
             # the tile index first: `rt_data`'s result borrows the image mutably until `rgb` returns
             return [
-                e.let("local", k.lib("tiles", "rt_local", v("img"), e.n(px_), e.n(py_))),
-                e.let(
+                builder.let("local", k.lib("tiles", "rt_local", v("img"), builder.number(px_), builder.number(py_))),
+                builder.let(
                     "rgb",
                     k.m(
                         v("color"),
                         "rgb",
-                        e.tup(
+                        builder.tuple(
                             k.lib(
                                 "tiles",
                                 "rt_data",
                                 v("img"),
-                                k.lib("tiles", "rt_tile_at", v("img"), e.n(px_), e.n(py_)),
+                                k.lib("tiles", "rt_tile_at", v("img"), builder.number(px_), builder.number(py_)),
                             ),
                             v("local"),
                         ),
                     ),
                 ),
-                e.let("r", e.mb.field(v("rgb"), e.n(0))),
-                e.let("g", e.mb.field(v("rgb"), e.n(1))),
-                e.let("b", e.mb.field(v("rgb"), e.n(2))),
+                builder.let("r", builder.module_builder.field(v("rgb"), builder.number(0))),
+                builder.let("g", builder.module_builder.field(v("rgb"), builder.number(1))),
+                builder.let("b", builder.module_builder.field(v("rgb"), builder.number(2))),
             ]
 
         def png_byte(i):
-            return e.mb.as_(k.m(v("png"), "at", i), k.lo("t_i32"))
+            return builder.module_builder.as_(k.m(v("png"), "at", i), k.lo("t_i32"))
 
         out = [
-            e.let(
+            builder.let(
                 "brush",
                 k.lib(
                     "brush",
                     "brush_make",
-                    e.rec(
+                    builder.record(
                         *[
-                            e.p(
+                            builder.entry(
                                 name,
                                 (k.i32(BRUSH_VALUES[name]) if name in BRUSH_INTS else k.f64(BRUSH_VALUES[name])),
                             )
@@ -206,62 +208,62 @@ def module(e):
         yellow = (0.95, 0.85, 0.1)
         # Kubelka-Munk: blue, then yellow across it: green where they cross, each color alone elsewhere
         out += [
-            e.let("color", k.lib("color", "rc_model", cm("km"))),
-            e.let(
+            builder.let("color", k.lib("color", "rc_model", cm("km"))),
+            builder.let(
                 "img",
-                k.lib("tiles", "rt_new", e.n(W), e.n(H), k.f64(0), k.f64(0), k.f64(MMPP)),
+                k.lib("tiles", "rt_new", builder.number(W), builder.number(H), k.f64(0), k.f64(0), k.f64(MMPP)),
             ),
             *paint("km", "horiz", blue),
             *paint("km", "vert", yellow),
-            e.seq(
+            builder.sequence(
                 *rgb_at(32, 16),
                 k.check(k.gt(v("g"), v("r"))),
                 k.check(k.gt(v("g"), v("b"))),
             ),
-            e.seq(
+            builder.sequence(
                 *rgb_at(10, 16),
                 k.check(k.gt(v("b"), v("r"))),
                 k.check(k.gt(v("b"), v("g"))),
             ),
-            e.seq(
+            builder.sequence(
                 *rgb_at(32, 4),
                 k.check(k.gt(v("r"), v("b"))),
                 k.check(k.gt(v("g"), v("b"))),
             ),
             # bare paper is white
-            e.seq(
+            builder.sequence(
                 *rgb_at(60, 30),
-                k.check(k.gt(v("r"), e.n(0.9))),
-                k.check(k.gt(v("b"), e.n(0.9))),
+                k.check(k.gt(v("r"), builder.number(0.9))),
+                k.check(k.gt(v("b"), builder.number(0.9))),
             ),
-            k.check(k.lib("tiles", "rt_dirty", v("img"), e.n(0))),
+            k.check(k.lib("tiles", "rt_dirty", v("img"), builder.number(0))),
             # the strokes touched the one tile of a small image; on a large image, few of its many
-            k.check(k.eq(k.lib("tiles", "rt_used", v("img")), e.n(1))),
-            e.seq(
-                e.let(
+            k.check(k.eq(k.lib("tiles", "rt_used", v("img")), builder.number(1))),
+            builder.sequence(
+                builder.let(
                     "big",
                     k.lib(
                         "tiles",
                         "rt_new",
-                        e.n(4000),
-                        e.n(4000),
+                        builder.number(4000),
+                        builder.number(4000),
                         k.f64(0),
                         k.f64(0),
                         k.f64(MMPP),
                     ),
                 ),
-                k.check(k.eq(k.lib("tiles", "rt_used", v("big")), e.n(0))),
-                e.mb.set(v("img"), k.m(v("big"), "move", e.tup())),
+                k.check(k.eq(k.lib("tiles", "rt_used", v("big")), builder.number(0))),
+                builder.module_builder.set(v("img"), k.m(v("big"), "move", builder.tuple())),
                 *paint("km", "horiz", blue),
-                k.check(k.ge(k.lib("tiles", "rt_used", v("img")), e.n(1))),
-                k.check(k.lt(k.lib("tiles", "rt_used", v("img")), e.n(16))),
-                e.mb.set(
+                k.check(k.ge(k.lib("tiles", "rt_used", v("img")), builder.number(1))),
+                k.check(k.lt(k.lib("tiles", "rt_used", v("img")), builder.number(16))),
+                builder.module_builder.set(
                     v("img"),
                     k.lib(
                         "tiles",
                         "rt_new",
-                        e.n(W),
-                        e.n(H),
+                        builder.number(W),
+                        builder.number(H),
                         k.f64(0),
                         k.f64(0),
                         k.f64(MMPP),
@@ -270,70 +272,75 @@ def module(e):
                 *paint("km", "horiz", blue),
                 # a new tile is dirty whole (uploaded whole); once uploaded and cleaned, one horizontal stroke dirties
                 # a band of it: the rectangle the next upload yields spans the stroke's length but not the tile's height
-                e.let("tbuf", k.call("bytes_new", e.tup())),
-                e.seq(
-                    e.let(
+                builder.let("tbuf", k.call("bytes_new", builder.tuple())),
+                builder.sequence(
+                    builder.let(
                         "whole",
                         k.lib(
                             "tiles",
                             "rt_tile_rgba",
                             v("img"),
-                            e.n(0),
+                            builder.number(0),
                             v("color"),
                             v("tbuf"),
                         ),
                     )
                 ),
-                k.lib("tiles", "rt_clean", v("img"), e.n(0)),
+                k.lib("tiles", "rt_clean", v("img"), builder.number(0)),
                 *paint("km", "horiz", blue),
-                e.let(
+                builder.let(
                     "drect",
-                    k.lib("tiles", "rt_tile_rgba", v("img"), e.n(0), v("color"), v("tbuf")),
+                    k.lib("tiles", "rt_tile_rgba", v("img"), builder.number(0), v("color"), v("tbuf")),
                 ),
-                k.check(k.gt(k.sub(e.fld(v("drect"), "x1"), e.fld(v("drect"), "x0")), e.n(20))),
+                k.check(
+                    k.gt(k.sub(builder.field(v("drect"), "x1"), builder.field(v("drect"), "x0")), builder.number(20))
+                ),
                 k.check(
                     k.lt(
-                        k.sub(e.fld(v("drect"), "y1"), e.fld(v("drect"), "y0")),
-                        e.n(H - 1),
+                        k.sub(builder.field(v("drect"), "y1"), builder.field(v("drect"), "y0")),
+                        builder.number(H - 1),
                     )
                 ),
                 # the stroke runs at y = 8 mm, 16 px
-                k.check(k.le(e.fld(v("drect"), "y0"), e.n(16))),
-                k.check(k.ge(e.fld(v("drect"), "y1"), e.n(16))),
+                k.check(k.le(builder.field(v("drect"), "y0"), builder.number(16))),
+                k.check(k.ge(builder.field(v("drect"), "y1"), builder.number(16))),
                 *paint("km", "vert", yellow),
             ),
             # the PNG of it, row by row
-            e.let("png", k.call("bytes_new", e.tup())),
-            e.let("pw", k.lib("png", "png_begin", v("png"), e.n(W), e.n(H), k.f64(300))),
-            e.let("rowbuf", k.call("bytes_new", e.tup())),
+            builder.let("png", k.call("bytes_new", builder.tuple())),
+            builder.let("pw", k.lib("png", "png_begin", v("png"), builder.number(W), builder.number(H), k.f64(300))),
+            builder.let("rowbuf", k.call("bytes_new", builder.tuple())),
             k.for_(
                 "y",
                 0,
-                e.n(H),
+                builder.number(H),
                 "rows",
                 k.lib("tiles", "rt_rgb8_row", v("img"), v("color"), v("y"), v("rowbuf")),
-                k.check(k.eq(e.fld(v("rowbuf"), "len"), e.n(W * 3))),
+                k.check(k.eq(builder.field(v("rowbuf"), "len"), builder.number(W * 3))),
                 k.lib("png", "png_row", v("pw"), v("png"), k.bytes_str(v("rowbuf"))),
             ),
-            k.lib("png", "png_end", k.m(v("pw"), "move", e.tup()), v("png")),
-            k.check(k.eq(e.fld(v("png"), "len"), e.n(PNG_LEN))),
-            *[k.check(k.eq(png_byte(e.n(i)), e.n(b))) for i, b in enumerate([137, 80, 78, 71])],
-            *[k.check(k.eq(png_byte(e.n(8 + 8 + 13 + i)), e.n(b))) for i, b in enumerate(struct.pack(">I", IHDR_CRC))],
+            k.lib("png", "png_end", k.m(v("pw"), "move", builder.tuple()), v("png")),
+            k.check(k.eq(builder.field(v("png"), "len"), builder.number(PNG_LEN))),
+            *[k.check(k.eq(png_byte(builder.number(i)), builder.number(b))) for i, b in enumerate([137, 80, 78, 71])],
             *[
-                k.check(k.eq(png_byte(k.sub(e.fld(v("png"), "len"), e.n(4 - i))), e.n(b)))
+                k.check(k.eq(png_byte(builder.number(8 + 8 + 13 + i)), builder.number(b)))
+                for i, b in enumerate(struct.pack(">I", IHDR_CRC))
+            ],
+            *[
+                k.check(k.eq(png_byte(k.sub(builder.field(v("png"), "len"), builder.number(4 - i))), builder.number(b)))
                 for i, b in enumerate([0xAE, 0x42, 0x60, 0x82])
             ],
         ]
         # RGB: the yellow covers the blue where they cross (a fresh image, assigned over the old one)
         out += [
-            e.mb.set(
+            builder.module_builder.set(
                 v("img"),
-                k.lib("tiles", "rt_new", e.n(W), e.n(H), k.f64(0), k.f64(0), k.f64(MMPP)),
+                k.lib("tiles", "rt_new", builder.number(W), builder.number(H), k.f64(0), k.f64(0), k.f64(MMPP)),
             ),
-            e.mb.set(v("color"), k.lib("color", "rc_model", cm("rgb"))),
+            builder.module_builder.set(v("color"), k.lib("color", "rc_model", cm("rgb"))),
             *paint("rgb", "horiz", blue),
             *paint("rgb", "vert", yellow),
-            e.seq(
+            builder.sequence(
                 *rgb_at(32, 16),
                 k.check(k.gt(v("r"), v("b"))),
                 k.check(k.gt(v("g"), v("b"))),
@@ -342,7 +349,7 @@ def module(e):
         return out
 
     return wasi_test.module(
-        e,
+        builder,
         [
             ("math", math_llvm.FILE),
             ("types", editor_types.FILE),

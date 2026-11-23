@@ -20,57 +20,88 @@ DOCS = [
 ]
 
 
-def module(e):
-    mb = e.mb
+def module(builder):
+    mb = builder.module_builder
     top = [
-        e.let("js", e.import_local("js", json_js.JS_FILE)),
-        e.let("jj", e.import_local("jj", json_js.FILE)),
-        e.let("m", e.call(e.fld(e.v("js"), "new"), e.tup())),
+        builder.let("js", builder.import_local("js", json_js.JS_FILE)),
+        builder.let("jj", builder.import_local("jj", json_js.FILE)),
+        builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())),
     ]
 
     def jsf(name):
-        return e.fld(e.v("js"), name)
+        return builder.field(builder.use("js"), name)
 
     def jdef(kind, *fields):
-        return e.call(jsf(kind), e.rec(*fields))
+        return builder.call(jsf(kind), builder.record(*fields))
 
     def fn_t(params, ret):
-        return jdef("fn", e.p("params", e.tup(*params)), e.p("ret", ret))
+        return jdef("fn", builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret))
 
     string, number = jsf("string"), jsf("number")
-    top.append(e.let("log", jdef("global_fn", e.p("name", e.s("console.log")), e.p("ty", fn_t([string], jsf("void"))))))
-    top.append(e.let("str", jdef("global_fn", e.p("name", e.s("String")), e.p("ty", fn_t([number], string)))))
+    top.append(
+        builder.let(
+            "log",
+            jdef(
+                "global_fn",
+                builder.entry("name", builder.string("console.log")),
+                builder.entry("ty", fn_t([string], jsf("void"))),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "str",
+            jdef(
+                "global_fn",
+                builder.entry("name", builder.string("String")),
+                builder.entry("ty", fn_t([number], string)),
+            ),
+        )
+    )
 
     def lo(name):
-        return e.lower(e.v(name))
+        return builder.lower(builder.use(name))
 
     def s_(text):
-        return mb.as_(e.s(text), e.lower(string))
+        return mb.as_(builder.string(text), builder.lower(string))
 
     def piece(name, *args):
-        return e.p(name, e.call(e.fld(e.v("w"), name), args[0] if args else e.tup()))
+        return builder.entry(
+            name, builder.call(builder.field(builder.use("w"), name), args[0] if args else builder.tuple())
+        )
 
-    echo_body = e.seq(
-        e.let("p", e.call(e.lower(e.fld(e.v("jj"), "parser", "new")), e.v("text"))),
-        e.let("w", e.call(e.lower(e.fld(e.v("jj"), "writer", "new")), e.tup())),
-        e.ret(
-            e.mb.labeled(
+    echo_body = builder.sequence(
+        builder.let(
+            "p", builder.call(builder.lower(builder.field(builder.use("jj"), "parser", "new")), builder.use("text"))
+        ),
+        builder.let(
+            "w", builder.call(builder.lower(builder.field(builder.use("jj"), "writer", "new")), builder.tuple())
+        ),
+        builder.return_(
+            builder.module_builder.labeled(
                 "doc",
-                e.mb.loop(
-                    e.match_of(
-                        e.call(e.fld(e.v("p"), "next"), e.tup()),
+                builder.module_builder.loop(
+                    builder.match_of(
+                        builder.call(builder.field(builder.use("p"), "next"), builder.tuple()),
                         "ev",
                         None,
-                        e.p("end", e.mb.return_to("doc", e.call(e.fld(e.v("w"), "text"), e.tup()))),
-                        e.p(
+                        builder.entry(
+                            "end",
+                            builder.module_builder.return_to(
+                                "doc", builder.call(builder.field(builder.use("w"), "text"), builder.tuple())
+                            ),
+                        ),
+                        builder.entry(
                             "error",
-                            e.mb.return_to("doc", mb.operator_add(s_("json error "), e.call(lo("str"), e.v("ev")))),
+                            builder.module_builder.return_to(
+                                "doc", mb.operator_add(s_("json error "), builder.call(lo("str"), builder.use("ev")))
+                            ),
                         ),
                         piece("null"),
-                        piece("bool", e.v("ev")),
-                        piece("number", e.v("ev")),
-                        piece("string", e.v("ev")),
-                        piece("key", e.v("ev")),
+                        piece("bool", builder.use("ev")),
+                        piece("number", builder.use("ev")),
+                        piece("string", builder.use("ev")),
+                        piece("key", builder.use("ev")),
                         piece("object_begin"),
                         piece("object_end"),
                         piece("array_begin"),
@@ -81,38 +112,62 @@ def module(e):
         ),
     )
     top.append(
-        e.let(
+        builder.let(
             "echo",
             jdef(
                 "func_declare",
-                e.p("name", e.s("echo")),
-                e.p("params", e.tup(e.s("text"))),
-                e.p("ty", fn_t([string], string)),
+                builder.entry("name", builder.string("echo")),
+                builder.entry("params", builder.tuple(builder.string("text"))),
+                builder.entry("ty", fn_t([string], string)),
             ),
         )
     )
-    top.append(e.let("echo", jdef("func_impl", e.p("dep", e.v("echo")), e.p("body", e.stage(echo_body)))))
-    staged = [e.call(lo("log"), e.call(lo("echo"), s_(doc))) for doc in DOCS]
-    staged += [
-        e.let("w2", e.call(e.lower(e.fld(e.v("jj"), "writer", "new")), e.tup())),
-        e.call(e.fld(e.v("w2"), "array_begin"), e.tup()),
-        e.call(e.fld(e.v("w2"), "int"), mb.as_(e.n(42), e.lower(number))),
-        e.call(e.fld(e.v("w2"), "int"), mb.as_(e.n(-0.5), e.lower(number))),
-        # 2^53 + 1, summed at run time (a literal is a double: it cannot hold the value)
-        e.let("big", mb.as_(e.n(9007199254740992), e.lower(jsf("bigint")))),
-        e.call(e.fld(e.v("w2"), "bigint"), mb.operator_add(e.v("big"), mb.as_(e.n(1), e.lower(jsf("bigint"))))),
-        e.call(e.fld(e.v("w2"), "array_end"), e.tup()),
-        e.call(lo("log"), e.call(e.fld(e.v("w2"), "text"), e.tup())),
-    ]
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*staged)))))
-    top.append(e.let("out", tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))))))
     top.append(
-        e.ret(
-            e.call(
+        builder.let(
+            "echo",
+            jdef(
+                "func_impl", builder.entry("dep", builder.use("echo")), builder.entry("body", builder.stage(echo_body))
+            ),
+        )
+    )
+    staged = [builder.call(lo("log"), builder.call(lo("echo"), s_(doc))) for doc in DOCS]
+    staged += [
+        builder.let(
+            "w2", builder.call(builder.lower(builder.field(builder.use("jj"), "writer", "new")), builder.tuple())
+        ),
+        builder.call(builder.field(builder.use("w2"), "array_begin"), builder.tuple()),
+        builder.call(builder.field(builder.use("w2"), "int"), mb.as_(builder.number(42), builder.lower(number))),
+        builder.call(builder.field(builder.use("w2"), "int"), mb.as_(builder.number(-0.5), builder.lower(number))),
+        # 2^53 + 1, summed at run time (a literal is a double: it cannot hold the value)
+        builder.let("big", mb.as_(builder.number(9007199254740992), builder.lower(jsf("bigint")))),
+        builder.call(
+            builder.field(builder.use("w2"), "bigint"),
+            mb.operator_add(builder.use("big"), mb.as_(builder.number(1), builder.lower(jsf("bigint")))),
+        ),
+        builder.call(builder.field(builder.use("w2"), "array_end"), builder.tuple()),
+        builder.call(lo("log"), builder.call(builder.field(builder.use("w2"), "text"), builder.tuple())),
+    ]
+    top.append(
+        tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*staged))))
+    )
+    top.append(
+        builder.let(
+            "out",
+            tm.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                ),
+            ),
+        )
+    )
+    top.append(
+        builder.return_(
+            builder.call(
                 mb.builtin("app"),
-                e.rec(
-                    e.p("executor", e.opt_some(mb.types_string(), e.s("node"))),
-                    e.p("bytes", e.call(mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+                builder.record(
+                    builder.entry("executor", builder.option_some(mb.types_string(), builder.string("node"))),
+                    builder.entry("bytes", builder.call(mb.eval_str_utf8(), builder.field(builder.use("out"), "js"))),
                 ),
             )
         )

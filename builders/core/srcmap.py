@@ -21,351 +21,401 @@ those indices back into locations.
 Frame indices are stable once handed out, so a target may intern as it emits and render at the end.
 """
 
-from ..eco_mb import p
-from ..target_mb import a, def_obj, in_, method, mk, push
+from ..eco_mb import entry
+from ..target_mb import argument, define_object, inner_field, method, construct, push
 
 FILE = "srcmap.atz"
 
 VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 
-def _int_list(e):
-    return e.list_type(e.mb.types_int())
+def _int_list(builder):
+    return builder.list_type(builder.module_builder.types_int())
 
 
-def _opt_int(e):
-    return e.call(e.mb.types_option(), e.mb.types_int())
+def _opt_int(builder):
+    return builder.call(builder.module_builder.types_option(), builder.module_builder.types_int())
 
 
-def _int_map(e):
-    return e.map_type(e.mb.types_string(), e.mb.types_int_box())
+def _int_map(builder):
+    return builder.map_type(builder.module_builder.types_string(), builder.module_builder.types_int_box())
 
 
-def _table_t(e):
-    return e.fld(e.v("table"), "type")
+def _table_t(builder):
+    return builder.field(builder.use("table"), "type")
 
 
-def _cell(e, name, value):
-    return e.let(name, e.rec(p("v", value)))
+def _cell(builder, name, value):
+    return builder.let(name, builder.record(entry("v", value)))
 
 
-def _cv(e, name):
-    return e.fld(e.v(name), "v")
+def _cv(builder, name):
+    return builder.field(builder.use(name), "v")
 
 
-def _get_int(e, map_, key):
-    return e.mb.as_(e.call_m(map_, "get", key), e.mb.types_int())
+def _get_int(builder, map_, key):
+    return builder.module_builder.as_(builder.call_method(map_, "get", key), builder.module_builder.types_int())
 
 
-def _put(e, map_, key, value):
-    return e.call_m(map_, "put", e.tup(key, value))
+def _put(builder, map_, key, value):
+    return builder.call_method(map_, "put", builder.tuple(key, value))
 
 
-def _or_null(e, v):
+def _or_null(builder, v):
     """An optional integer as JSON: its value, or `null`."""
-    return e.if_else(e.fld(v, "is_some"), e.to_str(e.fld(v, "value")), e.dstr("null"))
+    return builder.if_else(
+        builder.field(v, "is_some"), builder.to_string(builder.field(v, "value")), builder.string_constant("null")
+    )
 
 
-def _or_dash(e, v):
+def _or_dash(builder, v):
     """An optional integer in an interning key: its value, or `-`."""
-    return e.if_else(e.fld(v, "is_some"), e.to_str(e.fld(v, "value")), e.dstr("-"))
+    return builder.if_else(
+        builder.field(v, "is_some"), builder.to_string(builder.field(v, "value")), builder.string_constant("-")
+    )
 
 
-def _index_body(e):
-    loc_t = e.types_loc()
-    return e.seq(
+def _index_body(builder):
+    loc_t = builder.types_loc()
+    return builder.sequence(
         # The chain innermost first, then folded from its root so each frame's parent is interned before it.
-        e.let("chain", e.list_new(loc_t)),
-        _cell(e, "cur", e.opt_some(loc_t, e.v("arg"))),
-        e.mb.labeled(
+        builder.let("chain", builder.list_new(loc_t)),
+        _cell(builder, "cur", builder.option_some(loc_t, builder.use("arg"))),
+        builder.module_builder.labeled(
             "walk",
-            e.mb.loop(
-                e.seq(
-                    e.if_only(
-                        e.not_(e.fld(_cv(e, "cur"), "is_some")),
-                        e.mb.return_label("walk"),
+            builder.module_builder.loop(
+                builder.sequence(
+                    builder.if_only(
+                        builder.not_(builder.field(_cv(builder, "cur"), "is_some")),
+                        builder.module_builder.return_label("walk"),
                     ),
-                    push(e, e.v("chain"), e.fld(_cv(e, "cur"), "value")),
-                    e.mb.set(_cv(e, "cur"), e.fld(_cv(e, "cur"), "value", "site")),
+                    push(builder, builder.use("chain"), builder.field(_cv(builder, "cur"), "value")),
+                    builder.module_builder.set(
+                        _cv(builder, "cur"), builder.field(_cv(builder, "cur"), "value", "site")
+                    ),
                 )
             ),
         ),
-        _cell(e, "parent", e.opt_none(e.mb.types_int())),
-        _cell(e, "j", e.mb.operator_sub(e.fld(e.v("chain"), "len"), e.int_of(1))),
-        e.mb.labeled(
+        _cell(builder, "parent", builder.option_none(builder.module_builder.types_int())),
+        _cell(
+            builder,
+            "j",
+            builder.module_builder.operator_sub(builder.field(builder.use("chain"), "len"), builder.int_of(1)),
+        ),
+        builder.module_builder.labeled(
             "fold",
-            e.mb.loop(
-                e.seq(
-                    e.if_only(
-                        e.mb.operator_lt(_cv(e, "j"), e.int_of(0)),
-                        e.mb.return_label("fold"),
+            builder.module_builder.loop(
+                builder.sequence(
+                    builder.if_only(
+                        builder.module_builder.operator_lt(_cv(builder, "j"), builder.int_of(0)),
+                        builder.module_builder.return_label("fold"),
                     ),
-                    e.let("l", e.call_m(e.v("chain"), "get", _cv(e, "j"))),
-                    e.let(
+                    builder.let("l", builder.call_method(builder.use("chain"), "get", _cv(builder, "j"))),
+                    builder.let(
                         "src",
-                        e.call_m(e.fld(e.v("l"), "source", "value"), "wrap", e.mb.types_int()),
+                        builder.call_method(
+                            builder.field(builder.use("l"), "source", "value"),
+                            "wrap",
+                            builder.module_builder.types_int(),
+                        ),
                     ),
-                    e.let(
+                    builder.let(
                         "ex",
-                        e.if_else(
-                            e.fld(e.v("l"), "expr", "is_some"),
-                            e.opt_some(
-                                e.mb.types_int(),
-                                e.call_m(
-                                    e.fld(e.v("l"), "expr", "value"),
+                        builder.if_else(
+                            builder.field(builder.use("l"), "expr", "is_some"),
+                            builder.option_some(
+                                builder.module_builder.types_int(),
+                                builder.call_method(
+                                    builder.field(builder.use("l"), "expr", "value"),
                                     "wrap",
-                                    e.mb.types_int(),
+                                    builder.module_builder.types_int(),
                                 ),
                             ),
-                            e.opt_none(e.mb.types_int()),
+                            builder.option_none(builder.module_builder.types_int()),
                         ),
                     ),
-                    e.let(
+                    builder.let(
                         "key",
-                        e.cat(
-                            e.to_str(e.v("src")),
-                            e.s(":"),
-                            _or_dash(e, e.v("ex")),
-                            e.s(":"),
-                            _or_dash(e, _cv(e, "parent")),
+                        builder.concatenate(
+                            builder.to_string(builder.use("src")),
+                            builder.string(":"),
+                            _or_dash(builder, builder.use("ex")),
+                            builder.string(":"),
+                            _or_dash(builder, _cv(builder, "parent")),
                         ),
                     ),
-                    e.if_else(
-                        e.call_m(in_(e, "keys"), "has", e.v("key")),
-                        e.mb.set(
-                            _cv(e, "parent"),
-                            e.opt_some(
-                                e.mb.types_int(),
-                                _get_int(e, in_(e, "keys"), e.v("key")),
+                    builder.if_else(
+                        builder.call_method(inner_field(builder, "keys"), "has", builder.use("key")),
+                        builder.module_builder.set(
+                            _cv(builder, "parent"),
+                            builder.option_some(
+                                builder.module_builder.types_int(),
+                                _get_int(builder, inner_field(builder, "keys"), builder.use("key")),
                             ),
                         ),
-                        e.seq(
-                            e.let("idx", e.fld(in_(e, "f_source"), "len")),
-                            push(e, in_(e, "f_source"), e.v("src")),
-                            push(e, in_(e, "f_expr"), e.v("ex")),
-                            push(e, in_(e, "f_parent"), _cv(e, "parent")),
-                            _put(e, in_(e, "keys"), e.v("key"), e.v("idx")),
-                            e.mb.set(
-                                _cv(e, "parent"),
-                                e.opt_some(e.mb.types_int(), e.v("idx")),
+                        builder.sequence(
+                            builder.let("idx", builder.field(inner_field(builder, "f_source"), "len")),
+                            push(builder, inner_field(builder, "f_source"), builder.use("src")),
+                            push(builder, inner_field(builder, "f_expr"), builder.use("ex")),
+                            push(builder, inner_field(builder, "f_parent"), _cv(builder, "parent")),
+                            _put(builder, inner_field(builder, "keys"), builder.use("key"), builder.use("idx")),
+                            builder.module_builder.set(
+                                _cv(builder, "parent"),
+                                builder.option_some(builder.module_builder.types_int(), builder.use("idx")),
                             ),
-                            e.let("sk", e.to_str(e.v("src"))),
-                            e.if_only(
-                                e.not_(e.call_m(in_(e, "seen"), "has", e.v("sk"))),
-                                e.seq(
-                                    push(e, in_(e, "sources"), e.v("src")),
-                                    _put(e, in_(e, "seen"), e.v("sk"), e.int_of(0)),
+                            builder.let("sk", builder.to_string(builder.use("src"))),
+                            builder.if_only(
+                                builder.not_(
+                                    builder.call_method(inner_field(builder, "seen"), "has", builder.use("sk"))
+                                ),
+                                builder.sequence(
+                                    push(builder, inner_field(builder, "sources"), builder.use("src")),
+                                    _put(builder, inner_field(builder, "seen"), builder.use("sk"), builder.int_of(0)),
                                 ),
                             ),
                         ),
                     ),
-                    e.mb.set(_cv(e, "j"), e.mb.operator_sub(_cv(e, "j"), e.int_of(1))),
+                    builder.module_builder.set(
+                        _cv(builder, "j"), builder.module_builder.operator_sub(_cv(builder, "j"), builder.int_of(1))
+                    ),
                 )
             ),
         ),
         # a chain has at least one link: its innermost frame was interned
-        e.ret(e.fld(_cv(e, "parent"), "value")),
+        builder.return_(builder.field(_cv(builder, "parent"), "value")),
     )
 
 
-def _render_body(e):
-    return e.seq(
-        e.let("parts", e.list_new(e.mb.types_string())),
-        _cell(e, "i", e.int_of(0)),
-        e.foreach(
-            in_(e, "f_source"),
+def _render_body(builder):
+    return builder.sequence(
+        builder.let("parts", builder.list_new(builder.module_builder.types_string())),
+        _cell(builder, "i", builder.int_of(0)),
+        builder.foreach(
+            inner_field(builder, "f_source"),
             "s",
-            e.seq(
-                e.let("ex", e.call_m(in_(e, "f_expr"), "get", _cv(e, "i"))),
-                e.let("par", e.call_m(in_(e, "f_parent"), "get", _cv(e, "i"))),
+            builder.sequence(
+                builder.let("ex", builder.call_method(inner_field(builder, "f_expr"), "get", _cv(builder, "i"))),
+                builder.let("par", builder.call_method(inner_field(builder, "f_parent"), "get", _cv(builder, "i"))),
                 push(
-                    e,
-                    e.v("parts"),
-                    e.cat(
-                        e.s('{"source":'),
-                        e.to_str(e.v("s")),
-                        e.s(',"expr":'),
-                        _or_null(e, e.v("ex")),
-                        e.s(',"parent":'),
-                        _or_null(e, e.v("par")),
-                        e.s("}"),
+                    builder,
+                    builder.use("parts"),
+                    builder.concatenate(
+                        builder.string('{"source":'),
+                        builder.to_string(builder.use("s")),
+                        builder.string(',"expr":'),
+                        _or_null(builder, builder.use("ex")),
+                        builder.string(',"parent":'),
+                        _or_null(builder, builder.use("par")),
+                        builder.string("}"),
                     ),
                 ),
-                e.incr(_cv(e, "i")),
+                builder.increment(_cv(builder, "i")),
             ),
         ),
-        e.let("srcs", e.list_new(e.mb.types_string())),
-        e.foreach(in_(e, "sources"), "s", push(e, e.v("srcs"), e.to_str(e.v("s")))),
-        e.ret(
-            e.cat(
-                e.s('{"sources":['),
-                e.join(e.v("srcs"), ","),
-                e.s('],"frames":['),
-                e.join(e.v("parts"), ","),
-                e.s("]}\n"),
+        builder.let("srcs", builder.list_new(builder.module_builder.types_string())),
+        builder.foreach(
+            inner_field(builder, "sources"),
+            "s",
+            push(builder, builder.use("srcs"), builder.to_string(builder.use("s"))),
+        ),
+        builder.return_(
+            builder.concatenate(
+                builder.string('{"sources":['),
+                builder.join(builder.use("srcs"), ","),
+                builder.string('],"frames":['),
+                builder.join(builder.use("parts"), ","),
+                builder.string("]}\n"),
             )
         ),
     )
 
 
-def _vlq_body(e):
+def _vlq_body(builder):
     """The base64 VLQ of the integer `arg` (a source map segment field)."""
-    return e.seq(
-        e.let("b64", e.list_new(e.mb.types_string(), *[e.s(c) for c in VLQ_ALPHABET])),
+    return builder.sequence(
+        builder.let(
+            "b64", builder.list_new(builder.module_builder.types_string(), *[builder.string(c) for c in VLQ_ALPHABET])
+        ),
         _cell(
-            e,
+            builder,
             "v",
-            e.if_else(
-                e.mb.operator_lt(e.v("arg"), e.int_of(0)),
-                e.mb.operator_or(
-                    e.mb.operator_shl(e.mb.operator_neg(e.v("arg")), e.int_of(1)),
-                    e.int_of(1),
+            builder.if_else(
+                builder.module_builder.operator_lt(builder.use("arg"), builder.int_of(0)),
+                builder.module_builder.operator_or(
+                    builder.module_builder.operator_shl(
+                        builder.module_builder.operator_neg(builder.use("arg")), builder.int_of(1)
+                    ),
+                    builder.int_of(1),
                 ),
-                e.mb.operator_shl(e.v("arg"), e.int_of(1)),
+                builder.module_builder.operator_shl(builder.use("arg"), builder.int_of(1)),
             ),
         ),
-        _cell(e, "out", e.dstr("")),
-        e.mb.labeled(
+        _cell(builder, "out", builder.string_constant("")),
+        builder.module_builder.labeled(
             "digits",
-            e.mb.loop(
-                e.seq(
-                    e.let("digit", e.mb.operator_and(_cv(e, "v"), e.int_of(31))),
-                    e.mb.set(_cv(e, "v"), e.mb.operator_ushr(_cv(e, "v"), e.int_of(5))),
-                    e.let(
+            builder.module_builder.loop(
+                builder.sequence(
+                    builder.let("digit", builder.module_builder.operator_and(_cv(builder, "v"), builder.int_of(31))),
+                    builder.module_builder.set(
+                        _cv(builder, "v"), builder.module_builder.operator_ushr(_cv(builder, "v"), builder.int_of(5))
+                    ),
+                    builder.let(
                         "d",
-                        e.if_else(
-                            e.mb.operator_gt(_cv(e, "v"), e.int_of(0)),
-                            e.mb.operator_or(e.v("digit"), e.int_of(32)),
-                            e.v("digit"),
+                        builder.if_else(
+                            builder.module_builder.operator_gt(_cv(builder, "v"), builder.int_of(0)),
+                            builder.module_builder.operator_or(builder.use("digit"), builder.int_of(32)),
+                            builder.use("digit"),
                         ),
                     ),
-                    e.mb.set(_cv(e, "out"), e.cat(_cv(e, "out"), e.call_m(e.v("b64"), "get", e.v("d")))),
-                    e.if_only(e.eq(_cv(e, "v"), e.int_of(0)), e.mb.return_label("digits")),
+                    builder.module_builder.set(
+                        _cv(builder, "out"),
+                        builder.concatenate(
+                            _cv(builder, "out"), builder.call_method(builder.use("b64"), "get", builder.use("d"))
+                        ),
+                    ),
+                    builder.if_only(
+                        builder.equal(_cv(builder, "v"), builder.int_of(0)),
+                        builder.module_builder.return_label("digits"),
+                    ),
                 )
             ),
         ),
-        e.ret(_cv(e, "out")),
+        builder.return_(_cv(builder, "out")),
     )
 
 
-def _map_body(e):
+def _map_body(builder):
     """Source map v3 over one source, the sidecar: the fields of a segment are deltas from the previous segment's, and
     only the original line (the frame) moves."""
-    return e.seq(
-        e.let("segs", e.list_new(e.mb.types_string())),
-        _cell(e, "prev", e.int_of(0)),
-        e.foreach(
-            a(e, "lines"),
+    return builder.sequence(
+        builder.let("segs", builder.list_new(builder.module_builder.types_string())),
+        _cell(builder, "prev", builder.int_of(0)),
+        builder.foreach(
+            argument(builder, "lines"),
             "fo",
-            e.if_else(
-                e.fld(e.v("fo"), "is_some"),
-                e.seq(
+            builder.if_else(
+                builder.field(builder.use("fo"), "is_some"),
+                builder.sequence(
                     push(
-                        e,
-                        e.v("segs"),
-                        e.cat(
-                            e.s("AA"),
-                            e.call(
-                                e.lower_v("vlq"),
-                                e.mb.operator_sub(e.fld(e.v("fo"), "value"), _cv(e, "prev")),
+                        builder,
+                        builder.use("segs"),
+                        builder.concatenate(
+                            builder.string("AA"),
+                            builder.call(
+                                builder.lower_use("vlq"),
+                                builder.module_builder.operator_sub(
+                                    builder.field(builder.use("fo"), "value"), _cv(builder, "prev")
+                                ),
                             ),
-                            e.s("A"),
+                            builder.string("A"),
                         ),
                     ),
-                    e.mb.set(_cv(e, "prev"), e.fld(e.v("fo"), "value")),
+                    builder.module_builder.set(_cv(builder, "prev"), builder.field(builder.use("fo"), "value")),
                 ),
-                push(e, e.v("segs"), e.dstr("")),
+                push(builder, builder.use("segs"), builder.string_constant("")),
             ),
         ),
-        e.ret(
-            e.cat(
-                e.s('{"version":3,"sources":['),
-                e.call(e.eval_builtin("str_to_json"), a(e, "frames")),
-                e.s('],"names":[],"mappings":"'),
-                e.join(e.v("segs"), ";"),
-                e.s('"}\n'),
+        builder.return_(
+            builder.concatenate(
+                builder.string('{"version":3,"sources":['),
+                builder.call(builder.eval_builtin("str_to_json"), argument(builder, "frames")),
+                builder.string('],"names":[],"mappings":"'),
+                builder.join(builder.use("segs"), ";"),
+                builder.string('"}\n'),
             )
         ),
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    def_obj(
-        e,
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    define_object(
+        builder,
         top,
         "table",
         "source map frame table",
-        e.rec(
-            p("sources", _int_list(e)),
-            p("seen", _int_map(e)),
-            p("f_source", _int_list(e)),
-            p("f_expr", e.list_type(_opt_int(e))),
-            p("f_parent", e.list_type(_opt_int(e))),
-            p("keys", _int_map(e)),
+        builder.record(
+            entry("sources", _int_list(builder)),
+            entry("seen", _int_map(builder)),
+            entry("f_source", _int_list(builder)),
+            entry("f_expr", builder.list_type(_opt_int(builder))),
+            entry("f_parent", builder.list_type(_opt_int(builder))),
+            entry("keys", _int_map(builder)),
         ),
     )
-    method(e, top, "table", "index", e.types_loc(), e.mb.types_int(), _index_body(e))
     method(
-        e,
+        builder, top, "table", "index", builder.types_loc(), builder.module_builder.types_int(), _index_body(builder)
+    )
+    method(
+        builder,
         top,
         "table",
         "count",
-        e.tup(),
-        e.mb.types_int(),
-        e.fld(in_(e, "f_source"), "len"),
+        builder.tuple(),
+        builder.module_builder.types_int(),
+        builder.field(inner_field(builder, "f_source"), "len"),
     )
-    method(e, top, "table", "render", e.tup(), e.mb.types_string(), _render_body(e))
-    top.append(e.let("vlq_b", e.def_func(e.v("d"), "srcmap.vlq")))
-    top.append(e.let("vlq", e.fld(e.v("vlq_b"), "func")))
+    method(
+        builder, top, "table", "render", builder.tuple(), builder.module_builder.types_string(), _render_body(builder)
+    )
+    top.append(builder.let("vlq_b", builder.define_function(builder.use("d"), "srcmap.vlq")))
+    top.append(builder.let("vlq", builder.field(builder.use("vlq_b"), "func")))
     top.append(
-        e.func_impl(
-            e.v("vlq_b"),
-            e.mb.types_int(),
-            e.option_type_some(e.mb.types_string()),
-            e.mb.opt_none_type(),
-            e.stage(_vlq_body(e)),
+        builder.function_implementation(
+            builder.use("vlq_b"),
+            builder.module_builder.types_int(),
+            builder.option_type_some(builder.module_builder.types_string()),
+            builder.module_builder.option_none_type(),
+            builder.stage(_vlq_body(builder)),
         )
     )
     method(
-        e,
+        builder,
         top,
         "table",
         "map",
-        e.rec(p("frames", e.mb.types_string()), p("lines", e.list_type(_opt_int(e)))),
-        e.mb.types_string(),
-        _map_body(e),
+        builder.record(
+            entry("frames", builder.module_builder.types_string()), entry("lines", builder.list_type(_opt_int(builder)))
+        ),
+        builder.module_builder.types_string(),
+        _map_body(builder),
     )
-    top.append(e.let("new_b", e.def_func(e.v("d"), "srcmap.new")))
+    top.append(builder.let("new_b", builder.define_function(builder.use("d"), "srcmap.new")))
     top.append(
-        e.func_impl(
-            e.v("new_b"),
-            e.tup(),
-            e.option_type_some(_table_t(e)),
-            e.mb.opt_none_type(),
-            e.stage(
-                mk(
-                    e,
+        builder.function_implementation(
+            builder.use("new_b"),
+            builder.tuple(),
+            builder.option_type_some(_table_t(builder)),
+            builder.module_builder.option_none_type(),
+            builder.stage(
+                construct(
+                    builder,
                     "table",
-                    p("sources", e.list_new(e.mb.types_int())),
-                    p("seen", e.map_new(e.mb.types_string(), e.mb.types_int_box())),
-                    p("f_source", e.list_new(e.mb.types_int())),
-                    p("f_expr", e.list_new(_opt_int(e))),
-                    p("f_parent", e.list_new(_opt_int(e))),
-                    p("keys", e.map_new(e.mb.types_string(), e.mb.types_int_box())),
+                    entry("sources", builder.list_new(builder.module_builder.types_int())),
+                    entry(
+                        "seen",
+                        builder.map_new(builder.module_builder.types_string(), builder.module_builder.types_int_box()),
+                    ),
+                    entry("f_source", builder.list_new(builder.module_builder.types_int())),
+                    entry("f_expr", builder.list_new(_opt_int(builder))),
+                    entry("f_parent", builder.list_new(_opt_int(builder))),
+                    entry(
+                        "keys",
+                        builder.map_new(builder.module_builder.types_string(), builder.module_builder.types_int_box()),
+                    ),
                 )
             ),
         )
     )
-    top.append(e.finish(e.v("d")))
+    top.append(builder.finish(builder.use("d")))
     top.append(
-        e.ret(
-            e.rec(
-                p("table_t", _table_t(e)),
-                p("new", e.fld(e.v("new_b"), "func")),
-                p("vlq", e.v("vlq")),
+        builder.return_(
+            builder.record(
+                entry("table_t", _table_t(builder)),
+                entry("new", builder.field(builder.use("new_b"), "func")),
+                entry("vlq", builder.use("vlq")),
             )
         )
     )

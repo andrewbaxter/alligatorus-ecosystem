@@ -6,22 +6,22 @@ its drop destroys nothing); each exits with its number of failed checks.
 
 from .. import target_mb as tm
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..memory import destructor
-from ..target_mb import lib_func_dep, conv
+from ..target_mb import library_function_dependency, convert
 from . import iface
 from ..llvm.app import AppTest
 
 CELLS = ["counter_cell", "a_cell", "b_cell"]
 
 
-def module(e):
-    app = AppTest(e)
+def module(builder):
+    app = AppTest(builder)
     lib = app.lib_v()
     app.prim("void")
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     app.fn_type("unary_t", ["t_pv"], "t_void")
     app.fn_type("binary_t", ["t_pv", "t_i32"], "t_void")
     app.fn_type("getter_t", ["t_pv"], "t_i32")
@@ -33,90 +33,98 @@ def module(e):
 
     # The dependencies' bodies lower the top's values.
     def cell(ptr):
-        return tm.ptr_at(e, conv(e, lo("ptr_cast"), ptr, lo("t_pi32")), e.n(0))
+        return tm.pointer_at(builder, convert(builder, lo("ptr_cast"), ptr, lo("t_pi32")), builder.number(0))
 
     def block(name):
         """The static block `name` as a `ptr(void)`."""
-        blk = e.call(lo(name), e.tup())
-        return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
+        blk = builder.call(lo(name), builder.tuple())
+        return convert(builder, lo("ptr_cast"), blk, lo("t_pv"))
 
     def dep(name, params, ty_, body_):
-        lib_func_dep(e, top, app.lib, name, params, e.v(ty_), e.seq(*body_))
+        library_function_dependency(builder, top, app.lib, name, params, builder.use(ty_), builder.sequence(*body_))
 
     counter = cell(block("counter_cell"))
     dep(
         "a_destroy",
         ["v"],
         "unary_t",
-        [e.mb.set(counter, e.mb.operator_add(counter, e.n(1)))],
+        [builder.module_builder.set(counter, builder.module_builder.operator_add(counter, builder.number(1)))],
     )
     dep(
         "b_destroy",
         ["v"],
         "unary_t",
-        [e.mb.set(counter, e.mb.operator_add(counter, e.n(10)))],
+        [builder.module_builder.set(counter, builder.module_builder.operator_add(counter, builder.number(10)))],
     )
     dep(
         "a_inc",
         ["v", "n"],
         "binary_t",
-        [e.mb.set(cell(e.v("v")), e.mb.operator_add(cell(e.v("v")), e.v("n")))],
+        [
+            builder.module_builder.set(
+                cell(builder.use("v")), builder.module_builder.operator_add(cell(builder.use("v")), builder.use("n"))
+            )
+        ],
     )
     dep(
         "b_inc",
         ["v", "n"],
         "binary_t",
-        [e.mb.set(cell(e.v("v")), e.mb.operator_mul(cell(e.v("v")), e.v("n")))],
+        [
+            builder.module_builder.set(
+                cell(builder.use("v")), builder.module_builder.operator_mul(cell(builder.use("v")), builder.use("n"))
+            )
+        ],
     )
-    dep("a_get", ["v"], "getter_t", [e.ret(cell(e.v("v")))])
+    dep("a_get", ["v"], "getter_t", [builder.return_(cell(builder.use("v")))])
 
     # The owned types and the interface, declared in the top too (a const function's result is a value of the
     # context it ran in, one stage in, so each composition step is a stage of its own).
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    top.append(e.let("iface", e.import_local("iface", iface.FILE)))
+    top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    top.append(builder.let("iface", builder.import_local("iface", iface.FILE)))
     for name, destroy in [("a", "a_destroy"), ("b", "b_destroy")]:
         top.append(
-            e.let(
+            builder.let(
                 name + "_r",
-                e.call(
-                    e.fld(e.v("destructor"), "type"),
-                    e.rec(
-                        p("under", e.v("t_pv")),
-                        p(
+                builder.call(
+                    builder.field(builder.use("destructor"), "type"),
+                    builder.record(
+                        entry("under", builder.use("t_pv")),
+                        entry(
                             "destroy",
-                            e.stage(e.call(e.lower(e.v(destroy)), e.v("self"))),
+                            builder.stage(builder.call(builder.lower(builder.use(destroy)), builder.use("self"))),
                         ),
                     ),
                 ),
             )
         )
-        top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
-        top.append(e.let(name + "_own", e.fld(e.v(name + "_r"), "own")))
+        top.append(builder.let(name + "_t", builder.field(builder.use(name + "_r"), "type")))
+        top.append(builder.let(name + "_own", builder.field(builder.use(name + "_r"), "own")))
     top.append(
-        e.let(
+        builder.let(
             "counter",
-            e.call(
-                e.fld(e.v("iface"), "declare"),
-                e.rec(
-                    p(
+            builder.call(
+                builder.field(builder.use("iface"), "declare"),
+                builder.record(
+                    entry(
                         "methods",
                         # `get` is keyed by the integer 0: a method's key is any constkey
-                        e.mb.record(
+                        builder.module_builder.record(
                             [
                                 (
-                                    e.s("inc"),
-                                    e.rec(
-                                        p("arg", e.v("t_i32")),
-                                        p("ret", e.v("t_void")),
-                                        p("self", e.s("mut")),
+                                    builder.string("inc"),
+                                    builder.record(
+                                        entry("arg", builder.use("t_i32")),
+                                        entry("ret", builder.use("t_void")),
+                                        entry("self", builder.string("mut")),
                                     ),
                                 ),
                                 (
-                                    e.n(0),
-                                    e.rec(
-                                        p("arg", e.v("t_void")),
-                                        p("ret", e.v("t_i32")),
-                                        p("self", e.s("shared")),
+                                    builder.number(0),
+                                    builder.record(
+                                        entry("arg", builder.use("t_void")),
+                                        entry("ret", builder.use("t_i32")),
+                                        entry("self", builder.string("shared")),
                                     ),
                                 ),
                             ]
@@ -126,7 +134,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("counter_t", e.fld(e.v("counter"), "type")))
+    top.append(builder.let("counter_t", builder.field(builder.use("counter"), "type")))
 
     # The implementations, one stage in: over the declaration's constants; `c` over the plain pointer type.
     for name, selft, inc in [
@@ -135,17 +143,22 @@ def module(e):
         ("c", "t_pv", "a_inc"),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name + "_up",
-                e.fld(
-                    e.call(
-                        e.fld(e.v("iface"), "impl"),
-                        e.rec(
-                            p("iface", e.v("counter_t")),
-                            p("self", e.v(selft)),
-                            p(
+                builder.field(
+                    builder.call(
+                        builder.field(builder.use("iface"), "impl"),
+                        builder.record(
+                            entry("iface", builder.use("counter_t")),
+                            entry("self", builder.use(selft)),
+                            entry(
                                 "methods",
-                                e.mb.record([(e.s("inc"), e.v(inc)), (e.n(0), e.v("a_get"))]),
+                                builder.module_builder.record(
+                                    [
+                                        (builder.string("inc"), builder.use(inc)),
+                                        (builder.number(0), builder.use("a_get")),
+                                    ]
+                                ),
                             ),
                         ),
                     ),
@@ -155,46 +168,54 @@ def module(e):
         )
 
     def bcell(name):
-        return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
+        return tm.pointer_at(
+            builder,
+            convert(builder, lo("ptr_cast"), builder.call(lo(name), builder.tuple()), lo("t_pi32")),
+            builder.number(0),
+        )
 
     def method(v, key, *args):
         """The method `key` (a name, or a key expression) of `v` called over `args`."""
-        member = e.fld(e.v(v), key) if isinstance(key, str) else e.mb.field(e.v(v), key)
-        return e.call(member, args[0] if len(args) == 1 else e.tup(*args))
+        member = (
+            builder.field(builder.use(v), key)
+            if isinstance(key, str)
+            else builder.module_builder.field(builder.use(v), key)
+        )
+        return builder.call(member, args[0] if len(args) == 1 else builder.tuple(*args))
 
     return app.finish(
         [
-            e.mb.set(bcell("counter_cell"), e.n(0)),
-            e.mb.set(bcell("a_cell"), e.n(0)),
-            e.mb.set(bcell("b_cell"), e.n(1)),
-            e.seq(
-                e.let(
+            builder.module_builder.set(bcell("counter_cell"), builder.number(0)),
+            builder.module_builder.set(bcell("a_cell"), builder.number(0)),
+            builder.module_builder.set(bcell("b_cell"), builder.number(1)),
+            builder.sequence(
+                builder.let(
                     "a",
-                    e.mb.as_(block("a_cell"), lo("a_own")),
+                    builder.module_builder.as_(block("a_cell"), lo("a_own")),
                 ),
-                e.let(
+                builder.let(
                     "b",
-                    e.mb.as_(block("b_cell"), lo("b_own")),
+                    builder.module_builder.as_(block("b_cell"), lo("b_own")),
                 ),
-                e.let("x", e.call(lo("a_up"), e.v("a"))),
-                e.let("y", e.call(lo("b_up"), e.v("b"))),
-                method("x", "inc", e.n(5)),
-                method("y", "inc", e.n(5)),
-                method("y", "inc", e.n(3)),
-                check(e.eq(method("x", e.n(0), e.tup()), e.n(5))),
-                check(e.eq(method("y", e.n(0), e.tup()), e.n(15))),
+                builder.let("x", builder.call(lo("a_up"), builder.use("a"))),
+                builder.let("y", builder.call(lo("b_up"), builder.use("b"))),
+                method("x", "inc", builder.number(5)),
+                method("y", "inc", builder.number(5)),
+                method("y", "inc", builder.number(3)),
+                check(builder.equal(method("x", builder.number(0), builder.tuple()), builder.number(5))),
+                check(builder.equal(method("y", builder.number(0), builder.tuple()), builder.number(15))),
                 # nothing destroyed while x and y live
-                check(e.eq(bcell("counter_cell"), e.n(0))),
+                check(builder.equal(bcell("counter_cell"), builder.number(0))),
             ),
-            check(e.eq(bcell("counter_cell"), e.n(11))),
-            e.seq(
-                e.let(
+            check(builder.equal(bcell("counter_cell"), builder.number(11))),
+            builder.sequence(
+                builder.let(
                     "z",
-                    e.call(lo("c_up"), block("a_cell")),
+                    builder.call(lo("c_up"), block("a_cell")),
                 ),
-                method("z", "inc", e.n(2)),
-                check(e.eq(method("z", e.n(0), e.tup()), e.n(7))),
+                method("z", "inc", builder.number(2)),
+                check(builder.equal(method("z", builder.number(0), builder.tuple()), builder.number(7))),
             ),
-            check(e.eq(bcell("counter_cell"), e.n(11))),
+            check(builder.equal(bcell("counter_cell"), builder.number(11))),
         ],
     )

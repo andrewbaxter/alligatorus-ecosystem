@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 from . import dupcheck, fails
-from .eco_mb import EcoMb, sys_gate_check
+from .eco_mb import SourceBuilder, sys_gate_check
 from .mb import module_json
 from .registry import modules
 
@@ -42,14 +42,14 @@ def build_text(file):
         if known_file == file:
             name = __package__ + "." + project + "." + module_name
             try:
-                builder = importlib.import_module(name)
-            except ModuleNotFoundError as e:
-                if e.name not in (name, __package__ + "." + project):
+                builder_module = importlib.import_module(name)
+            except ModuleNotFoundError as error:
+                if error.name not in (name, __package__ + "." + project):
                     raise
                 return None
-            e = EcoMb(project, build, module_name, registered)
-            exprs = builder.module(e, *builder_args)
-            return module_json(fails.resolve(e, exprs))
+            builder = SourceBuilder(project, build, module_name, registered)
+            exprs = builder_module.module(builder, *builder_args)
+            return module_json(fails.resolve(builder, exprs))
     raise KeyError(file)
 
 

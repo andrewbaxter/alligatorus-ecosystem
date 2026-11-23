@@ -44,170 +44,213 @@ TEXTS = [
 ]
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     top = []
-    llvm_setup(e, top)
-    top.append(e.let("sq", e.import_local("sqlite", FILE)))
-    top.append(e.let("t_i64", e.fld(e.v("llvm"), "i64")))
+    llvm_setup(builder, top)
+    top.append(builder.let("sq", builder.import_local("sqlite", FILE)))
+    top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(
-        e.let(
+        builder.let(
             "main_fn_t",
-            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
         )
     )
     for name, text in TEXTS:
         top.append(
-            e.let(name, e.call(e.fld(e.v("llvm"), "cstr_dep"), e.rec(e.p("name", e.s(name)), e.p("text", e.s(text)))))
+            builder.let(
+                name,
+                builder.call(
+                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)), builder.entry("text", builder.string(text))
+                    ),
+                ),
+            )
         )
 
     def lo(name):
-        return e.lower(e.v(name))
+        return builder.lower(builder.use(name))
 
     def sq(name):
-        return e.lower(e.fld(e.v("sq"), name))
+        return builder.lower(builder.field(builder.use("sq"), name))
 
     def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
 
     def i64(n):
-        return e.mb.as_(e.n(n), lo("t_i64"))
+        return builder.module_builder.as_(builder.number(n), lo("t_i64"))
 
     def text(name):
-        return e.mb.as_(e.call(lo(name), e.tup()), sq("bytes_of"))
+        return builder.module_builder.as_(builder.call(lo(name), builder.tuple()), sq("bytes_of"))
 
     def call(name, *args):
-        return e.call(sq(name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(sq(name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def caught(name, body_):
         """`name` bound to the code `body_` throws, or -1 when it throws none."""
-        return e.let(
+        return builder.let(
             name,
-            e.mb.try_catch_finally(e.seq(body_, e.ret(i32(-1))), ("err", lo("t_i32"), e.v("err")), None),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(body_, builder.return_(i32(-1))), ("err", lo("t_i32"), builder.use("err")), None
+            ),
         )
 
-    check = fails_check(e)
+    check = fails_check(builder)
     if mode in TRAPS:
-        one = e.v("one")
+        one = builder.use("one")
         reads = {
             "before": [call("column_int64", one, i32(0))],
-            "done": [check(call("step", one)), check(e.not_(call("step", one))), call("column_int64", one, i32(0))],
+            "done": [
+                check(call("step", one)),
+                check(builder.not_(call("step", one))),
+                call("column_int64", one, i32(0)),
+            ],
             "index": [check(call("step", one)), call("column_int64", one, i32(1))],
             "name": [call("column_name", one, i32(1))],
         }[mode]
-        checks = e.seq(
-            e.let("db", call("open", text("s_mem"), sq("open_readwrite"))),
-            e.let("one", call("prepare", e.v("db"), text("s_one"))),
+        checks = builder.sequence(
+            builder.let("db", call("open", text("s_mem"), sq("open_readwrite"))),
+            builder.let("one", call("prepare", builder.use("db"), text("s_one"))),
             *reads[:-1],
-            e.let("read", reads[-1]),
+            builder.let("read", reads[-1]),
         )
         mode = APP
     else:
-        checks = _checks(e, call, caught, check, text, sq, i32, i64)
-    body = e.seq(
-        e.let("fails", i32(0)),
-        e.mb.try_catch_finally(
+        checks = _checks(builder, call, caught, check, text, sq, i32, i64)
+    body = builder.sequence(
+        builder.let("fails", i32(0)),
+        builder.module_builder.try_catch_finally(
             checks,
-            ("err", lo("t_i32"), e.mb.set(e.v("fails"), e.mb.operator_add(e.v("err"), e.n(100)))),
+            (
+                "err",
+                lo("t_i32"),
+                builder.module_builder.set(
+                    builder.use("fails"), builder.module_builder.operator_add(builder.use("err"), builder.number(100))
+                ),
+            ),
             None,
         ),
-        e.ret(e.v("fails")),
+        builder.return_(builder.use("fails")),
     )
-    top.append(main_func(e, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(main_func(builder, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
     return top
 
 
-def _checks(e, call, caught, check, text, sq, i32, i64):
+def _checks(builder, call, caught, check, text, sq, i32, i64):
     """The checks of the main app (statements over `fails`)."""
-    db = e.v("db")
-    ins = e.v("ins")
-    sel = e.v("sel")
-    return e.seq(
-        e.let("db", call("open", text("s_mem"), e.mb.operator_add(sq("open_readwrite"), sq("open_create")))),
+    db = builder.use("db")
+    ins = builder.use("ins")
+    sel = builder.use("sel")
+    return builder.sequence(
+        builder.let(
+            "db",
+            call("open", text("s_mem"), builder.module_builder.operator_add(sq("open_readwrite"), sq("open_create"))),
+        ),
         call("busy_timeout", db, i32(100)),
         call("exec", db, text("s_schema")),
-        check(e.eq(call("last_insert_rowid", db), e.n(1))),
+        check(builder.equal(call("last_insert_rowid", db), builder.number(1))),
         # inserts: text, real and blob parameters; then NULL, the empty text and the empty blob
-        e.let("ins", call("prepare", db, text("s_insert"))),
-        check(e.eq(call("bind_parameter_count", ins), e.n(3))),
+        builder.let("ins", call("prepare", db, text("s_insert"))),
+        check(builder.equal(call("bind_parameter_count", ins), builder.number(3))),
         call("bind_text", ins, i32(1), text("s_alpha")),
-        call("bind_double", ins, i32(2), e.mb.as_(e.n(1.5), e.fld(e.lower(e.v("llvm")), "f64"))),
+        call(
+            "bind_double",
+            ins,
+            i32(2),
+            builder.module_builder.as_(builder.number(1.5), builder.field(builder.lower(builder.use("llvm")), "f64")),
+        ),
         call("bind_blob", ins, i32(3), text("s_blob")),
-        check(e.not_(call("step", ins))),
-        check(e.eq(call("last_insert_rowid", db), e.n(2))),
-        check(e.eq(call("changes", db), e.n(1))),
+        check(builder.not_(call("step", ins))),
+        check(builder.equal(call("last_insert_rowid", db), builder.number(2))),
+        check(builder.equal(call("changes", db), builder.number(1))),
         call("reset", ins),
         call("clear_bindings", ins),
         call("bind_text", ins, i32(1), text("s_empty")),
         call("bind_null", ins, i32(2)),
         call("bind_blob", ins, i32(3), text("s_empty")),
-        check(e.not_(call("step", ins))),
-        check(e.eq(call("last_insert_rowid", db), e.n(3))),
+        check(builder.not_(call("step", ins))),
+        check(builder.equal(call("last_insert_rowid", db), builder.number(3))),
         call("reset", ins),
         # the unique name: the insert throws the constraint code, and the statement runs again after a reset
         call("bind_text", ins, i32(1), text("s_alpha")),
         caught("dup", call("step", ins)),
-        check(e.eq(e.v("dup"), sq("result_constraint"))),
+        check(builder.equal(builder.use("dup"), sq("result_constraint"))),
         call("reset", ins),
         # the query: rows from id 2 on
-        e.let("sel", call("prepare", db, text("s_select"))),
+        builder.let("sel", call("prepare", db, text("s_select"))),
         call("bind_int64", sel, i32(1), i64(2)),
-        check(e.eq(call("column_count", sel), e.n(4))),
-        e.let("cname", call("column_name", sel, i32(1))),
-        check(e.eq(e.fld(e.v("cname"), "len"), e.n(4))),
-        check(e.eq(e.call(e.fld(e.v("cname"), "at"), e.n(0)), e.n(110))),
+        check(builder.equal(call("column_count", sel), builder.number(4))),
+        builder.let("cname", call("column_name", sel, i32(1))),
+        check(builder.equal(builder.field(builder.use("cname"), "len"), builder.number(4))),
+        check(
+            builder.equal(
+                builder.call(builder.field(builder.use("cname"), "at"), builder.number(0)), builder.number(110)
+            )
+        ),
         check(call("step", sel)),
-        check(e.eq(call("column_int64", sel, i32(0)), e.n(2))),
-        check(e.eq(call("column_type", sel, i32(1)), sq("type_text"))),
-        e.let("name", call("column_text", sel, i32(1))),
-        check(e.eq(e.fld(e.v("name"), "len"), e.n(5))),
-        check(e.eq(e.call(e.fld(e.v("name"), "at"), e.n(0)), e.n(97))),
-        check(e.eq(e.call(e.fld(e.v("name"), "at"), e.n(4)), e.n(97))),
-        check(e.eq(call("column_type", sel, i32(2)), sq("type_float"))),
-        check(e.eq(call("column_double", sel, i32(2)), e.n(1.5))),
-        check(e.eq(call("column_type", sel, i32(3)), sq("type_blob"))),
-        e.let("blob", call("column_blob", sel, i32(3))),
-        check(e.eq(e.fld(e.v("blob"), "len"), e.n(3))),
-        check(e.eq(e.call(e.fld(e.v("blob"), "at"), e.n(2)), e.n(99))),
+        check(builder.equal(call("column_int64", sel, i32(0)), builder.number(2))),
+        check(builder.equal(call("column_type", sel, i32(1)), sq("type_text"))),
+        builder.let("name", call("column_text", sel, i32(1))),
+        check(builder.equal(builder.field(builder.use("name"), "len"), builder.number(5))),
+        check(
+            builder.equal(builder.call(builder.field(builder.use("name"), "at"), builder.number(0)), builder.number(97))
+        ),
+        check(
+            builder.equal(builder.call(builder.field(builder.use("name"), "at"), builder.number(4)), builder.number(97))
+        ),
+        check(builder.equal(call("column_type", sel, i32(2)), sq("type_float"))),
+        check(builder.equal(call("column_double", sel, i32(2)), builder.number(1.5))),
+        check(builder.equal(call("column_type", sel, i32(3)), sq("type_blob"))),
+        builder.let("blob", call("column_blob", sel, i32(3))),
+        check(builder.equal(builder.field(builder.use("blob"), "len"), builder.number(3))),
+        check(
+            builder.equal(builder.call(builder.field(builder.use("blob"), "at"), builder.number(2)), builder.number(99))
+        ),
         check(call("step", sel)),
-        check(e.eq(call("column_int64", sel, i32(0)), e.n(3))),
-        check(e.eq(call("column_type", sel, i32(1)), sq("type_text"))),
-        check(e.eq(e.fld(call("column_text", sel, i32(1)), "len"), e.n(0))),
-        check(e.eq(call("column_type", sel, i32(2)), sq("type_null"))),
-        check(e.eq(call("column_type", sel, i32(3)), sq("type_blob"))),
-        check(e.eq(e.fld(call("column_blob", sel, i32(3)), "len"), e.n(0))),
-        check(e.not_(call("step", sel))),
+        check(builder.equal(call("column_int64", sel, i32(0)), builder.number(3))),
+        check(builder.equal(call("column_type", sel, i32(1)), sq("type_text"))),
+        check(builder.equal(builder.field(call("column_text", sel, i32(1)), "len"), builder.number(0))),
+        check(builder.equal(call("column_type", sel, i32(2)), sq("type_null"))),
+        check(builder.equal(call("column_type", sel, i32(3)), sq("type_blob"))),
+        check(builder.equal(builder.field(call("column_blob", sel, i32(3)), "len"), builder.number(0))),
+        check(builder.not_(call("step", sel))),
         # a rerun after reset keeps the binding
         call("reset", sel),
         check(call("step", sel)),
-        check(e.eq(call("column_int64", sel, i32(0)), e.n(2))),
+        check(builder.equal(call("column_int64", sel, i32(0)), builder.number(2))),
         call("reset", sel),
         caught("range", call("bind_int64", sel, i32(9), i64(1))),
-        check(e.eq(e.v("range"), sq("result_range"))),
+        check(builder.equal(builder.use("range"), sq("result_range"))),
         # a named parameter
-        e.let("named", call("prepare", db, text("s_named"))),
-        e.let("vi", call("bind_parameter_index", e.v("named"), text("s_named_v"))),
-        check(e.eq(call("bind_parameter_index", e.v("named"), text("s_alpha")), e.n(0))),
-        check(e.eq(call("bind_parameter_index", e.v("named"), text("s_named_nul")), e.n(0))),
-        check(e.eq(e.v("vi"), e.n(1))),
-        call("bind_int64", e.v("named"), e.v("vi"), i64(41)),
-        check(call("step", e.v("named"))),
-        check(e.eq(call("column_int64", e.v("named"), i32(0)), e.n(42))),
+        builder.let("named", call("prepare", db, text("s_named"))),
+        builder.let("vi", call("bind_parameter_index", builder.use("named"), text("s_named_v"))),
+        check(builder.equal(call("bind_parameter_index", builder.use("named"), text("s_alpha")), builder.number(0))),
+        check(
+            builder.equal(call("bind_parameter_index", builder.use("named"), text("s_named_nul")), builder.number(0))
+        ),
+        check(builder.equal(builder.use("vi"), builder.number(1))),
+        call("bind_int64", builder.use("named"), builder.use("vi"), i64(41)),
+        check(call("step", builder.use("named"))),
+        check(builder.equal(call("column_int64", builder.use("named"), i32(0)), builder.number(42))),
         # changes counts the rows the update changed
         call("exec", db, text("s_update")),
-        check(e.eq(call("changes", db), e.n(2))),
+        check(builder.equal(call("changes", db), builder.number(2))),
         # failures: SQL that does not parse, a database that cannot be opened, an exec failing midway
-        caught("bad", e.let("st", call("prepare", db, text("s_bad")))),
-        check(e.eq(e.v("bad"), sq("result_error"))),
-        check(e.not_(e.eq(e.fld(call("errmsg", db), "len"), e.n(0)))),
-        check(e.not_(e.eq(e.fld(call("errstr", sq("result_busy")), "len"), e.n(0)))),
-        caught("missing", e.let("db2", call("open", text("s_missing"), sq("open_readwrite")))),
-        check(e.eq(e.v("missing"), sq("result_cantopen"))),
-        caught("nul", e.let("db3", call("open", text("s_mem_nul"), sq("open_readwrite")))),
-        check(e.eq(e.v("nul"), sq("result_cantopen"))),
+        caught("bad", builder.let("st", call("prepare", db, text("s_bad")))),
+        check(builder.equal(builder.use("bad"), sq("result_error"))),
+        check(builder.not_(builder.equal(builder.field(call("errmsg", db), "len"), builder.number(0)))),
+        check(builder.not_(builder.equal(builder.field(call("errstr", sq("result_busy")), "len"), builder.number(0)))),
+        caught("missing", builder.let("db2", call("open", text("s_missing"), sq("open_readwrite")))),
+        check(builder.equal(builder.use("missing"), sq("result_cantopen"))),
+        caught("nul", builder.let("db3", call("open", text("s_mem_nul"), sq("open_readwrite")))),
+        check(builder.equal(builder.use("nul"), sq("result_cantopen"))),
         caught("half", call("exec", db, text("s_half"))),
-        check(e.eq(e.v("half"), sq("result_constraint"))),
-        e.let("count", call("prepare", db, text("s_count"))),
-        check(call("step", e.v("count"))),
-        check(e.eq(call("column_int64", e.v("count"), i32(0)), e.n(1))),
+        check(builder.equal(builder.use("half"), sq("result_constraint"))),
+        builder.let("count", call("prepare", db, text("s_count"))),
+        check(call("step", builder.use("count"))),
+        check(builder.equal(call("column_int64", builder.use("count"), i32(0)), builder.number(1))),
     )

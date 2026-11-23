@@ -3,8 +3,8 @@ awaits, buffers of constant text and stdout writes (`Io`); and what a server ove
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
 
-from ..eco_mb import p
-from ..target_mb import conv
+from ..eco_mb import entry
+from ..target_mb import convert
 
 # the handler address that ignores a signal (SIG_IGN)
 SIG_IGN = 1
@@ -17,74 +17,86 @@ REFUSALS = {
 }
 
 
-def bind_libs(e, k, top):
+def bind_libs(builder, k, top):
     """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
     slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `ll`)."""
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
-    top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
-    bind_text(e, top)
+    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
+    top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
+    top.append(builder.let("ex", builder.import_local("executor", "executor-uv.atz")))
+    bind_text(builder, top)
 
 
-def bind_text(e, top):
+def bind_text(builder, top):
     """The byte slice's constructing type as `ex_str_of`, which `Io.text_buf` reads (after `Kit.bind`)."""
-    top.append(e.let("ex_slice", e.import_local("slice", "slice-llvm.atz")))
-    top.append(e.let("ex_str_of", e.fld(e.call(e.fld(e.v("ex_slice"), "type"), e.v("t_u8")), "of")))
+    top.append(builder.let("ex_slice", builder.import_local("slice", "slice-llvm.atz")))
+    top.append(
+        builder.let(
+            "ex_str_of",
+            builder.field(builder.call(builder.field(builder.use("ex_slice"), "type"), builder.use("t_u8")), "of"),
+        )
+    )
 
 
-def coro(e, k, top, name, params, fn_t, body, spawned=True):
+def coro(builder, k, top, name, params, fn_t, body, spawned=True):
     """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
     `spawned`, its checked spawn (`ex.task`) as `<name>_spawn`."""
     top.append(
-        e.let(
+        builder.let(
             name,
-            e.call(
+            builder.call(
                 k.llvm("coro_fn"),
-                e.rec(
-                    p("mod", e.v("ll")),
-                    p("name", e.s(name)),
-                    p("params", e.tup(*[e.s(pn) for pn in params])),
-                    p("ty", e.v(fn_t)),
-                    p("body", e.stage(body)),
+                builder.record(
+                    entry("mod", builder.use("ll")),
+                    entry("name", builder.string(name)),
+                    entry("params", builder.tuple(*[builder.string(pn) for pn in params])),
+                    entry("ty", builder.use(fn_t)),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
     if spawned:
-        top.append(e.let(name + "_spawn", e.call(e.fld(e.v("ex"), "task"), e.v(name))))
+        top.append(
+            builder.let(name + "_spawn", builder.call(builder.field(builder.use("ex"), "task"), builder.use(name)))
+        )
 
 
-def spawn(e, k, name, *args):
+def spawn(builder, k, name, *args):
     """Spawns the coroutine `name` on `args`: its frame by value (`new`), moved into a task."""
-    return k.call(name + "_spawn", e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0]))
+    return k.call(
+        name + "_spawn", builder.call(k.lof(name, "new"), builder.tuple(*args) if len(args) != 1 else args[0])
+    )
 
 
-def main_body(e, k, *stmts):
+def main_body(builder, k, *stmts):
     """The body of an app's `main` on the executor: `stmts` in a block labeled `main` (left by `return_to("main",
     status)`, an i32), whose values are dropped when it ends; then the executor torn down (`ex.teardown`: what
     libuv holds released, which the heap check counts) and the status returned."""
-    return e.seq(
-        e.let("main_status", e.mb.labeled("main", e.seq(*stmts))),
-        k.lib("ex", "teardown", e.tup()),
-        e.ret(e.v("main_status")),
+    return builder.sequence(
+        builder.let("main_status", builder.module_builder.labeled("main", builder.sequence(*stmts))),
+        k.lib("ex", "teardown", builder.tuple()),
+        builder.return_(builder.use("main_status")),
     )
 
 
 class Io:
     """Executor calls and awaits in coroutine bodies."""
 
-    def __init__(self, e, k):
-        self.e = e
+    def __init__(self, builder, k):
+        self.builder = builder
         self.k = k
 
     def ex(self, name, *args):
         return self.k.lib("ex", name, *args)
 
     def _await(self, ready, take, pending):
-        e = self.e
+        builder = self.builder
         k = self.k
-        return e.call(e.call(k.lof("llvm", "await_fn"), e.rec(p("resume", ready), p("result", take))), pending)
+        return builder.call(
+            builder.call(k.lof("llvm", "await_fn"), builder.record(entry("resume", ready), entry("result", take))),
+            pending,
+        )
 
     def await_op(self, op):
         """Awaits an owned operation (an `ex.op`: `sleep`, `write`, ...; a temporary, or a binding's `.move()`): its
@@ -101,8 +113,8 @@ class Io:
     def span(self, ptr, len_):
         """The `len_` (usize) bytes at `ptr` (a `ptr(u8)`) as a byte slice (`ex.span`; the module binds `ex_str_of`,
         `bind_text`)."""
-        e = self.e
-        return e.mb.as_(e.tup(ptr, len_), self.k.lo("ex_str_of"))
+        builder = self.builder
+        return builder.module_builder.as_(builder.tuple(ptr, len_), self.k.lo("ex_str_of"))
 
     def append(self, buf, ptr, len_):
         """Statement: the `len_` bytes at `ptr` pushed onto the byte vec `buf`."""
@@ -111,14 +123,16 @@ class Io:
     def bytes_of(self, ptr, len_):
         """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `len_` (usize) bytes at `ptr` (a
         `ptr(u8)`)."""
-        e = self.e
+        builder = self.builder
         k = self.k
-        return e.mb.labeled(
+        return builder.module_builder.labeled(
             "__tb",
-            e.seq(
-                e.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
-                self.append(e.v("__tb_b"), ptr, len_),
-                e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
+            builder.sequence(
+                builder.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
+                self.append(builder.use("__tb_b"), ptr, len_),
+                builder.module_builder.return_to(
+                    "__tb", builder.call(builder.field(builder.use("__tb_b"), "move"), builder.tuple())
+                ),
             ),
         )
 
@@ -192,11 +206,11 @@ class Io:
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""
-        e = self.e
+        builder = self.builder
         k = self.k
-        return e.seq(
-            e.let("__pr", self.text_buf(text)),
-            self.stdout(e.v("__pr"), k.num(0, "t_usize"), k.num(k.clen(text), "t_usize")),
+        return builder.sequence(
+            builder.let("__pr", self.text_buf(text)),
+            self.stdout(builder.use("__pr"), k.num(0, "t_usize"), k.num(k.clen(text), "t_usize")),
         )
 
 
@@ -224,8 +238,8 @@ class Http:
         "body_end",
     ]
 
-    def __init__(self, e, k, io):
-        self.e = e
+    def __init__(self, builder, k, io):
+        self.builder = builder
         self.k = k
         self.io = io
 
@@ -238,28 +252,29 @@ class Http:
 
     def deps(self, top):
         """The dependencies: `push_u64(dst, n)`, the decimal digits of `n` (a u64) pushed onto the byte vec `dst`."""
-        e = self.e
+        builder = self.builder
         k = self.k
-        v = e.v
+        v = builder.use
         k.dep(
             top,
             "push_u64",
             ["dst", "n"],
             ["bytes_mut", "t_u64"],
             "t_void",
-            e.let("div", k.num(1, "t_u64")),
+            builder.let("div", k.num(1, "t_u64")),
             k.loop(
                 "widen",
-                k.if_(k.lt(k.div(v("n"), v("div")), e.n(10)), k.brk("widen")),
-                k.set(v("div"), k.mul(v("div"), e.n(10))),
+                k.if_(k.lt(k.div(v("n"), v("div")), builder.number(10)), k.brk("widen")),
+                k.set(v("div"), k.mul(v("div"), builder.number(10))),
             ),
             k.loop(
                 "digits",
                 self.push(
-                    v("dst"), k.add(k.wrap(k.rem(k.div(v("n"), v("div")), e.n(10)), "t_u8"), k.num(ord("0"), "t_u8"))
+                    v("dst"),
+                    k.add(k.wrap(k.rem(k.div(v("n"), v("div")), builder.number(10)), "t_u8"), k.num(ord("0"), "t_u8")),
                 ),
-                k.if_(k.eq(v("div"), e.n(1)), k.brk("digits")),
-                k.set(v("div"), k.div(v("div"), e.n(10))),
+                k.if_(k.eq(v("div"), builder.number(1)), k.brk("digits")),
+                k.set(v("div"), k.div(v("div"), builder.number(10))),
             ),
             k.ret(),
         )
@@ -268,23 +283,23 @@ class Http:
 
     def lib(self, name, *args):
         """A call of the library dependency `name`."""
-        e = self.e
-        return e.call(self.k.lo(name), args[0] if len(args) == 1 else e.tup(*args))
+        builder = self.builder
+        return builder.call(self.k.lo(name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def awaited(self, name, *args):
         """The library coroutine `name` awaited in place: its `call` (a borrow passed is lent for the await)."""
-        e = self.e
-        return e.call(self.k.lof(name, "call"), args[0] if len(args) == 1 else e.tup(*args))
+        builder = self.builder
+        return builder.call(self.k.lof(name, "call"), args[0] if len(args) == 1 else builder.tuple(*args))
 
     # --- byte vecs ---
 
     def blen(self, b):
         """The length (usize) of the byte vec `b`."""
-        return self.k.num(self.e.fld(b, "len"), "t_usize")
+        return self.k.num(self.builder.field(b, "len"), "t_usize")
 
     def bat(self, b, i):
         """Byte `i` of the byte vec `b`, in place (bounds-checked)."""
-        return self.e.call(self.e.fld(b, "at"), i)
+        return self.builder.call(self.builder.field(b, "at"), i)
 
     def push(self, b, byte):
         return self.k.m(b, "push", byte)
@@ -304,40 +319,40 @@ class Http:
 
     def decimal(self, n):
         """A new owned byte vec of the decimal digits of `n` (a u64)."""
-        e = self.e
-        return e.mb.labeled(
+        builder = self.builder
+        return builder.module_builder.labeled(
             "__dec",
-            e.seq(
-                e.let("__db", self.lib("bytes_new", e.tup())),
-                self.push_u64(e.v("__db"), n),
-                e.mb.return_to("__dec", e.call_m0(e.v("__db"), "move")),
+            builder.sequence(
+                builder.let("__db", self.lib("bytes_new", builder.tuple())),
+                self.push_u64(builder.use("__db"), n),
+                builder.module_builder.return_to("__dec", builder.call_method_no_argument(builder.use("__db"), "move")),
             ),
         )
 
     def copy(self, b):
         """A new owned byte vec holding the bytes of `b`."""
-        e = self.e
-        return e.mb.labeled(
+        builder = self.builder
+        return builder.module_builder.labeled(
             "__cp",
-            e.seq(
-                e.let("__cb", self.lib("bytes_new", e.tup())),
-                self.k.m(e.v("__cb"), "extend", self.k.m(b, "slice")),
-                e.mb.return_to("__cp", e.call_m0(e.v("__cb"), "move")),
+            builder.sequence(
+                builder.let("__cb", self.lib("bytes_new", builder.tuple())),
+                self.k.m(builder.use("__cb"), "extend", self.k.m(b, "slice")),
+                builder.module_builder.return_to("__cp", builder.call_method_no_argument(builder.use("__cb"), "move")),
             ),
         )
 
     def texts_let(self, *names):
         """Statements: each text dependency `s_<name>` of `names` as an owned byte vec `b_<name>` (what the library's
         calls borrow)."""
-        return [self.e.let("b_" + name, self.text("s_" + name)) for name in names]
+        return [self.builder.let("b_" + name, self.text("s_" + name)) for name in names]
 
     def b(self, name):
-        return self.e.v("b_" + name)
+        return self.builder.use("b_" + name)
 
     def print_(self, b):
         """Statement: the byte vec `b` (a binding's name) written whole to stdout (awaited)."""
-        e = self.e
-        return self.io.stdout(e.v(b), self.k.num(0, "t_usize"), self.blen(e.v(b)))
+        builder = self.builder
+        return self.io.stdout(builder.use(b), self.k.num(0, "t_usize"), self.blen(builder.use(b)))
 
     # --- responses ---
 
@@ -348,48 +363,48 @@ class Http:
 
     def headers(self, *pairs):
         """A new owned header list of the (name text, value text) `pairs`."""
-        e = self.e
-        return e.mb.labeled(
+        builder = self.builder
+        return builder.module_builder.labeled(
             "__hv",
-            e.seq(
-                e.let("__hl", self.lib("headers_new", e.tup())),
-                *[self.push_header(e.v("__hl"), n, self.text(val)) for n, val in pairs],
-                e.mb.return_to("__hv", e.call_m0(e.v("__hl"), "move")),
+            builder.sequence(
+                builder.let("__hl", self.lib("headers_new", builder.tuple())),
+                *[self.push_header(builder.use("__hl"), n, self.text(val)) for n, val in pairs],
+                builder.module_builder.return_to("__hv", builder.call_method_no_argument(builder.use("__hl"), "move")),
             ),
         )
 
     def response(self, status, hl):
         """The response `status` (its reason the text `s_reason_<status>`, `texts`) with the owned header list
         expression `hl`."""
-        e = self.e
-        return e.mb.as_(
-            e.rec(
-                p("version", self.text("s_http11")),
-                p("status", self.k.num(status, "t_u16")),
-                p("reason", self.text("s_reason_%d" % status)),
-                p("headers", hl),
+        builder = self.builder
+        return builder.module_builder.as_(
+            builder.record(
+                entry("version", self.text("s_http11")),
+                entry("status", self.k.num(status, "t_u16")),
+                entry("reason", self.text("s_reason_%d" % status)),
+                entry("headers", hl),
             ),
             self.k.lo("t_Response"),
         )
 
     def send(self, status, hl, head_only):
         """Statements: the response `status` with the owned header list expression `hl` written to `conn`."""
-        e = self.e
+        builder = self.builder
         return [
-            e.let("__resp", self.response(status, hl)),
-            self.awaited("response_write", e.v("conn"), e.v("__resp"), head_only, e.v("dl")),
+            builder.let("__resp", self.response(status, hl)),
+            self.awaited("response_write", builder.use("conn"), builder.use("__resp"), head_only, builder.use("dl")),
         ]
 
     def refused(self, *stmts):
         """Statements: a head the library refused answered by `stmts` (the response and its body, with `Connection:
         close`), the body ended, and the connection done (left `requests`); the answer's own failure (the write's)
         ends the connection anyway."""
-        e = self.e
+        builder = self.builder
         k = self.k
         return [
-            e.mb.try_catch_finally(
-                e.seq(*stmts, self.awaited("body_end", e.v("conn"), e.v("dl"))),
-                ("__e2", k.lo("error"), e.seq()),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(*stmts, self.awaited("body_end", builder.use("conn"), builder.use("dl"))),
+                ("__e2", k.lo("error"), builder.sequence()),
                 None,
             ),
             k.brk("requests"),
@@ -401,19 +416,24 @@ class Http:
         1.x (`malformed {version}`), 400 for anything else malformed, 501 for a transfer coding it does not decode
         (`unsupported`), 431 for a head over the buffer (`too_large {head}`) and 400 for a chunk line or trailers
         over it; any other error (the peer gone, the deadline) ends the connection unanswered."""
-        e = self.e
+        builder = self.builder
         k = self.k
-        v = e.v
-        return e.match_of(
+        v = builder.use
+        return builder.match_of(
             v("err"),
             "__pl",
             k.brk("requests"),
-            p("malformed", e.match_of(e.fld(v("__pl"), "reason"), "__reason", answer(400), p("version", answer(505)))),
-            p("unsupported", answer(501)),
-            p(
+            entry(
+                "malformed",
+                builder.match_of(
+                    builder.field(v("__pl"), "reason"), "__reason", answer(400), entry("version", answer(505))
+                ),
+            ),
+            entry("unsupported", answer(501)),
+            entry(
                 "too_large",
-                e.if_else(
-                    k.eq(e.fld(v("__pl"), "what"), e.call(k.lo("too_large_what_head"), e.tup())),
+                builder.if_else(
+                    k.eq(builder.field(v("__pl"), "what"), builder.call(k.lo("too_large_what_head"), builder.tuple())),
                     answer(431),
                     answer(400),
                 ),
@@ -430,48 +450,51 @@ class Http:
             "c_linux",
             "signal",
             k.lof("uv", "sig_pipe"),
-            conv(self.e, k.lof("llvm", "int_to_ptr"), k.num(SIG_IGN, "t_i64"), k.lo("t_pv")),
+            convert(self.builder, k.lof("llvm", "int_to_ptr"), k.num(SIG_IGN, "t_i64"), k.lo("t_pv")),
         )
 
     def env_u64(self, name, default, lo, hi, message):
         """Statements (in `main`, labeled `main`): `name` bound (a u64) to the number the environment variable named
         by the text `s_<name>_env` holds, `default` without it; a value that is not a decimal number from `lo` to
         `hi` prints the text `message` and leaves `main` with 1."""
-        e = self.e
+        builder = self.builder
         k = self.k
-        v = e.v
+        v = builder.use
         s = name + "_s"
         return [
-            e.let(s, k.lib("c", "getenv", k.cstr("s_" + name + "_env"))),
-            e.let(name, k.num(default, "t_u64")),
+            builder.let(s, k.lib("c", "getenv", k.cstr("s_" + name + "_env"))),
+            builder.let(name, k.num(default, "t_u64")),
             k.if_(
-                e.not_(k.is_null(v(s))),
-                e.let(name + "_b", self.io.bytes_of(v(s), k.lib("c", "strlen", v(s)))),
-                e.let(
+                builder.not_(k.is_null(v(s))),
+                builder.let(name + "_b", self.io.bytes_of(v(s), k.lib("c", "strlen", v(s)))),
+                builder.let(
                     name + "_ok",
-                    e.match_of(
+                    builder.match_of(
                         self.lib("text_u64", v(name + "_b")),
                         "__n",
                         None,
                         # (a block yields through `return_to`: a sequence alone yields nothing)
-                        p(
+                        entry(
                             "some",
-                            e.mb.labeled(
+                            builder.module_builder.labeled(
                                 "__ok",
-                                e.seq(
+                                builder.sequence(
                                     k.set(v(name), v("__n")),
-                                    e.mb.return_to("__ok", k.and_(k.ge(v("__n"), e.n(lo)), k.le(v("__n"), e.n(hi)))),
+                                    builder.module_builder.return_to(
+                                        "__ok",
+                                        k.and_(k.ge(v("__n"), builder.number(lo)), k.le(v("__n"), builder.number(hi))),
+                                    ),
                                 ),
                             ),
                         ),
-                        p("none", k.b(False)),
+                        entry("none", k.b(False)),
                     ),
                 ),
                 k.if_(
-                    e.not_(v(name + "_ok")),
+                    builder.not_(v(name + "_ok")),
                     # (printf is variadic: its arguments are always a tuple)
-                    e.call(k.lof("c", "printf"), e.tup(k.cstr(message))),
-                    e.mb.return_to("main", k.num(1, "t_i32")),
+                    builder.call(k.lof("c", "printf"), builder.tuple(k.cstr(message))),
+                    builder.module_builder.return_to("main", k.num(1, "t_i32")),
                 ),
             ),
         ]

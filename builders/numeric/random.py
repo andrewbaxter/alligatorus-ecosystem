@@ -4,7 +4,7 @@ as an f64 in [0, 1) (its top 24 bits over 2^24). The caller keeps the state (any
 module gets on first use.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..llvm.kit import Kit
 
 FILE = "random-llvm.atz"
@@ -13,18 +13,25 @@ MULTIPLIER = 1664525
 INCREMENT = 1013904223
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
-    v = e.v
-    k.dep(x, "r_next", ["state"], ["t_i32"], "t_i32", k.ret(k.add(k.mul(v("state"), e.n(MULTIPLIER)), e.n(INCREMENT))))
+    v = builder.use
+    k.dep(
+        x,
+        "r_next",
+        ["state"],
+        ["t_i32"],
+        "t_i32",
+        k.ret(k.add(k.mul(v("state"), builder.number(MULTIPLIER)), builder.number(INCREMENT))),
+    )
     k.dep(
         x,
         "r_unit",
         ["state"],
         ["t_i32"],
         "t_f64",
-        k.ret(k.div(k.m(k.ushr(v("state"), e.n(8)), "to_float", k.lo("t_f64")), e.n(16777216))),
+        k.ret(k.div(k.m(k.ushr(v("state"), builder.number(8)), "to_float", k.lo("t_f64")), builder.number(16777216))),
     )
-    return x + [e.ret(e.rec(*[p(n, v(n)) for n in EXPORTS]))]
+    return x + [builder.return_(builder.record(*[entry(n, v(n)) for n in EXPORTS]))]

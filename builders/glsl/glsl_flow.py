@@ -24,357 +24,396 @@ values first, and the caller branches on it, each branch an exit of its own laid
 from .. import target_mb as tm
 
 from ..target_mb import (
-    a,
-    and_b,
+    argument,
+    and_bool,
     body,
     count_let,
     count_loop,
-    hf,
-    hf_rec,
-    int_t,
-    lt,
-    mk,
-    num,
-    or_b,
+    host_call,
+    host_call_record,
+    int_type,
+    lowered_object_type,
+    construct,
+    number,
+    or_bool,
     push,
-    ret_m,
-    str_,
-    t,
-    to_str,
+    return_method,
+    string_type,
+    object_type,
+    to_string,
 )
 
 TARGET = "glsl"
 
 
-def _opt_str_t(e):
-    return e.call(e.mb.types_option(), str_(e))
+def _opt_str_t(builder):
+    return builder.call(builder.module_builder.types_option(), string_type(builder))
 
 
-def insts_t(e):
-    return e.list_type(t(e, "ginst"))
+def insts_t(builder):
+    return builder.list_type(object_type(builder, "ginst"))
 
 
-def insts_lt(e):
+def insts_lt(builder):
     """The statement list type in staged code."""
-    return e.list_type(lt(e, "ginst"))
+    return builder.list_type(lowered_object_type(builder, "ginst"))
 
 
-def insts_new(e):
-    return e.list_new(lt(e, "ginst"))
+def insts_new(builder):
+    return builder.list_new(lowered_object_type(builder, "ginst"))
 
 
-def _str_list(e):
-    return e.list_new(str_(e))
+def _str_list(builder):
+    return builder.list_new(string_type(builder))
 
 
-def _ginst(e, kind, text, label, value, writes):
-    return mk(
-        e,
+def _ginst(builder, kind, text, label, value, writes):
+    return construct(
+        builder,
         "ginst",
-        e.p("kind", e.dstr(kind)),
-        e.p("text", text),
-        e.p("label", label),
-        e.p("value", value),
-        e.p("writes", writes),
+        builder.entry("kind", builder.string_constant(kind)),
+        builder.entry("text", text),
+        builder.entry("label", label),
+        builder.entry("value", value),
+        builder.entry("writes", writes),
     )
 
 
-def _none(e):
-    return e.opt_none(str_(e))
+def _none(builder):
+    return builder.option_none(string_type(builder))
 
 
-def _some(e, v):
-    return e.opt_some(str_(e), v)
+def _some(builder, v):
+    return builder.option_some(string_type(builder), v)
 
 
-def inst(e, text):
+def inst(builder, text):
     """A statement assigning no variable."""
-    return _ginst(e, "s", text, _none(e), _none(e), _str_list(e))
+    return _ginst(builder, "s", text, _none(builder), _none(builder), _str_list(builder))
 
 
-def inst_writes(e, text, writes):
+def inst_writes(builder, text, writes):
     """A statement assigning the variables `writes` (a list of names)."""
-    return _ginst(e, "s", text, _none(e), _none(e), writes)
+    return _ginst(builder, "s", text, _none(builder), _none(builder), writes)
 
 
-def decl_inst(e, ir, name, init=None):
+def decl_inst(builder, ir, name, init=None):
     """The declaration of the variable `name` of the type `ir` (its glsl spelling), initialized to `init`."""
     text = (
-        e.cat(ir, e.s(" "), name, e.s(";")) if init is None else e.cat(ir, e.s(" "), name, e.s(" = "), init, e.s(";"))
+        builder.concatenate(ir, builder.string(" "), name, builder.string(";"))
+        if init is None
+        else builder.concatenate(ir, builder.string(" "), name, builder.string(" = "), init, builder.string(";"))
     )
-    return _ginst(e, "decl", text, _some(e, name), _some(e, ir), _str_list(e))
+    return _ginst(builder, "decl", text, _some(builder, name), _some(builder, ir), _str_list(builder))
 
 
-def ctl_inst(e, kind, text):
+def ctl_inst(builder, kind, text):
     """A block structure statement: `if`, `else`, `loop` or `close`."""
     assert kind in ("if", "else", "loop", "close"), kind
     return _ginst(
-        e,
+        builder,
         kind,
-        e.dstr(text) if isinstance(text, str) else text,
-        _none(e),
-        _none(e),
-        _str_list(e),
+        builder.string_constant(text) if isinstance(text, str) else text,
+        _none(builder),
+        _none(builder),
+        _str_list(builder),
     )
 
 
-def exit_inst(e, label, value):
+def exit_inst(builder, label, value):
     """An exit of the block `label` storing `value` (an option of the expression)."""
-    return _ginst(e, "exit", e.dstr(""), _some(e, label), value, _str_list(e))
+    return _ginst(builder, "exit", builder.string_constant(""), _some(builder, label), value, _str_list(builder))
 
 
-def land_inst(e, label, ty_ir):
+def land_inst(builder, label, ty_ir):
     """The landing of the block `label`, its result of the type `ty_ir` (an option of its glsl spelling)."""
-    return _ginst(e, "land", e.dstr(""), _some(e, label), ty_ir, _str_list(e))
+    return _ginst(builder, "land", builder.string_constant(""), _some(builder, label), ty_ir, _str_list(builder))
 
 
-def _m(e, recv, name):
-    return e.call_m(recv, name, e.tup())
+def _m(builder, recv, name):
+    return builder.call_method(recv, name, builder.tuple())
 
 
-def _kind_is(e, x, *kinds):
-    out = e.eq(_m(e, x, "kind"), e.s(kinds[0]))
+def _kind_is(builder, x, *kinds):
+    out = builder.equal(_m(builder, x, "kind"), builder.string(kinds[0]))
     for k in kinds[1:]:
-        out = or_b(e, out, e.eq(_m(e, x, "kind"), e.s(k)))
+        out = or_bool(builder, out, builder.equal(_m(builder, x, "kind"), builder.string(k)))
     return out
 
 
-def _lbl(e, x):
-    return e.fld(_m(e, x, "label"), "value")
+def _lbl(builder, x):
+    return builder.field(_m(builder, x, "label"), "value")
 
 
-def _get(e, lst, i):
-    return e.call_m(lst, "get", i)
+def _get(builder, lst, i):
+    return builder.call_method(lst, "get", i)
 
 
-def _lset(e, lst, i, v):
-    return e.call_m(lst, "set", e.tup(i, v))
+def _lset(builder, lst, i, v):
+    return builder.call_method(lst, "set", builder.tuple(i, v))
 
 
-def _cell(e, name, init):
-    return e.let(name, e.rec(e.p("v", init)))
+def _cell(builder, name, init):
+    return builder.let(name, builder.record(builder.entry("v", init)))
 
 
-def _c(e, name):
-    return e.fld(e.v(name), "v")
+def _c(builder, name):
+    return builder.field(builder.use(name), "v")
 
 
-def _cset(e, name, v):
-    return e.mb.set(_c(e, name), v)
+def _cset(builder, name, v):
+    return builder.module_builder.set(_c(builder, name), v)
 
 
-def _int(e, n):
-    return e.int_of(n)
+def _int(builder, n):
+    return builder.int_of(n)
 
 
-def _add(e, x, n):
-    return e.mb.operator_add(x, _int(e, n))
+def _add(builder, x, n):
+    return builder.module_builder.operator_add(x, _int(builder, n))
 
 
-def _info_t(e):
-    il = e.list_type(int_t(e))
-    return e.rec(e.p("close", il), e.p("open", il), e.p("loop", il), e.p("region", il))
-
-
-def _walk_t(e):
-    return e.rec(e.p("stop", int_t(e)), e.p("lands", e.list_type(str_(e))))
-
-
-def _info(e, insts):
-    return hf(e, "h_flow_info", insts)
-
-
-def _walk(e, insts, info, from_):
-    return hf_rec(e, "h_flow_walk", e.p("insts", insts), e.p("info", info), e.p("from", from_))
-
-
-def _has(e, lst, s):
-    return hf_rec(e, "h_flow_has", e.p("list", lst), e.p("s", s))
-
-
-def _exit_kind(e, insts, info, at):
-    return hf_rec(e, "h_flow_exit_kind", e.p("insts", insts), e.p("info", info), e.p("at", at))
-
-
-def _lower(e, insts, end):
-    return hf_rec(e, "h_flow_lower", e.p("insts", insts), e.p("end", end))
-
-
-def _end_t(e):
-    return e.call(e.mb.types_option(), insts_t(e))
-
-
-def _for_index(e, lst, elem, idx, *stmts):
-    """`foreach elem in lst` with the cell `idx` counting from 0 (bound before)."""
-    return e.seq(
-        _cell(e, idx, _int(e, 0)),
-        e.foreach(lst, elem, e.seq(*stmts, e.incr(_c(e, idx)))),
+def _info_t(builder):
+    il = builder.list_type(int_type(builder))
+    return builder.record(
+        builder.entry("close", il), builder.entry("open", il), builder.entry("loop", il), builder.entry("region", il)
     )
 
 
-def _alpha(e, n):
+def _walk_t(builder):
+    return builder.record(
+        builder.entry("stop", int_type(builder)), builder.entry("lands", builder.list_type(string_type(builder)))
+    )
+
+
+def _info(builder, insts):
+    return host_call(builder, "h_flow_info", insts)
+
+
+def _walk(builder, insts, info, from_):
+    return host_call_record(
+        builder, "h_flow_walk", builder.entry("insts", insts), builder.entry("info", info), builder.entry("from", from_)
+    )
+
+
+def _has(builder, lst, s):
+    return host_call_record(builder, "h_flow_has", builder.entry("list", lst), builder.entry("s", s))
+
+
+def _exit_kind(builder, insts, info, at):
+    return host_call_record(
+        builder, "h_flow_exit_kind", builder.entry("insts", insts), builder.entry("info", info), builder.entry("at", at)
+    )
+
+
+def _lower(builder, insts, end):
+    return host_call_record(builder, "h_flow_lower", builder.entry("insts", insts), builder.entry("end", end))
+
+
+def _end_t(builder):
+    return builder.call(builder.module_builder.types_option(), insts_t(builder))
+
+
+def _for_index(builder, lst, elem, idx, *stmts):
+    """`foreach elem in lst` with the cell `idx` counting from 0 (bound before)."""
+    return builder.sequence(
+        _cell(builder, idx, _int(builder, 0)),
+        builder.foreach(lst, elem, builder.sequence(*stmts, builder.increment(_c(builder, idx)))),
+    )
+
+
+def _alpha(builder, n):
     def rng(lo, hi):
-        return and_b(
-            e,
-            e.mb.operator_ge(n, num(e, ord(lo))),
-            e.mb.operator_le(n, num(e, ord(hi))),
+        return and_bool(
+            builder,
+            builder.module_builder.operator_ge(n, number(builder, ord(lo))),
+            builder.module_builder.operator_le(n, number(builder, ord(hi))),
         )
 
-    return or_b(e, or_b(e, rng("a", "z"), rng("A", "Z")), e.eq(n, num(e, ord("_"))))
+    return or_bool(builder, or_bool(builder, rng("a", "z"), rng("A", "Z")), builder.equal(n, number(builder, ord("_"))))
 
 
-def _digit(e, n):
-    return and_b(e, e.mb.operator_ge(n, num(e, ord("0"))), e.mb.operator_le(n, num(e, ord("9"))))
+def _digit(builder, n):
+    return and_bool(
+        builder,
+        builder.module_builder.operator_ge(n, number(builder, ord("0"))),
+        builder.module_builder.operator_le(n, number(builder, ord("9"))),
+    )
 
 
-def def_flow(e, x, fn_def):
+def def_flow(builder, x, fn_def):
     """The control flow host functions (`fn_def` defines one of the target's host functions)."""
-    il_t = e.list_type(int_t(e))
-    fn_def(e, x, "h_flow_ids", str_(e), e.list_type(str_(e)))
+    il_t = builder.list_type(int_type(builder))
+    fn_def(builder, x, "h_flow_ids", string_type(builder), builder.list_type(string_type(builder)))
     fn_def(
-        e,
+        builder,
         x,
         "h_flow_has",
-        e.rec(e.p("list", e.list_type(str_(e))), e.p("s", str_(e))),
-        e.mb.types_bool(),
+        builder.record(
+            builder.entry("list", builder.list_type(string_type(builder))), builder.entry("s", string_type(builder))
+        ),
+        builder.module_builder.types_bool(),
     )
-    fn_def(e, x, "h_flow_info", insts_t(e), _info_t(e))
+    fn_def(builder, x, "h_flow_info", insts_t(builder), _info_t(builder))
     fn_def(
-        e,
+        builder,
         x,
         "h_flow_walk",
-        e.rec(e.p("insts", insts_t(e)), e.p("info", _info_t(e)), e.p("from", int_t(e))),
-        _walk_t(e),
+        builder.record(
+            builder.entry("insts", insts_t(builder)),
+            builder.entry("info", _info_t(builder)),
+            builder.entry("from", int_type(builder)),
+        ),
+        _walk_t(builder),
     )
     fn_def(
-        e,
+        builder,
         x,
         "h_flow_land_at",
-        e.rec(e.p("insts", insts_t(e)), e.p("label", str_(e))),
-        int_t(e),
+        builder.record(builder.entry("insts", insts_t(builder)), builder.entry("label", string_type(builder))),
+        int_type(builder),
     )
     fn_def(
-        e,
+        builder,
         x,
         "h_flow_exit_kind",
-        e.rec(e.p("insts", insts_t(e)), e.p("info", _info_t(e)), e.p("at", int_t(e))),
-        str_(e),
+        builder.record(
+            builder.entry("insts", insts_t(builder)),
+            builder.entry("info", _info_t(builder)),
+            builder.entry("at", int_type(builder)),
+        ),
+        string_type(builder),
     )
     fn_def(
-        e,
+        builder,
         x,
         "h_flow_lower",
-        e.rec(e.p("insts", insts_t(e)), e.p("end", _end_t(e))),
-        insts_t(e),
+        builder.record(builder.entry("insts", insts_t(builder)), builder.entry("end", _end_t(builder))),
+        insts_t(builder),
     )
-    fn_def(e, x, "h_flow_indent", int_t(e), str_(e))
-    fn_def(e, x, "h_flow_render", insts_t(e), e.list_type(str_(e)))
-    fn_def(e, x, "h_flow_fold", insts_t(e), insts_t(e))
-    fn_def(e, x, "h_flow_slots", insts_t(e), insts_t(e))
-    fn_def(e, x, "h_flow_needs_outline", insts_t(e), int_t(e))
-    mod_t = t(e, "gmod")
+    fn_def(builder, x, "h_flow_indent", int_type(builder), string_type(builder))
+    fn_def(builder, x, "h_flow_render", insts_t(builder), builder.list_type(string_type(builder)))
+    fn_def(builder, x, "h_flow_fold", insts_t(builder), insts_t(builder))
+    fn_def(builder, x, "h_flow_slots", insts_t(builder), insts_t(builder))
+    fn_def(builder, x, "h_flow_needs_outline", insts_t(builder), int_type(builder))
+    mod_t = object_type(builder, "gmod")
     fn_def(
-        e,
+        builder,
         x,
         "h_flow_outline",
-        e.rec(
-            e.p("mod", mod_t),
-            e.p("insts", insts_t(e)),
-            e.p("params", insts_t(e)),
-            e.p("at", int_t(e)),
+        builder.record(
+            builder.entry("mod", mod_t),
+            builder.entry("insts", insts_t(builder)),
+            builder.entry("params", insts_t(builder)),
+            builder.entry("at", int_type(builder)),
         ),
-        insts_t(e),
+        insts_t(builder),
     )
     fn_def(
-        e,
+        builder,
         x,
         "h_resolve",
-        e.rec(
-            e.p("mod", mod_t),
-            e.p("insts", insts_t(e)),
-            e.p("params", insts_t(e)),
-            e.p("end", _end_t(e)),
+        builder.record(
+            builder.entry("mod", mod_t),
+            builder.entry("insts", insts_t(builder)),
+            builder.entry("params", insts_t(builder)),
+            builder.entry("end", _end_t(builder)),
         ),
-        insts_t(e),
+        insts_t(builder),
     )
 
     # The identifiers of a statement's text, but member names (after `.`): the variables it reads or writes.
-    n = e.mb.as_(e.v("b"), int_t(e))
-    finish = e.if_only(
-        e.not_(e.fld(e.v("st"), "member")),
-        push(e, e.v("out"), hf(e, "h_utf8", e.fld(e.v("st"), "cur"))),
+    n = builder.module_builder.as_(builder.use("b"), int_type(builder))
+    finish = builder.if_only(
+        builder.not_(builder.field(builder.use("st"), "member")),
+        push(builder, builder.use("out"), host_call(builder, "h_utf8", builder.field(builder.use("st"), "cur"))),
     )
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_ids",
         body(
-            e,
-            e.let("out", _str_list(e)),
-            e.let(
+            builder,
+            builder.let("out", _str_list(builder)),
+            builder.let(
                 "st",
-                e.rec(
-                    e.p("cur", e.list_new(e.mb.types_byte())),
-                    e.p("mode", _int(e, 0)),
-                    e.p("member", tm.dfalse(e)),
-                    e.p("dot", tm.dfalse(e)),
+                builder.record(
+                    builder.entry("cur", builder.list_new(builder.module_builder.types_byte())),
+                    builder.entry("mode", _int(builder, 0)),
+                    builder.entry("member", tm.bool_false(builder)),
+                    builder.entry("dot", tm.bool_false(builder)),
                 ),
             ),
-            e.foreach(
-                e.call(e.mb.eval_str_utf8(), e.v("arg")),
+            builder.foreach(
+                builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
                 "b",
-                e.seq(
-                    e.let("al", _alpha(e, n)),
-                    e.let("dg", _digit(e, n)),
+                builder.sequence(
+                    builder.let("al", _alpha(builder, n)),
+                    builder.let("dg", _digit(builder, n)),
                     # an identifier: continues over letters and digits
-                    e.if_only(
-                        e.eq(e.fld(e.v("st"), "mode"), num(e, 1)),
-                        e.if_else(
-                            or_b(e, e.v("al"), e.v("dg")),
-                            push(e, e.fld(e.v("st"), "cur"), e.v("b")),
-                            e.seq(finish, e.mb.set(e.fld(e.v("st"), "mode"), _int(e, 0))),
+                    builder.if_only(
+                        builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 1)),
+                        builder.if_else(
+                            or_bool(builder, builder.use("al"), builder.use("dg")),
+                            push(builder, builder.field(builder.use("st"), "cur"), builder.use("b")),
+                            builder.sequence(
+                                finish,
+                                builder.module_builder.set(builder.field(builder.use("st"), "mode"), _int(builder, 0)),
+                            ),
                         ),
                     ),
                     # a number: continues over letters, digits and `.` (`1.5e3`, `2u`)
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.eq(e.fld(e.v("st"), "mode"), num(e, 2)),
-                            e.not_(
-                                or_b(
-                                    e,
-                                    or_b(e, e.v("al"), e.v("dg")),
-                                    e.eq(n, num(e, ord("."))),
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 2)),
+                            builder.not_(
+                                or_bool(
+                                    builder,
+                                    or_bool(builder, builder.use("al"), builder.use("dg")),
+                                    builder.equal(n, number(builder, ord("."))),
                                 )
                             ),
                         ),
-                        e.mb.set(e.fld(e.v("st"), "mode"), _int(e, 0)),
+                        builder.module_builder.set(builder.field(builder.use("st"), "mode"), _int(builder, 0)),
                     ),
-                    e.if_only(
-                        e.eq(e.fld(e.v("st"), "mode"), num(e, 0)),
-                        e.if_else(
-                            e.v("al"),
-                            e.seq(
-                                e.mb.set(e.fld(e.v("st"), "mode"), _int(e, 1)),
-                                e.mb.set(
-                                    e.fld(e.v("st"), "cur"),
-                                    e.list_new(e.mb.types_byte(), e.v("b")),
+                    builder.if_only(
+                        builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 0)),
+                        builder.if_else(
+                            builder.use("al"),
+                            builder.sequence(
+                                builder.module_builder.set(builder.field(builder.use("st"), "mode"), _int(builder, 1)),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("st"), "cur"),
+                                    builder.list_new(builder.module_builder.types_byte(), builder.use("b")),
                                 ),
-                                e.mb.set(e.fld(e.v("st"), "member"), e.fld(e.v("st"), "dot")),
-                                e.mb.set(e.fld(e.v("st"), "dot"), tm.dfalse(e)),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("st"), "member"), builder.field(builder.use("st"), "dot")
+                                ),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("st"), "dot"), tm.bool_false(builder)
+                                ),
                             ),
-                            e.if_else(
-                                e.v("dg"),
-                                e.seq(
-                                    e.mb.set(e.fld(e.v("st"), "mode"), _int(e, 2)),
-                                    e.mb.set(e.fld(e.v("st"), "dot"), tm.dfalse(e)),
+                            builder.if_else(
+                                builder.use("dg"),
+                                builder.sequence(
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("st"), "mode"), _int(builder, 2)
+                                    ),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("st"), "dot"), tm.bool_false(builder)
+                                    ),
                                 ),
-                                e.if_else(
-                                    e.eq(n, num(e, ord("."))),
-                                    e.mb.set(e.fld(e.v("st"), "dot"), tm.dtrue(e)),
-                                    e.if_only(
-                                        e.not_(e.eq(n, num(e, ord(" ")))),
-                                        e.mb.set(e.fld(e.v("st"), "dot"), tm.dfalse(e)),
+                                builder.if_else(
+                                    builder.equal(n, number(builder, ord("."))),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("st"), "dot"), tm.bool_true(builder)
+                                    ),
+                                    builder.if_only(
+                                        builder.not_(builder.equal(n, number(builder, ord(" ")))),
+                                        builder.module_builder.set(
+                                            builder.field(builder.use("st"), "dot"), tm.bool_false(builder)
+                                        ),
                                     ),
                                 ),
                             ),
@@ -382,22 +421,25 @@ def def_flow(e, x, fn_def):
                     ),
                 ),
             ),
-            e.if_only(e.eq(e.fld(e.v("st"), "mode"), num(e, 1)), finish),
-            e.ret(e.v("out")),
+            builder.if_only(builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 1)), finish),
+            builder.return_(builder.use("out")),
         ),
     )
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_has",
         body(
-            e,
-            e.foreach(
-                a(e, "list"),
+            builder,
+            builder.foreach(
+                argument(builder, "list"),
                 "s0",
-                e.if_only(e.eq(e.v("s0"), a(e, "s")), ret_m(e, tm.dtrue(e))),
+                builder.if_only(
+                    builder.equal(builder.use("s0"), argument(builder, "s")),
+                    return_method(builder, tm.bool_true(builder)),
+                ),
             ),
-            e.ret(tm.dfalse(e)),
+            builder.return_(tm.bool_false(builder)),
         ),
     )
 
@@ -405,86 +447,93 @@ def def_flow(e, x, fn_def):
     # `if` or `loop`), `loop` (the innermost loop enclosing it, -1 for none) and `region` (the first statement of
     # the innermost block enclosing it).
     def stack_put(lst, v):
-        return e.if_else(
-            e.mb.operator_lt(_c(e, "d"), _c(e, "sn")),
-            _lset(e, e.v(lst), _c(e, "d"), v),
-            push(e, e.v(lst), v),
+        return builder.if_else(
+            builder.module_builder.operator_lt(_c(builder, "d"), _c(builder, "sn")),
+            _lset(builder, builder.use(lst), _c(builder, "d"), v),
+            push(builder, builder.use(lst), v),
         )
 
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_info",
         body(
-            e,
-            *[e.let(name, e.list_new(int_t(e))) for name in ["close", "open", "lp", "rg", "so", "se", "sl", "sr"]],
-            e.foreach(
-                e.v("arg"),
+            builder,
+            *[
+                builder.let(name, builder.list_new(int_type(builder)))
+                for name in ["close", "open", "lp", "rg", "so", "se", "sl", "sr"]
+            ],
+            builder.foreach(
+                builder.use("arg"),
                 "_",
-                e.seq(
-                    push(e, e.v("close"), _int(e, -1)),
-                    push(e, e.v("open"), _int(e, -1)),
+                builder.sequence(
+                    push(builder, builder.use("close"), _int(builder, -1)),
+                    push(builder, builder.use("open"), _int(builder, -1)),
                 ),
             ),
-            _cell(e, "d", _int(e, 0)),
-            _cell(e, "sn", _int(e, 0)),
-            _cell(e, "cl", _int(e, -1)),
-            _cell(e, "cr", _int(e, 0)),
+            _cell(builder, "d", _int(builder, 0)),
+            _cell(builder, "sn", _int(builder, 0)),
+            _cell(builder, "cl", _int(builder, -1)),
+            _cell(builder, "cr", _int(builder, 0)),
             _for_index(
-                e,
-                e.v("arg"),
+                builder,
+                builder.use("arg"),
                 "x0",
                 "i",
-                e.if_only(
-                    _kind_is(e, e.v("x0"), "else"),
-                    e.seq(
+                builder.if_only(
+                    _kind_is(builder, builder.use("x0"), "else"),
+                    builder.sequence(
                         _lset(
-                            e,
-                            e.v("se"),
-                            e.mb.operator_sub(_c(e, "d"), _int(e, 1)),
-                            _c(e, "i"),
+                            builder,
+                            builder.use("se"),
+                            builder.module_builder.operator_sub(_c(builder, "d"), _int(builder, 1)),
+                            _c(builder, "i"),
                         ),
-                        _cset(e, "cr", _add(e, _c(e, "i"), 1)),
+                        _cset(builder, "cr", _add(builder, _c(builder, "i"), 1)),
                     ),
                 ),
-                e.if_only(
-                    _kind_is(e, e.v("x0"), "close"),
-                    e.seq(
-                        _cset(e, "d", e.mb.operator_sub(_c(e, "d"), _int(e, 1))),
-                        e.let("o", _get(e, e.v("so"), _c(e, "d"))),
-                        _lset(e, e.v("close"), e.v("o"), _c(e, "i")),
-                        _lset(e, e.v("open"), _c(e, "i"), e.v("o")),
-                        e.let("el", _get(e, e.v("se"), _c(e, "d"))),
-                        e.if_only(
-                            e.mb.operator_ge(e.v("el"), num(e, 0)),
-                            _lset(e, e.v("close"), e.v("el"), _c(e, "i")),
+                builder.if_only(
+                    _kind_is(builder, builder.use("x0"), "close"),
+                    builder.sequence(
+                        _cset(builder, "d", builder.module_builder.operator_sub(_c(builder, "d"), _int(builder, 1))),
+                        builder.let("o", _get(builder, builder.use("so"), _c(builder, "d"))),
+                        _lset(builder, builder.use("close"), builder.use("o"), _c(builder, "i")),
+                        _lset(builder, builder.use("open"), _c(builder, "i"), builder.use("o")),
+                        builder.let("el", _get(builder, builder.use("se"), _c(builder, "d"))),
+                        builder.if_only(
+                            builder.module_builder.operator_ge(builder.use("el"), number(builder, 0)),
+                            _lset(builder, builder.use("close"), builder.use("el"), _c(builder, "i")),
                         ),
-                        _cset(e, "cl", _get(e, e.v("sl"), _c(e, "d"))),
-                        _cset(e, "cr", _get(e, e.v("sr"), _c(e, "d"))),
+                        _cset(builder, "cl", _get(builder, builder.use("sl"), _c(builder, "d"))),
+                        _cset(builder, "cr", _get(builder, builder.use("sr"), _c(builder, "d"))),
                     ),
                 ),
-                push(e, e.v("lp"), _c(e, "cl")),
-                push(e, e.v("rg"), _c(e, "cr")),
-                e.if_only(
-                    _kind_is(e, e.v("x0"), "if", "loop"),
-                    e.seq(
-                        stack_put("so", _c(e, "i")),
-                        stack_put("se", _int(e, -1)),
-                        stack_put("sl", _c(e, "cl")),
-                        stack_put("sr", _c(e, "cr")),
-                        e.if_only(e.eq(_c(e, "d"), _c(e, "sn")), e.incr(_c(e, "sn"))),
-                        e.incr(_c(e, "d")),
-                        _cset(e, "cr", _add(e, _c(e, "i"), 1)),
-                        e.if_only(_kind_is(e, e.v("x0"), "loop"), _cset(e, "cl", _c(e, "i"))),
+                push(builder, builder.use("lp"), _c(builder, "cl")),
+                push(builder, builder.use("rg"), _c(builder, "cr")),
+                builder.if_only(
+                    _kind_is(builder, builder.use("x0"), "if", "loop"),
+                    builder.sequence(
+                        stack_put("so", _c(builder, "i")),
+                        stack_put("se", _int(builder, -1)),
+                        stack_put("sl", _c(builder, "cl")),
+                        stack_put("sr", _c(builder, "cr")),
+                        builder.if_only(
+                            builder.equal(_c(builder, "d"), _c(builder, "sn")), builder.increment(_c(builder, "sn"))
+                        ),
+                        builder.increment(_c(builder, "d")),
+                        _cset(builder, "cr", _add(builder, _c(builder, "i"), 1)),
+                        builder.if_only(
+                            _kind_is(builder, builder.use("x0"), "loop"), _cset(builder, "cl", _c(builder, "i"))
+                        ),
                     ),
                 ),
             ),
-            e.ret(
-                e.rec(
-                    e.p("close", e.v("close")),
-                    e.p("open", e.v("open")),
-                    e.p("loop", e.v("lp")),
-                    e.p("region", e.v("rg")),
+            builder.return_(
+                builder.record(
+                    builder.entry("close", builder.use("close")),
+                    builder.entry("open", builder.use("open")),
+                    builder.entry("loop", builder.use("lp")),
+                    builder.entry("region", builder.use("rg")),
                 )
             ),
         ),
@@ -492,279 +541,295 @@ def def_flow(e, x, fn_def):
 
     # From the statement `from` on, the landings control passes without running anything (it falls out of `if`
     # branches, not loop bodies) and the statement it stops at (the count at the body's end).
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_walk",
         body(
-            e,
-            count_let(e, "nw"),
-            count_loop(e, "nw", a(e, "insts")),
-            e.let("lands", _str_list(e)),
-            _cell(e, "i", a(e, "from")),
-            e.mb.labeled(
+            builder,
+            count_let(builder, "nw"),
+            count_loop(builder, "nw", argument(builder, "insts")),
+            builder.let("lands", _str_list(builder)),
+            _cell(builder, "i", argument(builder, "from")),
+            builder.module_builder.labeled(
                 "w",
-                e.mb.loop(
-                    e.seq(
-                        e.if_only(
-                            e.mb.operator_ge(_c(e, "i"), _c(e, "nw")),
-                            e.mb.return_label("w"),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ge(_c(builder, "i"), _c(builder, "nw")),
+                            builder.module_builder.return_label("w"),
                         ),
-                        e.let("x0", _get(e, a(e, "insts"), _c(e, "i"))),
-                        e.if_else(
-                            _kind_is(e, e.v("x0"), "land"),
-                            e.seq(
-                                push(e, e.v("lands"), _lbl(e, e.v("x0"))),
-                                e.incr(_c(e, "i")),
+                        builder.let("x0", _get(builder, argument(builder, "insts"), _c(builder, "i"))),
+                        builder.if_else(
+                            _kind_is(builder, builder.use("x0"), "land"),
+                            builder.sequence(
+                                push(builder, builder.use("lands"), _lbl(builder, builder.use("x0"))),
+                                builder.increment(_c(builder, "i")),
                             ),
-                            e.if_else(
-                                _kind_is(e, e.v("x0"), "close"),
-                                e.if_else(
+                            builder.if_else(
+                                _kind_is(builder, builder.use("x0"), "close"),
+                                builder.if_else(
                                     _kind_is(
-                                        e,
+                                        builder,
                                         _get(
-                                            e,
-                                            a(e, "insts"),
-                                            _get(e, a(e, "info", "open"), _c(e, "i")),
+                                            builder,
+                                            argument(builder, "insts"),
+                                            _get(builder, argument(builder, "info", "open"), _c(builder, "i")),
                                         ),
                                         "loop",
                                     ),
-                                    e.mb.return_label("w"),
-                                    e.incr(_c(e, "i")),
+                                    builder.module_builder.return_label("w"),
+                                    builder.increment(_c(builder, "i")),
                                 ),
-                                e.if_else(
-                                    _kind_is(e, e.v("x0"), "else"),
+                                builder.if_else(
+                                    _kind_is(builder, builder.use("x0"), "else"),
                                     _cset(
-                                        e,
+                                        builder,
                                         "i",
                                         _add(
-                                            e,
-                                            _get(e, a(e, "info", "close"), _c(e, "i")),
+                                            builder,
+                                            _get(builder, argument(builder, "info", "close"), _c(builder, "i")),
                                             1,
                                         ),
                                     ),
-                                    e.mb.return_label("w"),
+                                    builder.module_builder.return_label("w"),
                                 ),
                             ),
                         ),
                     )
                 ),
             ),
-            e.ret(e.rec(e.p("stop", _c(e, "i")), e.p("lands", e.v("lands")))),
+            builder.return_(
+                builder.record(builder.entry("stop", _c(builder, "i")), builder.entry("lands", builder.use("lands")))
+            ),
         ),
     )
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_land_at",
         body(
-            e,
+            builder,
             _for_index(
-                e,
-                a(e, "insts"),
+                builder,
+                argument(builder, "insts"),
                 "x0",
                 "i",
-                e.if_only(
-                    and_b(
-                        e,
-                        _kind_is(e, e.v("x0"), "land"),
-                        e.eq(_lbl(e, e.v("x0")), a(e, "label")),
+                builder.if_only(
+                    and_bool(
+                        builder,
+                        _kind_is(builder, builder.use("x0"), "land"),
+                        builder.equal(_lbl(builder, builder.use("x0")), argument(builder, "label")),
                     ),
-                    ret_m(e, _c(e, "i")),
+                    return_method(builder, _c(builder, "i")),
                 ),
             ),
-            e.ret(_int(e, -1)),
+            builder.return_(_int(builder, -1)),
         ),
     )
 
     # How the exit at `at` is laid out: `tail` (control reaches its landing anyway), `break`, `continue`, `end` (its
     # block lands at the end of the body), `foreign` (it lands outside the body) or `outline`.
-    insts = a(e, "insts")
-    info = a(e, "info")
-    tm.fn_impl(
-        e,
+    insts = argument(builder, "insts")
+    info = argument(builder, "info")
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_exit_kind",
         body(
-            e,
-            count_let(e, "nk"),
-            count_loop(e, "nk", insts),
-            e.let("k", _lbl(e, _get(e, insts, a(e, "at")))),
-            e.if_only(
+            builder,
+            count_let(builder, "nk"),
+            count_loop(builder, "nk", insts),
+            builder.let("k", _lbl(builder, _get(builder, insts, argument(builder, "at")))),
+            builder.if_only(
                 _has(
-                    e,
-                    e.fld(_walk(e, insts, info, _add(e, a(e, "at"), 1)), "lands"),
-                    e.v("k"),
+                    builder,
+                    builder.field(_walk(builder, insts, info, _add(builder, argument(builder, "at"), 1)), "lands"),
+                    builder.use("k"),
                 ),
-                ret_m(e, e.dstr("tail")),
+                return_method(builder, builder.string_constant("tail")),
             ),
-            e.let(
+            builder.let(
                 "p",
-                hf_rec(e, "h_flow_land_at", e.p("insts", insts), e.p("label", e.v("k"))),
+                host_call_record(
+                    builder, "h_flow_land_at", builder.entry("insts", insts), builder.entry("label", builder.use("k"))
+                ),
             ),
-            e.if_only(e.mb.operator_lt(e.v("p"), num(e, 0)), ret_m(e, e.dstr("foreign"))),
-            e.let("lp", _get(e, e.fld(info, "loop"), a(e, "at"))),
-            e.if_only(
-                e.mb.operator_ge(e.v("lp"), num(e, 0)),
-                e.seq(
-                    e.let("lc", _get(e, e.fld(info, "close"), e.v("lp"))),
-                    e.if_only(
+            builder.if_only(
+                builder.module_builder.operator_lt(builder.use("p"), number(builder, 0)),
+                return_method(builder, builder.string_constant("foreign")),
+            ),
+            builder.let("lp", _get(builder, builder.field(info, "loop"), argument(builder, "at"))),
+            builder.if_only(
+                builder.module_builder.operator_ge(builder.use("lp"), number(builder, 0)),
+                builder.sequence(
+                    builder.let("lc", _get(builder, builder.field(info, "close"), builder.use("lp"))),
+                    builder.if_only(
                         _has(
-                            e,
-                            e.fld(_walk(e, insts, info, _add(e, e.v("lc"), 1)), "lands"),
-                            e.v("k"),
+                            builder,
+                            builder.field(_walk(builder, insts, info, _add(builder, builder.use("lc"), 1)), "lands"),
+                            builder.use("k"),
                         ),
-                        ret_m(e, e.dstr("break")),
+                        return_method(builder, builder.string_constant("break")),
                     ),
-                    e.if_only(
-                        e.eq(
-                            e.fld(_walk(e, insts, info, _add(e, e.v("p"), 1)), "stop"),
-                            e.v("lc"),
+                    builder.if_only(
+                        builder.equal(
+                            builder.field(_walk(builder, insts, info, _add(builder, builder.use("p"), 1)), "stop"),
+                            builder.use("lc"),
                         ),
-                        ret_m(e, e.dstr("continue")),
+                        return_method(builder, builder.string_constant("continue")),
                     ),
                 ),
             ),
-            e.if_only(
-                e.eq(
-                    e.fld(_walk(e, insts, info, _add(e, e.v("p"), 1)), "stop"),
-                    _c(e, "nk"),
+            builder.if_only(
+                builder.equal(
+                    builder.field(_walk(builder, insts, info, _add(builder, builder.use("p"), 1)), "stop"),
+                    _c(builder, "nk"),
                 ),
-                ret_m(e, e.dstr("end")),
+                return_method(builder, builder.string_constant("end")),
             ),
-            e.ret(e.dstr("outline")),
+            builder.return_(builder.string_constant("outline")),
         ),
     )
 
     # The body with its exits laid out (each `tail`, `break`, `continue` or `end`: `end` runs the body's ending
     # `end`) and its landings dropped.
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_lower",
         body(
-            e,
-            e.let("info", _info(e, insts)),
-            e.let("out", insts_new(e)),
+            builder,
+            builder.let("info", _info(builder, insts)),
+            builder.let("out", insts_new(builder)),
             _for_index(
-                e,
+                builder,
                 insts,
                 "x0",
                 "i",
-                e.if_else(
-                    _kind_is(e, e.v("x0"), "exit"),
-                    e.seq(
-                        e.let("k", _lbl(e, e.v("x0"))),
-                        e.if_only(
-                            e.fld(_m(e, e.v("x0"), "value"), "is_some"),
+                builder.if_else(
+                    _kind_is(builder, builder.use("x0"), "exit"),
+                    builder.sequence(
+                        builder.let("k", _lbl(builder, builder.use("x0"))),
+                        builder.if_only(
+                            builder.field(_m(builder, builder.use("x0"), "value"), "is_some"),
                             push(
-                                e,
-                                e.v("out"),
+                                builder,
+                                builder.use("out"),
                                 inst_writes(
-                                    e,
-                                    e.cat(
-                                        e.v("k"),
-                                        e.s(" = "),
-                                        e.fld(_m(e, e.v("x0"), "value"), "value"),
-                                        e.s(";"),
+                                    builder,
+                                    builder.concatenate(
+                                        builder.use("k"),
+                                        builder.string(" = "),
+                                        builder.field(_m(builder, builder.use("x0"), "value"), "value"),
+                                        builder.string(";"),
                                     ),
-                                    e.list_new(str_(e), e.v("k")),
+                                    builder.list_new(string_type(builder), builder.use("k")),
                                 ),
                             ),
                         ),
-                        e.let("ek", _exit_kind(e, insts, e.v("info"), _c(e, "i"))),
-                        e.if_only(
-                            e.eq(e.v("ek"), e.s("break")),
-                            push(e, e.v("out"), inst(e, e.dstr("break;"))),
+                        builder.let("ek", _exit_kind(builder, insts, builder.use("info"), _c(builder, "i"))),
+                        builder.if_only(
+                            builder.equal(builder.use("ek"), builder.string("break")),
+                            push(builder, builder.use("out"), inst(builder, builder.string_constant("break;"))),
                         ),
-                        e.if_only(
-                            e.eq(e.v("ek"), e.s("continue")),
-                            push(e, e.v("out"), inst(e, e.dstr("continue;"))),
+                        builder.if_only(
+                            builder.equal(builder.use("ek"), builder.string("continue")),
+                            push(builder, builder.use("out"), inst(builder, builder.string_constant("continue;"))),
                         ),
-                        e.if_only(
-                            e.eq(e.v("ek"), e.s("end")),
-                            e.match_of(
-                                a(e, "end"),
+                        builder.if_only(
+                            builder.equal(builder.use("ek"), builder.string("end")),
+                            builder.match_of(
+                                argument(builder, "end"),
                                 "en",
                                 None,
-                                e.p(
+                                builder.entry(
                                     "some",
-                                    e.foreach(e.v("en"), "y0", push(e, e.v("out"), e.v("y0"))),
+                                    builder.foreach(
+                                        builder.use("en"), "y0", push(builder, builder.use("out"), builder.use("y0"))
+                                    ),
                                 ),
-                                e.p(
+                                builder.entry(
                                     "none",
-                                    e.mb.panic(e.s("glsl: a block's end is reached without the block's value")),
+                                    builder.module_builder.panic(
+                                        builder.string("glsl: a block's end is reached without the block's value")
+                                    ),
                                 ),
                             ),
                         ),
-                        e.if_only(
-                            or_b(
-                                e,
-                                e.eq(e.v("ek"), e.s("outline")),
-                                e.eq(e.v("ek"), e.s("foreign")),
+                        builder.if_only(
+                            or_bool(
+                                builder,
+                                builder.equal(builder.use("ek"), builder.string("outline")),
+                                builder.equal(builder.use("ek"), builder.string("foreign")),
                             ),
-                            e.mb.panic(e.s("glsl: a labeled exit is left unresolved")),
+                            builder.module_builder.panic(builder.string("glsl: a labeled exit is left unresolved")),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(_kind_is(e, e.v("x0"), "land")),
-                        push(e, e.v("out"), e.v("x0")),
+                    builder.if_only(
+                        builder.not_(_kind_is(builder, builder.use("x0"), "land")),
+                        push(builder, builder.use("out"), builder.use("x0")),
                     ),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_indent",
         body(
-            e,
-            _cell(e, "s0", e.dstr("")),
-            _cell(e, "k", _int(e, 0)),
-            e.mb.labeled(
+            builder,
+            _cell(builder, "s0", builder.string_constant("")),
+            _cell(builder, "k", _int(builder, 0)),
+            builder.module_builder.labeled(
                 "w",
-                e.mb.loop(
-                    e.seq(
-                        e.if_only(
-                            e.mb.operator_ge(_c(e, "k"), e.v("arg")),
-                            e.mb.return_label("w"),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ge(_c(builder, "k"), builder.use("arg")),
+                            builder.module_builder.return_label("w"),
                         ),
-                        _cset(e, "s0", e.cat(_c(e, "s0"), e.s("  "))),
-                        e.incr(_c(e, "k")),
+                        _cset(builder, "s0", builder.concatenate(_c(builder, "s0"), builder.string("  "))),
+                        builder.increment(_c(builder, "k")),
                     )
                 ),
             ),
-            e.ret(_c(e, "s0")),
+            builder.return_(_c(builder, "s0")),
         ),
     )
     # The lines of a laid out body, indented one level deeper than the function.
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_render",
         body(
-            e,
-            e.let("out", _str_list(e)),
-            _cell(e, "d", _int(e, 1)),
-            e.foreach(
-                e.v("arg"),
+            builder,
+            builder.let("out", _str_list(builder)),
+            _cell(builder, "d", _int(builder, 1)),
+            builder.foreach(
+                builder.use("arg"),
                 "x0",
-                e.seq(
-                    e.if_only(
-                        _kind_is(e, e.v("x0"), "close", "else"),
-                        _cset(e, "d", e.mb.operator_sub(_c(e, "d"), _int(e, 1))),
+                builder.sequence(
+                    builder.if_only(
+                        _kind_is(builder, builder.use("x0"), "close", "else"),
+                        _cset(builder, "d", builder.module_builder.operator_sub(_c(builder, "d"), _int(builder, 1))),
                     ),
                     push(
-                        e,
-                        e.v("out"),
-                        e.cat(hf(e, "h_flow_indent", _c(e, "d")), _m(e, e.v("x0"), "text")),
+                        builder,
+                        builder.use("out"),
+                        builder.concatenate(
+                            host_call(builder, "h_flow_indent", _c(builder, "d")),
+                            _m(builder, builder.use("x0"), "text"),
+                        ),
                     ),
-                    e.if_only(_kind_is(e, e.v("x0"), "if", "loop", "else"), e.incr(_c(e, "d"))),
+                    builder.if_only(
+                        _kind_is(builder, builder.use("x0"), "if", "loop", "else"), builder.increment(_c(builder, "d"))
+                    ),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
     # The stubs folded into their sites. A valued return site exits to a stub of its own (the compiler's per-site
@@ -773,88 +838,123 @@ def def_flow(e, x, fn_def):
     # to it whose region, up to an exit of another label, is statements (`s`, `decl`): the site's exit becomes the
     # stub's statements and its exit, the value it stored the declaration of the stub's variable (its landing's
     # type). The body's exits then all leave to block landings, which the layout below reaches by structure.
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_fold",
         body(
-            e,
-            _cell(e, "cur", e.v("arg")),
-            e.mb.labeled(
+            builder,
+            _cell(builder, "cur", builder.use("arg")),
+            builder.module_builder.labeled(
                 "f",
-                e.mb.loop(
-                    e.seq(
-                        count_let(e, "nf"),
-                        count_loop(e, "nf", _c(e, "cur")),
-                        e.let(
-                            "fold", e.rec(e.p("land", _int(e, -1)), e.p("site", _int(e, -1)), e.p("end", _int(e, -1)))
+                builder.module_builder.loop(
+                    builder.sequence(
+                        count_let(builder, "nf"),
+                        count_loop(builder, "nf", _c(builder, "cur")),
+                        builder.let(
+                            "fold",
+                            builder.record(
+                                builder.entry("land", _int(builder, -1)),
+                                builder.entry("site", _int(builder, -1)),
+                                builder.entry("end", _int(builder, -1)),
+                            ),
                         ),
                         _for_index(
-                            e,
-                            _c(e, "cur"),
+                            builder,
+                            _c(builder, "cur"),
                             "x0",
                             "j",
-                            e.if_only(
-                                and_b(
-                                    e,
-                                    e.mb.operator_lt(e.fld(e.v("fold"), "land"), _int(e, 0)),
-                                    _kind_is(e, e.v("x0"), "land"),
+                            builder.if_only(
+                                and_bool(
+                                    builder,
+                                    builder.module_builder.operator_lt(
+                                        builder.field(builder.use("fold"), "land"), _int(builder, 0)
+                                    ),
+                                    _kind_is(builder, builder.use("x0"), "land"),
                                 ),
-                                e.seq(
+                                builder.sequence(
                                     # the region: statements up to the first other instruction
-                                    _cell(e, "m", _add(e, _c(e, "j"), 1)),
-                                    e.mb.labeled(
+                                    _cell(builder, "m", _add(builder, _c(builder, "j"), 1)),
+                                    builder.module_builder.labeled(
                                         "r",
-                                        e.mb.loop(
-                                            e.seq(
-                                                e.if_only(
-                                                    e.mb.operator_ge(_c(e, "m"), _c(e, "nf")),
-                                                    e.mb.return_label("r"),
+                                        builder.module_builder.loop(
+                                            builder.sequence(
+                                                builder.if_only(
+                                                    builder.module_builder.operator_ge(
+                                                        _c(builder, "m"), _c(builder, "nf")
+                                                    ),
+                                                    builder.module_builder.return_label("r"),
                                                 ),
-                                                e.if_only(
-                                                    e.not_(_kind_is(e, _get(e, _c(e, "cur"), _c(e, "m")), "s", "decl")),
-                                                    e.mb.return_label("r"),
+                                                builder.if_only(
+                                                    builder.not_(
+                                                        _kind_is(
+                                                            builder,
+                                                            _get(builder, _c(builder, "cur"), _c(builder, "m")),
+                                                            "s",
+                                                            "decl",
+                                                        )
+                                                    ),
+                                                    builder.module_builder.return_label("r"),
                                                 ),
-                                                e.incr(_c(e, "m")),
+                                                builder.increment(_c(builder, "m")),
                                             )
                                         ),
                                     ),
-                                    e.if_only(
-                                        and_b(
-                                            e,
-                                            e.mb.operator_lt(_c(e, "m"), _c(e, "nf")),
-                                            and_b(
-                                                e,
-                                                _kind_is(e, _get(e, _c(e, "cur"), _c(e, "m")), "exit"),
-                                                e.not_(
-                                                    e.eq(_lbl(e, _get(e, _c(e, "cur"), _c(e, "m"))), _lbl(e, e.v("x0")))
+                                    builder.if_only(
+                                        and_bool(
+                                            builder,
+                                            builder.module_builder.operator_lt(_c(builder, "m"), _c(builder, "nf")),
+                                            and_bool(
+                                                builder,
+                                                _kind_is(
+                                                    builder, _get(builder, _c(builder, "cur"), _c(builder, "m")), "exit"
+                                                ),
+                                                builder.not_(
+                                                    builder.equal(
+                                                        _lbl(
+                                                            builder, _get(builder, _c(builder, "cur"), _c(builder, "m"))
+                                                        ),
+                                                        _lbl(builder, builder.use("x0")),
+                                                    )
                                                 ),
                                             ),
                                         ),
-                                        e.seq(
+                                        builder.sequence(
                                             # the exits to the landing: one
-                                            _cell(e, "n", _int(e, 0)),
-                                            _cell(e, "site", _int(e, -1)),
+                                            _cell(builder, "n", _int(builder, 0)),
+                                            _cell(builder, "site", _int(builder, -1)),
                                             _for_index(
-                                                e,
-                                                _c(e, "cur"),
+                                                builder,
+                                                _c(builder, "cur"),
                                                 "y0",
                                                 "i",
-                                                e.if_only(
-                                                    and_b(
-                                                        e,
-                                                        _kind_is(e, e.v("y0"), "exit"),
-                                                        e.eq(_lbl(e, e.v("y0")), _lbl(e, e.v("x0"))),
+                                                builder.if_only(
+                                                    and_bool(
+                                                        builder,
+                                                        _kind_is(builder, builder.use("y0"), "exit"),
+                                                        builder.equal(
+                                                            _lbl(builder, builder.use("y0")),
+                                                            _lbl(builder, builder.use("x0")),
+                                                        ),
                                                     ),
-                                                    e.seq(e.incr(_c(e, "n")), _cset(e, "site", _c(e, "i"))),
+                                                    builder.sequence(
+                                                        builder.increment(_c(builder, "n")),
+                                                        _cset(builder, "site", _c(builder, "i")),
+                                                    ),
                                                 ),
                                             ),
-                                            e.if_only(
-                                                e.eq(_c(e, "n"), _int(e, 1)),
-                                                e.seq(
-                                                    e.mb.set(e.fld(e.v("fold"), "land"), _c(e, "j")),
-                                                    e.mb.set(e.fld(e.v("fold"), "site"), _c(e, "site")),
-                                                    e.mb.set(e.fld(e.v("fold"), "end"), _c(e, "m")),
+                                            builder.if_only(
+                                                builder.equal(_c(builder, "n"), _int(builder, 1)),
+                                                builder.sequence(
+                                                    builder.module_builder.set(
+                                                        builder.field(builder.use("fold"), "land"), _c(builder, "j")
+                                                    ),
+                                                    builder.module_builder.set(
+                                                        builder.field(builder.use("fold"), "site"), _c(builder, "site")
+                                                    ),
+                                                    builder.module_builder.set(
+                                                        builder.field(builder.use("fold"), "end"), _c(builder, "m")
+                                                    ),
                                                 ),
                                             ),
                                         ),
@@ -862,401 +962,438 @@ def def_flow(e, x, fn_def):
                                 ),
                             ),
                         ),
-                        e.if_only(e.mb.operator_lt(e.fld(e.v("fold"), "land"), _int(e, 0)), e.mb.return_label("f")),
-                        e.let("ld", _get(e, _c(e, "cur"), e.fld(e.v("fold"), "land"))),
-                        e.let("ex", _get(e, _c(e, "cur"), e.fld(e.v("fold"), "site"))),
-                        e.let("out", insts_new(e)),
+                        builder.if_only(
+                            builder.module_builder.operator_lt(
+                                builder.field(builder.use("fold"), "land"), _int(builder, 0)
+                            ),
+                            builder.module_builder.return_label("f"),
+                        ),
+                        builder.let(
+                            "ld", _get(builder, _c(builder, "cur"), builder.field(builder.use("fold"), "land"))
+                        ),
+                        builder.let(
+                            "ex", _get(builder, _c(builder, "cur"), builder.field(builder.use("fold"), "site"))
+                        ),
+                        builder.let("out", insts_new(builder)),
                         _for_index(
-                            e,
-                            _c(e, "cur"),
+                            builder,
+                            _c(builder, "cur"),
                             "z0",
                             "q",
-                            e.if_else(
-                                e.eq(_c(e, "q"), e.fld(e.v("fold"), "site")),
-                                e.seq(
-                                    e.if_only(
-                                        e.fld(_m(e, e.v("ld"), "value"), "is_some"),
+                            builder.if_else(
+                                builder.equal(_c(builder, "q"), builder.field(builder.use("fold"), "site")),
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.field(_m(builder, builder.use("ld"), "value"), "is_some"),
                                         push(
-                                            e,
-                                            e.v("out"),
+                                            builder,
+                                            builder.use("out"),
                                             decl_inst(
-                                                e,
-                                                e.fld(_m(e, e.v("ld"), "value"), "value"),
-                                                _lbl(e, e.v("ld")),
-                                                e.fld(_m(e, e.v("ex"), "value"), "value"),
+                                                builder,
+                                                builder.field(_m(builder, builder.use("ld"), "value"), "value"),
+                                                _lbl(builder, builder.use("ld")),
+                                                builder.field(_m(builder, builder.use("ex"), "value"), "value"),
                                             ),
                                         ),
                                     ),
-                                    _cell(e, "w", _add(e, e.fld(e.v("fold"), "land"), 1)),
-                                    e.mb.labeled(
+                                    _cell(builder, "w", _add(builder, builder.field(builder.use("fold"), "land"), 1)),
+                                    builder.module_builder.labeled(
                                         "c",
-                                        e.mb.loop(
-                                            e.seq(
-                                                e.if_only(
-                                                    e.mb.operator_gt(_c(e, "w"), e.fld(e.v("fold"), "end")),
-                                                    e.mb.return_label("c"),
+                                        builder.module_builder.loop(
+                                            builder.sequence(
+                                                builder.if_only(
+                                                    builder.module_builder.operator_gt(
+                                                        _c(builder, "w"), builder.field(builder.use("fold"), "end")
+                                                    ),
+                                                    builder.module_builder.return_label("c"),
                                                 ),
-                                                push(e, e.v("out"), _get(e, _c(e, "cur"), _c(e, "w"))),
-                                                e.incr(_c(e, "w")),
+                                                push(
+                                                    builder,
+                                                    builder.use("out"),
+                                                    _get(builder, _c(builder, "cur"), _c(builder, "w")),
+                                                ),
+                                                builder.increment(_c(builder, "w")),
                                             )
                                         ),
                                     ),
                                 ),
-                                e.if_only(
-                                    or_b(
-                                        e,
-                                        e.mb.operator_lt(_c(e, "q"), e.fld(e.v("fold"), "land")),
-                                        e.mb.operator_gt(_c(e, "q"), e.fld(e.v("fold"), "end")),
+                                builder.if_only(
+                                    or_bool(
+                                        builder,
+                                        builder.module_builder.operator_lt(
+                                            _c(builder, "q"), builder.field(builder.use("fold"), "land")
+                                        ),
+                                        builder.module_builder.operator_gt(
+                                            _c(builder, "q"), builder.field(builder.use("fold"), "end")
+                                        ),
                                     ),
-                                    push(e, e.v("out"), e.v("z0")),
+                                    push(builder, builder.use("out"), builder.use("z0")),
                                 ),
                             ),
                         ),
-                        _cset(e, "cur", e.v("out")),
+                        _cset(builder, "cur", builder.use("out")),
                     )
                 ),
             ),
-            e.ret(_c(e, "cur")),
+            builder.return_(_c(builder, "cur")),
         ),
     )
     # A valued block's result variable, declared where the innermost block enclosing its landing begins.
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_slots",
         body(
-            e,
-            e.let("info", _info(e, e.v("arg"))),
-            e.let("out", insts_new(e)),
+            builder,
+            builder.let("info", _info(builder, builder.use("arg"))),
+            builder.let("out", insts_new(builder)),
             _for_index(
-                e,
-                e.v("arg"),
+                builder,
+                builder.use("arg"),
                 "x0",
                 "i",
                 _for_index(
-                    e,
-                    e.v("arg"),
+                    builder,
+                    builder.use("arg"),
                     "y0",
                     "j",
-                    e.if_only(
-                        and_b(
-                            e,
-                            _kind_is(e, e.v("y0"), "land"),
-                            and_b(
-                                e,
-                                e.fld(_m(e, e.v("y0"), "value"), "is_some"),
-                                e.eq(
-                                    _get(e, e.fld(e.v("info"), "region"), _c(e, "j")),
-                                    _c(e, "i"),
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            _kind_is(builder, builder.use("y0"), "land"),
+                            and_bool(
+                                builder,
+                                builder.field(_m(builder, builder.use("y0"), "value"), "is_some"),
+                                builder.equal(
+                                    _get(builder, builder.field(builder.use("info"), "region"), _c(builder, "j")),
+                                    _c(builder, "i"),
                                 ),
                             ),
                         ),
                         push(
-                            e,
-                            e.v("out"),
+                            builder,
+                            builder.use("out"),
                             decl_inst(
-                                e,
-                                e.fld(_m(e, e.v("y0"), "value"), "value"),
-                                _lbl(e, e.v("y0")),
+                                builder,
+                                builder.field(_m(builder, builder.use("y0"), "value"), "value"),
+                                _lbl(builder, builder.use("y0")),
                             ),
                         ),
                     ),
                 ),
-                push(e, e.v("out"), e.v("x0")),
+                push(builder, builder.use("out"), builder.use("x0")),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
     # The landing of the first block (the innermost: an enclosed block lands first) with an exit to be outlined, -1
     # for none.
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_needs_outline",
         body(
-            e,
-            e.let("info", _info(e, e.v("arg"))),
+            builder,
+            builder.let("info", _info(builder, builder.use("arg"))),
             _for_index(
-                e,
-                e.v("arg"),
+                builder,
+                builder.use("arg"),
                 "y0",
                 "j",
-                e.if_only(
-                    _kind_is(e, e.v("y0"), "land"),
+                builder.if_only(
+                    _kind_is(builder, builder.use("y0"), "land"),
                     _for_index(
-                        e,
-                        e.v("arg"),
+                        builder,
+                        builder.use("arg"),
                         "x0",
                         "i",
-                        e.if_only(
-                            and_b(
-                                e,
-                                _kind_is(e, e.v("x0"), "exit"),
-                                and_b(
-                                    e,
-                                    e.eq(_lbl(e, e.v("x0")), _lbl(e, e.v("y0"))),
-                                    e.eq(
-                                        _exit_kind(e, e.v("arg"), e.v("info"), _c(e, "i")),
-                                        e.s("outline"),
+                        builder.if_only(
+                            and_bool(
+                                builder,
+                                _kind_is(builder, builder.use("x0"), "exit"),
+                                and_bool(
+                                    builder,
+                                    builder.equal(_lbl(builder, builder.use("x0")), _lbl(builder, builder.use("y0"))),
+                                    builder.equal(
+                                        _exit_kind(builder, builder.use("arg"), builder.use("info"), _c(builder, "i")),
+                                        builder.string("outline"),
                                     ),
                                 ),
                             ),
-                            ret_m(e, _c(e, "j")),
+                            return_method(builder, _c(builder, "j")),
                         ),
                     ),
                 ),
             ),
-            e.ret(_int(e, -1)),
+            builder.return_(_int(builder, -1)),
         ),
     )
-    _def_outline(e, x)
-    tm.fn_impl(
-        e,
+    _def_outline(builder, x)
+    tm.function_implementation(
+        builder,
         x,
         "h_resolve",
         body(
-            e,
-            _cell(e, "cur", hf(e, "h_flow_slots", hf(e, "h_flow_fold", a(e, "insts")))),
-            e.mb.labeled(
+            builder,
+            _cell(
+                builder,
+                "cur",
+                host_call(builder, "h_flow_slots", host_call(builder, "h_flow_fold", argument(builder, "insts"))),
+            ),
+            builder.module_builder.labeled(
                 "o",
-                e.mb.loop(
-                    e.seq(
-                        e.let("p", hf(e, "h_flow_needs_outline", _c(e, "cur"))),
-                        e.if_only(
-                            e.mb.operator_lt(e.v("p"), num(e, 0)),
-                            e.mb.return_label("o"),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.let("p", host_call(builder, "h_flow_needs_outline", _c(builder, "cur"))),
+                        builder.if_only(
+                            builder.module_builder.operator_lt(builder.use("p"), number(builder, 0)),
+                            builder.module_builder.return_label("o"),
                         ),
                         _cset(
-                            e,
+                            builder,
                             "cur",
-                            hf_rec(
-                                e,
+                            host_call_record(
+                                builder,
                                 "h_flow_outline",
-                                e.p("mod", a(e, "mod")),
-                                e.p("insts", _c(e, "cur")),
-                                e.p("params", a(e, "params")),
-                                e.p("at", e.v("p")),
+                                builder.entry("mod", argument(builder, "mod")),
+                                builder.entry("insts", _c(builder, "cur")),
+                                builder.entry("params", argument(builder, "params")),
+                                builder.entry("at", builder.use("p")),
                             ),
                         ),
                     )
                 ),
             ),
-            e.ret(_lower(e, _c(e, "cur"), a(e, "end"))),
+            builder.return_(_lower(builder, _c(builder, "cur"), argument(builder, "end"))),
         ),
     )
     return il_t
 
 
-def _def_outline(e, x):
-    insts = a(e, "insts")
-    at = a(e, "at")
-    k = e.v("k")
+def _def_outline(builder, x):
+    insts = argument(builder, "insts")
+    at = argument(builder, "at")
+    k = builder.use("k")
 
     def in_range(i):
-        return and_b(e, e.mb.operator_ge(i, _c(e, "s")), e.mb.operator_lt(i, at))
+        return and_bool(
+            builder, builder.module_builder.operator_ge(i, _c(builder, "s")), builder.module_builder.operator_lt(i, at)
+        )
 
     def ret_text(v):
-        return inst(e, e.cat(e.s("return "), v, e.s(";")))
+        return inst(builder, builder.concatenate(builder.string("return "), v, builder.string(";")))
 
     def store(x0, name):
         """The store of the exit `x0`'s value into the variable `name`, when it has one."""
-        return e.if_only(
-            e.fld(_m(e, x0, "value"), "is_some"),
+        return builder.if_only(
+            builder.field(_m(builder, x0, "value"), "is_some"),
             push(
-                e,
-                e.v("bd"),
+                builder,
+                builder.use("bd"),
                 inst_writes(
-                    e,
-                    e.cat(name, e.s(" = "), e.fld(_m(e, x0, "value"), "value"), e.s(";")),
-                    e.list_new(str_(e), name),
+                    builder,
+                    builder.concatenate(
+                        name,
+                        builder.string(" = "),
+                        builder.field(_m(builder, x0, "value"), "value"),
+                        builder.string(";"),
+                    ),
+                    builder.list_new(string_type(builder), name),
                 ),
             ),
         )
 
-    tm.fn_impl(
-        e,
+    tm.function_implementation(
+        builder,
         x,
         "h_flow_outline",
         body(
-            e,
-            e.let("info", _info(e, insts)),
-            e.let("land", _get(e, insts, at)),
-            e.let("k", _lbl(e, e.v("land"))),
+            builder,
+            builder.let("info", _info(builder, insts)),
+            builder.let("land", _get(builder, insts, at)),
+            builder.let("k", _lbl(builder, builder.use("land"))),
             # The body starts at the first statement of the landing's block holding an exit to it.
-            _cell(e, "s", _int(e, -1)),
-            _cell(e, "i", _get(e, e.fld(e.v("info"), "region"), at)),
-            e.mb.labeled(
+            _cell(builder, "s", _int(builder, -1)),
+            _cell(builder, "i", _get(builder, builder.field(builder.use("info"), "region"), at)),
+            builder.module_builder.labeled(
                 "f",
-                e.mb.loop(
-                    e.seq(
-                        e.let(
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.let(
                             "last",
-                            e.if_else(
-                                _kind_is(e, _get(e, insts, _c(e, "i")), "if", "loop"),
-                                _get(e, e.fld(e.v("info"), "close"), _c(e, "i")),
-                                _c(e, "i"),
+                            builder.if_else(
+                                _kind_is(builder, _get(builder, insts, _c(builder, "i")), "if", "loop"),
+                                _get(builder, builder.field(builder.use("info"), "close"), _c(builder, "i")),
+                                _c(builder, "i"),
                             ),
                         ),
                         _for_index(
-                            e,
+                            builder,
                             insts,
                             "x0",
                             "j",
-                            e.if_only(
-                                and_b(
-                                    e,
-                                    and_b(
-                                        e,
-                                        e.mb.operator_ge(_c(e, "j"), _c(e, "i")),
-                                        e.mb.operator_le(_c(e, "j"), e.v("last")),
+                            builder.if_only(
+                                and_bool(
+                                    builder,
+                                    and_bool(
+                                        builder,
+                                        builder.module_builder.operator_ge(_c(builder, "j"), _c(builder, "i")),
+                                        builder.module_builder.operator_le(_c(builder, "j"), builder.use("last")),
                                     ),
-                                    and_b(
-                                        e,
-                                        _kind_is(e, e.v("x0"), "exit"),
-                                        e.eq(_lbl(e, e.v("x0")), k),
+                                    and_bool(
+                                        builder,
+                                        _kind_is(builder, builder.use("x0"), "exit"),
+                                        builder.equal(_lbl(builder, builder.use("x0")), k),
                                     ),
                                 ),
-                                _cset(e, "s", _c(e, "i")),
+                                _cset(builder, "s", _c(builder, "i")),
                             ),
                         ),
-                        e.if_only(
-                            e.mb.operator_ge(_c(e, "s"), num(e, 0)),
-                            e.mb.return_label("f"),
+                        builder.if_only(
+                            builder.module_builder.operator_ge(_c(builder, "s"), number(builder, 0)),
+                            builder.module_builder.return_label("f"),
                         ),
-                        _cset(e, "i", _add(e, e.v("last"), 1)),
+                        _cset(builder, "i", _add(builder, builder.use("last"), 1)),
                     )
                 ),
             ),
             # The blocks landing inside the body, and the ones its exits leave to outside it.
-            e.let("inner", _str_list(e)),
-            e.let("foreign", _str_list(e)),
+            builder.let("inner", _str_list(builder)),
+            builder.let("foreign", _str_list(builder)),
             _for_index(
-                e,
+                builder,
                 insts,
                 "x0",
                 "j",
-                e.if_only(
-                    and_b(e, in_range(_c(e, "j")), _kind_is(e, e.v("x0"), "land")),
-                    push(e, e.v("inner"), _lbl(e, e.v("x0"))),
+                builder.if_only(
+                    and_bool(builder, in_range(_c(builder, "j")), _kind_is(builder, builder.use("x0"), "land")),
+                    push(builder, builder.use("inner"), _lbl(builder, builder.use("x0"))),
                 ),
             ),
             _for_index(
-                e,
+                builder,
                 insts,
                 "x0",
                 "j",
-                e.if_only(
-                    and_b(
-                        e,
-                        and_b(e, in_range(_c(e, "j")), _kind_is(e, e.v("x0"), "exit")),
-                        and_b(
-                            e,
-                            e.not_(e.eq(_lbl(e, e.v("x0")), k)),
-                            and_b(
-                                e,
-                                e.not_(_has(e, e.v("inner"), _lbl(e, e.v("x0")))),
-                                e.not_(_has(e, e.v("foreign"), _lbl(e, e.v("x0")))),
+                builder.if_only(
+                    and_bool(
+                        builder,
+                        and_bool(builder, in_range(_c(builder, "j")), _kind_is(builder, builder.use("x0"), "exit")),
+                        and_bool(
+                            builder,
+                            builder.not_(builder.equal(_lbl(builder, builder.use("x0")), k)),
+                            and_bool(
+                                builder,
+                                builder.not_(_has(builder, builder.use("inner"), _lbl(builder, builder.use("x0")))),
+                                builder.not_(_has(builder, builder.use("foreign"), _lbl(builder, builder.use("x0")))),
                             ),
                         ),
                     ),
-                    push(e, e.v("foreign"), _lbl(e, e.v("x0"))),
+                    push(builder, builder.use("foreign"), _lbl(builder, builder.use("x0"))),
                 ),
             ),
-            count_let(e, "nf"),
-            count_loop(e, "nf", e.v("foreign")),
-            e.let("multi", e.mb.operator_gt(_c(e, "nf"), num(e, 0))),
-            e.let("valued", e.fld(_m(e, e.v("land"), "value"), "is_some")),
-            e.let(
+            count_let(builder, "nf"),
+            count_loop(builder, "nf", builder.use("foreign")),
+            builder.let("multi", builder.module_builder.operator_gt(_c(builder, "nf"), number(builder, 0))),
+            builder.let("valued", builder.field(_m(builder, builder.use("land"), "value"), "is_some")),
+            builder.let(
                 "rty",
-                e.if_else(
-                    e.v("multi"),
-                    e.dstr("int"),
-                    e.if_else(
-                        e.v("valued"),
-                        e.fld(_m(e, e.v("land"), "value"), "value"),
-                        e.dstr("void"),
+                builder.if_else(
+                    builder.use("multi"),
+                    builder.string_constant("int"),
+                    builder.if_else(
+                        builder.use("valued"),
+                        builder.field(_m(builder, builder.use("land"), "value"), "value"),
+                        builder.string_constant("void"),
                     ),
                 ),
             ),
-            e.let("gname", e.call_m(a(e, "mod"), "mint", e.s("blk"))),
+            builder.let("gname", builder.call_method(argument(builder, "mod"), "mint", builder.string("blk"))),
             # The function's body: its own exits return its value (or 0, the caller branching on the label it
             # left by), the others store theirs and return their label's index.
-            e.let("bd", insts_new(e)),
+            builder.let("bd", insts_new(builder)),
             _for_index(
-                e,
+                builder,
                 insts,
                 "x0",
                 "j",
-                e.if_only(
-                    in_range(_c(e, "j")),
-                    e.if_else(
-                        and_b(
-                            e,
-                            _kind_is(e, e.v("x0"), "exit"),
-                            e.eq(_lbl(e, e.v("x0")), k),
+                builder.if_only(
+                    in_range(_c(builder, "j")),
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            _kind_is(builder, builder.use("x0"), "exit"),
+                            builder.equal(_lbl(builder, builder.use("x0")), k),
                         ),
-                        e.if_else(
-                            e.v("multi"),
-                            e.seq(
-                                store(e.v("x0"), k),
-                                push(e, e.v("bd"), ret_text(e.dstr("0"))),
+                        builder.if_else(
+                            builder.use("multi"),
+                            builder.sequence(
+                                store(builder.use("x0"), k),
+                                push(builder, builder.use("bd"), ret_text(builder.string_constant("0"))),
                             ),
-                            e.if_else(
-                                e.v("valued"),
+                            builder.if_else(
+                                builder.use("valued"),
                                 push(
-                                    e,
-                                    e.v("bd"),
-                                    ret_text(e.fld(_m(e, e.v("x0"), "value"), "value")),
+                                    builder,
+                                    builder.use("bd"),
+                                    ret_text(builder.field(_m(builder, builder.use("x0"), "value"), "value")),
                                 ),
-                                push(e, e.v("bd"), inst(e, e.dstr("return;"))),
+                                push(builder, builder.use("bd"), inst(builder, builder.string_constant("return;"))),
                             ),
                         ),
-                        e.if_else(
-                            and_b(
-                                e,
-                                _kind_is(e, e.v("x0"), "exit"),
-                                _has(e, e.v("foreign"), _lbl(e, e.v("x0"))),
+                        builder.if_else(
+                            and_bool(
+                                builder,
+                                _kind_is(builder, builder.use("x0"), "exit"),
+                                _has(builder, builder.use("foreign"), _lbl(builder, builder.use("x0"))),
                             ),
-                            e.seq(
-                                store(e.v("x0"), _lbl(e, e.v("x0"))),
+                            builder.sequence(
+                                store(builder.use("x0"), _lbl(builder, builder.use("x0"))),
                                 _for_index(
-                                    e,
-                                    e.v("foreign"),
+                                    builder,
+                                    builder.use("foreign"),
                                     "f0",
                                     "fi",
-                                    e.if_only(
-                                        e.eq(e.v("f0"), _lbl(e, e.v("x0"))),
+                                    builder.if_only(
+                                        builder.equal(builder.use("f0"), _lbl(builder, builder.use("x0"))),
                                         push(
-                                            e,
-                                            e.v("bd"),
-                                            ret_text(to_str(e, _add(e, _c(e, "fi"), 1))),
+                                            builder,
+                                            builder.use("bd"),
+                                            ret_text(to_string(builder, _add(builder, _c(builder, "fi"), 1))),
                                         ),
                                     ),
                                 ),
                             ),
-                            push(e, e.v("bd"), e.v("x0")),
+                            push(builder, builder.use("bd"), builder.use("x0")),
                         ),
                     ),
                 ),
             ),
-            e.if_only(e.v("multi"), push(e, e.v("bd"), ret_text(e.dstr("0")))),
-            e.let(
+            builder.if_only(
+                builder.use("multi"), push(builder, builder.use("bd"), ret_text(builder.string_constant("0")))
+            ),
+            builder.let(
                 "fbody",
                 _lower(
-                    e,
-                    e.v("bd"),
-                    e.if_else(
-                        e.v("multi"),
-                        e.opt_some(
-                            insts_lt(e),
-                            e.list_new(lt(e, "ginst"), ret_text(e.dstr("0"))),
+                    builder,
+                    builder.use("bd"),
+                    builder.if_else(
+                        builder.use("multi"),
+                        builder.option_some(
+                            insts_lt(builder),
+                            builder.list_new(
+                                lowered_object_type(builder, "ginst"), ret_text(builder.string_constant("0"))
+                            ),
                         ),
-                        e.if_else(
-                            e.v("valued"),
-                            e.opt_none(insts_lt(e)),
-                            e.opt_some(
-                                insts_lt(e),
-                                e.list_new(lt(e, "ginst"), inst(e, e.dstr("return;"))),
+                        builder.if_else(
+                            builder.use("valued"),
+                            builder.option_none(insts_lt(builder)),
+                            builder.option_some(
+                                insts_lt(builder),
+                                builder.list_new(
+                                    lowered_object_type(builder, "ginst"),
+                                    inst(builder, builder.string_constant("return;")),
+                                ),
                             ),
                         ),
                     ),
@@ -1264,174 +1401,194 @@ def _def_outline(e, x):
             ),
             # Its parameters: the enclosing function's parameters and the locals declared outside the body, which
             # the body reads (`in`) or writes (`inout`).
-            e.let("reads", _str_list(e)),
-            e.let("writes", _str_list(e)),
-            e.foreach(
-                e.v("fbody"),
+            builder.let("reads", _str_list(builder)),
+            builder.let("writes", _str_list(builder)),
+            builder.foreach(
+                builder.use("fbody"),
                 "y0",
-                e.seq(
-                    e.foreach(
-                        hf(e, "h_flow_ids", _m(e, e.v("y0"), "text")),
+                builder.sequence(
+                    builder.foreach(
+                        host_call(builder, "h_flow_ids", _m(builder, builder.use("y0"), "text")),
                         "id",
-                        push(e, e.v("reads"), e.v("id")),
+                        push(builder, builder.use("reads"), builder.use("id")),
                     ),
-                    e.foreach(
-                        _m(e, e.v("y0"), "writes"),
+                    builder.foreach(
+                        _m(builder, builder.use("y0"), "writes"),
                         "id",
-                        push(e, e.v("writes"), e.v("id")),
+                        push(builder, builder.use("writes"), builder.use("id")),
                     ),
                 ),
             ),
-            e.let("cands", insts_new(e)),
-            e.foreach(a(e, "params"), "y0", push(e, e.v("cands"), e.v("y0"))),
+            builder.let("cands", insts_new(builder)),
+            builder.foreach(argument(builder, "params"), "y0", push(builder, builder.use("cands"), builder.use("y0"))),
             _for_index(
-                e,
+                builder,
                 insts,
                 "x0",
                 "j",
-                e.if_only(
-                    and_b(e, e.not_(in_range(_c(e, "j"))), _kind_is(e, e.v("x0"), "decl")),
-                    push(e, e.v("cands"), e.v("x0")),
+                builder.if_only(
+                    and_bool(
+                        builder, builder.not_(in_range(_c(builder, "j"))), _kind_is(builder, builder.use("x0"), "decl")
+                    ),
+                    push(builder, builder.use("cands"), builder.use("x0")),
                 ),
             ),
-            e.let("sig", _str_list(e)),
-            e.let("args", _str_list(e)),
-            e.let("inouts", _str_list(e)),
-            e.foreach(
-                e.v("cands"),
+            builder.let("sig", _str_list(builder)),
+            builder.let("args", _str_list(builder)),
+            builder.let("inouts", _str_list(builder)),
+            builder.foreach(
+                builder.use("cands"),
                 "c0",
-                e.seq(
-                    e.let("cn", _lbl(e, e.v("c0"))),
-                    e.let("cty", e.fld(_m(e, e.v("c0"), "value"), "value")),
-                    e.if_else(
-                        _has(e, e.v("writes"), e.v("cn")),
-                        e.seq(
+                builder.sequence(
+                    builder.let("cn", _lbl(builder, builder.use("c0"))),
+                    builder.let("cty", builder.field(_m(builder, builder.use("c0"), "value"), "value")),
+                    builder.if_else(
+                        _has(builder, builder.use("writes"), builder.use("cn")),
+                        builder.sequence(
                             push(
-                                e,
-                                e.v("sig"),
-                                e.cat(e.s("inout "), e.v("cty"), e.s(" "), e.v("cn")),
-                            ),
-                            push(e, e.v("args"), e.v("cn")),
-                            push(e, e.v("inouts"), e.v("cn")),
-                        ),
-                        e.if_only(
-                            _has(e, e.v("reads"), e.v("cn")),
-                            e.seq(
-                                push(
-                                    e,
-                                    e.v("sig"),
-                                    e.cat(e.s("in "), e.v("cty"), e.s(" "), e.v("cn")),
+                                builder,
+                                builder.use("sig"),
+                                builder.concatenate(
+                                    builder.string("inout "), builder.use("cty"), builder.string(" "), builder.use("cn")
                                 ),
-                                push(e, e.v("args"), e.v("cn")),
+                            ),
+                            push(builder, builder.use("args"), builder.use("cn")),
+                            push(builder, builder.use("inouts"), builder.use("cn")),
+                        ),
+                        builder.if_only(
+                            _has(builder, builder.use("reads"), builder.use("cn")),
+                            builder.sequence(
+                                push(
+                                    builder,
+                                    builder.use("sig"),
+                                    builder.concatenate(
+                                        builder.string("in "),
+                                        builder.use("cty"),
+                                        builder.string(" "),
+                                        builder.use("cn"),
+                                    ),
+                                ),
+                                push(builder, builder.use("args"), builder.use("cn")),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.let("all", _str_list(e)),
+            builder.let("all", _str_list(builder)),
             push(
-                e,
-                e.v("all"),
-                e.cat(
-                    e.v("rty"),
-                    e.s(" "),
-                    e.v("gname"),
-                    e.s("("),
-                    e.join(e.v("sig"), ", "),
-                    e.s(") {"),
+                builder,
+                builder.use("all"),
+                builder.concatenate(
+                    builder.use("rty"),
+                    builder.string(" "),
+                    builder.use("gname"),
+                    builder.string("("),
+                    builder.join(builder.use("sig"), ", "),
+                    builder.string(") {"),
                 ),
             ),
-            e.foreach(
-                hf(e, "h_flow_render", e.v("fbody")),
+            builder.foreach(
+                host_call(builder, "h_flow_render", builder.use("fbody")),
                 "l0",
-                push(e, e.v("all"), e.v("l0")),
+                push(builder, builder.use("all"), builder.use("l0")),
             ),
-            push(e, e.v("all"), e.s("}")),
-            e.call_m(a(e, "mod"), "func_text", e.join(e.v("all"), "\n")),
+            push(builder, builder.use("all"), builder.string("}")),
+            builder.call_method(argument(builder, "mod"), "func_text", builder.join(builder.use("all"), "\n")),
             # The call replacing the body.
-            e.let(
+            builder.let(
                 "call",
-                e.cat(e.v("gname"), e.s("("), e.join(e.v("args"), ", "), e.s(")")),
+                builder.concatenate(
+                    builder.use("gname"),
+                    builder.string("("),
+                    builder.join(builder.use("args"), ", "),
+                    builder.string(")"),
+                ),
             ),
-            e.let("rep", insts_new(e)),
-            e.if_else(
-                e.v("multi"),
-                e.seq(
-                    e.let("w", e.call_m(a(e, "mod"), "fresh", e.tup())),
+            builder.let("rep", insts_new(builder)),
+            builder.if_else(
+                builder.use("multi"),
+                builder.sequence(
+                    builder.let("w", builder.call_method(argument(builder, "mod"), "fresh", builder.tuple())),
                     push(
-                        e,
-                        e.v("rep"),
-                        _decl_writes(e, e.v("w"), e.v("call"), e.v("inouts")),
+                        builder,
+                        builder.use("rep"),
+                        _decl_writes(builder, builder.use("w"), builder.use("call"), builder.use("inouts")),
                     ),
                     _for_index(
-                        e,
-                        e.v("foreign"),
+                        builder,
+                        builder.use("foreign"),
                         "f0",
                         "fi",
                         push(
-                            e,
-                            e.v("rep"),
+                            builder,
+                            builder.use("rep"),
                             ctl_inst(
-                                e,
+                                builder,
                                 "if",
-                                e.cat(
-                                    e.s("if ("),
-                                    e.v("w"),
-                                    e.s(" == "),
-                                    to_str(e, _add(e, _c(e, "fi"), 1)),
-                                    e.s(") {"),
+                                builder.concatenate(
+                                    builder.string("if ("),
+                                    builder.use("w"),
+                                    builder.string(" == "),
+                                    to_string(builder, _add(builder, _c(builder, "fi"), 1)),
+                                    builder.string(") {"),
                                 ),
                             ),
                         ),
-                        push(e, e.v("rep"), exit_inst(e, e.v("f0"), _none(e))),
-                        push(e, e.v("rep"), ctl_inst(e, "close", "}")),
+                        push(builder, builder.use("rep"), exit_inst(builder, builder.use("f0"), _none(builder))),
+                        push(builder, builder.use("rep"), ctl_inst(builder, "close", "}")),
                     ),
                 ),
-                e.if_else(
-                    e.v("valued"),
-                    e.seq(
-                        push(e, e.v("inouts"), k),
+                builder.if_else(
+                    builder.use("valued"),
+                    builder.sequence(
+                        push(builder, builder.use("inouts"), k),
                         push(
-                            e,
-                            e.v("rep"),
+                            builder,
+                            builder.use("rep"),
                             inst_writes(
-                                e,
-                                e.cat(k, e.s(" = "), e.v("call"), e.s(";")),
-                                e.v("inouts"),
+                                builder,
+                                builder.concatenate(k, builder.string(" = "), builder.use("call"), builder.string(";")),
+                                builder.use("inouts"),
                             ),
                         ),
                     ),
                     push(
-                        e,
-                        e.v("rep"),
-                        inst_writes(e, e.cat(e.v("call"), e.s(";")), e.v("inouts")),
+                        builder,
+                        builder.use("rep"),
+                        inst_writes(
+                            builder,
+                            builder.concatenate(builder.use("call"), builder.string(";")),
+                            builder.use("inouts"),
+                        ),
                     ),
                 ),
             ),
-            e.let("out", insts_new(e)),
+            builder.let("out", insts_new(builder)),
             _for_index(
-                e,
+                builder,
                 insts,
                 "x0",
                 "j",
-                e.if_only(
-                    e.eq(_c(e, "j"), _c(e, "s")),
-                    e.foreach(e.v("rep"), "y0", push(e, e.v("out"), e.v("y0"))),
+                builder.if_only(
+                    builder.equal(_c(builder, "j"), _c(builder, "s")),
+                    builder.foreach(builder.use("rep"), "y0", push(builder, builder.use("out"), builder.use("y0"))),
                 ),
-                e.if_only(e.not_(in_range(_c(e, "j"))), push(e, e.v("out"), e.v("x0"))),
+                builder.if_only(
+                    builder.not_(in_range(_c(builder, "j"))), push(builder, builder.use("out"), builder.use("x0"))
+                ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
 
 
-def _decl_writes(e, name, call, writes):
+def _decl_writes(builder, name, call, writes):
     """`int name = call;`, the call assigning `writes` (its `inout` arguments)."""
     return _ginst(
-        e,
+        builder,
         "decl",
-        e.cat(e.s("int "), name, e.s(" = "), call, e.s(";")),
-        _some(e, name),
-        _some(e, e.dstr("int")),
+        builder.concatenate(builder.string("int "), name, builder.string(" = "), call, builder.string(";")),
+        _some(builder, name),
+        _some(builder, builder.string_constant("int")),
         writes,
     )

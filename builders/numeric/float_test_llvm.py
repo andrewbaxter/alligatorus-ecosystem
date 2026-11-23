@@ -4,7 +4,7 @@ back by `f64_parse` and printed again; then each text of `FPARSES` parsed and pr
 a JSON number, or past the f64 range). A module of its own beside text-test: one module-level body per group
 keeps each within what the JVM root method holds."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..llvm.kit import Kit
 from . import text_llvm
 from .text_test_llvm import app_main, line, sconst
@@ -54,29 +54,29 @@ FPARSES = [
 ]
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
+    k = Kit(builder)
     k.bind(top)
-    v = e.v
+    v = builder.use
     for name, text in FPARSES:
         k.text(top, name, text)
     k.text(top, "nl", "\n")
     k.text(top, "none_s", "none")
 
     def f64_text(x, out="out"):
-        return k.lib("text", "f64_text", e.mb.as_(v(out), k.lo("bytes_mut")), x)
+        return k.lib("text", "f64_text", builder.module_builder.as_(v(out), k.lo("bytes_mut")), x)
 
     def fresh(name="out"):
-        return e.let(name, k.call("bytes_new", e.tup()))
+        return builder.let(name, k.call("bytes_new", builder.tuple()))
 
     def parsed_line(s):
-        return e.match_of(
+        return builder.match_of(
             k.lib("text", "f64_parse", s),
             "fv",
             None,
-            p("some", line(e, k, f64_text(v("fv")))),
-            p("none", line(e, k, sconst(e, k, "none_s"))),
+            entry("some", line(builder, k, f64_text(v("fv")))),
+            entry("none", line(builder, k, sconst(builder, k, "none_s"))),
         )
 
     # `show(x)` prints the double's text and the text parsed back; `show_parse(s)` prints what the text parses to;
@@ -90,8 +90,8 @@ def module(e):
         ["t_f64"],
         "t_void",
         fresh(),
-        e.let("ft", f64_text(v("x"))),
-        line(e, k, v("ft")),
+        builder.let("ft", f64_text(v("x"))),
+        line(builder, k, v("ft")),
         parsed_line(v("ft")),
     )
     k.dep(extra, "show_parse", ["s"], ["str_t"], "t_void", fresh(), parsed_line(v("s")))
@@ -104,12 +104,15 @@ def module(e):
         fresh(),
         fresh("out2"),
         line(
-            e,
+            builder,
             k,
-            e.mb.as_(e.tup(e.fld(f64_text(v("x")), "data"), e.fld(f64_text(v("x"), "out2"), "len")), k.lo("str_of")),
+            builder.module_builder.as_(
+                builder.tuple(builder.field(f64_text(v("x")), "data"), builder.field(f64_text(v("x"), "out2"), "len")),
+                k.lo("str_of"),
+            ),
         ),
     )
     body = [k.call("show_fields", k.num(4.35, "t_f64"))]
     body += [k.call("show", k.num(x, "t_f64")) for x in FLOATS]
-    body += [k.call("show_parse", sconst(e, k, name)) for name, _ in FPARSES]
-    return app_main(e, k, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)
+    body += [k.call("show_parse", sconst(builder, k, name)) for name, _ in FPARSES]
+    return app_main(builder, k, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)

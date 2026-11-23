@@ -22,7 +22,7 @@ position of a dab is the time painted before it over the strokes' total time (ea
 """
 
 from .component import imports, record, use, vec
-from ..eco_mb import p
+from ..eco_mb import entry
 from .raster_tiles import TILE, to_index
 from . import component, editor_types, raster_color, raster_tiles
 from ..numeric import math_llvm, random
@@ -78,12 +78,12 @@ EXPORTS = [
 ]
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
     imports(
-        e,
+        builder,
         x,
         ("record", component.RECORD_FILE),
         ("random", random.FILE),
@@ -94,30 +94,30 @@ def module(e):
         ("tiles", raster_tiles.FILE),
         ("math", math_llvm.FILE),
     )
-    use(e, x, "types", editor_types.EXPORTS)
-    use(e, x, "color", ["ink_t", "rgb_t", "color_t", "rgbs_t", "rgbs_new", "rgbs_ref"])
-    use(e, x, "tiles", ["img_mut"])
+    use(builder, x, "types", editor_types.EXPORTS)
+    use(builder, x, "color", ["ink_t", "rgb_t", "color_t", "rgbs_t", "rgbs_new", "rgbs_ref"])
+    use(builder, x, "tiles", ["img_mut"])
     record(
-        e,
+        builder,
         x,
         "brush",
         [(f, "t_i32" if f in BRUSH_INTS else "t_f64") for f in BRUSH_FIELDS],
     )
     x.append(
-        e.let(
+        builder.let(
             "dab_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(*[p(f, e.v("t_f64")) for f in DAB_FIELDS]),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(*[entry(f, builder.use("t_f64")) for f in DAB_FIELDS]),
             ),
         )
     )
-    vec(e, x, "dabs", "dab_t")
-    record(e, x, "bristle", BRISTLE_FIELDS)
-    vec(e, x, "bristles", "bristle_t")
-    vec(e, x, "strokes", "dabs_t")
+    vec(builder, x, "dabs", "dab_t")
+    record(builder, x, "bristle", BRISTLE_FIELDS)
+    vec(builder, x, "bristles", "bristle_t")
+    vec(builder, x, "strokes", "dabs_t")
     record(
-        e,
+        builder,
         x,
         "job",
         [
@@ -133,7 +133,7 @@ def module(e):
             ("before", "t_f64"),
         ],
     )
-    v = e.v
+    v = builder.use
     f = k.f64
 
     def M(fn, *args):
@@ -146,34 +146,34 @@ def module(e):
         return k.lib("tiles", fn, *args)
 
     def j(name):
-        return e.fld(v("job"), name)
+        return builder.field(v("job"), name)
 
     def b(name):
-        return e.fld(j("brush"), name)
+        return builder.field(j("brush"), name)
 
     def setv(name, val):
-        return e.mb.set(v(name), val)
+        return builder.module_builder.set(v(name), val)
 
     def at(vec_, name, i):
         """The place of the field `name` of element `i` of the vec `vec_` (samples)."""
-        return e.fld(k.m(vec_, "at", i), name)
+        return builder.field(k.m(vec_, "at", i), name)
 
     def cur_dabs():
         """The dabs of the job's current stroke (`si`)."""
         return k.m(j("strokes"), "at", j("si"))
 
     def fld(tup, i):
-        return e.mb.field(tup, e.n(i))
+        return builder.module_builder.field(tup, builder.number(i))
 
     def ink(c0, c1, c2, amount):
-        return e.mb.as_(
-            e.rec(p("c0", c0), p("c1", c1), p("c2", c2), p("amount", amount)),
+        return builder.module_builder.as_(
+            builder.record(entry("c0", c0), entry("c1", c1), entry("c2", c2), entry("amount", amount)),
             k.lo("ink_t"),
         )
 
     def inkf(val, c):
         """Channel `c` (0..2) of the ink `val`, or its amount (3)."""
-        return e.fld(val, "amount" if c == 3 else "c%d" % c)
+        return builder.field(val, "amount" if c == 3 else "c%d" % c)
 
     # The brush's reach around a dab (mm): the contact radius at full pressure, the bristles' lean, and a margin.
     k.dep(
@@ -182,13 +182,13 @@ def module(e):
         ["brush"],
         ["brush_ref"],
         "t_f64",
-        e.ret(
+        builder.return_(
             k.add(
                 k.mul(
-                    e.fld(v("brush"), "radius"),
-                    k.add(e.n(1.5), e.fld(v("brush"), "tilt")),
+                    builder.field(v("brush"), "radius"),
+                    k.add(builder.number(1.5), builder.field(v("brush"), "tilt")),
                 ),
-                e.n(2),
+                builder.number(2),
             )
         ),
     )
@@ -199,13 +199,13 @@ def module(e):
         ["brush", "mmpp"],
         ["brush_ref", "t_f64"],
         "t_f64",
-        e.ret(
+        builder.return_(
             k.fmax(
                 k.mul(
-                    k.mul(e.fld(v("brush"), "radius"), e.fld(v("brush"), "bristle")),
-                    e.n(0.35),
+                    k.mul(builder.field(v("brush"), "radius"), builder.field(v("brush"), "bristle")),
+                    builder.number(0.35),
                 ),
-                k.mul(v("mmpp"), e.n(0.5)),
+                k.mul(v("mmpp"), builder.number(0.5)),
             )
         ),
     )
@@ -215,29 +215,29 @@ def module(e):
         ["color", "brush", "stops"],
         ["color_t", "brush_ref", "rgbs_ref"],
         "job_t",
-        e.seq(
-            e.let("stops_copy", k.call("rgbs_new", e.tup())),
-            k.m(v("stops_copy"), "extend", k.m(v("stops"), "slice", e.tup())),
-            e.ret(
+        builder.sequence(
+            builder.let("stops_copy", k.call("rgbs_new", builder.tuple())),
+            k.m(v("stops_copy"), "extend", k.m(v("stops"), "slice", builder.tuple())),
+            builder.return_(
                 k.call(
                     "job_make",
-                    e.rec(
-                        p("color", k.m(v("color"), "move", e.tup())),
-                        p(
+                    builder.record(
+                        entry("color", k.m(v("color"), "move", builder.tuple())),
+                        entry(
                             "brush",
                             k.call(
                                 "brush_make",
-                                e.rec(*[p(f, e.fld(v("brush"), f)) for f in BRUSH_FIELDS]),
+                                builder.record(*[entry(f, builder.field(v("brush"), f)) for f in BRUSH_FIELDS]),
                             ),
                         ),
-                        p("stops", k.m(v("stops_copy"), "move", e.tup())),
-                        p("strokes", k.call("strokes_new", e.tup())),
-                        p("bristles", k.call("bristles_new", e.tup())),
-                        p("si", k.num(0, "t_usize")),
-                        p("ki", k.num(0, "t_usize")),
-                        p("fresh", ink(f(0), f(0), f(0), f(0))),
-                        p("total", f(0)),
-                        p("before", f(0)),
+                        entry("stops", k.m(v("stops_copy"), "move", builder.tuple())),
+                        entry("strokes", k.call("strokes_new", builder.tuple())),
+                        entry("bristles", k.call("bristles_new", builder.tuple())),
+                        entry("si", k.num(0, "t_usize")),
+                        entry("ki", k.num(0, "t_usize")),
+                        entry("fresh", ink(f(0), f(0), f(0), f(0))),
+                        entry("total", f(0)),
+                        entry("before", f(0)),
                     ),
                 )
             ),
@@ -249,22 +249,22 @@ def module(e):
         ["job", "dabs"],
         ["job_mut", "dabs_t"],
         "t_void",
-        e.seq(
-            e.let("n", k.num(e.fld(v("dabs"), "len"), "t_usize")),
+        builder.sequence(
+            builder.let("n", k.num(builder.field(v("dabs"), "len"), "t_usize")),
             k.if_(
-                k.gt(v("n"), e.n(1)),
+                k.gt(v("n"), builder.number(1)),
                 k.set(
                     j("total"),
                     k.add(
                         j("total"),
                         k.sub(
-                            at(v("dabs"), "t", k.sub(v("n"), e.n(1))),
-                            at(v("dabs"), "t", e.n(0)),
+                            at(v("dabs"), "t", k.sub(v("n"), builder.number(1))),
+                            at(v("dabs"), "t", builder.number(0)),
                         ),
                     ),
                 ),
             ),
-            k.m(j("strokes"), "push", k.m(v("dabs"), "move", e.tup())),
+            k.m(j("strokes"), "push", k.m(v("dabs"), "move", builder.tuple())),
         ),
     )
 
@@ -275,17 +275,17 @@ def module(e):
         ["job", "t"],
         ["job_mut", "t_f64"],
         "t_void",
-        e.seq(
-            e.let("rgb", C("rc_gradient", j("stops"), v("t"))),
+        builder.sequence(
+            builder.let("rgb", C("rc_gradient", j("stops"), v("t"))),
             k.set(j("fresh"), k.m(j("color"), "ink", v("rgb"))),
         ),
     )
 
     def rand():
         """The next value of the layout's generator in [0, 1) (random-llvm.atz over the i32 `state`)."""
-        return e.seq(
+        return builder.sequence(
             setv("state", k.lib("random", "r_next", v("state"))),
-            e.ret(k.lib("random", "r_unit", v("state"))),
+            builder.return_(k.lib("random", "r_unit", v("state"))),
         )
 
     k.dep(
@@ -294,20 +294,20 @@ def module(e):
         ["job"],
         ["job_mut"],
         "t_void",
-        e.seq(
-            k.set(j("si"), e.n(0)),
-            k.set(j("ki"), e.n(0)),
+        builder.sequence(
+            k.set(j("si"), builder.number(0)),
+            k.set(j("ki"), builder.number(0)),
             k.set(j("before"), f(0)),
             k.call("br_fresh", v("job"), f(0)),
-            e.let("brs", k.mut(j("bristles"), "bristles")),
-            k.m(v("brs"), "clear", e.tup()),
-            e.let("state", b("seed")),
-            e.let(
+            builder.let("brs", k.mut(j("bristles"), "bristles")),
+            k.m(v("brs"), "clear", builder.tuple()),
+            builder.let("state", b("seed")),
+            builder.let(
                 "count",
                 k.if_else(
-                    k.lt(b("bristles"), e.n(1)),
+                    k.lt(b("bristles"), builder.number(1)),
                     k.i32(1),
-                    k.if_else(k.gt(b("bristles"), e.n(1024)), k.i32(1024), b("bristles")),
+                    k.if_else(k.gt(b("bristles"), builder.number(1024)), k.i32(1024), b("bristles")),
                 ),
             ),
             k.for_(
@@ -316,16 +316,16 @@ def module(e):
                 v("count"),
                 "lay",
                 # a point of the unit disk, by rejection
-                e.let("ux", f(0)),
-                e.let("uy", f(0)),
+                builder.let("ux", f(0)),
+                builder.let("uy", f(0)),
                 k.loop(
                     "disk",
-                    setv("ux", k.sub(k.mul(rand(), e.n(2)), e.n(1))),
-                    setv("uy", k.sub(k.mul(rand(), e.n(2)), e.n(1))),
+                    setv("ux", k.sub(k.mul(rand(), builder.number(2)), builder.number(1))),
+                    setv("uy", k.sub(k.mul(rand(), builder.number(2)), builder.number(1))),
                     k.if_(
                         k.le(
                             k.add(k.mul(v("ux"), v("ux")), k.mul(v("uy"), v("uy"))),
-                            e.n(1),
+                            builder.number(1),
                         ),
                         k.brk("disk"),
                     ),
@@ -335,11 +335,11 @@ def module(e):
                     "push",
                     k.call(
                         "bristle_make",
-                        e.rec(
-                            p("ox", v("ux")),
-                            p("oy", v("uy")),
-                            p("len", k.add(e.n(0.5), k.mul(e.n(0.5), rand()))),
-                            p("ink", j("fresh")),
+                        builder.record(
+                            entry("ox", v("ux")),
+                            entry("oy", v("uy")),
+                            entry("len", k.add(builder.number(0.5), k.mul(builder.number(0.5), rand()))),
+                            entry("ink", j("fresh")),
                         ),
                     ),
                 ),
@@ -353,33 +353,33 @@ def module(e):
         ["job", "img", "dab", "t0"],
         ["job_mut", "img_mut", "dab_t", "t_f64"],
         "t_void",
-        e.seq(
-            e.let("mmpp", e.fld(v("img"), "mmpp")),
-            e.let("w", e.fld(v("img"), "w")),
-            e.let("h", e.fld(v("img"), "h")),
-            e.let("pr", M("m_clamp", e.fld(v("dab"), "pressure"), f(0), f(1))),
-            e.let("speed", e.fld(v("dab"), "speed")),
-            e.let("tlx", k.div(e.fld(v("dab"), "tilt_x"), e.n(90))),
-            e.let("tly", k.div(e.fld(v("dab"), "tilt_y"), e.n(90))),
-            e.let(
+        builder.sequence(
+            builder.let("mmpp", builder.field(v("img"), "mmpp")),
+            builder.let("w", builder.field(v("img"), "w")),
+            builder.let("h", builder.field(v("img"), "h")),
+            builder.let("pr", M("m_clamp", builder.field(v("dab"), "pressure"), f(0), f(1))),
+            builder.let("speed", builder.field(v("dab"), "speed")),
+            builder.let("tlx", k.div(builder.field(v("dab"), "tilt_x"), builder.number(90))),
+            builder.let("tly", k.div(builder.field(v("dab"), "tilt_y"), builder.number(90))),
+            builder.let(
                 "dry",
                 M(
                     "m_clamp",
                     k.div(
                         k.sub(v("speed"), b("dry_from")),
-                        k.fmax(k.sub(b("dry_to"), b("dry_from")), e.n(1e-6)),
+                        k.fmax(k.sub(b("dry_to"), b("dry_from")), builder.number(1e-6)),
                     ),
                     f(0),
                     f(DRY_MAX),
                 ),
             ),
             # the run position and the fresh ink there
-            e.let(
+            builder.let(
                 "run",
                 k.if_else(
-                    k.gt(j("total"), e.n(0)),
+                    k.gt(j("total"), builder.number(0)),
                     k.div(
-                        k.add(j("before"), k.sub(e.fld(v("dab"), "t"), v("t0"))),
+                        k.add(j("before"), k.sub(builder.field(v("dab"), "t"), v("t0"))),
                         j("total"),
                     ),
                     f(0),
@@ -387,59 +387,61 @@ def module(e):
             ),
             k.call("br_fresh", v("job"), v("run")),
             # the brush in pixels: its contact radius grows with pressure
-            e.let(
+            builder.let(
                 "rad",
                 k.div(
                     k.mul(
                         b("radius"),
-                        k.add(e.n(RADIUS_REST), k.mul(e.n(RADIUS_PRESS), v("pr"))),
+                        k.add(builder.number(RADIUS_REST), k.mul(builder.number(RADIUS_PRESS), v("pr"))),
                     ),
                     v("mmpp"),
                 ),
             ),
-            e.let(
+            builder.let(
                 "cx",
-                k.div(k.sub(e.fld(v("dab"), "x"), e.fld(v("img"), "x0")), v("mmpp")),
+                k.div(k.sub(builder.field(v("dab"), "x"), builder.field(v("img"), "x0")), v("mmpp")),
             ),
-            e.let(
+            builder.let(
                 "cy",
-                k.div(k.sub(e.fld(v("dab"), "y"), e.fld(v("img"), "y0")), v("mmpp")),
+                k.div(k.sub(builder.field(v("dab"), "y"), builder.field(v("img"), "y0")), v("mmpp")),
             ),
-            e.let("ax", e.fld(v("dab"), "dx")),
-            e.let("ay", e.fld(v("dab"), "dy")),
-            e.let(
+            builder.let("ax", builder.field(v("dab"), "dx")),
+            builder.let("ay", builder.field(v("dab"), "dy")),
+            builder.let(
                 "rb",
                 k.fmax(
                     k.mul(
                         k.mul(b("bristle"), v("rad")),
-                        k.add(e.n(TIP_REST), k.mul(e.n(TIP_PRESS), v("pr"))),
+                        k.add(builder.number(TIP_REST), k.mul(builder.number(TIP_PRESS), v("pr"))),
                     ),
-                    e.n(0.5),
+                    builder.number(0.5),
                 ),
             ),
-            e.let("brs", k.mut(j("bristles"), "bristles")),
+            builder.let("brs", k.mut(j("bristles"), "bristles")),
             k.for_(
                 "q",
                 k.num(0, "t_usize"),
-                e.fld(v("brs"), "len"),
+                builder.field(v("brs"), "len"),
                 "bristles",
-                e.let("br", k.mut(k.m(v("brs"), "at", v("q")), "bristle")),
+                builder.let("br", k.mut(k.m(v("brs"), "at", v("q")), "bristle")),
                 # the longer bristles touch first; more touch as the brush is pressed
                 k.if_(
-                    k.lt(e.fld(v("br"), "len"), k.sub(e.n(1), k.mul(v("pr"), e.n(TOUCH)))),
+                    k.lt(
+                        builder.field(v("br"), "len"), k.sub(builder.number(1), k.mul(v("pr"), builder.number(TOUCH)))
+                    ),
                     k.cont("bristles"),
                 ),
                 # flattened along the stroke, pushed by the tilt (the shorter bristles more)
-                e.let("along", k.mul(e.fld(v("br"), "ox"), e.n(ALONG))),
-                e.let("across", e.fld(v("br"), "oy")),
-                e.let(
+                builder.let("along", k.mul(builder.field(v("br"), "ox"), builder.number(ALONG))),
+                builder.let("across", builder.field(v("br"), "oy")),
+                builder.let(
                     "lean",
                     k.mul(
                         k.mul(b("tilt"), v("rad")),
-                        k.sub(e.n(LEAN), e.fld(v("br"), "len")),
+                        k.sub(builder.number(LEAN), builder.field(v("br"), "len")),
                     ),
                 ),
-                e.let(
+                builder.let(
                     "bx",
                     k.add(
                         k.add(
@@ -455,7 +457,7 @@ def module(e):
                         k.mul(v("tlx"), v("lean")),
                     ),
                 ),
-                e.let(
+                builder.let(
                     "by",
                     k.add(
                         k.add(
@@ -471,29 +473,29 @@ def module(e):
                         k.mul(v("tly"), v("lean")),
                     ),
                 ),
-                e.let(
+                builder.let(
                     "x0",
-                    k.trunc(k.fmax(k.floor(k.sub(v("bx"), k.add(v("rb"), e.n(1)))), e.n(0))),
+                    k.trunc(k.fmax(k.floor(k.sub(v("bx"), k.add(v("rb"), builder.number(1)))), builder.number(0))),
                 ),
-                e.let(
+                builder.let(
                     "y0",
-                    k.trunc(k.fmax(k.floor(k.sub(v("by"), k.add(v("rb"), e.n(1)))), e.n(0))),
+                    k.trunc(k.fmax(k.floor(k.sub(v("by"), k.add(v("rb"), builder.number(1)))), builder.number(0))),
                 ),
-                e.let(
+                builder.let(
                     "x1",
                     k.trunc(
                         k.fmin(
-                            k.ceil(k.add(v("bx"), k.add(v("rb"), e.n(1)))),
-                            k.to_f64(k.sub(v("w"), e.n(1))),
+                            k.ceil(k.add(v("bx"), k.add(v("rb"), builder.number(1)))),
+                            k.to_f64(k.sub(v("w"), builder.number(1))),
                         )
                     ),
                 ),
-                e.let(
+                builder.let(
                     "y1",
                     k.trunc(
                         k.fmin(
-                            k.ceil(k.add(v("by"), k.add(v("rb"), e.n(1)))),
-                            k.to_f64(k.sub(v("h"), e.n(1))),
+                            k.ceil(k.add(v("by"), k.add(v("rb"), builder.number(1)))),
+                            k.to_f64(k.sub(v("h"), builder.number(1))),
                         )
                     ),
                 ),
@@ -502,71 +504,71 @@ def module(e):
                     k.cont("bristles"),
                 ),
                 # the bristle's ink, a tuple updated through the dab
-                e.let("res", e.fld(v("br"), "ink")),
+                builder.let("res", builder.field(v("br"), "ink")),
                 # the bristle's box tile by tile: each tile's pixels are borrowed once, and a pixel's offset in them
                 # is computed in place (raster-tiles' `rt_local` per pixel would look the tile up again)
                 k.for_(
                     "ty",
-                    k.div(v("y0"), e.n(TILE)),
-                    k.add(k.div(v("y1"), e.n(TILE)), e.n(1)),
+                    k.div(v("y0"), builder.number(TILE)),
+                    k.add(k.div(v("y1"), builder.number(TILE)), builder.number(1)),
                     "trows",
-                    e.let("ty0", k.mul(v("ty"), e.n(TILE))),
-                    e.let("ry0", k.if_else(k.gt(v("y0"), v("ty0")), v("y0"), v("ty0"))),
-                    e.let(
+                    builder.let("ty0", k.mul(v("ty"), builder.number(TILE))),
+                    builder.let("ry0", k.if_else(k.gt(v("y0"), v("ty0")), v("y0"), v("ty0"))),
+                    builder.let(
                         "ry1",
                         k.if_else(
-                            k.lt(v("y1"), k.add(v("ty0"), e.n(TILE - 1))),
+                            k.lt(v("y1"), k.add(v("ty0"), builder.number(TILE - 1))),
                             v("y1"),
-                            k.add(v("ty0"), e.n(TILE - 1)),
+                            k.add(v("ty0"), builder.number(TILE - 1)),
                         ),
                     ),
                     k.for_(
                         "tx",
-                        k.div(v("x0"), e.n(TILE)),
-                        k.add(k.div(v("x1"), e.n(TILE)), e.n(1)),
+                        k.div(v("x0"), builder.number(TILE)),
+                        k.add(k.div(v("x1"), builder.number(TILE)), builder.number(1)),
                         "tcols",
-                        e.let("tx0", k.mul(v("tx"), e.n(TILE))),
-                        e.let("rx0", k.if_else(k.gt(v("x0"), v("tx0")), v("x0"), v("tx0"))),
-                        e.let(
+                        builder.let("tx0", k.mul(v("tx"), builder.number(TILE))),
+                        builder.let("rx0", k.if_else(k.gt(v("x0"), v("tx0")), v("x0"), v("tx0"))),
+                        builder.let(
                             "rx1",
                             k.if_else(
-                                k.lt(v("x1"), k.add(v("tx0"), e.n(TILE - 1))),
+                                k.lt(v("x1"), k.add(v("tx0"), builder.number(TILE - 1))),
                                 v("x1"),
-                                k.add(v("tx0"), e.n(TILE - 1)),
+                                k.add(v("tx0"), builder.number(TILE - 1)),
                             ),
                         ),
-                        e.let("ti", to_index(k, k.add(k.mul(v("ty"), e.fld(v("img"), "tx")), v("tx")))),
-                        e.let("tw", T("rt_tile_w", v("img"), v("ti"))),
-                        e.let("data", T("rt_data", v("img"), v("ti"))),
+                        builder.let("ti", to_index(k, k.add(k.mul(v("ty"), builder.field(v("img"), "tx")), v("tx")))),
+                        builder.let("tw", T("rt_tile_w", v("img"), v("ti"))),
+                        builder.let("data", T("rt_data", v("img"), v("ti"))),
                         k.for_(
                             "py",
                             v("ry0"),
-                            k.add(v("ry1"), e.n(1)),
+                            k.add(v("ry1"), builder.number(1)),
                             "rows",
                             k.for_(
                                 "px",
                                 v("rx0"),
-                                k.add(v("rx1"), e.n(1)),
+                                k.add(v("rx1"), builder.number(1)),
                                 "cols",
-                                e.let(
+                                builder.let(
                                     "dist",
                                     M(
                                         "m_hypot",
-                                        k.sub(k.add(k.to_f64(v("px")), e.n(0.5)), v("bx")),
-                                        k.sub(k.add(k.to_f64(v("py")), e.n(0.5)), v("by")),
+                                        k.sub(k.add(k.to_f64(v("px")), builder.number(0.5)), v("bx")),
+                                        k.sub(k.add(k.to_f64(v("py")), builder.number(0.5)), v("by")),
                                     ),
                                 ),
-                                e.let(
+                                builder.let(
                                     "cov",
                                     M(
                                         "m_clamp",
-                                        k.sub(k.add(v("rb"), e.n(0.5)), v("dist")),
+                                        k.sub(k.add(v("rb"), builder.number(0.5)), v("dist")),
                                         f(0),
                                         f(1),
                                     ),
                                 ),
-                                k.if_(k.le(v("cov"), e.n(0)), k.cont("cols")),
-                                e.let(
+                                k.if_(k.le(v("cov"), builder.number(0)), k.cont("cols")),
+                                builder.let(
                                     "pa",
                                     to_index(
                                         k,
@@ -575,7 +577,7 @@ def module(e):
                                                 k.mul(k.sub(v("py"), v("ty0")), v("tw")),
                                                 k.sub(v("px"), v("tx0")),
                                             ),
-                                            e.n(4),
+                                            builder.number(4),
                                         ),
                                     ),
                                 ),
@@ -585,7 +587,7 @@ def module(e):
                                     k.m(
                                         j("color"),
                                         "take",
-                                        e.tup(
+                                        builder.tuple(
                                             v("data"),
                                             v("pa"),
                                             k.mul(b("pickup"), v("cov")),
@@ -593,14 +595,14 @@ def module(e):
                                         ),
                                     ),
                                 ),
-                                e.let("have", inkf(v("res"), 3)),
-                                e.let(
+                                builder.let("have", inkf(v("res"), 3)),
+                                builder.let(
                                     "amount",
                                     k.fmin(
                                         k.mul(
                                             k.mul(
                                                 k.mul(b("deposit"), v("cov")),
-                                                k.sub(e.n(1), v("dry")),
+                                                k.sub(builder.number(1), v("dry")),
                                             ),
                                             v("have"),
                                         ),
@@ -610,13 +612,13 @@ def module(e):
                                 k.m(
                                     j("color"),
                                     "deposit",
-                                    e.tup(v("data"), v("pa"), v("res"), v("amount")),
+                                    builder.tuple(v("data"), v("pa"), v("res"), v("amount")),
                                 ),
                                 k.if_(
-                                    k.gt(v("have"), e.n(1e-12)),
-                                    e.let(
+                                    k.gt(v("have"), builder.number(1e-12)),
+                                    builder.let(
                                         "keepf",
-                                        k.sub(e.n(1), k.div(v("amount"), v("have"))),
+                                        k.sub(builder.number(1), k.div(v("amount"), v("have"))),
                                     ),
                                     setv(
                                         "res",
@@ -630,7 +632,7 @@ def module(e):
                 T("rt_mark", v("img"), v("x0"), v("y0"), v("x1"), v("y1")),
                 # the bristle soaks up fresh ink
                 setv("res", C("rc_mix", v("res"), j("fresh"), b("reload"))),
-                k.set(e.fld(v("br"), "ink"), v("res")),
+                k.set(builder.field(v("br"), "ink"), v("res")),
             ),
         ),
     )
@@ -642,42 +644,42 @@ def module(e):
         "t_usize",
         # The current stroke's dabs are reached through the job each time (no borrow is held: `br_dab` takes the job
         # mutably, so the dab and its stroke's start time are copied out before the call).
-        e.seq(
-            e.let("left", v("dabs")),
+        builder.sequence(
+            builder.let("left", v("dabs")),
             k.loop(
                 "work",
                 k.if_(
-                    k.ge(j("si"), e.fld(j("strokes"), "len")),
+                    k.ge(j("si"), builder.field(j("strokes"), "len")),
                     k.ret(k.sub(v("dabs"), v("left"))),
                 ),
-                k.if_(k.le(v("left"), e.n(0)), k.ret(k.sub(v("dabs"), v("left")))),
-                e.let("n", k.num(e.fld(cur_dabs(), "len"), "t_usize")),
+                k.if_(k.le(v("left"), builder.number(0)), k.ret(k.sub(v("dabs"), v("left")))),
+                builder.let("n", k.num(builder.field(cur_dabs(), "len"), "t_usize")),
                 k.if_(
                     k.ge(j("ki"), v("n")),
                     # the stroke is done: its time counts toward the run
                     k.if_(
-                        k.gt(v("n"), e.n(1)),
+                        k.gt(v("n"), builder.number(1)),
                         k.set(
                             j("before"),
                             k.add(
                                 j("before"),
                                 k.sub(
-                                    at(cur_dabs(), "t", k.sub(v("n"), e.n(1))),
-                                    at(cur_dabs(), "t", e.n(0)),
+                                    at(cur_dabs(), "t", k.sub(v("n"), builder.number(1))),
+                                    at(cur_dabs(), "t", builder.number(0)),
                                 ),
                             ),
                         ),
                     ),
-                    k.set(j("si"), k.add(j("si"), e.n(1))),
-                    k.set(j("ki"), e.n(0)),
+                    k.set(j("si"), k.add(j("si"), builder.number(1))),
+                    k.set(j("ki"), builder.number(0)),
                     k.cont("work"),
                 ),
-                e.let("dab", k.m(cur_dabs(), "at", j("ki"))),
-                e.let("t0", at(cur_dabs(), "t", e.n(0))),
+                builder.let("dab", k.m(cur_dabs(), "at", j("ki"))),
+                builder.let("t0", at(cur_dabs(), "t", builder.number(0))),
                 k.call("br_dab", v("job"), v("img"), v("dab"), v("t0")),
-                k.set(j("ki"), k.add(j("ki"), e.n(1))),
-                setv("left", k.sub(v("left"), e.n(1))),
+                k.set(j("ki"), k.add(j("ki"), builder.number(1))),
+                setv("left", k.sub(v("left"), builder.number(1))),
             ),
         ),
     )
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

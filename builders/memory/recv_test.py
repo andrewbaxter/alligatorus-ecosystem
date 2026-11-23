@@ -13,66 +13,81 @@ ERR = "err"
 ERR_BORROW = "errb"
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, mode):
+def module(builder, mode):
     setup = []
-    llvm_setup(e, setup)
+    llvm_setup(builder, setup)
     setup.append(
-        e.let(
+        builder.let(
             "main_fn_t",
-            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
         )
     )
     top = []
-    printf = llvm_top(e, top, setup)
-    top.append(e.let("recv", e.import_local("recv", "recv-test-lib-llvm.atz")))
-    top.append(e.let("ct", e.call(e.fld(e.v("recv"), "cell"), e.tup())))
+    printf = llvm_top(builder, top, setup)
+    top.append(builder.let("recv", builder.import_local("recv", "recv-test-lib-llvm.atz")))
+    top.append(builder.let("ct", builder.call(builder.field(builder.use("recv"), "cell"), builder.tuple())))
     for f in ["new", "ref"]:
-        top.append(e.let("ct_" + f, e.fld(e.v("ct"), f)))
-    check = llvm_check(e, printf, lambda name: _lo(e, name))
+        top.append(builder.let("ct_" + f, builder.field(builder.use("ct"), f)))
+    check = llvm_check(builder, printf, lambda name: _lo(builder, name))
 
     def new():
-        return e.call(_lo(e, "ct_new"), e.tup())
+        return builder.call(_lo(builder, "ct_new"), builder.tuple())
 
     def as_ref(name):
-        return e.mb.as_(e.v(name), _lo(e, "ct_ref"))
+        return builder.module_builder.as_(builder.use(name), _lo(builder, "ct_ref"))
 
     def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     if mode == APP:
         body = llvm_fails_body(
-            e,
+            builder,
             [
-                e.let("x", new()),
-                e.let("y", new()),
+                builder.let("x", new()),
+                builder.let("y", new()),
                 method("x", "add", as_ref("y")),
-                check(e.eq(method("x", "get"), e.mb.as_(e.n(2), _lo(e, "t_i32")))),
+                check(
+                    builder.equal(
+                        method("x", "get"), builder.module_builder.as_(builder.number(2), _lo(builder, "t_i32"))
+                    )
+                ),
             ],
-            lambda name: _lo(e, name),
+            lambda name: _lo(builder, name),
         )
     elif mode == ERR:
-        body = e.seq(e.let("x", new()), method("x", "add", as_ref("x")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32"))))
+        body = builder.sequence(
+            builder.let("x", new()),
+            method("x", "add", as_ref("x")),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+        )
     elif mode == ERR_BORROW:
-        body = e.seq(e.let("x", new()), e.let("y", method("x", "mk")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32"))))
+        body = builder.sequence(
+            builder.let("x", new()),
+            builder.let("y", method("x", "mk")),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+        )
     else:
         raise AssertionError(mode)
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

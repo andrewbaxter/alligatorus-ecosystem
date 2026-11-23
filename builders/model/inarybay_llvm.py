@@ -71,72 +71,80 @@ never moved out of it).
 
 from ..collections import vec
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import bind_value_aspects
 from . import inarybay, inarybay_llvm_gen, inarybay_llvm_nodes, inarybay_llvm_rt, themodel, themodel_llvm
 
 FILE = "inarybay-llvm.atz"
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
-    top.append(e.let("ib", e.import_local("ib", inarybay.FILE)))
-    top.append(e.let("lib", e.import_local("llvm", themodel_llvm.LLVM_FILE)))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
-    top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("values", e.import_local("values", values.FILE)))
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
+    top.append(builder.let("ib", builder.import_local("ib", inarybay.FILE)))
+    top.append(builder.let("lib", builder.import_local("llvm", themodel_llvm.LLVM_FILE)))
+    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
+    top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
+    top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
     # the sys surface of vec: the codec writes wire bytes into byte vec storage through its runtime's C-contract
     # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), reached by the `data_key` place
-    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
-    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
-    top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
-    bind_value_aspects(e, top)
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    inarybay_llvm_rt.types(e, top)
-    inarybay_llvm_rt.errors(e, top)
-    inarybay_llvm_rt.runtime(e, top)
+    top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
+    top.append(builder.let("c_ref", builder.field(builder.use("lt"), "ref")))
+    bind_value_aspects(builder, top)
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    inarybay_llvm_rt.types(builder, top)
+    inarybay_llvm_rt.errors(builder, top)
+    inarybay_llvm_rt.runtime(builder, top)
     for name in inarybay_llvm_gen.CONST_FNS:
-        top.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s("inarybay_llvm." + name))))
+        top.append(
+            builder.let(
+                name + "_b",
+                builder.call_method(builder.use("d"), "const_func", builder.string("inarybay_llvm." + name)),
+            )
+        )
     # the host functions are declared before any body (bodies capture the functions they lower when defined)
     for name in ["collect", "slots_of", "build_h"]:
-        top.append(e.let(name + "_b", e.def_func(e.v("d"), "inarybay_llvm." + name)))
-        top.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
-    inarybay_llvm_gen.codec_object(e, top)
-    inarybay_llvm_gen.slots_object(e, top)
-    inarybay_llvm_gen.collect(e, top)
-    inarybay_llvm_gen.build(e, top)
-    inarybay_llvm_gen.scopes(e, top)
-    inarybay_llvm_gen.values(e, top)
-    inarybay_llvm_nodes.fn_eval(e, top)
-    inarybay_llvm_nodes.node(e, top)
-    inarybay_llvm_nodes.fn_args(e, top)
-    inarybay_llvm_gen.tops(e, top)
-    inarybay_llvm_gen.sugar(e, top)
-    top.append(e.finish(e.v("d")))
+        top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), "inarybay_llvm." + name)))
+        top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
+    inarybay_llvm_gen.codec_object(builder, top)
+    inarybay_llvm_gen.slots_object(builder, top)
+    inarybay_llvm_gen.collect(builder, top)
+    inarybay_llvm_gen.build(builder, top)
+    inarybay_llvm_gen.scopes(builder, top)
+    inarybay_llvm_gen.values(builder, top)
+    inarybay_llvm_nodes.fn_eval(builder, top)
+    inarybay_llvm_nodes.node(builder, top)
+    inarybay_llvm_nodes.fn_args(builder, top)
+    inarybay_llvm_gen.tops(builder, top)
+    inarybay_llvm_gen.sugar(builder, top)
+    top.append(builder.finish(builder.use("d")))
     kinds = inarybay_llvm_rt.ERROR_KINDS
     top.append(
-        e.ret(
-            e.rec(
-                p("codec", e.rec(p("type", e.fld(e.v("codec"), "type")))),
-                p(
+        builder.return_(
+            builder.record(
+                entry("codec", builder.record(entry("type", builder.field(builder.use("codec"), "type")))),
+                entry(
                     "error",
-                    e.rec(
-                        p("type", e.v("err_t")),
-                        p("kind", e.v("ekind_t")),
-                        p("make", e.rec(*[p(k, e.v("ek_" + k)) for k in kinds])),
-                        p("payloads", e.rec(*[p(k, e.v("ekp_" + k)) for k, fs in kinds.items() if fs])),
+                    builder.record(
+                        entry("type", builder.use("err_t")),
+                        entry("kind", builder.use("ekind_t")),
+                        entry("make", builder.record(*[entry(k, builder.use("ek_" + k)) for k in kinds])),
+                        entry(
+                            "payloads",
+                            builder.record(*[entry(k, builder.use("ekp_" + k)) for k, fs in kinds.items() if fs]),
+                        ),
                     ),
                 ),
-                p("ctx", e.rec(p("type", e.v("ctx_t")))),
-                p("build_h", e.v("build_h")),
-                p("read", e.fld(e.v("read_b"), "func")),
-                p("write", e.fld(e.v("write_b"), "func")),
+                entry("ctx", builder.record(entry("type", builder.use("ctx_t")))),
+                entry("build_h", builder.use("build_h")),
+                entry("read", builder.field(builder.use("read_b"), "func")),
+                entry("write", builder.field(builder.use("write_b"), "func")),
             )
         )
     )

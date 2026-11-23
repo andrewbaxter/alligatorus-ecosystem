@@ -13,10 +13,10 @@ from .llvm_ir import float_fmt
 FILE = "llvm-x86_64.atz"
 
 
-def module(e):
-    llvm = e.v("llvm")
-    f80 = float_fmt(e, 80, "x86_fp80", 16, 2.0**64, True, ("K", 15, True, 63))
+def module(builder):
+    llvm = builder.use("llvm")
+    f80 = float_fmt(builder, 80, "x86_fp80", 16, 2.0**64, True, ("K", 15, True, 63))
     return [
-        e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")),
-        e.ret(e.rec(e.p("f80", e.call(e.fld(llvm, "h_float"), f80)))),
+        builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
+        builder.return_(builder.record(builder.entry("f80", builder.call(builder.field(llvm, "h_float"), f80)))),
     ]

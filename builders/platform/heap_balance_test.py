@@ -17,14 +17,14 @@ LEAK = "leak"
 EXIT_LEAK = "exit_leak"
 
 
-def module(e, variant):
-    k = Kit(e)
+def module(builder, variant):
+    k = Kit(builder)
     top = []
     k.bind(top)
-    v = e.v
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    v = builder.use
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
 
     def size(n):
         return k.num(n, "t_usize")
@@ -34,11 +34,11 @@ def module(e, variant):
     else:
         k.text(top, "s_dot", ".")
         body = [
-            e.let("p", k.lib("c", "malloc", size(8))),
+            builder.let("p", k.lib("c", "malloc", size(8))),
             k.lib("c", "free", v("p")),
-            e.let("q", k.lib("c", "calloc", size(4), size(8))),
+            builder.let("q", k.lib("c", "calloc", size(4), size(8))),
             k.lib("c", "free", v("q")),
-            e.let("r", k.lib("c", "realloc", k.null(), size(8))),
+            builder.let("r", k.lib("c", "realloc", k.null(), size(8))),
             k.set(v("r"), k.lib("c", "realloc", v("r"), size(4096))),
             # glibc frees the block and yields NULL; wasi-libc yields a block of its own, which the app frees
             k.lib("c", "free", k.lib("c", "realloc", v("r"), size(0))),
@@ -47,21 +47,21 @@ def module(e, variant):
         ]
     if variant in [EXIT, EXIT_LEAK]:
         body.append(k.lib("c", "exit", k.i32(3)))
-    body.append(e.ret(k.i32(0)))
-    top.append(platform_let(e))
+    body.append(builder.return_(k.i32(0)))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", v("main_fn_t")),
-                    e.p("body", e.stage(e.seq(*body))),
+            builder.call(
+                builder.field(v("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", v("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", v("main_fn_t")),
+                    builder.entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, v("platform"), v("ll")))
     return top

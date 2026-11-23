@@ -25,19 +25,19 @@ ARCHS = {
 }
 
 
-def _int_spec(e, name):
+def _int_spec(builder, name):
     """The integer type `name` as the `{bits, signed, min, max}` record its llvm type is made from."""
     spec = int_spec(name)
-    return e.rec(*int_fields(e, spec, e.int_of(spec.bits)))
+    return builder.record(*int_fields(builder, spec, builder.int_of(spec.bits)))
 
 
-def module(e):
-    params = ARCHS[e.arch]
+def module(builder):
+    params = ARCHS[builder.arch]
     return [
-        e.ret(
-            e.rec(
-                e.p("usize", _int_spec(e, params.usize)),
-                e.p("isize", _int_spec(e, params.isize)),
+        builder.return_(
+            builder.record(
+                builder.entry("usize", _int_spec(builder, params.usize)),
+                builder.entry("isize", _int_spec(builder, params.isize)),
             )
         )
     ]

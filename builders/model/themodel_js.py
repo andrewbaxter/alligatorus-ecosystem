@@ -27,22 +27,22 @@ A model this target cannot express (a map keyed by anything but a bool, int, flo
 the model's own misuse does.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
-    a,
-    asp_iface,
-    bim,
+    argument,
+    aspect_interface,
+    interface_call,
     body,
     code_none,
-    const_arg,
-    const_fn,
-    cv_of,
-    lookup,
+    const_argument,
+    const_function,
+    code_value_of,
+    aspect_lookup,
     loc,
-    lt,
-    ret_m,
-    set_func,
-    t,
+    lowered_object_type,
+    return_method,
+    set_function,
+    object_type,
     tuple_elements,
     xx,
 )
@@ -52,149 +52,173 @@ FILE = "themodel-js.atz"
 JS_FILE = "js-es2020.atz"
 
 
-def _in(e, *fields):
-    return e.fld(e.v("inner"), *fields)
+def _in(builder, *fields):
+    return builder.field(builder.use("inner"), *fields)
 
 
-def _key(e, unique):
-    return e.mb.as_(unique, e.mb.types_constkey())
+def _key(builder, unique):
+    return builder.module_builder.as_(unique, builder.module_builder.types_constkey())
 
 
-def _panic(e, *parts):
-    return e.mb.panic(e.cat(e.s("themodel-js: "), *parts))
+def _panic(builder, *parts):
+    return builder.module_builder.panic(builder.concatenate(builder.string("themodel-js: "), *parts))
 
 
-def _js(e, name):
+def _js(builder, name):
     """A js.atz binding (a type or a host function), in a body."""
-    return e.lower(e.fld(e.v("js"), name))
+    return builder.lower(builder.field(builder.use("js"), name))
 
 
-def _jt(e, name):
+def _jt(builder, name):
     """A js.atz type as a run-time type value (so differing arms of an `if` or `match` merge), in a body."""
-    return e.mb.as_(_js(e, name), e.mb.eval_type())
+    return builder.module_builder.as_(_js(builder, name), builder.module_builder.eval_type())
 
 
-def _jsc(e, name, *fields):
+def _jsc(builder, name, *fields):
     """A call of js.atz's host function `name` over a record of `fields`, in a body."""
-    return e.call(_js(e, name), e.rec(*fields))
+    return builder.call(_js(builder, name), builder.record(*fields))
 
 
-def _method(e, out, obj, name, arg_type, ret, body_):
-    ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
-    out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.mb.opt_none_type(), e.stage(body_)))
+def _method(builder, out, obj, name, arg_type, ret, body_):
+    ret_type = builder.option_type_some(ret) if ret is not None else builder.option_type_none()
+    out.append(
+        builder.method_implementation(
+            builder.use(obj), name, arg_type, ret_type, builder.module_builder.option_none_type(), builder.stage(body_)
+        )
+    )
 
 
-def _func(e, out, name, arg_type, ret, body_):
-    set_func(e, out, "themodel_js", name, arg_type, ret, body_)
+def _func(builder, out, name, arg_type, ret, body_):
+    set_function(builder, out, "themodel_js", name, arg_type, ret, body_)
 
 
-def _tm(e, *path):
-    return e.fld(e.v("tm"), *path)
+def _tm(builder, *path):
+    return builder.field(builder.use("tm"), *path)
 
 
-def _type_map_t(e):
-    return e.map_type(e.mb.types_constkey(), e.mb.eval_type())
+def _type_map_t(builder):
+    return builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
 
 
-def _entry(e, key, ty_):
+def _entry(builder, key, ty_):
     """A `{key, ty}` entry of js.atz's host forms."""
-    return e.rec(p("key", e.mb.as_(key, e.mb.types_constkey())), p("ty", ty_))
+    return builder.record(
+        entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())), entry("ty", ty_)
+    )
 
 
-def _member(e, name, ty_):
-    return e.rec(p("name", e.s(name)), p("ty", ty_))
+def _member(builder, name, ty_):
+    return builder.record(entry("name", builder.string(name)), entry("ty", ty_))
 
 
-def _fn(e, params, ret):
+def _fn(builder, params, ret):
     """A js function type over host types, in a body."""
     return _jsc(
-        e,
+        builder,
         "h_fn",
-        p("params", e.list_new(e.mb.eval_type(), *params)),
-        p("ret", ret),
-        p("throws", e.opt_none(e.mb.eval_type())),
+        entry("params", builder.list_new(builder.module_builder.eval_type(), *params)),
+        entry("ret", ret),
+        entry("throws", builder.option_none(builder.module_builder.eval_type())),
     )
 
 
 MAP_PARTS = [("type", "eval_type"), ("entry", "eval_type"), ("new", "eval_value"), ("entries", "eval_value")]
 
 
-def _map_obj(e, top):
+def _map_obj(builder, top):
     """The map info: an object (so it lifts into the code a generator makes), its parts read by accessor methods."""
-    gen.parts_object(e, top, "mapinfo", "themodel-js map", MAP_PARTS)
+    gen.parts_object(builder, top, "mapinfo", "themodel-js map", MAP_PARTS)
 
 
-def _new_map(e, key_t, value_t):
+def _new_map(builder, key_t, value_t):
     """Host statements binding `__mi` to a new map info over the js types `key_t` and `value_t`."""
-    undefined = _js(e, "undefined")
+    undefined = _js(builder, "undefined")
     return [
-        e.let("__mt", _jsc(e, "h_object", p("name", e.s("Map")))),
-        e.let("__me", _jsc(e, "h_record_declare", p("name", e.s("Map entry")))),
+        builder.let("__mt", _jsc(builder, "h_object", entry("name", builder.string("Map")))),
+        builder.let("__me", _jsc(builder, "h_record_declare", entry("name", builder.string("Map entry")))),
         _jsc(
-            e,
+            builder,
             "h_record_impl",
-            p("rec", e.v("__me")),
-            p("fields", e.list_new(_entry_t(e), _entry(e, e.n(0), key_t), _entry(e, e.n(1), value_t))),
+            entry("rec", builder.use("__me")),
+            entry(
+                "fields",
+                builder.list_new(
+                    _entry_t(builder),
+                    _entry(builder, builder.number(0), key_t),
+                    _entry(builder, builder.number(1), value_t),
+                ),
+            ),
         ),
-        e.let(
+        builder.let(
             "__got",
             _jsc(
-                e,
+                builder,
                 "h_union",
-                p(
+                entry(
                     "variants",
-                    e.list_new(_entry_t(e), _entry(e, e.s("some"), value_t), _entry(e, e.s("none"), undefined)),
+                    builder.list_new(
+                        _entry_t(builder),
+                        _entry(builder, builder.string("some"), value_t),
+                        _entry(builder, builder.string("none"), undefined),
+                    ),
                 ),
             ),
         ),
         _jsc(
-            e,
+            builder,
             "h_members",
-            p("object", e.v("__mt")),
-            p("fields", e.list_new(_member_t(e), _member(e, "size", _js(e, "number")))),
-            p(
+            entry("object", builder.use("__mt")),
+            entry("fields", builder.list_new(_member_t(builder), _member(builder, "size", _js(builder, "number")))),
+            entry(
                 "methods",
-                e.list_new(
-                    _member_t(e),
-                    _member(e, "get", _fn(e, [key_t], e.v("__got"))),
-                    _member(e, "set", _fn(e, [key_t, value_t], e.v("__mt"))),
-                    _member(e, "has", _fn(e, [key_t], _js(e, "bool"))),
-                    _member(e, "delete", _fn(e, [key_t], _js(e, "bool"))),
+                builder.list_new(
+                    _member_t(builder),
+                    _member(builder, "get", _fn(builder, [key_t], builder.use("__got"))),
+                    _member(builder, "set", _fn(builder, [key_t, value_t], builder.use("__mt"))),
+                    _member(builder, "has", _fn(builder, [key_t], _js(builder, "bool"))),
+                    _member(builder, "delete", _fn(builder, [key_t], _js(builder, "bool"))),
                 ),
             ),
         ),
-        e.let(
+        builder.let(
             "__mi",
-            e.call(
-                e.lower(e.fld(e.v("mapinfo"), "new")),
-                e.rec(
-                    p("type", e.v("__mt")),
-                    p("entry", e.v("__me")),
-                    p(
+            builder.call(
+                builder.lower(builder.field(builder.use("mapinfo"), "new")),
+                builder.record(
+                    entry("type", builder.use("__mt")),
+                    entry("entry", builder.use("__me")),
+                    entry(
                         "new",
                         _jsc(
-                            e,
+                            builder,
                             "global_fn",
-                            p("name", e.s("Map")),
-                            p(
+                            entry("name", builder.string("Map")),
+                            entry(
                                 "ty",
                                 _jsc(
-                                    e,
+                                    builder,
                                     "h_ctor",
-                                    p("params", e.list_new(e.mb.eval_type())),
-                                    p("ret", e.v("__mt")),
-                                    p("throws", e.opt_none(e.mb.eval_type())),
+                                    entry("params", builder.list_new(builder.module_builder.eval_type())),
+                                    entry("ret", builder.use("__mt")),
+                                    entry("throws", builder.option_none(builder.module_builder.eval_type())),
                                 ),
                             ),
                         ),
                     ),
-                    p(
+                    entry(
                         "entries",
                         _jsc(
-                            e,
+                            builder,
                             "global_fn",
-                            p("name", e.s("Array.from")),
-                            p("ty", _fn(e, [e.v("__mt")], _jsc(e, "h_array", p("elem", e.v("__me"))))),
+                            entry("name", builder.string("Array.from")),
+                            entry(
+                                "ty",
+                                _fn(
+                                    builder,
+                                    [builder.use("__mt")],
+                                    _jsc(builder, "h_array", entry("elem", builder.use("__me"))),
+                                ),
+                            ),
                         ),
                     ),
                 ),
@@ -203,361 +227,487 @@ def _new_map(e, key_t, value_t):
     ]
 
 
-def _entry_t(e):
-    return e.rec(p("key", e.mb.types_constkey()), p("ty", e.mb.eval_type()))
+def _entry_t(builder):
+    return builder.record(
+        entry("key", builder.module_builder.types_constkey()), entry("ty", builder.module_builder.eval_type())
+    )
 
 
-def _member_t(e):
-    return e.rec(p("name", e.mb.types_string()), p("ty", e.mb.eval_type()))
+def _member_t(builder):
+    return builder.record(
+        entry("name", builder.module_builder.types_string()), entry("ty", builder.module_builder.eval_type())
+    )
 
 
-def _graph_obj(e, top):
-    top.append(e.let("graph", e.def_object(e.v("d"), "themodel js graph")))
+def _graph_obj(builder, top):
+    top.append(builder.let("graph", builder.define_object(builder.use("d"), "themodel js graph")))
     top.append(
-        e.object_impl(
-            e.v("graph"),
-            e.rec(
-                p("model", _tm(e, "model", "type")),
-                p("types", _type_map_t(e)),
-                p("variants", _type_map_t(e)),
-                p("unions", _type_map_t(e)),
-                p("maps", e.map_type(e.mb.types_string(), t(e, "mapinfo"))),
+        builder.object_implementation(
+            builder.use("graph"),
+            builder.record(
+                entry("model", _tm(builder, "model", "type")),
+                entry("types", _type_map_t(builder)),
+                entry("variants", _type_map_t(builder)),
+                entry("unions", _type_map_t(builder)),
+                entry("maps", builder.map_type(builder.module_builder.types_string(), object_type(builder, "mapinfo"))),
             ),
         )
     )
-    _method(e, top, "graph", "model", e.tup(), _tm(e, "model", "type"), e.seq(e.ret(_in(e, "model"))))
+    _method(
+        builder,
+        top,
+        "graph",
+        "model",
+        builder.tuple(),
+        _tm(builder, "model", "type"),
+        builder.sequence(builder.return_(_in(builder, "model"))),
+    )
 
     def lookup_in(map_name, key, what):
-        return gen.map_lookup(e, _in(e, map_name), key, _panic(e, e.s(what + " is not of this graph's model")))
+        return gen.map_lookup(
+            builder,
+            _in(builder, map_name),
+            key,
+            _panic(builder, builder.string(what + " is not of this graph's model")),
+        )
 
     for name, arg, map_name, what in [
-        ("type", _tm(e, "handle", "type"), "types", "the type"),
-        ("variant_type", _tm(e, "variant", "type"), "variants", "the variant"),
-        ("union_of", _tm(e, "variant", "type"), "unions", "the variant"),
+        ("type", _tm(builder, "handle", "type"), "types", "the type"),
+        ("variant_type", _tm(builder, "variant", "type"), "variants", "the variant"),
+        ("union_of", _tm(builder, "variant", "type"), "unions", "the variant"),
     ]:
-        _method(e, top, "graph", name, arg, e.mb.eval_type(), lookup_in(map_name, e.call_m0(e.v("arg"), "id"), what))
+        _method(
+            builder,
+            top,
+            "graph",
+            name,
+            arg,
+            builder.module_builder.eval_type(),
+            lookup_in(map_name, builder.call_method_no_argument(builder.use("arg"), "id"), what),
+        )
     _method(
-        e,
+        builder,
         top,
         "graph",
         "ctor",
-        _tm(e, "variant", "type"),
-        e.mb.eval_value(),
-        e.seq(
-            e.ret(
-                e.call(e.mb.eval_lower_empty(), e.call_m(e.v("outer"), "variant_type", e.v("arg"))),
+        _tm(builder, "variant", "type"),
+        builder.module_builder.eval_value(),
+        builder.sequence(
+            builder.return_(
+                builder.call(
+                    builder.module_builder.eval_lower_empty(),
+                    builder.call_method(builder.use("outer"), "variant_type", builder.use("arg")),
+                ),
             )
         ),
     )
 
     def of(ref):
-        return e.call_m(e.v("outer"), "type_of", ref)
+        return builder.call_method(builder.use("outer"), "type_of", ref)
 
     def int_type():
-        return e.if_else(e.eq(e.fld(e.v("__r"), "bits"), e.int_of(64)), _jt(e, "bigint"), _jt(e, "number"))
+        return builder.if_else(
+            builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(64)),
+            _jt(builder, "bigint"),
+            _jt(builder, "number"),
+        )
 
     _method(
-        e,
+        builder,
         top,
         "graph",
         "type_of",
-        _tm(e, "ref", "type"),
-        e.mb.eval_type(),
-        e.seq(
-            e.ret(
-                e.match_of(
-                    e.call_m0(e.v("arg"), "view"),
+        _tm(builder, "ref", "type"),
+        builder.module_builder.eval_type(),
+        builder.sequence(
+            builder.return_(
+                builder.match_of(
+                    builder.call_method_no_argument(builder.use("arg"), "view"),
                     "__r",
                     None,
-                    p("bool", _jt(e, "bool")),
-                    p("int", int_type()),
-                    p("float", _jt(e, "number")),
-                    p("string", _jt(e, "string")),
-                    p("bytes", e.mb.as_(e.lower(e.v("u8_t")), e.mb.eval_type())),
-                    p("list", _jsc(e, "h_array", p("elem", of(e.fld(e.v("__r"), "elem"))))),
-                    p(
+                    entry("bool", _jt(builder, "bool")),
+                    entry("int", int_type()),
+                    entry("float", _jt(builder, "number")),
+                    entry("string", _jt(builder, "string")),
+                    entry(
+                        "bytes",
+                        builder.module_builder.as_(
+                            builder.lower(builder.use("u8_t")), builder.module_builder.eval_type()
+                        ),
+                    ),
+                    entry(
+                        "list", _jsc(builder, "h_array", entry("elem", of(builder.field(builder.use("__r"), "elem"))))
+                    ),
+                    entry(
                         "option",
                         _jsc(
-                            e,
+                            builder,
                             "h_tagged",
-                            p(
+                            entry(
                                 "variants",
-                                e.list_new(
-                                    _entry_t(e),
-                                    _entry(e, e.s("some"), of(e.fld(e.v("__r"), "elem"))),
-                                    _entry(e, e.s("none"), _js(e, "undefined")),
+                                builder.list_new(
+                                    _entry_t(builder),
+                                    _entry(
+                                        builder, builder.string("some"), of(builder.field(builder.use("__r"), "elem"))
+                                    ),
+                                    _entry(builder, builder.string("none"), _js(builder, "undefined")),
                                 ),
                             ),
                         ),
                     ),
-                    p("map", e.call_m0(e.call_m(e.v("outer"), "map", e.v("arg")), "type")),
-                    p("named", e.call_m(e.v("outer"), "type", e.fld(e.v("__r"), "handle"))),
+                    entry(
+                        "map",
+                        builder.call_method_no_argument(
+                            builder.call_method(builder.use("outer"), "map", builder.use("arg")), "type"
+                        ),
+                    ),
+                    entry(
+                        "named",
+                        builder.call_method(builder.use("outer"), "type", builder.field(builder.use("__r"), "handle")),
+                    ),
                 )
             )
         ),
     )
-    key_ok = e.match_of(
-        e.call_m0(e.v("__kref"), "view"),
+    key_ok = builder.match_of(
+        builder.call_method_no_argument(builder.use("__kref"), "view"),
         "__kr",
-        e.mb.as_(e.b(False), e.mb.types_bool()),
-        *[p(tag, e.mb.as_(e.b(True), e.mb.types_bool())) for tag in ["bool", "int", "float", "string"]],
+        builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
+        *[
+            entry(tag, builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()))
+            for tag in ["bool", "int", "float", "string"]
+        ],
     )
     _method(
-        e,
+        builder,
         top,
         "graph",
         "map",
-        _tm(e, "ref", "type"),
-        t(e, "mapinfo"),
-        e.seq(
-            e.let("__text", e.call(e.lower(_tm(e, "ref_text")), e.v("arg"))),
-            e.if_only(
-                e.call_m(_in(e, "maps"), "has", e.v("__text")), e.ret(e.call_m(_in(e, "maps"), "get", e.v("__text")))
+        _tm(builder, "ref", "type"),
+        object_type(builder, "mapinfo"),
+        builder.sequence(
+            builder.let("__text", builder.call(builder.lower(_tm(builder, "ref_text")), builder.use("arg"))),
+            builder.if_only(
+                builder.call_method(_in(builder, "maps"), "has", builder.use("__text")),
+                builder.return_(builder.call_method(_in(builder, "maps"), "get", builder.use("__text"))),
             ),
-            e.ret(e.call_m(e.v("outer"), "map_new", e.v("arg"))),
+            builder.return_(builder.call_method(builder.use("outer"), "map_new", builder.use("arg"))),
         ),
     )
 
     def part(name):
         """The map ref's key or value ref (`name`)."""
-        return e.match_of(
-            e.call_m0(e.v("arg"), "view"),
+        return builder.match_of(
+            builder.call_method_no_argument(builder.use("arg"), "view"),
             "__r",
-            _panic(e, e.s("not a map: "), e.v("__text")),
-            p("map", e.fld(e.v("__r"), name)),
+            _panic(builder, builder.string("not a map: "), builder.use("__text")),
+            entry("map", builder.field(builder.use("__r"), name)),
         )
 
     _method(
-        e,
+        builder,
         top,
         "graph",
         "map_new",
-        _tm(e, "ref", "type"),
-        t(e, "mapinfo"),
-        e.seq(
-            e.let("__text", e.call(e.lower(_tm(e, "ref_text")), e.v("arg"))),
-            e.let("__kref", part("key")),
-            e.let("__vref", part("value")),
-            e.if_only(
-                e.not_(key_ok),
+        _tm(builder, "ref", "type"),
+        object_type(builder, "mapinfo"),
+        builder.sequence(
+            builder.let("__text", builder.call(builder.lower(_tm(builder, "ref_text")), builder.use("arg"))),
+            builder.let("__kref", part("key")),
+            builder.let("__vref", part("value")),
+            builder.if_only(
+                builder.not_(key_ok),
                 _panic(
-                    e,
-                    e.s("a js Map compares keys that are not bools, ints, floats or strings by identity: "),
-                    e.v("__text"),
+                    builder,
+                    builder.string("a js Map compares keys that are not bools, ints, floats or strings by identity: "),
+                    builder.use("__text"),
                 ),
             ),
-            *_new_map(e, of(e.v("__kref")), of(e.v("__vref"))),
-            e.call_m(_in(e, "maps"), "put", e.tup(e.v("__text"), e.v("__mi"))),
-            e.ret(e.v("__mi")),
+            *_new_map(builder, of(builder.use("__kref")), of(builder.use("__vref"))),
+            builder.call_method(_in(builder, "maps"), "put", builder.tuple(builder.use("__text"), builder.use("__mi"))),
+            builder.return_(builder.use("__mi")),
         ),
     )
 
 
-def _build(e, top):
-    handle_t = e.lower(_tm(e, "handle", "type"))
+def _build(builder, top):
+    handle_t = builder.lower(_tm(builder, "handle", "type"))
     _func(
-        e,
+        builder,
         top,
         "build",
-        _tm(e, "model", "type"),
-        t(e, "graph"),
-        e.seq(
-            e.if_only(e.not_(e.call_m0(e.v("arg"), "finished")), _panic(e, e.s("the model is not finished"))),
-            e.let("types", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-            e.let("shs", e.list_new(handle_t)),
-            e.let("uhs", e.list_new(handle_t)),
+        _tm(builder, "model", "type"),
+        object_type(builder, "graph"),
+        builder.sequence(
+            builder.if_only(
+                builder.not_(builder.call_method_no_argument(builder.use("arg"), "finished")),
+                _panic(builder, builder.string("the model is not finished")),
+            ),
+            builder.let(
+                "types", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+            ),
+            builder.let("shs", builder.list_new(handle_t)),
+            builder.let("uhs", builder.list_new(handle_t)),
             # pass 1: every declared type gets its js type, so fields and variants may name any of them
-            e.foreach(
-                e.call_m0(e.v("arg"), "handles"),
+            builder.foreach(
+                builder.call_method_no_argument(builder.use("arg"), "handles"),
                 "h",
-                e.match_of(
-                    e.call_m0(e.v("h"), "kind"),
+                builder.match_of(
+                    builder.call_method_no_argument(builder.use("h"), "kind"),
                     "__k",
                     None,
-                    p(
+                    entry(
                         "struct",
-                        e.seq(
-                            e.call_m(
-                                e.v("types"),
+                        builder.sequence(
+                            builder.call_method(
+                                builder.use("types"),
                                 "put",
-                                e.tup(
-                                    _key(e, e.call_m0(e.v("h"), "id")),
-                                    _jsc(e, "h_object", p("name", e.call_m0(e.v("h"), "name"))),
+                                builder.tuple(
+                                    _key(builder, builder.call_method_no_argument(builder.use("h"), "id")),
+                                    _jsc(
+                                        builder,
+                                        "h_object",
+                                        entry("name", builder.call_method_no_argument(builder.use("h"), "name")),
+                                    ),
                                 ),
                             ),
-                            e.push(e.v("shs"), e.v("h")),
+                            builder.push(builder.use("shs"), builder.use("h")),
                         ),
                     ),
-                    p(
+                    entry(
                         "union",
-                        e.seq(
-                            e.call_m(
-                                e.v("types"),
+                        builder.sequence(
+                            builder.call_method(
+                                builder.use("types"),
                                 "put",
-                                e.tup(
-                                    _key(e, e.call_m0(e.v("h"), "id")),
-                                    _jsc(e, "h_tagged_declare", p("name", e.call_m0(e.v("h"), "name"))),
+                                builder.tuple(
+                                    _key(builder, builder.call_method_no_argument(builder.use("h"), "id")),
+                                    _jsc(
+                                        builder,
+                                        "h_tagged_declare",
+                                        entry("name", builder.call_method_no_argument(builder.use("h"), "name")),
+                                    ),
                                 ),
                             ),
-                            e.push(e.v("uhs"), e.v("h")),
+                            builder.push(builder.use("uhs"), builder.use("h")),
                         ),
                     ),
-                    p("undefined", _panic(e, e.s("type "), e.call_m0(e.v("h"), "name"), e.s(" is not defined"))),
+                    entry(
+                        "undefined",
+                        _panic(
+                            builder,
+                            builder.string("type "),
+                            builder.call_method_no_argument(builder.use("h"), "name"),
+                            builder.string(" is not defined"),
+                        ),
+                    ),
                 ),
             ),
-            e.let(
+            builder.let(
                 "g",
-                e.call(
-                    e.lower(e.fld(e.v("graph"), "new")),
-                    e.rec(
-                        p("model", e.v("arg")),
-                        p("types", e.v("types")),
-                        p("variants", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-                        p("unions", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-                        p("maps", e.map_new(e.mb.types_string(), lt(e, "mapinfo"))),
+                builder.call(
+                    builder.lower(builder.field(builder.use("graph"), "new")),
+                    builder.record(
+                        entry("model", builder.use("arg")),
+                        entry("types", builder.use("types")),
+                        entry(
+                            "variants",
+                            builder.map_new(
+                                builder.module_builder.types_constkey(), builder.module_builder.eval_type()
+                            ),
+                        ),
+                        entry(
+                            "unions",
+                            builder.map_new(
+                                builder.module_builder.types_constkey(), builder.module_builder.eval_type()
+                            ),
+                        ),
+                        entry(
+                            "maps",
+                            builder.map_new(
+                                builder.module_builder.types_string(), lowered_object_type(builder, "mapinfo")
+                            ),
+                        ),
                     ),
                 ),
             ),
             # pass 2: structs get their fields, unions their variants (and then their constructors)
-            e.foreach(
-                e.v("shs"),
+            builder.foreach(
+                builder.use("shs"),
                 "h",
-                e.seq(
-                    e.let("fields", e.list_new(_member_t(e))),
-                    e.foreach(
-                        e.call_m0(e.v("h"), "fields"),
+                builder.sequence(
+                    builder.let("fields", builder.list_new(_member_t(builder))),
+                    builder.foreach(
+                        builder.call_method_no_argument(builder.use("h"), "fields"),
                         "f",
-                        e.push(
-                            e.v("fields"),
-                            e.rec(
-                                p("name", e.call_m0(e.v("f"), "name")),
-                                p("ty", e.call_m(e.v("g"), "type_of", e.call_m0(e.v("f"), "type"))),
+                        builder.push(
+                            builder.use("fields"),
+                            builder.record(
+                                entry("name", builder.call_method_no_argument(builder.use("f"), "name")),
+                                entry(
+                                    "ty",
+                                    builder.call_method(
+                                        builder.use("g"),
+                                        "type_of",
+                                        builder.call_method_no_argument(builder.use("f"), "type"),
+                                    ),
+                                ),
                             ),
                         ),
                     ),
                     _jsc(
-                        e,
+                        builder,
                         "h_members",
-                        p("object", e.call_m(e.v("g"), "type", e.v("h"))),
-                        p("fields", e.v("fields")),
-                        p("methods", e.list_new(_member_t(e))),
+                        entry("object", builder.call_method(builder.use("g"), "type", builder.use("h"))),
+                        entry("fields", builder.use("fields")),
+                        entry("methods", builder.list_new(_member_t(builder))),
                     ),
                 ),
             ),
-            e.foreach(
-                e.v("uhs"),
+            builder.foreach(
+                builder.use("uhs"),
                 "h",
-                e.seq(
-                    e.let("ut", e.call_m(e.v("g"), "type", e.v("h"))),
-                    e.let("vs", e.list_new(_entry_t(e))),
-                    e.foreach(
-                        e.call_m0(e.v("h"), "variants"),
+                builder.sequence(
+                    builder.let("ut", builder.call_method(builder.use("g"), "type", builder.use("h"))),
+                    builder.let("vs", builder.list_new(_entry_t(builder))),
+                    builder.foreach(
+                        builder.call_method_no_argument(builder.use("h"), "variants"),
                         "v",
-                        e.push(
-                            e.v("vs"),
+                        builder.push(
+                            builder.use("vs"),
                             _entry(
-                                e,
-                                e.call_m0(e.v("v"), "name"),
-                                e.match_of(
-                                    e.call_m0(e.v("v"), "payload"),
+                                builder,
+                                builder.call_method_no_argument(builder.use("v"), "name"),
+                                builder.match_of(
+                                    builder.call_method_no_argument(builder.use("v"), "payload"),
                                     "__pl",
                                     None,
-                                    p("some", e.call_m(e.v("g"), "type_of", e.v("__pl"))),
-                                    p("none", _jt(e, "undefined")),
+                                    entry(
+                                        "some", builder.call_method(builder.use("g"), "type_of", builder.use("__pl"))
+                                    ),
+                                    entry("none", _jt(builder, "undefined")),
                                 ),
                             ),
                         ),
                     ),
-                    _jsc(e, "h_tagged_impl", p("ty", e.v("ut")), p("variants", e.v("vs"))),
-                    e.foreach(
-                        e.call_m0(e.v("h"), "variants"),
+                    _jsc(
+                        builder, "h_tagged_impl", entry("ty", builder.use("ut")), entry("variants", builder.use("vs"))
+                    ),
+                    builder.foreach(
+                        builder.call_method_no_argument(builder.use("h"), "variants"),
                         "v",
-                        e.seq(
-                            e.let("vk", _key(e, e.call_m0(e.v("v"), "id"))),
-                            e.call_m(
-                                _gin(e, "variants"),
+                        builder.sequence(
+                            builder.let("vk", _key(builder, builder.call_method_no_argument(builder.use("v"), "id"))),
+                            builder.call_method(
+                                _gin(builder, "variants"),
                                 "put",
-                                e.tup(
-                                    e.v("vk"),
+                                builder.tuple(
+                                    builder.use("vk"),
                                     _jsc(
-                                        e,
+                                        builder,
                                         "h_variant",
-                                        p("ty", e.v("ut")),
-                                        p("key", e.mb.as_(e.call_m0(e.v("v"), "name"), e.mb.types_constkey())),
+                                        entry("ty", builder.use("ut")),
+                                        entry(
+                                            "key",
+                                            builder.module_builder.as_(
+                                                builder.call_method_no_argument(builder.use("v"), "name"),
+                                                builder.module_builder.types_constkey(),
+                                            ),
+                                        ),
                                     ),
                                 ),
                             ),
-                            e.call_m(_gin(e, "unions"), "put", e.tup(e.v("vk"), e.v("ut"))),
+                            builder.call_method(
+                                _gin(builder, "unions"), "put", builder.tuple(builder.use("vk"), builder.use("ut"))
+                            ),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.v("g")),
+            builder.return_(builder.use("g")),
         ),
     )
 
 
-def _gin(e, name):
+def _gin(builder, name):
     """The graph `g`'s map `name`, read through its accessor."""
-    return e.call_m0(e.v("g"), name + "_map")
+    return builder.call_method_no_argument(builder.use("g"), name + "_map")
 
 
-def _accessors(e, top):
+def _accessors(builder, top):
     """Accessors of the graph's maps, for `build` (which fills them once the graph exists)."""
     for name in ["variants", "unions"]:
-        _method(e, top, "graph", name + "_map", e.tup(), _type_map_t(e), e.seq(e.ret(_in(e, name))))
+        _method(
+            builder,
+            top,
+            "graph",
+            name + "_map",
+            builder.tuple(),
+            _type_map_t(builder),
+            builder.sequence(builder.return_(_in(builder, name))),
+        )
 
 
-def _make(e, top):
+def _make(builder, top):
     """`make((g, variant, payload))`: the variant's constructor type called through its function aspect over an
     empty value of it."""
-    const_fn(
-        e,
+    const_function(
+        builder,
         top,
         "make_b",
         "themodel_js.make",
         body(
-            e,
+            builder,
             *tuple_elements(
-                e, "themodel_js.make: the argument is (graph, variant, payload)", a(e, "argument"), "__t", 3
+                builder,
+                "themodel_js.make: the argument is (graph, variant, payload)",
+                argument(builder, "argument"),
+                "__t",
+                3,
             ),
-            *const_arg(
-                e,
+            *const_argument(
+                builder,
                 "themodel_js.make",
-                e.call_m(e.v("__t"), "get", e.int_of(0)),
-                ("obj", lt(e, "graph")),
+                builder.call_method(builder.use("__t"), "get", builder.int_of(0)),
+                ("obj", lowered_object_type(builder, "graph")),
                 "__g",
                 "graph",
             ),
-            *const_arg(
-                e,
+            *const_argument(
+                builder,
                 "themodel_js.make",
-                e.call_m(e.v("__t"), "get", e.int_of(1)),
-                ("obj", e.lower(_tm(e, "variant", "type"))),
+                builder.call_method(builder.use("__t"), "get", builder.int_of(1)),
+                ("obj", builder.lower(_tm(builder, "variant", "type"))),
                 "__v",
                 "variant",
             ),
-            e.let("__vt", e.call_m(e.v("__g"), "variant_type", e.v("__v"))),
-            e.let("__fa", lookup(e, xx(e), e.v("__vt"), asp_iface(e, "function"))),
-            e.if_only(
-                e.not_(e.fld(e.v("__fa"), "is_some")),
-                e.mb.panic(e.s("themodel-js: a variant constructor is not callable")),
+            builder.let("__vt", builder.call_method(builder.use("__g"), "variant_type", builder.use("__v"))),
+            builder.let(
+                "__fa", aspect_lookup(builder, xx(builder), builder.use("__vt"), aspect_interface(builder, "function"))
             ),
-            ret_m(
-                e,
-                bim(
-                    e,
-                    asp_iface(e, "function"),
+            builder.if_only(
+                builder.not_(builder.field(builder.use("__fa"), "is_some")),
+                builder.module_builder.panic(builder.string("themodel-js: a variant constructor is not callable")),
+            ),
+            return_method(
+                builder,
+                interface_call(
+                    builder,
+                    aspect_interface(builder, "function"),
                     "call",
-                    e.fld(e.v("__fa"), "value"),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p(
+                    builder.field(builder.use("__fa"), "value"),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry(
                             "function",
-                            cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), e.v("__vt"))),
+                            code_value_of(
+                                builder,
+                                code_none(builder, loc(builder)),
+                                builder.call(builder.eval_builtin("value_empty"), builder.use("__vt")),
+                            ),
                         ),
-                        p("argument", e.call_m(e.v("__t"), "get", e.int_of(2))),
+                        entry("argument", builder.call_method(builder.use("__t"), "get", builder.int_of(2))),
                     ),
                 ),
             ),
@@ -565,25 +715,25 @@ def _make(e, top):
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("js", e.import_local("js", JS_FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    top.append(e.let("u8_t", e.fld(e.v("js"), "uint8array", "type")))
-    _map_obj(e, top)
-    _graph_obj(e, top)
-    _accessors(e, top)
-    _build(e, top)
-    _make(e, top)
-    top.append(e.finish(e.v("d")))
+    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("js", builder.import_local("js", JS_FILE)))
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    top.append(builder.let("u8_t", builder.field(builder.use("js"), "uint8array", "type")))
+    _map_obj(builder, top)
+    _graph_obj(builder, top)
+    _accessors(builder, top)
+    _build(builder, top)
+    _make(builder, top)
+    top.append(builder.finish(builder.use("d")))
     top.append(
-        e.ret(
-            e.rec(
-                p("graph", e.rec(p("type", t(e, "graph")))),
-                p("build", e.v("build")),
-                p("make", e.fld(e.v("make_b"), "func")),
+        builder.return_(
+            builder.record(
+                entry("graph", builder.record(entry("type", object_type(builder, "graph")))),
+                entry("build", builder.use("build")),
+                entry("make", builder.field(builder.use("make_b"), "func")),
             )
         )
     )

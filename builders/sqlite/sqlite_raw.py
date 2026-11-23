@@ -227,18 +227,22 @@ CONSTS = (
 )
 
 
-def module(e):
+def module(builder):
     x = []
-    x.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, x, llvm)
-    x.append(e.let("t_ppv", e.call(llvm("ptr"), e.v("t_pv"))))
-    x.append(e.let("t_ppu8", e.call(llvm("ptr"), e.v("t_pu8"))))
+    x.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    llvm = llvm_top(builder)
+    bind_types(builder, x, llvm)
+    x.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pv"))))
+    x.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
     fields = []
     for ex in EXTERNS:
-        x.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
-        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), LIB)))
+        x.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
+        fields.append(
+            builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"), LIB))
+        )
     for name, value in CONSTS:
-        fields.append(e.p(name, e.mb.as_(e.n(value), e.mb.types_int())))
-    x.append(e.ret(e.rec(*fields)))
+        fields.append(
+            builder.entry(name, builder.module_builder.as_(builder.number(value), builder.module_builder.types_int()))
+        )
+    x.append(builder.return_(builder.record(*fields)))
     return x

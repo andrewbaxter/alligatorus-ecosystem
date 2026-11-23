@@ -4,8 +4,8 @@ tests/model/inarybay-unit-<case>.att expect the build to fail); `ok` builds the 
 codecs (validated and generated). The crate's `type_normalization` (Rust type text) has no counterpart: types are
 the model's."""
 
-from ..eco_mb import p
-from ..target_mb import set_func
+from ..eco_mb import entry
+from ..target_mb import set_function
 from . import inarybay, inarybay_dynamic, themodel, themodel_dynamic
 
 FAILING = [
@@ -25,23 +25,23 @@ FAILING = [
 class U:
     """Direct schema statements: `ib(name, **fields)` binds a fresh name to an inarybay.atz call."""
 
-    def __init__(self, e, top):
-        self.e = e
+    def __init__(self, builder, top):
+        self.builder = builder
         self.top = top
         self.n = 0
 
     def ib(self, fn_name, *args, **fields):
-        e = self.e
-        f = e.fld(e.v("ib"), fn_name)
+        builder = self.builder
+        f = builder.field(builder.use("ib"), fn_name)
         if fields:
-            return e.call(f, e.rec(*[p(k, v) for k, v in fields.items()]))
-        return e.call(f, args[0] if len(args) == 1 else e.tup(*args))
+            return builder.call(f, builder.record(*[entry(k, v) for k, v in fields.items()]))
+        return builder.call(f, args[0] if len(args) == 1 else builder.tuple(*args))
 
     def let(self, expr):
         self.n += 1
         v = f"u{self.n}"
-        self.top.append(self.e.let(v, expr))
-        return self.e.v(v)
+        self.top.append(self.builder.let(v, expr))
+        return self.builder.use(v)
 
     def do(self, expr):
         self.top.append(expr)
@@ -49,81 +49,117 @@ class U:
     def model(self, records, unions=()):
         """Declares the records (name, [(field, ref)]) and unions (name, [(variant, ref or None)]); binds `h_<name>`,
         `f_<name>_<field>`, `v_<name>_<variant>`."""
-        e = self.e
-        tm = lambda *xs: e.fld(e.v("tm"), *xs)  # noqa: E731
-        self.do(e.let("m", e.call(tm("model", "new"), e.tup())))
+        builder = self.builder
+        tm = lambda *xs: builder.field(builder.use("tm"), *xs)  # noqa: E731
+        self.do(builder.let("m", builder.call(tm("model", "new"), builder.tuple())))
         for name, _ in list(records) + list(unions):
             self.do(
-                e.let(
-                    "h_" + name, e.call_m(e.v("m"), "declare", e.rec(p("name", e.s(name)), p("description", e.s(""))))
+                builder.let(
+                    "h_" + name,
+                    builder.call_method(
+                        builder.use("m"),
+                        "declare",
+                        builder.record(entry("name", builder.string(name)), entry("description", builder.string(""))),
+                    ),
                 )
             )
         for name, fields in records:
-            self.do(e.call_m(e.v("h_" + name), "struct", e.tup()))
+            self.do(builder.call_method(builder.use("h_" + name), "struct", builder.tuple()))
             for fname, ref in fields:
                 self.do(
-                    e.let(
+                    builder.let(
                         f"f_{name}_{fname}",
-                        e.call_m(
-                            e.v("h_" + name),
+                        builder.call_method(
+                            builder.use("h_" + name),
                             "field",
-                            e.rec(p("name", e.s(fname)), p("description", e.s("")), p("type", ref)),
+                            builder.record(
+                                entry("name", builder.string(fname)),
+                                entry("description", builder.string("")),
+                                entry("type", ref),
+                            ),
                         ),
                     )
                 )
-        opt_ref = e.call(e.mb.types_option(), tm("ref", "type"))
+        opt_ref = builder.call(builder.module_builder.types_option(), tm("ref", "type"))
         for name, variants in unions:
-            self.do(e.call_m(e.v("h_" + name), "union", e.tup()))
+            self.do(builder.call_method(builder.use("h_" + name), "union", builder.tuple()))
             for vname, ref in variants:
-                payload = e.call_m(opt_ref, "none", e.tup()) if ref is None else e.call_m(opt_ref, "some", ref)
+                payload = (
+                    builder.call_method(opt_ref, "none", builder.tuple())
+                    if ref is None
+                    else builder.call_method(opt_ref, "some", ref)
+                )
                 self.do(
-                    e.let(
+                    builder.let(
                         f"v_{name}_{vname}",
-                        e.call_m(
-                            e.v("h_" + name),
+                        builder.call_method(
+                            builder.use("h_" + name),
                             "variant",
-                            e.rec(p("name", e.s(vname)), p("description", e.s("")), p("payload", payload)),
+                            builder.record(
+                                entry("name", builder.string(vname)),
+                                entry("description", builder.string("")),
+                                entry("payload", payload),
+                            ),
                         ),
                     )
                 )
-        self.do(e.call_m(e.v("m"), "finish", e.tup()))
+        self.do(builder.call_method(builder.use("m"), "finish", builder.tuple()))
 
     def ref(self, name, *args):
-        e = self.e
-        r = e.fld(e.v("tm"), "ref", name)
-        return e.call(r, args[0] if args else e.tup())
+        builder = self.builder
+        r = builder.field(builder.use("tm"), "ref", name)
+        return builder.call(r, args[0] if args else builder.tuple())
 
     def u8(self):
-        e = self.e
-        return self.ref("int", e.rec(p("signed", e.b(False)), p("bits", e.int_of(8))))
+        builder = self.builder
+        return self.ref(
+            "int", builder.record(entry("signed", builder.boolean(False)), entry("bits", builder.int_of(8)))
+        )
 
     def scope(self, s):
-        e = self.e
-        return self.let(self.ib("scope", schema=s, id=e.s("root"), prefix=e.s(""), read=e.b(True), write=e.b(True)))
+        builder = self.builder
+        return self.let(
+            self.ib(
+                "scope",
+                schema=s,
+                id=builder.string("root"),
+                prefix=builder.string(""),
+                read=builder.boolean(True),
+                write=builder.boolean(True),
+            )
+        )
 
     def int(self, scope, id_, signed=False, big=False):
-        e = self.e
-        return self.let(self.ib("int", scope=scope, id=e.s(id_), big=e.b(big), signed=e.b(signed)))
+        builder = self.builder
+        return self.let(
+            self.ib(
+                "int", scope=scope, id=builder.string(id_), big=builder.boolean(big), signed=builder.boolean(signed)
+            )
+        )
 
     def range_port(self, scope, id_, n):
-        e = self.e
-        return self.ib("range_port", self.let(self.ib("fixed_range", scope=scope, id=e.s(id_), bytes=e.int_of(n))))
+        builder = self.builder
+        return self.ib(
+            "range_port", self.let(self.ib("fixed_range", scope=scope, id=builder.string(id_), bytes=builder.int_of(n)))
+        )
 
     def connect(self, a, b):
         self.do(self.ib("connect", a, b))
 
     def obj(self, scope, id_, type_name):
-        return self.let(self.ib("object", scope=scope, id=self.e.s(id_), type=self.e.v("h_" + type_name)))
+        return self.let(
+            self.ib("object", scope=scope, id=self.builder.string(id_), type=self.builder.use("h_" + type_name))
+        )
 
     def field(self, obj, type_name, field):
-        return self.ib("field", obj=self.e.fld(obj, "node"), field=self.e.v(f"f_{type_name}_{field}"))
+        return self.ib("field", obj=self.builder.field(obj, "node"), field=self.builder.use(f"f_{type_name}_{field}"))
 
 
-def _case(e, u, case):
+def _case(builder, u, case):
     """The statements of a case, its schema bound as `s`."""
-    fld = e.fld
-    u.do(e.let("s", u.ib("schema", e.tup())))
-    s = e.v("s")
+    fld = builder.field
+    u.do(builder.let("s", u.ib("schema", builder.tuple())))
+    s = builder.use("s")
     if case == "type_mismatch":
         u.model([("T1", [("f", u.u8())])])
         sc = u.scope(s)
@@ -138,7 +174,7 @@ def _case(e, u, case):
     elif case == "constraint_mismatch":
         u.model([])
         sc = u.scope(s)
-        db = u.let(u.ib("dynamic_bytes", scope=sc, id=e.s("bytes")))
+        db = u.let(u.ib("dynamic_bytes", scope=sc, id=builder.string("bytes")))
         u.connect(u.range_port(sc, "range0", 1), fld(db, "len"))
     elif case == "unresolved_output":
         u.model([("T1", [("f", u.u8())])])
@@ -151,7 +187,7 @@ def _case(e, u, case):
         sc = u.scope(s)
         ln = u.int(sc, "len")
         u.connect(u.range_port(sc, "range0", 1), fld(ln, "input"))
-        arr = u.let(u.ib("dynamic_array", scope=sc, id=e.s("arr")))
+        arr = u.let(u.ib("dynamic_array", scope=sc, id=builder.string("arr")))
         u.connect(fld(ln, "output"), fld(arr, "len"))
         obj = u.obj(fld(arr, "element"), "obj", "Elem")
         u.connect(fld(ln, "output"), u.field(obj, "Elem", "f"))
@@ -165,7 +201,7 @@ def _case(e, u, case):
     elif case == "overlapping_range":
         u.model([("T1", [("f", u.ref("bytes")), ("g", u.ref("bytes"))])])
         sc = u.scope(s)
-        r = u.let(u.ib("fixed_range", scope=sc, id=e.s("range0"), bytes=e.int_of(1)))
+        r = u.let(u.ib("fixed_range", scope=sc, id=builder.string("range0"), bytes=builder.int_of(1)))
         obj = u.obj(sc, "obj", "T1")
         u.connect(u.ib("range_port", r), u.field(obj, "T1", "f"))
         u.connect(u.ib("range_port", r), u.field(obj, "T1", "g"))
@@ -173,12 +209,14 @@ def _case(e, u, case):
         u.do(u.ib("validate_schema", s))
     elif case in ("value_escapes_one_variant", "value_provided_in_every_variant"):
         every = case == "value_provided_in_every_variant"
-        records = [("A", []), ("B", []), ("T1", [("e", u.ref("named", e.v("h_E"))), ("inner", u.u8())])]
-        u.model(records, [("E", [("A", u.ref("named", e.v("h_A"))), ("B", u.ref("named", e.v("h_B")))])])
+        records = [("A", []), ("B", []), ("T1", [("e", u.ref("named", builder.use("h_E"))), ("inner", u.u8())])]
+        u.model(
+            records, [("E", [("A", u.ref("named", builder.use("h_A"))), ("B", u.ref("named", builder.use("h_B")))])]
+        )
         sc = u.scope(s)
         tag = u.int(sc, "tag")
         u.connect(u.range_port(sc, "range0", 1), fld(tag, "input"))
-        en = u.let(u.ib("enum_", scope=sc, id=e.s("e"), type=e.v("h_E")))
+        en = u.let(u.ib("enum_", scope=sc, id=builder.string("e"), type=builder.use("h_E")))
         u.connect(fld(tag, "output"), fld(en, "tag"))
         obj = u.obj(sc, "obj", "T1")
         inner_field = u.let(u.field(obj, "T1", "inner"))
@@ -187,9 +225,11 @@ def _case(e, u, case):
                 u.ib(
                     "variant",
                     enum_=fld(en, "node"),
-                    id=e.s(vid),
-                    variant=e.v(f"v_E_{vname}"),
-                    tag=u.ib("tag_int", e.mb.as_(e.n(i), e.mb.types_long())),
+                    id=builder.string(vid),
+                    variant=builder.use(f"v_E_{vname}"),
+                    tag=u.ib(
+                        "tag_int", builder.module_builder.as_(builder.number(i), builder.module_builder.types_long())
+                    ),
                 )
             )
             vo = u.obj(v, f"{vid}_obj" if every else f"{vname.lower()}_obj", vname)
@@ -202,13 +242,16 @@ def _case(e, u, case):
         u.do(u.ib("root", scope=sc, port=fld(obj, "output")))
         u.do(u.ib("validate_schema", s))
     elif case == "default_tag_unconsumed":
-        u.model([("D", []), ("T1", [("e", u.ref("named", e.v("h_E")))])], [("E", [("D", u.ref("named", e.v("h_D")))])])
+        u.model(
+            [("D", []), ("T1", [("e", u.ref("named", builder.use("h_E")))])],
+            [("E", [("D", u.ref("named", builder.use("h_D")))])],
+        )
         sc = u.scope(s)
         tag = u.int(sc, "tag")
         u.connect(u.range_port(sc, "range0", 1), fld(tag, "input"))
-        en = u.let(u.ib("enum_", scope=sc, id=e.s("e"), type=e.v("h_E")))
+        en = u.let(u.ib("enum_", scope=sc, id=builder.string("e"), type=builder.use("h_E")))
         u.connect(fld(tag, "output"), fld(en, "tag"))
-        d = u.let(u.ib("default", enum_=fld(en, "node"), id=e.s("var_d"), variant=e.v("v_E_D")))
+        d = u.let(u.ib("default", enum_=fld(en, "node"), id=builder.string("var_d"), variant=builder.use("v_E_D")))
         do_ = u.obj(fld(d, "scope"), "d_obj", "D")
         u.do(u.ib("root", scope=fld(d, "scope"), port=fld(do_, "output")))
         obj = u.obj(sc, "obj", "T1")
@@ -218,17 +261,34 @@ def _case(e, u, case):
     elif case == "param_outside_procedure":
         u.model([])
         sc = u.scope(s)
-        u.let(u.ib("param", scope=sc, name=e.s("x"), type=u.u8()))
+        u.let(u.ib("param", scope=sc, name=builder.string("x"), type=u.u8()))
     elif case == "procedure_captures_outer_value":
         u.model([("P", [("f", u.u8())])])
-        pr = u.let(u.ib("procedure", schema=s, id=e.s("p")))
+        pr = u.let(u.ib("procedure", schema=s, id=builder.string("p")))
         sc = u.scope(s)
         v = u.int(sc, "v")
         u.connect(u.range_port(sc, "range0", 1), fld(v, "input"))
         obj = u.obj(pr, "obj", "P")
         u.connect(fld(v, "output"), u.field(obj, "P", "f"))
     elif case == "generates":
-        u.model([("T1", [("f", u.ref("int", e.rec(p("signed", e.b(True)), p("bits", e.int_of(16)))))])])
+        u.model(
+            [
+                (
+                    "T1",
+                    [
+                        (
+                            "f",
+                            u.ref(
+                                "int",
+                                builder.record(
+                                    entry("signed", builder.boolean(True)), entry("bits", builder.int_of(16))
+                                ),
+                            ),
+                        )
+                    ],
+                )
+            ]
+        )
         sc = u.scope(s)
         a = u.int(sc, "a", signed=True, big=True)
         u.connect(u.range_port(sc, "range0", 2), fld(a, "input"))
@@ -236,21 +296,28 @@ def _case(e, u, case):
         u.connect(fld(a, "output"), u.field(obj, "T1", "f"))
         u.do(u.ib("root", scope=sc, port=fld(obj, "output")))
     elif case == "context_port_reads_across_array_boundary":
-        u16 = u.ref("int", e.rec(p("signed", e.b(False)), p("bits", e.int_of(16))))
+        u16 = u.ref("int", builder.record(entry("signed", builder.boolean(False)), entry("bits", builder.int_of(16))))
         u.model([("T1", [("arr", u.ref("list", u16))])])
         sc = u.scope(s)
         ln = u.int(sc, "len")
         u.connect(u.range_port(sc, "range0", 1), fld(ln, "input"))
-        arr = u.let(u.ib("dynamic_array", scope=sc, id=e.s("arr")))
+        arr = u.let(u.ib("dynamic_array", scope=sc, id=builder.string("arr")))
         u.connect(fld(ln, "output"), fld(arr, "len"))
         el = fld(arr, "element")
         elem = u.int(el, "elem")
         u.connect(u.range_port(el, "range1", 1), fld(elem, "input"))
         cu = u.let(
-            u.ib("custom", scope=el, id=e.s("scaled"), type=u16, read=e.v("scaled_read"), write=e.v("scaled_write"))
+            u.ib(
+                "custom",
+                scope=el,
+                id=builder.string("scaled"),
+                type=u16,
+                read=builder.use("scaled_read"),
+                write=builder.use("scaled_write"),
+            )
         )
-        u.connect(fld(elem, "output"), u.ib("input", node=fld(cu, "node"), name=e.s("v")))
-        u.connect(fld(ln, "output"), u.ib("context", node=fld(cu, "node"), name=e.s("k")))
+        u.connect(fld(elem, "output"), u.ib("input", node=fld(cu, "node"), name=builder.string("v")))
+        u.connect(fld(ln, "output"), u.ib("context", node=fld(cu, "node"), name=builder.string("k")))
         u.do(u.ib("root", scope=el, port=fld(cu, "output")))
         obj = u.obj(sc, "obj", "T1")
         u.connect(fld(arr, "output"), u.field(obj, "T1", "arr"))
@@ -262,57 +329,77 @@ def _case(e, u, case):
 PASSING = ["generates", "value_provided_in_every_variant", "context_port_reads_across_array_boundary"]
 
 
-def _scaled_fns(e, top):
+def _scaled_fns(builder, top):
     """The context case's conversion: the element times the outer length, and back."""
-    ub = e.mb.builtin("types", "ubyte")
-    us = e.mb.builtin("types", "ushort")
-    ctx_t = e.fld(e.v("ibd"), "ctx", "type")
-    top += [e.let("d", e.define()), e.option_type_let()]
-    a = lambda *xs: e.fld(e.v("arg"), *xs)  # noqa: E731
-    set_func(
-        e,
+    ub = builder.module_builder.builtin("types", "ubyte")
+    us = builder.module_builder.builtin("types", "ushort")
+    ctx_t = builder.field(builder.use("ibd"), "ctx", "type")
+    top += [builder.let("d", builder.define()), builder.option_type_let()]
+    a = lambda *xs: builder.field(builder.use("arg"), *xs)  # noqa: E731
+    set_function(
+        builder,
         top,
         "inarybay_unit",
         "scaled_read",
-        e.rec(p("ctx", ctx_t), p("inputs", ub), p("context", ub)),
+        builder.record(entry("ctx", ctx_t), entry("inputs", ub), entry("context", ub)),
         us,
-        e.seq(e.ret(e.mb.operator_mul(e.call_m(a("inputs"), "wrap", us), e.call_m(a("context"), "wrap", us)))),
+        builder.sequence(
+            builder.return_(
+                builder.module_builder.operator_mul(
+                    builder.call_method(a("inputs"), "wrap", us), builder.call_method(a("context"), "wrap", us)
+                )
+            )
+        ),
     )
-    set_func(
-        e,
+    set_function(
+        builder,
         top,
         "inarybay_unit",
         "scaled_write",
-        e.rec(p("ctx", ctx_t), p("value", us), p("context", ub)),
+        builder.record(entry("ctx", ctx_t), entry("value", us), entry("context", ub)),
         ub,
-        e.seq(e.ret(e.call_m(e.mb.operator_div(a("value"), e.call_m(a("context"), "wrap", us)), "wrap", ub))),
+        builder.sequence(
+            builder.return_(
+                builder.call_method(
+                    builder.module_builder.operator_div(a("value"), builder.call_method(a("context"), "wrap", us)),
+                    "wrap",
+                    ub,
+                )
+            )
+        ),
     )
-    top.append(e.finish(e.v("d")))
+    top.append(builder.finish(builder.use("d")))
 
 
-def module(e, case):
-    top = [e.let("tm", e.import_local("tm", themodel.FILE)), e.let("ib", e.import_local("ib", inarybay.FILE))]
+def module(builder, case):
+    top = [
+        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+    ]
     if case != "ok":
-        _case(e, U(e, top), case)
+        _case(builder, U(builder, top), case)
         return top
     top += [
-        e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
     ]
-    _scaled_fns(e, top)
+    _scaled_fns(builder, top)
     for name in PASSING:
         blk = []
-        _case(e, U(e, blk), name)
+        _case(builder, U(builder, blk), name)
         blk += [
-            e.call(e.fld(e.v("ib"), "validate_schema"), e.v("s")),
-            e.let(
+            builder.call(builder.field(builder.use("ib"), "validate_schema"), builder.use("s")),
+            builder.let(
                 "c",
-                e.call(
-                    e.fld(e.v("ibd"), "build"),
-                    e.rec(p("schema", e.v("s")), p("graph", e.call(e.fld(e.v("tmd"), "build"), e.v("m")))),
+                builder.call(
+                    builder.field(builder.use("ibd"), "build"),
+                    builder.record(
+                        entry("schema", builder.use("s")),
+                        entry("graph", builder.call(builder.field(builder.use("tmd"), "build"), builder.use("m"))),
+                    ),
                 ),
             ),
-            e.call(e.mb.log(), e.s(name + ": generated")),
+            builder.call(builder.module_builder.log(), builder.string(name + ": generated")),
         ]
-        top.append(e.seq(*blk))
+        top.append(builder.sequence(*blk))
     return top

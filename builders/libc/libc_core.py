@@ -50,22 +50,24 @@ EXTERNS = [
 ]
 
 
-def externs_module(e, externs, reexport=()):
+def externs_module(builder, externs, reexport=()):
     """The module exporting `externs` (pairs of an `Extern` and the libraries it links) and the fields `reexport` of
     the module bound as `core`."""
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, top, llvm)
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    llvm = llvm_top(builder)
+    bind_types(builder, top, llvm)
     for ex, _ in externs:
-        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+        top.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
     fields = []
     for ex, libs in externs:
-        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)))
-    fields += [e.p(name, e.fld(e.v("core"), name)) for name in reexport]
-    top.append(e.ret(e.rec(*fields)))
+        fields.append(
+            builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"), *libs))
+        )
+    fields += [builder.entry(name, builder.field(builder.use("core"), name)) for name in reexport]
+    top.append(builder.return_(builder.record(*fields)))
     return top
 
 
-def module(e):
-    return externs_module(e, [(ex, []) for ex in EXTERNS])
+def module(builder):
+    return externs_module(builder, [(ex, []) for ex in EXTERNS])

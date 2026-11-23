@@ -7,7 +7,7 @@ while the borrow is alive, which must fail to compile: the borrow is main's, on 
 compile did meanwhile."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 
@@ -15,29 +15,31 @@ LOOP = "loop"
 ERR_BORROW = "err_borrow"
 
 
-def module(e, mode=LOOP):
-    k = Kit(e)
+def module(builder, mode=LOOP):
+    k = Kit(builder)
     top = []
     k.bind(top)
-    v = e.v
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
+    v = builder.use
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(
-        e.let(
+        builder.let(
             "blk_r",
-            e.call(
-                e.fld(v("destructor"), "type"),
-                e.rec(p("under", v("t_pv")), p("destroy", e.stage(k.lib("c", "free", v("self"))))),
+            builder.call(
+                builder.field(v("destructor"), "type"),
+                builder.record(
+                    entry("under", v("t_pv")), entry("destroy", builder.stage(k.lib("c", "free", v("self"))))
+                ),
             ),
         )
     )
-    top.append(e.let("own_blk", e.fld(v("blk_r"), "own")))
-    top.append(e.let("blk_ref", e.fld(v("blk_r"), "ref")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("own_blk", builder.field(v("blk_r"), "own")))
+    top.append(builder.let("blk_ref", builder.field(v("blk_r"), "ref")))
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
 
     def block():
-        return e.mb.as_(k.lib("c", "malloc", k.num(8, "t_usize")), k.lo("own_blk"))
+        return builder.module_builder.as_(k.lib("c", "malloc", k.num(8, "t_usize")), k.lo("own_blk"))
 
     k.dep(top, "peek", ["b"], ["blk_ref"], "t_void", k.ret())
     k.dep(
@@ -46,52 +48,52 @@ def module(e, mode=LOOP):
         ["n"],
         ["t_i32"],
         "t_i32",
-        e.let("c1", block()),
-        k.if_(k.gt(v("n"), e.n(1)), e.let("c2", block()), k.call("peek", v("c2"))),
+        builder.let("c1", block()),
+        k.if_(k.gt(v("n"), builder.number(1)), builder.let("c2", block()), k.call("peek", v("c2"))),
         k.call("peek", v("c1")),
         k.ret(v("n")),
     )
     if mode == ERR_BORROW:
-        body = e.seq(
-            e.let("a", block()),
-            e.let("r", k.call("mk", k.num(2, "t_i32"))),
-            e.let("ra", e.mb.as_(v("a"), k.lo("blk_ref"))),
-            e.let("stolen", e.call(e.fld(v("a"), "move"), e.tup())),
+        body = builder.sequence(
+            builder.let("a", block()),
+            builder.let("r", k.call("mk", k.num(2, "t_i32"))),
+            builder.let("ra", builder.module_builder.as_(v("a"), k.lo("blk_ref"))),
+            builder.let("stolen", builder.call(builder.field(v("a"), "move"), builder.tuple())),
             k.call("peek", v("ra")),
-            e.ret(k.num(0, "t_i32")),
+            builder.return_(k.num(0, "t_i32")),
         )
     else:
         body = None
-    body = body or e.seq(
-        e.let("a", block()),
-        e.let("i", k.num(0, "t_i32")),
+    body = body or builder.sequence(
+        builder.let("a", block()),
+        builder.let("i", k.num(0, "t_i32")),
         k.loop(
             "rounds",
-            e.let("b", block()),
-            e.let("ra", e.mb.as_(v("a"), k.lo("blk_ref"))),
-            e.let("r", k.call("mk", v("i"))),
-            e.let("q", block()),
-            k.if_(k.ge(v("r"), e.n(3)), k.brk("rounds")),
+            builder.let("b", block()),
+            builder.let("ra", builder.module_builder.as_(v("a"), k.lo("blk_ref"))),
+            builder.let("r", k.call("mk", v("i"))),
+            builder.let("q", block()),
+            k.if_(k.ge(v("r"), builder.number(3)), k.brk("rounds")),
             k.call("peek", v("q")),
             k.call("peek", v("b")),
-            k.set(v("i"), k.add(v("i"), e.n(1))),
+            k.set(v("i"), k.add(v("i"), builder.number(1))),
         ),
-        e.ret(k.num(0, "t_i32")),
+        builder.return_(k.num(0, "t_i32")),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    entry("mod", v("ll")),
+                    entry("params", builder.tuple()),
+                    entry("ty", v("main_fn_t")),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), v("ll")))
     return top

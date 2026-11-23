@@ -47,7 +47,7 @@ into no room (`invalid`). It prints `client done <failed checks>`, `peer done <f
 
 from ..collections import vec
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
 from . import http
@@ -164,39 +164,47 @@ ECHO_EXPECTED_LEN = len("POST /echo\nhost: localhost\ntransfer-encoding: chunked
 ERROR_KINDS = ["io", "malformed", "unsupported", "too_large", "invalid"]
 
 
-def module(e, mode=APP, instrumented=False):
+def module(builder, mode=APP, instrumented=False):
     """http-test.atz, or with `instrumented` http-test-instrumented.atz (`FILE_INSTRUMENTED`)."""
-    k = Kit(e)
+    k = Kit(builder)
     top = []
     k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    tasks.bind_libs(e, k, top)
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    tasks.bind_libs(builder, k, top)
     # the sink buffer's raw storage (the sink check alone reads vec's `data_key`)
-    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
-    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
-    top.append(e.let("http", e.import_local("http", http.FILE_INSTRUMENTED if instrumented else http.FILE)))
-    top.append(e.let("h", e.call(e.fld(e.v("http"), "lib"), e.call(e.fld(e.v("http"), "setup"), e.tup()))))
+    top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
+    top.append(builder.let("http", builder.import_local("http", http.FILE_INSTRUMENTED if instrumented else http.FILE)))
+    top.append(
+        builder.let(
+            "h",
+            builder.call(
+                builder.field(builder.use("http"), "lib"),
+                builder.call(builder.field(builder.use("http"), "setup"), builder.tuple()),
+            ),
+        )
+    )
     for name in LIB_NAMES + (["conn_stats"] if instrumented else []):
-        top.append(e.let(name, e.fld(e.v("h"), name)))
-    top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
-    top.append(e.let("t_span", e.fld(e.v("ex"), "span")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    top.append(e.let("serve_fn_t", k.fn_t(["conn", "t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_i32", "t_u64"], "t_void")))
-    top.append(e.let("client_fn_t", k.fn_t(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
-    top.append(e.let("event_t", e.fld(e.v("ex"), "event")))
-    top.append(e.let("sink_signal_fn_t", k.fn_t(["event_t", "t_pu8"], "t_void")))
+        top.append(builder.let(name, builder.field(builder.use("h"), name)))
+    top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
+    top.append(builder.let("t_span", builder.field(builder.use("ex"), "span")))
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("serve_fn_t", k.fn_t(["conn", "t_u64"], "t_void")))
+    top.append(builder.let("acceptor_fn_t", k.fn_t(["t_stream", "t_i32", "t_u64"], "t_void")))
+    top.append(builder.let("client_fn_t", k.fn_t(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
+    top.append(builder.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(builder.let("event_t", builder.field(builder.use("ex"), "event")))
+    top.append(builder.let("sink_signal_fn_t", k.fn_t(["event_t", "t_pu8"], "t_void")))
     for name, text in TEXTS:
         k.text(top, name, text)
     k.global_(top, "fails", "t_i32")
     # where the client is in a `/sink` write: 1 inside its `body_write`, else 0
     k.global_(top, "sink_phase", "t_i32")
 
-    v = e.v
-    let = e.let
-    io = tasks.Io(e, k)
-    hg = tasks.Http(e, k, io)
+    v = builder.use
+    let = builder.let
+    io = tasks.Io(builder, k)
+    hg = tasks.Http(builder, k, io)
     hg.texts(top, REASONS)
     hg.deps(top)
 
@@ -224,7 +232,7 @@ def module(e, mode=APP, instrumented=False):
     response = hg.response
 
     def now():
-        return io.ex("now", e.tup())
+        return io.ex("now", builder.tuple())
 
     def fails():
         return k.at(k.gptr("fails"))
@@ -243,15 +251,15 @@ def module(e, mode=APP, instrumented=False):
 
     def check(cond, n):
         """The check `n` of the client: a failure counts and is printed."""
-        return k.if_(e.not_(cond), k.set(fails(), k.add(fails(), e.n(1))), *say("s_fail", u64(n)))
+        return k.if_(builder.not_(cond), k.set(fails(), k.add(fails(), builder.number(1))), *say("s_fail", u64(n)))
 
     def raw_data(b):
         """The raw storage of the byte vec `b` (a `ptr(u8)`; vec-llvm-sys.atz's `data_key`)."""
-        return k.cast(e.mb.field(b, k.lo("vec_data_key")), "t_pu8")
+        return k.cast(builder.module_builder.field(b, k.lo("vec_data_key")), "t_pu8")
 
     def header_at(resp, i):
         """The header `i` (usize) of `resp`'s headers, in place."""
-        return e.call(e.fld(e.fld(v(resp), "headers"), "at"), i)
+        return builder.call(builder.field(builder.field(v(resp), "headers"), "at"), i)
 
     # span_eq(a, b): whether the byte slices `a` and `b` hold the same bytes
     k.dep(
@@ -260,22 +268,25 @@ def module(e, mode=APP, instrumented=False):
         ["a", "b"],
         ["t_span", "t_span"],
         "t_i1",
-        let("n", k.num(e.fld(v("a"), "len"), "t_usize")),
-        k.if_(k.ne(v("n"), k.num(e.fld(v("b"), "len"), "t_usize")), k.ret(k.b(False))),
+        let("n", k.num(builder.field(v("a"), "len"), "t_usize")),
+        k.if_(k.ne(v("n"), k.num(builder.field(v("b"), "len"), "t_usize")), k.ret(k.b(False))),
         let("i", usize(0)),
         k.loop(
             "cmp",
             k.if_(k.ge(v("i"), v("n")), k.brk("cmp")),
             k.if_(k.ne(k.m(v("a"), "at", v("i")), k.m(v("b"), "at", v("i"))), k.ret(k.b(False))),
-            k.set(v("i"), k.add(v("i"), e.n(1))),
+            k.set(v("i"), k.add(v("i"), builder.number(1))),
         ),
         k.ret(k.b(True)),
     )
 
     def request(method, target, hv):
-        return e.mb.as_(
-            e.rec(
-                p("method", text(method)), p("target", text(target)), p("version", text("s_http11")), p("headers", hv)
+        return builder.module_builder.as_(
+            builder.record(
+                entry("method", text(method)),
+                entry("target", text(target)),
+                entry("version", text("s_http11")),
+                entry("headers", hv),
             ),
             k.lo("t_Request"),
         )
@@ -287,12 +298,12 @@ def module(e, mode=APP, instrumented=False):
             k.loop(
                 "read_body",
                 k.if_(k.ge(v(total), blen(v(buf))), k.brk("read_body")),
-                e.match_of(
+                builder.match_of(
                     awaited("body_read", v(conn), v(buf), v(total), v("dl")),
                     "__got",
                     None,
-                    p("some", k.set(v(total), k.add(v(total), v("__got")))),
-                    p("none", k.brk("read_body")),
+                    entry("some", k.set(v(total), k.add(v(total), v("__got")))),
+                    entry("none", k.brk("read_body")),
                 ),
             )
         ]
@@ -317,30 +328,30 @@ def module(e, mode=APP, instrumented=False):
         ]
 
     def target_is(name):
-        return lib("text_eq", e.fld(v("req"), "target"), b(name))
+        return lib("text_eq", builder.field(v("req"), "target"), b(name))
 
     def status_is(resp, status):
-        return k.eq(e.fld(v(resp), "status"), e.n(status))
+        return k.eq(builder.field(v(resp), "status"), builder.number(status))
 
     # serve(conn, tmo): requests until the peer stops keeping the connection, each answered by its target.
     def part(base, *names):
         """The bytes of the byte vec at `names` under `base` (a place) as a byte slice."""
-        return k.m(e.fld(base, *names), "slice")
+        return k.m(builder.field(base, *names), "slice")
 
     echo = [
         *send(200, headers(("s_transfer_encoding", "s_chunked")), v("head_only")),
         k.if_(
-            e.not_(v("head_only")),
+            builder.not_(v("head_only")),
             *echo_line(part(v("req"), "method"), " ", part(v("req"), "target")),
             let("line_i", usize(0)),
             k.loop(
                 "lines",
-                k.if_(k.ge(v("line_i"), e.fld(e.fld(v("req"), "headers"), "len")), k.brk("lines")),
+                k.if_(k.ge(v("line_i"), builder.field(builder.field(v("req"), "headers"), "len")), k.brk("lines")),
                 # the header's name and value read in place
                 *echo_line(
                     part(header_at("req", v("line_i")), "name"), ":", " ", part(header_at("req", v("line_i")), "value")
                 ),
-                k.set(v("line_i"), k.add(v("line_i"), e.n(1))),
+                k.set(v("line_i"), k.add(v("line_i"), builder.number(1))),
             ),
             awaited("body_write", v("conn"), v("body"), usize(0), v("total"), v("dl")),
         ),
@@ -352,21 +363,21 @@ def module(e, mode=APP, instrumented=False):
         if not instrumented
         else [
             let("stats", lib("conn_stats", v("conn"))),
-            let("cost_text", lib("bytes_new", e.tup())),
-            hg.push_u64(v("cost_text"), e.fld(v("stats"), "parses")),
+            let("cost_text", lib("bytes_new", builder.tuple())),
+            hg.push_u64(v("cost_text"), builder.field(v("stats"), "parses")),
             push_byte(v("cost_text"), " "),
-            hg.push_u64(v("cost_text"), e.fld(v("stats"), "scanned")),
-            let("cost_headers", lib("headers_new", e.tup())),
+            hg.push_u64(v("cost_text"), builder.field(v("stats"), "scanned")),
+            let("cost_headers", lib("headers_new", builder.tuple())),
             hg.push_header(v("cost_headers"), "s_content_length", text("s_zero")),
-            hg.push_header(v("cost_headers"), "s_x_cost", e.call_m0(v("cost_text"), "move")),
-            *send(200, e.call_m0(v("cost_headers"), "move"), v("head_only")),
+            hg.push_header(v("cost_headers"), "s_x_cost", builder.call_method_no_argument(v("cost_text"), "move")),
+            *send(200, builder.call_method_no_argument(v("cost_headers"), "move"), v("head_only")),
         ]
     )
-    not_found = e.seq(
+    not_found = builder.sequence(
         *send(404, headers(("s_content_length", "s_not_found_len")), v("head_only")),
-        k.if_(e.not_(v("head_only")), body_text("conn", "not_found")),
+        k.if_(builder.not_(v("head_only")), body_text("conn", "not_found")),
     )
-    one_request = e.seq(
+    one_request = builder.sequence(
         let("req", awaited("request_read", v("conn"), v("dl"))),
         # the final response before the body: what the peer's `Expect` gets instead of `100 Continue`, the connection
         # then done (its body never read: `drain` drops what arrives)
@@ -380,41 +391,45 @@ def module(e, mode=APP, instrumented=False):
         *read_body("conn", "body", "total"),
         # what the buffer does not hold is dropped
         awaited("body_discard", v("conn"), v("dl")),
-        let("head_only", lib("text_eq", e.fld(v("req"), "method"), b("head"))),
+        let("head_only", lib("text_eq", builder.field(v("req"), "method"), b("head"))),
         k.if_else(
             target_is("hello_path"),
-            e.seq(
+            builder.sequence(
                 *send(
                     200,
                     headers(("s_content_type", "s_text_plain"), ("s_content_length", "s_hello_len")),
                     v("head_only"),
                 ),
-                k.if_(e.not_(v("head_only")), body_text("conn", "hello")),
+                k.if_(builder.not_(v("head_only")), body_text("conn", "hello")),
             ),
             k.if_else(
                 target_is("echo_path"),
-                e.seq(*echo),
+                builder.sequence(*echo),
                 k.if_else(
                     target_is("nobody_path"),
-                    e.seq(*send(204, headers(), v("head_only"))),
-                    k.if_else(target_is("cost_path"), e.seq(*cost), not_found) if instrumented else not_found,
+                    builder.sequence(*send(204, headers(), v("head_only"))),
+                    (
+                        k.if_else(target_is("cost_path"), builder.sequence(*cost), not_found)
+                        if instrumented
+                        else not_found
+                    ),
                 ),
             ),
         ),
         awaited("body_end", v("conn"), v("dl")),
-        k.if_(e.not_(lib("conn_keep_alive", v("conn"))), k.brk("requests")),
+        k.if_(builder.not_(lib("conn_keep_alive", v("conn"))), k.brk("requests")),
     )
 
     def refused(status):
         """The statement answering a head the library refused `status` with no body and `Connection: close`, the
         connection done."""
-        return e.seq(
+        return builder.sequence(
             *hg.refused(*send(status, headers(("s_content_length", "s_zero"), ("s_connection", "s_close")), i1(False)))
         )
 
-    serve = e.seq(
+    serve = builder.sequence(
         let("body", io.ex("buf_new", usize(BODY_MAX))),
-        let("echo_buf", lib("bytes_new", e.tup())),
+        let("echo_buf", lib("bytes_new", builder.tuple())),
         *texts_let(
             "head",
             "hello",
@@ -428,51 +443,55 @@ def module(e, mode=APP, instrumented=False):
         k.loop(
             "requests",
             let("dl", k.add(now(), v("tmo"))),
-            e.mb.try_catch_finally(one_request, ("err", k.lo("error"), hg.error_arm(refused)), None),
+            builder.module_builder.try_catch_finally(one_request, ("err", k.lo("error"), hg.error_arm(refused)), None),
         ),
         # the write side shut, then what the peer still sends read away until it closes
         let("dl", k.add(now(), v("tmo"))),
-        e.mb.try_catch_finally(
-            e.seq(awaited("shutdown", v("conn"), v("dl")), awaited("drain", v("conn"), v("dl"))),
-            ("__e3", k.lo("error"), e.seq()),
+        builder.module_builder.try_catch_finally(
+            builder.sequence(awaited("shutdown", v("conn"), v("dl")), awaited("drain", v("conn"), v("dl"))),
+            ("__e3", k.lo("error"), builder.sequence()),
             None,
         ),
     )
-    tasks.coro(e, k, top, "serve", ["conn", "tmo"], "serve_fn_t", serve)
+    tasks.coro(builder, k, top, "serve", ["conn", "tmo"], "serve_fn_t", serve)
 
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
-    acceptor = e.seq(
+    acceptor = builder.sequence(
         let("line", text("s_listening")),
         hg.push_u64(v("line"), k.numc(v("port"), "t_u64")),
         push_byte(v("line"), "\n"),
         hg.print_("line"),
         k.loop(
             "conns",
-            let("tcp", io.ex("tcp_new", e.tup())),
+            let("tcp", io.ex("tcp_new", builder.tuple())),
             let("status", io.accept(v("listener"), v("tcp"))),
-            k.if_(k.lt(v("status"), e.n(0)), io.await_op(io.ex("sleep", u64(100))), k.cont("conns")),
+            k.if_(k.lt(v("status"), builder.number(0)), io.await_op(io.ex("sleep", u64(100))), k.cont("conns")),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
-            e.mb.try_catch_finally(
+            builder.module_builder.try_catch_finally(
                 tasks.spawn(
-                    e, k, "serve", lib("conn_new", e.call(e.fld(v("tcp"), "move"), e.tup()), usize(CAP)), v("tmo")
+                    builder,
+                    k,
+                    "serve",
+                    lib("conn_new", builder.call(builder.field(v("tcp"), "move"), builder.tuple()), usize(CAP)),
+                    v("tmo"),
                 ),
                 ("__e4", k.lo("error"), k.trap()),
                 None,
             ),
         ),
     )
-    tasks.coro(e, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
+    tasks.coro(builder, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
 
     # client(port, peer, tmo): the checks over one connection to the server, then one to the peer.
     def header_is(resp, name, value, n):
         """The check `n`: `resp` has the header `b_<name>` saying `b_<value>`."""
         return check(
-            e.match_of(
-                lib("header_find", e.fld(v(resp), "headers"), b(name)),
+            builder.match_of(
+                lib("header_find", builder.field(v(resp), "headers"), b(name)),
                 "__index",
                 None,
-                p("some", lib("header_value_is", e.fld(v(resp), "headers"), v("__index"), b(value))),
-                p("none", i1(False)),
+                entry("some", lib("header_value_is", builder.field(v(resp), "headers"), v("__index"), b(value))),
+                entry("none", i1(False)),
             ),
             n,
         )
@@ -481,32 +500,32 @@ def module(e, mode=APP, instrumented=False):
         """The check `n`: `resp` has the header at `index` (an option of a usize, `header_index`) and its value is
         the decimal `number` (None: no number)."""
         return check(
-            e.match_of(
+            builder.match_of(
                 index,
                 "__hi",
                 None,
-                p(
+                entry(
                     "some",
-                    e.match_of(
-                        lib("header_value_u64", e.fld(v(resp), "headers"), v("__hi")),
+                    builder.match_of(
+                        lib("header_value_u64", builder.field(v(resp), "headers"), v("__hi")),
                         "__number",
                         None,
-                        p("some", i1(False) if number is None else k.eq(v("__number"), e.n(number))),
-                        p("none", i1(number is None)),
+                        entry("some", i1(False) if number is None else k.eq(v("__number"), builder.number(number))),
+                        entry("none", i1(number is None)),
                     ),
                 ),
-                p("none", i1(False)),
+                entry("none", i1(False)),
             ),
             n,
         )
 
     def header_index(resp, name):
         """The index (an option of a usize) of `resp`'s header `b_<name>`."""
-        return lib("header_find", e.fld(v(resp), "headers"), b(name))
+        return lib("header_find", builder.field(v(resp), "headers"), b(name))
 
     def headers_count_is(resp, count, n):
         """The check `n`: `resp` holds `count` headers (the headers alone: no terminator line)."""
-        return check(k.eq(e.fld(e.fld(v(resp), "headers"), "len"), e.n(count)), n)
+        return check(k.eq(builder.field(builder.field(v(resp), "headers"), "len"), builder.number(count)), n)
 
     def port16(name):
         """The port `name` (the bound port, an i32, or one from the environment, a u64) as a u16."""
@@ -517,7 +536,7 @@ def module(e, mode=APP, instrumented=False):
         return check(
             k.call(
                 "span_eq",
-                k.m(k.m(v("rbuf"), "slice"), "sub", e.tup(usize(0), v("total"))),
+                k.m(k.m(v("rbuf"), "slice"), "sub", builder.tuple(usize(0), v("total"))),
                 io.span(k.cstr(name), usize(length)),
             ),
             n,
@@ -526,7 +545,7 @@ def module(e, mode=APP, instrumented=False):
     def exchange(req, head_only, *checks):
         """A block: `req` sent on `remote` (no body), the response read as `resp`, its body into `rbuf` as `total`,
         then `checks`."""
-        return e.seq(
+        return builder.sequence(
             let("__req", req),
             awaited("request_write", v("remote"), v("__req"), v("dl")),
             awaited("body_end", v("remote"), v("dl")),
@@ -542,14 +561,16 @@ def module(e, mode=APP, instrumented=False):
 
     def kind_of():
         """The number of the error `err`'s kind (`ERROR_KINDS`)."""
-        return e.match_of(v("err"), "__pl", None, *[p(kind, i32(n)) for n, kind in enumerate(ERROR_KINDS)])
+        return builder.match_of(v("err"), "__pl", None, *[entry(kind, i32(n)) for n, kind in enumerate(ERROR_KINDS)])
 
     def expect_error(kind, n, *stmts):
         """The check `n`: `stmts` fail with an error of `kind`."""
-        return e.seq(
+        return builder.sequence(
             let("__got", i32(-1)),
-            e.mb.try_catch_finally(e.seq(*stmts), ("err", k.lo("error"), k.set(v("__got"), kind_of())), None),
-            check(k.eq(v("__got"), e.n(ERROR_KINDS.index(kind))), n),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(*stmts), ("err", k.lo("error"), k.set(v("__got"), kind_of())), None
+            ),
+            check(k.eq(v("__got"), builder.number(ERROR_KINDS.index(kind))), n),
         )
 
     client_checks = [
@@ -587,7 +608,7 @@ def module(e, mode=APP, instrumented=False):
             request("s_get", "s_nobody_path", headers(("s_host", "s_localhost"))),
             i1(False),
             check(status_is("resp", 204), 8),
-            check(k.eq(v("total"), e.n(0)), 9),
+            check(k.eq(v("total"), builder.number(0)), 9),
         ),
         # HEAD /hello
         exchange(
@@ -595,7 +616,7 @@ def module(e, mode=APP, instrumented=False):
             i1(True),
             check(status_is("resp", 200), 10),
             header_is("resp", "content_length", "hello_len", 11),
-            check(k.eq(v("total"), e.n(0)), 12),
+            check(k.eq(v("total"), builder.number(0)), 12),
         ),
     ]
 
@@ -605,9 +626,9 @@ def module(e, mode=APP, instrumented=False):
             let("sink_i", usize(0)),
             k.loop(
                 "sink_fill",
-                k.if_(k.ge(v("sink_i"), e.n(SINK_LEN)), k.brk("sink_fill")),
+                k.if_(k.ge(v("sink_i"), builder.number(SINK_LEN)), k.brk("sink_fill")),
                 k.set(k.at(v("sink_bufp"), v("sink_i")), value(v("sink_i"))),
-                k.set(v("sink_i"), k.add(v("sink_i"), e.n(1))),
+                k.set(v("sink_i"), k.add(v("sink_i"), builder.number(1))),
             ),
         ]
 
@@ -619,8 +640,8 @@ def module(e, mode=APP, instrumented=False):
         once, so the write suspends with the rest copied, and `sink_signal` overwrites the buffer before the peer
         reads: the peer sees the pattern only if what the socket did not take was sent from the copy."""
         framing = length_header if length_header else [("s_transfer_encoding", "s_chunked")]
-        return e.seq(
-            *sink_fill(lambda i: k.wrap(k.rem(i, e.n(251)), "t_u8")),
+        return builder.sequence(
+            *sink_fill(lambda i: k.wrap(k.rem(i, builder.number(251)), "t_u8")),
             k.set(v("dl"), k.add(now(), v("tmo"))),
             connected("loopback"),
             let("__sink_req", request("s_post", "s_sink_path", headers(("s_host", "s_localhost"), *framing))),
@@ -641,7 +662,7 @@ def module(e, mode=APP, instrumented=False):
             request("s_get", "s_peer_path", headers(("s_host", "s_localhost"))),
             i1(False),
             check(status_is("resp", 200), 21),
-            check(k.eq(v("total"), e.n(PEER_LEN)), 22),
+            check(k.eq(v("total"), builder.number(PEER_LEN)), 22),
             header_number_is("resp", header_index("resp", "content_length"), PEER_LEN, 23),
             # the file's bytes: byte i is i % 251
             let("ok", i1(True)),
@@ -650,38 +671,38 @@ def module(e, mode=APP, instrumented=False):
                 "bytes",
                 k.if_(k.ge(v("byte_i"), v("total")), k.brk("bytes")),
                 k.if_(
-                    k.ne(bat(v("rbuf"), v("byte_i")), k.wrap(k.rem(v("byte_i"), e.n(251)), "t_u8")),
+                    k.ne(bat(v("rbuf"), v("byte_i")), k.wrap(k.rem(v("byte_i"), builder.number(251)), "t_u8")),
                     k.set(v("ok"), i1(False)),
                 ),
-                k.set(v("byte_i"), k.add(v("byte_i"), e.n(1))),
+                k.set(v("byte_i"), k.add(v("byte_i"), builder.number(1))),
             ),
             check(v("ok"), 24),
         ),
         # a body running until the peer closes: the connection is not kept
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             exchange(
                 request("s_get", "s_close_path", headers(("s_host", "s_localhost"))),
                 i1(False),
                 check(status_is("resp", 200), 25),
                 body_is("s_close_body", len(CLOSE_BODY), 26),
-                check(e.not_(lib("conn_keep_alive", v("remote"))), 27),
+                check(builder.not_(lib("conn_keep_alive", v("remote"))), 27),
             ),
         ),
         # a status line with no space before its empty reason
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             exchange(
                 request("s_get", "s_nosp_path", headers(("s_host", "s_localhost"))),
                 i1(False),
                 check(status_is("resp", 200), 28),
-                check(k.eq(e.fld(e.fld(v("resp"), "reason"), "len"), e.n(0)), 29),
+                check(k.eq(builder.field(builder.field(v("resp"), "reason"), "len"), builder.number(0)), 29),
                 body_is("s_nosp_body", len(NOSP_BODY), 30),
             ),
         ),
         # status lines the codec refuses: a status with a letter, one below 100, a reason not after a space
         *[
-            e.seq(
+            builder.sequence(
                 connected("loopback"),
                 expect_error(
                     "malformed",
@@ -692,13 +713,13 @@ def module(e, mode=APP, instrumented=False):
             for n, path in [(31, "s_bad_digits_path"), (32, "s_low_status_path"), (33, "s_reason_unspaced_path")]
         ],
         # an interim response (102) read bodiless, then the final one
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             exchange(
                 request("s_get", "s_early_path", headers(("s_host", "s_localhost"))),
                 i1(False),
                 check(status_is("resp", 102), 61),
-                check(k.eq(v("total"), e.n(0)), 62),
+                check(k.eq(v("total"), builder.number(0)), 62),
             ),
             let("resp_final", awaited("response_read", v("remote"), i1(False), v("dl"))),
             let("total", usize(0)),
@@ -707,18 +728,18 @@ def module(e, mode=APP, instrumented=False):
             body_is("s_nosp_body", len(NOSP_BODY), 64),
         ),
         # a 304 declaring a length has no body, and keeps the connection
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             exchange(
                 request("s_get", "s_notmod_path", headers(("s_host", "s_localhost"))),
                 i1(False),
                 check(status_is("resp", 304), 65),
-                check(k.eq(v("total"), e.n(0)), 66),
+                check(k.eq(v("total"), builder.number(0)), 66),
                 check(lib("conn_keep_alive", v("remote")), 67),
             ),
         ),
         # Expect: 100-continue: the 100 read before the body is written, then the final response
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             let(
                 "__expect_req",
@@ -739,10 +760,10 @@ def module(e, mode=APP, instrumented=False):
             let("total", usize(0)),
             *read_body("remote", "rbuf", "total"),
             check(status_is("resp_after", 200), 69),
-            check(k.eq(v("total"), e.n(0)), 70),
+            check(k.eq(v("total"), builder.number(0)), 70),
         ),
         # codings before a final `chunked` are the application's: the body is the chunked payload, undecoded
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             exchange(
                 request("s_get", "s_te_gzip_chunked_path", headers(("s_host", "s_localhost"))),
@@ -753,22 +774,22 @@ def module(e, mode=APP, instrumented=False):
             ),
         ),
         # a Transfer-Encoding without a final `chunked`: the body runs until the peer closes
-        e.seq(
+        builder.sequence(
             connected("loopback"),
             exchange(
                 request("s_get", "s_te_gzip_path", headers(("s_host", "s_localhost"))),
                 i1(False),
                 check(status_is("resp", 200), 74),
                 body_is("s_abc", 3, 75),
-                check(e.not_(lib("conn_keep_alive", v("remote"))), 76),
+                check(builder.not_(lib("conn_keep_alive", v("remote"))), 76),
             ),
         ),
         # a body past what the socket takes at once (the gather write copies the rest), chunked and by length; the
         # buffer's raw storage: what `sink_signal` overwrites under the suspended write, and the client fills
         let("sink_buf", io.ex("buf_new", usize(SINK_LEN))),
         let("sink_bufp", raw_data(v("sink_buf"))),
-        let("sev", io.ex("event_new", e.tup())),
-        tasks.spawn(e, k, "sink_signal", io.ex("event_clone", v("sev")), v("sink_bufp")),
+        let("sev", io.ex("event_new", builder.tuple())),
+        tasks.spawn(builder, k, "sink_signal", io.ex("event_clone", v("sev")), v("sink_bufp")),
         sink(34),
         sink(35, ("s_content_length", "s_sink_len")),
     ]
@@ -781,16 +802,16 @@ def module(e, mode=APP, instrumented=False):
             "io", 42, let("remote", awaited("connect", b("invalid_host"), port16("port"), usize(CAP), v("dl")))
         ),
         # a name holding a NUL is refused by the executor (`uv.e_inval`), not cut short
-        e.seq(
+        builder.sequence(
             let("host_nul", text("s_localhost")),
-            e.call(e.fld(v("host_nul"), "push"), k.num(0, "t_u8")),
+            builder.call(builder.field(v("host_nul"), "push"), k.num(0, "t_u8")),
             expect_error(
                 "io", 51, let("remote", awaited("connect", v("host_nul"), port16("port"), usize(CAP), v("dl")))
             ),
         ),
         # a connection of no buffer could hold no head
-        expect_error("invalid", 52, let("__c0", lib("conn_new", io.ex("tcp_new", e.tup()), usize(0)))),
-        e.seq(
+        expect_error("invalid", 52, let("__c0", lib("conn_new", io.ex("tcp_new", builder.tuple()), usize(0)))),
+        builder.sequence(
             let("remote", awaited("connect", b("loopback"), port16("port"), usize(CAP), v("dl"))),
             # a header value holding CRLF is never written
             expect_error(
@@ -831,14 +852,14 @@ def module(e, mode=APP, instrumented=False):
     def guarded(stmts, done_text, error_check):
         """A block: `stmts` under the client's error handler (an error is the failed check `error_check`, printed
         with its kind), then `done_text` with the failed count."""
-        return e.seq(
+        return builder.sequence(
             let("dl", k.add(now(), v("tmo"))),
-            e.mb.try_catch_finally(
-                e.seq(*stmts),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(*stmts),
                 (
                     "err",
                     k.lo("error"),
-                    e.seq(*say("s_client_error", k.numc(kind_of(), "t_u64")), check(i1(False), error_check)),
+                    builder.sequence(*say("s_client_error", k.numc(kind_of(), "t_u64")), check(i1(False), error_check)),
                 ),
                 None,
             ),
@@ -848,21 +869,21 @@ def module(e, mode=APP, instrumented=False):
 
     # each of the two `/sink` writes: once the client is suspended inside its `body_write` (check 36 when not), the
     # buffer overwritten (zeros) through its data pointer, then `sink pending` printed: the peer reads from then on
-    sink_signal = e.seq(
+    sink_signal = builder.sequence(
         let("sink_n", i32(0)),
         k.loop(
             "sinks",
-            k.if_(k.ge(v("sink_n"), e.n(2)), k.brk("sinks")),
-            check(k.eq(io.event_wait(v("ev")), e.n(0)), 37),
-            check(k.eq(k.at(k.gptr("sink_phase")), e.n(1)), 36),
+            k.if_(k.ge(v("sink_n"), builder.number(2)), k.brk("sinks")),
+            check(k.eq(io.event_wait(v("ev")), builder.number(0)), 37),
+            check(k.eq(k.at(k.gptr("sink_phase")), builder.number(1)), 36),
             *sink_fill(lambda i: k.num(0, "t_u8")),
             io.print_("s_sink_pending"),
-            k.set(v("sink_n"), k.add(v("sink_n"), e.n(1))),
+            k.set(v("sink_n"), k.add(v("sink_n"), builder.number(1))),
         ),
     )
-    tasks.coro(e, k, top, "sink_signal", ["ev", "sink_bufp"], "sink_signal_fn_t", sink_signal)
+    tasks.coro(builder, k, top, "sink_signal", ["ev", "sink_bufp"], "sink_signal_fn_t", sink_signal)
 
-    client = e.seq(
+    client = builder.sequence(
         let("rbuf", io.ex("buf_new", usize(BODY_MAX))),
         *texts_let(
             "localhost",
@@ -877,51 +898,58 @@ def module(e, mode=APP, instrumented=False):
             "defgh",
         ),
         guarded(client_checks, "s_client_done", 0),
-        k.if_(k.gt(v("peer"), e.n(0)), guarded(peer_checks, "s_peer_done", 20)),
+        k.if_(k.gt(v("peer"), builder.number(0)), guarded(peer_checks, "s_peer_done", 20)),
         guarded(error_checks, "s_errors_done", 40),
     )
-    tasks.coro(e, k, top, "client", ["port", "peer", "dead", "tmo"], "client_fn_t", client)
+    tasks.coro(builder, k, top, "client", ["port", "peer", "dead", "tmo"], "client_fn_t", client)
 
-    stopper = e.seq(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", e.tup()))
-    tasks.coro(e, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
+    stopper = builder.sequence(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", builder.tuple()))
+    tasks.coro(builder, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
 
     body = tasks.main_body(
-        e,
+        builder,
         k,
         hg.sigpipe_ignored(),
         *hg.env_u64("port", 0, 0, PORT_MAX, "s_port_bad"),
         *hg.env_u64("peer", 0, 0, PORT_MAX, "s_peer_bad"),
         *hg.env_u64("dead", 0, 0, PORT_MAX, "s_dead_bad"),
         *hg.env_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
-        let("listener", io.ex("tcp_new", e.tup())),
+        let("listener", io.ex("tcp_new", builder.tuple())),
         let("loopback", text("s_loopback")),
         let("r", io.ex("tcp_listen", v("listener"), v("loopback"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
         k.if_(
-            k.lt(v("r"), e.n(0)),
+            k.lt(v("r"), builder.number(0)),
             c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
-            e.mb.return_to("main", i32(1)),
+            builder.module_builder.return_to("main", i32(1)),
         ),
         let("bound", io.ex("tcp_port", v("listener"))),
-        tasks.spawn(e, k, "acceptor", e.call(e.fld(v("listener"), "move"), e.tup()), v("bound"), v("tmo")),
-        *([] if instrumented else [tasks.spawn(e, k, "client", v("bound"), v("peer"), v("dead"), v("tmo"))]),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
-        e.mb.return_to("main", io.ex("run", e.tup())),
+        tasks.spawn(
+            builder,
+            k,
+            "acceptor",
+            builder.call(builder.field(v("listener"), "move"), builder.tuple()),
+            v("bound"),
+            v("tmo"),
+        ),
+        *([] if instrumented else [tasks.spawn(builder, k, "client", v("bound"), v("peer"), v("dead"), v("tmo"))]),
+        tasks.spawn(builder, k, "stopper", k.lof("uv", "sig_term")),
+        tasks.spawn(builder, k, "stopper", k.lof("uv", "sig_int")),
+        builder.module_builder.return_to("main", io.ex("run", builder.tuple())),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    entry("mod", v("ll")),
+                    entry("params", builder.tuple()),
+                    entry("ty", v("main_fn_t")),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), v("ll")))
     return top

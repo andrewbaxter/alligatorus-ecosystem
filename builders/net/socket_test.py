@@ -19,103 +19,116 @@ TEXTS = [
 ]
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     top = []
-    llvm_setup(e, top)
-    top.append(e.let("sk", e.import_local("socket", socket.FILE)))
-    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    top.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
+    llvm_setup(builder, top)
+    top.append(builder.let("sk", builder.import_local("socket", socket.FILE)))
+    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
     # the read buffer: an owned byte vec (its `data` is what `read` fills, for the call), dropped with the checks
-    top.append(e.let("bytes_new", e.fld(e.call(e.fld(e.v("vec"), "type"), e.fld(e.v("llvm"), "u8")), "new")))
     top.append(
-        e.let(
+        builder.let(
+            "bytes_new",
+            builder.field(
+                builder.call(builder.field(builder.use("vec"), "type"), builder.field(builder.use("llvm"), "u8")), "new"
+            ),
+        )
+    )
+    top.append(
+        builder.let(
             "main_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
             ),
         )
     )
     for name, text in TEXTS:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "cstr_dep"),
-                    e.rec(e.p("name", e.s(name)), e.p("text", e.s(text))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)), builder.entry("text", builder.string(text))
+                    ),
                 ),
             )
         )
 
     def lo(name):
-        return e.lower(e.v(name))
+        return builder.lower(builder.use(name))
 
     def sk(name):
-        return e.lower(e.fld(e.v("sk"), name))
+        return builder.lower(builder.field(builder.use("sk"), name))
 
     def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
 
     def usize(n):
-        return e.mb.as_(e.n(n), lo("t_usize"))
+        return builder.module_builder.as_(builder.number(n), lo("t_usize"))
 
     def text(name):
-        return e.mb.as_(e.call(lo(name), e.tup()), sk("bytes_of"))
+        return builder.module_builder.as_(builder.call(lo(name), builder.tuple()), sk("bytes_of"))
 
     def call(name, *args):
-        return e.call(sk(name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(sk(name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def caught(name, body_):
         """`name` bound to the code `body_` throws, or -1 when it throws none."""
-        return e.let(
+        return builder.let(
             name,
-            e.mb.try_catch_finally(e.seq(body_, e.ret(i32(-1))), ("err", lo("t_i32"), e.v("err")), None),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(body_, builder.return_(i32(-1))), ("err", lo("t_i32"), builder.use("err")), None
+            ),
         )
 
     def byte(i):
-        return e.call(e.fld(e.v("buf"), "at"), usize(i))
+        return builder.call(builder.field(builder.use("buf"), "at"), usize(i))
 
-    check = fails_check(e)
-    a = e.fld(e.v("pr"), "a")
-    b = e.fld(e.v("pr"), "b")
-    buf = e.v("buf")
-    checks = e.seq(
-        e.let("pr", call("pair", e.tup())),
-        e.let("buf", e.call(lo("bytes_new"), e.tup())),
-        e.call(e.fld(e.v("buf"), "zeroed"), usize(16)),
+    check = fails_check(builder)
+    a = builder.field(builder.use("pr"), "a")
+    b = builder.field(builder.use("pr"), "b")
+    buf = builder.use("buf")
+    checks = builder.sequence(
+        builder.let("pr", call("pair", builder.tuple())),
+        builder.let("buf", builder.call(lo("bytes_new"), builder.tuple())),
+        builder.call(builder.field(builder.use("buf"), "zeroed"), usize(16)),
         call("write_all", a, text("s_hello")),
-        check(e.eq(call("read", b, buf, usize(0), usize(3)), e.n(3))),
-        check(e.eq(byte(0), e.n(104))),
-        check(e.eq(byte(2), e.n(108))),
+        check(builder.equal(call("read", b, buf, usize(0), usize(3)), builder.number(3))),
+        check(builder.equal(byte(0), builder.number(104))),
+        check(builder.equal(byte(2), builder.number(108))),
         call("read_exact", b, buf, usize(0), usize(2)),
-        check(e.eq(byte(0), e.n(108))),
-        check(e.eq(byte(1), e.n(111))),
+        check(builder.equal(byte(0), builder.number(108))),
+        check(builder.equal(byte(1), builder.number(111))),
         call("shutdown_write", a),
-        check(e.eq(call("read", b, buf, usize(0), usize(4)), e.n(0))),
+        check(builder.equal(call("read", b, buf, usize(0), usize(4)), builder.number(0))),
         caught("eof", call("read_exact", b, buf, usize(0), usize(1))),
-        check(e.eq(e.v("eof"), e.n(0))),
-        caught("missing", e.let("m", call("unix_connect", text("s_missing")))),
-        check(e.eq(e.v("missing"), e.n(2))),
-        caught("long", e.let("l", call("unix_connect", text("s_long")))),
-        check(e.eq(e.v("long"), sk("enametoolong"))),
-        caught("refused", e.let("r", call("tcp_connect", text("s_loopback"), i32(1)))),
-        check(e.eq(e.v("refused"), e.n(111))),
-        caught("nul", e.let("n", call("tcp_connect", text("s_nul_host"), i32(5432)))),
-        check(e.eq(e.v("nul"), e.n(-2))),
+        check(builder.equal(builder.use("eof"), builder.number(0))),
+        caught("missing", builder.let("m", call("unix_connect", text("s_missing")))),
+        check(builder.equal(builder.use("missing"), builder.number(2))),
+        caught("long", builder.let("l", call("unix_connect", text("s_long")))),
+        check(builder.equal(builder.use("long"), sk("enametoolong"))),
+        caught("refused", builder.let("r", call("tcp_connect", text("s_loopback"), i32(1)))),
+        check(builder.equal(builder.use("refused"), builder.number(111))),
+        caught("nul", builder.let("n", call("tcp_connect", text("s_nul_host"), i32(5432)))),
+        check(builder.equal(builder.use("nul"), builder.number(-2))),
     )
-    body = e.seq(
-        e.let("fails", i32(0)),
-        e.mb.try_catch_finally(
+    body = builder.sequence(
+        builder.let("fails", i32(0)),
+        builder.module_builder.try_catch_finally(
             checks,
             (
                 "err",
                 lo("t_i32"),
-                e.mb.set(e.v("fails"), e.mb.operator_add(e.v("err"), e.n(100))),
+                builder.module_builder.set(
+                    builder.use("fails"), builder.module_builder.operator_add(builder.use("err"), builder.number(100))
+                ),
             ),
             None,
         ),
-        e.ret(e.v("fails")),
+        builder.return_(builder.use("fails")),
     )
-    top.append(main_func(e, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(main_func(builder, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
     return top

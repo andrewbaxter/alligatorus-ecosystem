@@ -2,7 +2,7 @@
 half of the crate's `generate` (good-ormning's `mariadb/mod.rs`: the per-version field/key checks, the graph
 migration, the statement hash that lets an interrupted migration resume, the version table SQL)."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import migrate_common
 from .common import contains, find, sorted_put
 from .mariadb_schema import TEMPORAL
@@ -12,7 +12,7 @@ CLAUSES = ("list", ("list", "str"))
 
 
 def declare(L):
-    e, mb = L.e, L.mb
+    builder, mb = L.builder, L.module_builder
 
     def tok():
         return L.call("tokens_new")
@@ -34,24 +34,27 @@ def declare(L):
         out = []
         for which, clause in [("on_delete", "on delete"), ("on_update", "on update")]:
             out.append(
-                e.match_of(
-                    e.fld(fk, which),
+                builder.match_of(
+                    builder.field(fk, which),
                     "act_" + which,
-                    e.seq(),
-                    ("some", e.seq(ts(t, clause), ts(t, L.call("fk_action_sql", e.v("act_" + which))))),
+                    builder.sequence(),
+                    (
+                        "some",
+                        builder.sequence(ts(t, clause), ts(t, L.call("fk_action_sql", builder.use("act_" + which)))),
+                    ),
                 )
             )
-        return e.seq(*out)
+        return builder.sequence(*out)
 
     def fk_refs(t, fk):
         """`( locals ) references `remote` ( remotes )` and the actions."""
-        return e.seq(
+        return builder.sequence(
             ts(t, "("),
-            migrate_common.comma_ids(L, t, e.fld(fk, "fields"), "lf", lambda pr: L.at(pr, 0)),
+            migrate_common.comma_ids(L, t, builder.field(fk, "fields"), "lf", lambda pr: L.at(pr, 0)),
             ts(t, ") references"),
-            tid(t, e.call_m(ctx("table_sql_names"), "get", e.fld(fk, "remote_table"))),
+            tid(t, builder.call_method(ctx("table_sql_names"), "get", builder.field(fk, "remote_table"))),
             ts(t, "("),
-            migrate_common.comma_ids(L, t, e.fld(fk, "fields"), "rf", lambda pr: L.at(pr, 1)),
+            migrate_common.comma_ids(L, t, builder.field(fk, "fields"), "rf", lambda pr: L.at(pr, 1)),
             ts(t, ")"),
             fk_actions(t, fk),
         )
@@ -63,29 +66,36 @@ def declare(L):
         ("tup", "migrate_ctx", "str", "field"),
         "str",
         lambda: [
-            e.let("path", L.new_list("str", L.cat(L.a(1), ".", L.g(L.a(2), "id")))),
-            e.let("ft", L.g(L.a(2), "type")),
-            e.let("out", tok()),
-            ts(e.v("out"), L.call("to_sql_type", e.v("ft"))),
-            L.ifel(e.fld(e.v("ft"), "type", "opt"), [ts(e.v("out"), "null")], [ts(e.v("out"), "not null")]),
-            e.match_of(
-                e.fld(e.v("ft"), "default"),
+            builder.let("path", L.new_list("str", L.cat(L.a(1), ".", L.g(L.a(2), "id")))),
+            builder.let("ft", L.g(L.a(2), "type")),
+            builder.let("out", tok()),
+            ts(builder.use("out"), L.call("to_sql_type", builder.use("ft"))),
+            L.ifel(
+                builder.field(builder.use("ft"), "type", "opt"),
+                [ts(builder.use("out"), "null")],
+                [ts(builder.use("out"), "not null")],
+            ),
+            builder.match_of(
+                builder.field(builder.use("ft"), "default"),
                 "d",
-                e.seq(),
+                builder.sequence(),
                 (
                     "some",
-                    e.seq(
-                        e.let(
+                    builder.sequence(
+                        builder.let(
                             "dsql",
-                            L.call("migration_default_sql", e.tup(L.a(0), e.v("path"), L.a(1), L.a(2), e.v("d"))),
+                            L.call(
+                                "migration_default_sql",
+                                builder.tuple(L.a(0), builder.use("path"), L.a(1), L.a(2), builder.use("d")),
+                            ),
                         ),
-                        ts(e.v("out"), "default ("),
-                        ts(e.v("out"), e.v("dsql")),
-                        ts(e.v("out"), ")"),
+                        ts(builder.use("out"), "default ("),
+                        ts(builder.use("out"), builder.use("dsql")),
+                        ts(builder.use("out"), ")"),
                     ),
                 ),
             ),
-            L.ret(L.m(e.v("out"), "text")),
+            L.ret(L.m(builder.use("out"), "text")),
         ],
     )
 
@@ -96,7 +106,11 @@ def declare(L):
             [
                 (
                     "some",
-                    L.match(b, name + "b", [("some", eqf(e.v(name + "a"), e.v(name + "b"))), ("none", L.false())]),
+                    L.match(
+                        b,
+                        name + "b",
+                        [("some", eqf(builder.use(name + "a"), builder.use(name + "b"))), ("none", L.false())],
+                    ),
                 ),
                 ("none", L.is_tag(b, ["none"])),
             ],
@@ -112,45 +126,96 @@ def declare(L):
         ("tup", "node_field", "node_field"),
         "bool",
         lambda: [
-            e.let("t", L.g(e.fld(L.a(0), "def"), "type")),
-            e.let("ot", L.g(e.fld(L.a(1), "def"), "type")),
+            builder.let("t", L.g(builder.field(L.a(0), "def"), "type")),
+            builder.let("ot", L.g(builder.field(L.a(1), "def"), "type")),
             L.ret(
                 L.or_(
-                    L.not_(L.eq(e.fld(e.v("t"), "type", "opt"), e.fld(e.v("ot"), "type", "opt"))),
+                    L.not_(
+                        L.eq(
+                            builder.field(builder.use("t"), "type", "opt"),
+                            builder.field(builder.use("ot"), "type", "opt"),
+                        )
+                    ),
                     L.not_(
                         L.call(
                             "prim_eq",
-                            e.tup(e.fld(e.v("t"), "type", "type", "type"), e.fld(e.v("ot"), "type", "type", "type")),
+                            builder.tuple(
+                                builder.field(builder.use("t"), "type", "type", "type"),
+                                builder.field(builder.use("ot"), "type", "type", "type"),
+                            ),
                         )
                     ),
-                    L.not_(L.eq(e.fld(e.v("t"), "auto_increment"), e.fld(e.v("ot"), "auto_increment"))),
-                    L.not_(L.call("opt_expr_eq", e.tup(e.fld(e.v("t"), "default"), e.fld(e.v("ot"), "default")))),
-                    L.not_(opt_eq(e.fld(e.v("t"), "max_len"), e.fld(e.v("ot"), "max_len"), "ml", L.eq)),
-                    L.not_(opt_eq(e.fld(e.v("t"), "precision"), e.fld(e.v("ot"), "precision"), "pr", L.eq)),
-                    L.not_(opt_eq(e.fld(e.v("t"), "scale"), e.fld(e.v("ot"), "scale"), "sc", L.eq)),
-                    L.not_(opt_eq(e.fld(e.v("t"), "variant"), e.fld(e.v("ot"), "variant"), "va", variant_eq)),
+                    L.not_(
+                        L.eq(
+                            builder.field(builder.use("t"), "auto_increment"),
+                            builder.field(builder.use("ot"), "auto_increment"),
+                        )
+                    ),
+                    L.not_(
+                        L.call(
+                            "opt_expr_eq",
+                            builder.tuple(
+                                builder.field(builder.use("t"), "default"), builder.field(builder.use("ot"), "default")
+                            ),
+                        )
+                    ),
+                    L.not_(
+                        opt_eq(
+                            builder.field(builder.use("t"), "max_len"),
+                            builder.field(builder.use("ot"), "max_len"),
+                            "ml",
+                            L.eq,
+                        )
+                    ),
+                    L.not_(
+                        opt_eq(
+                            builder.field(builder.use("t"), "precision"),
+                            builder.field(builder.use("ot"), "precision"),
+                            "pr",
+                            L.eq,
+                        )
+                    ),
+                    L.not_(
+                        opt_eq(
+                            builder.field(builder.use("t"), "scale"),
+                            builder.field(builder.use("ot"), "scale"),
+                            "sc",
+                            L.eq,
+                        )
+                    ),
+                    L.not_(
+                        opt_eq(
+                            builder.field(builder.use("t"), "variant"),
+                            builder.field(builder.use("ot"), "variant"),
+                            "va",
+                            variant_eq,
+                        )
+                    ),
                 )
             ),
         ],
     )
 
     def def_id(n):
-        return L.g(e.fld(n, "def"), "id")
+        return L.g(builder.field(n, "def"), "id")
 
     L.func(
         "field_create_clauses",
         ("tup", "migrate_ctx", "node_field"),
         CLAUSES,
         lambda: [
-            e.let(
+            builder.let(
                 "definition",
-                L.call("column_definition", e.tup(L.a(0), e.fld(L.a(1), "table_id"), e.fld(L.a(1), "def"))),
+                L.call(
+                    "column_definition",
+                    builder.tuple(L.a(0), builder.field(L.a(1), "table_id"), builder.field(L.a(1), "def")),
+                ),
             ),
-            e.let("c", tok()),
-            ts(e.v("c"), "add column if not exists"),
-            tid(e.v("c"), def_id(L.a(1))),
-            ts(e.v("c"), e.v("definition")),
-            L.ret(one(L.m(e.v("c"), "text"))),
+            builder.let("c", tok()),
+            ts(builder.use("c"), "add column if not exists"),
+            tid(builder.use("c"), def_id(L.a(1))),
+            ts(builder.use("c"), builder.use("definition")),
+            L.ret(one(L.m(builder.use("c"), "text"))),
         ],
     )
     L.func(
@@ -158,10 +223,10 @@ def declare(L):
         "node_field",
         CLAUSES,
         lambda: [
-            e.let("c", tok()),
-            ts(e.v("c"), "drop column if exists"),
-            tid(e.v("c"), def_id(e.v("arg"))),
-            L.ret(one(L.m(e.v("c"), "text"))),
+            builder.let("c", tok()),
+            ts(builder.use("c"), "drop column if exists"),
+            tid(builder.use("c"), def_id(builder.use("arg"))),
+            L.ret(one(L.m(builder.use("c"), "text"))),
         ],
     )
     L.func(
@@ -169,47 +234,61 @@ def declare(L):
         ("tup", "migrate_ctx", "node_field", "node_field", "bool"),
         CLAUSES,
         lambda: [
-            e.let("new", L.a(1)),
-            e.let("old", L.a(2)),
-            e.let("renamed", L.not_(L.eq(def_id(e.v("new")), def_id(e.v("old"))))),
-            e.let("changed", L.call("column_changed", e.tup(e.v("new"), e.v("old")))),
-            e.let("out", L.new_list(("list", "str"))),
+            builder.let("new", L.a(1)),
+            builder.let("old", L.a(2)),
+            builder.let("renamed", L.not_(L.eq(def_id(builder.use("new")), def_id(builder.use("old"))))),
+            builder.let("changed", L.call("column_changed", builder.tuple(builder.use("new"), builder.use("old")))),
+            builder.let("out", L.new_list(("list", "str"))),
             L.if_(
-                L.and_(L.a(3), e.v("renamed"), e.v("changed")),
-                e.let(
+                L.and_(L.a(3), builder.use("renamed"), builder.use("changed")),
+                builder.let(
                     "definition",
-                    L.call("column_definition", e.tup(L.a(0), e.fld(e.v("new"), "table_id"), e.fld(e.v("new"), "def"))),
+                    L.call(
+                        "column_definition",
+                        builder.tuple(
+                            L.a(0),
+                            builder.field(builder.use("new"), "table_id"),
+                            builder.field(builder.use("new"), "def"),
+                        ),
+                    ),
                 ),
-                e.let("c", tok()),
-                ts(e.v("c"), "change column if exists"),
-                tid(e.v("c"), def_id(e.v("old"))),
-                tid(e.v("c"), def_id(e.v("new"))),
-                ts(e.v("c"), e.v("definition")),
-                L.push(e.v("out"), L.new_list("str", L.m(e.v("c"), "text"))),
-                L.ret(e.v("out")),
+                builder.let("c", tok()),
+                ts(builder.use("c"), "change column if exists"),
+                tid(builder.use("c"), def_id(builder.use("old"))),
+                tid(builder.use("c"), def_id(builder.use("new"))),
+                ts(builder.use("c"), builder.use("definition")),
+                L.push(builder.use("out"), L.new_list("str", L.m(builder.use("c"), "text"))),
+                L.ret(builder.use("out")),
             ),
             L.if_(
-                e.v("renamed"),
-                e.let("c", tok()),
-                ts(e.v("c"), "rename column if exists"),
-                tid(e.v("c"), def_id(e.v("old"))),
-                ts(e.v("c"), "to"),
-                tid(e.v("c"), def_id(e.v("new"))),
-                L.push(e.v("out"), L.new_list("str", L.m(e.v("c"), "text"))),
+                builder.use("renamed"),
+                builder.let("c", tok()),
+                ts(builder.use("c"), "rename column if exists"),
+                tid(builder.use("c"), def_id(builder.use("old"))),
+                ts(builder.use("c"), "to"),
+                tid(builder.use("c"), def_id(builder.use("new"))),
+                L.push(builder.use("out"), L.new_list("str", L.m(builder.use("c"), "text"))),
             ),
             L.if_(
-                e.v("changed"),
-                e.let(
+                builder.use("changed"),
+                builder.let(
                     "definition",
-                    L.call("column_definition", e.tup(L.a(0), e.fld(e.v("new"), "table_id"), e.fld(e.v("new"), "def"))),
+                    L.call(
+                        "column_definition",
+                        builder.tuple(
+                            L.a(0),
+                            builder.field(builder.use("new"), "table_id"),
+                            builder.field(builder.use("new"), "def"),
+                        ),
+                    ),
                 ),
-                e.let("c", tok()),
-                ts(e.v("c"), "modify column if exists"),
-                tid(e.v("c"), def_id(e.v("new"))),
-                ts(e.v("c"), e.v("definition")),
-                L.push(e.v("out"), L.new_list("str", L.m(e.v("c"), "text"))),
+                builder.let("c", tok()),
+                ts(builder.use("c"), "modify column if exists"),
+                tid(builder.use("c"), def_id(builder.use("new"))),
+                ts(builder.use("c"), builder.use("definition")),
+                L.push(builder.use("out"), L.new_list("str", L.m(builder.use("c"), "text"))),
             ),
-            L.ret(e.v("out")),
+            L.ret(builder.use("out")),
         ],
     )
 
@@ -220,26 +299,26 @@ def declare(L):
         ("tup", "migrate_ctx", "node_index", "bool"),
         CLAUSES,
         lambda: [
-            e.let("d", e.fld(L.a(1), "def")),
-            e.let("out", L.new_list("str")),
+            builder.let("d", builder.field(L.a(1), "def")),
+            builder.let("out", L.new_list("str")),
             L.if_(
                 L.a(2),
-                e.let("drop", tok()),
-                ts(e.v("drop"), "drop index if exists"),
-                tid(e.v("drop"), L.g(e.v("d"), "id")),
-                L.push(e.v("out"), L.m(e.v("drop"), "text")),
+                builder.let("drop", tok()),
+                ts(builder.use("drop"), "drop index if exists"),
+                tid(builder.use("drop"), L.g(builder.use("d"), "id")),
+                L.push(builder.use("out"), L.m(builder.use("drop"), "text")),
             ),
-            e.let("c", tok()),
-            ts(e.v("c"), "add"),
-            L.if_(L.g(e.v("d"), "unique"), ts(e.v("c"), "unique")),
-            ts(e.v("c"), "index"),
-            L.if_(L.not_(L.a(2)), ts(e.v("c"), "if not exists")),
-            tid(e.v("c"), L.g(e.v("d"), "id")),
-            ts(e.v("c"), "("),
-            migrate_common.comma_ids(L, e.v("c"), L.g(e.v("d"), "fields"), "xf", lambda k: k),
-            ts(e.v("c"), ")"),
-            L.push(e.v("out"), L.m(e.v("c"), "text")),
-            L.ret(L.new_list(("list", "str"), e.v("out"))),
+            builder.let("c", tok()),
+            ts(builder.use("c"), "add"),
+            L.if_(L.g(builder.use("d"), "unique"), ts(builder.use("c"), "unique")),
+            ts(builder.use("c"), "index"),
+            L.if_(L.not_(L.a(2)), ts(builder.use("c"), "if not exists")),
+            tid(builder.use("c"), L.g(builder.use("d"), "id")),
+            ts(builder.use("c"), "("),
+            migrate_common.comma_ids(L, builder.use("c"), L.g(builder.use("d"), "fields"), "xf", lambda k: k),
+            ts(builder.use("c"), ")"),
+            L.push(builder.use("out"), L.m(builder.use("c"), "text")),
+            L.ret(L.new_list(("list", "str"), builder.use("out"))),
         ],
     )
     L.func(
@@ -247,10 +326,10 @@ def declare(L):
         "node_index",
         CLAUSES,
         lambda: [
-            e.let("c", tok()),
-            ts(e.v("c"), "drop index if exists"),
-            tid(e.v("c"), def_id(e.v("arg"))),
-            L.ret(one(L.m(e.v("c"), "text"))),
+            builder.let("c", tok()),
+            ts(builder.use("c"), "drop index if exists"),
+            tid(builder.use("c"), def_id(builder.use("arg"))),
+            L.ret(one(L.m(builder.use("c"), "text"))),
         ],
     )
     L.func(
@@ -259,12 +338,12 @@ def declare(L):
         CLAUSES,
         lambda: [
             L.if_(L.eq(def_id(L.a(0)), def_id(L.a(1))), L.ret(L.new_list(("list", "str")))),
-            e.let("c", tok()),
-            ts(e.v("c"), "rename index if exists"),
-            tid(e.v("c"), def_id(L.a(1))),
-            ts(e.v("c"), "to"),
-            tid(e.v("c"), def_id(L.a(0))),
-            L.ret(one(L.m(e.v("c"), "text"))),
+            builder.let("c", tok()),
+            ts(builder.use("c"), "rename index if exists"),
+            tid(builder.use("c"), def_id(L.a(1))),
+            ts(builder.use("c"), "to"),
+            tid(builder.use("c"), def_id(L.a(0))),
+            L.ret(one(L.m(builder.use("c"), "text"))),
         ],
     )
 
@@ -275,45 +354,47 @@ def declare(L):
         ("tup", "migrate_ctx", "node_constraint", "bool"),
         CLAUSES,
         lambda: [
-            e.let("d", e.fld(L.a(1), "def")),
-            e.let("out", L.new_list("str")),
-            e.let("c", tok()),
-            e.match_of(
-                L.g(e.v("d"), "type"),
+            builder.let("d", builder.field(L.a(1), "def")),
+            builder.let("out", L.new_list("str")),
+            builder.let("c", tok()),
+            builder.match_of(
+                L.g(builder.use("d"), "type"),
                 "ct",
                 None,
                 (
                     "primary_key",
-                    e.seq(
-                        e.let("drop", tok()),
-                        ts(e.v("drop"), "drop index if exists"),
-                        tid(e.v("drop"), L.s("PRIMARY")),
-                        L.push(e.v("out"), L.m(e.v("drop"), "text")),
-                        ts(e.v("c"), "add primary key ("),
-                        migrate_common.comma_ids(L, e.v("c"), e.fld(e.v("ct"), "fields"), "pf", lambda k: k),
-                        ts(e.v("c"), ")"),
+                    builder.sequence(
+                        builder.let("drop", tok()),
+                        ts(builder.use("drop"), "drop index if exists"),
+                        tid(builder.use("drop"), L.s("PRIMARY")),
+                        L.push(builder.use("out"), L.m(builder.use("drop"), "text")),
+                        ts(builder.use("c"), "add primary key ("),
+                        migrate_common.comma_ids(
+                            L, builder.use("c"), builder.field(builder.use("ct"), "fields"), "pf", lambda k: k
+                        ),
+                        ts(builder.use("c"), ")"),
                     ),
                 ),
                 (
                     "foreign_key",
-                    e.seq(
+                    builder.sequence(
                         L.if_(
                             L.a(2),
-                            e.let("drop", tok()),
-                            ts(e.v("drop"), "drop foreign key if exists"),
-                            tid(e.v("drop"), L.g(e.v("d"), "id")),
-                            L.push(e.v("out"), L.m(e.v("drop"), "text")),
+                            builder.let("drop", tok()),
+                            ts(builder.use("drop"), "drop foreign key if exists"),
+                            tid(builder.use("drop"), L.g(builder.use("d"), "id")),
+                            L.push(builder.use("out"), L.m(builder.use("drop"), "text")),
                         ),
-                        ts(e.v("c"), "add constraint"),
-                        tid(e.v("c"), L.g(e.v("d"), "id")),
-                        ts(e.v("c"), "foreign key"),
-                        L.if_(L.not_(L.a(2)), ts(e.v("c"), "if not exists")),
-                        fk_refs(e.v("c"), e.v("ct")),
+                        ts(builder.use("c"), "add constraint"),
+                        tid(builder.use("c"), L.g(builder.use("d"), "id")),
+                        ts(builder.use("c"), "foreign key"),
+                        L.if_(L.not_(L.a(2)), ts(builder.use("c"), "if not exists")),
+                        fk_refs(builder.use("c"), builder.use("ct")),
                     ),
                 ),
             ),
-            L.push(e.v("out"), L.m(e.v("c"), "text")),
-            L.ret(L.new_list(("list", "str"), e.v("out"))),
+            L.push(builder.use("out"), L.m(builder.use("c"), "text")),
+            L.ret(L.new_list(("list", "str"), builder.use("out"))),
         ],
     )
     L.func(
@@ -321,35 +402,35 @@ def declare(L):
         "node_constraint",
         CLAUSES,
         lambda: [
-            e.let("out", L.new_list("str")),
-            e.match_of(
-                L.g(e.fld(e.v("arg"), "def"), "type"),
+            builder.let("out", L.new_list("str")),
+            builder.match_of(
+                L.g(builder.field(builder.use("arg"), "def"), "type"),
                 "_",
                 None,
                 (
                     "primary_key",
-                    e.seq(
-                        e.let("c", tok()),
-                        ts(e.v("c"), "drop index if exists"),
-                        tid(e.v("c"), L.s("PRIMARY")),
-                        L.push(e.v("out"), L.m(e.v("c"), "text")),
+                    builder.sequence(
+                        builder.let("c", tok()),
+                        ts(builder.use("c"), "drop index if exists"),
+                        tid(builder.use("c"), L.s("PRIMARY")),
+                        L.push(builder.use("out"), L.m(builder.use("c"), "text")),
                     ),
                 ),
                 (
                     "foreign_key",
-                    e.seq(
-                        e.let("c", tok()),
-                        ts(e.v("c"), "drop foreign key if exists"),
-                        tid(e.v("c"), def_id(e.v("arg"))),
-                        L.push(e.v("out"), L.m(e.v("c"), "text")),
-                        e.let("c2", tok()),
-                        ts(e.v("c2"), "drop index if exists"),
-                        tid(e.v("c2"), def_id(e.v("arg"))),
-                        L.push(e.v("out"), L.m(e.v("c2"), "text")),
+                    builder.sequence(
+                        builder.let("c", tok()),
+                        ts(builder.use("c"), "drop foreign key if exists"),
+                        tid(builder.use("c"), def_id(builder.use("arg"))),
+                        L.push(builder.use("out"), L.m(builder.use("c"), "text")),
+                        builder.let("c2", tok()),
+                        ts(builder.use("c2"), "drop index if exists"),
+                        tid(builder.use("c2"), def_id(builder.use("arg"))),
+                        L.push(builder.use("out"), L.m(builder.use("c2"), "text")),
                     ),
                 ),
             ),
-            L.ret(L.new_list(("list", "str"), e.v("out"))),
+            L.ret(L.new_list(("list", "str"), builder.use("out"))),
         ],
     )
     L.func(
@@ -360,21 +441,25 @@ def declare(L):
             L.if_(L.eq(def_id(L.a(1)), def_id(L.a(2))), L.ret(L.new_list(("list", "str")))),
             L.ret(
                 L.match(
-                    L.g(e.fld(L.a(1), "def"), "type"),
+                    L.g(builder.field(L.a(1), "def"), "type"),
                     "_",
                     [
                         ("primary_key", L.new_list(("list", "str"))),
                         (
                             "foreign_key",
                             L.val(
-                                e.let("out", L.new_list(("list", "str"))),
-                                L.each(L.call("constraint_delete_clauses", L.a(2)), "x", L.push(e.v("out"), e.v("x"))),
+                                builder.let("out", L.new_list(("list", "str"))),
                                 L.each(
-                                    L.call("constraint_create_clauses", e.tup(L.a(0), L.a(1), L.a(3))),
+                                    L.call("constraint_delete_clauses", L.a(2)),
                                     "x",
-                                    L.push(e.v("out"), e.v("x")),
+                                    L.push(builder.use("out"), builder.use("x")),
                                 ),
-                                e.v("out"),
+                                L.each(
+                                    L.call("constraint_create_clauses", builder.tuple(L.a(0), L.a(1), L.a(3))),
+                                    "x",
+                                    L.push(builder.use("out"), builder.use("x")),
+                                ),
+                                builder.use("out"),
                             ),
                         ),
                     ],
@@ -388,9 +473,9 @@ def declare(L):
     def table_create():
         n = L.a(1)
         d = L.g(n, "def")
-        t = e.v("t")
+        t = builder.use("t")
         return [
-            e.let("t", tok()),
+            builder.let("t", tok()),
             ts(t, "create table if not exists"),
             tid(t, L.g(d, "id")),
             ts(t, "("),
@@ -400,48 +485,50 @@ def declare(L):
                 "f",
                 L.if_(L.not_(L.cv("first")), ts(t, ",")),
                 L.cset("first", L.false()),
-                tid(t, L.g(e.v("f"), "id")),
-                ts(t, L.call("column_definition", e.tup(L.a(0), L.g(n, "table_id"), e.v("f")))),
+                tid(t, L.g(builder.use("f"), "id")),
+                ts(t, L.call("column_definition", builder.tuple(L.a(0), L.g(n, "table_id"), builder.use("f")))),
             ),
             L.each(
                 L.g(n, "constraints"),
                 "c",
-                e.mb.labeled(
+                builder.module_builder.labeled(
                     "cl",
-                    e.seq(
-                        e.match_of(
-                            L.g(e.v("c"), "type"),
+                    builder.sequence(
+                        builder.match_of(
+                            L.g(builder.use("c"), "type"),
                             "fkc",
-                            e.seq(),
+                            builder.sequence(),
                             (
                                 "foreign_key",
                                 L.if_(
-                                    L.not_(L.eq(e.fld(e.v("fkc"), "remote_table"), L.g(n, "table_id"))),
-                                    e.mb.return_label("cl"),
+                                    L.not_(L.eq(builder.field(builder.use("fkc"), "remote_table"), L.g(n, "table_id"))),
+                                    builder.module_builder.return_label("cl"),
                                 ),
                             ),
                         ),
                         L.if_(L.not_(L.cv("first")), ts(t, ",")),
                         L.cset("first", L.false()),
-                        e.match_of(
-                            L.g(e.v("c"), "type"),
+                        builder.match_of(
+                            L.g(builder.use("c"), "type"),
                             "ct",
                             None,
                             (
                                 "primary_key",
-                                e.seq(
+                                builder.sequence(
                                     ts(t, "primary key ("),
-                                    migrate_common.comma_ids(L, t, e.fld(e.v("ct"), "fields"), "pf", lambda k: k),
+                                    migrate_common.comma_ids(
+                                        L, t, builder.field(builder.use("ct"), "fields"), "pf", lambda k: k
+                                    ),
                                     ts(t, ")"),
                                 ),
                             ),
                             (
                                 "foreign_key",
-                                e.seq(
+                                builder.sequence(
                                     ts(t, "constraint"),
-                                    tid(t, L.g(e.v("c"), "id")),
+                                    tid(t, L.g(builder.use("c"), "id")),
                                     ts(t, "foreign key"),
-                                    fk_refs(t, e.v("ct")),
+                                    fk_refs(t, builder.use("ct")),
                                 ),
                             ),
                         ),
@@ -453,11 +540,11 @@ def declare(L):
                 "ix",
                 L.if_(L.not_(L.cv("first")), ts(t, ",")),
                 L.cset("first", L.false()),
-                L.if_(L.g(e.v("ix"), "unique"), ts(t, "unique")),
+                L.if_(L.g(builder.use("ix"), "unique"), ts(t, "unique")),
                 ts(t, "index"),
-                tid(t, L.g(e.v("ix"), "id")),
+                tid(t, L.g(builder.use("ix"), "id")),
                 ts(t, "("),
-                migrate_common.comma_ids(L, t, L.g(e.v("ix"), "fields"), "xf", lambda k: k),
+                migrate_common.comma_ids(L, t, L.g(builder.use("ix"), "fields"), "xf", lambda k: k),
                 ts(t, ")"),
             ),
             ts(t, ")"),
@@ -470,10 +557,10 @@ def declare(L):
         ("tup", "migrate_ctx", "node_table"),
         None,
         lambda: [
-            e.let("t", tok()),
-            ts(e.v("t"), "drop table if exists"),
-            tid(e.v("t"), L.g(L.g(L.a(1), "def"), "id")),
-            L.push(ctx("statements"), L.m(e.v("t"), "text")),
+            builder.let("t", tok()),
+            ts(builder.use("t"), "drop table if exists"),
+            tid(builder.use("t"), L.g(L.g(L.a(1), "def"), "id")),
+            L.push(ctx("statements"), L.m(builder.use("t"), "text")),
         ],
     )
     L.func(
@@ -483,12 +570,12 @@ def declare(L):
         lambda: [
             L.if_(
                 L.not_(L.eq(L.g(L.g(L.a(2), "def"), "id"), L.g(L.g(L.a(1), "def"), "id"))),
-                e.let("t", tok()),
-                ts(e.v("t"), "rename table if exists"),
-                tid(e.v("t"), L.g(L.g(L.a(2), "def"), "id")),
-                ts(e.v("t"), "to"),
-                tid(e.v("t"), L.g(L.g(L.a(1), "def"), "id")),
-                L.push(ctx("statements"), L.m(e.v("t"), "text")),
+                builder.let("t", tok()),
+                ts(builder.use("t"), "rename table if exists"),
+                tid(builder.use("t"), L.g(L.g(L.a(2), "def"), "id")),
+                ts(builder.use("t"), "to"),
+                tid(builder.use("t"), L.g(L.g(L.a(1), "def"), "id")),
+                L.push(ctx("statements"), L.m(builder.use("t"), "text")),
             )
         ],
     )
@@ -496,7 +583,7 @@ def declare(L):
     # ---- apply
 
     def child_desc(kind, n):
-        return L.cat(kind + " ", e.fld(n, "table_id"), ".", def_id(n))
+        return L.cat(kind + " ", builder.field(n, "table_id"), ".", def_id(n))
 
     L.func(
         "rename_pair",
@@ -518,16 +605,16 @@ def declare(L):
                                         kind,
                                         L.some(
                                             ("tup", "str", "str"),
-                                            e.tup(
+                                            builder.tuple(
                                                 (
-                                                    L.cat("table ", L.g(L.g(e.v("od"), "def"), "id"))
+                                                    L.cat("table ", L.g(L.g(builder.use("od"), "def"), "id"))
                                                     if kind == "table"
-                                                    else child_desc(label, e.v("od"))
+                                                    else child_desc(label, builder.use("od"))
                                                 ),
                                                 (
-                                                    L.cat("table ", L.g(L.g(e.v("nw"), "def"), "id"))
+                                                    L.cat("table ", L.g(L.g(builder.use("nw"), "def"), "id"))
                                                     if kind == "table"
-                                                    else child_desc(label, e.v("nw"))
+                                                    else child_desc(label, builder.use("nw"))
                                                 ),
                                             ),
                                         ),
@@ -553,14 +640,14 @@ def declare(L):
             n,
             "dn",
             [
-                ("table", L.cat("table ", L.g(L.g(e.v("dn"), "def"), "id"))),
-                ("field", child_desc("field", e.v("dn"))),
-                ("constraint", child_desc("constraint", e.v("dn"))),
-                ("index", child_desc("index", e.v("dn"))),
+                ("table", L.cat("table ", L.g(L.g(builder.use("dn"), "def"), "id"))),
+                ("field", child_desc("field", builder.use("dn"))),
+                ("constraint", child_desc("constraint", builder.use("dn"))),
+                ("index", child_desc("index", builder.use("dn"))),
             ],
         )
 
-    no_table = lambda: e.tup(L.s(""), L.new_list(("list", "str")))  # noqa: E731
+    no_table = lambda: builder.tuple(L.s(""), L.new_list(("list", "str")))  # noqa: E731
 
     L.func(
         "op_clauses",
@@ -575,28 +662,33 @@ def declare(L):
                         (
                             "create",
                             L.match(
-                                e.v("o"),
+                                builder.use("o"),
                                 "x",
                                 [
                                     (
                                         "field",
-                                        e.tup(
-                                            e.fld(e.v("x"), "table_id"),
-                                            L.call("field_create_clauses", e.tup(L.a(0), e.v("x"))),
+                                        builder.tuple(
+                                            builder.field(builder.use("x"), "table_id"),
+                                            L.call("field_create_clauses", builder.tuple(L.a(0), builder.use("x"))),
                                         ),
                                     ),
                                     (
                                         "index",
-                                        e.tup(
-                                            e.fld(e.v("x"), "table_id"),
-                                            L.call("index_create_clauses", e.tup(L.a(0), e.v("x"), L.a(2))),
+                                        builder.tuple(
+                                            builder.field(builder.use("x"), "table_id"),
+                                            L.call(
+                                                "index_create_clauses", builder.tuple(L.a(0), builder.use("x"), L.a(2))
+                                            ),
                                         ),
                                     ),
                                     (
                                         "constraint",
-                                        e.tup(
-                                            e.fld(e.v("x"), "table_id"),
-                                            L.call("constraint_create_clauses", e.tup(L.a(0), e.v("x"), L.a(2))),
+                                        builder.tuple(
+                                            builder.field(builder.use("x"), "table_id"),
+                                            L.call(
+                                                "constraint_create_clauses",
+                                                builder.tuple(L.a(0), builder.use("x"), L.a(2)),
+                                            ),
                                         ),
                                     ),
                                 ],
@@ -606,21 +698,28 @@ def declare(L):
                         (
                             "delete",
                             L.match(
-                                e.v("o"),
+                                builder.use("o"),
                                 "x",
                                 [
                                     (
                                         "field",
-                                        e.tup(e.fld(e.v("x"), "table_id"), L.call("field_delete_clauses", e.v("x"))),
+                                        builder.tuple(
+                                            builder.field(builder.use("x"), "table_id"),
+                                            L.call("field_delete_clauses", builder.use("x")),
+                                        ),
                                     ),
                                     (
                                         "index",
-                                        e.tup(e.fld(e.v("x"), "table_id"), L.call("index_delete_clauses", e.v("x"))),
+                                        builder.tuple(
+                                            builder.field(builder.use("x"), "table_id"),
+                                            L.call("index_delete_clauses", builder.use("x")),
+                                        ),
                                     ),
                                     (
                                         "constraint",
-                                        e.tup(
-                                            e.fld(e.v("x"), "table_id"), L.call("constraint_delete_clauses", e.v("x"))
+                                        builder.tuple(
+                                            builder.field(builder.use("x"), "table_id"),
+                                            L.call("constraint_delete_clauses", builder.use("x")),
                                         ),
                                     ),
                                 ],
@@ -630,22 +729,24 @@ def declare(L):
                         (
                             "update",
                             L.match(
-                                e.fld(e.v("o"), "new"),
+                                builder.field(builder.use("o"), "new"),
                                 "nw",
                                 [
                                     (
                                         "field",
                                         L.match(
-                                            e.fld(e.v("o"), "old"),
+                                            builder.field(builder.use("o"), "old"),
                                             "od",
                                             [
                                                 (
                                                     "field",
-                                                    e.tup(
-                                                        e.fld(e.v("nw"), "table_id"),
+                                                    builder.tuple(
+                                                        builder.field(builder.use("nw"), "table_id"),
                                                         L.call(
                                                             "field_update_clauses",
-                                                            e.tup(L.a(0), e.v("nw"), e.v("od"), L.a(2)),
+                                                            builder.tuple(
+                                                                L.a(0), builder.use("nw"), builder.use("od"), L.a(2)
+                                                            ),
                                                         ),
                                                     ),
                                                 )
@@ -656,14 +757,17 @@ def declare(L):
                                     (
                                         "index",
                                         L.match(
-                                            e.fld(e.v("o"), "old"),
+                                            builder.field(builder.use("o"), "old"),
                                             "od",
                                             [
                                                 (
                                                     "index",
-                                                    e.tup(
-                                                        e.fld(e.v("nw"), "table_id"),
-                                                        L.call("index_update_clauses", e.tup(e.v("nw"), e.v("od"))),
+                                                    builder.tuple(
+                                                        builder.field(builder.use("nw"), "table_id"),
+                                                        L.call(
+                                                            "index_update_clauses",
+                                                            builder.tuple(builder.use("nw"), builder.use("od")),
+                                                        ),
                                                     ),
                                                 )
                                             ],
@@ -673,16 +777,18 @@ def declare(L):
                                     (
                                         "constraint",
                                         L.match(
-                                            e.fld(e.v("o"), "old"),
+                                            builder.field(builder.use("o"), "old"),
                                             "od",
                                             [
                                                 (
                                                     "constraint",
-                                                    e.tup(
-                                                        e.fld(e.v("nw"), "table_id"),
+                                                    builder.tuple(
+                                                        builder.field(builder.use("nw"), "table_id"),
                                                         L.call(
                                                             "constraint_update_clauses",
-                                                            e.tup(L.a(0), e.v("nw"), e.v("od"), L.a(2)),
+                                                            builder.tuple(
+                                                                L.a(0), builder.use("nw"), builder.use("od"), L.a(2)
+                                                            ),
                                                         ),
                                                     ),
                                                 )
@@ -701,7 +807,7 @@ def declare(L):
     )
 
     def err(msg):
-        return L.m(ctx("errs"), "err", e.tup(L.new_list("str"), msg))
+        return L.m(ctx("errs"), "err", builder.tuple(L.new_list("str"), msg))
 
     L.func(
         "node_apply",
@@ -710,43 +816,59 @@ def declare(L):
         lambda: [
             L.if_(
                 L.eq(L.len_(L.a(1)), L.int_(1)),
-                e.match_of(
+                builder.match_of(
                     L.get(L.a(1), L.int_(0)),
                     "op0",
                     None,
                     (
                         "create",
-                        e.match_of(
-                            e.v("op0"),
+                        builder.match_of(
+                            builder.use("op0"),
                             "n0",
-                            e.seq(),
-                            ("table", e.seq(L.call("table_create", e.tup(L.a(0), e.v("n0"))), L.ret0())),
+                            builder.sequence(),
+                            (
+                                "table",
+                                builder.sequence(
+                                    L.call("table_create", builder.tuple(L.a(0), builder.use("n0"))), L.ret0()
+                                ),
+                            ),
                         ),
                     ),
                     (
                         "delete",
-                        e.match_of(
-                            e.v("op0"),
+                        builder.match_of(
+                            builder.use("op0"),
                             "n0",
-                            e.seq(),
-                            ("table", e.seq(L.call("table_delete", e.tup(L.a(0), e.v("n0"))), L.ret0())),
+                            builder.sequence(),
+                            (
+                                "table",
+                                builder.sequence(
+                                    L.call("table_delete", builder.tuple(L.a(0), builder.use("n0"))), L.ret0()
+                                ),
+                            ),
                         ),
                     ),
                     (
                         "update",
-                        e.match_of(
-                            e.fld(e.v("op0"), "new"),
+                        builder.match_of(
+                            builder.field(builder.use("op0"), "new"),
                             "n0",
-                            e.seq(),
+                            builder.sequence(),
                             (
                                 "table",
-                                e.match_of(
-                                    e.fld(e.v("op0"), "old"),
+                                builder.match_of(
+                                    builder.field(builder.use("op0"), "old"),
                                     "o0",
-                                    e.seq(),
+                                    builder.sequence(),
                                     (
                                         "table",
-                                        e.seq(L.call("table_update", e.tup(L.a(0), e.v("n0"), e.v("o0"))), L.ret0()),
+                                        builder.sequence(
+                                            L.call(
+                                                "table_update",
+                                                builder.tuple(L.a(0), builder.use("n0"), builder.use("o0")),
+                                            ),
+                                            L.ret0(),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -754,28 +876,33 @@ def declare(L):
                     ),
                 ),
             ),
-            e.let("merged", L.lt(L.int_(1), L.len_(L.a(1)))),
-            e.let("renamed_from", L.new_list("str")),
-            e.let("renames", L.new_list(("tup", "str", "str"))),
+            builder.let("merged", L.lt(L.int_(1), L.len_(L.a(1)))),
+            builder.let("renamed_from", L.new_list("str")),
+            builder.let("renames", L.new_list(("tup", "str", "str"))),
             L.each(
                 L.a(1),
                 "op",
-                e.match_of(
-                    e.v("op"),
+                builder.match_of(
+                    builder.use("op"),
                     "u",
-                    e.seq(),
+                    builder.sequence(),
                     (
                         "update",
-                        e.match_of(
-                            L.call("rename_pair", e.tup(e.fld(e.v("u"), "new"), e.fld(e.v("u"), "old"))),
+                        builder.match_of(
+                            L.call(
+                                "rename_pair",
+                                builder.tuple(
+                                    builder.field(builder.use("u"), "new"), builder.field(builder.use("u"), "old")
+                                ),
+                            ),
                             "pr",
-                            e.seq(),
+                            builder.sequence(),
                             (
                                 "some",
                                 L.if_(
-                                    L.not_(L.eq(L.at(e.v("pr"), 0), L.at(e.v("pr"), 1))),
-                                    L.push(e.v("renamed_from"), L.at(e.v("pr"), 0)),
-                                    L.push(e.v("renames"), e.v("pr")),
+                                    L.not_(L.eq(L.at(builder.use("pr"), 0), L.at(builder.use("pr"), 1))),
+                                    L.push(builder.use("renamed_from"), L.at(builder.use("pr"), 0)),
+                                    L.push(builder.use("renames"), builder.use("pr")),
                                 ),
                             ),
                         ),
@@ -784,54 +911,61 @@ def declare(L):
             ),
             L.cell("swap", L.false()),
             L.each(
-                e.v("renames"),
+                builder.use("renames"),
                 "rn",
-                L.if_(contains(L, e.v("renamed_from"), lambda x: x, L.at(e.v("rn"), 1)), L.cset("swap", L.true())),
+                L.if_(
+                    contains(L, builder.use("renamed_from"), lambda x: x, L.at(builder.use("rn"), 1)),
+                    L.cset("swap", L.true()),
+                ),
             ),
             L.if_(
-                L.and_(e.v("merged"), L.cv("swap")),
-                e.let("parts", L.new_list("str")),
+                L.and_(builder.use("merged"), L.cv("swap")),
+                builder.let("parts", L.new_list("str")),
                 L.each(
-                    e.v("renames"), "rn", L.push(e.v("parts"), L.cat(L.at(e.v("rn"), 0), " to ", L.at(e.v("rn"), 1)))
+                    builder.use("renames"),
+                    "rn",
+                    L.push(builder.use("parts"), L.cat(L.at(builder.use("rn"), 0), " to ", L.at(builder.use("rn"), 1))),
                 ),
                 err(
                     L.cat(
                         "These renames swap names, which can't be done safely in one migration step; rename through a"
                         " temporary name in an intermediate version instead: ",
-                        L.join(e.v("parts"), ", "),
+                        L.join(builder.use("parts"), ", "),
                     )
                 ),
                 L.ret0(),
             ),
             L.cell("table_id", L.none("str")),
-            e.let("statements", L.new_list(("list", "str"))),
+            builder.let("statements", L.new_list(("list", "str"))),
             L.each(
                 L.a(1),
                 "op",
-                e.let("oc", L.call("op_clauses", e.tup(L.a(0), e.v("op"), e.v("merged")))),
-                e.let("otid", L.at(e.v("oc"), 0)),
+                builder.let(
+                    "oc", L.call("op_clauses", builder.tuple(L.a(0), builder.use("op"), builder.use("merged")))
+                ),
+                builder.let("otid", L.at(builder.use("oc"), 0)),
                 L.if_(
                     L.or_(
-                        L.eq(e.v("otid"), L.s("")),
+                        L.eq(builder.use("otid"), L.s("")),
                         L.match(
                             L.cv("table_id"),
                             "ct",
-                            [("some", L.not_(L.eq(e.v("ct"), e.v("otid")))), ("none", L.false())],
+                            [("some", L.not_(L.eq(builder.use("ct"), builder.use("otid")))), ("none", L.false())],
                         ),
                     ),
-                    e.let("parts", L.new_list("str")),
+                    builder.let("parts", L.new_list("str")),
                     L.each(
                         L.a(1),
                         "dop",
                         L.push(
-                            e.v("parts"),
+                            builder.use("parts"),
                             L.match(
-                                e.v("dop"),
+                                builder.use("dop"),
                                 "o",
                                 [
-                                    ("create", L.cat("create ", describe(e.v("o")))),
-                                    ("delete", L.cat("delete ", describe(e.v("o")))),
-                                    ("update", L.cat("update ", describe(e.fld(e.v("o"), "new")))),
+                                    ("create", L.cat("create ", describe(builder.use("o")))),
+                                    ("delete", L.cat("delete ", describe(builder.use("o")))),
+                                    ("update", L.cat("update ", describe(builder.field(builder.use("o"), "new")))),
                                 ],
                             ),
                         ),
@@ -840,46 +974,49 @@ def declare(L):
                         L.cat(
                             "These schema changes depend on each other and MariaDB can only make them together within"
                             " one table, split them across versions: ",
-                            L.join(e.v("parts"), ", "),
+                            L.join(builder.use("parts"), ", "),
                         )
                     ),
                     L.ret0(),
                 ),
-                L.if_(L.is_tag(L.cv("table_id"), ["none"]), L.cset("table_id", L.some("str", e.v("otid")))),
-                L.each(L.at(e.v("oc"), 1), "cl", L.push(e.v("statements"), e.v("cl"))),
+                L.if_(L.is_tag(L.cv("table_id"), ["none"]), L.cset("table_id", L.some("str", builder.use("otid")))),
+                L.each(L.at(builder.use("oc"), 1), "cl", L.push(builder.use("statements"), builder.use("cl"))),
             ),
             L.if_(L.is_tag(L.cv("table_id"), ["none"]), L.ret0()),
-            e.let("t_id", L.unwrap(L.cv("table_id"), "table id missing")),
-            L.cell("groups", e.v("statements")),
+            builder.let("t_id", L.unwrap(L.cv("table_id"), "table id missing")),
+            L.cell("groups", builder.use("statements")),
             L.if_(
-                e.v("merged"),
-                e.let("flat", L.new_list("str")),
+                builder.use("merged"),
+                builder.let("flat", L.new_list("str")),
                 L.each(
-                    e.v("statements"),
+                    builder.use("statements"),
                     "cl",
                     L.each(
-                        e.v("cl"),
+                        builder.use("cl"),
                         "c",
-                        L.if_(L.not_(contains(L, e.v("flat"), lambda x: x, e.v("c"))), L.push(e.v("flat"), e.v("c"))),
+                        L.if_(
+                            L.not_(contains(L, builder.use("flat"), lambda x: x, builder.use("c"))),
+                            L.push(builder.use("flat"), builder.use("c")),
+                        ),
                     ),
                 ),
-                L.cset("groups", L.new_list(("list", "str"), e.v("flat"))),
+                L.cset("groups", L.new_list(("list", "str"), builder.use("flat"))),
             ),
             L.each(
                 L.cv("groups"),
                 "cl",
-                e.let("t", tok()),
-                ts(e.v("t"), "alter table"),
-                tid(e.v("t"), e.v("t_id")),
+                builder.let("t", tok()),
+                ts(builder.use("t"), "alter table"),
+                tid(builder.use("t"), builder.use("t_id")),
                 L.cell("first", L.true()),
                 L.each(
-                    e.v("cl"),
+                    builder.use("cl"),
                     "c",
-                    L.if_(L.not_(L.cv("first")), ts(e.v("t"), ",")),
+                    L.if_(L.not_(L.cv("first")), ts(builder.use("t"), ",")),
                     L.cset("first", L.false()),
-                    ts(e.v("t"), e.v("c")),
+                    ts(builder.use("t"), builder.use("c")),
                 ),
-                L.push(ctx("statements"), L.m(e.v("t"), "text")),
+                L.push(ctx("statements"), L.m(builder.use("t"), "text")),
             ),
         ],
     )
@@ -887,7 +1024,7 @@ def declare(L):
     # ---- comparisons
 
     def strs_eq(a, b):
-        return L.call("strs_eq", e.tup(a, b))
+        return L.call("strs_eq", builder.tuple(a, b))
 
     L.func(
         "strs_eq",
@@ -898,7 +1035,7 @@ def declare(L):
             L.range_(
                 L.len_(L.a(0)),
                 "i",
-                L.if_(L.not_(L.eq(L.get(L.a(0), e.v("i")), L.get(L.a(1), e.v("i")))), L.ret(L.false())),
+                L.if_(L.not_(L.eq(L.get(L.a(0), builder.use("i")), L.get(L.a(1), builder.use("i")))), L.ret(L.false())),
             ),
             L.ret(L.true()),
         ],
@@ -912,11 +1049,14 @@ def declare(L):
             L.range_(
                 L.len_(L.a(0)),
                 "i",
-                e.let("x", L.get(L.a(0), e.v("i"))),
-                e.let("y", L.get(L.a(1), e.v("i"))),
+                builder.let("x", L.get(L.a(0), builder.use("i"))),
+                builder.let("y", L.get(L.a(1), builder.use("i"))),
                 L.if_(
                     L.not_(
-                        L.and_(L.eq(L.at(e.v("x"), 0), L.at(e.v("y"), 0)), L.eq(L.at(e.v("x"), 1), L.at(e.v("y"), 1)))
+                        L.and_(
+                            L.eq(L.at(builder.use("x"), 0), L.at(builder.use("y"), 0)),
+                            L.eq(L.at(builder.use("x"), 1), L.at(builder.use("y"), 1)),
+                        )
                     ),
                     L.ret(L.false()),
                 ),
@@ -939,7 +1079,15 @@ def declare(L):
                             L.match(
                                 L.a(1),
                                 "y",
-                                [("primary_key", strs_eq(e.fld(e.v("x"), "fields"), e.fld(e.v("y"), "fields")))],
+                                [
+                                    (
+                                        "primary_key",
+                                        strs_eq(
+                                            builder.field(builder.use("x"), "fields"),
+                                            builder.field(builder.use("y"), "fields"),
+                                        ),
+                                    )
+                                ],
                                 L.false(),
                             ),
                         ),
@@ -953,17 +1101,30 @@ def declare(L):
                                         "foreign_key",
                                         L.and_(
                                             L.call(
-                                                "pairs_eq", e.tup(e.fld(e.v("x"), "fields"), e.fld(e.v("y"), "fields"))
+                                                "pairs_eq",
+                                                builder.tuple(
+                                                    builder.field(builder.use("x"), "fields"),
+                                                    builder.field(builder.use("y"), "fields"),
+                                                ),
                                             ),
                                             L.call(
                                                 "fk_action_eq",
-                                                e.tup(e.fld(e.v("x"), "on_delete"), e.fld(e.v("y"), "on_delete")),
+                                                builder.tuple(
+                                                    builder.field(builder.use("x"), "on_delete"),
+                                                    builder.field(builder.use("y"), "on_delete"),
+                                                ),
                                             ),
                                             L.call(
                                                 "fk_action_eq",
-                                                e.tup(e.fld(e.v("x"), "on_update"), e.fld(e.v("y"), "on_update")),
+                                                builder.tuple(
+                                                    builder.field(builder.use("x"), "on_update"),
+                                                    builder.field(builder.use("y"), "on_update"),
+                                                ),
                                             ),
-                                            L.eq(e.fld(e.v("x"), "remote_table"), e.fld(e.v("y"), "remote_table")),
+                                            L.eq(
+                                                builder.field(builder.use("x"), "remote_table"),
+                                                builder.field(builder.use("y"), "remote_table"),
+                                            ),
                                         ),
                                     )
                                 ],
@@ -977,7 +1138,7 @@ def declare(L):
     )
 
     def created(key):
-        return e.call_m(L.a(2), "has", key)
+        return builder.call_method(L.a(2), "has", key)
 
     def cmp(tag):
         return L.var("cmp", tag)
@@ -985,7 +1146,7 @@ def declare(L):
     def same_kind(kind, body):
         return L.match(L.a(1), "o", [(kind, body)], L.panic("compare across node kinds"))
 
-    n, o = e.v("n"), e.v("o")
+    n, o = builder.use("n"), builder.use("o")
     L.func(
         "node_compare",
         ("tup", "node", "node", ("map", "str", "int_box")),
@@ -1012,13 +1173,13 @@ def declare(L):
                             same_kind(
                                 "field",
                                 L.cond(
-                                    created(gid(L, GID_TABLE, e.fld(n, "table_id"))),
+                                    created(gid(L, GID_TABLE, builder.field(n, "table_id"))),
                                     cmp("recreate"),
                                     L.cond(
                                         L.or_(
                                             L.not_(L.eq(def_id(n), def_id(o))),
-                                            L.not_(L.eq(e.fld(n, "table_id"), e.fld(o, "table_id"))),
-                                            L.call("column_changed", e.tup(n, o)),
+                                            L.not_(L.eq(builder.field(n, "table_id"), builder.field(o, "table_id"))),
+                                            L.call("column_changed", builder.tuple(n, o)),
                                         ),
                                         cmp("update"),
                                         cmp("do_nothing"),
@@ -1032,9 +1193,19 @@ def declare(L):
                                 "index",
                                 L.cond(
                                     L.or_(
-                                        created(gid(L, GID_TABLE, e.fld(n, "table_id"))),
-                                        L.not_(L.eq(L.g(e.fld(n, "def"), "unique"), L.g(e.fld(o, "def"), "unique"))),
-                                        L.not_(strs_eq(e.fld(n, "fields_old_ids"), L.g(e.fld(o, "def"), "fields"))),
+                                        created(gid(L, GID_TABLE, builder.field(n, "table_id"))),
+                                        L.not_(
+                                            L.eq(
+                                                L.g(builder.field(n, "def"), "unique"),
+                                                L.g(builder.field(o, "def"), "unique"),
+                                            )
+                                        ),
+                                        L.not_(
+                                            strs_eq(
+                                                builder.field(n, "fields_old_ids"),
+                                                L.g(builder.field(o, "def"), "fields"),
+                                            )
+                                        ),
                                     ),
                                     cmp("recreate"),
                                     L.cond(L.not_(L.eq(def_id(n), def_id(o))), cmp("update"), cmp("do_nothing")),
@@ -1047,25 +1218,32 @@ def declare(L):
                                 "constraint",
                                 L.cond(
                                     L.or_(
-                                        created(gid(L, GID_TABLE, e.fld(n, "table_id"))),
+                                        created(gid(L, GID_TABLE, builder.field(n, "table_id"))),
                                         L.not_(
                                             L.call(
                                                 "ctype_eq",
-                                                e.tup(e.fld(n, "type_old_ids"), L.g(e.fld(o, "def"), "type")),
+                                                builder.tuple(
+                                                    builder.field(n, "type_old_ids"),
+                                                    L.g(builder.field(o, "def"), "type"),
+                                                ),
                                             )
                                         ),
                                         L.val(
                                             L.cell("any_created", L.false()),
                                             L.each(
-                                                e.fld(n, "remote_keys"),
+                                                builder.field(n, "remote_keys"),
                                                 "rk",
-                                                L.if_(created(e.v("rk")), L.cset("any_created", L.true())),
+                                                L.if_(created(builder.use("rk")), L.cset("any_created", L.true())),
                                             ),
                                             L.cv("any_created"),
                                         ),
                                         L.and_(
-                                            L.is_tag(L.g(e.fld(n, "def"), "type"), ["foreign_key"]),
-                                            L.not_(strs_eq(e.fld(n, "column_types"), e.fld(o, "column_types"))),
+                                            L.is_tag(L.g(builder.field(n, "def"), "type"), ["foreign_key"]),
+                                            L.not_(
+                                                strs_eq(
+                                                    builder.field(n, "column_types"), builder.field(o, "column_types")
+                                                )
+                                            ),
                                         ),
                                     ),
                                     cmp("recreate"),
@@ -1080,18 +1258,21 @@ def declare(L):
     )
 
     def same_table(x):
-        return L.eq(e.fld(x, "table_id"), L.g(e.v("root"), "table_id"))
+        return L.eq(builder.field(x, "table_id"), L.g(builder.use("root"), "table_id"))
 
     def coalesce(create):
-        x = e.v("x")
+        x = builder.use("x")
         absorbed_constraint = L.and_(
             same_table(x),
             L.match(
-                L.g(e.fld(x, "def"), "type"),
+                L.g(builder.field(x, "def"), "type"),
                 "cty",
                 [
                     ("primary_key", L.true()),
-                    ("foreign_key", L.eq(e.fld(e.v("cty"), "remote_table"), L.g(e.v("root"), "table_id"))),
+                    (
+                        "foreign_key",
+                        L.eq(builder.field(builder.use("cty"), "remote_table"), L.g(builder.use("root"), "table_id")),
+                    ),
                 ],
             ),
         )
@@ -1103,9 +1284,17 @@ def declare(L):
             ("field", absorb(same_table(x), [])),
             (
                 "constraint",
-                absorb(absorbed_constraint, [L.m(e.v("root"), "put_constraint", e.fld(x, "def"))] if create else []),
+                absorb(
+                    absorbed_constraint,
+                    [L.m(builder.use("root"), "put_constraint", builder.field(x, "def"))] if create else [],
+                ),
             ),
-            ("index", absorb(same_table(x), [L.m(e.v("root"), "put_index", e.fld(x, "def"))] if create else [])),
+            (
+                "index",
+                absorb(
+                    same_table(x), [L.m(builder.use("root"), "put_index", builder.field(x, "def"))] if create else []
+                ),
+            ),
             ("table", L.some("node", L.a(1))),
         ]
         return [L.ret(L.match(L.a(0), "root", [("table", L.match(L.a(1), "x", cases))], L.some("node", L.a(1))))]
@@ -1116,7 +1305,9 @@ def declare(L):
     def scope(x):
         # the crate's `names` scope: the current table id for the old names, the old one for the new names
         return L.cond(
-            L.a(1), e.fld(x, "table_id"), L.opt_or(e.fld(x, "table_renamed_from"), "trf", e.fld(x, "table_id"))
+            L.a(1),
+            builder.field(x, "table_id"),
+            L.opt_or(builder.field(x, "table_renamed_from"), "trf", builder.field(x, "table_id")),
         )
 
     L.func(
@@ -1134,7 +1325,7 @@ def declare(L):
                         (
                             "constraint",
                             L.match(
-                                L.g(e.fld(n, "def"), "type"),
+                                L.g(builder.field(n, "def"), "type"),
                                 "_",
                                 [
                                     ("primary_key", L.new_list("str", L.cat("i", SEP, scope(n), SEP, "PRIMARY"))),
@@ -1161,7 +1352,7 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "n",
                     [
                         (
@@ -1169,7 +1360,10 @@ def declare(L):
                             L.match(
                                 L.g(L.g(n, "def"), "renamed_from"),
                                 "rf",
-                                [("some", L.some("str", gid(L, GID_TABLE, e.v("rf")))), ("none", L.none("str"))],
+                                [
+                                    ("some", L.some("str", gid(L, GID_TABLE, builder.use("rf")))),
+                                    ("none", L.none("str")),
+                                ],
                             ),
                         ),
                         ("field", migrate_common.child_renamed(L, n, GID_FIELD)),
@@ -1186,10 +1380,12 @@ def declare(L):
     PAIR = ("tup", "str", "str")
 
     def first_with(list_, table):
-        return L.cond(L.lt(L.int_(0), L.len_(list_)), L.some(PAIR, e.tup(table, L.get(list_, L.int_(0)))), L.none(PAIR))
+        return L.cond(
+            L.lt(L.int_(0), L.len_(list_)), L.some(PAIR, builder.tuple(table, L.get(list_, L.int_(0)))), L.none(PAIR)
+        )
 
     def old_table(x):
-        return L.opt_or(e.fld(x, "table_renamed_from"), "ltrf", e.fld(x, "table_id"))
+        return L.opt_or(builder.field(x, "table_renamed_from"), "ltrf", builder.field(x, "table_id"))
 
     L.func(
         "leading_column_new",
@@ -1198,16 +1394,26 @@ def declare(L):
         lambda: [
             L.ret(
                 L.match(
-                    e.v("arg"),
+                    builder.use("arg"),
                     "x",
                     [
-                        ("index", first_with(e.fld(e.v("x"), "fields_old_ids"), old_table(e.v("x")))),
+                        (
+                            "index",
+                            first_with(builder.field(builder.use("x"), "fields_old_ids"), old_table(builder.use("x"))),
+                        ),
                         (
                             "constraint",
                             L.match(
-                                e.fld(e.v("x"), "type_old_ids"),
+                                builder.field(builder.use("x"), "type_old_ids"),
                                 "pk",
-                                [("primary_key", first_with(e.fld(e.v("pk"), "fields"), old_table(e.v("x"))))],
+                                [
+                                    (
+                                        "primary_key",
+                                        first_with(
+                                            builder.field(builder.use("pk"), "fields"), old_table(builder.use("x"))
+                                        ),
+                                    )
+                                ],
                                 L.none(PAIR),
                             ),
                         ),
@@ -1229,162 +1435,176 @@ def declare(L):
             ("remove_need", ("list", "int")),
         ],
     )
-    L.method("ocol", "set_kept", "()", None, lambda: [e.mb.set(L.inner("kept_key"), L.true())])
+    L.method("ocol", "set_kept", "()", None, lambda: [builder.module_builder.set(L.inner("kept_key"), L.true())])
     L.method(
         "ocol",
         "or_needed",
         "bool",
         None,
-        lambda: [e.mb.set(L.inner("needed_before"), L.or_(L.inner("needed_before"), e.v("arg")))],
+        lambda: [
+            builder.module_builder.set(L.inner("needed_before"), L.or_(L.inner("needed_before"), builder.use("arg")))
+        ],
     )
     L.func(
         "col_entry",
         ("tup", ("list", "ocol"), "str", "str"),
         "ocol",
         lambda: [
-            e.let("k", L.cat(L.a(1), SEP, L.a(2))),
-            e.match_of(
-                find(L, L.a(0), lambda c: L.g(c, "key"), e.v("k"), "ocol"), "c", e.seq(), ("some", L.ret(e.v("c")))
+            builder.let("k", L.cat(L.a(1), SEP, L.a(2))),
+            builder.match_of(
+                find(L, L.a(0), lambda c: L.g(c, "key"), builder.use("k"), "ocol"),
+                "c",
+                builder.sequence(),
+                ("some", L.ret(builder.use("c"))),
             ),
-            e.let(
+            builder.let(
                 "c",
                 L.new(
                     "ocol",
-                    p("key", e.v("k")),
-                    p("kept_key", L.false()),
-                    p("needed_before", L.false()),
-                    p("add_keys", L.new_list("int")),
-                    p("remove_keys", L.new_list("int")),
-                    p("add_need", L.new_list("int")),
-                    p("remove_need", L.new_list("int")),
+                    entry("key", builder.use("k")),
+                    entry("kept_key", L.false()),
+                    entry("needed_before", L.false()),
+                    entry("add_keys", L.new_list("int")),
+                    entry("remove_keys", L.new_list("int")),
+                    entry("add_need", L.new_list("int")),
+                    entry("remove_need", L.new_list("int")),
                 ),
             ),
-            sorted_put(L, L.a(0), e.v("c"), lambda c: L.g(c, "key")),
-            L.ret(e.v("c")),
+            sorted_put(L, L.a(0), builder.use("c"), lambda c: L.g(c, "key")),
+            L.ret(builder.use("c")),
         ],
     )
 
     def col(table, column):
-        return L.call("col_entry", e.tup(e.v("cols"), table, column))
+        return L.call("col_entry", builder.tuple(builder.use("cols"), table, column))
 
     def field_old_column(x):
-        return old_table(x), L.opt_or(L.g(e.fld(x, "def"), "renamed_from"), "frf", def_id(x))
+        return old_table(x), L.opt_or(L.g(builder.field(x, "def"), "renamed_from"), "frf", def_id(x))
 
     def auto(x):
-        return e.fld(L.g(e.fld(x, "def"), "type"), "auto_increment")
+        return builder.field(L.g(builder.field(x, "def"), "type"), "auto_increment")
 
     L.func(
         "node_ordering",
         ("tup", ("list", ("tup", "node", "int")), ("list", "op")),
         ("list", ("tup", "int", "int")),
         lambda: [
-            e.let("cols", L.new_list("ocol")),
+            builder.let("cols", L.new_list("ocol")),
             L.each(
                 L.a(0),
                 "nw",
-                e.let("nn", L.at(e.v("nw"), 0)),
-                e.let("ni", L.at(e.v("nw"), 1)),
-                e.match_of(
-                    L.call("leading_column_new", e.v("nn")),
+                builder.let("nn", L.at(builder.use("nw"), 0)),
+                builder.let("ni", L.at(builder.use("nw"), 1)),
+                builder.match_of(
+                    L.call("leading_column_new", builder.use("nn")),
                     "lc",
-                    e.seq(),
+                    builder.sequence(),
                     (
                         "some",
                         L.if_(
-                            L.or_(L.eq(e.v("ni"), L.int_(-1)), L.is_tag(L.get(L.a(1), e.v("ni")), ["update"])),
-                            L.m(col(L.at(e.v("lc"), 0), L.at(e.v("lc"), 1)), "set_kept"),
+                            L.or_(
+                                L.eq(builder.use("ni"), L.int_(-1)),
+                                L.is_tag(L.get(L.a(1), builder.use("ni")), ["update"]),
+                            ),
+                            L.m(col(L.at(builder.use("lc"), 0), L.at(builder.use("lc"), 1)), "set_kept"),
                         ),
                     ),
                 ),
                 L.if_(
-                    L.eq(e.v("ni"), L.int_(-1)),
-                    e.match_of(
-                        e.v("nn"),
+                    L.eq(builder.use("ni"), L.int_(-1)),
+                    builder.match_of(
+                        builder.use("nn"),
                         "x",
-                        e.seq(),
-                        ("field", L.m(col(*field_old_column(e.v("x"))), "or_needed", auto(e.v("x")))),
+                        builder.sequence(),
+                        ("field", L.m(col(*field_old_column(builder.use("x"))), "or_needed", auto(builder.use("x")))),
                     ),
                 ),
             ),
             L.range_(
                 L.len_(L.a(1)),
                 "i",
-                e.match_of(
-                    L.get(L.a(1), e.v("i")),
+                builder.match_of(
+                    L.get(L.a(1), builder.use("i")),
                     "op",
                     None,
                     (
                         "create",
-                        e.match_of(
-                            e.v("op"),
+                        builder.match_of(
+                            builder.use("op"),
                             "x",
-                            e.match_of(
-                                L.call("leading_column_new", e.v("op")),
+                            builder.match_of(
+                                L.call("leading_column_new", builder.use("op")),
                                 "lc",
-                                e.seq(),
+                                builder.sequence(),
                                 (
                                     "some",
-                                    L.push(L.g(col(L.at(e.v("lc"), 0), L.at(e.v("lc"), 1)), "add_keys"), e.v("i")),
+                                    L.push(
+                                        L.g(col(L.at(builder.use("lc"), 0), L.at(builder.use("lc"), 1)), "add_keys"),
+                                        builder.use("i"),
+                                    ),
                                 ),
                             ),
                             (
                                 "field",
                                 L.if_(
-                                    auto(e.v("x")), L.push(L.g(col(*field_old_column(e.v("x"))), "add_need"), e.v("i"))
+                                    auto(builder.use("x")),
+                                    L.push(L.g(col(*field_old_column(builder.use("x"))), "add_need"), builder.use("i")),
                                 ),
                             ),
                         ),
                     ),
                     (
                         "delete",
-                        e.match_of(
-                            e.v("op"),
+                        builder.match_of(
+                            builder.use("op"),
                             "x",
-                            e.seq(),
+                            builder.sequence(),
                             (
                                 "field",
                                 L.if_(
-                                    auto(e.v("x")),
-                                    e.let("dc", col(e.fld(e.v("x"), "table_id"), def_id(e.v("x")))),
-                                    L.m(e.v("dc"), "or_needed", L.true()),
-                                    L.push(L.g(e.v("dc"), "remove_need"), e.v("i")),
+                                    auto(builder.use("x")),
+                                    builder.let(
+                                        "dc", col(builder.field(builder.use("x"), "table_id"), def_id(builder.use("x")))
+                                    ),
+                                    L.m(builder.use("dc"), "or_needed", L.true()),
+                                    L.push(L.g(builder.use("dc"), "remove_need"), builder.use("i")),
                                 ),
                             ),
                             (
                                 "index",
                                 L.if_(
-                                    L.lt(L.int_(0), L.len_(L.g(e.fld(e.v("x"), "def"), "fields"))),
+                                    L.lt(L.int_(0), L.len_(L.g(builder.field(builder.use("x"), "def"), "fields"))),
                                     L.push(
                                         L.g(
                                             col(
-                                                e.fld(e.v("x"), "table_id"),
-                                                L.get(L.g(e.fld(e.v("x"), "def"), "fields"), L.int_(0)),
+                                                builder.field(builder.use("x"), "table_id"),
+                                                L.get(L.g(builder.field(builder.use("x"), "def"), "fields"), L.int_(0)),
                                             ),
                                             "remove_keys",
                                         ),
-                                        e.v("i"),
+                                        builder.use("i"),
                                     ),
                                 ),
                             ),
                             (
                                 "constraint",
-                                e.match_of(
-                                    L.g(e.fld(e.v("x"), "def"), "type"),
+                                builder.match_of(
+                                    L.g(builder.field(builder.use("x"), "def"), "type"),
                                     "pk",
-                                    e.seq(),
+                                    builder.sequence(),
                                     (
                                         "primary_key",
                                         L.if_(
-                                            L.lt(L.int_(0), L.len_(e.fld(e.v("pk"), "fields"))),
+                                            L.lt(L.int_(0), L.len_(builder.field(builder.use("pk"), "fields"))),
                                             L.push(
                                                 L.g(
                                                     col(
-                                                        e.fld(e.v("x"), "table_id"),
-                                                        L.get(e.fld(e.v("pk"), "fields"), L.int_(0)),
+                                                        builder.field(builder.use("x"), "table_id"),
+                                                        L.get(builder.field(builder.use("pk"), "fields"), L.int_(0)),
                                                     ),
                                                     "remove_keys",
                                                 ),
-                                                e.v("i"),
+                                                builder.use("i"),
                                             ),
                                         ),
                                     ),
@@ -1394,28 +1614,34 @@ def declare(L):
                     ),
                     (
                         "update",
-                        e.match_of(
-                            e.fld(e.v("op"), "new"),
+                        builder.match_of(
+                            builder.field(builder.use("op"), "new"),
                             "nf",
-                            e.seq(),
+                            builder.sequence(),
                             (
                                 "field",
-                                e.match_of(
-                                    e.fld(e.v("op"), "old"),
+                                builder.match_of(
+                                    builder.field(builder.use("op"), "old"),
                                     "of",
-                                    e.seq(),
+                                    builder.sequence(),
                                     (
                                         "field",
-                                        e.seq(
-                                            e.let("uc", col(e.fld(e.v("of"), "table_id"), def_id(e.v("of")))),
-                                            L.m(e.v("uc"), "or_needed", auto(e.v("of"))),
+                                        builder.sequence(
+                                            builder.let(
+                                                "uc",
+                                                col(
+                                                    builder.field(builder.use("of"), "table_id"),
+                                                    def_id(builder.use("of")),
+                                                ),
+                                            ),
+                                            L.m(builder.use("uc"), "or_needed", auto(builder.use("of"))),
                                             L.if_(
-                                                L.and_(auto(e.v("of")), L.not_(auto(e.v("nf")))),
-                                                L.push(L.g(e.v("uc"), "remove_need"), e.v("i")),
+                                                L.and_(auto(builder.use("of")), L.not_(auto(builder.use("nf")))),
+                                                L.push(L.g(builder.use("uc"), "remove_need"), builder.use("i")),
                                             ),
                                             L.if_(
-                                                L.and_(L.not_(auto(e.v("of"))), auto(e.v("nf"))),
-                                                L.push(L.g(e.v("uc"), "add_need"), e.v("i")),
+                                                L.and_(L.not_(auto(builder.use("of"))), auto(builder.use("nf"))),
+                                                L.push(L.g(builder.use("uc"), "add_need"), builder.use("i")),
                                             ),
                                         ),
                                     ),
@@ -1425,36 +1651,44 @@ def declare(L):
                     ),
                 ),
             ),
-            e.let("out", L.new_list(("tup", "int", "int"))),
+            builder.let("out", L.new_list(("tup", "int", "int"))),
             L.each(
-                e.v("cols"),
+                builder.use("cols"),
                 "c",
-                e.mb.labeled(
+                builder.module_builder.labeled(
                     "oc",
-                    e.seq(
-                        L.if_(L.g(e.v("c"), "kept_key"), e.mb.return_label("oc")),
+                    builder.sequence(
+                        L.if_(L.g(builder.use("c"), "kept_key"), builder.module_builder.return_label("oc")),
                         L.if_(
-                            L.g(e.v("c"), "needed_before"),
+                            L.g(builder.use("c"), "needed_before"),
                             L.each(
-                                L.g(e.v("c"), "remove_keys"),
+                                L.g(builder.use("c"), "remove_keys"),
                                 "rm",
                                 L.each(
-                                    L.g(e.v("c"), "add_keys"), "ad", L.push(e.v("out"), e.tup(e.v("ad"), e.v("rm")))
+                                    L.g(builder.use("c"), "add_keys"),
+                                    "ad",
+                                    L.push(builder.use("out"), builder.tuple(builder.use("ad"), builder.use("rm"))),
                                 ),
                                 L.each(
-                                    L.g(e.v("c"), "remove_need"), "ad", L.push(e.v("out"), e.tup(e.v("ad"), e.v("rm")))
+                                    L.g(builder.use("c"), "remove_need"),
+                                    "ad",
+                                    L.push(builder.use("out"), builder.tuple(builder.use("ad"), builder.use("rm"))),
                                 ),
                             ),
                         ),
                         L.each(
-                            L.g(e.v("c"), "add_need"),
+                            L.g(builder.use("c"), "add_need"),
                             "nd",
-                            L.each(L.g(e.v("c"), "add_keys"), "ad", L.push(e.v("out"), e.tup(e.v("ad"), e.v("nd")))),
+                            L.each(
+                                L.g(builder.use("c"), "add_keys"),
+                                "ad",
+                                L.push(builder.use("out"), builder.tuple(builder.use("ad"), builder.use("nd"))),
+                            ),
                         ),
                     ),
                 ),
             ),
-            L.ret(e.v("out")),
+            L.ret(builder.use("out")),
         ],
     )
 
@@ -1467,33 +1701,34 @@ def declare(L):
         return mb.as_(x, mb.types_long())
 
     def verr(*parts):
-        return L.m(L.a(0), "err", e.tup(e.v("tpath"), L.cat(*parts)))
+        return L.m(L.a(0), "err", builder.tuple(builder.use("tpath"), L.cat(*parts)))
 
     def prim_of(field):
-        return e.fld(L.g(field, "type"), "type", "type", "type")
+        return builder.field(L.g(field, "type"), "type", "type", "type")
 
     L.func(
         "field_unbounded",
         "field",
         "bool",
         lambda: [
-            e.let("ft", L.g(e.v("arg"), "type")),
+            builder.let("ft", L.g(builder.use("arg"), "type")),
             L.ret(
                 L.match(
-                    e.fld(e.v("ft"), "variant"),
+                    builder.field(builder.use("ft"), "variant"),
                     "v",
                     [
                         (
                             "some",
                             L.is_tag(
-                                e.v("v"), ["tiny_text", "text", "medium_text", "tiny_blob", "blob", "medium_blob"]
+                                builder.use("v"),
+                                ["tiny_text", "text", "medium_text", "tiny_blob", "blob", "medium_blob"],
                             ),
                         ),
                         (
                             "none",
                             L.and_(
-                                L.is_tag(e.fld(e.v("ft"), "type", "type", "type"), ["string", "bytes"]),
-                                L.is_tag(e.fld(e.v("ft"), "max_len"), ["none"]),
+                                L.is_tag(builder.field(builder.use("ft"), "type", "type", "type"), ["string", "bytes"]),
+                                L.is_tag(builder.field(builder.use("ft"), "max_len"), ["none"]),
                             ),
                         ),
                     ],
@@ -1513,16 +1748,20 @@ def declare(L):
             L.each(
                 L.a(3),
                 "f",
-                e.match_of(
-                    find(L, L.g(L.a(2), "fields"), lambda x: L.g(x, "id"), e.v("f"), "field"),
+                builder.match_of(
+                    find(L, L.g(L.a(2), "fields"), lambda x: L.g(x, "id"), builder.use("f"), "field"),
                     "fl",
-                    e.seq(),
+                    builder.sequence(),
                     (
                         "some",
                         L.if_(
-                            L.call("field_unbounded", e.v("fl")),
+                            L.call("field_unbounded", builder.use("fl")),
                             L.m(
-                                L.a(0), "err", e.tup(L.a(1), L.cat("Field ", e.v("f"), " is used in ", L.a(4), KEY_MSG))
+                                L.a(0),
+                                "err",
+                                builder.tuple(
+                                    L.a(1), L.cat("Field ", builder.use("f"), " is used in ", L.a(4), KEY_MSG)
+                                ),
                             ),
                         ),
                     ),
@@ -1532,50 +1771,50 @@ def declare(L):
     )
 
     def field_checks():
-        f = e.v("f")
+        f = builder.use("f")
         ft = L.g(f, "type")
         fid = L.g(f, "id")
         base = prim_of(f)
         return [
-            e.let("is_time", L.is_tag(base, [t for t, k in TEMPORAL.items() if k in ("datetime", "time")])),
-            e.let("is_decimal", L.is_tag(base, ["decimal"])),
-            e.match_of(
-                e.fld(ft, "precision"),
+            builder.let("is_time", L.is_tag(base, [t for t, k in TEMPORAL.items() if k in ("datetime", "time")])),
+            builder.let("is_decimal", L.is_tag(base, ["decimal"])),
+            builder.match_of(
+                builder.field(ft, "precision"),
                 "pr0",
-                e.seq(),
+                builder.sequence(),
                 (
                     "some",
-                    e.seq(
-                        e.let("pr", b2i(e.v("pr0"))),
+                    builder.sequence(
+                        builder.let("pr", b2i(builder.use("pr0"))),
                         L.ifel(
-                            L.and_(e.v("is_time"), L.lt(L.int_(6), e.v("pr"))),
+                            L.and_(builder.use("is_time"), L.lt(L.int_(6), builder.use("pr"))),
                             [
                                 verr(
                                     "Field ",
                                     fid,
                                     " has precision ",
-                                    L.to_s(e.v("pr")),
+                                    L.to_s(builder.use("pr")),
                                     ", but MariaDB's maximum for datetimes and times is 6",
                                 )
                             ],
                             [
                                 L.ifel(
                                     L.and_(
-                                        e.v("is_decimal"),
-                                        L.or_(L.lt(e.v("pr"), L.int_(1)), L.lt(L.int_(65), e.v("pr"))),
+                                        builder.use("is_decimal"),
+                                        L.or_(L.lt(builder.use("pr"), L.int_(1)), L.lt(L.int_(65), builder.use("pr"))),
                                     ),
                                     [
                                         verr(
                                             "Field ",
                                             fid,
                                             " has precision ",
-                                            L.to_s(e.v("pr")),
+                                            L.to_s(builder.use("pr")),
                                             ", but MariaDB decimals have a precision from 1 to 65",
                                         )
                                     ],
                                     [
                                         L.if_(
-                                            L.and_(L.not_(e.v("is_time")), L.not_(e.v("is_decimal"))),
+                                            L.and_(L.not_(builder.use("is_time")), L.not_(builder.use("is_decimal"))),
                                             verr(
                                                 "Field ",
                                                 fid,
@@ -1589,31 +1828,34 @@ def declare(L):
                     ),
                 ),
             ),
-            e.match_of(
-                e.fld(ft, "scale"),
+            builder.match_of(
+                builder.field(ft, "scale"),
                 "sc0",
-                e.seq(),
+                builder.sequence(),
                 (
                     "some",
-                    e.seq(
-                        e.let("sc", b2i(e.v("sc0"))),
+                    builder.sequence(
+                        builder.let("sc", b2i(builder.use("sc0"))),
                         L.ifel(
-                            L.not_(e.v("is_decimal")),
+                            L.not_(builder.use("is_decimal")),
                             [verr("Field ", fid, " has a scale but isn't a decimal field")],
                             [
-                                e.match_of(
-                                    e.fld(ft, "precision"),
+                                builder.match_of(
+                                    builder.field(ft, "precision"),
                                     "pr1",
                                     None,
                                     (
                                         "some",
                                         L.if_(
-                                            L.or_(L.lt(L.int_(38), e.v("sc")), L.lt(b2i(e.v("pr1")), e.v("sc"))),
+                                            L.or_(
+                                                L.lt(L.int_(38), builder.use("sc")),
+                                                L.lt(b2i(builder.use("pr1")), builder.use("sc")),
+                                            ),
                                             verr(
                                                 "Field ",
                                                 fid,
                                                 " has scale ",
-                                                L.to_s(e.v("sc")),
+                                                L.to_s(builder.use("sc")),
                                                 ", but MariaDB decimal scales must be at most 38 and at most the"
                                                 " precision",
                                             ),
@@ -1627,25 +1869,27 @@ def declare(L):
                 ),
             ),
             L.if_(
-                e.fld(ft, "auto_increment"),
+                builder.field(ft, "auto_increment"),
                 L.if_(
                     L.not_(L.is_tag(base, ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"])),
                     verr("Field ", fid, " is auto increment but isn't an integer field"),
                 ),
-                L.if_(e.fld(ft, "type", "opt"), verr("Field ", fid, " is auto increment but optional")),
-                L.if_(L.is_some(e.fld(ft, "default")), verr("Field ", fid, " is auto increment but has a default")),
-                L.push(e.v("auto_fields"), fid),
+                L.if_(builder.field(ft, "type", "opt"), verr("Field ", fid, " is auto increment but optional")),
+                L.if_(
+                    L.is_some(builder.field(ft, "default")), verr("Field ", fid, " is auto increment but has a default")
+                ),
+                L.push(builder.use("auto_fields"), fid),
             ),
-            e.let(
+            builder.let(
                 "variant_ok",
                 L.match(
-                    e.fld(ft, "variant"),
+                    builder.field(ft, "variant"),
                     "vr",
                     [
                         (
                             "some",
                             L.match(
-                                e.v("vr"),
+                                builder.use("vr"),
                                 "_",
                                 [
                                     ("mediumint", L.is_tag(base, ["i32", "u32"])),
@@ -1667,32 +1911,32 @@ def declare(L):
                 ),
             ),
             L.if_(
-                L.not_(e.v("variant_ok")),
+                L.not_(builder.use("variant_ok")),
                 verr(
                     "Field ",
                     fid,
                     " has variant ",
-                    L.call("opt_variant_debug", e.fld(ft, "variant")),
+                    L.call("opt_variant_debug", builder.field(ft, "variant")),
                     " which doesn't match its type",
                 ),
             ),
-            e.match_of(
-                e.fld(ft, "variant"),
+            builder.match_of(
+                builder.field(ft, "variant"),
                 "vr2",
                 None,
                 (
                     "some",
                     L.ifel(
-                        L.is_tag(e.v("vr2"), ["char", "binary"]),
+                        L.is_tag(builder.use("vr2"), ["char", "binary"]),
                         [
-                            e.match_of(
-                                e.fld(ft, "max_len"),
+                            builder.match_of(
+                                builder.field(ft, "max_len"),
                                 "ml",
-                                e.seq(),
+                                builder.sequence(),
                                 (
                                     "some",
                                     L.if_(
-                                        L.lt(L.long(255), u2l(e.v("ml"))),
+                                        L.lt(L.long(255), u2l(builder.use("ml"))),
                                         verr("Field ", fid, " is fixed length, which MariaDB limits to 255"),
                                     ),
                                 ),
@@ -1700,12 +1944,12 @@ def declare(L):
                         ],
                         [
                             L.if_(
-                                L.is_some(e.fld(ft, "max_len")),
+                                L.is_some(builder.field(ft, "max_len")),
                                 verr(
                                     "Field ",
                                     fid,
                                     " has a max length, but its type (",
-                                    L.call("opt_variant_debug", e.fld(ft, "variant")),
+                                    L.call("opt_variant_debug", builder.field(ft, "variant")),
                                     ") doesn't take one",
                                 ),
                             )
@@ -1715,7 +1959,7 @@ def declare(L):
                 (
                     "none",
                     L.if_(
-                        L.and_(L.is_some(e.fld(ft, "max_len")), L.not_(L.is_tag(base, ["string", "bytes"]))),
+                        L.and_(L.is_some(builder.field(ft, "max_len")), L.not_(L.is_tag(base, ["string", "bytes"]))),
                         verr("Field ", fid, " has a max length but isn't a string or bytes field"),
                     ),
                 ),
@@ -1723,10 +1967,10 @@ def declare(L):
         ]
 
     def is_set_null(action, bind):
-        return L.match(action, bind, [("some", L.is_tag(e.v(bind), ["set_null"])), ("none", L.false())])
+        return L.match(action, bind, [("some", L.is_tag(builder.use(bind), ["set_null"])), ("none", L.false())])
 
     def key_fields(fields, what):
-        return L.call("key_fields", e.tup(L.a(0), e.v("tpath"), e.v("t"), fields, what))
+        return L.call("key_fields", builder.tuple(L.a(0), builder.use("tpath"), builder.use("t"), fields, what))
 
     L.func(
         "validate_version",
@@ -1736,64 +1980,88 @@ def declare(L):
             L.each(
                 L.g(L.a(2), "tables"),
                 "t",
-                e.let("tpath", L.call("path_push", e.tup(L.a(1), L.cat("Table ", L.g(e.v("t"), "id"))))),
-                e.let("auto_fields", L.new_list("str")),
-                L.each(L.g(e.v("t"), "fields"), "f", *field_checks()),
+                builder.let(
+                    "tpath", L.call("path_push", builder.tuple(L.a(1), L.cat("Table ", L.g(builder.use("t"), "id"))))
+                ),
+                builder.let("auto_fields", L.new_list("str")),
+                L.each(L.g(builder.use("t"), "fields"), "f", *field_checks()),
                 L.if_(
-                    L.lt(L.int_(1), L.len_(e.v("auto_fields"))),
-                    e.let("quoted", L.new_list("str")),
-                    L.each(e.v("auto_fields"), "af", L.push(e.v("quoted"), L.cat('"', e.v("af"), '"'))),
+                    L.lt(L.int_(1), L.len_(builder.use("auto_fields"))),
+                    builder.let("quoted", L.new_list("str")),
+                    L.each(
+                        builder.use("auto_fields"),
+                        "af",
+                        L.push(builder.use("quoted"), L.cat('"', builder.use("af"), '"')),
+                    ),
                     verr(
                         "MariaDB only allows one auto increment field per table, but this has [",
-                        L.join(e.v("quoted"), ", "),
+                        L.join(builder.use("quoted"), ", "),
                         "]",
                     ),
                 ),
-                e.let("keyed_first", L.new_list("str")),
+                builder.let("keyed_first", L.new_list("str")),
                 L.each(
-                    L.g(e.v("t"), "constraints"),
+                    L.g(builder.use("t"), "constraints"),
                     "c",
-                    e.match_of(
-                        L.g(e.v("c"), "type"),
+                    builder.match_of(
+                        L.g(builder.use("c"), "type"),
                         "ct",
                         None,
                         (
                             "primary_key",
-                            e.seq(
-                                key_fields(e.fld(e.v("ct"), "fields"), L.cat("primary key ", L.g(e.v("c"), "id"))),
+                            builder.sequence(
+                                key_fields(
+                                    builder.field(builder.use("ct"), "fields"),
+                                    L.cat("primary key ", L.g(builder.use("c"), "id")),
+                                ),
                                 L.if_(
-                                    L.lt(L.int_(0), L.len_(e.fld(e.v("ct"), "fields"))),
-                                    L.push(e.v("keyed_first"), L.get(e.fld(e.v("ct"), "fields"), L.int_(0))),
+                                    L.lt(L.int_(0), L.len_(builder.field(builder.use("ct"), "fields"))),
+                                    L.push(
+                                        builder.use("keyed_first"),
+                                        L.get(builder.field(builder.use("ct"), "fields"), L.int_(0)),
+                                    ),
                                 ),
                             ),
                         ),
                         (
                             "foreign_key",
-                            e.seq(
-                                e.let("locals", L.new_list("str")),
-                                L.each(e.fld(e.v("ct"), "fields"), "pr", L.push(e.v("locals"), L.at(e.v("pr"), 0))),
-                                key_fields(e.v("locals"), L.cat("foreign key ", L.g(e.v("c"), "id"))),
+                            builder.sequence(
+                                builder.let("locals", L.new_list("str")),
+                                L.each(
+                                    builder.field(builder.use("ct"), "fields"),
+                                    "pr",
+                                    L.push(builder.use("locals"), L.at(builder.use("pr"), 0)),
+                                ),
+                                key_fields(builder.use("locals"), L.cat("foreign key ", L.g(builder.use("c"), "id"))),
                                 L.if_(
                                     L.or_(
-                                        is_set_null(e.fld(e.v("ct"), "on_delete"), "odl"),
-                                        is_set_null(e.fld(e.v("ct"), "on_update"), "oup"),
+                                        is_set_null(builder.field(builder.use("ct"), "on_delete"), "odl"),
+                                        is_set_null(builder.field(builder.use("ct"), "on_update"), "oup"),
                                     ),
                                     L.each(
-                                        e.v("locals"),
+                                        builder.use("locals"),
                                         "l",
-                                        e.match_of(
-                                            find(L, L.g(e.v("t"), "fields"), lambda x: L.g(x, "id"), e.v("l"), "field"),
+                                        builder.match_of(
+                                            find(
+                                                L,
+                                                L.g(builder.use("t"), "fields"),
+                                                lambda x: L.g(x, "id"),
+                                                builder.use("l"),
+                                                "field",
+                                            ),
                                             "lf",
-                                            e.seq(),
+                                            builder.sequence(),
                                             (
                                                 "some",
                                                 L.if_(
-                                                    L.not_(e.fld(L.g(e.v("lf"), "type"), "type", "opt")),
+                                                    L.not_(
+                                                        builder.field(L.g(builder.use("lf"), "type"), "type", "opt")
+                                                    ),
                                                     verr(
                                                         "Foreign key ",
-                                                        L.g(e.v("c"), "id"),
+                                                        L.g(builder.use("c"), "id"),
                                                         " sets field ",
-                                                        e.v("l"),
+                                                        builder.use("l"),
                                                         " to null, but the field isn't optional",
                                                     ),
                                                 ),
@@ -1801,42 +2069,42 @@ def declare(L):
                                         ),
                                     ),
                                 ),
-                                e.match_of(
+                                builder.match_of(
                                     find(
                                         L,
                                         L.g(L.a(2), "tables"),
                                         lambda x: L.g(x, "id"),
-                                        e.fld(e.v("ct"), "remote_table"),
+                                        builder.field(builder.use("ct"), "remote_table"),
                                         "table",
                                     ),
                                     "rt",
-                                    e.seq(),
+                                    builder.sequence(),
                                     (
                                         "some",
                                         L.each(
-                                            e.fld(e.v("ct"), "fields"),
+                                            builder.field(builder.use("ct"), "fields"),
                                             "pr",
-                                            e.match_of(
+                                            builder.match_of(
                                                 find(
                                                     L,
-                                                    L.g(e.v("rt"), "fields"),
+                                                    L.g(builder.use("rt"), "fields"),
                                                     lambda x: L.g(x, "id"),
-                                                    L.at(e.v("pr"), 1),
+                                                    L.at(builder.use("pr"), 1),
                                                     "field",
                                                 ),
                                                 "rf",
-                                                e.seq(),
+                                                builder.sequence(),
                                                 (
                                                     "some",
                                                     L.if_(
-                                                        L.call("field_unbounded", e.v("rf")),
+                                                        L.call("field_unbounded", builder.use("rf")),
                                                         verr(
                                                             "Foreign key ",
-                                                            L.g(e.v("c"), "id"),
+                                                            L.g(builder.use("c"), "id"),
                                                             " references field ",
-                                                            e.fld(e.v("ct"), "remote_table"),
+                                                            builder.field(builder.use("ct"), "remote_table"),
                                                             ".",
-                                                            L.at(e.v("pr"), 1),
+                                                            L.at(builder.use("pr"), 1),
                                                             " which has no maximum length; MariaDB needs string and"
                                                             " bytes fields to have a maximum length (`max_len`) to be"
                                                             " used in keys",
@@ -1852,26 +2120,26 @@ def declare(L):
                     ),
                 ),
                 L.each(
-                    L.g(e.v("t"), "indices"),
+                    L.g(builder.use("t"), "indices"),
                     "ix",
                     L.if_(
-                        L.not_(L.g(e.v("ix"), "unique")),
-                        key_fields(L.g(e.v("ix"), "fields"), L.cat("index ", L.g(e.v("ix"), "id"))),
+                        L.not_(L.g(builder.use("ix"), "unique")),
+                        key_fields(L.g(builder.use("ix"), "fields"), L.cat("index ", L.g(builder.use("ix"), "id"))),
                     ),
                     L.if_(
-                        L.lt(L.int_(0), L.len_(L.g(e.v("ix"), "fields"))),
-                        L.push(e.v("keyed_first"), L.get(L.g(e.v("ix"), "fields"), L.int_(0))),
+                        L.lt(L.int_(0), L.len_(L.g(builder.use("ix"), "fields"))),
+                        L.push(builder.use("keyed_first"), L.get(L.g(builder.use("ix"), "fields"), L.int_(0))),
                     ),
                 ),
                 L.each(
-                    e.v("auto_fields"),
+                    builder.use("auto_fields"),
                     "af",
                     L.if_(
-                        L.not_(contains(L, e.v("keyed_first"), lambda x: x, e.v("af"))),
+                        L.not_(contains(L, builder.use("keyed_first"), lambda x: x, builder.use("af"))),
                         verr(
                             "MariaDB requires auto increment fields to be the first field in the primary key or an"
                             " index, but ",
-                            e.v("af"),
+                            builder.use("af"),
                             " isn't",
                         ),
                     ),
@@ -1897,32 +2165,36 @@ def declare(L):
             # built from halves: a 64-bit literal doesn't survive the module's number encoding
             L.cell("h", mb.operator_or(mb.operator_shl(L.long(FNV_OFFSET_HI), L.long(32)), L.long(FNV_OFFSET_LO))),
             L.each(
-                e.v("arg"),
+                builder.use("arg"),
                 "st",
                 L.each(
-                    e.call(mb.eval_str_utf8(), e.v("st")),
+                    builder.call(mb.eval_str_utf8(), builder.use("st")),
                     "b",
-                    fnv_step(mb.operator_and(mb.as_(e.v("b"), mb.types_long()), L.long(255))),
+                    fnv_step(mb.operator_and(mb.as_(builder.use("b"), mb.types_long()), L.long(255))),
                 ),
                 fnv_step(L.long(0)),
             ),
-            e.let("hex", e.call(mb.eval_str_utf8(), e.s("0123456789abcdef"))),
-            e.let("out", e.list_new(mb.types_byte())),
+            builder.let("hex", builder.call(mb.eval_str_utf8(), builder.string("0123456789abcdef"))),
+            builder.let("out", builder.list_new(mb.types_byte())),
             L.range_(
                 L.int_(16),
                 "i",
-                e.let(
+                builder.let(
                     "nib",
                     mb.operator_and(
                         mb.operator_ushr(
-                            L.cv("h"), mb.as_(mb.operator_mul(L.sub(L.int_(15), e.v("i")), L.int_(4)), mb.types_long())
+                            L.cv("h"),
+                            mb.as_(mb.operator_mul(L.sub(L.int_(15), builder.use("i")), L.int_(4)), mb.types_long()),
                         ),
                         L.long(15),
                     ),
                 ),
-                L.push(e.v("out"), L.get(e.v("hex"), e.call_m(e.v("nib"), "wrap", mb.types_int()))),
+                L.push(
+                    builder.use("out"),
+                    L.get(builder.use("hex"), builder.call_method(builder.use("nib"), "wrap", mb.types_int())),
+                ),
             ),
-            L.ret(L.call("utf8", e.v("out"))),
+            L.ret(L.call("utf8", builder.use("out"))),
         ],
     )
 
@@ -1952,53 +2224,57 @@ def declare(L):
         ("list", ("tup", "long", "version")),
         "migration_res",
         lambda: [
-            L.if_(L.eq(L.len_(e.v("arg")), L.int_(0)), L.ret(err_one(L.s("No versions provided")))),
-            e.let("seen", L.new_list("long")),
+            L.if_(L.eq(L.len_(builder.use("arg")), L.int_(0)), L.ret(err_one(L.s("No versions provided")))),
+            builder.let("seen", L.new_list("long")),
             L.each(
-                e.v("arg"),
+                builder.use("arg"),
                 "pv",
                 L.each(
-                    e.v("seen"),
+                    builder.use("seen"),
                     "sv",
                     L.if_(
-                        L.eq(e.v("sv"), L.at(e.v("pv"), 0)),
-                        L.ret(err_one(L.cat("Version ", L.to_s(L.at(e.v("pv"), 0)), " was provided multiple times"))),
+                        L.eq(builder.use("sv"), L.at(builder.use("pv"), 0)),
+                        L.ret(
+                            err_one(
+                                L.cat("Version ", L.to_s(L.at(builder.use("pv"), 0)), " was provided multiple times")
+                            )
+                        ),
                     ),
                 ),
-                L.push(e.v("seen"), L.at(e.v("pv"), 0)),
+                L.push(builder.use("seen"), L.at(builder.use("pv"), 0)),
                 L.if_(
-                    L.not_(L.g(L.at(e.v("pv"), 1), "built")),
-                    L.panic("Version ", L.to_s(L.at(e.v("pv"), 0)), " was not built"),
+                    L.not_(L.g(L.at(builder.use("pv"), 1), "built")),
+                    L.panic("Version ", L.to_s(L.at(builder.use("pv"), 0)), " was not built"),
                 ),
             ),
-            e.let("errs", L.call("errs_new")),
-            e.let("versions", L.new_list("migration_version")),
+            builder.let("errs", L.call("errs_new")),
+            builder.let("versions", L.new_list("migration_version")),
             L.cell("prev", L.none("version")),
             L.cell("prev_i", L.none("long")),
             L.each(
-                e.v("arg"),
+                builder.use("arg"),
                 "pv",
-                e.let("vi", L.at(e.v("pv"), 0)),
-                e.let("version", L.at(e.v("pv"), 1)),
-                e.let("path", L.new_list("str", L.cat("Migration to ", L.to_s(e.v("vi"))))),
-                e.match_of(
+                builder.let("vi", L.at(builder.use("pv"), 0)),
+                builder.let("version", L.at(builder.use("pv"), 1)),
+                builder.let("path", L.new_list("str", L.cat("Migration to ", L.to_s(builder.use("vi"))))),
+                builder.match_of(
                     L.cv("prev_i"),
                     "pi",
-                    e.seq(),
+                    builder.sequence(),
                     (
                         "some",
                         L.if_(
-                            L.not_(L.eq(e.v("vi"), L.add(e.v("pi"), L.long(1)))),
+                            L.not_(L.eq(builder.use("vi"), L.add(builder.use("pi"), L.long(1)))),
                             L.m(
-                                e.v("errs"),
+                                builder.use("errs"),
                                 "err",
-                                e.tup(
-                                    e.v("path"),
+                                builder.tuple(
+                                    builder.use("path"),
                                     L.cat(
                                         "Version numbers are not consecutive (",
-                                        L.to_s(e.v("pi")),
+                                        L.to_s(builder.use("pi")),
                                         " to ",
-                                        L.to_s(e.v("vi")),
+                                        L.to_s(builder.use("vi")),
                                         ") - was an intermediate version deleted?",
                                     ),
                                 ),
@@ -2006,52 +2282,61 @@ def declare(L):
                         ),
                     ),
                 ),
-                L.call("validate_version", e.tup(e.v("errs"), e.v("path"), e.v("version"))),
-                e.let("names", L.new_map("str", "str")),
-                L.each(
-                    L.g(e.v("version"), "tables"),
-                    "t",
-                    e.call_m(e.v("names"), "put", e.tup(L.g(e.v("t"), "id"), L.g(e.v("t"), "id"))),
+                L.call(
+                    "validate_version", builder.tuple(builder.use("errs"), builder.use("path"), builder.use("version"))
                 ),
-                e.let(
+                builder.let("names", L.new_map("str", "str")),
+                L.each(
+                    L.g(builder.use("version"), "tables"),
+                    "t",
+                    builder.call_method(
+                        builder.use("names"),
+                        "put",
+                        builder.tuple(L.g(builder.use("t"), "id"), L.g(builder.use("t"), "id")),
+                    ),
+                ),
+                builder.let(
                     "state",
                     L.new(
                         "migrate_ctx",
-                        p("errs", e.v("errs")),
-                        p("statements", L.new_list("str")),
-                        p("table_sql_names", e.v("names")),
-                        p("version", e.v("version")),
+                        entry("errs", builder.use("errs")),
+                        entry("statements", L.new_list("str")),
+                        entry("table_sql_names", builder.use("names")),
+                        entry("version", builder.use("version")),
                     ),
                 ),
-                e.let("current", L.call("to_migrate_nodes", e.v("version"))),
-                e.let(
+                builder.let("current", L.call("to_migrate_nodes", builder.use("version"))),
+                builder.let(
                     "prev_nodes",
                     L.match(
                         L.cv("prev"),
                         "pvv",
                         [
-                            ("some", L.some(("list", "gentry"), L.call("to_migrate_nodes", e.v("pvv")))),
+                            ("some", L.some(("list", "gentry"), L.call("to_migrate_nodes", builder.use("pvv")))),
                             ("none", L.none(("list", "gentry"))),
                         ],
                     ),
                 ),
-                L.call("migrate_graph", e.tup(e.v("state"), e.v("prev_nodes"), e.v("current"))),
-                e.let("stmts", L.g(e.v("state"), "statements")),
+                L.call(
+                    "migrate_graph",
+                    builder.tuple(builder.use("state"), builder.use("prev_nodes"), builder.use("current")),
+                ),
+                builder.let("stmts", L.g(builder.use("state"), "statements")),
                 L.push(
-                    e.v("versions"),
+                    builder.use("versions"),
                     L.mk(
                         "migration_version",
-                        p("version", e.v("vi")),
-                        p("statements", e.v("stmts")),
-                        p("hash", L.call("statements_hash", e.v("stmts"))),
+                        entry("version", builder.use("vi")),
+                        entry("statements", builder.use("stmts")),
+                        entry("hash", L.call("statements_hash", builder.use("stmts"))),
                     ),
                 ),
-                L.cset("prev", L.some("version", e.v("version"))),
-                L.cset("prev_i", L.some("long", e.v("vi"))),
+                L.cset("prev", L.some("version", builder.use("version"))),
+                L.cset("prev_i", L.some("long", builder.use("vi"))),
             ),
             L.if_(
-                L.lt(L.int_(0), L.len_(L.g(e.v("errs"), "messages"))),
-                L.ret(L.var("migration_res", "err", L.g(e.v("errs"), "messages"))),
+                L.lt(L.int_(0), L.len_(L.g(builder.use("errs"), "messages"))),
+                L.ret(L.var("migration_res", "err", L.g(builder.use("errs"), "messages"))),
             ),
             L.ret(
                 L.var(
@@ -2059,7 +2344,7 @@ def declare(L):
                     "ok",
                     L.mk(
                         "migration",
-                        p(
+                        entry(
                             "init",
                             L.new_list(
                                 "str",
@@ -2073,16 +2358,18 @@ def declare(L):
                                 ),
                             ),
                         ),
-                        p("lock", L.s("select get_lock(concat('good_ormning_', md5(database())), 31536000)")),
-                        p("unlock", L.s("select release_lock(concat('good_ormning_', md5(database())))")),
-                        p("get_version", L.s("select `version`, `step`, `hash` from `__good_version` where `rid` = 0")),
-                        p("get_schema_version", L.s("select `version` from `__good_version` where `rid` = 0")),
-                        p("set_step", L.s("update `__good_version` set `step` = ?, `hash` = ? where `rid` = 0")),
-                        p(
+                        entry("lock", L.s("select get_lock(concat('good_ormning_', md5(database())), 31536000)")),
+                        entry("unlock", L.s("select release_lock(concat('good_ormning_', md5(database())))")),
+                        entry(
+                            "get_version", L.s("select `version`, `step`, `hash` from `__good_version` where `rid` = 0")
+                        ),
+                        entry("get_schema_version", L.s("select `version` from `__good_version` where `rid` = 0")),
+                        entry("set_step", L.s("update `__good_version` set `step` = ?, `hash` = ? where `rid` = 0")),
+                        entry(
                             "set_version",
                             L.s("update `__good_version` set `version` = ?, `step` = 0, `hash` = '' where `rid` = 0"),
                         ),
-                        p("versions", e.v("versions")),
+                        entry("versions", builder.use("versions")),
                     ),
                 )
             ),

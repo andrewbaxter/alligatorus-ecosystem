@@ -5,31 +5,33 @@ is no platform zone and no link (jiff's fallback `sys`). A file is opened under 
 (wasi-libc's `open`, as Rust's `fs::read` there); wasi-libc's `O_RDONLY` is `O_READ` (0x04000000), its `O_CLOEXEC`
 0, its `EINTR` WASI's errno `intr`."""
 
-from ..eco_mb import p
-from ..target_mb import ptr_at
+from ..eco_mb import entry
+from ..target_mb import pointer_at
 from . import now_native
 
 CLOCK_REALTIME = 0
 CLOCK_MONOTONIC = 1
 
 
-def _imports(e, x):
-    x.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
-    x.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    imported = e.rec(
-        p("module", e.fld(e.v("wasi"), "module")),
-        p("name", e.s("clock_time_get")),
-        p("ty", e.fld(e.v("wasi"), "clock_time_get_t")),
+def _imports(builder, x):
+    x.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+    x.append(builder.let("wasi", builder.import_local("wasi", "wasi-0.1.atz")))
+    imported = builder.record(
+        entry("module", builder.field(builder.use("wasi"), "module")),
+        entry("name", builder.string("clock_time_get")),
+        entry("ty", builder.field(builder.use("wasi"), "clock_time_get_t")),
     )
-    x.append(e.let("wasi_clock_time_get", e.call(e.fld(e.v("wasm32"), "import_fn"), imported)))
+    x.append(
+        builder.let("wasi_clock_time_get", builder.call(builder.field(builder.use("wasm32"), "import_fn"), imported))
+    )
 
 
 def _bodies(k):
-    e = k.e
+    builder = k.builder
 
     def clock(clock_id, wrap):
         def nanos():
-            cell = ptr_at(e, k.cast(k.data("ns"), "t_u64_p"), e.n(0))
+            cell = pointer_at(builder, k.cast(k.data("ns"), "t_u64_p"), builder.number(0))
             reading = k.union("n_system_clock_reading", "nanos", k.wrap(cell, "i64"))
             return k.block(
                 *k.fresh_bytes("ns", k.n(8, "usize")),
@@ -47,5 +49,5 @@ def _bodies(k):
     }
 
 
-def module(e):
-    return now_native.module(e, now_native.Platform(now_native.Libc(0x04000000, 0, 27), _imports, _bodies))
+def module(builder):
+    return now_native.module(builder, now_native.Platform(now_native.Libc(0x04000000, 0, 27), _imports, _bodies))

@@ -29,7 +29,7 @@ would join. Only the matrix's standard forms are used, so the staged code works 
 
 from ..json.json import ops_module
 from ..target_mb import graft, int_const
-from ..eco_mb import EcoMb
+from ..eco_mb import SourceBuilder
 from . import spec
 
 
@@ -113,7 +113,7 @@ def ops(f, repr):
     only those."""
     key = export_name(f, repr)
     if key not in _OPS:
-        c = Ctx(EcoMb("jiff", None), f)
+        c = Ctx(SourceBuilder("jiff", None), f)
         spec.gens_of(f)[repr](c)
         c.param_lets()
         _OPS[key] = [name for name in _all_ops(f) if name in c.used] + sorted(n for n in c.used if is_text_op(n))
@@ -140,9 +140,9 @@ class Ctx:
     """What a body generator writes with: the function `f`'s ops and the matrix's standard forms. Every value is an
     expression of the staged code."""
 
-    def __init__(self, e, f):
-        self.e = e
-        self.mb = e.mb
+    def __init__(self, builder, f):
+        self.builder = builder
+        self.module_builder = builder.module_builder
         self.f = f
         self._n = 0
         # the ops the body has read
@@ -158,7 +158,7 @@ class Ctx:
 
     def op(self, name):
         self.used.add(name)
-        return graft(self.e, self.e.v("op_" + name))
+        return graft(self.builder, self.builder.use("op_" + name))
 
     # --- types and values ---
 
@@ -167,7 +167,7 @@ class Ctx:
         if spec.is_option(ty):
             return self.op("ot_" + spec.option_inner(ty))
         if spec.is_enum(ty):
-            return self.e.fld(self.op("n_" + ty), "type")
+            return self.builder.field(self.op("n_" + ty), "type")
         if spec.is_ref(ty):
             return self.op("rt_" + spec.ref_inner(ty))
         return self.op(("t_" if spec.is_prim(ty) or spec.is_kit_type(ty) else "s_") + ty)
@@ -178,16 +178,18 @@ class Ctx:
         assert variant in n.variants, (name, variant)
         assert (payload is None) == (n.payloads[variant] is None), (name, variant)
         op = self.op("n_" + name)
-        made = self.e.call(self.e.fld(op, variant), self.e.tup() if payload is None else payload)
-        return self.mb.as_(made, self.e.fld(self.op("n_" + name), "type"))
+        made = self.builder.call(self.builder.field(op, variant), self.builder.tuple() if payload is None else payload)
+        return self.module_builder.as_(made, self.builder.field(self.op("n_" + name), "type"))
 
     def some(self, ty, value):
         """The option `ty` (`spec.option`'s reference) holding `value`."""
-        return self.e.call(self.e.fld(self.op("o_" + spec.option_inner(ty)), "some"), value)
+        return self.builder.call(self.builder.field(self.op("o_" + spec.option_inner(ty)), "some"), value)
 
     def none(self, ty):
         """The empty option `ty`."""
-        return self.e.call(self.e.fld(self.op("o_" + spec.option_inner(ty)), "none"), self.e.tup())
+        return self.builder.call(
+            self.builder.field(self.op("o_" + spec.option_inner(ty)), "none"), self.builder.tuple()
+        )
 
     # --- lists (dynamic-only areas: spec.list_) ---
 
@@ -197,35 +199,35 @@ class Ctx:
 
     def list_new(self, ty):
         """An empty list of `ty` (a fresh one each evaluation)."""
-        return self.e.call_m(self._list_op(ty), "new", self.e.tup())
+        return self.builder.call_method(self._list_op(ty), "new", self.builder.tuple())
 
     def list_push(self, xs, value):
         """The statement appending `value` to the list `xs` (a reference: every holder sees it)."""
-        return self.e.push(xs, value)
+        return self.builder.push(xs, value)
 
     def list_len(self, xs):
         """The length of the list `xs` as an i64."""
-        return self.wrap(self.e.fld(xs, "len"), "i64")
+        return self.wrap(self.builder.field(xs, "len"), "i64")
 
     def list_get(self, xs, i):
         """The element `i` (an int, within the list) of the list `xs`."""
-        return self.e.call_m(xs, "get", self.wrap(i, "i32"))
+        return self.builder.call_method(xs, "get", self.wrap(i, "i32"))
 
     def list_set(self, xs, i, value):
         """The statement replacing the element `i` (within the list) of `xs` with `value`."""
-        return self.e.call_m(xs, "set", self.e.tup(self.wrap(i, "i32"), value))
+        return self.builder.call_method(xs, "set", self.builder.tuple(self.wrap(i, "i32"), value))
 
     def match(self, value, arms, bind=None):
         """`match value`: `arms` is (variant, expression) pairs, every variant's; `bind` names the payload."""
-        return self.e.match_of(value, bind or self.fresh("m"), None, *[self.e.p(v, x) for v, x in arms])
+        return self.builder.match_of(value, bind or self.fresh("m"), None, *[self.builder.entry(v, x) for v, x in arms])
 
     def k(self, value, prim):
         """The constant `value` as the prim `prim` (a bool constant for "bool")."""
         if prim == "bool":
-            return self.mb.as_(self.e.b(value), self.ty("bool"))
+            return self.module_builder.as_(self.builder.boolean(value), self.ty("bool"))
         if prim == "f64":
-            return self.mb.as_(self.e.n(value), self.ty("f64"))
-        return int_const(self.e, value, lambda: self.ty(prim))
+            return self.module_builder.as_(self.builder.number(value), self.ty("f64"))
+        return int_const(self.builder, value, lambda: self.ty(prim))
 
     def k8(self, value):
         return self.k(value, "i8")
@@ -244,12 +246,14 @@ class Ctx:
         body binds it to once (`text_lets`; a kit's text is code making it, which can't be placed twice)."""
         name = text_op(value)
         self.used.add(name)
-        return self.e.v(_text_local(name))
+        return self.builder.use(_text_local(name))
 
     def text_lets(self):
         """The bindings of the text constants the body uses, each its op's value once (before the body)."""
         return [
-            self.e.let(_text_local(n), graft(self.e, self.e.v("op_" + n))) for n in sorted(self.used) if is_text_op(n)
+            self.builder.let(_text_local(n), graft(self.builder, self.builder.use("op_" + n)))
+            for n in sorted(self.used)
+            if is_text_op(n)
         ]
 
     def param_lets(self):
@@ -261,7 +265,7 @@ class Ctx:
         borrow on every path and each use of it is a fresh reservation, consumed where it is used."""
         types = dict(self.f.params)
         return [
-            self.e.let(_param_local(n), self.mb.as_(self.op(n), self.ty(types[n])))
+            self.builder.let(_param_local(n), self.module_builder.as_(self.op(n), self.ty(types[n])))
             for n in self.rebound
             if n in self.rebound_read
         ]
@@ -271,120 +275,122 @@ class Ctx:
         assert name in [n for n, _ in self.f.params], (self.f.name, name)
         if name in self.rebound:
             self.rebound_read.add(name)
-            return self.e.v(_param_local(name))
+            return self.builder.use(_param_local(name))
         return self.op(name)
 
     def v(self, name):
-        return self.e.v(name)
+        return self.builder.use(name)
 
     def let(self, name, value):
-        return self.e.let(name, value)
+        return self.builder.let(name, value)
 
     def set(self, place, value):
-        return self.mb.set(place, value)
+        return self.module_builder.set(place, value)
 
     def seq(self, *stmts):
-        return self.e.seq(*stmts)
+        return self.builder.sequence(*stmts)
 
     def new(self, struct, **fields):
         """A value of the struct `struct` from its fields."""
         s = spec.struct_named(struct)
         assert sorted(fields) == sorted(n for n, _ in s.fields), (struct, sorted(fields))
-        return self.mb.as_(self.e.rec(*[self.e.p(n, fields[n]) for n, _ in s.fields]), self.ty(struct))
+        return self.module_builder.as_(
+            self.builder.record(*[self.builder.entry(n, fields[n]) for n, _ in s.fields]), self.ty(struct)
+        )
 
     def get(self, value, *fields):
-        return self.e.fld(value, *fields)
+        return self.builder.field(value, *fields)
 
     def wrap(self, value, prim):
         """`value` (an int) as the int prim `prim`, wrapping (identity where the target has one int type)."""
-        return self.e.call_m(value, "wrap", self.ty(prim))
+        return self.builder.call_method(value, "wrap", self.ty(prim))
 
     def to_float(self, value, prim="f64"):
         """`value` (an int) as the float prim `prim`, rounded to the nearest (Rust's `as f64`)."""
-        return self.e.call_m(value, "to_float", self.ty(prim))
+        return self.builder.call_method(value, "to_float", self.ty(prim))
 
     def trunc(self, value, prim):
         """The f64 `value` truncated toward zero as the int prim `prim`. The truncated value must fit `prim` (the
         targets differ outside it: Rust's saturating `as` is written as range checks before the conversion)."""
-        return self.e.call_m(value, "trunc", self.ty(prim))
+        return self.builder.call_method(value, "trunc", self.ty(prim))
 
     # --- operators ---
 
     def add(self, a, b):
-        return self.mb.operator_add(a, b)
+        return self.module_builder.operator_add(a, b)
 
     def sub(self, a, b):
-        return self.mb.operator_sub(a, b)
+        return self.module_builder.operator_sub(a, b)
 
     def mul(self, a, b):
-        return self.mb.operator_mul(a, b)
+        return self.module_builder.operator_mul(a, b)
 
     def div(self, a, b):
         """Integer division truncating toward zero (Rust's `/`)."""
-        return self.mb.operator_div(a, b)
+        return self.module_builder.operator_div(a, b)
 
     def rem(self, a, b):
         """The remainder of truncating division (Rust's `%`)."""
-        return self.mb.operator_mod(a, b)
+        return self.module_builder.operator_mod(a, b)
 
     def neg(self, a):
-        return self.mb.operator_neg(a)
+        return self.module_builder.operator_neg(a)
 
     def eq(self, a, b):
-        return self.e.eq(a, b)
+        return self.builder.equal(a, b)
 
     def ne(self, a, b):
-        return self.mb.operator_ne(a, b)
+        return self.module_builder.operator_ne(a, b)
 
     def lt(self, a, b):
-        return self.mb.operator_lt(a, b)
+        return self.module_builder.operator_lt(a, b)
 
     def le(self, a, b):
-        return self.mb.operator_le(a, b)
+        return self.module_builder.operator_le(a, b)
 
     def gt(self, a, b):
-        return self.mb.operator_gt(a, b)
+        return self.module_builder.operator_gt(a, b)
 
     def ge(self, a, b):
-        return self.mb.operator_ge(a, b)
+        return self.module_builder.operator_ge(a, b)
 
     def and_(self, a, b):
-        return self.mb.operator_and(a, b)
+        return self.module_builder.operator_and(a, b)
 
     def or_(self, a, b):
-        return self.mb.operator_or(a, b)
+        return self.module_builder.operator_or(a, b)
 
     def not_(self, a):
-        return self.e.not_(a)
+        return self.builder.not_(a)
 
     def xor(self, a, b):
-        return self.mb.operator_xor(a, b)
+        return self.module_builder.operator_xor(a, b)
 
     def shr(self, a, b):
-        return self.mb.operator_shr(a, b)
+        return self.module_builder.operator_shr(a, b)
 
     def shl(self, a, b):
-        return self.mb.operator_shl(a, b)
+        return self.module_builder.operator_shl(a, b)
 
     # --- control ---
 
     def if_(self, cond, then, else_=None):
         if else_ is None:
-            return self.e.if_only(cond, then)
-        return self.e.if_else(cond, then, else_)
+            return self.builder.if_only(cond, then)
+        return self.builder.if_else(cond, then, else_)
 
     def loop(self, label, *stmts):
-        return self.mb.labeled(label, self.mb.loop(self.e.seq(*stmts)))
+        return self.module_builder.labeled(label, self.module_builder.loop(self.builder.sequence(*stmts)))
 
     def brk(self, label):
-        return self.mb.return_label(label)
+        return self.module_builder.return_label(label)
 
     def block(self, label, *stmts):
         """A labeled block whose statements yield its value with `yield_(label, value)`."""
-        return self.mb.labeled(label, self.e.seq(*stmts))
+        return self.module_builder.labeled(label, self.builder.sequence(*stmts))
 
     def yield_(self, label, value):
-        return self.mb.return_to(label, value)
+        return self.module_builder.return_to(label, value)
 
     # --- functions ---
 
@@ -394,26 +400,28 @@ class Ctx:
         assert name in self.f.calls, (self.f.name, name)
         callee = spec.fn_named(name)
         assert len(args) == len(callee.params), (name, len(args))
-        call = self.e.call(self.op("f_" + name), args[0] if len(args) == 1 else self.e.tup(*args))
+        call = self.builder.call(self.op("f_" + name), args[0] if len(args) == 1 else self.builder.tuple(*args))
         if not callee.fallible:
             return call
         assert self.f.fallible, (self.f.name, "calls the fallible", name)
         v = self.fresh("r")
-        return self.e.match_of(
+        return self.builder.match_of(
             call,
             v,
             None,
-            self.e.p("ok", self.owned_value(self.e.v(v), callee.ret)),
-            self.e.p("err", self._leave(self._result("err", self.e.v(v)))),
+            self.builder.entry("ok", self.owned_value(self.builder.use(v), callee.ret)),
+            self.builder.entry("err", self._leave(self._result("err", self.builder.use(v)))),
         )
 
     def _result(self, variant, value):
         r = self.op(spec.result_name(self.f.ret))
-        return self.mb.as_(self.e.call(self.e.fld(r, variant), value), self.e.fld(r, "type"))
+        return self.module_builder.as_(
+            self.builder.call(self.builder.field(r, variant), value), self.builder.field(r, "type")
+        )
 
     def _leave(self, value):
         """Leaves the body (the block labeled `fn`) with the function's value `value`."""
-        return self.mb.return_to(FN_LABEL, value)
+        return self.module_builder.return_to(FN_LABEL, value)
 
     def ret(self, value):
         """Returns the function's value (`ok` of it for a fallible function), cast when it owns something (the
@@ -427,7 +435,7 @@ class Ctx:
         a payload's, a parameter or a field): such a read is a reference to it, and a block's, match's or if's type is
         its first arm's. A made value (a call's, a constructor's) is its type already."""
         if spec.owns(ty) and next(iter(value["variant"])) in _READS:
-            return self.mb.as_(value, self.ty(ty))
+            return self.module_builder.as_(value, self.ty(ty))
         return value
 
     def error(self, variant, payload=None):
@@ -435,8 +443,8 @@ class Ctx:
         v = spec.error_named(variant)
         assert (payload is None) == (v.payload is None), variant
         err = self.op("e")
-        made = self.e.call(self.e.fld(err, variant), self.e.tup() if payload is None else payload)
-        return self.mb.as_(made, self.e.fld(err, "type"))
+        made = self.builder.call(self.builder.field(err, variant), self.builder.tuple() if payload is None else payload)
+        return self.module_builder.as_(made, self.builder.field(err, "type"))
 
     def fail(self, variant, payload=None):
         """Returns the error of the variant `variant` (the function is fallible)."""
@@ -456,15 +464,15 @@ class Ctx:
         return self.if_(self.not_(self.in_bounds(lambda: self.v(name), bound)), self.fail_bounds(bound))
 
 
-def module(e, area):
+def module(builder, area):
     def code(f, gen):
         def made():
-            c = Ctx(e, f)
+            c = Ctx(builder, f)
             body = gen(c)
             lets = c.param_lets() + c.text_lets()
-            return e.mb.labeled(FN_LABEL, e.seq(*lets, body) if lets else body)
+            return builder.module_builder.labeled(FN_LABEL, builder.sequence(*lets, body) if lets else body)
 
         return made
 
     entries = [(name, ops(f, repr), code(f, gen)) for name, f, repr, gen in exports() if spec.area_of(f) == area]
-    return ops_module(e, "jiff_" + area, entries)
+    return ops_module(builder, "jiff_" + area, entries)

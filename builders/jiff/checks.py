@@ -31,20 +31,22 @@ from .. import target_mb as tm
 from . import spec
 
 
-def _i128(e, body, value):
+def _i128(builder, body, value):
     """The i128 `value`, made by the kit's `i128_from_parts` (an i128 is opaque but to its functions)."""
     hi = value >> 64
     lo = value & (2**64 - 1)
     if lo >= 2**63:
         lo -= 2**64
-    parts = e.tup(tm.int_const(e, hi, lambda: body.prim("i64")), tm.int_const(e, lo, lambda: body.prim("i64")))
-    return e.call(body.fn("i128_from_parts"), parts)
+    parts = builder.tuple(
+        tm.int_const(builder, hi, lambda: body.prim("i64")), tm.int_const(builder, lo, lambda: body.prim("i64"))
+    )
+    return builder.call(body.fn("i128_from_parts"), parts)
 
 
-def const(e, body, ty, value):
+def const(builder, body, ty, value):
     """The constant `value` (a JSON value) of the type reference `ty`."""
     if ty == "i128":
-        return _i128(e, body, value)
+        return _i128(builder, body, value)
     if ty == "text":
         return body.text(value)
     if ty == "bytes":
@@ -53,121 +55,146 @@ def const(e, body, ty, value):
     if ty in spec.BUF_TYPES:
         # an owned buffer (spec.BUF_TYPES): a copy of the text or fixture
         if ty == "text_buf":
-            return e.call(body.fn("text_buf_of"), body.string(value))
-        return e.call(body.fn("bytes_buf_of"), body.fixture(value))
+            return builder.call(body.fn("text_buf_of"), body.string(value))
+        return builder.call(body.fn("bytes_buf_of"), body.fixture(value))
     if spec.is_ref(ty):
         # a borrow argument: the value (case_stmt binds it first)
-        return const(e, body, spec.ref_inner(ty), value)
+        return const(builder, body, spec.ref_inner(ty), value)
     if spec.is_shared(ty):
         # a counted struct: its handle's `new` of the owned struct, whose JSON value the handle makes of the view's
         h = spec.handle_of(ty)
-        return e.call(body.fn(h.name + "_new"), const(e, body, h.owned, h.owned_json(value)))
+        return builder.call(body.fn(h.name + "_new"), const(builder, body, h.owned, h.owned_json(value)))
     if ty == "tzdb":
         # the bundled database (tzdb.py), the only one: the kit's `tzdb_bundled`
         return body.tzdb()
     if ty == "bool":
-        return e.mb.as_(e.b(value), body.prim("bool"))
+        return builder.module_builder.as_(builder.boolean(value), body.prim("bool"))
     if ty == "f64":
-        return e.mb.as_(e.n(float(value)), body.prim("f64"))
+        return builder.module_builder.as_(builder.number(float(value)), body.prim("f64"))
     if spec.is_prim(ty):
-        return tm.int_const(e, value, lambda: body.prim(ty))
+        return tm.int_const(builder, value, lambda: body.prim(ty))
     if spec.is_list(ty):
         inner = spec.list_inner(ty)
-        elems = [const(e, body, inner, v) for v in value]
-        return e.call_m(body.list_type(inner), "new", e.tup(*elems))
+        elems = [const(builder, body, inner, v) for v in value]
+        return builder.call_method(body.list_type(inner), "new", builder.tuple(*elems))
     if spec.is_option(ty):
         o = body.option(spec.option_inner(ty))
         if "some" in value:
-            return e.call(e.fld(o, "some"), const(e, body, spec.option_inner(ty), value["some"]))
-        return e.call(e.fld(o, "none"), e.tup())
+            return builder.call(builder.field(o, "some"), const(builder, body, spec.option_inner(ty), value["some"]))
+        return builder.call(builder.field(o, "none"), builder.tuple())
     if spec.is_enum(ty):
         # a payload-less variant is its name; one with a payload `{variant: payload}`
         variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
         payload_ty = spec.enum_named(ty).payloads[variant]
-        arg = e.tup() if payload_ty is None else const(e, body, payload_ty, payload)
-        return e.mb.as_(e.call(e.fld(body.union(ty), variant), arg), e.fld(body.union(ty), "type"))
+        arg = builder.tuple() if payload_ty is None else const(builder, body, payload_ty, payload)
+        return builder.module_builder.as_(
+            builder.call(builder.field(body.union(ty), variant), arg), builder.field(body.union(ty), "type")
+        )
     s = spec.struct_named(ty)
-    return e.mb.as_(e.rec(*[e.p(n, const(e, body, fty, value[n])) for n, fty in s.fields]), body.struct(ty))
+    return builder.module_builder.as_(
+        builder.record(*[builder.entry(n, const(builder, body, fty, value[n])) for n, fty in s.fields]), body.struct(ty)
+    )
 
 
-def _differs(e, body, numbers, ty, got, value, public=False):
+def _differs(builder, body, numbers, ty, got, value, public=False):
     """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`
     (`public`: a text is the target's string, a printer's result, else the kit's `text`). `numbers`
     numbers the payload bindings made (the case's: a root's names depend on its cases alone)."""
     if ty == "text":
         if public:
-            return e.not_(e.call(body.fn("text_eq"), e.tup(got(), body.string(value))))
+            return builder.not_(builder.call(body.fn("text_eq"), builder.tuple(got(), body.string(value))))
         name = "__t" + str(next(numbers))
-        same = e.not_(e.call(body.fn("text_eq"), e.tup(e.v(name), body.string(value))))
-        return e.match_of(
-            body.text_out(got()), name, None, e.p("ok", same), e.p("err", e.mb.as_(e.b(True), body.prim("bool")))
+        same = builder.not_(builder.call(body.fn("text_eq"), builder.tuple(builder.use(name), body.string(value))))
+        return builder.match_of(
+            body.text_out(got()),
+            name,
+            None,
+            builder.entry("ok", same),
+            builder.entry("err", builder.module_builder.as_(builder.boolean(True), body.prim("bool"))),
         )
     if ty == "i128":
-        return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
+        return builder.not_(builder.call(body.fn("i128_eq"), builder.tuple(got(), _i128(builder, body, value))))
     if spec.is_shared(ty):
         # a counted struct (a borrow of one: `got` is reached through `body.borrow`): its view, as expected
         h = spec.handle_of(ty)
         name = "__h" + str(next(numbers))
-        view = e.call(body.fn(h.name + "_view"), got())
-        d = _differs(e, body, numbers, h.view, lambda: e.v(name), value)
-        return e.mb.labeled(name, e.seq(e.let(name, view), e.mb.return_to(name, d)))
+        view = builder.call(body.fn(h.name + "_view"), got())
+        d = _differs(builder, body, numbers, h.view, lambda: builder.use(name), value)
+        return builder.module_builder.labeled(
+            name, builder.sequence(builder.let(name, view), builder.module_builder.return_to(name, d))
+        )
     if ty == "bytes":
         # a fixture's name (`const`): the same bytes (tz.py's `bytes_eq`)
-        return e.not_(e.call(body.fn("bytes_eq"), e.tup(got(), body.fixture(value))))
+        return builder.not_(builder.call(body.fn("bytes_eq"), builder.tuple(got(), body.fixture(value))))
     if spec.is_list(ty):
         # the length first: an element is read only from a list long enough
         inner = spec.list_inner(ty)
-        n = e.mb.operator_ne(e.call_m(e.fld(got(), "len"), "wrap", body.prim("i64")), const(e, body, "i64", len(value)))
-        out = e.mb.as_(e.b(False), body.prim("bool"))
+        n = builder.module_builder.operator_ne(
+            builder.call_method(builder.field(got(), "len"), "wrap", body.prim("i64")),
+            const(builder, body, "i64", len(value)),
+        )
+        out = builder.module_builder.as_(builder.boolean(False), body.prim("bool"))
         for i in reversed(range(len(value))):
             d = _differs(
-                e, body, numbers, inner, lambda i=i: e.call_m(got(), "get", const(e, body, "i32", i)), value[i]
+                builder,
+                body,
+                numbers,
+                inner,
+                lambda i=i: builder.call_method(got(), "get", const(builder, body, "i32", i)),
+                value[i],
             )
-            out = e.if_else(d, e.mb.as_(e.b(True), body.prim("bool")), out)
-        return e.if_else(n, e.mb.as_(e.b(True), body.prim("bool")), out)
+            out = builder.if_else(d, builder.module_builder.as_(builder.boolean(True), body.prim("bool")), out)
+        return builder.if_else(n, builder.module_builder.as_(builder.boolean(True), body.prim("bool")), out)
     if spec.is_prim(ty):
-        return e.mb.operator_ne(got(), const(e, body, ty, value))
+        return builder.module_builder.operator_ne(got(), const(builder, body, ty, value))
     if spec.is_enum(ty):
         name = "__n" + str(next(numbers))
         n = spec.enum_named(ty)
         variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
         if n.payloads[variant] is not None:
-            arm = _differs(e, body, numbers, n.payloads[variant], lambda: e.v(name), payload)
+            arm = _differs(builder, body, numbers, n.payloads[variant], lambda: builder.use(name), payload)
         else:
-            arm = e.mb.as_(e.b(False), body.prim("bool"))
+            arm = builder.module_builder.as_(builder.boolean(False), body.prim("bool"))
         # every other variant differs: the fallback
-        return e.match_of(got(), name, e.mb.as_(e.b(True), body.prim("bool")), e.p(variant, arm))
+        return builder.match_of(
+            got(),
+            name,
+            builder.module_builder.as_(builder.boolean(True), body.prim("bool")),
+            builder.entry(variant, arm),
+        )
     if spec.is_option(ty):
         name = "__o" + str(next(numbers))
         if "some" in value:
-            some = _differs(e, body, numbers, spec.option_inner(ty), lambda: e.v(name), value["some"])
-            none = e.mb.as_(e.b(True), body.prim("bool"))
+            some = _differs(builder, body, numbers, spec.option_inner(ty), lambda: builder.use(name), value["some"])
+            none = builder.module_builder.as_(builder.boolean(True), body.prim("bool"))
         else:
-            some = e.mb.as_(e.b(True), body.prim("bool"))
-            none = e.mb.as_(e.b(False), body.prim("bool"))
-        return e.match_of(got(), name, None, e.p("some", some), e.p("none", none))
+            some = builder.module_builder.as_(builder.boolean(True), body.prim("bool"))
+            none = builder.module_builder.as_(builder.boolean(False), body.prim("bool"))
+        return builder.match_of(got(), name, None, builder.entry("some", some), builder.entry("none", none))
     s = spec.struct_named(ty)
     out = None
     for n, fty in s.fields:
-        d = _differs(e, body, numbers, fty, lambda n=n: e.fld(got(), n), value[n])
-        out = d if out is None else e.mb.operator_or(out, d)
+        d = _differs(builder, body, numbers, fty, lambda n=n: builder.field(got(), n), value[n])
+        out = d if out is None else builder.module_builder.operator_or(out, d)
     return out
 
 
-def _check_err(e, body, numbers, index, name, want):
+def _check_err(builder, body, numbers, index, name, want):
     """Statements checking the error local `name` against the expected `[variant, payload]`: the expected variant's
     arm checks the payload, any other variant fails (the match's fallback, so a check's size doesn't grow with the
     error union)."""
     variant, payload = want
     v = spec.error_named(variant)
     if v.payload is None:
-        arm = e.seq()
+        arm = builder.sequence()
     else:
-        arm = e.if_only(_differs(e, body, numbers, v.payload, lambda: e.v(name + "_p"), payload), body.fail(index))
-    return e.match_of(e.v(name), name + "_p", body.fail(index), e.p(v.name, arm))
+        arm = builder.if_only(
+            _differs(builder, body, numbers, v.payload, lambda: builder.use(name + "_p"), payload), body.fail(index)
+        )
+    return builder.match_of(builder.use(name), name + "_p", body.fail(index), builder.entry(v.name, arm))
 
 
-def case_stmt(e, body, index, case, expected):
+def case_stmt(builder, body, index, case, expected):
     """The statement of the case `case` (index `index`), expecting the JSON value `expected`."""
     # the payload bindings are numbered per case: a root's names depend on its cases alone
     numbers = itertools.count(1)
@@ -186,12 +213,12 @@ def case_stmt(e, body, index, case, expected):
             args.append(body.string(next(values)))
         elif spec.is_ref(ty):
             arg = name + "_a" + str(len(lets) + 1)
-            lets.append(e.let(arg, const(e, body, ty, next(values))))
-            args.append(e.v(arg))
+            lets.append(builder.let(arg, const(builder, body, ty, next(values))))
+            args.append(builder.use(arg))
         else:
-            args.append(const(e, body, ty, next(values)))
+            args.append(const(builder, body, ty, next(values)))
     assert next(values, None) is None, case
-    call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
+    call = builder.call(body.fn(f.name), args[0] if len(args) == 1 else builder.tuple(*args))
     ret = "text" if spec.is_printer(f) else f.ret
     public = spec.is_printer(f)
 
@@ -199,19 +226,25 @@ def case_stmt(e, body, index, case, expected):
         """The statement failing the case unless the binding `got` is `want`: a value owning something is compared
         through a borrow of it (`body.borrow`), so reading it never moves a part of it out."""
         if not spec.owns(ret):
-            return e.if_only(_differs(e, body, numbers, ret, lambda: e.v(got), want, public=public), body.fail(index))
-        differs = _differs(e, body, numbers, ret, lambda: e.v(got + "_b"), want)
-        return e.seq(e.let(got + "_b", body.borrow(ret, e.v(got))), e.if_only(differs, body.fail(index)))
+            return builder.if_only(
+                _differs(builder, body, numbers, ret, lambda: builder.use(got), want, public=public), body.fail(index)
+            )
+        differs = _differs(builder, body, numbers, ret, lambda: builder.use(got + "_b"), want)
+        return builder.sequence(
+            builder.let(got + "_b", body.borrow(ret, builder.use(got))), builder.if_only(differs, body.fail(index))
+        )
 
     if not f.fallible:
-        return e.seq(*lets, e.let(name, call), check(name, expected))
+        return builder.sequence(*lets, builder.let(name, call), check(name, expected))
     if "ok" in expected:
         ok = check(name + "_v", expected["ok"])
         err = body.fail(index)
     else:
         ok = body.fail(index)
-        err = _check_err(e, body, numbers, index, name + "_v", expected["err"])
-    return e.seq(*lets, e.match_of(call, name + "_v", None, e.p("ok", ok), e.p("err", err)))
+        err = _check_err(builder, body, numbers, index, name + "_v", expected["err"])
+    return builder.sequence(
+        *lets, builder.match_of(call, name + "_v", None, builder.entry("ok", ok), builder.entry("err", err))
+    )
 
 
 # The kits' `text_to_string` checks, after the cases of the root UTF8_ROOT (numbered on from them): each fixture's
@@ -236,20 +269,20 @@ UTF8_BYTES = [
 UTF8_FIXTURES = [spec.fixture_of(data) for data in UTF8_BYTES]
 
 
-def utf8_stmt(e, body, index, fx):
+def utf8_stmt(builder, body, index, fx):
     """The statement of the `text_to_string` check (index `index`) of the fixture `fx`."""
     data = spec.FIXTURES[fx]
-    n = lambda value: tm.int_const(e, value, lambda: body.prim("i64"))  # noqa: E731
-    text = e.call(body.fn("bytes_text"), e.tup(body.fixture(fx), n(0), n(len(data))))
+    n = lambda value: tm.int_const(builder, value, lambda: body.prim("i64"))  # noqa: E731
+    text = builder.call(body.fn("bytes_text"), builder.tuple(body.fixture(fx), n(0), n(len(data))))
     name = "u" + str(index) + "_v"
     try:
         want = data.decode("utf-8")
     except UnicodeDecodeError:
         want = None
     if want is None:
-        err = _check_err(e, body, itertools.count(1), index, name, ["text_invalid_utf8", None])
+        err = _check_err(builder, body, itertools.count(1), index, name, ["text_invalid_utf8", None])
         ok = body.fail(index)
     else:
-        same = e.call(body.fn("text_eq"), e.tup(e.v(name), body.string(want)))
-        ok, err = e.if_only(e.not_(same), body.fail(index)), body.fail(index)
-    return e.match_of(body.text_out(text), name, None, e.p("ok", ok), e.p("err", err))
+        same = builder.call(body.fn("text_eq"), builder.tuple(builder.use(name), body.string(want)))
+        ok, err = builder.if_only(builder.not_(same), body.fail(index)), body.fail(index)
+    return builder.match_of(body.text_out(text), name, None, builder.entry("ok", ok), builder.entry("err", err))

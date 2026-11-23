@@ -51,26 +51,26 @@ to it; the vec comes back out of the writer by consuming it (`let b = into(w)`).
 from .. import target_mb as tm
 
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..memory import lifetimes
 from ..llvm.app import lifetime_func_deps
 from ..target_mb import (
-    lib_func_dep,
+    library_function_dependency,
     TargetLlvm,
-    func_dep,
+    function_dependency,
     owner_result,
-    const_arg,
-    lower_wrap,
-    fn_type_of,
-    up,
-    a,
-    acc,
-    and_b,
-    asp_id,
+    const_argument,
+    lower_wrapper,
+    function_type_of,
+    lower_times,
+    argument,
+    aspect_call,
+    and_bool,
+    aspect_id,
     bind_empty,
-    def_empty_binding,
-    asp_iface,
-    bim,
+    define_empty_binding,
+    aspect_interface,
+    interface_call,
     body,
     no_cast_from,
     cast_from_panic,
@@ -78,45 +78,45 @@ from ..target_mb import (
     cast_value,
     code_none,
     codes,
-    const_fn,
-    conv,
-    cv_of,
-    cve_code,
-    cve_has,
-    cve_t,
-    cve_type,
-    cve_value,
-    def_iface,
-    def_obj,
-    err_cve,
+    const_function,
+    convert,
+    code_value_of,
+    code_value_code,
+    code_value_has_value,
+    code_value_type,
+    code_value_value_type,
+    code_value_value,
+    define_interface,
+    define_object,
+    error_code_value,
     graft,
     handle_methods,
     handle_type,
-    has,
-    has_b,
-    ident_of,
-    in_,
+    has_aspect,
+    has_aspect_type,
+    identifier_of,
+    inner_field,
     is_const,
     is_equal,
     loc,
-    lookup,
-    lookup_v,
-    lv,
-    mk,
+    aspect_lookup,
+    aspect_of_type,
+    lower_use,
+    construct,
     no_cast_to,
-    ok_cve,
-    or_b,
+    ok_code_value,
+    or_bool,
     outer,
-    ret_m,
+    return_method,
     retag_values,
     self_type,
-    self_v,
+    self_value,
     staged_in,
-    str_,
-    t,
-    ty,
+    string_type,
+    object_type,
+    eval_type,
     type_aspect,
-    unwrap_cve_m,
+    unwrap_code_value_method,
     xx,
 )
 from . import json
@@ -155,122 +155,150 @@ BODY_HOST = 1
 class _Target(TargetLlvm):
     """json's target: the sibling libraries, the null byte pointer bound in host code."""
 
-    def imports(self, e, out):
-        super().imports(e, out, heap=True, libs=("slice", "vec", "record"))
+    def imports(self, builder, out):
+        super().imports(builder, out, heap=True, libs=("slice", "vec", "record"))
 
-    def null_let(self, e, out, depth):
+    def null_let(self, builder, out, depth):
         """In host code `depth` below the module: the null byte pointer (a reference whose type must be a constant
         there) and the pointer conversion that retags it."""
         out.append(
-            e.let(
+            builder.let(
                 "null_v",
-                e.call(
-                    up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-                    e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
+                builder.call(
+                    lower_times(builder, builder.field(builder.use("lib"), "ref_fn"), depth),
+                    builder.record(
+                        entry("ref", builder.string("null")),
+                        entry("ty", lower_times(builder, builder.use("pu8"), depth)),
+                    ),
                 ),
             )
         )
-        out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
+        out.append(builder.let("null_cast", lower_times(builder, builder.use("ptr_cast"), depth)))
 
-    def null_ptr(self, e, pu8):
+    def null_ptr(self, builder, pu8):
         """The null byte pointer in staged code one below host code that ran `null_let`; `pu8` is the lowered
         pointer type."""
-        return conv(e, up(e, e.v("null_cast"), BODY_HOST), up(e, e.v("null_v"), BODY_HOST), pu8)
+        return convert(
+            builder,
+            lower_times(builder, builder.use("null_cast"), BODY_HOST),
+            lower_times(builder, builder.use("null_v"), BODY_HOST),
+            pu8,
+        )
 
 
-def _variant(e, key, type_):
-    return e.call(
-        e.eval_builtin("aspect_union_variant"),
-        e.rec(p("key", e.mb.as_(e.s(key), e.mb.types_constkey())), p("type", type_)),
+def _variant(builder, key, type_):
+    return builder.call(
+        builder.eval_builtin("aspect_union_variant"),
+        builder.record(
+            entry("key", builder.module_builder.as_(builder.string(key), builder.module_builder.types_constkey())),
+            entry("type", type_),
+        ),
     )
 
 
-def _event_objs(e, x, tg):
+def _event_objs(builder, x, tg):
     """The event union type `evt` over the tuple `pt`, and its constructors `evc` (one callable per variant)."""
-    base_fields = [p(f, ty(e)) for f in EVENT_BASE]
-    evc_fields = [p("kind", str_(e))] + base_fields
-    def_iface(e, x, "evc_m", *evc_fields)
-    def_empty_binding(e, x, "jsonebinding", "json event constructor binding")
-    def_obj(e, x, "evc", "json event constructor", e.rec(*evc_fields))
-    def_iface(e, x, "evt_m", *base_fields)
-    def_obj(e, x, "evt", "json event type", e.rec(*base_fields))
-    no = no_cast_to(e)
+    base_fields = [entry(f, eval_type(builder)) for f in EVENT_BASE]
+    evc_fields = [entry("kind", string_type(builder))] + base_fields
+    define_interface(builder, x, "evc_m", *evc_fields)
+    define_empty_binding(builder, x, "jsonebinding", "json event constructor binding")
+    define_object(builder, x, "evc", "json event constructor", builder.record(*evc_fields))
+    define_interface(builder, x, "evt_m", *base_fields)
+    define_object(builder, x, "evt", "json event type", builder.record(*base_fields))
+    no = no_cast_to(builder)
 
-    x.append(e.impl_interface(e.v("evc"), t(e, "evc_m"), *[p(f, in_(e, f)) for f, _ in evc_fields]))
+    x.append(
+        builder.implement_interface(
+            builder.use("evc"),
+            object_type(builder, "evc_m"),
+            *[entry(f, inner_field(builder, f)) for f, _ in evc_fields],
+        )
+    )
     self_type(
-        e,
+        builder,
         x,
         "evc",
-        e.cat(e.s("json.event."), in_(e, "kind")),
-        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
-        no_cast_from(e),
-        cast_from_panic(e),
+        builder.concatenate(builder.string("json.event."), inner_field(builder, "kind")),
+        builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
+        no_cast_from(builder),
+        cast_from_panic(builder),
         no,
-        cast_to_panic(e),
+        cast_to_panic(builder),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "evc_m"),
-                    e.eq(in_(e, "kind"), acc(e, xx(e), a(e, "other"), "evc_m", "kind")),
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "evc_m"),
+                    builder.equal(
+                        inner_field(builder, "kind"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "evc_m", "kind"),
+                    ),
                 )
             ),
         ),
     )
     x.append(
-        e.impl_interface(
-            e.v("evc"),
-            e.mb.eval_aspect_bind(),
-            p("bind", bind_empty(e, "jsonebinding")),
+        builder.implement_interface(
+            builder.use("evc"),
+            builder.module_builder.eval_aspect_bind(),
+            entry("bind", bind_empty(builder, "jsonebinding")),
         )
     )
 
     def result(tuple_cv):
         """Ends a constructor call: the tuple `tuple_cv` viewed as the event type, after the callee's own code."""
-        return e.seq(
-            e.let("tv", tuple_cv),
-            e.let(
+        return builder.sequence(
+            builder.let("tv", tuple_cv),
+            builder.let(
                 "ev",
-                retag_values(e, e.v("tv"), mk(e, "evt", *[p(f, in_(e, f)) for f in EVENT_BASE])),
+                retag_values(
+                    builder,
+                    builder.use("tv"),
+                    construct(builder, "evt", *[entry(f, inner_field(builder, f)) for f in EVENT_BASE]),
+                ),
             ),
-            ret_m(
-                e,
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        codes(e, cve_code(e, a(e, "function")), cve_code(e, e.v("ev"))),
-                        cve_value(e, e.v("ev")),
+            return_method(
+                builder,
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        codes(
+                            builder,
+                            code_value_code(builder, argument(builder, "function")),
+                            code_value_code(builder, builder.use("ev")),
+                        ),
+                        code_value_value(builder, builder.use("ev")),
                     ),
                 ),
             ),
         )
 
     def tag(kind):
-        return e.n(EVENTS.index(kind))
+        return builder.number(EVENTS.index(kind))
 
     def as_pt(tuple_expr):
-        return e.mb.as_(tuple_expr, e.lower(in_(e, "pt")))
+        return builder.module_builder.as_(tuple_expr, builder.lower(inner_field(builder, "pt")))
 
     def ctor(kind):
         if kind in SLICE_EVENTS:
             # The argument is a slice: a pair of a pointer and a length, read once through a binding.
             return result(
                 staged_in(
-                    e,
-                    e.mb.labeled(
+                    builder,
+                    builder.module_builder.labeled(
                         "ev",
-                        e.seq(
-                            e.let("s", graft(e, a(e, "argument"))),
-                            e.mb.return_to(
+                        builder.sequence(
+                            builder.let("s", graft(builder, argument(builder, "argument"))),
+                            builder.module_builder.return_to(
                                 "ev",
                                 as_pt(
-                                    e.tup(
+                                    builder.tuple(
                                         tag(kind),
-                                        e.fld(e.v("s"), "data"),
-                                        e.fld(e.v("s"), "len"),
-                                        e.n(0),
+                                        builder.field(builder.use("s"), "data"),
+                                        builder.field(builder.use("s"), "len"),
+                                        builder.number(0),
                                     )
                                 ),
                             ),
@@ -279,26 +307,36 @@ def _event_objs(e, x, tg):
                 )
             )
         if kind == "bool":
-            return e.seq(
-                e.let(
+            return builder.sequence(
+                builder.let(
                     "c",
-                    unwrap_cve_m(
-                        e,
-                        cast_value(e, xx(e), loc(e), in_(e, "bool"), a(e, "argument")),
+                    unwrap_code_value_method(
+                        builder,
+                        cast_value(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            inner_field(builder, "bool"),
+                            argument(builder, "argument"),
+                        ),
                     ),
                 ),
                 result(
                     staged_in(
-                        e,
+                        builder,
                         as_pt(
-                            e.tup(
+                            builder.tuple(
                                 tag(kind),
-                                tg.null_ptr(e, e.lower(in_(e, "pu8"))),
-                                e.n(0),
-                                e.if_else(
-                                    graft(e, e.v("c")),
-                                    e.mb.as_(e.n(1), e.lower(in_(e, "i32"))),
-                                    e.mb.as_(e.n(0), e.lower(in_(e, "i32"))),
+                                tg.null_ptr(builder, builder.lower(inner_field(builder, "pu8"))),
+                                builder.number(0),
+                                builder.if_else(
+                                    graft(builder, builder.use("c")),
+                                    builder.module_builder.as_(
+                                        builder.number(1), builder.lower(inner_field(builder, "i32"))
+                                    ),
+                                    builder.module_builder.as_(
+                                        builder.number(0), builder.lower(inner_field(builder, "i32"))
+                                    ),
                                 ),
                             )
                         ),
@@ -306,234 +344,284 @@ def _event_objs(e, x, tg):
                 ),
             )
         if kind in INT_EVENTS:
-            return e.seq(
-                e.let(
+            return builder.sequence(
+                builder.let(
                     "c",
-                    unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))),
+                    unwrap_code_value_method(
+                        builder,
+                        cast_value(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            inner_field(builder, "i32"),
+                            argument(builder, "argument"),
+                        ),
+                    ),
                 ),
                 result(
                     staged_in(
-                        e,
+                        builder,
                         as_pt(
-                            e.tup(
+                            builder.tuple(
                                 tag(kind),
-                                tg.null_ptr(e, e.lower(in_(e, "pu8"))),
-                                e.n(0),
-                                graft(e, e.v("c")),
+                                tg.null_ptr(builder, builder.lower(inner_field(builder, "pu8"))),
+                                builder.number(0),
+                                graft(builder, builder.use("c")),
                             )
                         ),
                     )
                 ),
             )
-        return e.seq(
-            e.let(
+        return builder.sequence(
+            builder.let(
                 "z",
                 staged_in(
-                    e,
+                    builder,
                     as_pt(
-                        e.tup(
+                        builder.tuple(
                             tag(kind),
-                            tg.null_ptr(e, e.lower(in_(e, "pu8"))),
-                            e.n(0),
-                            e.n(0),
+                            tg.null_ptr(builder, builder.lower(inner_field(builder, "pu8"))),
+                            builder.number(0),
+                            builder.number(0),
                         )
                     ),
                 ),
             ),
             result(
-                cv_of(
-                    e,
-                    codes(e, cve_code(e, a(e, "argument")), cve_code(e, e.v("z"))),
-                    cve_value(e, e.v("z")),
+                code_value_of(
+                    builder,
+                    codes(
+                        builder,
+                        code_value_code(builder, argument(builder, "argument")),
+                        code_value_code(builder, builder.use("z")),
+                    ),
+                    code_value_value(builder, builder.use("z")),
                 )
             ),
         )
 
     parts = []
-    tg.null_let(e, parts, 1)
+    tg.null_let(builder, parts, 1)
     for kind in EVENTS:
-        parts.append(e.if_only(e.eq(in_(e, "kind"), e.s(kind)), ctor(kind)))
-    parts.append(e.ret(err_cve(e, loc(e), e.cat(e.s("json: unknown event "), in_(e, "kind")))))
+        parts.append(builder.if_only(builder.equal(inner_field(builder, "kind"), builder.string(kind)), ctor(kind)))
+    parts.append(
+        builder.return_(
+            error_code_value(
+                builder,
+                loc(builder),
+                builder.concatenate(builder.string("json: unknown event "), inner_field(builder, "kind")),
+            )
+        )
+    )
     x.append(
-        e.impl_interface(
-            e.v("evc"),
-            e.eval_builtin("aspect_function"),
-            p("call", body(e, *parts)),
-            p("exception_type", e.option_type_lowered_none()),
+        builder.implement_interface(
+            builder.use("evc"),
+            builder.eval_builtin("aspect_function"),
+            entry("call", body(builder, *parts)),
+            entry("exception_type", builder.option_type_lowered_none()),
         )
     )
 
     # The event type: the tuple's aspects, except that it has no components and matches as a union.
-    x.append(e.impl_interface(e.v("evt"), t(e, "evt_m"), *[p(f, in_(e, f)) for f in EVENT_BASE]))
+    x.append(
+        builder.implement_interface(
+            builder.use("evt"), object_type(builder, "evt_m"), *[entry(f, inner_field(builder, f)) for f in EVENT_BASE]
+        )
+    )
     self_type(
-        e,
+        builder,
         x,
         "evt",
-        e.s("json.event"),
-        e.mb.if_of(
+        builder.string("json.event"),
+        builder.module_builder.if_of(
             [
                 (
-                    e.eq(a(e, "key"), asp_id(e, "union")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), aspect_id(builder, "union")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), lv(e, "evt_m_id")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "evt_m_id")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), asp_id(e, "field")),
-                    e.opt_none(e.mb.types_aspect()),
+                    builder.equal(argument(builder, "key"), aspect_id(builder, "field")),
+                    builder.option_none(builder.module_builder.types_aspect()),
                 ),
             ],
-            type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
+            type_aspect(builder, xx(builder), inner_field(builder, "pt"), argument(builder, "key")),
         ),
         body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    is_equal(e, xx(e), in_(e, "pt"), a(e, "source_type")),
+            builder,
+            builder.return_(
+                or_bool(
+                    builder,
+                    is_equal(builder, xx(builder), outer(builder), argument(builder, "source_type")),
+                    is_equal(builder, xx(builder), inner_field(builder, "pt"), argument(builder, "source_type")),
                 )
             ),
         ),
         body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            e.if_only(
-                e.not_(is_equal(e, xx(e), in_(e, "pt"), cve_type(e, a(e, "cv")))),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "json: only the event tuple can become an event"),
+            builder.if_only(
+                builder.not_(
+                    is_equal(
+                        builder,
+                        xx(builder),
+                        inner_field(builder, "pt"),
+                        code_value_value_type(builder, argument(builder, "cv")),
+                    )
+                ),
+                return_method(
+                    builder,
+                    error_code_value(builder, loc(builder), "json: only the event tuple can become an event"),
                 ),
             ),
-            e.ret(ok_cve(e, retag_values(e, a(e, "cv"), outer(e)))),
+            builder.return_(ok_code_value(builder, retag_values(builder, argument(builder, "cv"), outer(builder)))),
         ),
         no,
-        cast_to_panic(e),
-        body(e, e.ret(has(e, xx(e), a(e, "other"), "evt_m"))),
+        cast_to_panic(builder),
+        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "evt_m"))),
     )
 
     def payload_type(kind):
         if kind in SLICE_EVENTS:
-            return in_(e, "slice_t")
+            return inner_field(builder, "slice_t")
         if kind == "bool":
-            return in_(e, "bool")
+            return inner_field(builder, "bool")
         if kind in INT_EVENTS:
-            return in_(e, "i32")
-        return in_(e, "unit")
+            return inner_field(builder, "i32")
+        return inner_field(builder, "unit")
 
     def tuple_of(base_cv):
-        return retag_values(e, base_cv, in_(e, "pt"))
+        return retag_values(builder, base_cv, inner_field(builder, "pt"))
 
     def extract(kind):
         if kind in SLICE_EVENTS:
-            payload = e.mb.as_(
-                e.tup(
-                    e.mb.field(graft(e, e.v("tv")), e.n(1)),
-                    e.mb.field(graft(e, e.v("tv")), e.n(2)),
+            payload = builder.module_builder.as_(
+                builder.tuple(
+                    builder.module_builder.field(graft(builder, builder.use("tv")), builder.number(1)),
+                    builder.module_builder.field(graft(builder, builder.use("tv")), builder.number(2)),
                 ),
-                e.lower(in_(e, "slice_of")),
+                builder.lower(inner_field(builder, "slice_of")),
             )
-            return ret_m(e, e.eresult_ok(cve_t(e), staged_in(e, payload)))
+            return return_method(builder, builder.eresult_ok(code_value_type(builder), staged_in(builder, payload)))
         if kind == "bool":
-            return ret_m(
-                e,
-                e.eresult_ok(
-                    cve_t(e),
-                    staged_in(e, e.not_(e.eq(e.mb.field(graft(e, e.v("tv")), e.n(3)), e.n(0)))),
+            return return_method(
+                builder,
+                builder.eresult_ok(
+                    code_value_type(builder),
+                    staged_in(
+                        builder,
+                        builder.not_(
+                            builder.equal(
+                                builder.module_builder.field(graft(builder, builder.use("tv")), builder.number(3)),
+                                builder.number(0),
+                            )
+                        ),
+                    ),
                 ),
             )
         if kind in INT_EVENTS:
-            return ret_m(
-                e,
-                e.eresult_ok(cve_t(e), staged_in(e, e.mb.field(graft(e, e.v("tv")), e.n(3)))),
+            return return_method(
+                builder,
+                builder.eresult_ok(
+                    code_value_type(builder),
+                    staged_in(
+                        builder, builder.module_builder.field(graft(builder, builder.use("tv")), builder.number(3))
+                    ),
+                ),
             )
-        return ret_m(
-            e,
-            e.eresult_ok(
-                cve_t(e),
-                cv_of(
-                    e,
-                    code_none(e, loc(e)),
-                    e.call(e.eval_builtin("value_empty"), in_(e, "unit")),
+        return return_method(
+            builder,
+            builder.eresult_ok(
+                code_value_type(builder),
+                code_value_of(
+                    builder,
+                    code_none(builder, loc(builder)),
+                    builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "unit")),
                 ),
             ),
         )
 
     x.append(
-        e.impl_interface(
-            e.v("evt"),
-            e.eval_builtin("aspect_union"),
-            p(
+        builder.implement_interface(
+            builder.use("evt"),
+            builder.eval_builtin("aspect_union"),
+            entry(
                 "variants",
-                e.list_new(
-                    e.mb.builtin("types", "aspect_union_variant"),
-                    *[_variant(e, kind, payload_type(kind)) for kind in EVENTS],
+                builder.list_new(
+                    builder.module_builder.builtin("types", "aspect_union_variant"),
+                    *[_variant(builder, kind, payload_type(kind)) for kind in EVENTS],
                 ),
             ),
-            p(
+            entry(
                 "test",
                 body(
-                    e,
-                    e.let("tv", tuple_of(a(e, "base"))),
-                    e.let("vi", a(e, "variant_index")),
-                    e.ret(
-                        e.eresult_ok(
-                            cve_t(e),
+                    builder,
+                    builder.let("tv", tuple_of(argument(builder, "base"))),
+                    builder.let("vi", argument(builder, "variant_index")),
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_value_type(builder),
                             staged_in(
-                                e,
-                                e.eq(
-                                    e.mb.field(graft(e, e.v("tv")), e.n(0)),
-                                    e.lower(e.v("vi")),
+                                builder,
+                                builder.equal(
+                                    builder.module_builder.field(graft(builder, builder.use("tv")), builder.number(0)),
+                                    builder.lower(builder.use("vi")),
                                 ),
                             ),
                         )
                     ),
                 ),
             ),
-            p(
+            entry(
                 "extract",
                 body(
-                    e,
-                    e.let("tv", tuple_of(a(e, "base"))),
+                    builder,
+                    builder.let("tv", tuple_of(argument(builder, "base"))),
                     *[
-                        e.if_only(e.eq(a(e, "variant_index"), e.int_of(i)), extract(kind))
+                        builder.if_only(
+                            builder.equal(argument(builder, "variant_index"), builder.int_of(i)), extract(kind)
+                        )
                         for i, kind in enumerate(EVENTS)
                     ],
-                    e.ret(err_cve(e, loc(e), "json: no such event variant")),
+                    builder.return_(error_code_value(builder, loc(builder), "json: no such event variant")),
                 ),
             ),
         )
     )
 
 
-def _dep(e, out, name, fn, fn_t, params, fbody):
+def _dep(builder, out, name, fn, fn_t, params, fbody):
     """In a const function's host body: the dependency `<name>_<fn>` with the host-level type `fn_t`."""
     out.append(
-        e.let(
+        builder.let(
             fn,
-            func_dep(
-                e,
-                e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                e.cat(e.v(name), e.s("_" + fn)),
+            function_dependency(
+                builder,
+                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.concatenate(builder.use(name), builder.string("_" + fn)),
                 params,
                 fn_t,
-                e.stage(fbody),
+                builder.stage(fbody),
             ),
         )
     )
 
 
-def _fn_t(e, params, ret, depth):
+def _fn_t(builder, params, ret, depth):
     """A function type over types `depth` below the module: at the module level (0) the const function `lib.fn` over
     constants, below it the host function."""
     if depth == 0:
-        return e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
-    return fn_type_of(e, up(e, e.v("lib"), depth), params, ret)
+        return builder.call(
+            builder.field(builder.use("lib"), "fn"),
+            builder.record(entry("params", builder.tuple(*params)), entry("ret", ret)),
+        )
+    return function_type_of(builder, lower_times(builder, builder.use("lib"), depth), params, ret)
 
 
 # ---- byte buffers and views: what json.atz touches bytes through ----
@@ -552,12 +640,12 @@ VIEW_FIELDS = ["pu8", "i32", "pt2"]
 VIEW_METHODS = ["len", "at"]
 
 
-def _buffer_types(e, x):
+def _buffer_types(builder, x):
     """`jbuf`, a byte vec's mutable borrow with json.atz's buffer methods (bytes as ints, lengths and indices
     usize), and `jview`, a (pointer, usize length) tuple with its view methods."""
-    fields = [p(f, ty(e)) for f in BUF_FIELDS]
+    fields = [entry(f, eval_type(builder)) for f in BUF_FIELDS]
     handle_type(
-        e,
+        builder,
         x,
         "jbuf",
         "jbuf_m",
@@ -570,40 +658,42 @@ def _buffer_types(e, x):
     )
 
     def vec():
-        return self_v(e, "bm")
+        return self_value(builder, "bm")
 
     def buf_body(kind):
         if kind == "push":
             # The byte is an i32 (json.atz computes bytes as ints): a constant casts (range-checked), a runtime value
             # wraps.
-            arg = graft(e, a(e, "argument"))
-            u8 = e.lower(e.v("u8"))
-            return e.if_else(
-                is_const(e, xx(e), cve_type(e, a(e, "argument"))),
-                staged_in(e, e.call(e.fld(vec(), "push"), e.mb.as_(arg, u8))),
-                staged_in(e, e.call(e.fld(vec(), "push"), e.call(e.fld(arg, "wrap"), u8))),
+            arg = graft(builder, argument(builder, "argument"))
+            u8 = builder.lower(builder.use("u8"))
+            return builder.if_else(
+                is_const(builder, xx(builder), code_value_value_type(builder, argument(builder, "argument"))),
+                staged_in(builder, builder.call(builder.field(vec(), "push"), builder.module_builder.as_(arg, u8))),
+                staged_in(
+                    builder, builder.call(builder.field(vec(), "push"), builder.call(builder.field(arg, "wrap"), u8))
+                ),
             )
         if kind == "clear":
-            return e.call(e.fld(vec(), "clear"), e.tup())
+            return builder.call(builder.field(vec(), "clear"), builder.tuple())
         if kind == "pop":
             # The vec's `len` is read-only: the last byte comes off through `pop` (its value unused).
-            return e.call(e.fld(vec(), "pop"), e.tup())
+            return builder.call(builder.field(vec(), "pop"), builder.tuple())
         if kind == "len":
-            return e.fld(vec(), "len")
+            return builder.field(vec(), "len")
         if kind == "at":
-            return e.mb.as_(
-                e.call(e.fld(vec(), "at"), graft(e, a(e, "argument"))),
-                e.lower(e.v("i32")),
+            return builder.module_builder.as_(
+                builder.call(builder.field(vec(), "at"), graft(builder, argument(builder, "argument"))),
+                builder.lower(builder.use("i32")),
             )
         if kind == "slice":
-            return e.call(e.fld(vec(), "slice"), e.tup())
+            return builder.call(builder.field(vec(), "slice"), builder.tuple())
         raise AssertionError(kind)
 
-    handle_methods(e, x, "jbuf", "jbuf_m", fields, BUF_METHODS, buf_body, host=("push",))
+    handle_methods(builder, x, "jbuf", "jbuf_m", fields, BUF_METHODS, buf_body, host=("push",))
 
-    fields = [p(f, ty(e)) for f in VIEW_FIELDS]
+    fields = [entry(f, eval_type(builder)) for f in VIEW_FIELDS]
     handle_type(
-        e,
+        builder,
         x,
         "jview",
         "jview_m",
@@ -616,31 +706,33 @@ def _buffer_types(e, x):
     )
 
     def tv():
-        return graft(e, e.v("tv"))
+        return graft(builder, builder.use("tv"))
 
     def view_body(kind):
         if kind == "len":
-            return e.mb.field(tv(), e.n(1))
+            return builder.module_builder.field(tv(), builder.number(1))
         if kind == "at":
-            return e.mb.as_(
-                tm.ptr_at(
-                    e,
-                    e.mb.as_(e.mb.field(tv(), e.n(0)), e.lower(e.v("pu8"))),
-                    graft(e, a(e, "argument")),
+            return builder.module_builder.as_(
+                tm.pointer_at(
+                    builder,
+                    builder.module_builder.as_(
+                        builder.module_builder.field(tv(), builder.number(0)), builder.lower(builder.use("pu8"))
+                    ),
+                    graft(builder, argument(builder, "argument")),
                 ),
-                e.lower(e.v("i32")),
+                builder.lower(builder.use("i32")),
             )
         raise AssertionError(kind)
 
     handle_methods(
-        e,
+        builder,
         x,
         "jview",
         "jview_m",
         fields,
         VIEW_METHODS,
         view_body,
-        prelude=lambda: [e.let("tv", retag_values(e, e.v("recv"), e.v("pt2")))],
+        prelude=lambda: [builder.let("tv", retag_values(builder, builder.use("recv"), builder.use("pt2")))],
     )
 
 
@@ -651,58 +743,76 @@ def _buffer_types(e, x):
 PLACES_FIELDS = ["rm", "bm", "buf"]
 
 
-def _places_type(e, x):
+def _places_type(builder, x):
     """`jpt`, the parser state json.atz's `next` touches: a handle over the parser record's mutable borrow whose
     places are the record's fields, the byte vecs viewed as buffers (`jbuf`)."""
     places = {}
     for name in ["ctx"] + json.REGISTERS:
-        places[name] = lambda self_as, name=name: e.fld(self_as("rm"), name)
+        places[name] = lambda self_as, name=name: builder.field(self_as("rm"), name)
     for name in ["data", "stack"]:
-        places[name] = lambda self_as, name=name: e.mb.as_(
-            e.mb.as_(e.fld(self_as("rm"), name), e.lower(in_(e, "bm"))), e.lower(in_(e, "buf"))
+        places[name] = lambda self_as, name=name: builder.module_builder.as_(
+            builder.module_builder.as_(builder.field(self_as("rm"), name), builder.lower(inner_field(builder, "bm"))),
+            builder.lower(inner_field(builder, "buf")),
         )
     handle_type(
-        e,
+        builder,
         x,
         "jpt",
         "jpt_m",
         "json parser state",
-        [p(f, ty(e)) for f in PLACES_FIELDS],
+        [entry(f, eval_type(builder)) for f in PLACES_FIELDS],
         places,
         [],
         under="rm",
     )
 
 
-def _parser_new_body(e):
+def _parser_new_body(builder):
     """The parser record over the reader's argument `ctx` (moved in), empty buffers and the start registers."""
     d = BODY_MOD
     fields = [
-        p("ctx", e.v("ctx")),
-        p("data", e.call(up(e, e.v("bytes_new"), d), e.tup())),
-        p("stack", e.call(up(e, e.v("bytes_new"), d), e.tup())),
+        entry("ctx", builder.use("ctx")),
+        entry("data", builder.call(lower_times(builder, builder.use("bytes_new"), d), builder.tuple())),
+        entry("stack", builder.call(lower_times(builder, builder.use("bytes_new"), d), builder.tuple())),
     ]
     for name in json.REGISTERS:
-        fields.append(p(name, e.mb.as_(e.n(json.UNREAD if name == "c" else 0), up(e, e.v("i32"), d))))
-    return e.seq(e.ret(e.call(up(e, e.v("prec_new"), BODY_HOST), e.rec(*fields))))
+        fields.append(
+            entry(
+                name,
+                builder.module_builder.as_(
+                    builder.number(json.UNREAD if name == "c" else 0), lower_times(builder, builder.use("i32"), d)
+                ),
+            )
+        )
+    return builder.sequence(
+        builder.return_(builder.call(lower_times(builder, builder.use("prec_new"), BODY_HOST), builder.record(*fields)))
+    )
 
 
-def _parser_next_body(e):
+def _parser_next_body(builder):
     d = BODY_MOD
     ops = [
-        p("int", up(e, e.v("i32"), d)),
-        p("size", up(e, e.v("usize"), d)),
-        p("read", up(e, e.v("read"), BODY_HOST)),
-        p(
+        entry("int", lower_times(builder, builder.use("i32"), d)),
+        entry("size", lower_times(builder, builder.use("usize"), d)),
+        entry("read", lower_times(builder, builder.use("read"), BODY_HOST)),
+        entry(
             "event",
-            e.rec(*[p(kind, up(e, e.v("ev_" + kind), BODY_HOST)) for kind in EVENTS]),
+            builder.record(
+                *[entry(kind, lower_times(builder, builder.use("ev_" + kind), BODY_HOST)) for kind in EVENTS]
+            ),
         ),
-        p("p", e.mb.as_(e.v("p"), up(e, e.v("places"), BODY_HOST))),
+        entry(
+            "p", builder.module_builder.as_(builder.use("p"), lower_times(builder, builder.use("places"), BODY_HOST))
+        ),
     ]
-    return e.seq(e.ret(e.call(up(e, e.fld(e.v("json"), "next"), d), e.rec(*ops))))
+    return builder.sequence(
+        builder.return_(
+            builder.call(lower_times(builder, builder.field(builder.use("json"), "next"), d), builder.record(*ops))
+        )
+    )
 
 
-def _callback_fields(e, label, callback):
+def _callback_fields(builder, label, callback):
     """Statements of a json const function reading its argument's `fields`: `callback` (a lowering wrapper: the reader
     or the sink), `namecv` (a constant string) and `ctx_t` (the type of the callback's argument), all read before any
     failure leaves, so the errors of all are the call's."""
@@ -710,20 +820,28 @@ def _callback_fields(e, label, callback):
 
     def callback_stmts(fail):
         return [
-            e.let(callback + "cv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(callback)), fail)),
-            *const_arg(e, label, e.v(callback + "cv"), "wrapper", callback, fail=fail),
+            builder.let(
+                callback + "cv",
+                tm.unwrap_or(
+                    builder, builder.call_method(builder.use("fields"), "get", builder.string(callback)), fail
+                ),
+            ),
+            *const_argument(builder, label, builder.use(callback + "cv"), "wrapper", callback, fail=fail),
         ]
 
     def name_stmts(fail):
         return [
-            e.let("namecv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("name")), fail)),
-            e.if_only(
-                e.not_(
-                    has_b(
-                        e,
-                        xx(e),
-                        cve_type(e, e.v("namecv")),
-                        e.mb.eval_aspect_string_const(),
+            builder.let(
+                "namecv",
+                tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string("name")), fail),
+            ),
+            builder.if_only(
+                builder.not_(
+                    has_aspect_type(
+                        builder,
+                        xx(builder),
+                        code_value_value_type(builder, builder.use("namecv")),
+                        builder.module_builder.eval_aspect_string_const(),
                     )
                 ),
                 fail(label + ": name must be a constant string"),
@@ -732,182 +850,208 @@ def _callback_fields(e, label, callback):
 
     def ctx_stmts(fail):
         return [
-            e.let("ctxcv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("ctx")), fail)),
-            *const_arg(e, label, e.v("ctxcv"), "type", "ctx_t", fail=fail),
+            builder.let(
+                "ctxcv",
+                tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string("ctx")), fail),
+            ),
+            *const_argument(builder, label, builder.use("ctxcv"), "type", "ctx_t", fail=fail),
         ]
 
     return [
-        tm.gather_let(e, c),
-        tm.part_opt(e, c, callback, tm.bound_type(e, "wrapper"), callback_stmts),
-        tm.part_opt(e, c, "namecv", cve_t(e), name_stmts),
-        tm.part_opt(e, c, "ctx_t", ty(e), ctx_stmts),
-        tm.fail_gathered(e, c, tm.fail_ret(e)),
-        tm.part_value(e, callback),
-        tm.part_value(e, "namecv"),
-        tm.part_value(e, "ctx_t"),
+        tm.gather_let(builder, c),
+        tm.part_option(builder, c, callback, tm.bound_type(builder, "wrapper"), callback_stmts),
+        tm.part_option(builder, c, "namecv", code_value_type(builder), name_stmts),
+        tm.part_option(builder, c, "ctx_t", eval_type(builder), ctx_stmts),
+        tm.fail_gathered(builder, c, tm.fail_return(builder)),
+        tm.part_value(builder, callback),
+        tm.part_value(builder, "namecv"),
+        tm.part_value(builder, "ctx_t"),
     ]
 
 
-def _record_of(e, label, bind, fields):
+def _record_of(builder, label, bind, fields):
     """Host statements binding `bind_<type|ref|mut|new|take>` to record-llvm.atz's owned record over `fields` (pairs
     of a field name and a host expression of its type), made in the caller's context."""
     return tm.macro_types(
-        e,
+        builder,
         label,
-        e.fld(e.v("record"), "type"),
-        e.rec(p("fields", e.rec(*[p(f, e.lower(t_)) for f, t_ in fields]))),
+        builder.field(builder.use("record"), "type"),
+        builder.record(entry("fields", builder.record(*[entry(f, builder.lower(t_)) for f, t_ in fields]))),
         bind,
         ["type", "ref", "mut"],
         ["new", "take"],
     )
 
 
-def _arg_fields(e, label, shape):
+def _arg_fields(builder, label, shape):
     """Host statements binding `fields` to the const function's argument record's fields (`shape` names them in the
     errors)."""
     return [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), label + ": argument has no value")),
+        builder.let("argv", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            return_method(builder, error_code_value(builder, loc(builder), label + ": argument has no value")),
         ),
-        e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
-        e.if_only(
-            e.not_(e.fld(e.v("rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), label + ": argument must be " + shape)),
+        builder.let(
+            "rk",
+            aspect_lookup(
+                builder,
+                xx(builder),
+                code_value_value_type(builder, builder.use("argv")),
+                aspect_interface(builder, "record"),
+            ),
         ),
-        e.let(
+        builder.if_only(
+            builder.not_(builder.field(builder.use("rk"), "is_some")),
+            return_method(builder, error_code_value(builder, loc(builder), label + ": argument must be " + shape)),
+        ),
+        builder.let(
             "fields",
-            bim(
-                e,
-                asp_iface(e, "record"),
+            interface_call(
+                builder,
+                aspect_interface(builder, "record"),
                 "take_fields",
-                e.fld(e.v("rk"), "value"),
-                e.rec(
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("value", cve_value(e, e.v("argv"))),
+                builder.field(builder.use("rk"), "value"),
+                builder.record(
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("value", code_value_value(builder, builder.use("argv"))),
                 ),
             ),
         ),
     ]
 
 
-def _name_of(e, prefix):
+def _name_of(builder, prefix):
     """Host statement binding `name` to `prefix` and the identifier of the constant string `namecv`."""
-    return e.let(
+    return builder.let(
         "name",
-        e.cat(
-            e.s(prefix),
-            ident_of(
-                e,
-                bim(
-                    e,
-                    e.mb.eval_aspect_string_const(),
+        builder.concatenate(
+            builder.string(prefix),
+            identifier_of(
+                builder,
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_aspect_string_const(),
                     "get",
-                    lookup_v(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const()),
-                    cve_value(e, e.v("namecv")),
+                    aspect_of_type(
+                        builder,
+                        xx(builder),
+                        code_value_value_type(builder, builder.use("namecv")),
+                        builder.module_builder.eval_aspect_string_const(),
+                    ),
+                    code_value_value(builder, builder.use("namecv")),
                 ),
             ),
         ),
     )
 
 
-def _parser_const_fn(e, x, tg):
-    _places_type(e, x)
+def _parser_const_fn(builder, x, tg):
+    _places_type(builder, x)
     label = "json.parser"
     parts = [
-        *_arg_fields(e, label, "{name, read, ctx}"),
+        *_arg_fields(builder, label, "{name, read, ctx}"),
         # The reader is called from the next dependency, so it must be a constant callable (a dependency, a function
         # or an import): a lowering wrapper.
-        *_callback_fields(e, label, "read"),
-        _name_of(e, "json_parser_"),
+        *_callback_fields(builder, label, "read"),
+        _name_of(builder, "json_parser_"),
     ]
     for name in EVENT_BASE + ["pv", "void"]:
-        parts.append(e.let(name, e.lower(e.v(name))))
-    tg.null_let(e, parts, 1)
+        parts.append(builder.let(name, builder.lower(builder.use(name))))
+    tg.null_let(builder, parts, 1)
     parts.append(
-        e.let(
+        builder.let(
             "event_t",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("evt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in EVENT_BASE]),
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("evt"), "new")),
+                    builder.record(*[entry(f, builder.use(f)) for f in EVENT_BASE]),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     for kind in EVENTS:
         parts.append(
-            e.let(
+            builder.let(
                 "ev_" + kind,
-                lower_wrap(
-                    e,
-                    e.call(
-                        e.lower(e.fld(e.v("evc"), "new")),
-                        e.rec(p("kind", e.s(kind)), *[p(f, e.v(f)) for f in EVENT_BASE]),
+                lower_wrapper(
+                    builder,
+                    builder.call(
+                        builder.lower(builder.field(builder.use("evc"), "new")),
+                        builder.record(
+                            entry("kind", builder.string(kind)), *[entry(f, builder.use(f)) for f in EVENT_BASE]
+                        ),
                     ),
                 ),
             )
         )
     # The parser: a record owning the reader's argument and the two byte vecs, with the registers.
-    parts.append(e.let("bytes_type", e.lower(e.v("bytes_type"))))
+    parts.append(builder.let("bytes_type", builder.lower(builder.use("bytes_type"))))
     parts += _record_of(
-        e,
+        builder,
         label,
         "prec",
-        [("ctx", e.v("ctx_t")), ("data", e.v("bytes_type")), ("stack", e.v("bytes_type"))]
-        + [(name, e.v("i32")) for name in json.REGISTERS],
+        [("ctx", builder.use("ctx_t")), ("data", builder.use("bytes_type")), ("stack", builder.use("bytes_type"))]
+        + [(name, builder.use("i32")) for name in json.REGISTERS],
     )
     for name in ["bytes_mut", "u8"]:
-        parts.append(e.let(name, e.lower(e.v(name))))
+        parts.append(builder.let(name, builder.lower(builder.use(name))))
     parts.append(
-        e.let(
+        builder.let(
             "buf",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("jbuf"), "new")),
-                    e.rec(p("bm", e.v("bytes_mut")), p("i32", e.v("i32")), p("u8", e.v("u8"))),
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("jbuf"), "new")),
+                    builder.record(
+                        entry("bm", builder.use("bytes_mut")),
+                        entry("i32", builder.use("i32")),
+                        entry("u8", builder.use("u8")),
+                    ),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     parts.append(
-        e.let(
+        builder.let(
             "places",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("jpt"), "new")),
-                    e.rec(p("rm", e.v("prec_mut")), p("bm", e.v("bytes_mut")), p("buf", e.v("buf"))),
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("jpt"), "new")),
+                    builder.record(
+                        entry("rm", builder.use("prec_mut")),
+                        entry("bm", builder.use("bytes_mut")),
+                        entry("buf", builder.use("buf")),
+                    ),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
-    parts.append(e.let("new_t", _fn_t(e, [e.v("ctx_t")], e.v("prec_type"), 1)))
-    parts.append(e.let("next_t", _fn_t(e, [e.v("prec_mut")], e.v("event_t"), 1)))
-    _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _parser_new_body(e))
-    _dep(e, parts, "name", "next", e.v("next_t"), ["p"], _parser_next_body(e))
+    parts.append(builder.let("new_t", _fn_t(builder, [builder.use("ctx_t")], builder.use("prec_type"), 1)))
+    parts.append(builder.let("next_t", _fn_t(builder, [builder.use("prec_mut")], builder.use("event_t"), 1)))
+    _dep(builder, parts, "name", "new", builder.use("new_t"), ["ctx"], _parser_new_body(builder))
+    _dep(builder, parts, "name", "next", builder.use("next_t"), ["p"], _parser_next_body(builder))
     parts.append(
         tm.const_result(
-            e,
-            *[(f, e.v("prec_" + f)) for f in ["type", "ref", "mut"]],
-            ("new", e.v("new")),
-            ("next", e.v("next")),
+            builder,
+            *[(f, builder.use("prec_" + f)) for f in ["type", "ref", "mut"]],
+            ("new", builder.use("new")),
+            ("next", builder.use("next")),
             (
                 "event",
-                [("type", e.v("event_t"))] + [(kind, e.v("ev_" + kind)) for kind in EVENTS],
+                [("type", builder.use("event_t"))] + [(kind, builder.use("ev_" + kind)) for kind in EVENTS],
             ),
         )
     )
-    const_fn(
-        e,
+    const_function(
+        builder,
         x,
         "parser_b",
         label,
-        body(e, *parts),
+        body(builder, *parts),
         result=owner_result(
             ("new", "wrapper"),
             ("next", "wrapper"),
@@ -923,117 +1067,150 @@ def _parser_const_fn(e, x, tg):
 # ---- the writer ----
 
 
-def _writer_piece_body(e, piece):
+def _writer_piece_body(builder, piece):
     d = BODY_MOD
     if piece == "clear":
-        return e.mb.set(e.fld(e.v("w"), "pending"), e.mb.as_(e.n(0), up(e, e.v("i32"), d)))
+        return builder.module_builder.set(
+            builder.field(builder.use("w"), "pending"),
+            builder.module_builder.as_(builder.number(0), lower_times(builder, builder.use("i32"), d)),
+        )
     ops = [
-        p("write", up(e, e.v("write"), BODY_HOST)),
-        p("w", e.v("w")),
+        entry("write", lower_times(builder, builder.use("write"), BODY_HOST)),
+        entry("w", builder.use("w")),
     ]
     params = WRITER_PIECES[piece]
     if piece != "bool" and params:
-        ops.append(p("int", up(e, e.v("i32"), d)))
+        ops.append(entry("int", lower_times(builder, builder.use("i32"), d)))
     if params == ["s"]:
-        ops.append(p("size", up(e, e.v("usize"), d)))
+        ops.append(entry("size", lower_times(builder, builder.use("usize"), d)))
     if params == ["v"]:
-        ops.append(p("value", e.v("v")))
+        ops.append(entry("value", builder.use("v")))
     if params != ["s"]:
-        return e.call(up(e, e.fld(e.v("json"), "write_" + piece), d), e.rec(*ops))
+        return builder.call(
+            lower_times(builder, builder.field(builder.use("json"), "write_" + piece), d), builder.record(*ops)
+        )
     # The view is bound first: json.atz splices `s` wherever it touches the bytes, so it must carry no code.
-    ops.append(p("s", e.v("sv")))
-    call = e.call(up(e, e.fld(e.v("json"), "write_" + piece), d), e.rec(*ops))
-    return e.seq(
-        e.let(
+    ops.append(entry("s", builder.use("sv")))
+    call = builder.call(
+        lower_times(builder, builder.field(builder.use("json"), "write_" + piece), d), builder.record(*ops)
+    )
+    return builder.sequence(
+        builder.let(
             "sv",
-            e.mb.as_(
-                e.mb.as_(e.tup(e.fld(e.v("s"), "data"), e.fld(e.v("s"), "len")), up(e, e.v("pt2"), d)),
-                up(e, e.v("view"), BODY_HOST),
+            builder.module_builder.as_(
+                builder.module_builder.as_(
+                    builder.tuple(builder.field(builder.use("s"), "data"), builder.field(builder.use("s"), "len")),
+                    lower_times(builder, builder.use("pt2"), d),
+                ),
+                lower_times(builder, builder.use("view"), BODY_HOST),
             ),
         ),
         call,
     )
 
 
-def _writer_new_body(e):
+def _writer_new_body(builder):
     """The writer record over the sink's argument `ctx` (moved in), no comma due."""
-    return e.seq(
-        e.ret(
-            e.call(
-                up(e, e.v("wrec_new"), BODY_HOST),
-                e.rec(p("ctx", e.v("ctx")), p("pending", e.mb.as_(e.n(0), up(e, e.v("i32"), BODY_MOD)))),
+    return builder.sequence(
+        builder.return_(
+            builder.call(
+                lower_times(builder, builder.use("wrec_new"), BODY_HOST),
+                builder.record(
+                    entry("ctx", builder.use("ctx")),
+                    entry(
+                        "pending",
+                        builder.module_builder.as_(
+                            builder.number(0), lower_times(builder, builder.use("i32"), BODY_MOD)
+                        ),
+                    ),
+                ),
             )
         )
     )
 
 
-def _writer_const_fn(e, x, tg):
+def _writer_const_fn(builder, x, tg):
     label = "json.writer"
     parts = [
-        *_arg_fields(e, label, "{name, write, ctx}"),
-        *_callback_fields(e, label, "write"),
-        _name_of(e, "json_writer_"),
+        *_arg_fields(builder, label, "{name, write, ctx}"),
+        *_callback_fields(builder, label, "write"),
+        _name_of(builder, "json_writer_"),
     ]
     for name in ["pv", "pu8", "i32", "bool", "void", "pt2", "slice_t"]:
-        parts.append(e.let(name, e.lower(e.v(name))))
+        parts.append(builder.let(name, builder.lower(builder.use(name))))
     # The writer: a record owning the sink's argument, with the comma state.
-    parts += _record_of(e, label, "wrec", [("ctx", e.v("ctx_t")), ("pending", e.v("i32"))])
+    parts += _record_of(builder, label, "wrec", [("ctx", builder.use("ctx_t")), ("pending", builder.use("i32"))])
     parts.append(
-        e.let(
+        builder.let(
             "view",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("jview"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in VIEW_FIELDS]),
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("jview"), "new")),
+                    builder.record(*[entry(f, builder.use(f)) for f in VIEW_FIELDS]),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     piece_t = {
         0: [],
-        "v": [e.v("i32")],
-        "b": [e.v("bool")],
-        "s": [e.v("slice_t")],
+        "v": [builder.use("i32")],
+        "b": [builder.use("bool")],
+        "s": [builder.use("slice_t")],
     }
-    _dep(e, parts, "name", "new", _fn_t(e, [e.v("ctx_t")], e.v("wrec_type"), 1), ["ctx"], _writer_new_body(e))
+    _dep(
+        builder,
+        parts,
+        "name",
+        "new",
+        _fn_t(builder, [builder.use("ctx_t")], builder.use("wrec_type"), 1),
+        ["ctx"],
+        _writer_new_body(builder),
+    )
     # the sink's argument back out of the writer, consuming it (record-llvm.atz's `take`)
     _dep(
-        e,
+        builder,
         parts,
         "name",
         "into",
-        _fn_t(e, [e.v("wrec_type")], e.v("ctx_t"), 1),
+        _fn_t(builder, [builder.use("wrec_type")], builder.use("ctx_t"), 1),
         ["w"],
-        e.seq(e.ret(e.call(up(e, e.v("wrec_take"), BODY_HOST), e.tup(e.v("w"), e.s("ctx"))))),
+        builder.sequence(
+            builder.return_(
+                builder.call(
+                    lower_times(builder, builder.use("wrec_take"), BODY_HOST),
+                    builder.tuple(builder.use("w"), builder.string("ctx")),
+                )
+            )
+        ),
     )
     for piece in WRITER_METHODS:
         params = WRITER_PIECES.get(piece, [])
         kind = "b" if piece == "bool" else (params[0] if params else 0)
         _dep(
-            e,
+            builder,
             parts,
             "name",
             piece,
-            _fn_t(e, [e.v("wrec_mut")] + piece_t[kind], e.v("void"), 1),
+            _fn_t(builder, [builder.use("wrec_mut")] + piece_t[kind], builder.use("void"), 1),
             ["w"] + params,
-            _writer_piece_body(e, piece),
+            _writer_piece_body(builder, piece),
         )
     parts.append(
         tm.const_result(
-            e,
-            *[(f, e.v("wrec_" + f)) for f in ["type", "ref", "mut"]],
-            ("new", e.v("new")),
-            ("into", e.v("into")),
-            *[(m, e.v(m)) for m in WRITER_METHODS],
+            builder,
+            *[(f, builder.use("wrec_" + f)) for f in ["type", "ref", "mut"]],
+            ("new", builder.use("new")),
+            ("into", builder.use("into")),
+            *[(m, builder.use(m)) for m in WRITER_METHODS],
         )
     )
-    const_fn(
-        e,
+    const_function(
+        builder,
         x,
         "writer_b",
         label,
-        body(e, *parts),
+        body(builder, *parts),
         result=owner_result(("new", "wrapper"), ("into", "wrapper"), *[(m, "wrapper") for m in WRITER_METHODS]),
         arg=("rec", [("name", "str"), ("write", "wrapper"), ("ctx", "type")]),
     )
@@ -1060,93 +1237,131 @@ INNER_EXPORTS = [
 ]
 
 
-def _readers(e, x):
+def _readers(builder, x):
     """The slice reader's state (a record) and the slice reader and vec sink dependencies (their bodies see the
     module one up)."""
     d = 1
 
     def dep(name, fn_t, params, fbody):
-        lib_func_dep(e, x, "lib", name, params, e.v(fn_t), fbody)
+        library_function_dependency(builder, x, "lib", name, params, builder.use(fn_t), fbody)
 
     # the slice reader's state: the bytes' pointer, their length and the position read up to
     x.append(
-        e.let(
+        builder.let(
             "src",
-            e.call(
-                e.fld(e.v("record"), "type"),
-                e.rec(p("fields", e.rec(p("data", e.v("pu8")), p("len", e.v("usize")), p("pos", e.v("usize"))))),
+            builder.call(
+                builder.field(builder.use("record"), "type"),
+                builder.record(
+                    entry(
+                        "fields",
+                        builder.record(
+                            entry("data", builder.use("pu8")),
+                            entry("len", builder.use("usize")),
+                            entry("pos", builder.use("usize")),
+                        ),
+                    )
+                ),
             ),
         )
     )
     for f in ["type", "mut", "new"]:
-        x.append(e.let("src_" + f, e.fld(e.v("src"), f)))
-    x.append(e.let("sr_read_t", _fn_t(e, [e.v("src_mut")], e.v("i32"), 0)))
-    x.append(e.let("vw_write_t", _fn_t(e, [e.v("bytes_mut"), e.v("i32")], e.v("void"), 0)))
+        x.append(builder.let("src_" + f, builder.field(builder.use("src"), f)))
+    x.append(builder.let("sr_read_t", _fn_t(builder, [builder.use("src_mut")], builder.use("i32"), 0)))
+    x.append(
+        builder.let(
+            "vw_write_t", _fn_t(builder, [builder.use("bytes_mut"), builder.use("i32")], builder.use("void"), 0)
+        )
+    )
     dep(
         "json_slice_reader_read",
         "sr_read_t",
         ["r"],
-        e.seq(
-            e.let("b", e.mb.as_(e.n(-1), up(e, e.v("i32"), d))),
-            e.if_only(
-                e.mb.operator_lt(e.fld(e.v("r"), "pos"), e.fld(e.v("r"), "len")),
-                e.seq(
-                    e.mb.set(
-                        e.v("b"),
-                        e.mb.as_(
-                            tm.ptr_at(e, e.fld(e.v("r"), "data"), e.fld(e.v("r"), "pos")),
-                            up(e, e.v("i32"), d),
+        builder.sequence(
+            builder.let(
+                "b", builder.module_builder.as_(builder.number(-1), lower_times(builder, builder.use("i32"), d))
+            ),
+            builder.if_only(
+                builder.module_builder.operator_lt(
+                    builder.field(builder.use("r"), "pos"), builder.field(builder.use("r"), "len")
+                ),
+                builder.sequence(
+                    builder.module_builder.set(
+                        builder.use("b"),
+                        builder.module_builder.as_(
+                            tm.pointer_at(
+                                builder, builder.field(builder.use("r"), "data"), builder.field(builder.use("r"), "pos")
+                            ),
+                            lower_times(builder, builder.use("i32"), d),
                         ),
                     ),
-                    e.mb.set(e.fld(e.v("r"), "pos"), e.mb.operator_add(e.fld(e.v("r"), "pos"), e.n(1))),
+                    builder.module_builder.set(
+                        builder.field(builder.use("r"), "pos"),
+                        builder.module_builder.operator_add(builder.field(builder.use("r"), "pos"), builder.number(1)),
+                    ),
                 ),
             ),
-            e.ret(e.v("b")),
+            builder.return_(builder.use("b")),
         ),
     )
     dep(
         "json_vec_writer_write",
         "vw_write_t",
         ["v", "b"],
-        e.call(e.fld(e.v("v"), "push"), e.call(e.fld(e.v("b"), "wrap"), up(e, e.v("u8"), d))),
+        builder.call(
+            builder.field(builder.use("v"), "push"),
+            builder.call(builder.field(builder.use("b"), "wrap"), lower_times(builder, builder.use("u8"), d)),
+        ),
     )
 
 
-def _over_bytes(e, x):
+def _over_bytes(builder, x):
     """In the outer module (the inner one's exports bound): the parser over the slice reader with its lifetime function
     over a byte vec's shared borrow, and the writer into a byte vec."""
     x.append(
-        e.let(
+        builder.let(
             "bp",
-            e.call(
-                e.v("parser"),
-                e.rec(p("name", e.s("bytes")), p("read", e.v("json_slice_reader_read")), p("ctx", e.v("src_type"))),
+            builder.call(
+                builder.use("parser"),
+                builder.record(
+                    entry("name", builder.string("bytes")),
+                    entry("read", builder.use("json_slice_reader_read")),
+                    entry("ctx", builder.use("src_type")),
+                ),
             ),
         )
     )
     for f in ["type", "new"]:
-        x.append(e.let("bp_" + f, e.fld(e.v("bp"), f)))
+        x.append(builder.let("bp_" + f, builder.field(builder.use("bp"), f)))
     # the parser over a byte vec's shared borrow: the result holds the loan, so the vec outlives the parser and stays
     # unchanged while it reads
     x.extend(
         lifetime_func_deps(
-            e,
-            e.v("lib"),
-            e.v("lifetimes"),
+            builder,
+            builder.use("lib"),
+            builder.use("lifetimes"),
             "json_bytes_parser_of",
             ["text"],
             ["bytes_ref"],
             "bp_type",
-            e.seq(
-                e.ret(
-                    e.call(
-                        e.lower(e.v("bp_new")),
-                        e.call(
-                            e.lower(e.v("src_new")),
-                            e.rec(
-                                p("data", e.fld(e.call(e.fld(e.v("text"), "slice"), e.tup()), "data")),
-                                p("len", e.fld(e.v("text"), "len")),
-                                p("pos", e.mb.as_(e.n(0), e.lower(e.v("usize")))),
+            builder.sequence(
+                builder.return_(
+                    builder.call(
+                        builder.lower(builder.use("bp_new")),
+                        builder.call(
+                            builder.lower(builder.use("src_new")),
+                            builder.record(
+                                entry(
+                                    "data",
+                                    builder.field(
+                                        builder.call(builder.field(builder.use("text"), "slice"), builder.tuple()),
+                                        "data",
+                                    ),
+                                ),
+                                entry("len", builder.field(builder.use("text"), "len")),
+                                entry(
+                                    "pos",
+                                    builder.module_builder.as_(builder.number(0), builder.lower(builder.use("usize"))),
+                                ),
                             ),
                         ),
                     )
@@ -1155,75 +1370,93 @@ def _over_bytes(e, x):
         )
     )
     x.append(
-        e.let(
+        builder.let(
             "bytes_parser",
-            e.rec(
-                *[p(f, e.fld(e.v("bp"), f)) for f in ["type", "ref", "mut", "next", "event"]],
-                p("new", e.v("json_bytes_parser_of")),
+            builder.record(
+                *[entry(f, builder.field(builder.use("bp"), f)) for f in ["type", "ref", "mut", "next", "event"]],
+                entry("new", builder.use("json_bytes_parser_of")),
             ),
         )
     )
     x.append(
-        e.let(
+        builder.let(
             "vec_writer",
-            e.call(
-                e.v("writer"),
-                e.rec(p("name", e.s("vec")), p("write", e.v("json_vec_writer_write")), p("ctx", e.v("bytes_type"))),
+            builder.call(
+                builder.use("writer"),
+                builder.record(
+                    entry("name", builder.string("vec")),
+                    entry("write", builder.use("json_vec_writer_write")),
+                    entry("ctx", builder.use("bytes_type")),
+                ),
             ),
         )
     )
 
 
-def module(e):
+def module(builder):
     tg = _Target()
     x = []
-    tg.imports(e, x)
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("json", e.import_local("json", json.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
+    tg.imports(builder, x)
+    x.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE)))
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x.append(builder.let("json", builder.import_local("json", json.FILE)))
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
     for prim in ["i32", "usize", "u8", "void", "unit"]:
-        x.append(e.let(prim, e.fld(e.v("lib"), prim)))
-    x.append(e.let("bool", e.fld(e.v("lib"), "i1")))
-    x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    x.append(e.let("pu8", e.call(e.fld(e.v("lib"), "ptr"), e.v("u8"))))
-    x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
+        x.append(builder.let(prim, builder.field(builder.use("lib"), prim)))
+    x.append(builder.let("bool", builder.field(builder.use("lib"), "i1")))
+    x.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    x.append(builder.let("pu8", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("u8"))))
+    x.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
     x.append(
-        e.let(
+        builder.let(
             "pt",
-            e.call(
-                e.fld(e.v("lib"), "tuple"),
-                e.tup(e.v("i32"), e.v("pu8"), e.v("usize"), e.v("i32")),
+            builder.call(
+                builder.field(builder.use("lib"), "tuple"),
+                builder.tuple(builder.use("i32"), builder.use("pu8"), builder.use("usize"), builder.use("i32")),
             ),
         )
     )
-    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("usize")))))
-    x.append(e.let("read_t", _fn_t(e, [e.v("pv")], e.v("i32"), 0)))
-    x.append(e.let("write_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 0)))
-    x.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v("u8"))))
+    x.append(
+        builder.let(
+            "pt2",
+            builder.call(
+                builder.field(builder.use("lib"), "tuple"), builder.tuple(builder.use("pu8"), builder.use("usize"))
+            ),
+        )
+    )
+    x.append(builder.let("read_t", _fn_t(builder, [builder.use("pv")], builder.use("i32"), 0)))
+    x.append(builder.let("write_t", _fn_t(builder, [builder.use("pv"), builder.use("i32")], builder.use("void"), 0)))
+    x.append(builder.let("bytes", builder.call(builder.field(builder.use("vec"), "type"), builder.use("u8"))))
     for f in ["type", "ref", "mut", "new"]:
-        x.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
-    x.append(e.let("slice_r", e.call(e.fld(e.v("slice"), "type"), e.v("u8"))))
-    x.append(e.let("slice_t", e.fld(e.v("slice_r"), "type")))
-    x.append(e.let("slice_of", e.fld(e.v("slice_r"), "of")))
-    _event_objs(e, x, tg)
-    _buffer_types(e, x)
-    _parser_const_fn(e, x, tg)
-    _writer_const_fn(e, x, tg)
-    x.append(e.finish(e.v("d")))
-    _readers(e, x)
-    x.append(e.let("parser", e.fld(e.v("parser_b"), "func")))
-    x.append(e.let("writer", e.fld(e.v("writer_b"), "func")))
-    x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in INNER_EXPORTS])))
+        x.append(builder.let("bytes_" + f, builder.field(builder.use("bytes"), f)))
+    x.append(builder.let("slice_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use("u8"))))
+    x.append(builder.let("slice_t", builder.field(builder.use("slice_r"), "type")))
+    x.append(builder.let("slice_of", builder.field(builder.use("slice_r"), "of")))
+    _event_objs(builder, x, tg)
+    _buffer_types(builder, x)
+    _parser_const_fn(builder, x, tg)
+    _writer_const_fn(builder, x, tg)
+    x.append(builder.finish(builder.use("d")))
+    _readers(builder, x)
+    x.append(builder.let("parser", builder.field(builder.use("parser_b"), "func")))
+    x.append(builder.let("writer", builder.field(builder.use("writer_b"), "func")))
+    x.append(builder.return_(builder.record(*[entry(n, builder.use(n)) for n in INNER_EXPORTS])))
     # The const functions are called on the module's own readers and sinks one stage later, as an importer would.
-    x2 = [e.let("k1", e.lower(e.mb.seq(x)))]
+    x2 = [builder.let("k1", builder.lower(builder.module_builder.sequence(x)))]
     for n in INNER_EXPORTS:
-        x2.append(e.let(n, e.fld(e.v("k1"), n)))
-    _over_bytes(e, x2)
+        x2.append(builder.let(n, builder.field(builder.use("k1"), n)))
+    _over_bytes(builder, x2)
     # every dependency the module's own parsers and writers made compiles (llvm.atz's `deps_check`)
-    x2.append(e.call(e.fld(e.v("lib"), "deps_check"), e.tup()))
+    x2.append(builder.call(builder.field(builder.use("lib"), "deps_check"), builder.tuple()))
     x2.append(
-        e.ret(e.rec(*[p(n, e.v(n)) for n in ["parser", "writer", "read_t", "write_t", "bytes_parser", "vec_writer"]]))
+        builder.return_(
+            builder.record(
+                *[
+                    entry(n, builder.use(n))
+                    for n in ["parser", "writer", "read_t", "write_t", "bytes_parser", "vec_writer"]
+                ]
+            )
+        )
     )
     return x2

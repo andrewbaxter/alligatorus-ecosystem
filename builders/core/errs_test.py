@@ -9,61 +9,77 @@ The err module throws, from its top level, a collector holding a failure, which 
 ERR_THROW = "err_throw"
 
 
-def _box(e):
-    return e.mb.types_int_box()
+def _box(builder):
+    return builder.module_builder.types_int_box()
 
 
-def _collector(e):
-    return e.call(e.fld(e.v("errs"), "collector"), e.tup())
+def _collector(builder):
+    return builder.call(builder.field(builder.use("errs"), "collector"), builder.tuple())
 
 
-def _add(e, c, res):
-    return e.call(e.fld(e.v("errs"), "add"), e.tup(e.v(c), res))
+def _add(builder, c, res):
+    return builder.call(builder.field(builder.use("errs"), "add"), builder.tuple(builder.use(c), res))
 
 
-def _expect_len(e, c, count):
-    return e.if_only(
-        e.not_(e.eq(e.fld(e.v(c), "len"), e.int_of(count))),
-        e.mb.panic(e.s("errs-test: expected " + str(count) + " errors in " + c)),
+def _expect_len(builder, c, count):
+    return builder.if_only(
+        builder.not_(builder.equal(builder.field(builder.use(c), "len"), builder.int_of(count))),
+        builder.module_builder.panic(builder.string("errs-test: expected " + str(count) + " errors in " + c)),
     )
 
 
-def module(e, mode=None):
+def module(builder, mode=None):
     x = [
-        e.let("errs", e.import_local("errs", "errs.atz")),
-        e.let("l", e.call(e.eval_builtin("expr_loc"), e.stage(e.n(0)))),
+        builder.let("errs", builder.import_local("errs", "errs.atz")),
+        builder.let("l", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.number(0)))),
     ]
 
     def err(message):
-        return e.eresult_err(_box(e), e.v("l"), e.s(message))
+        return builder.eresult_error(_box(builder), builder.use("l"), builder.string(message))
 
     def ok(value):
-        return e.eresult_ok(_box(e), e.mb.as_(e.mb.as_(e.n(value), e.mb.types_int()), _box(e)))
+        return builder.eresult_ok(
+            _box(builder),
+            builder.module_builder.as_(
+                builder.module_builder.as_(builder.number(value), builder.module_builder.types_int()), _box(builder)
+            ),
+        )
 
     if mode == ERR_THROW:
         # Module-level code throws the collected errors: its top level declares them.
         x += [
-            e.let("c", _collector(e)),
-            _add(e, "c", err("seven")),
-            e.if_only(e.not_(e.eq(e.fld(e.v("c"), "len"), e.int_of(0))), e.mb.throw_(e.v("c"))),
+            builder.let("c", _collector(builder)),
+            _add(builder, "c", err("seven")),
+            builder.if_only(
+                builder.not_(builder.equal(builder.field(builder.use("c"), "len"), builder.int_of(0))),
+                builder.module_builder.throw_(builder.use("c")),
+            ),
         ]
         return x
     assert mode is None, mode
     x += [
-        e.let("c1", _collector(e)),
-        _add(e, "c1", err("one")),
-        _add(e, "c1", ok(3)),
-        _add(e, "c1", err("two")),
-        _expect_len(e, "c1", 2),
-        e.let("c2", _collector(e)),
-        e.let("many", e.list_new(e.mb.builtin("types", "expr_err"))),
+        builder.let("c1", _collector(builder)),
+        _add(builder, "c1", err("one")),
+        _add(builder, "c1", ok(3)),
+        _add(builder, "c1", err("two")),
+        _expect_len(builder, "c1", 2),
+        builder.let("c2", _collector(builder)),
+        builder.let("many", builder.list_new(builder.module_builder.builtin("types", "expr_err"))),
         *[
-            e.match_er(err(m), "__x", e.seq(), e.foreach(e.v("__x"), "__e", e.push(e.v("many"), e.v("__e"))))
+            builder.match_eresult(
+                err(m),
+                "__x",
+                builder.sequence(),
+                builder.foreach(builder.use("__x"), "__e", builder.push(builder.use("many"), builder.use("__e"))),
+            )
             for m in ("three", "four")
         ],
-        _add(e, "c2", e.eresult_errs(_box(e), e.v("many"))),
-        e.let("rs", e.list_new(e.call(e.mb.types_eresult(), _box(e)), err("five"), ok(1))),
-        e.foreach(e.v("rs"), "r", _add(e, "c2", e.v("r"))),
-        _expect_len(e, "c2", 3),
+        _add(builder, "c2", builder.eresult_errors(_box(builder), builder.use("many"))),
+        builder.let(
+            "rs",
+            builder.list_new(builder.call(builder.module_builder.types_eresult(), _box(builder)), err("five"), ok(1)),
+        ),
+        builder.foreach(builder.use("rs"), "r", _add(builder, "c2", builder.use("r"))),
+        _expect_len(builder, "c2", 3),
     ]
     return x

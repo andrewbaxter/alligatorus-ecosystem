@@ -11,7 +11,7 @@ The module giving `system_report` is the platform's now area:
 - js: a node app (jiff-js.atz) writing it with `process.stdout.write`."""
 
 from .. import target_mb as tm
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..registry import TRIPLE_LINUX, TRIPLE_WASI
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import kit_native
@@ -20,78 +20,124 @@ from . import kit_native
 NOW_FILES = {TRIPLE_LINUX: "jiff-now-linux.atz", TRIPLE_WASI: "jiff-now-wasi.atz"}
 
 
-def _native(e, now_file):
+def _native(builder, now_file):
     lib = kit_native.LIB
-    v = e.v
+    v = builder.use
 
     def lo(name):
-        return e.lower(v(name))
+        return builder.lower(v(name))
 
     def jl(name):
-        return e.lower(e.fld(v("jiff"), name))
+        return builder.lower(builder.field(v("jiff"), name))
 
     def t(name):
-        return e.lower(e.fld(v("lib"), name))
+        return builder.lower(builder.field(v("lib"), name))
 
-    setup = [e.let("lib", e.import_local("lib", lib)), e.let("m", e.call(e.fld(v("lib"), "new"), e.tup()))]
-    entry_t = e.call(e.fld(v("lib"), "fn"), e.rec(p("params", e.tup()), p("ret", e.fld(v("lib"), "i32"))))
-    setup.append(e.let("entry_t", entry_t))
-    setup.append(e.let("t_pv", e.call(e.fld(v("lib"), "ptr"), e.fld(v("lib"), "void"))))
-    setup.append(e.ret(e.rec(*[p(n, v(n)) for n in ["lib", "m", "entry_t", "t_pv"]])))
-    # the target is the setup level's (one instance: the module `m` is made by it)
-    x = [e.let("k", e.lower(e.mb.seq(setup)))]
-    x.append(e.let("jiff", e.import_local("jiff", kit_native.FILE)))
-    x.append(e.let("now", e.import_local("now", now_file)))
-    for n in ["lib", "m", "entry_t", "t_pv"]:
-        x.append(e.let(n, e.fld(v("k"), n)))
-    report = [
-        e.let("out", e.call(jl("bytes_new"), e.tup())),
-        e.call(e.lower(e.fld(v("now"), "system_report")), e.mb.as_(v("out"), jl("bytes_mut"))),
+    setup = [
+        builder.let("lib", builder.import_local("lib", lib)),
+        builder.let("m", builder.call(builder.field(v("lib"), "new"), builder.tuple())),
     ]
-    data = e.fld(e.call_m(v("out"), "slice", e.tup()), "data")
-    x.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    written = e.call(
-        e.lower(e.fld(v("c"), "write")),
-        e.tup(
-            e.mb.as_(e.n(1), t("i32")),
-            tm.conv(e, t("ptr_cast"), data, lo("t_pv")),
-            e.fld(v("out"), "len"),
+    entry_t = builder.call(
+        builder.field(v("lib"), "fn"),
+        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(v("lib"), "i32"))),
+    )
+    setup.append(builder.let("entry_t", entry_t))
+    setup.append(builder.let("t_pv", builder.call(builder.field(v("lib"), "ptr"), builder.field(v("lib"), "void"))))
+    setup.append(builder.return_(builder.record(*[entry(n, v(n)) for n in ["lib", "m", "entry_t", "t_pv"]])))
+    # the target is the setup level's (one instance: the module `m` is made by it)
+    x = [builder.let("k", builder.lower(builder.module_builder.sequence(setup)))]
+    x.append(builder.let("jiff", builder.import_local("jiff", kit_native.FILE)))
+    x.append(builder.let("now", builder.import_local("now", now_file)))
+    for n in ["lib", "m", "entry_t", "t_pv"]:
+        x.append(builder.let(n, builder.field(v("k"), n)))
+    report = [
+        builder.let("out", builder.call(jl("bytes_new"), builder.tuple())),
+        builder.call(
+            builder.lower(builder.field(v("now"), "system_report")),
+            builder.module_builder.as_(v("out"), jl("bytes_mut")),
+        ),
+    ]
+    data = builder.field(builder.call_method(v("out"), "slice", builder.tuple()), "data")
+    x.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    written = builder.call(
+        builder.lower(builder.field(v("c"), "write")),
+        builder.tuple(
+            builder.module_builder.as_(builder.number(1), t("i32")),
+            tm.convert(builder, t("ptr_cast"), data, lo("t_pv")),
+            builder.field(v("out"), "len"),
         ),
     )
-    stmts = [e.ret(e.mb.labeled("main", e.seq(*report, written, e.mb.return_to("main", e.mb.as_(e.n(0), t("i32"))))))]
-    x.append(platform_let(e))
+    stmts = [
+        builder.return_(
+            builder.module_builder.labeled(
+                "main",
+                builder.sequence(
+                    *report,
+                    written,
+                    builder.module_builder.return_to("main", builder.module_builder.as_(builder.number(0), t("i32")))
+                ),
+            )
+        )
+    ]
+    x.append(platform_let(builder))
     x.append(
-        e.call(
-            e.fld(e.v("platform"), "main_fn"),
-            e.rec(
-                p("mod", v("m")),
-                p("params", e.tup()),
-                p("ty", v("entry_t")),
-                p("body", e.stage(e.seq(*stmts))),
+        builder.call(
+            builder.field(builder.use("platform"), "main_fn"),
+            builder.record(
+                entry("mod", v("m")),
+                entry("params", builder.tuple()),
+                entry("ty", v("entry_t")),
+                entry("body", builder.stage(builder.sequence(*stmts))),
             ),
         )
     )
-    x.append(root_mode_finish(APP, e, e.v("platform"), v("m")))
+    x.append(root_mode_finish(APP, builder, builder.use("platform"), v("m")))
     return x
 
 
-def _js(e, now_file):
-    v = e.v
-    js = lambda name: e.fld(v("js"), name)  # noqa: E731
-    x = [e.let("js", e.import_local("js", "js-es2020.atz")), e.let("jiff", e.import_local("jiff", now_file))]
-    x.append(e.let("m", e.call(js("new"), e.tup())))
-    write_t = e.call(js("fn"), e.rec(p("params", e.tup(js("string"))), p("ret", js("void"))))
-    x.append(e.let("write", e.call(js("global_fn"), e.rec(p("name", e.s("process.stdout.write")), p("ty", write_t)))))
-    body = e.call(e.lower(v("write")), e.call(e.lower(e.fld(v("jiff"), "system_report")), e.tup()))
-    x.append(tm.module_must(e, e.call_m(v("m"), "run", e.stage(e.seq(body)))))
-    x.append(e.let("out", tm.module_must(e, e.call_m(v("m"), "render", e.rec(p("frames", e.s("frames.json")))))))
+def _js(builder, now_file):
+    v = builder.use
+    js = lambda name: builder.field(v("js"), name)  # noqa: E731
+    x = [
+        builder.let("js", builder.import_local("js", "js-es2020.atz")),
+        builder.let("jiff", builder.import_local("jiff", now_file)),
+    ]
+    x.append(builder.let("m", builder.call(js("new"), builder.tuple())))
+    write_t = builder.call(
+        js("fn"), builder.record(entry("params", builder.tuple(js("string"))), entry("ret", js("void")))
+    )
     x.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("app"),
-                e.rec(
-                    p("executor", e.opt_some(e.mb.types_string(), e.s("node"))),
-                    p("bytes", e.call(e.mb.eval_str_utf8(), e.fld(v("out"), "js"))),
+        builder.let(
+            "write",
+            builder.call(
+                js("global_fn"),
+                builder.record(entry("name", builder.string("process.stdout.write")), entry("ty", write_t)),
+            ),
+        )
+    )
+    body = builder.call(
+        builder.lower(v("write")),
+        builder.call(builder.lower(builder.field(v("jiff"), "system_report")), builder.tuple()),
+    )
+    x.append(tm.module_must(builder, builder.call_method(v("m"), "run", builder.stage(builder.sequence(body)))))
+    x.append(
+        builder.let(
+            "out",
+            tm.module_must(
+                builder,
+                builder.call_method(v("m"), "render", builder.record(entry("frames", builder.string("frames.json")))),
+            ),
+        )
+    )
+    x.append(
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("app"),
+                builder.record(
+                    entry(
+                        "executor", builder.option_some(builder.module_builder.types_string(), builder.string("node"))
+                    ),
+                    entry("bytes", builder.call(builder.module_builder.eval_str_utf8(), builder.field(v("out"), "js"))),
                 ),
             )
         )
@@ -99,7 +145,7 @@ def _js(e, now_file):
     return x
 
 
-def module(e, kit):
+def module(builder, kit):
     if kit == "js":
-        return _js(e, "jiff-js.atz")
-    return _native(e, NOW_FILES[e.triple])
+        return _js(builder, "jiff-js.atz")
+    return _native(builder, NOW_FILES[builder.triple])

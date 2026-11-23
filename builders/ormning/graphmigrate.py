@@ -16,13 +16,13 @@ supplies the node operations as functions of its set:
 - `node_ordering((new, ops))` -> list(tup(int, int)): extra op ordering edges, when `ordering` is set.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from .common import contains
 
 
 def declare(L, ordering=False):
     """Records, unions and objects of the algorithm, then the `migrate_graph((ctx, prev, version))` function."""
-    e = L.e
+    builder = L.builder
     L.record("gentry", [("key", "str"), ("deps", ("list", "str")), ("body", "node")])
     L.enum("cmp", ["do_nothing", "recreate", "update"])
     L.record("op_update", [("new", "node"), ("old", "node")])
@@ -39,10 +39,10 @@ def declare(L, ordering=False):
         lambda: [
             L.ifel(
                 L.lt(L.inner("len"), L.len_(L.inner("items"))),
-                [L.lset(L.inner("items"), L.inner("len"), e.v("arg"))],
-                [L.push(L.inner("items"), e.v("arg"))],
+                [L.lset(L.inner("items"), L.inner("len"), builder.use("arg"))],
+                [L.push(L.inner("items"), builder.use("arg"))],
             ),
-            e.mb.set(L.inner("len"), L.add(L.inner("len"), L.int_(1))),
+            builder.module_builder.set(L.inner("len"), L.add(L.inner("len"), L.int_(1))),
         ],
     )
     L.method(
@@ -51,7 +51,7 @@ def declare(L, ordering=False):
         "()",
         "int",
         lambda: [
-            e.mb.set(L.inner("len"), L.sub(L.inner("len"), L.int_(1))),
+            builder.module_builder.set(L.inner("len"), L.sub(L.inner("len"), L.int_(1))),
             L.ret(L.get(L.inner("items"), L.inner("len"))),
         ],
     )
@@ -60,7 +60,7 @@ def declare(L, ordering=False):
         "istack_new",
         "()",
         "istack",
-        lambda: [L.ret(L.new("istack", p("items", L.new_list("int")), p("len", L.int_(0))))],
+        lambda: [L.ret(L.new("istack", entry("items", L.new_list("int")), entry("len", L.int_(0))))],
     )
 
     # The crate's TopoWalker: visits each node once every node pointing to it has been visited.
@@ -79,13 +79,13 @@ def declare(L, ordering=False):
         ("list", ("list", "int")),
         None,
         lambda: [
-            e.let("source", L.m(L.inner("stack"), "pop")),
+            builder.let("source", L.m(L.inner("stack"), "pop")),
             L.each(
-                L.get(e.v("arg"), e.v("source")),
+                L.get(builder.use("arg"), builder.use("source")),
                 "dest",
-                e.let("c", L.sub(L.get(L.inner("dep_counts"), e.v("dest")), L.int_(1))),
-                L.lset(L.inner("dep_counts"), e.v("dest"), e.v("c")),
-                L.if_(L.eq(e.v("c"), L.int_(0)), L.m(L.inner("stack"), "push", e.v("dest"))),
+                builder.let("c", L.sub(L.get(L.inner("dep_counts"), builder.use("dest")), L.int_(1))),
+                L.lset(L.inner("dep_counts"), builder.use("dest"), builder.use("c")),
+                L.if_(L.eq(builder.use("c"), L.int_(0)), L.m(L.inner("stack"), "push", builder.use("dest"))),
             ),
         ],
     )
@@ -95,40 +95,54 @@ def declare(L, ordering=False):
         ("list", ("list", "int")),
         None,
         lambda: [
-            e.let("source", L.m(L.inner("stack"), "pop")),
+            builder.let("source", L.m(L.inner("stack"), "pop")),
             L.each(
-                L.get(e.v("arg"), e.v("source")),
+                L.get(builder.use("arg"), builder.use("source")),
                 "dest",
-                L.lset(L.inner("dep_counts"), e.v("dest"), L.sub(L.get(L.inner("dep_counts"), e.v("dest")), L.int_(1))),
+                L.lset(
+                    L.inner("dep_counts"),
+                    builder.use("dest"),
+                    L.sub(L.get(L.inner("dep_counts"), builder.use("dest")), L.int_(1)),
+                ),
             ),
         ],
     )
 
     def zeros(n_expr, name):
-        return [e.let(name, L.new_list("int")), L.range_(n_expr, name + "_i", L.push(e.v(name), L.int_(0)))]
+        return [
+            builder.let(name, L.new_list("int")),
+            L.range_(n_expr, name + "_i", L.push(builder.use(name), L.int_(0))),
+        ]
 
     L.func(
         "walker_whole",
         ("list", ("list", "int")),
         "walker",
         lambda: [
-            *zeros(L.len_(e.v("arg")), "counts"),
+            *zeros(L.len_(builder.use("arg")), "counts"),
             L.each(
-                e.v("arg"),
+                builder.use("arg"),
                 "dests",
                 L.each(
-                    e.v("dests"),
+                    builder.use("dests"),
                     "dest",
-                    L.lset(e.v("counts"), e.v("dest"), L.add(L.get(e.v("counts"), e.v("dest")), L.int_(1))),
+                    L.lset(
+                        builder.use("counts"),
+                        builder.use("dest"),
+                        L.add(L.get(builder.use("counts"), builder.use("dest")), L.int_(1)),
+                    ),
                 ),
             ),
-            e.let("stack", L.call("istack_new")),
+            builder.let("stack", L.call("istack_new")),
             L.range_(
-                L.len_(e.v("arg")),
+                L.len_(builder.use("arg")),
                 "n",
-                L.if_(L.eq(L.get(e.v("counts"), e.v("n")), L.int_(0)), L.m(e.v("stack"), "push", e.v("n"))),
+                L.if_(
+                    L.eq(L.get(builder.use("counts"), builder.use("n")), L.int_(0)),
+                    L.m(builder.use("stack"), "push", builder.use("n")),
+                ),
             ),
-            L.ret(L.new("walker", p("dep_counts", e.v("counts")), p("stack", e.v("stack")))),
+            L.ret(L.new("walker", entry("dep_counts", builder.use("counts")), entry("stack", builder.use("stack")))),
         ],
     )
     L.func(
@@ -136,33 +150,39 @@ def declare(L, ordering=False):
         ("tup", ("list", ("list", "int")), "int"),
         "walker",
         lambda: [
-            e.let("edges", L.a(0)),
-            *zeros(L.len_(e.v("edges")), "counts"),
-            *zeros(L.len_(e.v("edges")), "seen"),
-            e.let("dfs", L.call("istack_new")),
-            L.m(e.v("dfs"), "push", L.a(1)),
-            e.mb.labeled(
+            builder.let("edges", L.a(0)),
+            *zeros(L.len_(builder.use("edges")), "counts"),
+            *zeros(L.len_(builder.use("edges")), "seen"),
+            builder.let("dfs", L.call("istack_new")),
+            L.m(builder.use("dfs"), "push", L.a(1)),
+            builder.module_builder.labeled(
                 "dfsl",
-                e.mb.loop(
-                    e.seq(
-                        L.if_(L.eq(L.g(e.v("dfs"), "len"), L.int_(0)), e.mb.return_label("dfsl")),
-                        e.let("source", L.m(e.v("dfs"), "pop")),
+                builder.module_builder.loop(
+                    builder.sequence(
                         L.if_(
-                            L.eq(L.get(e.v("seen"), e.v("source")), L.int_(0)),
-                            L.lset(e.v("seen"), e.v("source"), L.int_(1)),
+                            L.eq(L.g(builder.use("dfs"), "len"), L.int_(0)), builder.module_builder.return_label("dfsl")
+                        ),
+                        builder.let("source", L.m(builder.use("dfs"), "pop")),
+                        L.if_(
+                            L.eq(L.get(builder.use("seen"), builder.use("source")), L.int_(0)),
+                            L.lset(builder.use("seen"), builder.use("source"), L.int_(1)),
                             L.each(
-                                L.get(e.v("edges"), e.v("source")),
+                                L.get(builder.use("edges"), builder.use("source")),
                                 "dest",
-                                L.m(e.v("dfs"), "push", e.v("dest")),
-                                L.lset(e.v("counts"), e.v("dest"), L.add(L.get(e.v("counts"), e.v("dest")), L.int_(1))),
+                                L.m(builder.use("dfs"), "push", builder.use("dest")),
+                                L.lset(
+                                    builder.use("counts"),
+                                    builder.use("dest"),
+                                    L.add(L.get(builder.use("counts"), builder.use("dest")), L.int_(1)),
+                                ),
                             ),
                         ),
                     )
                 ),
             ),
-            e.let("stack", L.call("istack_new")),
-            L.m(e.v("stack"), "push", L.a(1)),
-            L.ret(L.new("walker", p("dep_counts", e.v("counts")), p("stack", e.v("stack")))),
+            builder.let("stack", L.call("istack_new")),
+            L.m(builder.use("stack"), "push", L.a(1)),
+            L.ret(L.new("walker", entry("dep_counts", builder.use("counts")), entry("stack", builder.use("stack")))),
         ],
     )
 
@@ -177,10 +197,10 @@ def declare(L, ordering=False):
         return ("opt", "diff")
 
     def lookup(map_, key):
-        return e.call_m(map_, "get", key)
+        return builder.call_method(map_, "get", key)
 
     def ilookup(map_, key):
-        return e.mb.as_(e.call_m(map_, "get", key), e.mb.types_int())
+        return builder.module_builder.as_(builder.call_method(map_, "get", key), builder.module_builder.types_int())
 
     def body():
         prev = L.a(1)
@@ -188,128 +208,168 @@ def declare(L, ordering=False):
         out = []
         # delete graph from the previous version
         out += [
-            e.let("dg_data", L.new_list(opt_node())),
-            e.let("dg_edges", L.new_list(("list", "int"))),
-            e.let("dg_lookup", L.new_map("str", "int_box")),
-            e.let("prev_nodes", L.new_list("gentry")),
-            e.match_of(
+            builder.let("dg_data", L.new_list(opt_node())),
+            builder.let("dg_edges", L.new_list(("list", "int"))),
+            builder.let("dg_lookup", L.new_map("str", "int_box")),
+            builder.let("prev_nodes", L.new_list("gentry")),
+            builder.match_of(
                 prev,
                 "pv",
                 None,
                 (
                     "some",
-                    e.seq(
+                    builder.sequence(
                         L.each(
-                            e.v("pv"),
+                            builder.use("pv"),
                             "ent",
-                            L.push(e.v("prev_nodes"), e.v("ent")),
-                            e.call_m(
-                                e.v("dg_lookup"),
+                            L.push(builder.use("prev_nodes"), builder.use("ent")),
+                            builder.call_method(
+                                builder.use("dg_lookup"),
                                 "put",
-                                e.tup(e.fld(e.v("ent"), "key"), e.mb.as_(L.len_(e.v("dg_data")), L.TL("int_box"))),
+                                builder.tuple(
+                                    builder.field(builder.use("ent"), "key"),
+                                    builder.module_builder.as_(L.len_(builder.use("dg_data")), L.TL("int_box")),
+                                ),
                             ),
-                            L.push(e.v("dg_data"), L.some("node", L.call("node_clone", e.fld(e.v("ent"), "body")))),
-                            L.push(e.v("dg_edges"), L.new_list("int")),
+                            L.push(
+                                builder.use("dg_data"),
+                                L.some("node", L.call("node_clone", builder.field(builder.use("ent"), "body"))),
+                            ),
+                            L.push(builder.use("dg_edges"), L.new_list("int")),
                         ),
                     ),
                 ),
-                ("none", e.seq()),
+                ("none", builder.sequence()),
             ),
             L.each(
-                e.v("prev_nodes"),
+                builder.use("prev_nodes"),
                 "ent",
-                e.let("gk", ilookup(e.v("dg_lookup"), e.fld(e.v("ent"), "key"))),
+                builder.let("gk", ilookup(builder.use("dg_lookup"), builder.field(builder.use("ent"), "key"))),
                 L.each(
-                    e.fld(e.v("ent"), "deps"),
+                    builder.field(builder.use("ent"), "deps"),
                     "dep",
-                    L.push(L.get(e.v("dg_edges"), ilookup(e.v("dg_lookup"), e.v("dep"))), e.v("gk")),
+                    L.push(
+                        L.get(builder.use("dg_edges"), ilookup(builder.use("dg_lookup"), builder.use("dep"))),
+                        builder.use("gk"),
+                    ),
                 ),
             ),
-            e.let("has_prev", L.lt(L.int_(0), L.len_(e.v("prev_nodes")))),
+            builder.let("has_prev", L.lt(L.int_(0), L.len_(builder.use("prev_nodes")))),
         ]
         # create/update graph of the new version
         out += [
-            e.let("cg_keys", L.new_list("str")),
-            e.let("cg_data", L.new_list(opt_diff())),
-            e.let("cg_edges", L.new_list(("list", "int"))),
-            e.let("cg_lookup", L.new_map("str", "int_box")),
+            builder.let("cg_keys", L.new_list("str")),
+            builder.let("cg_data", L.new_list(opt_diff())),
+            builder.let("cg_edges", L.new_list(("list", "int"))),
+            builder.let("cg_lookup", L.new_map("str", "int_box")),
             L.each(
                 version,
                 "ent",
-                e.call_m(
-                    e.v("cg_lookup"),
+                builder.call_method(
+                    builder.use("cg_lookup"),
                     "put",
-                    e.tup(e.fld(e.v("ent"), "key"), e.mb.as_(L.len_(e.v("cg_keys")), L.TL("int_box"))),
+                    builder.tuple(
+                        builder.field(builder.use("ent"), "key"),
+                        builder.module_builder.as_(L.len_(builder.use("cg_keys")), L.TL("int_box")),
+                    ),
                 ),
-                L.push(e.v("cg_keys"), e.fld(e.v("ent"), "key")),
-                L.push(e.v("cg_data"), L.none("diff")),
-                L.push(e.v("cg_edges"), L.new_list("int")),
+                L.push(builder.use("cg_keys"), builder.field(builder.use("ent"), "key")),
+                L.push(builder.use("cg_data"), L.none("diff")),
+                L.push(builder.use("cg_edges"), L.new_list("int")),
             ),
             L.each(
                 version,
                 "ent",
-                e.let("gk", ilookup(e.v("cg_lookup"), e.fld(e.v("ent"), "key"))),
+                builder.let("gk", ilookup(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
                 L.each(
-                    e.fld(e.v("ent"), "deps"),
+                    builder.field(builder.use("ent"), "deps"),
                     "dep",
-                    L.push(L.get(e.v("cg_edges"), ilookup(e.v("cg_lookup"), e.v("dep"))), e.v("gk")),
+                    L.push(
+                        L.get(builder.use("cg_edges"), ilookup(builder.use("cg_lookup"), builder.use("dep"))),
+                        builder.use("gk"),
+                    ),
                 ),
             ),
-            e.let("version_by_key", L.new_map("str", "gentry")),
-            L.each(version, "ent", e.call_m(e.v("version_by_key"), "put", e.tup(e.fld(e.v("ent"), "key"), e.v("ent")))),
-            e.let("prev_by_key", L.new_map("str", "gentry")),
+            builder.let("version_by_key", L.new_map("str", "gentry")),
             L.each(
-                e.v("prev_nodes"),
+                version,
                 "ent",
-                e.call_m(e.v("prev_by_key"), "put", e.tup(e.fld(e.v("ent"), "key"), e.v("ent"))),
+                builder.call_method(
+                    builder.use("version_by_key"),
+                    "put",
+                    builder.tuple(builder.field(builder.use("ent"), "key"), builder.use("ent")),
+                ),
+            ),
+            builder.let("prev_by_key", L.new_map("str", "gentry")),
+            L.each(
+                builder.use("prev_nodes"),
+                "ent",
+                builder.call_method(
+                    builder.use("prev_by_key"),
+                    "put",
+                    builder.tuple(builder.field(builder.use("ent"), "key"), builder.use("ent")),
+                ),
             ),
         ]
         # compare: what each new node is
         out += [
-            e.let("recreated_old", L.new_list("int")),
-            e.let("recreated_new", L.new_list("int")),
-            *zeros(L.len_(e.v("cg_keys")), "updated_old"),
-            L.range_(L.len_(e.v("cg_keys")), "uo", L.lset(e.v("updated_old"), e.v("uo"), L.int_(-1))),
-            e.let("created", L.new_map("str", "int_box")),
-            e.let("w", L.call("walker_whole", e.v("cg_edges"))),
+            builder.let("recreated_old", L.new_list("int")),
+            builder.let("recreated_new", L.new_list("int")),
+            *zeros(L.len_(builder.use("cg_keys")), "updated_old"),
+            L.range_(
+                L.len_(builder.use("cg_keys")), "uo", L.lset(builder.use("updated_old"), builder.use("uo"), L.int_(-1))
+            ),
+            builder.let("created", L.new_map("str", "int_box")),
+            builder.let("w", L.call("walker_whole", builder.use("cg_edges"))),
             walk(
-                e.v("w"),
+                builder.use("w"),
                 [
-                    L.m(e.v("w"), "enter", e.v("cg_edges")),
-                    e.let("key", L.get(e.v("cg_keys"), e.v("k"))),
-                    e.let("node", e.fld(lookup(e.v("version_by_key"), e.v("key")), "body")),
-                    e.let(
+                    L.m(builder.use("w"), "enter", builder.use("cg_edges")),
+                    builder.let("key", L.get(builder.use("cg_keys"), builder.use("k"))),
+                    builder.let(
+                        "node", builder.field(lookup(builder.use("version_by_key"), builder.use("key")), "body")
+                    ),
+                    builder.let(
                         "old_k",
-                        e.match_of(
-                            L.call("node_renamed_from", e.v("node")),
+                        builder.match_of(
+                            L.call("node_renamed_from", builder.use("node")),
                             "rf",
                             None,
-                            ("some", e.v("rf")),
-                            ("none", e.v("key")),
+                            ("some", builder.use("rf")),
+                            ("none", builder.use("key")),
                         ),
                     ),
                     L.cell("create_it", L.false()),
                     L.ifel(
-                        e.call_m(e.v("prev_by_key"), "has", e.v("old_k")),
+                        builder.call_method(builder.use("prev_by_key"), "has", builder.use("old_k")),
                         [
-                            e.let("old_node", e.fld(lookup(e.v("prev_by_key"), e.v("old_k")), "body")),
-                            e.let("dk", ilookup(e.v("dg_lookup"), e.v("old_k"))),
-                            e.match_of(
-                                L.call("node_compare", e.tup(e.v("node"), e.v("old_node"), e.v("created"))),
+                            builder.let(
+                                "old_node",
+                                builder.field(lookup(builder.use("prev_by_key"), builder.use("old_k")), "body"),
+                            ),
+                            builder.let("dk", ilookup(builder.use("dg_lookup"), builder.use("old_k"))),
+                            builder.match_of(
+                                L.call(
+                                    "node_compare",
+                                    builder.tuple(builder.use("node"), builder.use("old_node"), builder.use("created")),
+                                ),
                                 "_",
                                 None,
-                                ("do_nothing", L.lset(e.v("dg_data"), e.v("dk"), L.none("node"))),
+                                ("do_nothing", L.lset(builder.use("dg_data"), builder.use("dk"), L.none("node"))),
                                 (
                                     "update",
-                                    e.seq(
-                                        e.let(
+                                    builder.sequence(
+                                        builder.let(
                                             "old_data",
-                                            L.unwrap(L.get(e.v("dg_data"), e.v("dk")), "update of a consumed node"),
+                                            L.unwrap(
+                                                L.get(builder.use("dg_data"), builder.use("dk")),
+                                                "update of a consumed node",
+                                            ),
                                         ),
-                                        L.lset(e.v("dg_data"), e.v("dk"), L.none("node")),
+                                        L.lset(builder.use("dg_data"), builder.use("dk"), L.none("node")),
                                         L.lset(
-                                            e.v("cg_data"),
-                                            e.v("k"),
+                                            builder.use("cg_data"),
+                                            builder.use("k"),
                                             L.some(
                                                 "diff",
                                                 L.var(
@@ -317,34 +377,40 @@ def declare(L, ordering=False):
                                                     "update",
                                                     L.mk(
                                                         "diff_update",
-                                                        p("old", e.v("old_data")),
-                                                        p("new", L.call("node_clone", e.v("node"))),
+                                                        entry("old", builder.use("old_data")),
+                                                        entry("new", L.call("node_clone", builder.use("node"))),
                                                     ),
                                                 ),
                                             ),
                                         ),
-                                        L.lset(e.v("updated_old"), e.v("k"), e.v("dk")),
+                                        L.lset(builder.use("updated_old"), builder.use("k"), builder.use("dk")),
                                     ),
                                 ),
                                 (
                                     "recreate",
-                                    e.seq(
-                                        e.mb.set(e.fld(e.v("create_it"), "v"), L.true()),
-                                        L.push(e.v("recreated_old"), e.v("dk")),
-                                        L.push(e.v("recreated_new"), e.v("k")),
+                                    builder.sequence(
+                                        builder.module_builder.set(
+                                            builder.field(builder.use("create_it"), "v"), L.true()
+                                        ),
+                                        L.push(builder.use("recreated_old"), builder.use("dk")),
+                                        L.push(builder.use("recreated_new"), builder.use("k")),
                                     ),
                                 ),
                             ),
                         ],
-                        [e.mb.set(e.fld(e.v("create_it"), "v"), L.true())],
+                        [builder.module_builder.set(builder.field(builder.use("create_it"), "v"), L.true())],
                     ),
                     L.if_(
-                        e.fld(e.v("create_it"), "v"),
-                        e.call_m(e.v("created"), "put", e.tup(e.v("key"), e.mb.as_(L.int_(1), L.TL("int_box")))),
+                        builder.field(builder.use("create_it"), "v"),
+                        builder.call_method(
+                            builder.use("created"),
+                            "put",
+                            builder.tuple(builder.use("key"), builder.module_builder.as_(L.int_(1), L.TL("int_box"))),
+                        ),
                         L.lset(
-                            e.v("cg_data"),
-                            e.v("k"),
-                            L.some("diff", L.var("diff", "create", L.call("node_clone", e.v("node")))),
+                            builder.use("cg_data"),
+                            builder.use("k"),
+                            L.some("diff", L.var("diff", "create", L.call("node_clone", builder.use("node")))),
                         ),
                     ),
                 ],
@@ -352,62 +418,76 @@ def declare(L, ordering=False):
         ]
         # coalesce deletes
         out += [
-            *zeros(L.len_(e.v("dg_data")), "delete_coalesced"),
-            L.range_(L.len_(e.v("dg_data")), "dc", L.lset(e.v("delete_coalesced"), e.v("dc"), L.int_(-1))),
-            e.let("w2", L.call("walker_whole", e.v("dg_edges"))),
+            *zeros(L.len_(builder.use("dg_data")), "delete_coalesced"),
+            L.range_(
+                L.len_(builder.use("dg_data")),
+                "dc",
+                L.lset(builder.use("delete_coalesced"), builder.use("dc"), L.int_(-1)),
+            ),
+            builder.let("w2", L.call("walker_whole", builder.use("dg_edges"))),
             walk(
-                e.v("w2"),
+                builder.use("w2"),
                 [
-                    L.m(e.v("w2"), "enter", e.v("dg_edges")),
-                    e.let("gk", e.v("k")),
-                    e.match_of(
-                        L.get(e.v("dg_data"), e.v("gk")),
+                    L.m(builder.use("w2"), "enter", builder.use("dg_edges")),
+                    builder.let("gk", builder.use("k")),
+                    builder.match_of(
+                        L.get(builder.use("dg_data"), builder.use("gk")),
                         "root0",
                         None,
-                        ("none", e.seq()),
+                        ("none", builder.sequence()),
                         (
                             "some",
-                            e.seq(
-                                L.lset(e.v("dg_data"), e.v("gk"), L.none("node")),
-                                e.let("root", e.v("root0")),
-                                e.let("ci", L.call("walker_rooted", e.tup(e.v("dg_edges"), e.v("gk")))),
-                                L.m(e.v("ci"), "enter", e.v("dg_edges")),
+                            builder.sequence(
+                                L.lset(builder.use("dg_data"), builder.use("gk"), L.none("node")),
+                                builder.let("root", builder.use("root0")),
+                                builder.let(
+                                    "ci",
+                                    L.call("walker_rooted", builder.tuple(builder.use("dg_edges"), builder.use("gk"))),
+                                ),
+                                L.m(builder.use("ci"), "enter", builder.use("dg_edges")),
                                 _walk_named(
                                     L,
-                                    e.v("ci"),
+                                    builder.use("ci"),
                                     "ok",
                                     [
-                                        e.match_of(
-                                            L.get(e.v("dg_data"), e.v("ok")),
+                                        builder.match_of(
+                                            L.get(builder.use("dg_data"), builder.use("ok")),
                                             "other",
                                             None,
-                                            ("none", L.m(e.v("ci"), "enter", e.v("dg_edges"))),
+                                            ("none", L.m(builder.use("ci"), "enter", builder.use("dg_edges"))),
                                             (
                                                 "some",
-                                                e.seq(
-                                                    L.lset(e.v("dg_data"), e.v("ok"), L.none("node")),
-                                                    e.match_of(
+                                                builder.sequence(
+                                                    L.lset(builder.use("dg_data"), builder.use("ok"), L.none("node")),
+                                                    builder.match_of(
                                                         L.call(
-                                                            "node_delete_coalesce", e.tup(e.v("root"), e.v("other"))
+                                                            "node_delete_coalesce",
+                                                            builder.tuple(builder.use("root"), builder.use("other")),
                                                         ),
                                                         "back",
                                                         None,
                                                         (
                                                             "some",
-                                                            e.seq(
+                                                            builder.sequence(
                                                                 L.lset(
-                                                                    e.v("dg_data"),
-                                                                    e.v("ok"),
-                                                                    L.some("node", e.v("back")),
+                                                                    builder.use("dg_data"),
+                                                                    builder.use("ok"),
+                                                                    L.some("node", builder.use("back")),
                                                                 ),
-                                                                L.m(e.v("ci"), "skip", e.v("dg_edges")),
+                                                                L.m(builder.use("ci"), "skip", builder.use("dg_edges")),
                                                             ),
                                                         ),
                                                         (
                                                             "none",
-                                                            e.seq(
-                                                                L.lset(e.v("delete_coalesced"), e.v("ok"), e.v("gk")),
-                                                                L.m(e.v("ci"), "enter", e.v("dg_edges")),
+                                                            builder.sequence(
+                                                                L.lset(
+                                                                    builder.use("delete_coalesced"),
+                                                                    builder.use("ok"),
+                                                                    builder.use("gk"),
+                                                                ),
+                                                                L.m(
+                                                                    builder.use("ci"), "enter", builder.use("dg_edges")
+                                                                ),
                                                             ),
                                                         ),
                                                     ),
@@ -416,7 +496,7 @@ def declare(L, ordering=False):
                                         )
                                     ],
                                 ),
-                                L.lset(e.v("dg_data"), e.v("gk"), L.some("node", e.v("root"))),
+                                L.lset(builder.use("dg_data"), builder.use("gk"), L.some("node", builder.use("root"))),
                             ),
                         ),
                     ),
@@ -425,87 +505,112 @@ def declare(L, ordering=False):
         ]
         # coalesce creates
         out += [
-            *zeros(L.len_(e.v("cg_keys")), "create_coalesced"),
-            L.range_(L.len_(e.v("cg_keys")), "cc", L.lset(e.v("create_coalesced"), e.v("cc"), L.int_(-1))),
-            e.let("w3", L.call("walker_whole", e.v("cg_edges"))),
+            *zeros(L.len_(builder.use("cg_keys")), "create_coalesced"),
+            L.range_(
+                L.len_(builder.use("cg_keys")),
+                "cc",
+                L.lset(builder.use("create_coalesced"), builder.use("cc"), L.int_(-1)),
+            ),
+            builder.let("w3", L.call("walker_whole", builder.use("cg_edges"))),
             walk(
-                e.v("w3"),
+                builder.use("w3"),
                 [
-                    L.m(e.v("w3"), "enter", e.v("cg_edges")),
-                    e.let("gk", e.v("k")),
-                    e.match_of(
-                        L.get(e.v("cg_data"), e.v("gk")),
+                    L.m(builder.use("w3"), "enter", builder.use("cg_edges")),
+                    builder.let("gk", builder.use("k")),
+                    builder.match_of(
+                        L.get(builder.use("cg_data"), builder.use("gk")),
                         "d0",
                         None,
-                        ("none", e.seq()),
+                        ("none", builder.sequence()),
                         (
                             "some",
-                            e.match_of(
-                                e.v("d0"),
+                            builder.match_of(
+                                builder.use("d0"),
                                 "root",
                                 None,
-                                ("update", e.seq()),
+                                ("update", builder.sequence()),
                                 (
                                     "create",
-                                    e.seq(
-                                        e.let("ci", L.call("walker_rooted", e.tup(e.v("cg_edges"), e.v("gk")))),
-                                        L.m(e.v("ci"), "enter", e.v("cg_edges")),
+                                    builder.sequence(
+                                        builder.let(
+                                            "ci",
+                                            L.call(
+                                                "walker_rooted",
+                                                builder.tuple(builder.use("cg_edges"), builder.use("gk")),
+                                            ),
+                                        ),
+                                        L.m(builder.use("ci"), "enter", builder.use("cg_edges")),
                                         _walk_named(
                                             L,
-                                            e.v("ci"),
+                                            builder.use("ci"),
                                             "ok",
                                             [
-                                                e.match_of(
-                                                    L.get(e.v("cg_data"), e.v("ok")),
+                                                builder.match_of(
+                                                    L.get(builder.use("cg_data"), builder.use("ok")),
                                                     "od",
                                                     None,
-                                                    ("none", L.m(e.v("ci"), "enter", e.v("cg_edges"))),
+                                                    ("none", L.m(builder.use("ci"), "enter", builder.use("cg_edges"))),
                                                     (
                                                         "some",
-                                                        e.match_of(
-                                                            e.v("od"),
+                                                        builder.match_of(
+                                                            builder.use("od"),
                                                             "other",
                                                             None,
-                                                            ("update", L.m(e.v("ci"), "skip", e.v("cg_edges"))),
+                                                            (
+                                                                "update",
+                                                                L.m(builder.use("ci"), "skip", builder.use("cg_edges")),
+                                                            ),
                                                             (
                                                                 "create",
-                                                                e.match_of(
+                                                                builder.match_of(
                                                                     L.call(
                                                                         "node_create_coalesce",
-                                                                        e.tup(e.v("root"), e.v("other")),
+                                                                        builder.tuple(
+                                                                            builder.use("root"), builder.use("other")
+                                                                        ),
                                                                     ),
                                                                     "back",
                                                                     None,
                                                                     (
                                                                         "some",
-                                                                        e.seq(
+                                                                        builder.sequence(
                                                                             L.lset(
-                                                                                e.v("cg_data"),
-                                                                                e.v("ok"),
+                                                                                builder.use("cg_data"),
+                                                                                builder.use("ok"),
                                                                                 L.some(
                                                                                     "diff",
                                                                                     L.var(
-                                                                                        "diff", "create", e.v("back")
+                                                                                        "diff",
+                                                                                        "create",
+                                                                                        builder.use("back"),
                                                                                     ),
                                                                                 ),
                                                                             ),
-                                                                            L.m(e.v("ci"), "skip", e.v("cg_edges")),
+                                                                            L.m(
+                                                                                builder.use("ci"),
+                                                                                "skip",
+                                                                                builder.use("cg_edges"),
+                                                                            ),
                                                                         ),
                                                                     ),
                                                                     (
                                                                         "none",
-                                                                        e.seq(
+                                                                        builder.sequence(
                                                                             L.lset(
-                                                                                e.v("cg_data"),
-                                                                                e.v("ok"),
+                                                                                builder.use("cg_data"),
+                                                                                builder.use("ok"),
                                                                                 L.none("diff"),
                                                                             ),
                                                                             L.lset(
-                                                                                e.v("create_coalesced"),
-                                                                                e.v("ok"),
-                                                                                e.v("gk"),
+                                                                                builder.use("create_coalesced"),
+                                                                                builder.use("ok"),
+                                                                                builder.use("gk"),
                                                                             ),
-                                                                            L.m(e.v("ci"), "enter", e.v("cg_edges")),
+                                                                            L.m(
+                                                                                builder.use("ci"),
+                                                                                "enter",
+                                                                                builder.use("cg_edges"),
+                                                                            ),
                                                                         ),
                                                                     ),
                                                                 ),
@@ -525,69 +630,78 @@ def declare(L, ordering=False):
         ]
         # the ops: deletes in reverse dependency order, then creates and updates in dependency order
         out += [
-            e.let("op_old", L.new_list("int")),
-            e.let("op_new", L.new_list("int")),
-            *zeros(L.len_(e.v("dg_data")), "old_op"),
-            L.range_(L.len_(e.v("dg_data")), "oo", L.lset(e.v("old_op"), e.v("oo"), L.int_(-1))),
-            *zeros(L.len_(e.v("cg_keys")), "new_op"),
-            L.range_(L.len_(e.v("cg_keys")), "no", L.lset(e.v("new_op"), e.v("no"), L.int_(-1))),
-            e.let("dw_edges", L.new_list(("list", "int"))),
-            L.range_(L.len_(e.v("dg_data")), "dwi", L.push(e.v("dw_edges"), L.new_list("int"))),
+            builder.let("op_old", L.new_list("int")),
+            builder.let("op_new", L.new_list("int")),
+            *zeros(L.len_(builder.use("dg_data")), "old_op"),
+            L.range_(
+                L.len_(builder.use("dg_data")), "oo", L.lset(builder.use("old_op"), builder.use("oo"), L.int_(-1))
+            ),
+            *zeros(L.len_(builder.use("cg_keys")), "new_op"),
+            L.range_(
+                L.len_(builder.use("cg_keys")), "no", L.lset(builder.use("new_op"), builder.use("no"), L.int_(-1))
+            ),
+            builder.let("dw_edges", L.new_list(("list", "int"))),
+            L.range_(L.len_(builder.use("dg_data")), "dwi", L.push(builder.use("dw_edges"), L.new_list("int"))),
             L.each(
-                e.v("prev_nodes"),
+                builder.use("prev_nodes"),
                 "ent",
-                e.let("gk", ilookup(e.v("dg_lookup"), e.fld(e.v("ent"), "key"))),
+                builder.let("gk", ilookup(builder.use("dg_lookup"), builder.field(builder.use("ent"), "key"))),
                 L.each(
-                    e.fld(e.v("ent"), "deps"),
+                    builder.field(builder.use("ent"), "deps"),
                     "dep",
-                    L.push(L.get(e.v("dw_edges"), e.v("gk")), ilookup(e.v("dg_lookup"), e.v("dep"))),
+                    L.push(
+                        L.get(builder.use("dw_edges"), builder.use("gk")),
+                        ilookup(builder.use("dg_lookup"), builder.use("dep")),
+                    ),
                 ),
             ),
-            e.let("w4", L.call("walker_whole", e.v("dw_edges"))),
+            builder.let("w4", L.call("walker_whole", builder.use("dw_edges"))),
             walk(
-                e.v("w4"),
+                builder.use("w4"),
                 [
-                    L.m(e.v("w4"), "enter", e.v("dw_edges")),
+                    L.m(builder.use("w4"), "enter", builder.use("dw_edges")),
                     L.if_(
-                        L.is_some(L.get(e.v("dg_data"), e.v("k"))),
-                        L.lset(e.v("old_op"), e.v("k"), L.len_(e.v("op_old"))),
-                        L.push(e.v("op_old"), e.v("k")),
-                        L.push(e.v("op_new"), L.int_(-1)),
+                        L.is_some(L.get(builder.use("dg_data"), builder.use("k"))),
+                        L.lset(builder.use("old_op"), builder.use("k"), L.len_(builder.use("op_old"))),
+                        L.push(builder.use("op_old"), builder.use("k")),
+                        L.push(builder.use("op_new"), L.int_(-1)),
                     ),
                 ],
             ),
-            e.let("w5", L.call("walker_whole", e.v("cg_edges"))),
+            builder.let("w5", L.call("walker_whole", builder.use("cg_edges"))),
             walk(
-                e.v("w5"),
+                builder.use("w5"),
                 [
-                    L.m(e.v("w5"), "enter", e.v("cg_edges")),
-                    e.match_of(
-                        L.get(e.v("cg_data"), e.v("k")),
+                    L.m(builder.use("w5"), "enter", builder.use("cg_edges")),
+                    builder.match_of(
+                        L.get(builder.use("cg_data"), builder.use("k")),
                         "dd",
                         None,
-                        ("none", e.seq()),
+                        ("none", builder.sequence()),
                         (
                             "some",
-                            e.match_of(
-                                e.v("dd"),
+                            builder.match_of(
+                                builder.use("dd"),
                                 "_",
                                 None,
                                 (
                                     "create",
-                                    e.seq(
-                                        L.lset(e.v("new_op"), e.v("k"), L.len_(e.v("op_old"))),
-                                        L.push(e.v("op_old"), L.int_(-1)),
-                                        L.push(e.v("op_new"), e.v("k")),
+                                    builder.sequence(
+                                        L.lset(builder.use("new_op"), builder.use("k"), L.len_(builder.use("op_old"))),
+                                        L.push(builder.use("op_old"), L.int_(-1)),
+                                        L.push(builder.use("op_new"), builder.use("k")),
                                     ),
                                 ),
                                 (
                                     "update",
-                                    e.seq(
-                                        e.let("ogk", L.get(e.v("updated_old"), e.v("k"))),
-                                        L.lset(e.v("old_op"), e.v("ogk"), L.len_(e.v("op_old"))),
-                                        L.lset(e.v("new_op"), e.v("k"), L.len_(e.v("op_old"))),
-                                        L.push(e.v("op_old"), e.v("ogk")),
-                                        L.push(e.v("op_new"), e.v("k")),
+                                    builder.sequence(
+                                        builder.let("ogk", L.get(builder.use("updated_old"), builder.use("k"))),
+                                        L.lset(
+                                            builder.use("old_op"), builder.use("ogk"), L.len_(builder.use("op_old"))
+                                        ),
+                                        L.lset(builder.use("new_op"), builder.use("k"), L.len_(builder.use("op_old"))),
+                                        L.push(builder.use("op_old"), builder.use("ogk")),
+                                        L.push(builder.use("op_new"), builder.use("k")),
                                     ),
                                 ),
                             ),
@@ -597,54 +711,64 @@ def declare(L, ordering=False):
             ),
             # absorbed nodes act through their roots' ops (BTreeMap order of the absorbed key)
             L.range_(
-                L.len_(e.v("dg_data")),
+                L.len_(builder.use("dg_data")),
                 "ab",
                 L.if_(
-                    L.not_(L.eq(L.get(e.v("delete_coalesced"), e.v("ab")), L.int_(-1))),
-                    L.lset(e.v("old_op"), e.v("ab"), L.get(e.v("old_op"), L.get(e.v("delete_coalesced"), e.v("ab")))),
+                    L.not_(L.eq(L.get(builder.use("delete_coalesced"), builder.use("ab")), L.int_(-1))),
+                    L.lset(
+                        builder.use("old_op"),
+                        builder.use("ab"),
+                        L.get(builder.use("old_op"), L.get(builder.use("delete_coalesced"), builder.use("ab"))),
+                    ),
                 ),
             ),
             L.range_(
-                L.len_(e.v("cg_keys")),
+                L.len_(builder.use("cg_keys")),
                 "ab2",
                 L.if_(
-                    L.not_(L.eq(L.get(e.v("create_coalesced"), e.v("ab2")), L.int_(-1))),
-                    L.lset(e.v("new_op"), e.v("ab2"), L.get(e.v("new_op"), L.get(e.v("create_coalesced"), e.v("ab2")))),
+                    L.not_(L.eq(L.get(builder.use("create_coalesced"), builder.use("ab2")), L.int_(-1))),
+                    L.lset(
+                        builder.use("new_op"),
+                        builder.use("ab2"),
+                        L.get(builder.use("new_op"), L.get(builder.use("create_coalesced"), builder.use("ab2"))),
+                    ),
                 ),
             ),
-            e.let("ops", L.new_list("op")),
+            builder.let("ops", L.new_list("op")),
             L.range_(
-                L.len_(e.v("op_old")),
+                L.len_(builder.use("op_old")),
                 "oi",
-                e.let("o_old", L.get(e.v("op_old"), e.v("oi"))),
-                e.let("o_new", L.get(e.v("op_new"), e.v("oi"))),
+                builder.let("o_old", L.get(builder.use("op_old"), builder.use("oi"))),
+                builder.let("o_new", L.get(builder.use("op_new"), builder.use("oi"))),
                 L.ifel(
-                    L.eq(e.v("o_new"), L.int_(-1)),
+                    L.eq(builder.use("o_new"), L.int_(-1)),
                     [
                         L.push(
-                            e.v("ops"),
+                            builder.use("ops"),
                             L.var(
-                                "op", "delete", L.unwrap(L.get(e.v("dg_data"), e.v("o_old")), "deleted node consumed")
+                                "op",
+                                "delete",
+                                L.unwrap(L.get(builder.use("dg_data"), builder.use("o_old")), "deleted node consumed"),
                             ),
                         )
                     ],
                     [
-                        e.match_of(
-                            L.unwrap(L.get(e.v("cg_data"), e.v("o_new")), "op node consumed"),
+                        builder.match_of(
+                            L.unwrap(L.get(builder.use("cg_data"), builder.use("o_new")), "op node consumed"),
                             "dv",
                             None,
-                            ("create", L.push(e.v("ops"), L.var("op", "create", e.v("dv")))),
+                            ("create", L.push(builder.use("ops"), L.var("op", "create", builder.use("dv")))),
                             (
                                 "update",
                                 L.push(
-                                    e.v("ops"),
+                                    builder.use("ops"),
                                     L.var(
                                         "op",
                                         "update",
                                         L.mk(
                                             "op_update",
-                                            p("new", e.fld(e.v("dv"), "new")),
-                                            p("old", e.fld(e.v("dv"), "old")),
+                                            entry("new", builder.field(builder.use("dv"), "new")),
+                                            entry("old", builder.field(builder.use("dv"), "old")),
                                         ),
                                     ),
                                 ),
@@ -653,32 +777,38 @@ def declare(L, ordering=False):
                     ],
                 ),
             ),
-            e.let("nops", L.len_(e.v("ops"))),
+            builder.let("nops", L.len_(builder.use("ops"))),
         ]
         # ordering edges between ops
         out += [
-            e.let("ea", L.new_list("int")),
-            e.let("eb", L.new_list("int")),
+            builder.let("ea", L.new_list("int")),
+            builder.let("eb", L.new_list("int")),
             L.range_(
-                L.len_(e.v("prev_nodes")),
+                L.len_(builder.use("prev_nodes")),
                 "gk2",
-                e.let("op2", L.get(e.v("old_op"), e.v("gk2"))),
+                builder.let("op2", L.get(builder.use("old_op"), builder.use("gk2"))),
                 L.if_(
                     L.and_(
-                        L.not_(L.eq(e.v("op2"), L.int_(-1))),
+                        L.not_(L.eq(builder.use("op2"), L.int_(-1))),
                         L.eq(
-                            L.get(e.v("op_new"), L.cond(L.eq(e.v("op2"), L.int_(-1)), L.int_(0), e.v("op2"))),
+                            L.get(
+                                builder.use("op_new"),
+                                L.cond(L.eq(builder.use("op2"), L.int_(-1)), L.int_(0), builder.use("op2")),
+                            ),
                             L.int_(-1),
                         ),
                     ),
                     L.each(
-                        e.fld(L.get(e.v("prev_nodes"), e.v("gk2")), "deps"),
+                        builder.field(L.get(builder.use("prev_nodes"), builder.use("gk2")), "deps"),
                         "dep",
-                        e.let("dep_op", L.get(e.v("old_op"), ilookup(e.v("dg_lookup"), e.v("dep")))),
+                        builder.let(
+                            "dep_op",
+                            L.get(builder.use("old_op"), ilookup(builder.use("dg_lookup"), builder.use("dep"))),
+                        ),
                         L.if_(
-                            L.not_(L.eq(e.v("dep_op"), L.int_(-1))),
-                            L.push(e.v("ea"), e.v("op2")),
-                            L.push(e.v("eb"), e.v("dep_op")),
+                            L.not_(L.eq(builder.use("dep_op"), L.int_(-1))),
+                            L.push(builder.use("ea"), builder.use("op2")),
+                            L.push(builder.use("eb"), builder.use("dep_op")),
                         ),
                     ),
                 ),
@@ -686,48 +816,57 @@ def declare(L, ordering=False):
             L.each(
                 version,
                 "ent",
-                e.let("gk3", ilookup(e.v("cg_lookup"), e.fld(e.v("ent"), "key"))),
-                e.let("op3", L.get(e.v("new_op"), e.v("gk3"))),
+                builder.let("gk3", ilookup(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
+                builder.let("op3", L.get(builder.use("new_op"), builder.use("gk3"))),
                 L.if_(
-                    L.not_(L.eq(e.v("op3"), L.int_(-1))),
+                    L.not_(L.eq(builder.use("op3"), L.int_(-1))),
                     L.each(
-                        e.fld(e.v("ent"), "deps"),
+                        builder.field(builder.use("ent"), "deps"),
                         "dep",
-                        e.let("dep_op", L.get(e.v("new_op"), ilookup(e.v("cg_lookup"), e.v("dep")))),
+                        builder.let(
+                            "dep_op",
+                            L.get(builder.use("new_op"), ilookup(builder.use("cg_lookup"), builder.use("dep"))),
+                        ),
                         L.if_(
-                            L.not_(L.eq(e.v("dep_op"), L.int_(-1))),
-                            L.push(e.v("ea"), e.v("dep_op")),
-                            L.push(e.v("eb"), e.v("op3")),
+                            L.not_(L.eq(builder.use("dep_op"), L.int_(-1))),
+                            L.push(builder.use("ea"), builder.use("dep_op")),
+                            L.push(builder.use("eb"), builder.use("op3")),
                         ),
                     ),
                 ),
             ),
             L.range_(
-                L.len_(e.v("recreated_old")),
+                L.len_(builder.use("recreated_old")),
                 "ri",
-                L.push(e.v("ea"), L.get(e.v("old_op"), L.get(e.v("recreated_old"), e.v("ri")))),
-                L.push(e.v("eb"), L.get(e.v("new_op"), L.get(e.v("recreated_new"), e.v("ri")))),
+                L.push(
+                    builder.use("ea"),
+                    L.get(builder.use("old_op"), L.get(builder.use("recreated_old"), builder.use("ri"))),
+                ),
+                L.push(
+                    builder.use("eb"),
+                    L.get(builder.use("new_op"), L.get(builder.use("recreated_new"), builder.use("ri"))),
+                ),
             ),
         ]
         # names released by one op and acquired by another: release first
         out += [
-            e.let("rel_names", L.new_list("str")),
-            e.let("released", L.new_map("str", ("list", "int"))),
-            e.let("acquired", L.new_map("str", ("list", "int"))),
+            builder.let("rel_names", L.new_list("str")),
+            builder.let("released", L.new_map("str", ("list", "int"))),
+            builder.let("acquired", L.new_map("str", ("list", "int"))),
         ]
 
         def note(map_, name_list, name, op):
-            return e.seq(
+            return builder.sequence(
                 L.if_(
-                    L.not_(e.call_m(map_, "has", name)),
-                    e.call_m(map_, "put", e.tup(name, L.new_list("int"))),
+                    L.not_(builder.call_method(map_, "has", name)),
+                    builder.call_method(map_, "put", builder.tuple(name, L.new_list("int"))),
                     *([L.push(name_list, name)] if name_list is not None else []),
                 ),
                 L.push(lookup(map_, name), op),
             )
 
         def names_of(list_, idx, old):
-            return e.match_of(
+            return builder.match_of(
                 L.cond(
                     L.eq(idx, L.int_(-1)),
                     L.none("gentry"),
@@ -735,7 +874,13 @@ def declare(L, ordering=False):
                 ),
                 "nn",
                 None,
-                ("some", L.call("node_names", e.tup(e.fld(e.v("nn"), "body"), L.true() if old else L.false()))),
+                (
+                    "some",
+                    L.call(
+                        "node_names",
+                        builder.tuple(builder.field(builder.use("nn"), "body"), L.true() if old else L.false()),
+                    ),
+                ),
                 ("none", L.new_list("str")),
             )
 
@@ -744,67 +889,79 @@ def declare(L, ordering=False):
 
         out += [
             L.range_(
-                L.len_(e.v("op_old")),
+                L.len_(builder.use("op_old")),
                 "on",
-                e.let("old_names", names_of(e.v("prev_nodes"), L.get(e.v("op_old"), e.v("on")), True)),
-                e.let("new_names", names_of(version, L.get(e.v("op_new"), e.v("on")), False)),
+                builder.let(
+                    "old_names",
+                    names_of(builder.use("prev_nodes"), L.get(builder.use("op_old"), builder.use("on")), True),
+                ),
+                builder.let("new_names", names_of(version, L.get(builder.use("op_new"), builder.use("on")), False)),
                 L.each(
-                    e.v("old_names"),
+                    builder.use("old_names"),
                     "nm",
                     L.if_(
-                        L.not_(has_name(e.v("new_names"), e.v("nm"))),
-                        note(e.v("released"), e.v("rel_names"), e.v("nm"), e.v("on")),
+                        L.not_(has_name(builder.use("new_names"), builder.use("nm"))),
+                        note(builder.use("released"), builder.use("rel_names"), builder.use("nm"), builder.use("on")),
                     ),
                 ),
                 L.each(
-                    e.v("new_names"),
+                    builder.use("new_names"),
                     "nm",
                     L.if_(
-                        L.not_(has_name(e.v("old_names"), e.v("nm"))), note(e.v("acquired"), None, e.v("nm"), e.v("on"))
+                        L.not_(has_name(builder.use("old_names"), builder.use("nm"))),
+                        note(builder.use("acquired"), None, builder.use("nm"), builder.use("on")),
                     ),
                 ),
             ),
             L.range_(
-                L.len_(e.v("dg_data")),
+                L.len_(builder.use("dg_data")),
                 "dci",
-                e.let("root", L.get(e.v("delete_coalesced"), e.v("dci"))),
+                builder.let("root", L.get(builder.use("delete_coalesced"), builder.use("dci"))),
                 L.if_(
-                    L.not_(L.eq(e.v("root"), L.int_(-1))),
-                    e.let("rop", L.get(e.v("old_op"), e.v("root"))),
+                    L.not_(L.eq(builder.use("root"), L.int_(-1))),
+                    builder.let("rop", L.get(builder.use("old_op"), builder.use("root"))),
                     L.each(
-                        L.call("node_names", e.tup(e.fld(L.get(e.v("prev_nodes"), e.v("dci")), "body"), L.true())),
+                        L.call(
+                            "node_names",
+                            builder.tuple(
+                                builder.field(L.get(builder.use("prev_nodes"), builder.use("dci")), "body"), L.true()
+                            ),
+                        ),
                         "nm",
-                        note(e.v("released"), e.v("rel_names"), e.v("nm"), e.v("rop")),
+                        note(builder.use("released"), builder.use("rel_names"), builder.use("nm"), builder.use("rop")),
                     ),
                 ),
             ),
             L.range_(
-                L.len_(e.v("cg_keys")),
+                L.len_(builder.use("cg_keys")),
                 "cci",
-                e.let("root", L.get(e.v("create_coalesced"), e.v("cci"))),
+                builder.let("root", L.get(builder.use("create_coalesced"), builder.use("cci"))),
                 L.if_(
-                    L.not_(L.eq(e.v("root"), L.int_(-1))),
-                    e.let("rop", L.get(e.v("new_op"), e.v("root"))),
+                    L.not_(L.eq(builder.use("root"), L.int_(-1))),
+                    builder.let("rop", L.get(builder.use("new_op"), builder.use("root"))),
                     L.each(
-                        L.call("node_names", e.tup(e.fld(L.get(version, e.v("cci")), "body"), L.false())),
+                        L.call(
+                            "node_names",
+                            builder.tuple(builder.field(L.get(version, builder.use("cci")), "body"), L.false()),
+                        ),
                         "nm",
-                        note(e.v("acquired"), None, e.v("nm"), e.v("rop")),
+                        note(builder.use("acquired"), None, builder.use("nm"), builder.use("rop")),
                     ),
                 ),
             ),
             L.each(
-                e.v("rel_names"),
+                builder.use("rel_names"),
                 "nm",
                 L.if_(
-                    e.call_m(e.v("acquired"), "has", e.v("nm")),
+                    builder.call_method(builder.use("acquired"), "has", builder.use("nm")),
                     L.each(
-                        lookup(e.v("acquired"), e.v("nm")),
+                        lookup(builder.use("acquired"), builder.use("nm")),
                         "aop",
                         L.each(
-                            lookup(e.v("released"), e.v("nm")),
+                            lookup(builder.use("released"), builder.use("nm")),
                             "rop",
-                            L.push(e.v("ea"), e.v("rop")),
-                            L.push(e.v("eb"), e.v("aop")),
+                            L.push(builder.use("ea"), builder.use("rop")),
+                            L.push(builder.use("eb"), builder.use("aop")),
                         ),
                     ),
                 ),
@@ -812,129 +969,161 @@ def declare(L, ordering=False):
         ]
         if ordering:
             out += [
-                e.let("new_for_ordering", L.new_list(("tup", "node", "int"))),
+                builder.let("new_for_ordering", L.new_list(("tup", "node", "int"))),
                 L.each(
                     version,
                     "ent",
-                    e.let("gk4", ilookup(e.v("cg_lookup"), e.fld(e.v("ent"), "key"))),
-                    L.push(e.v("new_for_ordering"), e.tup(e.fld(e.v("ent"), "body"), L.get(e.v("new_op"), e.v("gk4")))),
+                    builder.let("gk4", ilookup(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
+                    L.push(
+                        builder.use("new_for_ordering"),
+                        builder.tuple(
+                            builder.field(builder.use("ent"), "body"), L.get(builder.use("new_op"), builder.use("gk4"))
+                        ),
+                    ),
                 ),
                 L.each(
-                    L.call("node_ordering", e.tup(e.v("new_for_ordering"), e.v("ops"))),
+                    L.call("node_ordering", builder.tuple(builder.use("new_for_ordering"), builder.use("ops"))),
                     "oe",
-                    L.push(e.v("ea"), L.at(e.v("oe"), 0)),
-                    L.push(e.v("eb"), L.at(e.v("oe"), 1)),
+                    L.push(builder.use("ea"), L.at(builder.use("oe"), 0)),
+                    L.push(builder.use("eb"), L.at(builder.use("oe"), 1)),
                 ),
             ]
         # strongly connected groups of ops, applied in dependency order (lowest first op first)
         out += [
-            e.let("adj", L.new_list(("list", "int"))),
-            L.range_(e.v("nops"), "ai", L.push(e.v("adj"), L.new_list("int"))),
+            builder.let("adj", L.new_list(("list", "int"))),
+            L.range_(builder.use("nops"), "ai", L.push(builder.use("adj"), L.new_list("int"))),
             L.range_(
-                L.len_(e.v("ea")),
+                L.len_(builder.use("ea")),
                 "ei",
                 L.if_(
-                    L.not_(L.eq(L.get(e.v("ea"), e.v("ei")), L.get(e.v("eb"), e.v("ei")))),
-                    L.push(L.get(e.v("adj"), L.get(e.v("ea"), e.v("ei"))), L.get(e.v("eb"), e.v("ei"))),
+                    L.not_(
+                        L.eq(L.get(builder.use("ea"), builder.use("ei")), L.get(builder.use("eb"), builder.use("ei")))
+                    ),
+                    L.push(
+                        L.get(builder.use("adj"), L.get(builder.use("ea"), builder.use("ei"))),
+                        L.get(builder.use("eb"), builder.use("ei")),
+                    ),
                 ),
             ),
-            e.let("reach", L.new_list(("list", "bool"))),
+            builder.let("reach", L.new_list(("list", "bool"))),
             L.range_(
-                e.v("nops"),
+                builder.use("nops"),
                 "start",
-                e.let("seen", L.new_list("bool")),
-                L.range_(e.v("nops"), "si", L.push(e.v("seen"), L.false())),
-                e.let("st", L.call("istack_new")),
-                L.m(e.v("st"), "push", e.v("start")),
-                e.mb.labeled(
+                builder.let("seen", L.new_list("bool")),
+                L.range_(builder.use("nops"), "si", L.push(builder.use("seen"), L.false())),
+                builder.let("st", L.call("istack_new")),
+                L.m(builder.use("st"), "push", builder.use("start")),
+                builder.module_builder.labeled(
                     "rl",
-                    e.mb.loop(
-                        e.seq(
-                            L.if_(L.eq(L.g(e.v("st"), "len"), L.int_(0)), e.mb.return_label("rl")),
-                            e.let("op4", L.m(e.v("st"), "pop")),
+                    builder.module_builder.loop(
+                        builder.sequence(
+                            L.if_(
+                                L.eq(L.g(builder.use("st"), "len"), L.int_(0)),
+                                builder.module_builder.return_label("rl"),
+                            ),
+                            builder.let("op4", L.m(builder.use("st"), "pop")),
                             L.each(
-                                L.get(e.v("adj"), e.v("op4")),
+                                L.get(builder.use("adj"), builder.use("op4")),
                                 "nx",
                                 L.if_(
-                                    L.not_(L.get(e.v("seen"), e.v("nx"))),
-                                    L.lset(e.v("seen"), e.v("nx"), L.true()),
-                                    L.m(e.v("st"), "push", e.v("nx")),
+                                    L.not_(L.get(builder.use("seen"), builder.use("nx"))),
+                                    L.lset(builder.use("seen"), builder.use("nx"), L.true()),
+                                    L.m(builder.use("st"), "push", builder.use("nx")),
                                 ),
                             ),
                         )
                     ),
                 ),
-                L.push(e.v("reach"), e.v("seen")),
+                L.push(builder.use("reach"), builder.use("seen")),
             ),
-            *zeros(e.v("nops"), "group_of"),
-            L.range_(e.v("nops"), "gi", L.lset(e.v("group_of"), e.v("gi"), L.int_(-1))),
-            e.let("groups", L.new_list(("list", "int"))),
+            *zeros(builder.use("nops"), "group_of"),
+            L.range_(builder.use("nops"), "gi", L.lset(builder.use("group_of"), builder.use("gi"), L.int_(-1))),
+            builder.let("groups", L.new_list(("list", "int"))),
             L.range_(
-                e.v("nops"),
+                builder.use("nops"),
                 "op5",
                 L.if_(
-                    L.eq(L.get(e.v("group_of"), e.v("op5")), L.int_(-1)),
-                    e.let("members", L.new_list("int")),
+                    L.eq(L.get(builder.use("group_of"), builder.use("op5")), L.int_(-1)),
+                    builder.let("members", L.new_list("int")),
                     L.range_(
-                        e.v("nops"),
+                        builder.use("nops"),
                         "other",
                         L.if_(
                             L.and_(
-                                L.not_(L.lt(e.v("other"), e.v("op5"))),
+                                L.not_(L.lt(builder.use("other"), builder.use("op5"))),
                                 L.or_(
-                                    L.eq(e.v("other"), e.v("op5")),
+                                    L.eq(builder.use("other"), builder.use("op5")),
                                     L.and_(
-                                        L.get(L.get(e.v("reach"), e.v("op5")), e.v("other")),
-                                        L.get(L.get(e.v("reach"), e.v("other")), e.v("op5")),
+                                        L.get(L.get(builder.use("reach"), builder.use("op5")), builder.use("other")),
+                                        L.get(L.get(builder.use("reach"), builder.use("other")), builder.use("op5")),
                                     ),
                                 ),
                             ),
-                            L.push(e.v("members"), e.v("other")),
+                            L.push(builder.use("members"), builder.use("other")),
                         ),
                     ),
-                    L.each(e.v("members"), "mem", L.lset(e.v("group_of"), e.v("mem"), L.len_(e.v("groups")))),
-                    L.push(e.v("groups"), e.v("members")),
+                    L.each(
+                        builder.use("members"),
+                        "mem",
+                        L.lset(builder.use("group_of"), builder.use("mem"), L.len_(builder.use("groups"))),
+                    ),
+                    L.push(builder.use("groups"), builder.use("members")),
                 ),
             ),
-            e.let("ngroups", L.len_(e.v("groups"))),
-            e.let("group_edges", L.new_list(("list", "int"))),
-            L.range_(e.v("ngroups"), "ge", L.push(e.v("group_edges"), L.new_list("int"))),
-            *zeros(e.v("ngroups"), "group_deps"),
+            builder.let("ngroups", L.len_(builder.use("groups"))),
+            builder.let("group_edges", L.new_list(("list", "int"))),
+            L.range_(builder.use("ngroups"), "ge", L.push(builder.use("group_edges"), L.new_list("int"))),
+            *zeros(builder.use("ngroups"), "group_deps"),
             L.range_(
-                L.len_(e.v("ea")),
+                L.len_(builder.use("ea")),
                 "ei2",
-                e.let("ga", L.get(e.v("group_of"), L.get(e.v("ea"), e.v("ei2")))),
-                e.let("gb", L.get(e.v("group_of"), L.get(e.v("eb"), e.v("ei2")))),
+                builder.let("ga", L.get(builder.use("group_of"), L.get(builder.use("ea"), builder.use("ei2")))),
+                builder.let("gb", L.get(builder.use("group_of"), L.get(builder.use("eb"), builder.use("ei2")))),
                 L.if_(
                     L.and_(
-                        L.not_(L.eq(L.get(e.v("ea"), e.v("ei2")), L.get(e.v("eb"), e.v("ei2")))),
-                        L.not_(L.eq(e.v("ga"), e.v("gb"))),
-                        L.not_(_contains_str(L, L.get(e.v("group_edges"), e.v("ga")), e.v("gb"))),
+                        L.not_(
+                            L.eq(
+                                L.get(builder.use("ea"), builder.use("ei2")),
+                                L.get(builder.use("eb"), builder.use("ei2")),
+                            )
+                        ),
+                        L.not_(L.eq(builder.use("ga"), builder.use("gb"))),
+                        L.not_(
+                            _contains_str(L, L.get(builder.use("group_edges"), builder.use("ga")), builder.use("gb"))
+                        ),
                     ),
-                    L.push(L.get(e.v("group_edges"), e.v("ga")), e.v("gb")),
-                    L.lset(e.v("group_deps"), e.v("gb"), L.add(L.get(e.v("group_deps"), e.v("gb")), L.int_(1))),
+                    L.push(L.get(builder.use("group_edges"), builder.use("ga")), builder.use("gb")),
+                    L.lset(
+                        builder.use("group_deps"),
+                        builder.use("gb"),
+                        L.add(L.get(builder.use("group_deps"), builder.use("gb")), L.int_(1)),
+                    ),
                 ),
             ),
-            e.let("ready", L.new_list("bool")),
-            L.range_(e.v("ngroups"), "rg", L.push(e.v("ready"), L.eq(L.get(e.v("group_deps"), e.v("rg")), L.int_(0)))),
-            e.mb.labeled(
+            builder.let("ready", L.new_list("bool")),
+            L.range_(
+                builder.use("ngroups"),
+                "rg",
+                L.push(builder.use("ready"), L.eq(L.get(builder.use("group_deps"), builder.use("rg")), L.int_(0))),
+            ),
+            builder.module_builder.labeled(
                 "apply",
-                e.mb.loop(
-                    e.seq(
+                builder.module_builder.loop(
+                    builder.sequence(
                         L.cell("best", L.int_(-1)),
                         L.range_(
-                            e.v("ngroups"),
+                            builder.use("ngroups"),
                             "cand",
                             L.if_(
                                 L.and_(
-                                    L.get(e.v("ready"), e.v("cand")),
+                                    L.get(builder.use("ready"), builder.use("cand")),
                                     L.or_(
                                         L.eq(L.cv("best"), L.int_(-1)),
                                         L.lt(
-                                            L.get(L.get(e.v("groups"), e.v("cand")), L.int_(0)),
+                                            L.get(L.get(builder.use("groups"), builder.use("cand")), L.int_(0)),
                                             L.get(
                                                 L.get(
-                                                    e.v("groups"),
+                                                    builder.use("groups"),
                                                     L.cond(L.eq(L.cv("best"), L.int_(-1)), L.int_(0), L.cv("best")),
                                                 ),
                                                 L.int_(0),
@@ -942,25 +1131,28 @@ def declare(L, ordering=False):
                                         ),
                                     ),
                                 ),
-                                L.cset("best", e.v("cand")),
+                                L.cset("best", builder.use("cand")),
                             ),
                         ),
-                        L.if_(L.eq(L.cv("best"), L.int_(-1)), e.mb.return_label("apply")),
-                        e.let("grp", L.cv("best")),
-                        L.lset(e.v("ready"), e.v("grp"), L.false()),
-                        e.let("group_ops", L.new_list("op")),
+                        L.if_(L.eq(L.cv("best"), L.int_(-1)), builder.module_builder.return_label("apply")),
+                        builder.let("grp", L.cv("best")),
+                        L.lset(builder.use("ready"), builder.use("grp"), L.false()),
+                        builder.let("group_ops", L.new_list("op")),
                         L.each(
-                            L.get(e.v("groups"), e.v("grp")),
+                            L.get(builder.use("groups"), builder.use("grp")),
                             "gop",
-                            L.push(e.v("group_ops"), L.get(e.v("ops"), e.v("gop"))),
+                            L.push(builder.use("group_ops"), L.get(builder.use("ops"), builder.use("gop"))),
                         ),
-                        L.call("node_apply", e.tup(L.a(0), e.v("group_ops"))),
+                        L.call("node_apply", builder.tuple(L.a(0), builder.use("group_ops"))),
                         L.each(
-                            L.get(e.v("group_edges"), e.v("grp")),
+                            L.get(builder.use("group_edges"), builder.use("grp")),
                             "nxg",
-                            e.let("cnt", L.sub(L.get(e.v("group_deps"), e.v("nxg")), L.int_(1))),
-                            L.lset(e.v("group_deps"), e.v("nxg"), e.v("cnt")),
-                            L.if_(L.eq(e.v("cnt"), L.int_(0)), L.lset(e.v("ready"), e.v("nxg"), L.true())),
+                            builder.let("cnt", L.sub(L.get(builder.use("group_deps"), builder.use("nxg")), L.int_(1))),
+                            L.lset(builder.use("group_deps"), builder.use("nxg"), builder.use("cnt")),
+                            L.if_(
+                                L.eq(builder.use("cnt"), L.int_(0)),
+                                L.lset(builder.use("ready"), builder.use("nxg"), L.true()),
+                            ),
                         ),
                     )
                 ),
@@ -972,11 +1164,17 @@ def declare(L, ordering=False):
 
 
 def _walk_named(L, w, name, body_stmts):
-    e = L.e
+    builder = L.builder
     lbl = L.label("walk")
-    return e.mb.labeled(
+    return builder.module_builder.labeled(
         lbl,
-        e.mb.loop(e.seq(L.if_(L.not_(L.m(w, "has")), e.mb.return_label(lbl)), e.let(name, L.m(w, "get")), *body_stmts)),
+        builder.module_builder.loop(
+            builder.sequence(
+                L.if_(L.not_(L.m(w, "has")), builder.module_builder.return_label(lbl)),
+                builder.let(name, L.m(w, "get")),
+                *body_stmts,
+            )
+        ),
     )
 
 

@@ -97,13 +97,13 @@ the loop's time in milliseconds (for deadlines).
 """
 
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..core import values
 from ..memory import box, destructor
 from ..collections import vec
 from .libuv import SOCKADDR_STORAGE
 from .. import target_mb as tm
-from ..target_mb import errs_t, loc_t, module_fail
+from ..target_mb import errors_type, loc_type, module_fail
 
 FILE = "executor-uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
@@ -172,12 +172,12 @@ _WATCH = [("handle", "t_pv"), ("op", "t_pv"), ("count", "t_i32"), ("signum", "t_
 
 def _buf_data(k, b):
     """The bytes of the buffer handle `b` (a vec's: a borrow's under value), a `ptr(u8)`."""
-    return k.cast(k.e.mb.field(b, k.lo("vec_data_key")), "t_pu8")
+    return k.cast(k.builder.module_builder.field(b, k.lo("vec_data_key")), "t_pu8")
 
 
 def _buf_n(k, b):
     """The byte count of the buffer handle `b`, a usize."""
-    return k.num(k.e.fld(b, "len"), "t_usize")
+    return k.num(k.builder.field(b, "len"), "t_usize")
 
 
 def _span(k, b, at, len_):
@@ -301,32 +301,35 @@ EXPORTS = [
 ]
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     top = []
     k.bind(top)
-    top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    top.append(e.let("vec", e.import_local("vec", vec.FILE_SYS)))
-    top.append(e.let("vec_data_key", e.fld(e.v("vec"), "data_key")))
-    top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
-    top.append(e.let("shared", e.import_local("shared", box.FILES[box.SHARED])))
-    top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
-    top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
-    top.append(e.let("t_p_sockaddr_in", e.fld(e.v("uv"), "p_sockaddr_in")))
-    top.append(e.let("t_p_addrinfo", e.fld(e.v("uv"), "p_addrinfo")))
-    top.append(e.let("values", e.import_local("values", values.FILE)))
+    top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
+    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    top.append(builder.let("vec", builder.import_local("vec", vec.FILE_SYS)))
+    top.append(builder.let("vec_data_key", builder.field(builder.use("vec"), "data_key")))
+    top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+    top.append(builder.let("shared", builder.import_local("shared", box.FILES[box.SHARED])))
+    top.append(builder.let("t_uv_buf", builder.field(builder.use("uv"), "uv_buf")))
+    top.append(builder.let("t_p_uv_buf", builder.field(builder.use("uv"), "p_uv_buf")))
+    top.append(builder.let("t_p_sockaddr_in", builder.field(builder.use("uv"), "p_sockaddr_in")))
+    top.append(builder.let("t_p_addrinfo", builder.field(builder.use("uv"), "p_addrinfo")))
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
     # `getsockname`'s out-parameters, a stack local: the length (first: its address is the struct's), then a block
     # any socket address fits
     top.append(
-        e.let(
+        builder.let(
             "t_sa_block",
-            e.call(e.fld(e.v("llvm"), "array"), e.rec(p("elem", e.v("t_u8")), p("count", e.n(SOCKADDR_STORAGE)))),
+            builder.call(
+                builder.field(builder.use("llvm"), "array"),
+                builder.record(entry("elem", builder.use("t_u8")), entry("count", builder.number(SOCKADDR_STORAGE))),
+            ),
         )
     )
-    top.append(e.let("t_sockname", k.struct_t("ex.sockname", [("len", "t_i32"), ("sa", "t_sa_block")])))
+    top.append(builder.let("t_sockname", k.struct_t("ex.sockname", [("len", "t_i32"), ("sa", "t_sa_block")])))
     for name, fields in [
         ("task", _TASK),
         ("exec", _STATE),
@@ -335,42 +338,57 @@ def module(e):
         ("file", _FILE),
         ("watch", _WATCH),
     ]:
-        top.append(e.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
-        top.append(e.let("t_p_" + name, k.ptr_t("t_" + name)))
+        top.append(builder.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
+        top.append(builder.let("t_p_" + name, k.ptr_t("t_" + name)))
     # buffers: byte vecs (their handle and adopting types for the operations holding one)
-    top.append(e.let("buf_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
+    top.append(builder.let("buf_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
     for name, part in [("buf_t", "type"), ("buf_ref", "ref"), ("buf_mut", "mut"), ("buf_new_empty", "new")]:
-        top.append(e.let(name, e.fld(e.v("buf_r"), part)))
-    top.append(e.let("buf_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("buf_t"))))
+        top.append(builder.let(name, builder.field(builder.use("buf_r"), part)))
+    top.append(
+        builder.let(
+            "buf_parts", builder.call(builder.field(builder.use("destructor"), "owner_parts"), builder.use("buf_t"))
+        )
+    )
     # a gather write's ranges: byte slices (slice-llvm.atz views) and a slice of them
     for name, elem in [("span", "t_u8"), ("spans", "span_t")]:
-        top.append(e.let(name + "_r", e.call(e.fld(e.v("slice"), "type"), e.v(elem))))
-        top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
-        top.append(e.let(name + "_of", e.fld(e.v(name + "_r"), "of")))
-    top.append(e.let("buf_raw", e.fld(e.v("buf_parts"), "raw")))
-    top.append(e.let("buf_own", e.fld(e.v("buf_parts"), "own")))
+        top.append(
+            builder.let(name + "_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use(elem)))
+        )
+        top.append(builder.let(name + "_t", builder.field(builder.use(name + "_r"), "type")))
+        top.append(builder.let(name + "_of", builder.field(builder.use(name + "_r"), "of")))
+    top.append(builder.let("buf_raw", builder.field(builder.use("buf_parts"), "raw")))
+    top.append(builder.let("buf_own", builder.field(builder.use("buf_parts"), "own")))
     # events: shared records (shared-llvm.atz's element: values.atz's size and alignment)
-    top.append(e.let("t_event", k.record_t(_EVENT)))
-    top.append(e.let("event_r", e.call(e.fld(e.v("shared"), "type"), e.v("t_event"))))
+    top.append(builder.let("t_event", k.record_t(_EVENT)))
+    top.append(
+        builder.let("event_r", builder.call(builder.field(builder.use("shared"), "type"), builder.use("t_event")))
+    )
     for name, part in [
         ("event_t", "type"),
         ("event_ref", "ref"),
         ("event_new_shared", "new"),
         ("ex_event_clone", "clone"),
     ]:
-        top.append(e.let(name, e.fld(e.v("event_r"), part)))
-    top.append(e.let("event_raw", e.fld(e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("event_t")), "raw")))
-    top.append(e.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
-    top.append(e.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
-    top.append(e.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
-    top.append(e.let("ddrop_fn_t", k.fn_t(["t_pv"], "t_void")))
+        top.append(builder.let(name, builder.field(builder.use("event_r"), part)))
+    top.append(
+        builder.let(
+            "event_raw",
+            builder.field(
+                builder.call(builder.field(builder.use("destructor"), "owner_parts"), builder.use("event_t")), "raw"
+            ),
+        )
+    )
+    top.append(builder.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
+    top.append(builder.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
+    top.append(builder.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
+    top.append(builder.let("ddrop_fn_t", k.fn_t(["t_pv"], "t_void")))
     k.global_(top, "ex_state", "t_exec")
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    top.append(builder.let("t_pi32", k.ptr_t("t_i32")))
     k.text(top, "s_port_fmt", "%d")
 
-    v = e.v
-    seq = e.seq
-    let = e.let
+    v = builder.use
+    seq = builder.sequence
+    let = builder.let
 
     def uv(name, *args):
         return k.lib("uv", name, *args)
@@ -399,22 +417,22 @@ def module(e):
 
     def raw(owned):
         """The under value of a borrow of an owned value."""
-        return tm.sys_raw(e, owned, k.lof("destructor", "raw_key"))
+        return tm.sys_raw(builder, owned, k.lof("destructor", "raw_key"))
 
     def sizeof(ptr_ty):
         return k.sizeof(k.lo(ptr_ty))
 
     def trap():
-        return e.call(k.lof("llvm", "trap"), e.tup())
+        return builder.call(k.lof("llvm", "trap"), builder.tuple())
 
     def checked(status):
         """A libuv status the executor has nowhere to report: a failure is a bug (a handle on a live loop
         initializes), so it traps."""
-        return k.if_(k.lt(status, e.n(0)), trap())
+        return k.if_(k.lt(status, builder.number(0)), trap())
 
     def malloc(size):
         """`size` bytes from libc, or a trap when the allocation fails (target_mb's one allocate-or-trap)."""
-        return tm.alloc_or_trap(e, c("malloc", size), k.lof("llvm", "ptr_to_int"), k.lo("t_isize"), trap())
+        return tm.allocate_or_trap(builder, c("malloc", size), k.lof("llvm", "ptr_to_int"), k.lo("t_isize"), trap())
 
     def free(ptr):
         return c("free", ptr)
@@ -426,19 +444,19 @@ def module(e):
         return k.num(n, "t_i32")
 
     def true():
-        return e.mb.as_(e.b(True), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(True), k.lo("t_i1"))
 
     def false():
-        return e.mb.as_(e.b(False), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(False), k.lo("t_i1"))
 
     def call(f, *args):
-        return k.call(f, *args) if args else k.call(f, e.tup())
+        return k.call(f, *args) if args else k.call(f, builder.tuple())
 
     def incr(place, by):
-        return k.set(place, k.add(place, e.n(by)))
+        return k.set(place, k.add(place, builder.number(by)))
 
     def not_null(ptr):
-        return e.not_(k.is_null(ptr))
+        return builder.not_(k.is_null(ptr))
 
     # libuv's loop on first use, the standard descriptors held first: one the process was started without is
     # /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only), so its use still fails with EBADF as a
@@ -451,36 +469,39 @@ def module(e):
         [],
         "t_pv",
         k.if_(
-            k.eq(state("stdio_held"), e.n(0)),
+            k.eq(state("stdio_held"), builder.number(0)),
             k.set(state("stdio_held"), i32(1)),
             *[
                 k.if_(
-                    k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), e.n(0)),
+                    k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), builder.number(0)),
                     k.if_(
-                        k.ne(c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), e.n(fd)), trap()
+                        k.ne(
+                            c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), builder.number(fd)
+                        ),
+                        trap(),
                     ),
                 )
                 for fd in range(3)
             ],
         ),
-        k.ret(uv("uv_default_loop", e.tup())),
+        k.ret(uv("uv_default_loop", builder.tuple())),
     )
     k.dep(top, "ex_now", [], [], "t_u64", k.ret(uv("uv_now", loop())))
 
     # --- owned types ---
     def owned(name, under, destroy):
         top.append(
-            e.let(
+            builder.let(
                 name + "_r",
-                e.call(
-                    e.fld(e.v("destructor"), "type"),
-                    e.rec(p("under", e.v(under)), p("destroy", e.stage(destroy))),
+                builder.call(
+                    builder.field(builder.use("destructor"), "type"),
+                    builder.record(entry("under", builder.use(under)), entry("destroy", builder.stage(destroy))),
                 ),
             )
         )
-        top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
-        top.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
-        top.append(e.let(name + "_ref", e.fld(e.v(name + "_r"), "ref")))
+        top.append(builder.let(name + "_t", builder.field(builder.use(name + "_r"), "type")))
+        top.append(builder.let("own_" + name, builder.field(builder.use(name + "_r"), "own")))
+        top.append(builder.let(name + "_ref", builder.field(builder.use(name + "_r"), "ref")))
 
     # --- tasks ---
     k.dep(
@@ -491,8 +512,8 @@ def module(e):
         "t_void",
         k.if_(k.is_null(v("t")), k.ret()),
         # Tasks being destroyed are not run again.
-        k.if_(k.ne(state("stopping"), e.n(0)), k.ret()),
-        k.if_(k.ne(task(v("t"), "queued"), e.n(0)), k.ret()),
+        k.if_(k.ne(state("stopping"), builder.number(0)), k.ret()),
+        k.if_(k.ne(task(v("t"), "queued"), builder.number(0)), k.ret()),
         k.set(task(v("t"), "queued"), i32(1)),
         k.set(task(v("t"), "next"), k.null()),
         k.if_else(
@@ -575,7 +596,7 @@ def module(e):
         k.if_else(
             k.is_null(op(v("o"), "ddrop")),
             k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
-            e.call(k.fn_of(op(v("o"), "ddrop"), "ddrop_fn_t"), op(v("o"), "data")),
+            builder.call(k.fn_of(op(v("o"), "ddrop"), "ddrop_fn_t"), op(v("o"), "data")),
         ),
         free(k.cast(v("o"), "t_pv")),
     )
@@ -609,7 +630,7 @@ def module(e):
         call("ex_op_disarm", v("o")),
         # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
         k.if_(
-            k.ne(op(v("o"), "abandoned"), e.n(0)),
+            k.ne(op(v("o"), "abandoned"), builder.number(0)),
             incr(state("detached"), -1),
             call("ex_op_free", v("o")),
             k.ret(),
@@ -624,8 +645,8 @@ def module(e):
         ["o"],
         ["t_p_op"],
         "t_i1",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(true())),
-        k.if_(k.ne(op(v("o"), "timed"), e.n(0)), k.ret(true())),
+        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), k.ret(true())),
+        k.if_(k.ne(op(v("o"), "timed"), builder.number(0)), k.ret(true())),
         k.set(op(v("o"), "task"), state("current")),
         k.ret(false()),
     )
@@ -635,7 +656,7 @@ def module(e):
         ["o"],
         ["t_p_op"],
         "t_i64",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(op(v("o"), "result"))),
+        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), k.ret(op(v("o"), "result"))),
         k.ret(k.numc(kon("e_timedout"), "t_i64")),
     )
     # The deadline of an operation: past `ms` it is ready, its outcome `uv.e_timedout`, and releasing it (as awaiting
@@ -657,7 +678,7 @@ def module(e):
         ["o", "ms"],
         ["t_p_op", "t_u64"],
         "t_p_op",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(v("o"))),
+        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), k.ret(v("o"))),
         # a deadline already set is replaced
         call("ex_op_disarm", v("o")),
         let("h", malloc(uv("uv_handle_size", kon("handle_timer")))),
@@ -674,14 +695,14 @@ def module(e):
         ["t_p_op"],
         "t_void",
         call("ex_op_disarm", v("o")),
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), call("ex_op_free", v("o")), k.ret()),
+        k.if_(k.ne(op(v("o"), "done"), builder.number(0)), call("ex_op_free", v("o")), k.ret()),
         k.set(op(v("o"), "abandoned"), i32(1)),
         incr(state("detached"), 1),
         let("c", op(v("o"), "cancel")),
         k.if_(
             not_null(v("c")),
             k.set(op(v("o"), "cancel"), k.null()),
-            e.call(k.fn_of(v("c"), "cancel_fn_t"), v("o")),
+            builder.call(k.fn_of(v("c"), "cancel_fn_t"), v("o")),
         ),
     )
     owned("op", "t_p_op", call("ex_op_release", v("self")))
@@ -692,7 +713,7 @@ def module(e):
         ["op_t", "t_u64"],
         "op_t",
         call("ex_op_arm", raw(v("o")), v("ms")),
-        k.ret(e.call(e.fld(v("o"), "move"), e.tup())),
+        k.ret(builder.call(builder.field(v("o"), "move"), builder.tuple())),
     )
     k.dep(top, "ex_op_ready", ["or"], ["op_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
     k.dep(top, "ex_op_take_ref", ["or"], ["op_ref"], "t_i64", k.ret(call("ex_op_take", raw(v("or")))))
@@ -705,12 +726,12 @@ def module(e):
         ["n"],
         ["t_i64"],
         "t_usize",
-        k.if_(k.lt(v("n"), e.n(0)), trap()),
+        k.if_(k.lt(v("n"), builder.number(0)), trap()),
         k.ret(k.wrap(v("n"), "t_usize")),
     )
 
     def own_op(o):
-        return e.mb.as_(o, k.lo("own_op"))
+        return builder.module_builder.as_(o, k.lo("own_op"))
 
     # A buffer is vec-llvm.atz's byte vec: every range into it is checked against its length. The executor reaches
     # its bytes through the vec's handle (a borrow's under value, `raw`), never past the call that borrows it but for
@@ -721,9 +742,9 @@ def module(e):
         ["len"],
         ["t_usize"],
         "buf_t",
-        let("b", e.call(k.lo("buf_new_empty"), e.tup())),
+        let("b", builder.call(k.lo("buf_new_empty"), builder.tuple())),
         k.m(v("b"), "zeroed", v("len")),
-        k.ret(e.call(e.fld(v("b"), "move"), e.tup())),
+        k.ret(builder.call(builder.field(v("b"), "move"), builder.tuple())),
     )
     # A text (a borrowed byte vec) copied NUL-terminated for a libuv call, an owned buffer the call's body holds while
     # libuv copies it (every libuv call taking a text copies it before returning); `ex_text_whole(z)` says whether the
@@ -736,14 +757,14 @@ def module(e):
         "buf_t",
         let("src", raw(v("br"))),
         let("n", _buf_n(k, v("src"))),
-        let("z", e.call(k.lo("buf_new_empty"), e.tup())),
-        k.m(v("z"), "zeroed", k.add(v("n"), e.n(1))),
+        let("z", builder.call(k.lo("buf_new_empty"), builder.tuple())),
+        k.m(v("z"), "zeroed", k.add(v("n"), builder.number(1))),
         # an empty vec may have no data pointer, which memcpy must not be given
         k.if_(
-            k.gt(v("n"), e.n(0)),
+            k.gt(v("n"), builder.number(0)),
             c("memcpy", k.cast(_buf_data(k, v("z")), "t_pv"), k.cast(_buf_data(k, v("src")), "t_pv"), v("n")),
         ),
-        k.ret(e.call(e.fld(v("z"), "move"), e.tup())),
+        k.ret(builder.call(builder.field(v("z"), "move"), builder.tuple())),
     )
     k.dep(
         top,
@@ -752,7 +773,7 @@ def module(e):
         ["buf_ref"],
         "t_i1",
         let("zr", raw(v("z"))),
-        k.ret(k.eq(c("strlen", _buf_data(k, v("zr"))), k.sub(_buf_n(k, v("zr")), e.n(1)))),
+        k.ret(k.eq(c("strlen", _buf_data(k, v("zr"))), k.sub(_buf_n(k, v("zr")), builder.number(1)))),
     )
     # The bytes `data` (the `n` of a buffer) from `at`, `len` of them: a range past the end is a bug.
     k.dep(
@@ -774,7 +795,7 @@ def module(e):
 
     def started(status, *undo):
         """After a libuv call starting the operation `o`: a failure to start runs `undo` and completes it at once."""
-        return seq(let("st", status), k.if_(k.lt(v("st"), e.n(0)), *undo, finish(v("o"), v("st"))))
+        return seq(let("st", status), k.if_(k.lt(v("st"), builder.number(0)), *undo, finish(v("o"), v("st"))))
 
     def buf_aux(base, len_):
         """Statements: `o`'s one-element uv_buf array over `base` (a `ptr(u8)`) and `len_`, bound as `b`."""
@@ -841,11 +862,11 @@ def module(e):
             # a handle that does not initialize (a signal's pipe: no descriptor) never starts: the operation fails
             # at once, its memory the operation's
             let("ist", init(v("h"))),
-            k.if_(k.lt(v("ist"), e.n(0)), finish(v("o"), v("ist")), k.ret(own_op(v("o")))),
+            k.if_(k.lt(v("ist"), builder.number(0)), finish(v("o"), v("ist")), k.ret(own_op(v("o")))),
             uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
             let("st", start(v("h"))),
             k.if_else(
-                k.lt(v("st"), e.n(0)),
+                k.lt(v("st"), builder.number(0)),
                 seq(
                     k.set(op(v("o"), "result"), k.numc(v("st"), "t_i64")),
                     uv("uv_close", v("h"), k.fn_ptr(name + "_closed")),
@@ -883,7 +904,7 @@ def module(e):
     # operation change through any owner: the executor writes the shared element in place (single-threaded). ---
     def ev(h, name):
         """The place of the field `name` of the event the handle `h` (a shared block's) holds."""
-        return e.fld(e.call(e.fld(h, "get"), e.tup()), name)
+        return builder.field(builder.call(builder.field(h, "get"), builder.tuple()), name)
 
     k.dep(
         top,
@@ -891,7 +912,7 @@ def module(e):
         [],
         [],
         "event_t",
-        k.ret(e.call(k.lo("event_new_shared"), k.make("t_event", flag=i32(0), op=k.null()))),
+        k.ret(builder.call(k.lo("event_new_shared"), k.make("t_event", flag=i32(0), op=k.null()))),
     )
     # A pending wait's operation holds the event's handle (`o.ctx`): the waiter's loan keeps the event alive.
     k.dep(
@@ -900,7 +921,7 @@ def module(e):
         ["o"],
         ["t_p_op"],
         "t_void",
-        k.set(ev(e.mb.as_(op(v("o"), "ctx"), k.lo("event_raw")), "op"), k.null()),
+        k.set(ev(builder.module_builder.as_(op(v("o"), "ctx"), k.lo("event_raw")), "op"), k.null()),
         finish(v("o"), kon("e_canceled")),
     )
     k.dep(
@@ -924,7 +945,7 @@ def module(e):
         let("o", call("ex_op_new", k.num(0, "t_usize"))),
         k.if_(not_null(ev(v("h"), "op")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
         k.if_(
-            k.ne(ev(v("h"), "flag"), e.n(0)),
+            k.ne(ev(v("h"), "flag"), builder.number(0)),
             k.set(ev(v("h"), "flag"), i32(0)),
             finish(v("o"), k.num(0, "t_i64")),
             k.ret(v("o")),
@@ -958,7 +979,7 @@ def module(e):
         let("o", watch(v("w"), "op")),
         k.if_(not_null(v("o")), k.set(watch(v("w"), "op"), k.null()), finish(as_op(v("o")), kon("e_canceled"))),
         k.if_(
-            k.lt(watch(v("w"), "status"), e.n(0)),
+            k.lt(watch(v("w"), "status"), builder.number(0)),
             free(watch(v("w"), "handle")),
             free(k.cast(v("w"), "t_pv")),
             k.ret(),
@@ -995,11 +1016,11 @@ def module(e):
         k.set(watch(v("w"), "signum"), v("signum")),
         k.set(watch(v("w"), "status"), uv("uv_signal_init", loop(), v("h"))),
         k.if_(
-            k.ge(watch(v("w"), "status"), e.n(0)),
+            k.ge(watch(v("w"), "status"), builder.number(0)),
             uv("uv_handle_set_data", v("h"), k.cast(v("w"), "t_pv")),
             k.set(watch(v("w"), "status"), uv("uv_signal_start", v("h"), k.fn_ptr("ex_on_watch"), v("signum"))),
         ),
-        k.ret(e.mb.as_(v("w"), k.lo("own_signal_watch"))),
+        k.ret(builder.module_builder.as_(v("w"), k.lo("own_signal_watch"))),
     )
     k.dep(
         top,
@@ -1018,10 +1039,14 @@ def module(e):
         "op_t",
         let("w", raw(v("wr"))),
         let("o", call("ex_op_new", k.num(0, "t_usize"))),
-        k.if_(k.lt(watch(v("w"), "status"), e.n(0)), finish(v("o"), watch(v("w"), "status")), k.ret(own_op(v("o")))),
+        k.if_(
+            k.lt(watch(v("w"), "status"), builder.number(0)),
+            finish(v("o"), watch(v("w"), "status")),
+            k.ret(own_op(v("o"))),
+        ),
         k.if_(not_null(watch(v("w"), "op")), finish(v("o"), kon("e_busy")), k.ret(own_op(v("o")))),
         k.if_(
-            k.gt(watch(v("w"), "count"), e.n(0)),
+            k.gt(watch(v("w"), "count"), builder.number(0)),
             incr(watch(v("w"), "count"), -1),
             finish(v("o"), watch(v("w"), "signum")),
             k.ret(own_op(v("o"))),
@@ -1084,7 +1109,7 @@ def module(e):
         "stream_t",
         let("s", call("ex_stream_alloc", uv("uv_handle_size", kon("handle_tcp")))),
         checked(uv("uv_tcp_init", loop(), stream(v("s"), "handle"))),
-        k.ret(e.mb.as_(v("s"), k.lo("own_stream"))),
+        k.ret(builder.module_builder.as_(v("s"), k.lo("own_stream"))),
     )
     k.dep(
         top,
@@ -1094,7 +1119,7 @@ def module(e):
         "stream_t",
         let("s", call("ex_stream_alloc", uv("uv_handle_size", kon("handle_named_pipe")))),
         checked(uv("uv_pipe_init", loop(), stream(v("s"), "handle"), i32(0))),
-        k.ret(e.mb.as_(v("s"), k.lo("own_stream"))),
+        k.ret(builder.module_builder.as_(v("s"), k.lo("own_stream"))),
     )
     k.dep(
         top,
@@ -1155,9 +1180,9 @@ def module(e):
         ["stream_ref", "spans_t"],
         "op_t",
         let("h", stream(raw(v("sr")), "handle")),
-        let("n", k.num(e.fld(v("sp"), "len"), "t_usize")),
+        let("n", k.num(builder.field(v("sp"), "len"), "t_usize")),
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
-        k.if_(k.eq(v("n"), e.n(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        k.if_(k.eq(v("n"), builder.number(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
         let("b", k.cast(malloc(k.mul(sizeof("t_p_uv_buf"), v("n"))), "t_p_uv_buf")),
         k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
         let("total", k.num(0, "t_usize")),
@@ -1166,15 +1191,15 @@ def module(e):
             k.num(0, "t_usize"),
             v("n"),
             "spans",
-            let("pt", e.call(e.fld(v("sp"), "at"), v("i"))),
-            k.set(k.fld(k.add(v("b"), v("i")), "base"), e.fld(v("pt"), "data")),
-            k.set(k.fld(k.add(v("b"), v("i")), "len"), k.num(e.fld(v("pt"), "len"), "t_usize")),
-            k.set(v("total"), k.add(v("total"), k.num(e.fld(v("pt"), "len"), "t_usize"))),
+            let("pt", builder.call(builder.field(v("sp"), "at"), v("i"))),
+            k.set(k.fld(k.add(v("b"), v("i")), "base"), builder.field(v("pt"), "data")),
+            k.set(k.fld(k.add(v("b"), v("i")), "len"), k.num(builder.field(v("pt"), "len"), "t_usize")),
+            k.set(v("total"), k.add(v("total"), k.num(builder.field(v("pt"), "len"), "t_usize"))),
         ),
-        k.if_(k.eq(v("total"), e.n(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        k.if_(k.eq(v("total"), builder.number(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
         let("w", uv("uv_try_write", v("h"), v("b"), k.wrap(v("n"), "t_u32"))),
         k.if_(k.eq(v("w"), kon("e_again")), k.set(v("w"), i32(0))),
-        k.if_(k.lt(v("w"), e.n(0)), finish(v("o"), v("w")), k.ret(own_op(v("o")))),
+        k.if_(k.lt(v("w"), builder.number(0)), finish(v("o"), v("w")), k.ret(own_op(v("o")))),
         let("skip", k.wrap(v("w"), "t_usize")),
         k.if_(k.eq(v("skip"), v("total")), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
         # the rest: each range past what was written, in order
@@ -1228,7 +1253,11 @@ def module(e):
                 state("out_cb"),
             ),
         ),
-        k.if_(k.lt(v("st"), e.n(0)), uv("uv_fs_req_cleanup", op(v("o"), "req")), k.set(state("out_cur"), k.null())),
+        k.if_(
+            k.lt(v("st"), builder.number(0)),
+            uv("uv_fs_req_cleanup", op(v("o"), "req")),
+            k.set(state("out_cur"), k.null()),
+        ),
         k.ret(v("st")),
     )
     # The queue runs on until a write is in flight or it is empty.
@@ -1246,7 +1275,7 @@ def module(e):
             k.set(state("out_head"), op(as_op(v("n")), "next")),
             k.if_(k.is_null(state("out_head")), k.set(state("out_tail"), k.null())),
             let("st", call("ex_stdout_submit", as_op(v("n")))),
-            k.if_(k.lt(v("st"), e.n(0)), finish(as_op(v("n")), v("st"))),
+            k.if_(k.lt(v("st"), builder.number(0)), finish(as_op(v("n")), v("st"))),
         ),
     )
     k.dep(
@@ -1260,7 +1289,7 @@ def module(e):
         let("o", as_op(uv("uv_req_get_data", v("req")))),
         k.set(state("out_cur"), k.null()),
         k.if_else(
-            k.lt(v("r"), e.n(0)),
+            k.lt(v("r"), builder.number(0)),
             finish(v("o"), v("r")),
             seq(
                 k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), call("ex_count", v("r")))),
@@ -1268,7 +1297,7 @@ def module(e):
                     k.lt(op(v("o"), "off"), op(v("o"), "cap")),
                     seq(
                         let("st", call("ex_stdout_submit", v("o"))),
-                        k.if_(k.lt(v("st"), e.n(0)), finish(v("o"), v("st"))),
+                        k.if_(k.lt(v("st"), builder.number(0)), finish(v("o"), v("st"))),
                     ),
                     finish(v("o"), k.numc(op(v("o"), "cap"), "t_i64")),
                 ),
@@ -1341,7 +1370,7 @@ def module(e):
         ["pb"],
         ["t_pv"],
         "t_void",
-        let("__b", e.mb.as_(e.mb.as_(v("pb"), k.lo("buf_raw")), k.lo("buf_own"))),
+        let("__b", builder.module_builder.as_(builder.module_builder.as_(v("pb"), k.lo("buf_raw")), k.lo("buf_own"))),
     )
     # A write of an owned buffer: the operation takes it (dropped once libuv is done), so nothing is copied.
     k.dep(
@@ -1350,7 +1379,7 @@ def module(e):
         ["sr", "b", "len"],
         ["stream_ref", "buf_t", "t_usize"],
         "op_t",
-        let("hb", tm.sys_forget(e, v("b"), k.lof("destructor", "forget_key"))),
+        let("hb", tm.sys_forget(builder, v("b"), k.lof("destructor", "forget_key"))),
         let("base", span(v("hb"), k.num(0, "t_usize"), v("len"))),
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
         k.set(op(v("o"), "data"), v("hb")),
@@ -1390,10 +1419,12 @@ def module(e):
         k.loop(
             "settle",
             k.if_(
-                e.mb.operator_and(k.eq(state("detached"), e.n(0)), k.is_null(state("out_cur"))),
+                builder.module_builder.operator_and(
+                    k.eq(state("detached"), builder.number(0)), k.is_null(state("out_cur"))
+                ),
                 k.brk("settle"),
             ),
-            k.if_(k.eq(uv("uv_run", loop(), kon("run_once")), e.n(0)), k.brk("settle")),
+            k.if_(k.eq(uv("uv_run", loop(), kon("run_once")), builder.number(0)), k.brk("settle")),
         ),
     )
     k.dep(
@@ -1403,7 +1434,7 @@ def module(e):
         [],
         "t_i32",
         # from inside a task: a bug
-        k.if_(k.ne(state("running"), e.n(0)), trap()),
+        k.if_(k.ne(state("running"), builder.number(0)), trap()),
         k.set(state("running"), i32(1)),
         k.loop(
             "run",
@@ -1415,26 +1446,29 @@ def module(e):
                 k.if_(k.is_null(state("head")), k.set(state("tail"), k.null())),
                 k.set(task(v("t"), "queued"), i32(0)),
                 k.set(state("current"), v("t")),
-                let("done", e.call(k.fn_of(task(v("t"), "resume"), "resume_fn_t"), task(v("t"), "frame"))),
+                let("done", builder.call(k.fn_of(task(v("t"), "resume"), "resume_fn_t"), task(v("t"), "frame"))),
                 k.set(state("current"), k.null()),
                 k.if_(v("done"), call("ex_task_end", v("t"))),
             ),
-            k.if_(k.ne(state("stop"), e.n(0)), k.brk("run")),
-            k.if_(k.eq(state("live"), e.n(0)), k.brk("run")),
+            k.if_(k.ne(state("stop"), builder.number(0)), k.brk("run")),
+            k.if_(k.eq(state("live"), builder.number(0)), k.brk("run")),
             let("active", uv("uv_run", loop(), kon("run_once"))),
             # Nothing pending in libuv and nothing woken: the remaining tasks wait for what never comes.
-            k.if_(e.mb.operator_and(k.eq(v("active"), e.n(0)), k.is_null(state("head"))), k.brk("run")),
+            k.if_(
+                builder.module_builder.operator_and(k.eq(v("active"), builder.number(0)), k.is_null(state("head"))),
+                k.brk("run"),
+            ),
         ),
         let("stuck", state("live")),
-        k.if_(k.ne(state("stop"), e.n(0)), k.set(v("stuck"), i32(0))),
+        k.if_(k.ne(state("stop"), builder.number(0)), k.set(v("stuck"), i32(0))),
         k.if_(
-            k.gt(state("live"), e.n(0)),
+            k.gt(state("live"), builder.number(0)),
             k.set(state("stopping"), i32(1)),
             k.loop(
                 "teardown",
                 let("t", state("all")),
                 k.if_(k.is_null(v("t")), k.brk("teardown")),
-                e.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
+                builder.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
                 call("ex_task_end", v("t")),
             ),
             k.set(state("stopping"), i32(0)),
@@ -1453,11 +1487,11 @@ def module(e):
         [],
         "t_void",
         # from inside a task, or with tasks spawned and not run: a bug
-        k.if_(k.ne(state("running"), e.n(0)), trap()),
-        k.if_(k.ne(state("live"), e.n(0)), trap()),
+        k.if_(k.ne(state("running"), builder.number(0)), trap()),
+        k.if_(k.ne(state("live"), builder.number(0)), trap()),
         # a handle still open (a stream, a signal watch) fails the close: a bug
         checked(uv("uv_loop_close", loop())),
-        uv("uv_library_shutdown", e.tup()),
+        uv("uv_library_shutdown", builder.tuple()),
     )
 
     # reads
@@ -1478,7 +1512,7 @@ def module(e):
         ["t_pv", "t_isize", "t_p_uv_buf"],
         "t_void",
         # Nothing read (EAGAIN): libuv calls again when there is.
-        k.if_(k.eq(v("nread"), e.n(0)), k.ret()),
+        k.if_(k.eq(v("nread"), builder.number(0)), k.ret()),
         let("s", as_stream(uv("uv_handle_get_data", v("h")))),
         checked(uv("uv_read_stop", v("h"))),
         let("o", stream(v("s"), "rop")),
@@ -1509,7 +1543,7 @@ def module(e):
         k.set(stream(v("s"), "rop"), k.cast(v("o"), "t_pv")),
         let("st", uv("uv_read_start", stream(v("s"), "handle"), k.fn_ptr("ex_on_alloc"), k.fn_ptr("ex_on_read"))),
         k.if_(
-            k.lt(v("st"), e.n(0)),
+            k.lt(v("st"), builder.number(0)),
             k.set(stream(v("s"), "rop"), k.null()),
             finish(v("o"), v("st")),
             k.ret(v("o")),
@@ -1540,7 +1574,7 @@ def module(e):
         k.if_(
             k.is_null(v("o")),
             k.if_else(
-                k.lt(v("status"), e.n(0)),
+                k.lt(v("status"), builder.number(0)),
                 k.set(stream(v("s"), "lstatus"), v("status")),
                 incr(stream(v("s"), "conns"), 1),
             ),
@@ -1548,7 +1582,7 @@ def module(e):
         ),
         k.set(stream(v("s"), "aop"), k.null()),
         k.if_else(
-            k.lt(v("status"), e.n(0)),
+            k.lt(v("status"), builder.number(0)),
             finish(as_op(v("o")), v("status")),
             call("ex_accept_into", v("s"), as_op(v("o"))),
         ),
@@ -1560,21 +1594,24 @@ def module(e):
         ["stream_ref", "buf_ref", "t_u16", "t_i32"],
         "t_i32",
         let("hz", call("ex_text_z", v("host"))),
-        k.if_(e.not_(call("ex_text_whole", v("hz"))), k.ret(k.num(kon("e_inval"), "t_i32"))),
+        k.if_(builder.not_(call("ex_text_whole", v("hz"))), k.ret(k.num(kon("e_inval"), "t_i32"))),
         let("h", stream(raw(v("sr")), "handle")),
         # the address, a stack local (as `ex_tcp_port`'s): filled by `uv_ip4_addr`, read by the bind
-        let("sn", e.call(k.lof("values", "zero"), k.lo("t_sockname"))),
+        let("sn", builder.call(k.lof("values", "zero"), k.lo("t_sockname"))),
         let(
             "addr",
             k.cast(
-                e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.fld(v("sn"), "sa")), p("to", k.lo("t_pv")))),
+                builder.call(
+                    k.lof("llvm", "addr_of"),
+                    builder.record(entry("value", builder.field(v("sn"), "sa")), entry("to", k.lo("t_pv"))),
+                ),
                 "t_p_sockaddr_in",
             ),
         ),
         let("r", uv("uv_ip4_addr", _buf_data(k, v("hz")), k.numc(v("port"), "t_i32"), v("addr"))),
-        k.if_(k.eq(v("r"), e.n(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
+        k.if_(k.eq(v("r"), builder.number(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
         k.if_(
-            k.eq(v("r"), e.n(0)),
+            k.eq(v("r"), builder.number(0)),
             k.set(v("r"), uv("uv_listen", v("h"), v("backlog"), k.fn_ptr("ex_on_connection"))),
         ),
         k.ret(v("r")),
@@ -1599,11 +1636,14 @@ def module(e):
         let("lerr", stream(v("s"), "lstatus")),
         # An error is reported once: the next accept tries again.
         k.if_(
-            k.lt(v("lerr"), e.n(0)), k.set(stream(v("s"), "lstatus"), i32(0)), finish(v("o"), v("lerr")), k.ret(v("o"))
+            k.lt(v("lerr"), builder.number(0)),
+            k.set(stream(v("s"), "lstatus"), i32(0)),
+            finish(v("o"), v("lerr")),
+            k.ret(v("o")),
         ),
         k.if_(not_null(stream(v("s"), "aop")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
         k.if_(
-            k.gt(stream(v("s"), "conns"), e.n(0)),
+            k.gt(stream(v("s"), "conns"), builder.number(0)),
             incr(stream(v("s"), "conns"), -1),
             call("ex_accept_into", v("s"), v("o")),
             k.ret(v("o")),
@@ -1645,7 +1685,7 @@ def module(e):
         ["t_p_file"],
         "t_void",
         k.set(k.fld(v("f"), "closing"), i32(1)),
-        k.if_(k.eq(k.fld(v("f"), "ops"), e.n(0)), call("ex_file_close", v("f"))),
+        k.if_(k.eq(k.fld(v("f"), "ops"), builder.number(0)), call("ex_file_close", v("f"))),
     )
     owned("file", "t_p_file", call("ex_file_drop", v("self")))
     k.dep(
@@ -1661,32 +1701,53 @@ def module(e):
         k.ret(v("f")),
     )
     k.dep(
-        top, "ex_file_new", ["fd"], ["t_i32"], "file_t", k.ret(e.mb.as_(call("ex_file_raw", v("fd")), k.lo("own_file")))
+        top,
+        "ex_file_new",
+        ["fd"],
+        ["t_i32"],
+        "file_t",
+        k.ret(builder.module_builder.as_(call("ex_file_raw", v("fd")), k.lo("own_file"))),
     )
     k.dep(top, "ex_file_fd", ["fr"], ["file_ref"], "t_i32", k.ret(k.fld(raw(v("fr")), "fd")))
-    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
+    top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
 
     def taken(name, union_name, variant, payload, ptr_t, adopt, release_untaken):
         """The operation `name` whose result waits in the operation (`o.ctx`, a pointer) until taken: the union
         `union_name` (`variant` holding the owned result, `payload` its type; `err` the status), the owned
         operation type `<name>_t` (released untaken, `release_untaken(ptr)` lets the result go), `ex_<name>_ready`
         and `ex_<name>_take` (the result cast to `ptr_t` and adopted as `adopt`, once)."""
-        top.append(e.let(union_name + "_d", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s(variant), e.s("err")))))
         top.append(
-            e.let(
+            builder.let(
+                union_name + "_d",
+                builder.call(
+                    builder.field(builder.use("union"), "declare"),
+                    builder.tuple(builder.string(variant), builder.string("err")),
+                ),
+            )
+        )
+        top.append(
+            builder.let(
                 union_name,
-                e.call(
-                    e.fld(e.v("union"), "impl"),
-                    e.rec(
-                        p("union", e.fld(e.v(union_name + "_d"), "raw")),
-                        p("payloads", e.rec(p(variant, e.v(payload)), p("err", e.v("t_i32")))),
+                builder.call(
+                    builder.field(builder.use("union"), "impl"),
+                    builder.record(
+                        entry("union", builder.field(builder.use(union_name + "_d"), "raw")),
+                        entry(
+                            "payloads",
+                            builder.record(entry(variant, builder.use(payload)), entry("err", builder.use("t_i32"))),
+                        ),
                     ),
                 ),
             )
         )
-        top.append(e.let(union_name + "_t", e.fld(e.v(union_name), "type")))
+        top.append(builder.let(union_name + "_t", builder.field(builder.use(union_name), "type")))
         for vn in [variant, "err"]:
-            top.append(e.let(f"{union_name}_{vn}", e.call_m(e.fld(e.v(union_name), "make"), "get", e.s(vn))))
+            top.append(
+                builder.let(
+                    f"{union_name}_{vn}",
+                    builder.call_method(builder.field(builder.use(union_name), "make"), "get", builder.string(vn)),
+                )
+            )
         k.dep(
             top,
             f"ex_{name}_release",
@@ -1710,9 +1771,13 @@ def module(e):
             k.if_(
                 not_null(v("r")),
                 k.set(op(v("o"), "ctx"), k.null()),
-                k.ret(e.call(k.lo(f"{union_name}_{variant}"), e.mb.as_(k.cast(v("r"), ptr_t), k.lo(adopt)))),
+                k.ret(
+                    builder.call(
+                        k.lo(f"{union_name}_{variant}"), builder.module_builder.as_(k.cast(v("r"), ptr_t), k.lo(adopt))
+                    )
+                ),
             ),
-            k.ret(e.call(k.lo(union_name + "_err"), k.wrap(call("ex_op_take", v("o")), "t_i32"))),
+            k.ret(builder.call(k.lo(union_name + "_err"), k.wrap(call("ex_op_take", v("o")), "t_i32"))),
         )
 
     # `opened`: what `fs_open` yields, the owned file or the status; released untaken, the descriptor closes.
@@ -1728,7 +1793,9 @@ def module(e):
         k.set(op(v("o"), "ctx"), k.null()),
         incr(k.fld(v("f"), "ops"), -1),
         k.if_(
-            e.mb.operator_and(k.ne(k.fld(v("f"), "closing"), e.n(0)), k.eq(k.fld(v("f"), "ops"), e.n(0))),
+            builder.module_builder.operator_and(
+                k.ne(k.fld(v("f"), "closing"), builder.number(0)), k.eq(k.fld(v("f"), "ops"), builder.number(0))
+            ),
             call("ex_file_close", v("f")),
         ),
     )
@@ -1763,10 +1830,10 @@ def module(e):
         uv("uv_fs_req_cleanup", v("req")),
         let("o", as_op(uv("uv_req_get_data", v("req")))),
         k.if_(
-            k.ge(v("r"), e.n(0)),
+            k.ge(v("r"), builder.number(0)),
             # Released while opening: nobody will own the descriptor.
             k.if_else(
-                k.ne(op(v("o"), "abandoned"), e.n(0)),
+                k.ne(op(v("o"), "abandoned"), builder.number(0)),
                 call("ex_fd_close", k.wrap(v("r"), "t_i32")),
                 k.set(op(v("o"), "ctx"), k.cast(call("ex_file_raw", k.wrap(v("r"), "t_i32")), "t_pv")),
             ),
@@ -1781,10 +1848,10 @@ def module(e):
         "t_void",
         let("r", uv("uv_fs_get_result", v("req"))),
         k.if_(
-            k.ge(v("r"), e.n(0)),
+            k.ge(v("r"), builder.number(0)),
             let("st", uv("uv_fs_get_statbuf", v("req"))),
             k.if_else(
-                k.eq(e.mb.operator_and(k.fld(v("st"), "mode"), kon("s_ifmt")), kon("s_ifreg")),
+                k.eq(builder.module_builder.operator_and(k.fld(v("st"), "mode"), kon("s_ifmt")), kon("s_ifreg")),
                 k.set(v("r"), k.numc(k.fld(v("st"), "size"), "t_i64")),
                 k.set(v("r"), kon("e_isdir")),
             ),
@@ -1805,7 +1872,9 @@ def module(e):
         let("o", as_op(uv("uv_req_get_data", v("req")))),
         # The bytes reach the caller's buffer only while the caller still holds the operation.
         k.if_(
-            e.mb.operator_and(k.eq(op(v("o"), "abandoned"), e.n(0)), k.gt(v("r"), e.n(0))),
+            builder.module_builder.operator_and(
+                k.eq(op(v("o"), "abandoned"), builder.number(0)), k.gt(v("r"), builder.number(0))
+            ),
             c("memcpy", op(v("o"), "target"), op(v("o"), "data"), call("ex_count", v("r"))),
         ),
         call("ex_file_op_done", v("o")),
@@ -1820,7 +1889,7 @@ def module(e):
         let("r", uv("uv_fs_get_result", v("req"))),
         let("o", as_op(uv("uv_req_get_data", v("req")))),
         k.if_(
-            k.ge(v("r"), e.n(0)),
+            k.ge(v("r"), builder.number(0)),
             let("p", uv("uv_fs_get_ptr", v("req"))),
             let("n", c("strlen", k.cast(v("p"), "t_pu8"))),
             k.set(v("r"), k.numc(v("n"), "t_i64")),
@@ -1828,8 +1897,8 @@ def module(e):
                 k.ge(v("n"), op(v("o"), "cap")),
                 k.set(v("r"), kon("e_nametoolong")),
                 k.if_(
-                    k.eq(op(v("o"), "abandoned"), e.n(0)),
-                    c("memcpy", op(v("o"), "target"), v("p"), k.add(v("n"), e.n(1))),
+                    k.eq(op(v("o"), "abandoned"), builder.number(0)),
+                    c("memcpy", op(v("o"), "target"), v("p"), k.add(v("n"), builder.number(1))),
                 ),
             ),
         ),
@@ -1887,7 +1956,7 @@ def module(e):
             *holds,
             k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
             run(k.fn_ptr(cb)),
-            k.ret(e.mb.as_(v("o"), k.lo("own_" + owns)) if owns else v("o")),
+            k.ret(builder.module_builder.as_(v("o"), k.lo("own_" + owns)) if owns else v("o")),
         )
 
     def fd():
@@ -1973,9 +2042,9 @@ def module(e):
         k.loop(
             "walk",
             k.if_(k.is_null(v("cur")), trap()),
-            k.if_(k.eq(v("n"), e.n(0)), k.brk("walk")),
+            k.if_(k.eq(v("n"), builder.number(0)), k.brk("walk")),
             k.set(v("cur"), k.fld(k.cast(v("cur"), "t_p_addrinfo"), "next")),
-            k.set(v("n"), k.sub(v("n"), e.n(1))),
+            k.set(v("n"), k.sub(v("n"), builder.number(1))),
         ),
         k.ret(k.fld(k.cast(v("cur"), "t_p_addrinfo"), "addr")),
     )
@@ -1990,7 +2059,7 @@ def module(e):
         k.if_(
             not_null(v("res")),
             k.if_else(
-                k.ne(op(v("o"), "abandoned"), e.n(0)),
+                k.ne(op(v("o"), "abandoned"), builder.number(0)),
                 uv("uv_freeaddrinfo", v("res")),
                 k.set(op(v("o"), "ctx"), v("res")),
             ),
@@ -2016,7 +2085,7 @@ def module(e):
         k.set(k.fld(v("hints"), "socktype"), k.num(kon("sock_stream"), "t_i32")),
         k.set(op(v("o"), "aux"), k.cast(v("hints"), "t_pv")),
         let("hz", call("ex_text_z", v("host"))),
-        let("service", e.call(k.lo("buf_new_empty"), e.tup())),
+        let("service", builder.call(k.lo("buf_new_empty"), builder.tuple())),
         k.m(v("service"), "zeroed", k.num(SERVICE_LEN, "t_usize")),
         c(
             "snprintf",
@@ -2027,7 +2096,7 @@ def module(e):
         ),
         k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
         started(
-            e.if_else(
+            builder.if_else(
                 call("ex_text_whole", v("hz")),
                 uv(
                     "uv_getaddrinfo",
@@ -2043,7 +2112,7 @@ def module(e):
             k.set(op(v("o"), "cancel"), k.null()),
         ),
         # past the deadline the resolve is ready with `uv.e_timedout`; releasing it cancels it while still queued
-        k.ret(e.mb.as_(call("ex_op_arm", v("o"), v("ms")), k.lo("own_resolve"))),
+        k.ret(builder.module_builder.as_(call("ex_op_arm", v("o"), v("ms")), k.lo("own_resolve"))),
     )
     # A connect request completes with a status, as a write does (`ex_on_write`); it is never cancelled: released,
     # it runs on, and closing the stream completes it.
@@ -2065,15 +2134,29 @@ def module(e):
         ["sr"],
         ["stream_ref"],
         "t_i32",
-        let("sn", e.call(k.lof("values", "zero"), k.lo("t_sockname"))),
-        k.set(e.fld(v("sn"), "len"), k.num(SOCKADDR_STORAGE, "t_i32")),
-        let("sa", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.fld(v("sn"), "sa")), p("to", k.lo("t_pv"))))),
-        let("lenp", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", v("sn")), p("to", k.lo("t_pv"))))),
+        let("sn", builder.call(k.lof("values", "zero"), k.lo("t_sockname"))),
+        k.set(builder.field(v("sn"), "len"), k.num(SOCKADDR_STORAGE, "t_i32")),
+        let(
+            "sa",
+            builder.call(
+                k.lof("llvm", "addr_of"),
+                builder.record(entry("value", builder.field(v("sn"), "sa")), entry("to", k.lo("t_pv"))),
+            ),
+        ),
+        let(
+            "lenp",
+            builder.call(k.lof("llvm", "addr_of"), builder.record(entry("value", v("sn")), entry("to", k.lo("t_pv")))),
+        ),
         let("r", uv("uv_tcp_getsockname", stream(raw(v("sr")), "handle"), v("sa"), v("lenp"))),
         k.if_(
-            k.eq(v("r"), e.n(0)),
+            k.eq(v("r"), builder.number(0)),
             let("be", k.numc(k.fld(k.cast(v("sa"), "t_p_sockaddr_in"), "port"), "t_i32")),
-            k.set(v("r"), k.add(k.div(v("be"), e.n(256)), k.mul(k.rem(v("be"), e.n(256)), e.n(256)))),
+            k.set(
+                v("r"),
+                k.add(
+                    k.div(v("be"), builder.number(256)), k.mul(k.rem(v("be"), builder.number(256)), builder.number(256))
+                ),
+            ),
         ),
         k.ret(v("r")),
     )
@@ -2082,7 +2165,7 @@ def module(e):
     # Each constructor is a lifetime function (lifetimes.call_of): a resource is an input borrow of the function (a
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     unders = {"stream": "t_p_stream", "buf": "buf_raw", "event": "event_raw", "addrs": "t_pv"}
     borrowed = {"stream": "stream_ref", "buf": "buf_mut", "event": "event_ref", "addrs": "addrs_ref", "text": "buf_ref"}
     for name, params, fields, start in PENDING_FNS:
@@ -2095,36 +2178,36 @@ def module(e):
         for level, (pn, kind) in enumerate(params):
             if kind in borrowed:
                 top.append(
-                    e.let(
+                    builder.let(
                         ptype(pn, kind),
-                        e.call(
-                            e.fld(v("lifetimes"), "input"),
-                            e.rec(p("level", e.n(level)), p("type", v(borrowed[kind]))),
+                        builder.call(
+                            builder.field(v("lifetimes"), "input"),
+                            builder.record(entry("level", builder.number(level)), entry("type", v(borrowed[kind]))),
                         ),
                     )
                 )
-        rec_fields = [p(f, v(unders[kinds[pn]])) for f, pn in fields] + [p("o", v("t_p_op"))]
-        top.append(e.let(pre + "_rec", e.call(k.llvm("record"), e.rec(*rec_fields))))
+        rec_fields = [entry(f, v(unders[kinds[pn]])) for f, pn in fields] + [entry("o", v("t_p_op"))]
+        top.append(builder.let(pre + "_rec", builder.call(k.llvm("record"), builder.record(*rec_fields))))
         top.append(
-            e.let(
+            builder.let(
                 pre + "_r",
-                e.call(
-                    e.fld(v("destructor"), "type"),
-                    e.rec(
-                        p("under", v(pre + "_rec")),
-                        p("destroy", e.stage(call("ex_op_release", e.fld(v("self"), "o")))),
+                builder.call(
+                    builder.field(v("destructor"), "type"),
+                    builder.record(
+                        entry("under", v(pre + "_rec")),
+                        entry("destroy", builder.stage(call("ex_op_release", builder.field(v("self"), "o")))),
                     ),
                 ),
             )
         )
-        top.append(e.let(pre, e.fld(v(pre + "_r"), "type")))
-        top.append(e.let(pre + "_own", e.fld(v(pre + "_r"), "own")))
-        top.append(e.let(pre + "_ref", e.fld(v(pre + "_r"), "ref")))
+        top.append(builder.let(pre, builder.field(v(pre + "_r"), "type")))
+        top.append(builder.let(pre + "_own", builder.field(v(pre + "_r"), "own")))
+        top.append(builder.let(pre + "_ref", builder.field(v(pre + "_r"), "ref")))
         for fn, target, ret in [("ready", "ex_op_done", "t_i1"), ("take", "ex_op_take", "t_i64")]:
-            k.dep(top, pre + "_" + fn, ["q"], [pre + "_ref"], ret, k.ret(call(target, e.fld(v("q"), "o"))))
+            k.dep(top, pre + "_" + fn, ["q"], [pre + "_ref"], ret, k.ret(call(target, builder.field(v("q"), "o"))))
         # the body: each borrowed resource as its plain pointer under its parameter's name
         plain = [let(pn, raw(v(pn + "_in"))) for pn, kind in params if kind in unders]
-        value = e.rec(*[p(f, v(pn)) for f, pn in fields], p("o", start(k, v)))
+        value = builder.record(*[entry(f, v(pn)) for f, pn in fields], entry("o", start(k, v)))
         k.dep(
             top,
             "ex_" + name,
@@ -2132,105 +2215,117 @@ def module(e):
             [ptype(pn, kind) for pn, kind in params],
             pre,
             *plain,
-            k.ret(e.mb.as_(value, k.lo(pre + "_own"))),
+            k.ret(builder.module_builder.as_(value, k.lo(pre + "_own"))),
         )
         top.append(
-            e.let(
+            builder.let(
                 name + "_fn",
-                e.call(
-                    e.fld(v("lifetimes"), "call_of"),
-                    e.rec(
-                        p("dep", v("ex_" + name)),
-                        p("params", e.tup(*[v(ptype(pn, kind)) for pn, kind in params])),
-                        p("ret", v(pre)),
+                builder.call(
+                    builder.field(v("lifetimes"), "call_of"),
+                    builder.record(
+                        entry("dep", v("ex_" + name)),
+                        entry("params", builder.tuple(*[v(ptype(pn, kind)) for pn, kind in params])),
+                        entry("ret", v(pre)),
                     ),
                 ),
             )
         )
 
     # --- task(co): the checked spawn of a coroutine ---
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    top.append(e.let("task_b", e.def_func(e.v("d"), "task")))
-    co_t = e.rec(
-        p("frame_t", e.mb.eval_type()),
-        p("init", e.mb.eval_value()),
-        p("resume", e.mb.eval_value()),
-        p("destroy", e.mb.eval_value()),
-        p("result", e.mb.eval_value()),
-        p("await", e.mb.eval_value()),
-        p("call", e.mb.eval_value()),
-        p("new", e.mb.eval_value()),
-        p("throws", e.mb.types_bool()),
-        p("returns", e.mb.types_bool()),
-        p("loc", loc_t(e)),
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
+    top.append(builder.let("task_b", builder.define_function(builder.use("d"), "task")))
+    co_t = builder.record(
+        entry("frame_t", builder.module_builder.eval_type()),
+        entry("init", builder.module_builder.eval_value()),
+        entry("resume", builder.module_builder.eval_value()),
+        entry("destroy", builder.module_builder.eval_value()),
+        entry("result", builder.module_builder.eval_value()),
+        entry("await", builder.module_builder.eval_value()),
+        entry("call", builder.module_builder.eval_value()),
+        entry("new", builder.module_builder.eval_value()),
+        entry("throws", builder.module_builder.types_bool()),
+        entry("returns", builder.module_builder.types_bool()),
+        entry("loc", loc_type(builder)),
     )
     # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
-    k2 = Kit(e, depth=2)
+    k2 = Kit(builder, depth=2)
     fr_ptr_t = k2.host("fr_ptr_t")
-    spawn_body = e.seq(
+    spawn_body = builder.sequence(
         let(
             "p",
-            tm.alloc_or_trap(
-                e,
+            tm.allocate_or_trap(
+                builder,
                 k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
                 k2.lof("llvm", "ptr_to_int"),
                 k2.lo("t_isize"),
-                e.call(k2.lof("llvm", "trap"), e.tup()),
+                builder.call(k2.lof("llvm", "trap"), builder.tuple()),
             ),
         ),
         k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
         k2.call(
             "ex_spawn",
             v("p"),
-            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host("resume")), p("to", k2.lo("t_pv")))),
-            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host("destroy")), p("to", k2.lo("t_pv")))),
+            builder.call(
+                k2.lof("llvm", "fn_to_ptr"),
+                builder.record(entry("value", k2.host("resume")), entry("to", k2.lo("t_pv"))),
+            ),
+            builder.call(
+                k2.lof("llvm", "fn_to_ptr"),
+                builder.record(entry("value", k2.host("destroy")), entry("to", k2.lo("t_pv"))),
+            ),
         ),
     )
 
     def arg(name):
-        return e.fld(e.v("arg"), name)
+        return builder.field(builder.use("arg"), name)
 
     def lo_llvm(name):
-        return e.lower(e.fld(e.v("llvm"), name))
+        return builder.lower(builder.field(builder.use("llvm"), name))
 
     top.append(
-        e.func_impl(
-            e.v("task_b"),
+        builder.function_implementation(
+            builder.use("task_b"),
             co_t,
-            e.option_type_some(e.mb.eval_value()),
+            builder.option_type_some(builder.module_builder.eval_value()),
             # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
-            e.option_type_some(errs_t(e)),
-            e.stage(
-                e.seq(
-                    e.if_only(
+            builder.option_type_some(errors_type(builder)),
+            builder.stage(
+                builder.sequence(
+                    builder.if_only(
                         arg("throws"),
-                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                        module_fail(builder, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
                     ),
-                    e.if_only(
+                    builder.if_only(
                         arg("returns"),
-                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
+                        module_fail(builder, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
                     ),
-                    e.let("resume", arg("resume")),
-                    e.let("destroy", arg("destroy")),
-                    e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
-                    e.ret(
-                        e.call(
+                    builder.let("resume", arg("resume")),
+                    builder.let("destroy", arg("destroy")),
+                    builder.let("fr_ptr_t", builder.call(lo_llvm("h_ptr"), arg("frame_t"))),
+                    builder.return_(
+                        builder.call(
                             lo_llvm("func_dep"),
-                            e.rec(
-                                p("name", e.s("spawn")),
-                                p("params", e.list_new(e.mb.types_string(), e.s("fr"))),
-                                p(
+                            builder.record(
+                                entry("name", builder.string("spawn")),
+                                entry(
+                                    "params",
+                                    builder.list_new(builder.module_builder.types_string(), builder.string("fr")),
+                                ),
+                                entry(
                                     "ty",
-                                    e.call(
+                                    builder.call(
                                         lo_llvm("h_fn"),
-                                        e.rec(
-                                            p("params", e.list_new(e.mb.eval_type(), arg("frame_t"))),
-                                            p("ret", e.lower(e.v("t_void"))),
+                                        builder.record(
+                                            entry(
+                                                "params",
+                                                builder.list_new(builder.module_builder.eval_type(), arg("frame_t")),
+                                            ),
+                                            entry("ret", builder.lower(builder.use("t_void"))),
                                         ),
                                     ),
                                 ),
-                                p("body", e.stage(spawn_body)),
+                                entry("body", builder.stage(spawn_body)),
                             ),
                         )
                     ),
@@ -2239,18 +2334,18 @@ def module(e):
         )
     )
 
-    top.append(e.finish(e.v("d")))
+    top.append(builder.finish(builder.use("d")))
 
-    fields = [p("task", e.fld(e.v("task_b"), "func"))]
+    fields = [entry("task", builder.field(builder.use("task_b"), "func"))]
     for name, _, _, _ in PENDING_FNS:
         fields += [
-            p(name, v(name + "_fn")),
-            p(name + "_ready", v("pd_" + name + "_ready")),
-            p(name + "_take", v("pd_" + name + "_take")),
-            p("pending_" + name, v("pd_" + name)),
+            entry(name, v(name + "_fn")),
+            entry(name + "_ready", v("pd_" + name + "_ready")),
+            entry(name + "_take", v("pd_" + name + "_take")),
+            entry("pending_" + name, v("pd_" + name)),
         ]
-    fields += [p(name, v(binding)) for name, binding in EXPORTS]
+    fields += [entry(name, v(binding)) for name, binding in EXPORTS]
     # every dependency the module made compiles, used here or not (llvm.atz's `deps_check`)
-    top.append(e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()))
-    top.append(e.ret(e.rec(*fields)))
+    top.append(builder.call(builder.field(builder.use("llvm"), "deps_check"), builder.tuple()))
+    top.append(builder.return_(builder.record(*fields)))
     return top

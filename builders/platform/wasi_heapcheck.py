@@ -24,9 +24,9 @@ from ..llvm.extern import Extern
 from . import heapcheck, wasi
 
 
-def module(e, triple):
+def module(builder, triple):
     hc = heapcheck.HeapCheck(
-        e,
+        builder,
         lambda name: "__real_" + name,
         [
             Extern("__real___main_void", [], "i32", False),
@@ -38,20 +38,22 @@ def module(e, triple):
     hc.global_("heap_base", "t_i64")
     k1 = hc.k1
     hc.exit_handler(
-        [k1.call("__wasilibc_reset_preopens", e.tup())], k1.at(k1.gptr("heap_base")), [k1.call("fflush", k1.null())]
+        [k1.call("__wasilibc_reset_preopens", builder.tuple())],
+        k1.at(k1.gptr("heap_base")),
+        [k1.call("fflush", k1.null())],
     )
     k = hc.k
     live = k.at(k.gptr("heap_live"))
-    hc.counting("__wrap_", lambda delta: k.set(live, k.add(live, e.n(delta))))
+    hc.counting("__wrap_", lambda delta: k.set(live, k.add(live, builder.number(delta))))
     hc.export(
         "__wrap___main_void",
         [],
         "__real___main_void_fn_t",
-        e.seq(
-            k.call("__wasilibc_ensure_environ", e.tup()),
+        builder.sequence(
+            k.call("__wasilibc_ensure_environ", builder.tuple()),
             k.set(k.at(k.gptr("heap_base")), live),
             k.call("atexit", k.fn_ptr("heap_at_exit")),
-            e.ret(k.call("__real___main_void", e.tup())),
+            builder.return_(k.call("__real___main_void", builder.tuple())),
         ),
     )
     links = [f"--wrap={name}" for name in [*heapcheck.HEAP_FNS, "__main_void"]]
@@ -63,5 +65,5 @@ def module(e, triple):
         "wasm32-unknown-wasi-clang",
         [*wasi.LINK_ARGS, "-Wl," + ",".join(links)],
         [],
-        e.opt_some(e.mb.types_string(), e.s("wasmtime")),
+        builder.option_some(builder.module_builder.types_string(), builder.string("wasmtime")),
     )

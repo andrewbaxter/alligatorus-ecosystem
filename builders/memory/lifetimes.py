@@ -92,66 +92,66 @@ from .borrows import (
     setter_set_inner,
     setter_t,
 )
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
     bind_value_aspects,
-    drop_i,
-    drop_id,
-    unique_t,
+    drop_aspect,
+    drop_aspect_id,
+    unique_type,
     fresh_unique,
-    a,
-    acc,
-    and_b,
-    asp_id,
-    bim,
+    argument,
+    aspect_call,
+    and_bool,
+    aspect_id,
+    interface_call,
     body,
-    bool_t,
+    bool_type,
     cast_from_self,
     cast_to_panic,
     cast_value,
     code_none,
-    code_t,
+    code_type,
     count_let,
     count_loop,
-    cve_has,
-    cve_t,
-    cve_type,
-    def_iface,
-    def_obj,
-    err_cve,
-    fn_def,
-    fn_impl,
-    has,
-    hf,
-    hf_rec,
-    im0,
-    in_,
-    int_t,
+    code_value_has_value,
+    code_value_type,
+    code_value_value_type,
+    define_interface,
+    define_object,
+    error_code_value,
+    function_definition,
+    function_implementation,
+    has_aspect,
+    host_call,
+    host_call_record,
+    lowered_interface_call_no_argument,
+    inner_field,
+    int_type,
     is_equal,
     loc,
-    lt,
-    lv,
+    lowered_object_type,
+    lower_use,
     method,
-    mk,
-    ok_cve,
-    or_b,
+    construct,
+    ok_code_value,
+    or_bool,
     outer,
     reinterpret,
-    ret_m,
+    return_method,
     self_type,
-    str_,
-    t,
-    to_str,
-    ty,
-    ty_desc,
+    string_type,
+    object_type,
+    to_string,
+    eval_type,
+    type_description,
     type_aspect,
     type_can_cast_from,
-    unwrap_m,
-    unwrap_cve_m,
+    unwrap_method,
+    unwrap_code_value_method,
     use_then,
-    as_er,
-    has_b,
-    lookup_v,
+    as_eresult,
+    has_aspect_type,
+    aspect_of_type,
     xx,
 )
 
@@ -181,218 +181,258 @@ PUBLIC_EXPORTS = [
 TARGET = "lifetimes"
 
 
-def _binding_parts_t(e):
+def _binding_parts_t(builder):
     """values' `binding_parts` interface (a composite binding's parts), in a method's host code."""
-    return e.lower(e.fld(e.v("values"), "binding_parts"))
+    return builder.lower(builder.field(builder.use("values"), "binding_parts"))
 
 
-def lvlh_t(e, module=False):
+def lvlh_t(builder, module=False):
     """One level a binding holds: the set and the level (`holder_m`'s `levels`)."""
-    return e.rec(p("set", t(e, "lset") if module else lt(e, "lset")), p("level", int_t(e)))
+    return builder.record(
+        entry("set", object_type(builder, "lset") if module else lowered_object_type(builder, "lset")),
+        entry("level", int_type(builder)),
+    )
 
 
-def _act_t(e):
+def _act_t(builder):
     """One pending receiver activation (`activate`): the root, the receiver's path of it, its reservation, the call."""
-    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("id", int_t(e)), p("loc", e.types_loc()))
+    return builder.record(
+        entry("root", int_type(builder)),
+        entry("path", path_t(builder)),
+        entry("id", int_type(builder)),
+        entry("loc", builder.types_loc()),
+    )
 
 
-def _path_desc(e, path):
+def _path_desc(builder, path):
     """Statements computing the text of a path (the root as `value`, its fields joined by `.`) into `__d.s`."""
     return [
-        e.let("__d", e.rec(p("s", e.dstr("value")))),
-        e.foreach(
+        builder.let("__d", builder.record(entry("s", builder.string_constant("value")))),
+        builder.foreach(
             path,
             "__c",
-            e.mb.set(
-                e.fld(e.v("__d"), "s"),
-                e.cat(e.fld(e.v("__d"), "s"), e.s("."), tm.key_str(e, e.v("__c"))),
+            builder.module_builder.set(
+                builder.field(builder.use("__d"), "s"),
+                builder.concatenate(
+                    builder.field(builder.use("__d"), "s"),
+                    builder.string("."),
+                    tm.key_string(builder, builder.use("__c")),
+                ),
             ),
         ),
     ]
 
 
-def _err_add(e, c, loc_, msg):
+def _err_add(builder, c, loc_, msg):
     """Statement: the compile error `msg` at `loc_` added to the expr_err list `c` (`tm.gather_let`)."""
-    return e.match_er(
-        e.eresult_err(e.mb.types_int_box(), loc_, msg),
+    return builder.match_eresult(
+        builder.eresult_error(builder.module_builder.types_int_box(), loc_, msg),
         "__x",
-        e.mb.panic(e.s("unreachable")),
-        e.foreach(e.v("__x"), "__ce", e.push(e.v(c), e.v("__ce"))),
+        builder.module_builder.panic(builder.string("unreachable")),
+        builder.foreach(builder.use("__x"), "__ce", builder.push(builder.use(c), builder.use("__ce"))),
     )
 
 
-def _errs_leave(e, c):
+def _errs_leave(builder, c):
     """Statement: a lifetime set method (label `m`, an eresult of an int) leaves with the errors gathered in `c`,
     if any."""
-    return e.if_only(
-        e.not_(e.eq(e.fld(e.v(c), "len"), e.int_of(0))),
-        e.mb.return_to("m", e.eresult_errs(e.mb.types_int_box(), e.v(c))),
+    return builder.if_only(
+        builder.not_(builder.equal(builder.field(builder.use(c), "len"), builder.int_of(0))),
+        builder.module_builder.return_to(
+            "m", builder.eresult_errors(builder.module_builder.types_int_box(), builder.use(c))
+        ),
     )
 
 
-def _kind_desc(e, kind):
-    return e.if_else(borrows.is_mut(e, kind), e.dstr("mutably"), e.dstr("shared"))
+def _kind_desc(builder, kind):
+    return builder.if_else(
+        borrows.is_mut(builder, kind), builder.string_constant("mutably"), builder.string_constant("shared")
+    )
 
 
-def _lbinding(e, inner, lown, level, set_, st, tid):
+def _lbinding(builder, inner, lown, level, set_, st, tid):
     """An owner binding: its level in its set (an option) and its root in the tracker (`st` its state, `tid` its
     id)."""
-    return mk(
-        e,
+    return construct(
+        builder,
         "lbinding",
-        p("inner", inner),
-        p("lown", lown),
-        p("level", level),
-        p("set", set_),
-        p("st", st),
-        p("tid", tid),
+        entry("inner", inner),
+        entry("lown", lown),
+        entry("level", level),
+        entry("set", set_),
+        entry("st", st),
+        entry("tid", tid),
     )
 
 
-def _latb(e, inner, lat, set_, level, declared):
+def _latb(builder, inner, lat, set_, level, declared):
     """A level binding: live at its `level` in its set while it is bound (`holder_m`); `declared` for a parameter's
     (its loads are the declared level type: what it references lives in the caller)."""
-    return mk(
-        e,
+    return construct(
+        builder,
         "latb",
-        p("inner", inner),
-        p("lat", lat),
-        p("set", set_),
-        p("level", level),
-        p("declared", declared),
+        entry("inner", inner),
+        entry("lat", lat),
+        entry("set", set_),
+        entry("level", level),
+        entry("declared", declared),
     )
 
 
-def _own_set(e, lown):
-    return acc(e, xx(e), lown, "lown_m", "set")
+def _own_set(builder, lown):
+    return aspect_call(builder, xx(builder), lown, "lown_m", "set")
 
 
-def _own_under(e, lown):
-    return acc(e, xx(e), lown, "lown_m", "under")
+def _own_under(builder, lown):
+    return aspect_call(builder, xx(builder), lown, "lown_m", "under")
 
 
-def _at_set(e, lat):
-    return acc(e, xx(e), lat, "lat_m", "set")
+def _at_set(builder, lat):
+    return aspect_call(builder, xx(builder), lat, "lat_m", "set")
 
 
-def _at_level(e, lat):
-    return acc(e, xx(e), lat, "lat_m", "level")
+def _at_level(builder, lat):
+    return aspect_call(builder, xx(builder), lat, "lat_m", "level")
 
 
-def _at_under(e, lat):
-    return acc(e, xx(e), lat, "lat_m", "under")
+def _at_under(builder, lat):
+    return aspect_call(builder, xx(builder), lat, "lat_m", "under")
 
 
-def _at_view(e, lat):
-    return acc(e, xx(e), lat, "lat_m", "view")
+def _at_view(builder, lat):
+    return aspect_call(builder, xx(builder), lat, "lat_m", "view")
 
 
-def _lat_of(e, set_, level, under, view):
+def _lat_of(builder, set_, level, under, view):
     """The level type `L<level>(under)` of the set `set_` over `view` (a borrow type of the under) as its view."""
-    return e.mb.as_(
-        mk(e, "lat", p("set", set_), p("level", level), p("under", under), p("view", view)),
-        ty(e),
+    return builder.module_builder.as_(
+        construct(
+            builder, "lat", entry("set", set_), entry("level", level), entry("under", under), entry("view", view)
+        ),
+        eval_type(builder),
     )
 
 
-def _lat_with_view(e, lat, view):
+def _lat_with_view(builder, lat, view):
     """The level type of `lat`'s set, level and under over `view` (a borrow type of the under) as its view."""
-    return _lat_of(e, _at_set(e, lat), _at_level(e, lat), _at_under(e, lat), view)
+    return _lat_of(builder, _at_set(builder, lat), _at_level(builder, lat), _at_under(builder, lat), view)
 
 
-def _release_er(e, set_, level):
+def _release_er(builder, set_, level):
     """The set's check that an owner of `level` may be released (dropped, moved, reassigned): nothing live in the
     scope holds a higher level of the set (`release`)."""
-    return e.call_m(set_, "release", e.rec(p("xx", xx(e)), p("loc", loc(e)), p("level", level)))
+    return builder.call_method(
+        set_, "release", builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("level", level))
+    )
 
 
-def _borrow_fns(e, x):
+def _borrow_fns(builder, x):
     """`h_related(a, b)`: whether two paths overlap (equal up to the shorter one); `h_common(a, b)`: their common
     prefix; `h_path_desc(path)`: its text."""
-    fn_def(
-        e,
+    function_definition(
+        builder,
         x,
         TARGET,
         "h_related",
-        e.rec(p("a", path_t(e)), p("b", path_t(e))),
-        bool_t(e),
+        builder.record(entry("a", path_t(builder)), entry("b", path_t(builder))),
+        bool_type(builder),
     )
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "h_related",
         body(
-            e,
-            count_let(e, "nb"),
-            count_loop(e, "nb", a(e, "b")),
-            e.let("i", e.rec(p("v", e.int_of(0)))),
-            e.let("ok", e.rec(p("v", e.int_of(1)))),
-            e.foreach(
-                a(e, "a"),
+            builder,
+            count_let(builder, "nb"),
+            count_loop(builder, "nb", argument(builder, "b")),
+            builder.let("i", builder.record(entry("v", builder.int_of(0)))),
+            builder.let("ok", builder.record(entry("v", builder.int_of(1)))),
+            builder.foreach(
+                argument(builder, "a"),
                 "ca",
-                e.seq(
-                    e.if_only(
-                        e.mb.operator_lt(e.fld(e.v("i"), "v"), e.fld(e.v("nb"), "v")),
-                        e.if_only(
-                            e.not_(
-                                e.eq(
-                                    e.v("ca"),
-                                    e.call_m(a(e, "b"), "get", e.fld(e.v("i"), "v")),
+                builder.sequence(
+                    builder.if_only(
+                        builder.module_builder.operator_lt(
+                            builder.field(builder.use("i"), "v"), builder.field(builder.use("nb"), "v")
+                        ),
+                        builder.if_only(
+                            builder.not_(
+                                builder.equal(
+                                    builder.use("ca"),
+                                    builder.call_method(
+                                        argument(builder, "b"), "get", builder.field(builder.use("i"), "v")
+                                    ),
                                 )
                             ),
-                            e.mb.set(e.fld(e.v("ok"), "v"), e.int_of(0)),
+                            builder.module_builder.set(builder.field(builder.use("ok"), "v"), builder.int_of(0)),
                         ),
                     ),
-                    e.incr(e.fld(e.v("i"), "v")),
+                    builder.increment(builder.field(builder.use("i"), "v")),
                 ),
             ),
-            e.ret(e.eq(e.fld(e.v("ok"), "v"), e.int_of(1))),
+            builder.return_(builder.equal(builder.field(builder.use("ok"), "v"), builder.int_of(1))),
         ),
     )
-    fn_def(e, x, TARGET, "h_common", e.rec(p("a", path_t(e)), p("b", path_t(e))), path_t(e))
-    fn_impl(
-        e,
+    function_definition(
+        builder,
+        x,
+        TARGET,
+        "h_common",
+        builder.record(entry("a", path_t(builder)), entry("b", path_t(builder))),
+        path_t(builder),
+    )
+    function_implementation(
+        builder,
         x,
         "h_common",
         body(
-            e,
-            count_let(e, "nb"),
-            count_loop(e, "nb", a(e, "b")),
-            e.let("i", e.rec(p("v", e.int_of(0)))),
-            e.let("same", e.rec(p("v", e.int_of(1)))),
-            e.let("c", e.list_new(e.mb.types_constkey())),
-            e.foreach(
-                a(e, "a"),
+            builder,
+            count_let(builder, "nb"),
+            count_loop(builder, "nb", argument(builder, "b")),
+            builder.let("i", builder.record(entry("v", builder.int_of(0)))),
+            builder.let("same", builder.record(entry("v", builder.int_of(1)))),
+            builder.let("c", builder.list_new(builder.module_builder.types_constkey())),
+            builder.foreach(
+                argument(builder, "a"),
                 "ca",
-                e.seq(
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.eq(e.fld(e.v("same"), "v"), e.int_of(1)),
-                            e.mb.operator_lt(e.fld(e.v("i"), "v"), e.fld(e.v("nb"), "v")),
+                builder.sequence(
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.equal(builder.field(builder.use("same"), "v"), builder.int_of(1)),
+                            builder.module_builder.operator_lt(
+                                builder.field(builder.use("i"), "v"), builder.field(builder.use("nb"), "v")
+                            ),
                         ),
-                        e.if_else(
-                            e.eq(e.v("ca"), e.call_m(a(e, "b"), "get", e.fld(e.v("i"), "v"))),
-                            e.push(e.v("c"), e.v("ca")),
-                            e.mb.set(e.fld(e.v("same"), "v"), e.int_of(0)),
+                        builder.if_else(
+                            builder.equal(
+                                builder.use("ca"),
+                                builder.call_method(
+                                    argument(builder, "b"), "get", builder.field(builder.use("i"), "v")
+                                ),
+                            ),
+                            builder.push(builder.use("c"), builder.use("ca")),
+                            builder.module_builder.set(builder.field(builder.use("same"), "v"), builder.int_of(0)),
                         ),
                     ),
-                    e.incr(e.fld(e.v("i"), "v")),
+                    builder.increment(builder.field(builder.use("i"), "v")),
                 ),
             ),
-            e.ret(e.v("c")),
+            builder.return_(builder.use("c")),
         ),
     )
-    fn_def(e, x, TARGET, "h_path_desc", path_t(e), str_(e))
-    fn_impl(
-        e,
+    function_definition(builder, x, TARGET, "h_path_desc", path_t(builder), string_type(builder))
+    function_implementation(
+        builder,
         x,
         "h_path_desc",
-        body(e, *_path_desc(e, e.v("arg")), e.ret(e.fld(e.v("__d"), "s"))),
+        body(
+            builder, *_path_desc(builder, builder.use("arg")), builder.return_(builder.field(builder.use("__d"), "s"))
+        ),
     )
 
 
-def _lset_borrows(e, x):
+def _lset_borrows(builder, x):
     """The borrow tracker methods of the set (see the module doc). A root binding (`root_m`) owns its state: the
     list of live stakes on it (`rstate_t`), each a reservation id with the kind and path it holds. A method is given
     the root as an `rref_t` (its id and the handle leading to the binding) and resolves the state in the context it
@@ -400,7 +440,7 @@ def _lset_borrows(e, x):
     handle no longer leads to (the binding left its scope, or is being dropped itself) refuses every check and
     registration and makes every release a no-op (the stakes left with the root). `activations` are the receivers
     of calls mutating them that await their mutable borrow at the call (`activate`)."""
-    eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
+    eres_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     counter = [0]
 
     def fresh(prefix):
@@ -408,24 +448,31 @@ def _lset_borrows(e, x):
         return prefix + str(counter[0])
 
     def ok0():
-        return e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0)))
+        return builder.module_builder.return_to(
+            "m", builder.eresult_ok(builder.module_builder.types_int_box(), builder.int_of(0))
+        )
 
     def ok(v):
-        return e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), v))
+        return builder.module_builder.return_to("m", builder.eresult_ok(builder.module_builder.types_int_box(), v))
 
     def resolve(bind):
         """Statements binding `bind` to the state (an option) of the root `arg.root` in the method's context."""
         return [
-            e.let(
+            builder.let(
                 bind,
-                e.match_of(
-                    tm.setter_get(e, a(e, "root", "setter")),
+                builder.match_of(
+                    tm.setter_get(builder, argument(builder, "root", "setter")),
                     "__g",
                     None,
-                    p("none", e.opt_none(rstate_t(e))),
-                    p(
+                    entry("none", builder.option_none(rstate_t(builder))),
+                    entry(
                         "some",
-                        e.opt_some(rstate_t(e), im0(e, "root_m", "tracked", reinterpret(e, e.v("__g"), "root_m"))),
+                        builder.option_some(
+                            rstate_t(builder),
+                            lowered_interface_call_no_argument(
+                                builder, "root_m", "tracked", reinterpret(builder, builder.use("__g"), "root_m")
+                            ),
+                        ),
                     ),
                 ),
             )
@@ -436,26 +483,33 @@ def _lset_borrows(e, x):
         out of scope."""
         return [
             *resolve(bind + "_o"),
-            e.if_only(
-                e.not_(e.fld(e.v(bind + "_o"), "is_some")),
-                e.mb.return_to(
+            builder.if_only(
+                builder.not_(builder.field(builder.use(bind + "_o"), "is_some")),
+                builder.module_builder.return_to(
                     "m",
-                    e.eresult_err(
-                        e.mb.types_int_box(),
-                        a(e, "loc"),
-                        e.s("borrow: the root of this reference is no longer in scope"),
+                    builder.eresult_error(
+                        builder.module_builder.types_int_box(),
+                        argument(builder, "loc"),
+                        builder.string("borrow: the root of this reference is no longer in scope"),
                     ),
                 ),
             ),
-            e.let(bind, e.fld(e.v(bind + "_o"), "value")),
+            builder.let(bind, builder.field(builder.use(bind + "_o"), "value")),
         ]
 
     def stakes(st):
-        return e.fld(e.v(st), "stakes")
+        return builder.field(builder.use(st), "stakes")
 
     def stake_of(stakes_, id_, bind):
         """Statements binding `bind.r` to the stake of reservation `id_` in `stakes_`, an option."""
-        return tm.find_in(e, stakes_, lambda: stake_t(e), bind, fresh("__so"), lambda s: e.eq(e.fld(s, "id"), id_))
+        return tm.find_in(
+            builder,
+            stakes_,
+            lambda: stake_t(builder),
+            bind,
+            fresh("__so"),
+            lambda s: builder.equal(builder.field(s, "id"), id_),
+        )
 
     def conflict_check(st, root, path, kind, loc_, excepts, what, via):
         """Statements leaving the method (label `m`) with an error for every live stake of the state `st` (of the
@@ -466,68 +520,82 @@ def _lset_borrows(e, x):
         cc = fresh("__cc")
         ex = fresh("__ex")
         cv = fresh("__cv")
-        loop = e.foreach(
+        loop = builder.foreach(
             stakes(st),
             sk,
-            e.if_only(
-                and_b(
-                    e,
-                    e.not_(
-                        or_b(
-                            e,
-                            tm.any_of(e, excepts, ex, e.eq(e.v(ex), e.fld(e.v(sk), "id")), ex + "l"),
-                            tm.any_of(e, via, cv, e.eq(e.v(cv), e.fld(e.v(sk), "id")), cv + "l"),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.not_(
+                        or_bool(
+                            builder,
+                            tm.any_of(
+                                builder,
+                                excepts,
+                                ex,
+                                builder.equal(builder.use(ex), builder.field(builder.use(sk), "id")),
+                                ex + "l",
+                            ),
+                            tm.any_of(
+                                builder,
+                                via,
+                                cv,
+                                builder.equal(builder.use(cv), builder.field(builder.use(sk), "id")),
+                                cv + "l",
+                            ),
                         )
                     ),
-                    and_b(
-                        e,
-                        hf_rec(e, "h_related", p("a", e.fld(e.v(sk), "path")), p("b", path)),
-                        or_b(
-                            e,
-                            borrows.is_mut(e, kind),
-                            borrows.is_mut(e, e.fld(e.v(sk), "kind")),
+                    and_bool(
+                        builder,
+                        host_call_record(
+                            builder, "h_related", entry("a", builder.field(builder.use(sk), "path")), entry("b", path)
+                        ),
+                        or_bool(
+                            builder,
+                            borrows.is_mut(builder, kind),
+                            borrows.is_mut(builder, builder.field(builder.use(sk), "kind")),
                         ),
                     ),
                 ),
-                e.seq(
+                builder.sequence(
                     _err_add(
-                        e,
+                        builder,
                         cc,
                         loc_,
-                        e.cat(
-                            e.s("borrow: "),
-                            hf(e, "h_path_desc", path),
-                            e.s(" used "),
-                            _kind_desc(e, kind),
-                            e.s(" while "),
-                            hf(e, "h_path_desc", e.fld(e.v(sk), "path")),
-                            e.s(" is borrowed "),
-                            _kind_desc(e, e.fld(e.v(sk), "kind")),
-                            e.s(" (by "),
+                        builder.concatenate(
+                            builder.string("borrow: "),
+                            host_call(builder, "h_path_desc", path),
+                            builder.string(" used "),
+                            _kind_desc(builder, kind),
+                            builder.string(" while "),
+                            host_call(builder, "h_path_desc", builder.field(builder.use(sk), "path")),
+                            builder.string(" is borrowed "),
+                            _kind_desc(builder, builder.field(builder.use(sk), "kind")),
+                            builder.string(" (by "),
                             what,
-                            e.s(", root "),
-                            to_str(e, root),
-                            e.s(")"),
+                            builder.string(", root "),
+                            to_string(builder, root),
+                            builder.string(")"),
                         ),
                     ),
                     _err_add(
-                        e,
+                        builder,
                         cc,
-                        e.fld(e.v(sk), "loc"),
-                        e.cat(
-                            e.s("borrow: "),
-                            hf(e, "h_path_desc", e.fld(e.v(sk), "path")),
-                            e.s(" is borrowed here ("),
-                            e.fld(e.v(sk), "how"),
-                            e.s(" id "),
-                            to_str(e, e.fld(e.v(sk), "id")),
-                            e.s("), still live at the conflicting use"),
+                        builder.field(builder.use(sk), "loc"),
+                        builder.concatenate(
+                            builder.string("borrow: "),
+                            host_call(builder, "h_path_desc", builder.field(builder.use(sk), "path")),
+                            builder.string(" is borrowed here ("),
+                            builder.field(builder.use(sk), "how"),
+                            builder.string(" id "),
+                            to_string(builder, builder.field(builder.use(sk), "id")),
+                            builder.string("), still live at the conflicting use"),
                         ),
                     ),
                 ),
             ),
         )
-        return [tm.gather_let(e, cc), loop, _errs_leave(e, cc)]
+        return [tm.gather_let(builder, cc), loop, _errs_leave(builder, cc)]
 
     def stake_put(st, path, kind, id_, loc_, how):
         """Statements: reservation `id_` has a stake of `kind` on `path` of the root whose state is `st` (no conflict
@@ -536,23 +604,26 @@ def _lset_borrows(e, x):
         n = fresh("__ns")
         s = fresh("__s")
         return [
-            e.let(n, e.list_new(stake_t(e))),
-            e.foreach(
+            builder.let(n, builder.list_new(stake_t(builder))),
+            builder.foreach(
                 stakes(st),
                 s,
-                e.if_only(e.not_(e.eq(e.fld(e.v(s), "id"), id_)), e.push(e.v(n), e.v(s))),
-            ),
-            e.push(
-                e.v(n),
-                e.rec(
-                    p("id", id_),
-                    p("kind", kind),
-                    p("path", path),
-                    p("loc", loc_),
-                    p("how", e.s(how) if isinstance(how, str) else how),
+                builder.if_only(
+                    builder.not_(builder.equal(builder.field(builder.use(s), "id"), id_)),
+                    builder.push(builder.use(n), builder.use(s)),
                 ),
             ),
-            e.mb.set(stakes(st), e.v(n)),
+            builder.push(
+                builder.use(n),
+                builder.record(
+                    entry("id", id_),
+                    entry("kind", kind),
+                    entry("path", path),
+                    entry("loc", loc_),
+                    entry("how", builder.string(how) if isinstance(how, str) else how),
+                ),
+            ),
+            builder.module_builder.set(stakes(st), builder.use(n)),
         ]
 
     def stake_remove(st, id_):
@@ -561,49 +632,56 @@ def _lset_borrows(e, x):
         n = fresh("__nr")
         s = fresh("__r")
         return [
-            e.let(n, e.list_new(stake_t(e))),
-            e.foreach(
+            builder.let(n, builder.list_new(stake_t(builder))),
+            builder.foreach(
                 stakes(st),
                 s,
-                e.if_only(e.not_(e.eq(e.fld(e.v(s), "id"), id_)), e.push(e.v(n), e.v(s))),
+                builder.if_only(
+                    builder.not_(builder.equal(builder.field(builder.use(s), "id"), id_)),
+                    builder.push(builder.use(n), builder.use(s)),
+                ),
             ),
-            e.mb.set(stakes(st), e.v(n)),
+            builder.module_builder.set(stakes(st), builder.use(n)),
         ]
 
     def path_cat(path, ext, bind):
         """Statements binding `bind` to the path `path` extended by the keys `ext`."""
         c = fresh("__pc")
         return [
-            e.let(bind, e.list_new(e.mb.types_constkey())),
-            e.foreach(path, c, e.push(e.v(bind), e.v(c))),
-            e.foreach(ext, c + "x", e.push(e.v(bind), e.v(c + "x"))),
+            builder.let(bind, builder.list_new(builder.module_builder.types_constkey())),
+            builder.foreach(path, c, builder.push(builder.use(bind), builder.use(c))),
+            builder.foreach(ext, c + "x", builder.push(builder.use(bind), builder.use(c + "x"))),
         ]
 
     def xl():
-        return [p("xx", e.types_expr_context()), p("loc", e.types_loc())]
+        return [entry("xx", builder.types_expr_context()), entry("loc", builder.types_loc())]
 
     # state_new(()): a fresh root's state, nothing staked.
     method(
-        e,
+        builder,
         x,
         "lset",
         "state_new",
-        e.tup(),
-        rstate_t(e, module=True),
-        e.rec(p("stakes", e.list_new(stake_t(e)))),
+        builder.tuple(),
+        rstate_t(builder, module=True),
+        builder.record(entry("stakes", builder.list_new(stake_t(builder)))),
     )
     # state_copy(state): a fork's state: the same stakes in a list of its own (the records are immutable).
     method(
-        e,
+        builder,
         x,
         "lset",
         "state_copy",
-        rstate_t(e, module=True),
-        rstate_t(e, module=True),
-        e.seq(
-            e.let("__cs", e.list_new(stake_t(e))),
-            e.foreach(e.fld(e.v("arg"), "stakes"), "__c", e.push(e.v("__cs"), e.v("__c"))),
-            e.ret(e.rec(p("stakes", e.v("__cs")))),
+        rstate_t(builder, module=True),
+        rstate_t(builder, module=True),
+        builder.sequence(
+            builder.let("__cs", builder.list_new(stake_t(builder))),
+            builder.foreach(
+                builder.field(builder.use("arg"), "stakes"),
+                "__c",
+                builder.push(builder.use("__cs"), builder.use("__c")),
+            ),
+            builder.return_(builder.record(entry("stakes", builder.use("__cs")))),
         ),
     )
     # state_merge({self, others}): the state of a merged root binding: the union of the branches' stakes by id; an id
@@ -611,102 +689,123 @@ def _lset_borrows(e, x):
     # holds the common path prefix, mutably if any branch does. A stake live in one branch and ended in another stays
     # live (the value may still be held on the continuing path: it ends when its holder ends).
     method(
-        e,
+        builder,
         x,
         "lset",
         "state_merge",
-        e.rec(p("self", rstate_t(e, module=True)), p("others", e.list_type(rstate_t(e, module=True)))),
-        rstate_t(e, module=True),
-        e.seq(
-            e.let("__all", e.list_new(rstate_t(e), a(e, "self"))),
-            e.foreach(a(e, "others"), "__mo", e.push(e.v("__all"), e.v("__mo"))),
-            e.let("__out", e.rec(p("l", e.list_new(stake_t(e))))),
-            e.foreach(
-                e.v("__all"),
+        builder.record(
+            entry("self", rstate_t(builder, module=True)),
+            entry("others", builder.list_type(rstate_t(builder, module=True))),
+        ),
+        rstate_t(builder, module=True),
+        builder.sequence(
+            builder.let("__all", builder.list_new(rstate_t(builder), argument(builder, "self"))),
+            builder.foreach(
+                argument(builder, "others"), "__mo", builder.push(builder.use("__all"), builder.use("__mo"))
+            ),
+            builder.let("__out", builder.record(entry("l", builder.list_new(stake_t(builder))))),
+            builder.foreach(
+                builder.use("__all"),
                 "__ms",
-                e.foreach(
-                    e.fld(e.v("__ms"), "stakes"),
+                builder.foreach(
+                    builder.field(builder.use("__ms"), "stakes"),
                     "__s",
-                    e.seq(
-                        *stake_of(e.fld(e.v("__out"), "l"), e.fld(e.v("__s"), "id"), "__f"),
-                        e.if_else(
-                            e.fld(e.v("__f"), "r", "is_some"),
-                            e.seq(
-                                e.let("__n", e.list_new(stake_t(e))),
-                                e.foreach(
-                                    e.fld(e.v("__out"), "l"),
+                    builder.sequence(
+                        *stake_of(
+                            builder.field(builder.use("__out"), "l"), builder.field(builder.use("__s"), "id"), "__f"
+                        ),
+                        builder.if_else(
+                            builder.field(builder.use("__f"), "r", "is_some"),
+                            builder.sequence(
+                                builder.let("__n", builder.list_new(stake_t(builder))),
+                                builder.foreach(
+                                    builder.field(builder.use("__out"), "l"),
                                     "__o",
-                                    e.if_else(
-                                        e.eq(e.fld(e.v("__o"), "id"), e.fld(e.v("__s"), "id")),
-                                        e.push(
-                                            e.v("__n"),
-                                            e.rec(
-                                                p("id", e.fld(e.v("__o"), "id")),
-                                                p(
+                                    builder.if_else(
+                                        builder.equal(
+                                            builder.field(builder.use("__o"), "id"),
+                                            builder.field(builder.use("__s"), "id"),
+                                        ),
+                                        builder.push(
+                                            builder.use("__n"),
+                                            builder.record(
+                                                entry("id", builder.field(builder.use("__o"), "id")),
+                                                entry(
                                                     "kind",
-                                                    e.if_else(
-                                                        borrows.is_mut(e, e.fld(e.v("__o"), "kind")),
-                                                        e.fld(e.v("__o"), "kind"),
-                                                        e.fld(e.v("__s"), "kind"),
+                                                    builder.if_else(
+                                                        borrows.is_mut(
+                                                            builder, builder.field(builder.use("__o"), "kind")
+                                                        ),
+                                                        builder.field(builder.use("__o"), "kind"),
+                                                        builder.field(builder.use("__s"), "kind"),
                                                     ),
                                                 ),
-                                                p(
+                                                entry(
                                                     "path",
-                                                    hf_rec(
-                                                        e,
+                                                    host_call_record(
+                                                        builder,
                                                         "h_common",
-                                                        p("a", e.fld(e.v("__o"), "path")),
-                                                        p("b", e.fld(e.v("__s"), "path")),
+                                                        entry("a", builder.field(builder.use("__o"), "path")),
+                                                        entry("b", builder.field(builder.use("__s"), "path")),
                                                     ),
                                                 ),
-                                                p("loc", e.fld(e.v("__o"), "loc")),
-                                                p("how", e.fld(e.v("__o"), "how")),
+                                                entry("loc", builder.field(builder.use("__o"), "loc")),
+                                                entry("how", builder.field(builder.use("__o"), "how")),
                                             ),
                                         ),
-                                        e.push(e.v("__n"), e.v("__o")),
+                                        builder.push(builder.use("__n"), builder.use("__o")),
                                     ),
                                 ),
-                                e.mb.set(e.fld(e.v("__out"), "l"), e.v("__n")),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("__out"), "l"), builder.use("__n")
+                                ),
                             ),
-                            e.push(e.fld(e.v("__out"), "l"), e.v("__s")),
+                            builder.push(builder.field(builder.use("__out"), "l"), builder.use("__s")),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.rec(p("stakes", e.fld(e.v("__out"), "l")))),
+            builder.return_(builder.record(entry("stakes", builder.field(builder.use("__out"), "l")))),
         ),
     )
     # borrow({xx, loc, root, path, kind, id, via}): binding `id` borrows `path` of `root` with `kind`, through the
     # payload bindings `via` (their borrows do not conflict with it).
     method(
-        e,
+        builder,
         x,
         "lset",
         "borrow",
-        e.rec(
+        builder.record(
             *xl(),
-            p("root", rref_t(e)),
-            p("path", path_t(e)),
-            p("kind", borrows.bkind_t(e)),
-            p("id", int_t(e)),
-            p("via", e.list_type(int_t(e))),
+            entry("root", rref_t(builder)),
+            entry("path", path_t(builder)),
+            entry("kind", borrows.bkind_t(builder)),
+            entry("id", int_type(builder)),
+            entry("via", builder.list_type(int_type(builder))),
         ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
+            builder.sequence(
                 *resolved("st"),
                 *conflict_check(
                     "st",
-                    a(e, "root", "id"),
-                    a(e, "path"),
-                    a(e, "kind"),
-                    a(e, "loc"),
-                    e.list_new(int_t(e)),
-                    e.dstr("borrow"),
-                    a(e, "via"),
+                    argument(builder, "root", "id"),
+                    argument(builder, "path"),
+                    argument(builder, "kind"),
+                    argument(builder, "loc"),
+                    builder.list_new(int_type(builder)),
+                    builder.string_constant("borrow"),
+                    argument(builder, "via"),
                 ),
-                *stake_put("st", a(e, "path"), a(e, "kind"), a(e, "id"), a(e, "loc"), "bound"),
+                *stake_put(
+                    "st",
+                    argument(builder, "path"),
+                    argument(builder, "kind"),
+                    argument(builder, "id"),
+                    argument(builder, "loc"),
+                    "bound",
+                ),
                 ok0(),
             ),
         ),
@@ -715,35 +814,38 @@ def _lset_borrows(e, x):
     # receiver, a read, an assignment) by the holder of reservation `except` (an option) reaching the root through the
     # payload bindings `via`: refused while a conflicting borrow is live.
     method(
-        e,
+        builder,
         x,
         "lset",
         "use_check",
-        e.rec(
+        builder.record(
             *xl(),
-            p("root", rref_t(e)),
-            p("path", path_t(e)),
-            p("kind", borrows.bkind_t(e)),
-            p("except", borrows.opt_int_t(e)),
-            p("via", e.list_type(int_t(e))),
-            p("what", str_(e)),
+            entry("root", rref_t(builder)),
+            entry("path", path_t(builder)),
+            entry("kind", borrows.bkind_t(builder)),
+            entry("except", borrows.opt_int_t(builder)),
+            entry("via", builder.list_type(int_type(builder))),
+            entry("what", string_type(builder)),
         ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
+            builder.sequence(
                 *resolved("st"),
-                e.let("exs", e.list_new(int_t(e))),
-                e.if_only(e.fld(a(e, "except"), "is_some"), e.push(e.v("exs"), e.fld(a(e, "except"), "value"))),
+                builder.let("exs", builder.list_new(int_type(builder))),
+                builder.if_only(
+                    builder.field(argument(builder, "except"), "is_some"),
+                    builder.push(builder.use("exs"), builder.field(argument(builder, "except"), "value")),
+                ),
                 *conflict_check(
                     "st",
-                    a(e, "root", "id"),
-                    a(e, "path"),
-                    a(e, "kind"),
-                    a(e, "loc"),
-                    e.v("exs"),
-                    a(e, "what"),
-                    a(e, "via"),
+                    argument(builder, "root", "id"),
+                    argument(builder, "path"),
+                    argument(builder, "kind"),
+                    argument(builder, "loc"),
+                    builder.use("exs"),
+                    argument(builder, "what"),
+                    argument(builder, "via"),
                 ),
                 ok0(),
             ),
@@ -754,24 +856,31 @@ def _lset_borrows(e, x):
     # by others (any, for a mutable one; mutable ones, for a shared one) until it is consumed, bound (then it borrows
     # at its kind) or dropped. Yields `id`; a reservation needs a live root.
     method(
-        e,
+        builder,
         x,
         "lset",
         "reserve",
-        e.rec(
+        builder.record(
             *xl(),
-            p("root", rref_t(e)),
-            p("path", path_t(e)),
-            p("kind", borrows.bkind_t(e)),
-            p("id", int_t(e)),
+            entry("root", rref_t(builder)),
+            entry("path", path_t(builder)),
+            entry("kind", borrows.bkind_t(builder)),
+            entry("id", int_type(builder)),
         ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
+            builder.sequence(
                 *resolved("st"),
-                *stake_put("st", a(e, "path"), a(e, "kind"), a(e, "id"), a(e, "loc"), "reserved"),
-                ok(a(e, "id")),
+                *stake_put(
+                    "st",
+                    argument(builder, "path"),
+                    argument(builder, "kind"),
+                    argument(builder, "id"),
+                    argument(builder, "loc"),
+                    "reserved",
+                ),
+                ok(argument(builder, "id")),
             ),
         ),
     )
@@ -782,44 +891,60 @@ def _lset_borrows(e, x):
     # joined), at that stake's path extended by the keys `ext` as far as it agrees with `path` (the join kept).
     # Unchecked (the derived reference's uses are checked); the caller ends `from`. Yields `id`.
     method(
-        e,
+        builder,
         x,
         "lset",
         "derive",
-        e.rec(
+        builder.record(
             *xl(),
-            p("root", rref_t(e)),
-            p("from", borrows.opt_int_t(e)),
-            p("id", int_t(e)),
-            p("path", path_t(e)),
-            p("kind", borrows.bkind_t(e)),
-            p("ext", path_t(e)),
-            p("how", str_(e)),
+            entry("root", rref_t(builder)),
+            entry("from", borrows.opt_int_t(builder)),
+            entry("id", int_type(builder)),
+            entry("path", path_t(builder)),
+            entry("kind", borrows.bkind_t(builder)),
+            entry("ext", path_t(builder)),
+            entry("how", string_type(builder)),
         ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
+            builder.sequence(
                 *resolved("st"),
-                e.let("pp", e.rec(p("v", a(e, "path")))),
-                e.if_only(
-                    e.fld(a(e, "from"), "is_some"),
-                    e.seq(
-                        *stake_of(stakes("st"), e.fld(a(e, "from"), "value"), "__fs"),
-                        e.if_only(
-                            e.fld(e.v("__fs"), "r", "is_some"),
-                            e.seq(
-                                *path_cat(e.fld(e.v("__fs"), "r", "value", "path"), a(e, "ext"), "dpp"),
-                                e.mb.set(
-                                    e.fld(e.v("pp"), "v"),
-                                    hf_rec(e, "h_common", p("a", e.v("dpp")), p("b", a(e, "path"))),
+                builder.let("pp", builder.record(entry("v", argument(builder, "path")))),
+                builder.if_only(
+                    builder.field(argument(builder, "from"), "is_some"),
+                    builder.sequence(
+                        *stake_of(stakes("st"), builder.field(argument(builder, "from"), "value"), "__fs"),
+                        builder.if_only(
+                            builder.field(builder.use("__fs"), "r", "is_some"),
+                            builder.sequence(
+                                *path_cat(
+                                    builder.field(builder.use("__fs"), "r", "value", "path"),
+                                    argument(builder, "ext"),
+                                    "dpp",
+                                ),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("pp"), "v"),
+                                    host_call_record(
+                                        builder,
+                                        "h_common",
+                                        entry("a", builder.use("dpp")),
+                                        entry("b", argument(builder, "path")),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                *stake_put("st", e.fld(e.v("pp"), "v"), a(e, "kind"), a(e, "id"), a(e, "loc"), a(e, "how")),
-                ok(a(e, "id")),
+                *stake_put(
+                    "st",
+                    builder.field(builder.use("pp"), "v"),
+                    argument(builder, "kind"),
+                    argument(builder, "id"),
+                    argument(builder, "loc"),
+                    argument(builder, "how"),
+                ),
+                ok(argument(builder, "id")),
             ),
         ),
     )
@@ -830,49 +955,59 @@ def _lset_borrows(e, x):
     # a landing's join kept; else `path`) at `kind` is checked against the live borrows of the root (`from` and `to`
     # excepted, and the payload bindings `via`), then registered under `to`.
     method(
-        e,
+        builder,
         x,
         "lset",
         "borrow_as",
-        e.rec(
+        builder.record(
             *xl(),
-            p("root", rref_t(e)),
-            p("from", borrows.opt_int_t(e)),
-            p("to", int_t(e)),
-            p("path", path_t(e)),
-            p("kind", borrows.bkind_t(e)),
-            p("via", e.list_type(int_t(e))),
-            p("how", str_(e)),
+            entry("root", rref_t(builder)),
+            entry("from", borrows.opt_int_t(builder)),
+            entry("to", int_type(builder)),
+            entry("path", path_t(builder)),
+            entry("kind", borrows.bkind_t(builder)),
+            entry("via", builder.list_type(int_type(builder))),
+            entry("how", string_type(builder)),
         ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
+            builder.sequence(
                 *resolved("st"),
-                e.let("exs", e.list_new(int_t(e), a(e, "to"))),
-                e.let("bp", e.rec(p("v", a(e, "path")))),
-                e.if_only(
-                    e.fld(a(e, "from"), "is_some"),
-                    e.seq(
-                        e.push(e.v("exs"), e.fld(a(e, "from"), "value")),
-                        *stake_of(stakes("st"), e.fld(a(e, "from"), "value"), "__bs"),
-                        e.if_only(
-                            e.fld(e.v("__bs"), "r", "is_some"),
-                            e.mb.set(e.fld(e.v("bp"), "v"), e.fld(e.v("__bs"), "r", "value", "path")),
+                builder.let("exs", builder.list_new(int_type(builder), argument(builder, "to"))),
+                builder.let("bp", builder.record(entry("v", argument(builder, "path")))),
+                builder.if_only(
+                    builder.field(argument(builder, "from"), "is_some"),
+                    builder.sequence(
+                        builder.push(builder.use("exs"), builder.field(argument(builder, "from"), "value")),
+                        *stake_of(stakes("st"), builder.field(argument(builder, "from"), "value"), "__bs"),
+                        builder.if_only(
+                            builder.field(builder.use("__bs"), "r", "is_some"),
+                            builder.module_builder.set(
+                                builder.field(builder.use("bp"), "v"),
+                                builder.field(builder.use("__bs"), "r", "value", "path"),
+                            ),
                         ),
                     ),
                 ),
                 *conflict_check(
                     "st",
-                    a(e, "root", "id"),
-                    e.fld(e.v("bp"), "v"),
-                    a(e, "kind"),
-                    a(e, "loc"),
-                    e.v("exs"),
-                    a(e, "how"),
-                    a(e, "via"),
+                    argument(builder, "root", "id"),
+                    builder.field(builder.use("bp"), "v"),
+                    argument(builder, "kind"),
+                    argument(builder, "loc"),
+                    builder.use("exs"),
+                    argument(builder, "how"),
+                    argument(builder, "via"),
                 ),
-                *stake_put("st", e.fld(e.v("bp"), "v"), a(e, "kind"), a(e, "to"), a(e, "loc"), a(e, "how")),
+                *stake_put(
+                    "st",
+                    builder.field(builder.use("bp"), "v"),
+                    argument(builder, "kind"),
+                    argument(builder, "to"),
+                    argument(builder, "loc"),
+                    argument(builder, "how"),
+                ),
                 ok0(),
             ),
         ),
@@ -884,94 +1019,119 @@ def _lset_borrows(e, x):
     # copied into a value argument) are not seen. `root` is the root's id: an activation is call-duration state, not
     # a branch's.
     method(
-        e,
+        builder,
         x,
         "lset",
         "activate",
-        e.rec(p("loc", e.types_loc()), p("root", int_t(e)), p("path", path_t(e)), p("id", int_t(e))),
-        int_t(e),
-        e.seq(
-            e.push(
-                in_(e, "activations"),
-                e.rec(p("root", a(e, "root")), p("path", a(e, "path")), p("id", a(e, "id")), p("loc", a(e, "loc"))),
+        builder.record(
+            entry("loc", builder.types_loc()),
+            entry("root", int_type(builder)),
+            entry("path", path_t(builder)),
+            entry("id", int_type(builder)),
+        ),
+        int_type(builder),
+        builder.sequence(
+            builder.push(
+                inner_field(builder, "activations"),
+                builder.record(
+                    entry("root", argument(builder, "root")),
+                    entry("path", argument(builder, "path")),
+                    entry("id", argument(builder, "id")),
+                    entry("loc", argument(builder, "loc")),
+                ),
             ),
-            e.ret(e.int_of(0)),
+            builder.return_(builder.int_of(0)),
         ),
     )
     method(
-        e,
+        builder,
         x,
         "lset",
         "deactivate",
-        e.rec(p("id", int_t(e))),
-        int_t(e),
-        e.seq(
-            e.let("nacts", e.list_new(_act_t(e))),
-            e.foreach(
-                in_(e, "activations"),
+        builder.record(entry("id", int_type(builder))),
+        int_type(builder),
+        builder.sequence(
+            builder.let("nacts", builder.list_new(_act_t(builder))),
+            builder.foreach(
+                inner_field(builder, "activations"),
                 "ac",
-                e.if_only(e.not_(e.eq(e.fld(e.v("ac"), "id"), a(e, "id"))), e.push(e.v("nacts"), e.v("ac"))),
+                builder.if_only(
+                    builder.not_(builder.equal(builder.field(builder.use("ac"), "id"), argument(builder, "id"))),
+                    builder.push(builder.use("nacts"), builder.use("ac")),
+                ),
             ),
-            e.mb.set(in_(e, "activations"), e.v("nacts")),
-            e.ret(e.int_of(0)),
+            builder.module_builder.set(inner_field(builder, "activations"), builder.use("nacts")),
+            builder.return_(builder.int_of(0)),
         ),
     )
     # activation_check({loc, root, path, id}): a call's argument holding a borrow (reservation `id`) of `path` of
     # `root` for the call is refused while a receiver at a related path of the root awaits a mutable activation
     # (other than under `id` itself).
     method(
-        e,
+        builder,
         x,
         "lset",
         "activation_check",
-        e.rec(p("loc", e.types_loc()), p("root", int_t(e)), p("path", path_t(e)), p("id", int_t(e))),
+        builder.record(
+            entry("loc", builder.types_loc()),
+            entry("root", int_type(builder)),
+            entry("path", path_t(builder)),
+            entry("id", int_type(builder)),
+        ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
-                tm.gather_let(e, "__ac"),
-                e.foreach(
-                    in_(e, "activations"),
+            builder.sequence(
+                tm.gather_let(builder, "__ac"),
+                builder.foreach(
+                    inner_field(builder, "activations"),
                     "ac",
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.eq(e.fld(e.v("ac"), "root"), a(e, "root")),
-                            and_b(
-                                e,
-                                e.not_(e.eq(e.fld(e.v("ac"), "id"), a(e, "id"))),
-                                hf_rec(e, "h_related", p("a", e.fld(e.v("ac"), "path")), p("b", a(e, "path"))),
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.equal(builder.field(builder.use("ac"), "root"), argument(builder, "root")),
+                            and_bool(
+                                builder,
+                                builder.not_(
+                                    builder.equal(builder.field(builder.use("ac"), "id"), argument(builder, "id"))
+                                ),
+                                host_call_record(
+                                    builder,
+                                    "h_related",
+                                    entry("a", builder.field(builder.use("ac"), "path")),
+                                    entry("b", argument(builder, "path")),
+                                ),
                             ),
                         ),
-                        e.seq(
+                        builder.sequence(
                             _err_add(
-                                e,
+                                builder,
                                 "__ac",
-                                a(e, "loc"),
-                                e.cat(
-                                    e.s("borrow: "),
-                                    hf(e, "h_path_desc", a(e, "path")),
-                                    e.s(" held by an argument while "),
-                                    hf(e, "h_path_desc", e.fld(e.v("ac"), "path")),
-                                    e.s(" is the receiver of a call mutating it (root "),
-                                    to_str(e, a(e, "root")),
-                                    e.s(")"),
+                                argument(builder, "loc"),
+                                builder.concatenate(
+                                    builder.string("borrow: "),
+                                    host_call(builder, "h_path_desc", argument(builder, "path")),
+                                    builder.string(" held by an argument while "),
+                                    host_call(builder, "h_path_desc", builder.field(builder.use("ac"), "path")),
+                                    builder.string(" is the receiver of a call mutating it (root "),
+                                    to_string(builder, argument(builder, "root")),
+                                    builder.string(")"),
                                 ),
                             ),
                             _err_add(
-                                e,
+                                builder,
                                 "__ac",
-                                e.fld(e.v("ac"), "loc"),
-                                e.cat(
-                                    e.s("borrow: the receiver is borrowed mutably here, at the call (id "),
-                                    to_str(e, e.fld(e.v("ac"), "id")),
-                                    e.s(")"),
+                                builder.field(builder.use("ac"), "loc"),
+                                builder.concatenate(
+                                    builder.string("borrow: the receiver is borrowed mutably here, at the call (id "),
+                                    to_string(builder, builder.field(builder.use("ac"), "id")),
+                                    builder.string(")"),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                _errs_leave(e, "__ac"),
+                _errs_leave(builder, "__ac"),
                 ok0(),
             ),
         ),
@@ -979,175 +1139,232 @@ def _lset_borrows(e, x):
     # unborrow({xx, loc, root, id}): the stake of reservation `id` on `root` ends (a borrow binding drops, a loan
     # ends, a reservation is consumed); nothing when the root is out of scope (its death ended everything it held).
     method(
-        e,
+        builder,
         x,
         "lset",
         "unborrow",
-        e.rec(*xl(), p("root", rref_t(e)), p("id", int_t(e))),
-        int_t(e),
-        e.seq(
+        builder.record(*xl(), entry("root", rref_t(builder)), entry("id", int_type(builder))),
+        int_type(builder),
+        builder.sequence(
             *resolve("__uo"),
-            e.if_only(
-                e.fld(e.v("__uo"), "is_some"),
-                e.seq(e.let("st", e.fld(e.v("__uo"), "value")), *stake_remove("st", a(e, "id"))),
+            builder.if_only(
+                builder.field(builder.use("__uo"), "is_some"),
+                builder.sequence(
+                    builder.let("st", builder.field(builder.use("__uo"), "value")),
+                    *stake_remove("st", argument(builder, "id")),
+                ),
             ),
-            e.ret(e.int_of(0)),
+            builder.return_(builder.int_of(0)),
         ),
     )
     # unstake({state, id}): the stake of reservation `id` on the root whose state is `state` ends: a binding ending a
     # stake on itself during its own drop or move (the borrow of itself a level holds), when its handle no longer
     # leads to it.
     method(
-        e,
+        builder,
         x,
         "lset",
         "unstake",
-        e.rec(p("state", rstate_t(e, module=True)), p("id", int_t(e))),
-        int_t(e),
-        e.seq(e.let("st", a(e, "state")), *stake_remove("st", a(e, "id")), e.ret(e.int_of(0))),
+        builder.record(entry("state", rstate_t(builder, module=True)), entry("id", int_type(builder))),
+        int_type(builder),
+        builder.sequence(
+            builder.let("st", argument(builder, "state")),
+            *stake_remove("st", argument(builder, "id")),
+            builder.return_(builder.int_of(0)),
+        ),
     )
     # root_drop({loc, state, what}): a root binding whose state is `state` is dropped, moved or reassigned (`what`):
     # refused while any borrow of it is live (the dropping binding passes its own state: its handle no longer leads
     # to it).
     method(
-        e,
+        builder,
         x,
         "lset",
         "root_drop",
-        e.rec(p("loc", e.types_loc()), p("state", rstate_t(e, module=True)), p("what", str_(e))),
+        builder.record(
+            entry("loc", builder.types_loc()),
+            entry("state", rstate_t(builder, module=True)),
+            entry("what", string_type(builder)),
+        ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
-                tm.gather_let(e, "__rdc"),
-                e.foreach(
-                    e.fld(a(e, "state"), "stakes"),
+            builder.sequence(
+                tm.gather_let(builder, "__rdc"),
+                builder.foreach(
+                    builder.field(argument(builder, "state"), "stakes"),
                     "sk",
-                    e.seq(
+                    builder.sequence(
                         _err_add(
-                            e,
+                            builder,
                             "__rdc",
-                            a(e, "loc"),
-                            e.cat(
-                                e.s("borrow: the value is "),
-                                a(e, "what"),
-                                e.s(" while "),
-                                hf(e, "h_path_desc", e.fld(e.v("sk"), "path")),
-                                e.s(" is borrowed "),
-                                _kind_desc(e, e.fld(e.v("sk"), "kind")),
+                            argument(builder, "loc"),
+                            builder.concatenate(
+                                builder.string("borrow: the value is "),
+                                argument(builder, "what"),
+                                builder.string(" while "),
+                                host_call(builder, "h_path_desc", builder.field(builder.use("sk"), "path")),
+                                builder.string(" is borrowed "),
+                                _kind_desc(builder, builder.field(builder.use("sk"), "kind")),
                             ),
                         ),
                         _err_add(
-                            e,
+                            builder,
                             "__rdc",
-                            e.fld(e.v("sk"), "loc"),
-                            e.cat(
-                                e.s("borrow: "),
-                                hf(e, "h_path_desc", e.fld(e.v("sk"), "path")),
-                                e.s(" is borrowed here ("),
-                                e.fld(e.v("sk"), "how"),
-                                e.s("), outliving the value"),
+                            builder.field(builder.use("sk"), "loc"),
+                            builder.concatenate(
+                                builder.string("borrow: "),
+                                host_call(builder, "h_path_desc", builder.field(builder.use("sk"), "path")),
+                                builder.string(" is borrowed here ("),
+                                builder.field(builder.use("sk"), "how"),
+                                builder.string("), outliving the value"),
                             ),
                         ),
                     ),
                 ),
-                _errs_leave(e, "__rdc"),
+                _errs_leave(builder, "__rdc"),
                 ok0(),
             ),
         ),
     )
 
 
-def _lset(e, x):
+def _lset(builder, x):
     """The set object: its identity (`id`: a binding's level is in exactly one set; the set's types compare by
     it), a name, the level count, the id counter and the pending activations. A set keeps no table of its bindings:
     a root binding holds its own tracker state (`root_m`), a level-holding binding its own levels (`holder_m`), and a
     release scans the live scope."""
     for f, ft in [
-        ("id", unique_t(e)),
-        ("name", str_(e)),
-        ("count", int_t(e)),
+        ("id", unique_type(builder)),
+        ("name", string_type(builder)),
+        ("count", int_type(builder)),
     ]:
         x.append(
-            e.method_impl(e.v("lset"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+            builder.method_implementation(
+                builder.use("lset"),
+                f,
+                builder.tuple(),
+                builder.option_type_some(ft),
+                builder.module_builder.option_none_type(),
+                builder.stage(inner_field(builder, f)),
+            )
         )
     method(
-        e,
+        builder,
         x,
         "lset",
         "next_id",
-        e.tup(),
-        int_t(e),
-        e.seq(
-            e.mb.set(in_(e, "ids"), e.mb.operator_add(in_(e, "ids"), e.int_of(1))),
-            e.ret(in_(e, "ids")),
+        builder.tuple(),
+        int_type(builder),
+        builder.sequence(
+            builder.module_builder.set(
+                inner_field(builder, "ids"),
+                builder.module_builder.operator_add(inner_field(builder, "ids"), builder.int_of(1)),
+            ),
+            builder.return_(inner_field(builder, "ids")),
         ),
     )
     # release({xx, loc, level}): an owner of `level` is dropped, moved or reassigned: anything live in the scope
     # (`eval.scope_bindings`: the live binding entries of the current scope chain; a composite binding's parts,
     # values' `binding_parts`, are bindings of that scope too) holding a higher level of this set (`holder_m`) is a
     # lifetime violation (a shorter-lived reference could still point at the owner).
-    eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
+    eres_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     method(
-        e,
+        builder,
         x,
         "lset",
         "release",
-        e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc()), p("level", int_t(e))),
+        builder.record(
+            entry("xx", builder.types_expr_context()),
+            entry("loc", builder.types_loc()),
+            entry("level", int_type(builder)),
+        ),
         eres_int,
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "m",
-            e.seq(
-                tm.gather_let(e, "__rlc"),
+            builder.sequence(
+                tm.gather_let(builder, "__rlc"),
                 # the scope's bindings, each composite's parts appended as it is reached (a worklist: parts nest)
-                e.let("__wl", e.list_new(e.mb.eval_binding())),
-                e.foreach(
-                    e.call(e.eval_builtin("scope_bindings"), a(e, "xx")), "__sb", e.push(e.v("__wl"), e.v("__sb"))
+                builder.let("__wl", builder.list_new(builder.module_builder.eval_binding())),
+                builder.foreach(
+                    builder.call(builder.eval_builtin("scope_bindings"), argument(builder, "xx")),
+                    "__sb",
+                    builder.push(builder.use("__wl"), builder.use("__sb")),
                 ),
-                e.let("__wi", e.rec(p("v", e.int_of(0)))),
-                e.mb.labeled(
+                builder.let("__wi", builder.record(entry("v", builder.int_of(0)))),
+                builder.module_builder.labeled(
                     "__wk",
-                    e.mb.loop(
-                        e.seq(
-                            e.if_only(
-                                e.not_(e.mb.operator_lt(e.fld(e.v("__wi"), "v"), e.fld(e.v("__wl"), "len"))),
-                                e.mb.return_label("__wk"),
+                    builder.module_builder.loop(
+                        builder.sequence(
+                            builder.if_only(
+                                builder.not_(
+                                    builder.module_builder.operator_lt(
+                                        builder.field(builder.use("__wi"), "v"),
+                                        builder.field(builder.use("__wl"), "len"),
+                                    )
+                                ),
+                                builder.module_builder.return_label("__wk"),
                             ),
-                            e.let("__sb", e.call_m(e.v("__wl"), "get", e.fld(e.v("__wi"), "v"))),
-                            e.incr(e.fld(e.v("__wi"), "v")),
-                            e.let("__pp", tm.reinterpret_opt(e, e.v("__sb"), _binding_parts_t(e), "__ppv")),
-                            e.if_only(
-                                e.fld(e.v("__pp"), "is_some"),
-                                e.foreach(
-                                    bim(e, _binding_parts_t(e), "binding_parts", e.fld(e.v("__pp"), "value"), e.tup()),
-                                    "__pb",
-                                    e.push(e.v("__wl"), e.v("__pb")),
+                            builder.let(
+                                "__sb",
+                                builder.call_method(
+                                    builder.use("__wl"), "get", builder.field(builder.use("__wi"), "v")
                                 ),
                             ),
-                            e.let("__h", tm.reinterpret_opt(e, e.v("__sb"), lt(e, "holder_m"), "__hv")),
-                            e.if_only(
-                                e.fld(e.v("__h"), "is_some"),
-                                e.foreach(
-                                    im0(e, "holder_m", "levels", e.fld(e.v("__h"), "value")),
+                            builder.increment(builder.field(builder.use("__wi"), "v")),
+                            builder.let(
+                                "__pp",
+                                tm.reinterpret_option(builder, builder.use("__sb"), _binding_parts_t(builder), "__ppv"),
+                            ),
+                            builder.if_only(
+                                builder.field(builder.use("__pp"), "is_some"),
+                                builder.foreach(
+                                    interface_call(
+                                        builder,
+                                        _binding_parts_t(builder),
+                                        "binding_parts",
+                                        builder.field(builder.use("__pp"), "value"),
+                                        builder.tuple(),
+                                    ),
+                                    "__pb",
+                                    builder.push(builder.use("__wl"), builder.use("__pb")),
+                                ),
+                            ),
+                            builder.let(
+                                "__h",
+                                tm.reinterpret_option(
+                                    builder, builder.use("__sb"), lowered_object_type(builder, "holder_m"), "__hv"
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.field(builder.use("__h"), "is_some"),
+                                builder.foreach(
+                                    lowered_interface_call_no_argument(
+                                        builder, "holder_m", "levels", builder.field(builder.use("__h"), "value")
+                                    ),
                                     "__hl",
-                                    e.if_only(
-                                        and_b(
-                                            e,
-                                            same_set(e, e.fld(e.v("__hl"), "set"), outer(e)),
-                                            e.mb.operator_gt(e.fld(e.v("__hl"), "level"), a(e, "level")),
+                                    builder.if_only(
+                                        and_bool(
+                                            builder,
+                                            same_set(
+                                                builder, builder.field(builder.use("__hl"), "set"), outer(builder)
+                                            ),
+                                            builder.module_builder.operator_gt(
+                                                builder.field(builder.use("__hl"), "level"), argument(builder, "level")
+                                            ),
                                         ),
                                         _err_add(
-                                            e,
+                                            builder,
                                             "__rlc",
-                                            a(e, "loc"),
-                                            e.cat(
-                                                e.s("lifetime "),
-                                                in_(e, "name"),
-                                                e.s(": an owner of level "),
-                                                to_str(e, a(e, "level")),
-                                                e.s(" is dropped while a value of level "),
-                                                to_str(e, e.fld(e.v("__hl"), "level")),
-                                                e.s(" is still alive"),
+                                            argument(builder, "loc"),
+                                            builder.concatenate(
+                                                builder.string("lifetime "),
+                                                inner_field(builder, "name"),
+                                                builder.string(": an owner of level "),
+                                                to_string(builder, argument(builder, "level")),
+                                                builder.string(" is dropped while a value of level "),
+                                                to_string(builder, builder.field(builder.use("__hl"), "level")),
+                                                builder.string(" is still alive"),
                                             ),
                                         ),
                                     ),
@@ -1156,332 +1373,399 @@ def _lset(e, x):
                         ),
                     ),
                 ),
-                _errs_leave(e, "__rlc"),
-                e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0))),
+                _errs_leave(builder, "__rlc"),
+                builder.module_builder.return_to(
+                    "m", builder.eresult_ok(builder.module_builder.types_int_box(), builder.int_of(0))
+                ),
             ),
         ),
     )
-    fn_def(
-        e,
+    function_definition(
+        builder,
         x,
         TARGET,
         "c_set",
-        e.rec(p("name", str_(e)), p("count", int_t(e))),
-        t(e, "lset"),
+        builder.record(entry("name", string_type(builder)), entry("count", int_type(builder))),
+        object_type(builder, "lset"),
     )
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "c_set",
         body(
-            e,
-            e.if_only(
-                e.mb.operator_lt(a(e, "count"), e.int_of(1)),
-                e.mb.panic(e.s("lifetimes.set: count must be at least 1")),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_lt(argument(builder, "count"), builder.int_of(1)),
+                builder.module_builder.panic(builder.string("lifetimes.set: count must be at least 1")),
             ),
-            e.ret(
-                mk(
-                    e,
+            builder.return_(
+                construct(
+                    builder,
                     "lset",
-                    p("id", fresh_unique(e)),
-                    p("name", a(e, "name")),
-                    p("count", a(e, "count")),
-                    p("ids", e.int_of(0)),
-                    p("activations", e.list_new(_act_t(e))),
+                    entry("id", fresh_unique(builder)),
+                    entry("name", argument(builder, "name")),
+                    entry("count", argument(builder, "count")),
+                    entry("ids", builder.int_of(0)),
+                    entry("activations", builder.list_new(_act_t(builder))),
                 )
             ),
         ),
     )
 
 
-def _lown(e, x):
+def _lown(builder, x):
     """The owner type: binds to a level-tracking binding; its reference is `luref`."""
     x.append(
-        e.impl_interface(
-            e.v("lown"),
-            t(e, "lown_m"),
-            p("set", in_(e, "set")),
-            p("under", in_(e, "under")),
+        builder.implement_interface(
+            builder.use("lown"),
+            object_type(builder, "lown_m"),
+            entry("set", inner_field(builder, "set")),
+            entry("under", inner_field(builder, "under")),
         )
     )
     self_type(
-        e,
+        builder,
         x,
         "lown",
-        e.cat(e.s("lifetime owner "), ty_desc(e, in_(e, "under"))),
+        builder.concatenate(
+            builder.string("lifetime owner "), type_description(builder, inner_field(builder, "under"))
+        ),
         dispatch(
-            e,
+            builder,
             [
-                asp_id(e, "bind"),
-                asp_id(e, "initial_bind"),
-                drop_id(e),
-                lv(e, "lown_m_id"),
+                aspect_id(builder, "bind"),
+                aspect_id(builder, "initial_bind"),
+                drop_aspect_id(builder),
+                lower_use(builder, "lown_m_id"),
             ],
-            type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
+            type_aspect(builder, xx(builder), inner_field(builder, "under"), argument(builder, "key")),
         ),
         # An `under` value casts to the owner type (taking ownership); an owner value is its own type.
         body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    type_can_cast_from(e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")),
-                )
-            ),
-        ),
-        body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
-            ),
-            e.if_only(
-                e.not_(cve_has(e, a(e, "cv"))),
-                ret_m(e, err_cve(e, loc(e), "lifetime owner: cast source has no value")),
-            ),
-            e.let(
-                "v",
-                unwrap_m(
-                    e,
-                    cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "cv")),
-                    cve_t(e),
-                ),
-            ),
-            e.ret(ok_cve(e, retag_m(e, e.v("v"), outer(e), cve_t(e)))),
-        ),
-        e.mb.as_(e.b(True), bool_t(e)),
-        body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
-            ),
-            e.ret(
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("lifetime owner used as "),
-                        ty_desc(e, a(e, "dest_type")),
-                        e.s(": bind it, then borrow it through the binding"),
+            builder,
+            builder.return_(
+                or_bool(
+                    builder,
+                    is_equal(builder, xx(builder), outer(builder), argument(builder, "source_type")),
+                    type_can_cast_from(
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        inner_field(builder, "under"),
+                        argument(builder, "source_type"),
                     ),
                 )
             ),
         ),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "lown_m"),
-                    and_b(
-                        e,
-                        same_set(e, in_(e, "set"), _own_set(e, a(e, "other"))),
-                        is_equal(e, xx(e), in_(e, "under"), _own_under(e, a(e, "other"))),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
+            ),
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, argument(builder, "cv"))),
+                return_method(
+                    builder, error_code_value(builder, loc(builder), "lifetime owner: cast source has no value")
+                ),
+            ),
+            builder.let(
+                "v",
+                unwrap_method(
+                    builder,
+                    cast_value(
+                        builder, xx(builder), loc(builder), inner_field(builder, "under"), argument(builder, "cv")
+                    ),
+                    code_value_type(builder),
+                ),
+            ),
+            builder.return_(
+                ok_code_value(builder, retag_m(builder, builder.use("v"), outer(builder), code_value_type(builder)))
+            ),
+        ),
+        builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+        body(
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
+            ),
+            builder.return_(
+                error_code_value(
+                    builder,
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string("lifetime owner used as "),
+                        type_description(builder, argument(builder, "dest_type")),
+                        builder.string(": bind it, then borrow it through the binding"),
+                    ),
+                )
+            ),
+        ),
+        body(
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "lown_m"),
+                    and_bool(
+                        builder,
+                        same_set(builder, inner_field(builder, "set"), _own_set(builder, argument(builder, "other"))),
+                        is_equal(
+                            builder,
+                            xx(builder),
+                            inner_field(builder, "under"),
+                            _own_under(builder, argument(builder, "other")),
+                        ),
                     ),
                 )
             ),
         ),
     )
     borrows.bind_wrapping(
-        e,
+        builder,
         x,
         "lown",
         "lifetimes",
-        in_(e, "under"),
+        inner_field(builder, "under"),
         lambda inner, rt, initial: _lbinding(
-            e,
+            builder,
             inner,
-            outer(e),
-            e.opt_none(int_t(e)),
-            in_(e, "set"),
-            e.call_m(borrows.tr(e), "state_new", e.tup()),
-            e.call_m(borrows.tr(e), "next_id", e.tup()),
+            outer(builder),
+            builder.option_none(int_type(builder)),
+            inner_field(builder, "set"),
+            builder.call_method(borrows.tr(builder), "state_new", builder.tuple()),
+            builder.call_method(borrows.tr(builder), "next_id", builder.tuple()),
         ),
     )
     # An owner value outside a binding carries no level: dropping it drops the `under` value.
     x.append(
-        e.impl_interface(
-            e.v("lown"),
-            e.v("drop_i"),
-            p(
+        builder.implement_interface(
+            builder.use("lown"),
+            builder.use("drop_i"),
+            entry(
                 "drop",
                 body(
-                    e,
-                    e.let("v", retag_m(e, a(e, "cv"), in_(e, "under"), code_t(e))),
-                    e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
+                    builder,
+                    builder.let(
+                        "v",
+                        retag_m(builder, argument(builder, "cv"), inner_field(builder, "under"), code_type(builder)),
+                    ),
+                    builder.return_(
+                        builder.call(
+                            builder.module_builder.eval_drop_value(), rec_xl(builder, entry("cv", builder.use("v")))
+                        )
+                    ),
                 ),
             ),
         )
     )
 
 
-def _level_eq(e, a_, b_):
+def _level_eq(builder, a_, b_):
     """Whether two optional levels are the same (both none, or both the same level)."""
-    return e.if_else(
-        e.fld(a_, "is_some"),
-        and_b(e, e.fld(b_, "is_some"), e.eq(e.fld(a_, "value"), e.fld(b_, "value"))),
-        e.not_(e.fld(b_, "is_some")),
+    return builder.if_else(
+        builder.field(a_, "is_some"),
+        and_bool(
+            builder, builder.field(b_, "is_some"), builder.equal(builder.field(a_, "value"), builder.field(b_, "value"))
+        ),
+        builder.not_(builder.field(b_, "is_some")),
     )
 
 
-def _lbinding_impl(e, x):
+def _lbinding_impl(builder, x):
     def set_():
-        return in_(e, "set")
+        return inner_field(builder, "set")
 
     def tid():
-        return in_(e, "tid")
+        return inner_field(builder, "tid")
 
     def st():
-        return in_(e, "st")
+        return inner_field(builder, "st")
 
     def levels(level):
         """The levels (`holder_m`) of an owner binding whose level is `level` (an option): one in its set, or none."""
-        return e.if_else(
-            e.fld(level, "is_some"),
-            e.list_new(lvlh_t(e), e.rec(p("set", set_()), p("level", e.fld(level, "value")))),
-            e.list_new(lvlh_t(e)),
+        return builder.if_else(
+            builder.field(level, "is_some"),
+            builder.list_new(
+                lvlh_t(builder), builder.record(entry("set", set_()), entry("level", builder.field(level, "value")))
+            ),
+            builder.list_new(lvlh_t(builder)),
         )
 
-    x.append(e.impl_interface(e.v("lbinding"), t(e, "root_m"), p("tracked", st())))
-    x.append(e.impl_interface(e.v("lbinding"), t(e, "holder_m"), p("levels", levels(in_(e, "level")))))
     x.append(
-        e.impl_interface(
-            e.v("lbinding"),
-            binding_t(e),
-            p(
+        builder.implement_interface(builder.use("lbinding"), object_type(builder, "root_m"), entry("tracked", st()))
+    )
+    x.append(
+        builder.implement_interface(
+            builder.use("lbinding"),
+            object_type(builder, "holder_m"),
+            entry("levels", levels(inner_field(builder, "level"))),
+        )
+    )
+    x.append(
+        builder.implement_interface(
+            builder.use("lbinding"),
+            binding_t(builder),
+            entry(
                 "use",
-                e.seq(
-                    e.ret(
+                builder.sequence(
+                    builder.return_(
                         retag_use(
-                            e,
+                            builder,
                             binding_use(
-                                e,
-                                in_(e, "inner"),
-                                mk(
-                                    e,
+                                builder,
+                                inner_field(builder, "inner"),
+                                construct(
+                                    builder,
                                     "lsetter",
-                                    p("setter", a(e, "setter")),
-                                    p("lown", in_(e, "lown")),
-                                    p("level", in_(e, "level")),
-                                    p("set", in_(e, "set")),
-                                    p("st", st()),
-                                    p("tid", tid()),
+                                    entry("setter", argument(builder, "setter")),
+                                    entry("lown", inner_field(builder, "lown")),
+                                    entry("level", inner_field(builder, "level")),
+                                    entry("set", inner_field(builder, "set")),
+                                    entry("st", st()),
+                                    entry("tid", tid()),
                                 ),
-                                a(e, "code"),
+                                argument(builder, "code"),
                             ),
-                            mk(
-                                e,
+                            construct(
+                                builder,
                                 "luref",
-                                p("lown", in_(e, "lown")),
-                                p("inner", in_(e, "inner")),
-                                p("setter", a(e, "setter")),
-                                p("level", in_(e, "level")),
-                                p("set", in_(e, "set")),
-                                p("st", st()),
-                                p("tid", tid()),
+                                entry("lown", inner_field(builder, "lown")),
+                                entry("inner", inner_field(builder, "inner")),
+                                entry("setter", argument(builder, "setter")),
+                                entry("level", inner_field(builder, "level")),
+                                entry("set", inner_field(builder, "set")),
+                                entry("st", st()),
+                                entry("tid", tid()),
                             ),
                         )
                     ),
                 ),
             ),
-            p(
+            entry(
                 "drop",
                 body(
-                    e,
+                    builder,
                     # the level's release, the tracker's drop check and the inner drop are independent: the errors
                     # of all of them are the drop's
-                    tm.gather_let(e, "__ldc"),
-                    e.if_only(
-                        e.fld(in_(e, "level"), "is_some"),
-                        e.mb.labeled(
+                    tm.gather_let(builder, "__ldc"),
+                    builder.if_only(
+                        builder.field(inner_field(builder, "level"), "is_some"),
+                        builder.module_builder.labeled(
                             "__ld_lr",
-                            e.seq(
-                                e.let(
+                            builder.sequence(
+                                builder.let(
                                     "__n",
                                     tm.unwrap_or(
-                                        e,
-                                        _release_er(e, set_(), e.fld(in_(e, "level"), "value")),
-                                        tm.fail_collect(e, "__ldc", e.mb.return_label("__ld_lr")),
+                                        builder,
+                                        _release_er(
+                                            builder, set_(), builder.field(inner_field(builder, "level"), "value")
+                                        ),
+                                        tm.fail_collect(
+                                            builder, "__ldc", builder.module_builder.return_label("__ld_lr")
+                                        ),
                                     ),
                                 )
                             ),
                         ),
                     ),
-                    e.mb.labeled(
+                    builder.module_builder.labeled(
                         "__ld_rd",
-                        e.seq(
-                            e.let(
+                        builder.sequence(
+                            builder.let(
                                 "__rd",
                                 tm.unwrap_or(
-                                    e,
+                                    builder,
                                     borrows.root_drop_er(
-                                        e,
+                                        builder,
                                         st(),
-                                        e.cat(e.s("dropped ("), ty_desc(e, in_(e, "lown")), e.s(")")),
+                                        builder.concatenate(
+                                            builder.string("dropped ("),
+                                            type_description(builder, inner_field(builder, "lown")),
+                                            builder.string(")"),
+                                        ),
                                     ),
-                                    tm.fail_collect(e, "__ldc", e.mb.return_label("__ld_rd")),
+                                    tm.fail_collect(builder, "__ldc", builder.module_builder.return_label("__ld_rd")),
                                 ),
                             )
                         ),
                     ),
-                    tm.part_opt(
-                        e,
+                    tm.part_option(
+                        builder,
                         "__ldc",
                         "c",
-                        code_t(e),
+                        code_type(builder),
                         lambda fail: [
-                            e.let("c", tm.unwrap_or(e, bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e)), fail))
+                            builder.let(
+                                "c",
+                                tm.unwrap_or(
+                                    builder,
+                                    interface_call(
+                                        builder,
+                                        binding_t(builder),
+                                        "drop",
+                                        inner_field(builder, "inner"),
+                                        rec_xl(builder),
+                                    ),
+                                    fail,
+                                ),
+                            )
                         ],
                     ),
-                    tm.fail_gathered(e, "__ldc", borrows.fail_result(e, code_t(e))),
-                    tm.part_value(e, "c"),
-                    e.ret(e.eresult_ok(code_t(e), e.v("c"))),
+                    tm.fail_gathered(builder, "__ldc", borrows.fail_result(builder, code_type(builder))),
+                    tm.part_value(builder, "c"),
+                    builder.return_(builder.eresult_ok(code_type(builder), builder.use("c"))),
                 ),
             ),
-            p(
+            entry(
                 "fork",
                 _lbinding(
-                    e,
-                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
-                    in_(e, "lown"),
-                    in_(e, "level"),
+                    builder,
+                    tm.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    inner_field(builder, "lown"),
+                    inner_field(builder, "level"),
                     set_(),
-                    borrows.state_copy(e, st()),
+                    borrows.state_copy(builder, st()),
                     tid(),
                 ),
             ),
-            p(
+            entry(
                 "merge",
                 body(
-                    e,
+                    builder,
                     # the branches' levels and the inner merge are independent: the errors of both (the first
                     # disagreement of the levels) are the merge's
-                    tm.gather_let(e, "__lmc"),
+                    tm.gather_let(builder, "__lmc"),
                     borrows.branch_check(
-                        e,
+                        builder,
                         "__lmc",
-                        a(e, "others"),
+                        argument(builder, "others"),
                         "lbinding",
-                        lambda ob: e.not_(_level_eq(e, e.call_m(ob, "level", e.tup()), in_(e, "level"))),
+                        lambda ob: builder.not_(
+                            _level_eq(
+                                builder,
+                                builder.call_method(ob, "level", builder.tuple()),
+                                inner_field(builder, "level"),
+                            )
+                        ),
                         "lifetime level assigned differently across branches",
                     ),
-                    *borrows.inners_let(e, a(e, "others"), "lbinding"),
-                    *borrows.states_merge(e, st(), a(e, "others"), "lbinding", "mst"),
-                    borrows.inner_merge(e, "__lmc"),
-                    tm.fail_gathered(e, "__lmc", borrows.fail_result(e, binding_t(e))),
-                    tm.part_value(e, "m"),
-                    e.ret(
-                        e.eresult_ok(
-                            binding_t(e),
+                    *borrows.inners_let(builder, argument(builder, "others"), "lbinding"),
+                    *borrows.states_merge(builder, st(), argument(builder, "others"), "lbinding", "mst"),
+                    borrows.inner_merge(builder, "__lmc"),
+                    tm.fail_gathered(builder, "__lmc", borrows.fail_result(builder, binding_t(builder))),
+                    tm.part_value(builder, "m"),
+                    builder.return_(
+                        builder.eresult_ok(
+                            binding_t(builder),
                             _lbinding(
-                                e,
-                                e.v("m"),
-                                in_(e, "lown"),
-                                in_(e, "level"),
+                                builder,
+                                builder.use("m"),
+                                inner_field(builder, "lown"),
+                                inner_field(builder, "level"),
                                 set_(),
-                                e.v("mst"),
+                                builder.use("mst"),
                                 tid(),
                             ),
                         )
@@ -1491,143 +1775,145 @@ def _lbinding_impl(e, x):
         )
     )
     x.append(
-        e.impl_interface(
-            e.v("lsetter"),
-            setter_t(e),
-            p("get", setter_get_inner(e, in_(e, "setter"), "lbinding")),
+        builder.implement_interface(
+            builder.use("lsetter"),
+            setter_t(builder),
+            entry("get", setter_get_inner(builder, inner_field(builder, "setter"), "lbinding")),
             # the binding as it is now keeps its level (assigned since the reference was taken) and its tracker state
             # (the current fork's)
-            p(
+            entry(
                 "set",
                 setter_set_inner(
-                    e,
-                    in_(e, "setter"),
+                    builder,
+                    inner_field(builder, "setter"),
                     "lbinding",
                     lambda cur: _lbinding(
-                        e,
-                        a(e, "new_binding"),
-                        in_(e, "lown"),
-                        e.call_m(cur, "level", e.tup()),
-                        in_(e, "set"),
-                        e.call_m(cur, "st", e.tup()),
+                        builder,
+                        argument(builder, "new_binding"),
+                        inner_field(builder, "lown"),
+                        builder.call_method(cur, "level", builder.tuple()),
+                        inner_field(builder, "set"),
+                        builder.call_method(cur, "st", builder.tuple()),
                         tid(),
                     ),
-                    a(e, "drop_modified"),
+                    argument(builder, "drop_modified"),
                 ),
             ),
         )
     )
 
 
-def _luref(e, x):
+def _luref(builder, x):
     """A reference loaded from an owner binding: acts as `under`; converting it to `L<i>` assigns the level."""
 
     def under():
-        return _own_under(e, in_(e, "lown"))
+        return _own_under(builder, inner_field(builder, "lown"))
 
     def is_at(dest):
-        return and_b(
-            e,
-            has(e, xx(e), dest, "lat_m"),
-            and_b(
-                e,
-                same_set(e, _own_set(e, in_(e, "lown")), _at_set(e, dest)),
-                is_equal(e, xx(e), under(), _at_under(e, dest)),
+        return and_bool(
+            builder,
+            has_aspect(builder, xx(builder), dest, "lat_m"),
+            and_bool(
+                builder,
+                same_set(builder, _own_set(builder, inner_field(builder, "lown")), _at_set(builder, dest)),
+                is_equal(builder, xx(builder), under(), _at_under(builder, dest)),
             ),
         )
 
     x.append(
-        e.impl_interface(
-            e.v("luref"),
-            t(e, "luref_m"),
-            p("lown", in_(e, "lown")),
-            p("inner", in_(e, "inner")),
-            p("setter", in_(e, "setter")),
-            p("level", in_(e, "level")),
-            p("set", in_(e, "set")),
-            p("st", in_(e, "st")),
-            p("tid", in_(e, "tid")),
+        builder.implement_interface(
+            builder.use("luref"),
+            object_type(builder, "luref_m"),
+            entry("lown", inner_field(builder, "lown")),
+            entry("inner", inner_field(builder, "inner")),
+            entry("setter", inner_field(builder, "setter")),
+            entry("level", inner_field(builder, "level")),
+            entry("set", inner_field(builder, "set")),
+            entry("st", inner_field(builder, "st")),
+            entry("tid", inner_field(builder, "tid")),
         )
     )
     self_type(
-        e,
+        builder,
         x,
         "luref",
-        e.cat(e.s("reference to "), ty_desc(e, in_(e, "lown"))),
+        builder.concatenate(builder.string("reference to "), type_description(builder, inner_field(builder, "lown"))),
         dispatch(
-            e,
+            builder,
             [
-                asp_id(e, "field"),
-                asp_id(e, "set"),
-                drop_id(e),
-                asp_id(e, "bind"),
-                lv(e, "luref_m_id"),
+                aspect_id(builder, "field"),
+                aspect_id(builder, "set"),
+                drop_aspect_id(builder),
+                aspect_id(builder, "bind"),
+                lower_use(builder, "luref_m_id"),
             ],
-            type_aspect(e, xx(e), under(), a(e, "key")),
+            type_aspect(builder, xx(builder), under(), argument(builder, "key")),
         ),
-        e.mb.as_(e.b(False), bool_t(e)),
-        cast_to_panic(e),
+        builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
+        cast_to_panic(builder),
         # A reference casts to a level, to its under type itself (the reference read as the value) and to whatever
         # the under type casts to.
-        e.if_else(
-            is_at(a(e, "dest_type")),
-            e.mb.as_(e.b(True), bool_t(e)),
-            or_b(
-                e,
-                is_equal(e, xx(e), under(), a(e, "dest_type")),
-                bim(
-                    e,
-                    e.mb.eval_type(),
+        builder.if_else(
+            is_at(argument(builder, "dest_type")),
+            builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+            or_bool(
+                builder,
+                is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_type(),
                     "can_cast_to",
                     under(),
-                    rec_xl(e, p("dest_type", a(e, "dest_type"))),
+                    rec_xl(builder, entry("dest_type", argument(builder, "dest_type"))),
                 ),
             ),
         ),
         body(
-            e,
-            e.if_only(
-                is_at(a(e, "dest_type")),
-                e.seq(
-                    e.let("lvl", _at_level(e, a(e, "dest_type"))),
-                    e.if_only(
-                        e.if_else(
-                            e.fld(in_(e, "level"), "is_some"),
-                            e.not_(e.eq(e.fld(in_(e, "level"), "value"), e.v("lvl"))),
-                            e.b(False),
+            builder,
+            builder.if_only(
+                is_at(argument(builder, "dest_type")),
+                builder.sequence(
+                    builder.let("lvl", _at_level(builder, argument(builder, "dest_type"))),
+                    builder.if_only(
+                        builder.if_else(
+                            builder.field(inner_field(builder, "level"), "is_some"),
+                            builder.not_(
+                                builder.equal(builder.field(inner_field(builder, "level"), "value"), builder.use("lvl"))
+                            ),
+                            builder.boolean(False),
                         ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                e.cat(
-                                    e.s("lifetime: this owner already has level "),
-                                    to_str(e, e.fld(in_(e, "level"), "value")),
-                                    e.s(", it cannot also be level "),
-                                    to_str(e, e.v("lvl")),
+                        return_method(
+                            builder,
+                            error_code_value(
+                                builder,
+                                loc(builder),
+                                builder.concatenate(
+                                    builder.string("lifetime: this owner already has level "),
+                                    to_string(builder, builder.field(inner_field(builder, "level"), "value")),
+                                    builder.string(", it cannot also be level "),
+                                    to_string(builder, builder.use("lvl")),
                                 ),
                             ),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(e.fld(in_(e, "level"), "is_some")),
-                        e.seq(
-                            e.let(
+                    builder.if_only(
+                        builder.not_(builder.field(inner_field(builder, "level"), "is_some")),
+                        builder.sequence(
+                            builder.let(
                                 "__set",
                                 setter_set(
-                                    e,
-                                    in_(e, "setter"),
+                                    builder,
+                                    inner_field(builder, "setter"),
                                     _lbinding(
-                                        e,
-                                        in_(e, "inner"),
-                                        in_(e, "lown"),
-                                        e.opt_some(int_t(e), e.v("lvl")),
-                                        in_(e, "set"),
-                                        in_(e, "st"),
-                                        in_(e, "tid"),
+                                        builder,
+                                        inner_field(builder, "inner"),
+                                        inner_field(builder, "lown"),
+                                        builder.option_some(int_type(builder), builder.use("lvl")),
+                                        inner_field(builder, "set"),
+                                        inner_field(builder, "st"),
+                                        inner_field(builder, "tid"),
                                     ),
-                                    e.b(True),
+                                    builder.boolean(True),
                                 ),
                             ),
                         ),
@@ -1636,63 +1922,65 @@ def _luref(e, x):
                     # in its view (a shared borrow of the under rooted there, holding the cast's reservation):
                     # leaving, escaping, being carried out of a block or passed to a call is checked for the level
                     # reference as for the borrow
-                    ret_m(
-                        e,
-                        ok_cve(
-                            e,
+                    return_method(
+                        builder,
+                        ok_code_value(
+                            builder,
                             borrows.ref_make_m(
-                                e,
+                                builder,
                                 under(),
-                                a(e, "cv"),
-                                borrows.bk(e, False),
+                                argument(builder, "cv"),
+                                borrows.bk(builder, False),
                                 _lat_of(
-                                    e,
-                                    _at_set(e, a(e, "dest_type")),
-                                    e.v("lvl"),
+                                    builder,
+                                    _at_set(builder, argument(builder, "dest_type")),
+                                    builder.use("lvl"),
                                     under(),
                                     borrows.level_view(
-                                        e,
+                                        builder,
                                         under(),
-                                        e.opt_none(ty(e)),
-                                        borrows.rref(e, in_(e, "tid"), in_(e, "setter")),
-                                        cve_t(e),
+                                        builder.option_none(eval_type(builder)),
+                                        borrows.rref(
+                                            builder, inner_field(builder, "tid"), inner_field(builder, "setter")
+                                        ),
+                                        code_value_type(builder),
                                     ),
                                 ),
-                                cve_t(e),
+                                code_value_type(builder),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
-            e.if_only(
-                is_equal(e, xx(e), under(), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, e.v("v"))),
+            builder.let("v", retag_m(builder, argument(builder, "cv"), under(), code_value_type(builder))),
+            builder.if_only(
+                is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
+                return_method(builder, ok_code_value(builder, builder.use("v"))),
             ),
-            e.ret(
-                bim(
-                    e,
-                    e.mb.eval_type(),
+            builder.return_(
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_type(),
                     "cast_to",
                     under(),
-                    rec_xl(e, p("cv", e.v("v")), p("dest_type", a(e, "dest_type"))),
+                    rec_xl(builder, entry("cv", builder.use("v")), entry("dest_type", argument(builder, "dest_type"))),
                 )
             ),
         ),
         # equal to another lifetime reference over the same under
-        and_b(
-            e,
-            has(e, xx(e), a(e, "other"), "luref_m"),
+        and_bool(
+            builder,
+            has_aspect(builder, xx(builder), argument(builder, "other"), "luref_m"),
             is_equal(
-                e,
-                xx(e),
+                builder,
+                xx(builder),
                 under(),
-                _own_under(e, acc(e, xx(e), a(e, "other"), "luref_m", "lown")),
+                _own_under(builder, aspect_call(builder, xx(builder), argument(builder, "other"), "luref_m", "lown")),
             ),
         ),
     )
     borrows.delegate_field(
-        e,
+        builder,
         x,
         "luref",
         under,
@@ -1702,80 +1990,113 @@ def _luref(e, x):
     # value (an owner value or one of the under, which converts to the owner type) is assigned as the under. The
     # binding is read as it is now, not as the reference was loaded. Its level stays: what has it is the binding.
     x.append(
-        e.impl_interface(
-            e.v("luref"),
-            e.mb.eval_aspect_set(),
-            p(
+        builder.implement_interface(
+            builder.use("luref"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
                 body(
-                    e,
-                    e.let(
+                    builder,
+                    builder.let(
                         "__cur",
-                        e.match_of(
-                            tm.setter_get(e, in_(e, "setter")),
+                        builder.match_of(
+                            tm.setter_get(builder, inner_field(builder, "setter")),
                             "__g",
                             None,
-                            p(
+                            entry(
                                 "none",
-                                ret_m(
-                                    e,
-                                    err_cve(
-                                        e, loc(e), "assignment to a lifetime owner binding that is no longer in scope"
+                                return_method(
+                                    builder,
+                                    error_code_value(
+                                        builder,
+                                        loc(builder),
+                                        "assignment to a lifetime owner binding that is no longer in scope",
                                     ),
                                 ),
                             ),
-                            p("some", reinterpret(e, e.v("__g"), "lbinding")),
+                            entry("some", reinterpret(builder, builder.use("__g"), "lbinding")),
                         ),
                     ),
                     # the drop check, the under's set and the value are independent: the errors of all of them are
                     # the assignment's
-                    tm.gather_let(e, "__lsc"),
-                    e.mb.labeled(
+                    tm.gather_let(builder, "__lsc"),
+                    builder.module_builder.labeled(
                         "__ls_rd",
-                        e.seq(
-                            e.let(
+                        builder.sequence(
+                            builder.let(
                                 "__rd",
                                 tm.unwrap_or(
-                                    e,
+                                    builder,
                                     borrows.root_drop_er(
-                                        e,
-                                        e.call_m(e.v("__cur"), "st", e.tup()),
+                                        builder,
+                                        builder.call_method(builder.use("__cur"), "st", builder.tuple()),
                                         "reassigned",
                                     ),
-                                    tm.fail_collect(e, "__lsc", e.mb.return_label("__ls_rd")),
+                                    tm.fail_collect(builder, "__lsc", builder.module_builder.return_label("__ls_rd")),
                                 ),
                             )
                         ),
                     ),
-                    e.let("us", tm.lookup(e, xx(e), under(), e.mb.eval_aspect_set())),
-                    e.if_only(
-                        e.not_(e.fld(e.v("us"), "is_some")),
-                        tm.fail_collect(e, "__lsc", e.seq())("lifetime owner: the value is not assignable"),
+                    builder.let(
+                        "us", tm.aspect_lookup(builder, xx(builder), under(), builder.module_builder.eval_aspect_set())
                     ),
-                    tm.part_opt(
-                        e,
+                    builder.if_only(
+                        builder.not_(builder.field(builder.use("us"), "is_some")),
+                        tm.fail_collect(builder, "__lsc", builder.sequence())(
+                            "lifetime owner: the value is not assignable"
+                        ),
+                    ),
+                    tm.part_option(
+                        builder,
                         "__lsc",
                         "nv",
-                        cve_t(e),
+                        code_value_type(builder),
                         lambda fail: [
-                            e.if_only(e.not_(cve_has(e, a(e, "value"))), fail("assigned expression has no value")),
-                            e.let(
-                                "ov",
-                                tm.unwrap_or(e, cast_value(e, xx(e), loc(e), in_(e, "lown"), a(e, "value")), fail),
+                            builder.if_only(
+                                builder.not_(code_value_has_value(builder, argument(builder, "value"))),
+                                fail("assigned expression has no value"),
                             ),
-                            e.let("nv", tm.unwrap_or(e, as_er(e, retag(e, e.v("ov"), under()), cve_t(e)), fail)),
+                            builder.let(
+                                "ov",
+                                tm.unwrap_or(
+                                    builder,
+                                    cast_value(
+                                        builder,
+                                        xx(builder),
+                                        loc(builder),
+                                        inner_field(builder, "lown"),
+                                        argument(builder, "value"),
+                                    ),
+                                    fail,
+                                ),
+                            ),
+                            builder.let(
+                                "nv",
+                                tm.unwrap_or(
+                                    builder,
+                                    as_eresult(
+                                        builder, retag(builder, builder.use("ov"), under()), code_value_type(builder)
+                                    ),
+                                    fail,
+                                ),
+                            ),
                         ],
                     ),
-                    tm.fail_gathered(e, "__lsc", tm.fail_ret(e)),
-                    tm.part_value(e, "nv"),
-                    e.ret(
-                        bim(
-                            e,
-                            e.mb.eval_aspect_set(),
+                    tm.fail_gathered(builder, "__lsc", tm.fail_return(builder)),
+                    tm.part_value(builder, "nv"),
+                    builder.return_(
+                        interface_call(
+                            builder,
+                            builder.module_builder.eval_aspect_set(),
                             "set",
-                            e.fld(e.v("us"), "value"),
+                            builder.field(builder.use("us"), "value"),
                             rec_xl(
-                                e, p("target", retag_m(e, a(e, "target"), under(), cve_t(e))), p("value", e.v("nv"))
+                                builder,
+                                entry(
+                                    "target",
+                                    retag_m(builder, argument(builder, "target"), under(), code_value_type(builder)),
+                                ),
+                                entry("value", builder.use("nv")),
                             ),
                         )
                     ),
@@ -1784,29 +2105,29 @@ def _luref(e, x):
         )
     )
     x.append(
-        e.impl_interface(
-            e.v("luref"),
-            e.mb.eval_aspect_bind(),
-            p(
+        builder.implement_interface(
+            builder.use("luref"),
+            builder.module_builder.eval_aspect_bind(),
+            entry(
                 "bind",
-                e.eresult_err(
-                    e.mb.types_bind_result(),
-                    loc(e),
-                    e.s("a lifetime reference cannot be bound as is; convert it to a level type first"),
+                builder.eresult_error(
+                    builder.module_builder.types_bind_result(),
+                    loc(builder),
+                    builder.string("a lifetime reference cannot be bound as is; convert it to a level type first"),
                 ),
             ),
         )
     )
     x.append(
-        e.impl_interface(
-            e.v("luref"),
-            e.v("drop_i"),
-            p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
+        builder.implement_interface(
+            builder.use("luref"),
+            builder.use("drop_i"),
+            entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )
 
 
-def _lat(e, x):
+def _lat(builder, x):
     """`L<i>(under)`: a reference of level i; binding one counts as live at that level until it is dropped. Its `view`
     is the shared borrow type of the under the reference reads through (fields and methods), carrying the reference's
     provenance when it has one (a cast of an owned binding to the level type: the binding as the root, holding the
@@ -1816,58 +2137,69 @@ def _lat(e, x):
     retagged to level types over the view they yield."""
 
     def under():
-        return in_(e, "under")
+        return inner_field(builder, "under")
 
     def view():
-        return in_(e, "view")
+        return inner_field(builder, "view")
 
     def as_view(cv):
         """Statement value: the reference `cv` as its view (the same pointer); for methods returning eresult(cve) (`drop`,
         returning eresult(code), retags with `code_t`)."""
-        return retag_m(e, cv, view(), cve_t(e))
+        return retag_m(builder, cv, view(), code_value_type(builder))
 
     def as_lat(cv):
         """Statement value: the borrow `cv` the view's implementation yielded, as the level type over its type."""
-        return retag_m(e, cv, _lat_with_view(e, outer(e), cve_type(e, cv)), cve_t(e))
+        return retag_m(
+            builder,
+            cv,
+            _lat_with_view(builder, outer(builder), code_value_value_type(builder, cv)),
+            code_value_type(builder),
+        )
 
     def values_i(name):
         """values.atz's `name` (an interface or id), in a method body or dispatch (one stage in)."""
-        return e.lower(e.fld(e.v("values"), name))
+        return builder.lower(builder.field(builder.use("values"), name))
 
     def values_t(name):
         """values.atz's interface `name` at the module level (an `impl_interface`'s interface)."""
-        return e.fld(e.v("values"), name)
+        return builder.field(builder.use("values"), name)
 
     def same_level_type(t_):
         """Whether `t_` is a level type of this set and under (any level)."""
-        return and_b(
-            e,
-            has(e, xx(e), t_, "lat_m"),
-            and_b(
-                e,
-                same_set(e, in_(e, "set"), _at_set(e, t_)),
-                is_equal(e, xx(e), under(), _at_under(e, t_)),
+        return and_bool(
+            builder,
+            has_aspect(builder, xx(builder), t_, "lat_m"),
+            and_bool(
+                builder,
+                same_set(builder, inner_field(builder, "set"), _at_set(builder, t_)),
+                is_equal(builder, xx(builder), under(), _at_under(builder, t_)),
             ),
         )
 
     def to_level(dest):
         """Whether `dest` is a level type of this set and under at this level or a shorter-lived one (a higher
         number)."""
-        return and_b(e, same_level_type(dest), e.mb.operator_ge(_at_level(e, dest), in_(e, "level")))
+        return and_bool(
+            builder,
+            same_level_type(dest),
+            builder.module_builder.operator_ge(_at_level(builder, dest), inner_field(builder, "level")),
+        )
 
     def view_bim(iface, name, *fields):
         """The view type's implementation of `name` of the values.atz interface `iface`, over `fields` with this
         method's `xx` and `loc`."""
-        return bim(e, iface, name, lookup_v(e, xx(e), view(), iface), rec_xl(e, *fields))
+        return interface_call(
+            builder, iface, name, aspect_of_type(builder, xx(builder), view(), iface), rec_xl(builder, *fields)
+        )
 
     x.append(
-        e.impl_interface(
-            e.v("lat"),
-            t(e, "lat_m"),
-            p("set", in_(e, "set")),
-            p("level", in_(e, "level")),
-            p("under", in_(e, "under")),
-            p("view", in_(e, "view")),
+        builder.implement_interface(
+            builder.use("lat"),
+            object_type(builder, "lat_m"),
+            entry("set", inner_field(builder, "set")),
+            entry("level", inner_field(builder, "level")),
+            entry("under", inner_field(builder, "under")),
+            entry("view", inner_field(builder, "view")),
         )
     )
 
@@ -1881,53 +2213,94 @@ def _lat(e, x):
     # cast above (to a level at or above its own) casting its view to the joined view.
     def _merge():
         return body(
-            e,
-            e.if_only(
-                tm.any_of(e, a(e, "others"), "__ja", e.not_(same_level_type(e.v("__ja"))), "__jal"),
-                ret_m(
-                    e,
-                    e.call(
-                        e.mb.eval_type_merge_default(),
-                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("self", outer(e)), p("others", a(e, "others"))),
+            builder,
+            builder.if_only(
+                tm.any_of(
+                    builder,
+                    argument(builder, "others"),
+                    "__ja",
+                    builder.not_(same_level_type(builder.use("__ja"))),
+                    "__jal",
+                ),
+                return_method(
+                    builder,
+                    builder.call(
+                        builder.module_builder.eval_type_merge_default(),
+                        builder.record(
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("self", outer(builder)),
+                            entry("others", argument(builder, "others")),
+                        ),
                     ),
                 ),
             ),
-            e.let("__jv", e.list_new(ty(e))),
-            e.foreach(a(e, "others"), "__jt", e.push(e.v("__jv"), _at_view(e, e.v("__jt")))),
-            e.let(
+            builder.let("__jv", builder.list_new(eval_type(builder))),
+            builder.foreach(
+                argument(builder, "others"),
+                "__jt",
+                builder.push(builder.use("__jv"), _at_view(builder, builder.use("__jt"))),
+            ),
+            builder.let(
                 "__jw",
-                unwrap_m(
-                    e,
-                    bim(e, e.mb.eval_type(), "merge", view(), rec_xl(e, p("others", e.v("__jv")))),
-                    ty(e),
+                unwrap_method(
+                    builder,
+                    interface_call(
+                        builder,
+                        builder.module_builder.eval_type(),
+                        "merge",
+                        view(),
+                        rec_xl(builder, entry("others", builder.use("__jv"))),
+                    ),
+                    eval_type(builder),
                 ),
             ),
-            e.let("__jm", e.rec(p("v", in_(e, "level")))),
-            e.foreach(
-                a(e, "others"),
+            builder.let("__jm", builder.record(entry("v", inner_field(builder, "level")))),
+            builder.foreach(
+                argument(builder, "others"),
                 "__jl",
-                e.if_only(
-                    e.mb.operator_gt(_at_level(e, e.v("__jl")), e.fld(e.v("__jm"), "v")),
-                    e.mb.set(e.fld(e.v("__jm"), "v"), _at_level(e, e.v("__jl"))),
+                builder.if_only(
+                    builder.module_builder.operator_gt(
+                        _at_level(builder, builder.use("__jl")), builder.field(builder.use("__jm"), "v")
+                    ),
+                    builder.module_builder.set(
+                        builder.field(builder.use("__jm"), "v"), _at_level(builder, builder.use("__jl"))
+                    ),
                 ),
             ),
-            e.ret(e.eresult_ok(ty(e), _lat_of(e, in_(e, "set"), e.fld(e.v("__jm"), "v"), under(), e.v("__jw")))),
+            builder.return_(
+                builder.eresult_ok(
+                    eval_type(builder),
+                    _lat_of(
+                        builder,
+                        inner_field(builder, "set"),
+                        builder.field(builder.use("__jm"), "v"),
+                        under(),
+                        builder.use("__jw"),
+                    ),
+                )
+            ),
         )
 
     self_type(
-        e,
+        builder,
         x,
         "lat",
-        e.cat(e.s("L"), to_str(e, in_(e, "level")), e.s(" "), ty_desc(e, in_(e, "under"))),
+        builder.concatenate(
+            builder.string("L"),
+            to_string(builder, inner_field(builder, "level")),
+            builder.string(" "),
+            type_description(builder, inner_field(builder, "under")),
+        ),
         dispatch(
-            e,
+            builder,
             [
-                asp_id(e, "field"),
-                asp_id(e, "bind"),
-                asp_id(e, "initial_bind"),
-                drop_id(e),
-                lv(e, "lat_m_id"),
-                e.lower(e.fld(e.v("values"), "under_id")),
+                aspect_id(builder, "field"),
+                aspect_id(builder, "bind"),
+                aspect_id(builder, "initial_bind"),
+                drop_aspect_id(builder),
+                lower_use(builder, "lat_m_id"),
+                builder.lower(builder.field(builder.use("values"), "under_id")),
             ],
             # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked
             # of the level reference when its view answers it (one with provenance). An operator is the
@@ -1935,14 +2308,14 @@ def _lat(e, x):
             # reference is to the target (its storage, size, alignment, zero) is the reference type's (the reference
             # aspect's `ref_type`, a shared reference), and so is assigning one (a field or binding of it stores the
             # reference: `set` below); nothing else.
-            e.if_else(
+            builder.if_else(
                 functools.reduce(
-                    lambda acc, c: or_b(e, acc, c),
+                    lambda acc, c: or_bool(builder, acc, c),
                     [
-                        and_b(
-                            e,
-                            e.eq(a(e, "key"), values_i(vid)),
-                            has_b(e, xx(e), view(), values_i(vi)),
+                        and_bool(
+                            builder,
+                            builder.equal(argument(builder, "key"), values_i(vid)),
+                            has_aspect_type(builder, xx(builder), view(), values_i(vi)),
                         )
                         for vid, vi in [
                             ("leaves_id", "leaves_i"),
@@ -1953,67 +2326,85 @@ def _lat(e, x):
                         ]
                     ],
                 ),
-                e.opt_some(e.mb.types_aspect(), outer(e)),
-                e.if_else(
-                    borrows.is_operator_key(e, a(e, "key")),
-                    type_aspect(e, xx(e), under(), a(e, "key")),
-                    e.if_else(
-                        borrows.has_ref(e, under()),
-                        e.if_else(
-                            e.eq(a(e, "key"), asp_id(e, "set")),
-                            e.opt_some(e.mb.types_aspect(), outer(e)),
-                            type_aspect(e, xx(e), borrows.ref_type(e, under(), borrows.bk(e, False)), a(e, "key")),
+                builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+                builder.if_else(
+                    borrows.is_operator_key(builder, argument(builder, "key")),
+                    type_aspect(builder, xx(builder), under(), argument(builder, "key")),
+                    builder.if_else(
+                        borrows.has_ref(builder, under()),
+                        builder.if_else(
+                            builder.equal(argument(builder, "key"), aspect_id(builder, "set")),
+                            builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+                            type_aspect(
+                                builder,
+                                xx(builder),
+                                borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                                argument(builder, "key"),
+                            ),
                         ),
-                        e.opt_none(e.mb.types_aspect()),
+                        builder.option_none(builder.module_builder.types_aspect()),
                     ),
-                ),
-            ),
-        ),
-        body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "source_type")))),
-        cast_from_self(e),
-        e.if_else(
-            to_level(a(e, "dest_type")),
-            e.mb.as_(e.b(True), bool_t(e)),
-            or_b(
-                e,
-                is_equal(e, xx(e), under(), a(e, "dest_type")),
-                bim(
-                    e,
-                    e.mb.eval_type(),
-                    "can_cast_to",
-                    under(),
-                    rec_xl(e, p("dest_type", a(e, "dest_type"))),
                 ),
             ),
         ),
         body(
-            e,
+            builder, builder.return_(is_equal(builder, xx(builder), outer(builder), argument(builder, "source_type")))
+        ),
+        cast_from_self(builder),
+        builder.if_else(
+            to_level(argument(builder, "dest_type")),
+            builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+            or_bool(
+                builder,
+                is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_type(),
+                    "can_cast_to",
+                    under(),
+                    rec_xl(builder, entry("dest_type", argument(builder, "dest_type"))),
+                ),
+            ),
+        ),
+        body(
+            builder,
             # to a level type of this set and under at this level or a shorter-lived one (a higher number: a block
             # landing's join, a declared field's or parameter's; never a longer-lived one, which the reference could
             # not outlive): the view's cast to the destination's view (a borrow landing or leaving to a declared
             # type, as the borrow layer does it), the result the destination's level over the view it yields
-            e.if_only(
-                to_level(a(e, "dest_type")),
-                e.seq(
-                    e.let(
+            builder.if_only(
+                to_level(argument(builder, "dest_type")),
+                builder.sequence(
+                    builder.let(
                         "vr",
-                        unwrap_cve_m(
-                            e,
-                            bim(
-                                e,
-                                e.mb.eval_type(),
+                        unwrap_code_value_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                builder.module_builder.eval_type(),
                                 "cast_to",
                                 view(),
-                                rec_xl(e, p("cv", as_view(a(e, "cv"))), p("dest_type", _at_view(e, a(e, "dest_type")))),
+                                rec_xl(
+                                    builder,
+                                    entry("cv", as_view(argument(builder, "cv"))),
+                                    entry("dest_type", _at_view(builder, argument(builder, "dest_type"))),
+                                ),
                             ),
                         ),
                     ),
-                    ret_m(
-                        e,
-                        ok_cve(
-                            e,
+                    return_method(
+                        builder,
+                        ok_code_value(
+                            builder,
                             retag_m(
-                                e, e.v("vr"), _lat_with_view(e, a(e, "dest_type"), cve_type(e, e.v("vr"))), cve_t(e)
+                                builder,
+                                builder.use("vr"),
+                                _lat_with_view(
+                                    builder,
+                                    argument(builder, "dest_type"),
+                                    code_value_value_type(builder, builder.use("vr")),
+                                ),
+                                code_value_type(builder),
                             ),
                         ),
                     ),
@@ -2021,29 +2412,35 @@ def _lat(e, x):
             ),
             # to the under or what it converts to: the view's conversion (a plain use of the referenced place,
             # refused for an owned thing with a root)
-            e.ret(
-                bim(
-                    e,
-                    e.mb.eval_type(),
+            builder.return_(
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_type(),
                     "cast_to",
                     view(),
-                    rec_xl(e, p("cv", as_view(a(e, "cv"))), p("dest_type", a(e, "dest_type"))),
+                    rec_xl(
+                        builder,
+                        entry("cv", as_view(argument(builder, "cv"))),
+                        entry("dest_type", argument(builder, "dest_type")),
+                    ),
                 )
             ),
         ),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "lat_m"),
-                    and_b(
-                        e,
-                        same_set(e, in_(e, "set"), _at_set(e, a(e, "other"))),
-                        and_b(
-                            e,
-                            e.eq(in_(e, "level"), _at_level(e, a(e, "other"))),
-                            is_equal(e, xx(e), under(), _at_under(e, a(e, "other"))),
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "lat_m"),
+                    and_bool(
+                        builder,
+                        same_set(builder, inner_field(builder, "set"), _at_set(builder, argument(builder, "other"))),
+                        and_bool(
+                            builder,
+                            builder.equal(
+                                inner_field(builder, "level"), _at_level(builder, argument(builder, "other"))
+                            ),
+                            is_equal(builder, xx(builder), under(), _at_under(builder, argument(builder, "other"))),
                         ),
                     ),
                 )
@@ -2055,63 +2452,107 @@ def _lat(e, x):
     # pointer (the borrow layer's, made by `lifetimes.at`), so a part reached is a shared reference and nothing is
     # assigned or mutated through a level reference (a level holds a shared borrow of its owner).
     borrows.delegate_field(
-        e,
+        builder,
         x,
         "lat",
-        lambda: in_(e, "view"),
+        lambda: inner_field(builder, "view"),
         "lifetime reference: the value has no fields",
     )
     # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
-    x.append(e.impl_interface(e.v("lat"), e.fld(e.v("values"), "under_i"), p("under", under())))
+    x.append(
+        builder.implement_interface(
+            builder.use("lat"), builder.field(builder.use("values"), "under_i"), entry("under", under())
+        )
+    )
     # bound or a parameter: the view's binding (a borrow binding: the pointer, registered with the root the view
     # borrows), live at this level until the binding drops
     borrows.bind_wrapping(
-        e,
+        builder,
         x,
         "lat",
         "lifetimes",
         view(),
-        lambda inner, rt, initial: _latb(e, inner, outer(e), in_(e, "set"), in_(e, "level"), e.b(initial)),
+        lambda inner, rt, initial: _latb(
+            builder,
+            inner,
+            outer(builder),
+            inner_field(builder, "set"),
+            inner_field(builder, "level"),
+            builder.boolean(initial),
+        ),
     )
     # Assigning a reference (a record field of it, a binding's use) stores the reference: the value converted to the
     # level reference, both sides as the target's reference type over the under (`ref_type`), assigned by that
     # type's set aspect. Only a target whose places can be referenced dispatches to it (see the dispatch above).
     x.append(
-        e.impl_interface(
-            e.v("lat"),
-            e.mb.eval_aspect_set(),
-            p(
+        builder.implement_interface(
+            builder.use("lat"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
                 body(
-                    e,
-                    e.let("ov", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value")), cve_t(e))),
+                    builder,
+                    builder.let(
+                        "ov",
+                        unwrap_method(
+                            builder,
+                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
+                            code_value_type(builder),
+                        ),
+                    ),
                     # the converted value is stored (consumed): its view's reservation ends (the view's drop: the
                     # conversion's result carries its own view, which may differ from the place type's), the pointer
                     # is what is stored
-                    e.let("ovw", _at_view(e, cve_type(e, e.v("ov")))),
-                    e.let(
+                    builder.let("ovw", _at_view(builder, code_value_value_type(builder, builder.use("ov")))),
+                    builder.let(
                         "__vd",
-                        unwrap_cve_m(
-                            e,
-                            bim(
-                                e,
-                                drop_i(e),
+                        unwrap_code_value_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                drop_aspect(builder),
                                 "drop",
-                                lookup_v(e, xx(e), e.v("ovw"), drop_i(e)),
-                                rec_xl(e, p("cv", retag_m(e, e.v("ov"), e.v("ovw"), cve_t(e)))),
+                                aspect_of_type(builder, xx(builder), builder.use("ovw"), drop_aspect(builder)),
+                                rec_xl(
+                                    builder,
+                                    entry(
+                                        "cv",
+                                        retag_m(
+                                            builder, builder.use("ov"), builder.use("ovw"), code_value_type(builder)
+                                        ),
+                                    ),
+                                ),
                             ),
                         ),
                     ),
-                    e.let("pv", retag_m(e, e.v("ov"), borrows.ref_type(e, under(), borrows.bk(e, False)), cve_t(e))),
-                    e.let(
-                        "pt", retag_m(e, a(e, "target"), borrows.ref_type(e, under(), borrows.bk(e, False)), cve_t(e))
+                    builder.let(
+                        "pv",
+                        retag_m(
+                            builder,
+                            builder.use("ov"),
+                            borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                            code_value_type(builder),
+                        ),
                     ),
-                    e.ret(
+                    builder.let(
+                        "pt",
+                        retag_m(
+                            builder,
+                            argument(builder, "target"),
+                            borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                            code_value_type(builder),
+                        ),
+                    ),
+                    builder.return_(
                         tm.const_eval_in(
-                            e,
-                            xx(e),
-                            loc(e),
-                            e.stage(e.mb.set(tm.graft(e, e.v("pt")), tm.graft(e, e.v("pv")))),
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            builder.stage(
+                                builder.module_builder.set(
+                                    tm.graft(builder, builder.use("pt")), tm.graft(builder, builder.use("pv"))
+                                )
+                            ),
                         )
                     ),
                 ),
@@ -2121,29 +2562,44 @@ def _lat(e, x):
     # A reference value outside a binding (a temporary) carries no live count of its own; dropping it drops it as its
     # view (the borrow's drop: its reservation ends) and drops the pointer (the referent is the owner's).
     x.append(
-        e.impl_interface(
-            e.v("lat"),
-            e.v("drop_i"),
-            p(
+        builder.implement_interface(
+            builder.use("lat"),
+            builder.use("drop_i"),
+            entry(
                 "drop",
                 body(
-                    e,
-                    e.let(
+                    builder,
+                    builder.let(
                         "__vd",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                drop_i(e),
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                drop_aspect(builder),
                                 "drop",
-                                lookup_v(e, xx(e), view(), drop_i(e)),
-                                rec_xl(e, p("cv", retag_m(e, a(e, "cv"), view(), code_t(e)))),
+                                aspect_of_type(builder, xx(builder), view(), drop_aspect(builder)),
+                                rec_xl(
+                                    builder,
+                                    entry("cv", retag_m(builder, argument(builder, "cv"), view(), code_type(builder))),
+                                ),
                             ),
-                            code_t(e),
+                            code_type(builder),
                         ),
                     ),
-                    e.let("v", retag_m(e, a(e, "cv"), borrows.ref_type(e, under(), borrows.bk(e, False)), code_t(e))),
-                    e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
+                    builder.let(
+                        "v",
+                        retag_m(
+                            builder,
+                            argument(builder, "cv"),
+                            borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                            code_type(builder),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.call(
+                            builder.module_builder.eval_drop_value(), rec_xl(builder, entry("cv", builder.use("v")))
+                        )
+                    ),
                 ),
             ),
         )
@@ -2153,31 +2609,35 @@ def _lat(e, x):
     for iface, name, fields, ret in [
         ("leaves_i", "leaves", [], None),
         ("escape_i", "escape", [], None),
-        ("plain_i", "plain", [p("cv", as_view(a(e, "cv")))], None),
+        ("plain_i", "plain", [entry("cv", as_view(argument(builder, "cv")))], None),
     ]:
         x.append(
-            e.impl_interface(
-                e.v("lat"),
+            builder.implement_interface(
+                builder.use("lat"),
                 values_t(iface),
-                p(name, body(e, e.ret(view_bim(values_i(iface), name, *fields)))),
+                entry(name, body(builder, builder.return_(view_bim(values_i(iface), name, *fields)))),
             )
         )
     x.append(
-        e.impl_interface(
-            e.v("lat"),
+        builder.implement_interface(
+            builder.use("lat"),
             values_t("arg_i"),
-            p("arg_hold", body(e, e.ret(view_bim(values_i("arg_i"), "arg_hold")))),
-            p(
+            entry("arg_hold", body(builder, builder.return_(view_bim(values_i("arg_i"), "arg_hold")))),
+            entry(
                 "arg_release",
                 body(
-                    e,
-                    e.ret(
-                        bim(
-                            e,
+                    builder,
+                    builder.return_(
+                        interface_call(
+                            builder,
                             values_i("arg_i"),
                             "arg_release",
-                            lookup_v(e, xx(e), view(), values_i("arg_i")),
-                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("id", a(e, "id"))),
+                            aspect_of_type(builder, xx(builder), view(), values_i("arg_i")),
+                            builder.record(
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("id", argument(builder, "id")),
+                            ),
                         )
                     ),
                 ),
@@ -2185,110 +2645,141 @@ def _lat(e, x):
         )
     )
     x.append(
-        e.impl_interface(
-            e.v("lat"),
+        builder.implement_interface(
+            builder.use("lat"),
             values_t("carry_i"),
-            p(
+            entry(
                 "carry",
                 body(
-                    e,
-                    e.let(
+                    builder,
+                    builder.let(
                         "vr",
-                        unwrap_cve_m(e, view_bim(values_i("carry_i"), "carry", p("cv", as_view(a(e, "cv"))))),
+                        unwrap_code_value_method(
+                            builder,
+                            view_bim(values_i("carry_i"), "carry", entry("cv", as_view(argument(builder, "cv")))),
+                        ),
                     ),
-                    e.ret(ok_cve(e, as_lat(e.v("vr")))),
+                    builder.return_(ok_code_value(builder, as_lat(builder.use("vr")))),
                 ),
             ),
         )
     )
 
     def lat_set():
-        return in_(e, "set")
+        return inner_field(builder, "set")
 
     x.append(
-        e.impl_interface(
-            e.v("latb"),
-            binding_t(e),
-            p(
+        builder.implement_interface(
+            builder.use("latb"),
+            binding_t(builder),
+            entry(
                 "use",
-                e.seq(
+                builder.sequence(
                     # the view's binding loads a borrow rooted at the binding (holding its reservation): the level
                     # type over it; a parameter's is the declared level type (the borrow's reservation ends: what the
                     # parameter references lives in the caller, which checks it, so it may be returned)
-                    e.ret(
+                    builder.return_(
                         use_then(
-                            e,
+                            builder,
                             binding_use(
-                                e,
-                                in_(e, "inner"),
-                                mk(
-                                    e,
+                                builder,
+                                inner_field(builder, "inner"),
+                                construct(
+                                    builder,
                                     "latsetter",
-                                    p("setter", a(e, "setter")),
-                                    p("lat", in_(e, "lat")),
-                                    p("set", in_(e, "set")),
-                                    p("level", in_(e, "level")),
-                                    p("declared", in_(e, "declared")),
+                                    entry("setter", argument(builder, "setter")),
+                                    entry("lat", inner_field(builder, "lat")),
+                                    entry("set", inner_field(builder, "set")),
+                                    entry("level", inner_field(builder, "level")),
+                                    entry("declared", inner_field(builder, "declared")),
                                 ),
-                                a(e, "code"),
+                                argument(builder, "code"),
                             ),
-                            lambda u: e.if_else(
-                                in_(e, "declared"),
-                                e.seq(
-                                    borrows.reservation_end(e, cve_type(e, u)),
-                                    e.ret(as_er(e, retag(e, u, in_(e, "lat")), cve_t(e))),
+                            lambda u: builder.if_else(
+                                inner_field(builder, "declared"),
+                                builder.sequence(
+                                    borrows.reservation_end(builder, code_value_value_type(builder, u)),
+                                    builder.return_(
+                                        as_eresult(
+                                            builder,
+                                            retag(builder, u, inner_field(builder, "lat")),
+                                            code_value_type(builder),
+                                        )
+                                    ),
                                 ),
-                                as_er(e, retag(e, u, _lat_with_view(e, in_(e, "lat"), cve_type(e, u))), cve_t(e)),
+                                as_eresult(
+                                    builder,
+                                    retag(
+                                        builder,
+                                        u,
+                                        _lat_with_view(
+                                            builder, inner_field(builder, "lat"), code_value_value_type(builder, u)
+                                        ),
+                                    ),
+                                    code_value_type(builder),
+                                ),
                             ),
-                            cve_t(e),
+                            code_value_type(builder),
                         )
                     ),
                 ),
             ),
             # a reference may be dropped at any time: nothing to check (it stops holding its level)
-            p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p(
+            entry(
+                "drop",
+                interface_call(builder, binding_t(builder), "drop", inner_field(builder, "inner"), rec_xl(builder)),
+            ),
+            entry(
                 "fork",
                 _latb(
-                    e,
-                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
-                    in_(e, "lat"),
+                    builder,
+                    tm.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    inner_field(builder, "lat"),
                     lat_set(),
-                    in_(e, "level"),
-                    in_(e, "declared"),
+                    inner_field(builder, "level"),
+                    inner_field(builder, "declared"),
                 ),
             ),
-            p(
+            entry(
                 "merge",
                 body(
-                    e,
-                    e.let("inners", e.list_new(binding_t(e))),
-                    e.foreach(
-                        a(e, "others"),
+                    builder,
+                    builder.let("inners", builder.list_new(binding_t(builder))),
+                    builder.foreach(
+                        argument(builder, "others"),
                         "o",
-                        e.push(
-                            e.v("inners"),
-                            e.call_m(reinterpret(e, e.v("o"), "latb"), "inner", e.tup()),
-                        ),
-                    ),
-                    e.let(
-                        "m",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                binding_t(e),
-                                "merge",
-                                in_(e, "inner"),
-                                rec_xl(e, p("others", e.v("inners"))),
+                        builder.push(
+                            builder.use("inners"),
+                            builder.call_method(
+                                reinterpret(builder, builder.use("o"), "latb"), "inner", builder.tuple()
                             ),
-                            binding_t(e),
                         ),
                     ),
-                    e.ret(
-                        e.eresult_ok(
-                            binding_t(e),
-                            _latb(e, e.v("m"), in_(e, "lat"), lat_set(), in_(e, "level"), in_(e, "declared")),
+                    builder.let(
+                        "m",
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                binding_t(builder),
+                                "merge",
+                                inner_field(builder, "inner"),
+                                rec_xl(builder, entry("others", builder.use("inners"))),
+                            ),
+                            binding_t(builder),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.eresult_ok(
+                            binding_t(builder),
+                            _latb(
+                                builder,
+                                builder.use("m"),
+                                inner_field(builder, "lat"),
+                                lat_set(),
+                                inner_field(builder, "level"),
+                                inner_field(builder, "declared"),
+                            ),
                         )
                     ),
                 ),
@@ -2296,57 +2787,68 @@ def _lat(e, x):
         )
     )
     x.append(
-        e.impl_interface(
-            e.v("latsetter"),
-            setter_t(e),
-            p("get", setter_get_inner(e, in_(e, "setter"), "latb")),
-            p(
+        builder.implement_interface(
+            builder.use("latsetter"),
+            setter_t(builder),
+            entry("get", setter_get_inner(builder, inner_field(builder, "setter"), "latb")),
+            entry(
                 "set",
                 setter_set(
-                    e,
-                    in_(e, "setter"),
-                    _latb(e, a(e, "new_binding"), in_(e, "lat"), in_(e, "set"), in_(e, "level"), in_(e, "declared")),
-                    a(e, "drop_modified"),
+                    builder,
+                    inner_field(builder, "setter"),
+                    _latb(
+                        builder,
+                        argument(builder, "new_binding"),
+                        inner_field(builder, "lat"),
+                        inner_field(builder, "set"),
+                        inner_field(builder, "level"),
+                        inner_field(builder, "declared"),
+                    ),
+                    argument(builder, "drop_modified"),
                 ),
             ),
         )
     )
 
 
-def _at_factory(e, x):
+def _at_factory(builder, x):
     """`lifetimes.at({set, index, under})`, in the borrow layer: the level type of a set over `under`, its view (what
     its fields and methods are reached through, and what the borrow layer's checks delegate to) the declared shared
     borrow type of `under` with no provenance (a value of the declared type is a pointer, bound as one; the level
     holds the owner's shared borrow). `lset` names the set type here (the sets' level exports it)."""
-    fn_def(
-        e,
+    function_definition(
+        builder,
         x,
         TARGET,
         "c_at",
-        e.rec(p("set", t(e, "lset")), p("index", int_t(e)), p("under", ty(e))),
-        ty(e),
+        builder.record(
+            entry("set", object_type(builder, "lset")),
+            entry("index", int_type(builder)),
+            entry("under", eval_type(builder)),
+        ),
+        eval_type(builder),
     )
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "c_at",
         body(
-            e,
-            e.ret(
+            builder,
+            builder.return_(
                 _lat_of(
-                    e,
-                    a(e, "set"),
-                    a(e, "index"),
-                    a(e, "under"),
+                    builder,
+                    argument(builder, "set"),
+                    argument(builder, "index"),
+                    argument(builder, "under"),
                     borrows.lb(
-                        e,
-                        borrows.bk(e, False),
-                        a(e, "under"),
-                        e.opt_none(ty(e)),
-                        e.b(True),
-                        borrows.no_origin(e),
-                        borrows.empty_path(e),
-                        e.opt_none(int_t(e)),
+                        builder,
+                        borrows.bk(builder, False),
+                        argument(builder, "under"),
+                        builder.option_none(eval_type(builder)),
+                        builder.boolean(True),
+                        borrows.no_origin(builder),
+                        borrows.empty_path(builder),
+                        builder.option_none(int_type(builder)),
                     ),
                 )
             ),
@@ -2354,60 +2856,76 @@ def _at_factory(e, x):
     )
     # `at_view({set, index, under, view})`: the level type over a given view (a borrow carrying a root's provenance:
     # destructor.atz's cast of an owned binding's reference to a level type), for host code.
-    fn_def(
-        e,
+    function_definition(
+        builder,
         x,
         TARGET,
         "c_at_view",
-        e.rec(p("set", t(e, "lset")), p("index", int_t(e)), p("under", ty(e)), p("view", ty(e))),
-        ty(e),
+        builder.record(
+            entry("set", object_type(builder, "lset")),
+            entry("index", int_type(builder)),
+            entry("under", eval_type(builder)),
+            entry("view", eval_type(builder)),
+        ),
+        eval_type(builder),
     )
-    fn_impl(
-        e,
+    function_implementation(
+        builder,
         x,
         "c_at_view",
-        body(e, e.ret(_lat_of(e, a(e, "set"), a(e, "index"), a(e, "under"), a(e, "view")))),
+        body(
+            builder,
+            builder.return_(
+                _lat_of(
+                    builder,
+                    argument(builder, "set"),
+                    argument(builder, "index"),
+                    argument(builder, "under"),
+                    argument(builder, "view"),
+                )
+            ),
+        ),
     )
-    fail = tm.fail_ret(e)
+    fail = tm.fail_return(builder)
 
     def at_check(arg):
-        index = e.fld(arg, "index")
-        count = e.call_m(e.fld(arg, "set"), "count", e.tup())
+        index = builder.field(arg, "index")
+        count = builder.call_method(builder.field(arg, "set"), "count", builder.tuple())
         return [
-            e.if_only(
-                e.mb.operator_lt(index, e.int_of(0)),
+            builder.if_only(
+                builder.module_builder.operator_lt(index, builder.int_of(0)),
                 fail(
-                    e.cat(
-                        e.s("lifetimes.at: level "),
-                        to_str(e, index),
-                        e.s(" is negative"),
+                    builder.concatenate(
+                        builder.string("lifetimes.at: level "),
+                        to_string(builder, index),
+                        builder.string(" is negative"),
                     )
                 ),
             ),
-            e.if_only(
-                e.mb.operator_ge(index, count),
+            builder.if_only(
+                builder.module_builder.operator_ge(index, count),
                 fail(
-                    e.cat(
-                        e.s("lifetimes.at: level "),
-                        to_str(e, index),
-                        e.s(" is beyond the set's "),
-                        to_str(e, count),
-                        e.s(" levels"),
+                    builder.concatenate(
+                        builder.string("lifetimes.at: level "),
+                        to_string(builder, index),
+                        builder.string(" is beyond the set's "),
+                        to_string(builder, count),
+                        builder.string(" levels"),
                     )
                 ),
             ),
         ]
 
     tm.const_factory(
-        e,
+        builder,
         x,
         "at_b",
         "lifetimes.at",
-        e.v("c_at"),
+        builder.use("c_at"),
         (
             "rec",
             [
-                ("set", ("obj", e.lower(t(e, "lset")))),
+                ("set", ("obj", builder.lower(object_type(builder, "lset")))),
                 ("index", "int"),
                 ("under", "type"),
             ],
@@ -2416,182 +2934,225 @@ def _at_factory(e, x):
     )
 
 
-def _level_objs(e, x):
+def _level_objs(builder, x):
     """The owner and level objects, over the finished set type and the borrow layer (the tracker an owner binding
     is a root in, the borrow types a level reference's view is one of)."""
-    set_f = [p("set", t(e, "lset"))]
-    def_iface(e, x, "lown_m", *set_f, p("under", ty(e)))
+    set_f = [entry("set", object_type(builder, "lset"))]
+    define_interface(builder, x, "lown_m", *set_f, entry("under", eval_type(builder)))
     # an owner binding's root in the tracker: its state and id there
-    root_f = [p("st", rstate_t(e, module=True)), p("tid", int_t(e))]
-    def_iface(
-        e,
+    root_f = [entry("st", rstate_t(builder, module=True)), entry("tid", int_type(builder))]
+    define_interface(
+        builder,
         x,
         "luref_m",
-        p("lown", ty(e)),
-        p("inner", binding_t(e)),
-        p("setter", setter_t(e)),
-        p("level", borrows.opt_int_t(e)),
+        entry("lown", eval_type(builder)),
+        entry("inner", binding_t(builder)),
+        entry("setter", setter_t(builder)),
+        entry("level", borrows.opt_int_t(builder)),
         *set_f,
         *root_f,
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "lown",
         "lifetime owner type",
-        e.rec(p("set", t(e, "lset")), p("under", ty(e))),
+        builder.record(entry("set", object_type(builder, "lset")), entry("under", eval_type(builder))),
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "lbinding",
         "lifetime owner binding",
-        e.rec(
-            p("inner", binding_t(e)),
-            p("lown", ty(e)),
-            p("level", borrows.opt_int_t(e)),
+        builder.record(
+            entry("inner", binding_t(builder)),
+            entry("lown", eval_type(builder)),
+            entry("level", borrows.opt_int_t(builder)),
             *set_f,
             *root_f,
         ),
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "lsetter",
         "lifetime owner binding setter",
-        e.rec(
-            p("setter", setter_t(e)),
-            p("lown", ty(e)),
-            p("level", borrows.opt_int_t(e)),
+        builder.record(
+            entry("setter", setter_t(builder)),
+            entry("lown", eval_type(builder)),
+            entry("level", borrows.opt_int_t(builder)),
             *set_f,
             *root_f,
         ),
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "luref",
         "lifetime reference type",
-        e.rec(
-            p("lown", ty(e)),
-            p("inner", binding_t(e)),
-            p("setter", setter_t(e)),
-            p("level", borrows.opt_int_t(e)),
+        builder.record(
+            entry("lown", eval_type(builder)),
+            entry("inner", binding_t(builder)),
+            entry("setter", setter_t(builder)),
+            entry("level", borrows.opt_int_t(builder)),
             *set_f,
             *root_f,
         ),
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "lat",
         "lifetime level type",
-        e.rec(p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e))),
+        builder.record(
+            entry("set", object_type(builder, "lset")),
+            entry("level", int_type(builder)),
+            entry("under", eval_type(builder)),
+            entry("view", eval_type(builder)),
+        ),
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "latb",
         "lifetime level binding",
-        e.rec(p("inner", binding_t(e)), p("lat", ty(e)), *set_f, p("level", int_t(e)), p("declared", bool_t(e))),
+        builder.record(
+            entry("inner", binding_t(builder)),
+            entry("lat", eval_type(builder)),
+            *set_f,
+            entry("level", int_type(builder)),
+            entry("declared", bool_type(builder)),
+        ),
     )
-    def_obj(
-        e,
+    define_object(
+        builder,
         x,
         "latsetter",
         "lifetime level binding setter",
-        e.rec(p("setter", setter_t(e)), p("lat", ty(e)), *set_f, p("level", int_t(e)), p("declared", bool_t(e))),
+        builder.record(
+            entry("setter", setter_t(builder)),
+            entry("lat", eval_type(builder)),
+            *set_f,
+            entry("level", int_type(builder)),
+            entry("declared", bool_type(builder)),
+        ),
     )
     for f, ft in [
-        ("inner", binding_t(e)),
-        ("level", borrows.opt_int_t(e)),
-        ("st", rstate_t(e, module=True)),
-        ("tid", int_t(e)),
+        ("inner", binding_t(builder)),
+        ("level", borrows.opt_int_t(builder)),
+        ("st", rstate_t(builder, module=True)),
+        ("tid", int_type(builder)),
     ]:
         x.append(
-            e.method_impl(e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+            builder.method_implementation(
+                builder.use("lbinding"),
+                f,
+                builder.tuple(),
+                builder.option_type_some(ft),
+                builder.module_builder.option_none_type(),
+                builder.stage(inner_field(builder, f)),
+            )
         )
     x.append(
-        e.method_impl(
-            e.v("latb"),
+        builder.method_implementation(
+            builder.use("latb"),
             "inner",
-            e.tup(),
-            e.option_type_some(binding_t(e)),
-            e.mb.opt_none_type(),
-            e.stage(in_(e, "inner")),
+            builder.tuple(),
+            builder.option_type_some(binding_t(builder)),
+            builder.module_builder.option_none_type(),
+            builder.stage(inner_field(builder, "inner")),
         )
     )
     # a level binding holds its level (`holder_m`) while it is bound
     x.append(
-        e.impl_interface(
-            e.v("latb"),
-            t(e, "holder_m"),
-            p("levels", e.list_new(lvlh_t(e), e.rec(p("set", in_(e, "set")), p("level", in_(e, "level"))))),
+        builder.implement_interface(
+            builder.use("latb"),
+            object_type(builder, "holder_m"),
+            entry(
+                "levels",
+                builder.list_new(
+                    lvlh_t(builder),
+                    builder.record(
+                        entry("set", inner_field(builder, "set")), entry("level", inner_field(builder, "level"))
+                    ),
+                ),
+            ),
         )
     )
 
 
-def module(e, variant="public"):
+def module(builder, variant="public"):
     if variant == "public":
-        lib = e.import_local("lifetimes_sys", FILE_SYS)
-        return [e.let("sys", lib), e.ret(e.rec(*[p(n, e.fld(e.v("sys"), n)) for n in PUBLIC_EXPORTS]))]
+        lib = builder.import_local("lifetimes_sys", FILE_SYS)
+        return [
+            builder.let("sys", lib),
+            builder.return_(builder.record(*[entry(n, builder.field(builder.use("sys"), n)) for n in PUBLIC_EXPORTS])),
+        ]
     x = []
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
-    bind_value_aspects(e, x)
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    def_obj(
-        e,
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(builder, x)
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
+    define_object(
+        builder,
         x,
         "lset",
         "lifetime set",
-        e.rec(
-            p("id", unique_t(e)),
-            p("name", str_(e)),
-            p("count", int_t(e)),
-            p("ids", int_t(e)),
-            p("activations", e.list_type(_act_t(e))),
+        builder.record(
+            entry("id", unique_type(builder)),
+            entry("name", string_type(builder)),
+            entry("count", int_type(builder)),
+            entry("ids", int_type(builder)),
+            entry("activations", builder.list_type(_act_t(builder))),
         ),
     )
-    def_iface(e, x, "lat_m", p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e)))
+    define_interface(
+        builder,
+        x,
+        "lat_m",
+        entry("set", object_type(builder, "lset")),
+        entry("level", int_type(builder)),
+        entry("under", eval_type(builder)),
+        entry("view", eval_type(builder)),
+    )
     # A root binding of the tracker (an owner, borrow, payload borrow or union binding): `tracked`, its own state.
-    def_iface(e, x, "root_m", p("tracked", rstate_t(e, module=True)))
+    define_interface(builder, x, "root_m", entry("tracked", rstate_t(builder, module=True)))
     # A binding holding levels (an owner with a level, a level reference, a leveled owned binding): `levels`, the
     # set and level of each; a set's `release` scans the live scope for them.
-    def_iface(e, x, "holder_m", p("levels", e.list_type(lvlh_t(e, module=True))))
-    _borrow_fns(e, x)
-    _lset(e, x)
-    _lset_borrows(e, x)
+    define_interface(builder, x, "holder_m", entry("levels", builder.list_type(lvlh_t(builder, module=True))))
+    _borrow_fns(builder, x)
+    _lset(builder, x)
+    _lset_borrows(builder, x)
     # The set and type factories as const functions (constants in, constants out); the host functions (`h_set`...)
     # are for host code.
-    fail = tm.fail_ret(e)
+    fail = tm.fail_return(builder)
     tm.const_factory(
-        e,
+        builder,
         x,
         "set_b",
         "lifetimes.set",
-        e.v("c_set"),
+        builder.use("c_set"),
         ("rec", [("name", "str"), ("count", "int")]),
         check=lambda arg: [
-            e.if_only(
-                e.mb.operator_lt(e.fld(arg, "count"), e.int_of(1)),
+            builder.if_only(
+                builder.module_builder.operator_lt(builder.field(arg, "count"), builder.int_of(1)),
                 fail("lifetimes.set: count must be at least 1"),
             )
         ],
     )
-    x.append(e.finish(e.v("d")))
+    x.append(builder.finish(builder.use("d")))
     x.append(
-        e.ret(
-            e.rec(
-                p("set", e.fld(e.v("set_b"), "func")),
-                p("h_set", e.v("c_set")),
-                p("h_common", e.v("h_common")),
-                p("lat_m", t(e, "lat_m")),
-                p("lat_m_id", e.v("lat_m_id")),
-                p("root_m", t(e, "root_m")),
-                p("holder_m", t(e, "holder_m")),
-                p("lset", t(e, "lset")),
+        builder.return_(
+            builder.record(
+                entry("set", builder.field(builder.use("set_b"), "func")),
+                entry("h_set", builder.use("c_set")),
+                entry("h_common", builder.use("h_common")),
+                entry("lat_m", object_type(builder, "lat_m")),
+                entry("lat_m_id", builder.use("lat_m_id")),
+                entry("root_m", object_type(builder, "root_m")),
+                entry("holder_m", object_type(builder, "holder_m")),
+                entry("lset", object_type(builder, "lset")),
             )
         )
     )
@@ -2599,51 +3160,77 @@ def module(e, variant="public"):
     # whose levels are unused: one) is made with the finished set constructor, and the borrow objects (borrows.py)
     # are defined over it.
     x2 = []
-    x2.append(e.let("values", e.import_local("values", values.FILE)))
-    x2.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
-    bind_value_aspects(e, x2)
-    x2.append(e.let("k1", e.lower(e.mb.seq(x))))
+    x2.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x2.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(builder, x2)
+    x2.append(builder.let("k1", builder.lower(builder.module_builder.sequence(x))))
     for n in ["set", "lat_m_id", "h_set", "h_common"]:
-        x2.append(e.let(n, e.fld(e.v("k1"), n)))
+        x2.append(builder.let(n, builder.field(builder.use("k1"), n)))
     # the level interface and the set type, as the sets' module names them (`t(e, name)`)
     for n in ["lat_m", "root_m", "holder_m", "lset"]:
-        x2.append(e.let(n, e.rec(p("type", e.fld(e.v("k1"), n)))))
+        x2.append(builder.let(n, builder.record(entry("type", builder.field(builder.use("k1"), n)))))
     x2.append(
-        e.let(
+        builder.let(
             "tracker",
-            e.call(e.v("h_set"), e.rec(p("name", e.s("borrows")), p("count", e.int_of(1)))),
+            builder.call(
+                builder.use("h_set"),
+                builder.record(entry("name", builder.string("borrows")), entry("count", builder.int_of(1))),
+            ),
         )
     )
     # the key of the sys-only `raw` field of a reference to an owned thing (borrows.py `is_raw_key`)
-    x2.append(e.let("raw_key", fresh_unique(e)))
-    x2.append(e.let("d", e.define()))
-    x2.append(e.option_type_let())
-    borrows.defs(e, x2)
-    borrows.build(e, x2)
-    _level_objs(e, x2)
-    _lown(e, x2)
-    _lbinding_impl(e, x2)
-    _luref(e, x2)
-    _lat(e, x2)
+    x2.append(builder.let("raw_key", fresh_unique(builder)))
+    x2.append(builder.let("d", builder.define()))
+    x2.append(builder.option_type_let())
+    borrows.defs(builder, x2)
+    borrows.build(builder, x2)
+    _level_objs(builder, x2)
+    _lown(builder, x2)
+    _lbinding_impl(builder, x2)
+    _luref(builder, x2)
+    _lat(builder, x2)
     # `lifetimes.own({set, under})`: the owning type of a set, as a host function (`lifetimes.at` is the borrow
     # layer's, below: a level type's view is a borrow type).
-    fn_def(e, x2, TARGET, "c_own", e.rec(p("set", t(e, "lset")), p("under", ty(e))), ty(e))
-    fn_impl(
-        e, x2, "c_own", body(e, e.ret(e.mb.as_(mk(e, "lown", p("set", a(e, "set")), p("under", a(e, "under"))), ty(e))))
+    function_definition(
+        builder,
+        x2,
+        TARGET,
+        "c_own",
+        builder.record(entry("set", object_type(builder, "lset")), entry("under", eval_type(builder))),
+        eval_type(builder),
+    )
+    function_implementation(
+        builder,
+        x2,
+        "c_own",
+        body(
+            builder,
+            builder.return_(
+                builder.module_builder.as_(
+                    construct(
+                        builder,
+                        "lown",
+                        entry("set", argument(builder, "set")),
+                        entry("under", argument(builder, "under")),
+                    ),
+                    eval_type(builder),
+                )
+            ),
+        ),
     )
     tm.const_factory(
-        e,
+        builder,
         x2,
         "own_b",
         "lifetimes.own",
-        e.v("c_own"),
-        ("rec", [("set", ("obj", e.lower(t(e, "lset")))), ("under", "type")]),
+        builder.use("c_own"),
+        ("rec", [("set", ("obj", builder.lower(object_type(builder, "lset")))), ("under", "type")]),
     )
-    borrows.func_builder(e, x2)
-    _at_factory(e, x2)
-    x2.append(e.let("at", e.fld(e.v("at_b"), "func")))
-    x2.append(e.let("own", e.fld(e.v("own_b"), "func")))
-    x2.append(e.finish(e.v("d")))
+    borrows.func_builder(builder, x2)
+    _at_factory(builder, x2)
+    x2.append(builder.let("at", builder.field(builder.use("at_b"), "func")))
+    x2.append(builder.let("own", builder.field(builder.use("own_b"), "func")))
+    x2.append(builder.finish(builder.use("d")))
     # The level API: the level types' interface (its id for dispatch tables) and the set type a level names.
     level_exports = [
         ("at", "at"),
@@ -2652,20 +3239,20 @@ def module(e, variant="public"):
         ("level_m_id", "lat_m_id"),
     ]
     x2.append(
-        e.ret(
-            e.rec(
-                p("set", e.v("set")),
-                p("ref", e.v("c_ref")),
-                p("mut", e.v("c_mut")),
-                p("ref_type", e.fld(e.v("ref_type_b"), "func")),
-                p("mut_type", e.fld(e.v("mut_type_b"), "func")),
-                p("input", e.fld(e.v("input_b"), "func")),
-                p("output", e.fld(e.v("output_b"), "func")),
-                p("call_of", e.fld(e.v("call_of_b"), "func")),
-                *[p(n, e.v(local)) for n, local in level_exports],
-                p("level_m", t(e, "lat_m")),
-                p("set_t", t(e, "lset")),
-                *borrows.exports(e),
+        builder.return_(
+            builder.record(
+                entry("set", builder.use("set")),
+                entry("ref", builder.use("c_ref")),
+                entry("mut", builder.use("c_mut")),
+                entry("ref_type", builder.field(builder.use("ref_type_b"), "func")),
+                entry("mut_type", builder.field(builder.use("mut_type_b"), "func")),
+                entry("input", builder.field(builder.use("input_b"), "func")),
+                entry("output", builder.field(builder.use("output_b"), "func")),
+                entry("call_of", builder.field(builder.use("call_of_b"), "func")),
+                *[entry(n, builder.use(local)) for n, local in level_exports],
+                entry("level_m", object_type(builder, "lat_m")),
+                entry("set_t", object_type(builder, "lset")),
+                *borrows.exports(builder),
             )
         )
     )

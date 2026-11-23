@@ -7,42 +7,50 @@ over a key and a value type (the value the one that drops), `set` over an `i32` 
 fields (one of them the dropping type)."""
 
 from ..llvm.app import coverage_app
-from ..eco_mb import p
+from ..eco_mb import entry
 
 
-def _of(e, *elems):
-    return [e.v(n) for n in elems]
+def _of(builder, *elems):
+    return [builder.use(n) for n in elems]
 
 
 LIBS = {
-    "vec": ("vec", None, lambda e: _of(e, "t_i32", "owned_t")),
-    "slice": ("slice", "slice-llvm.atz", lambda e: _of(e, "t_i32", "owned_t")),
-    "option": ("option", "option-llvm.atz", lambda e: _of(e, "t_i32", "owned_t")),
-    "idmap": ("idmap", "idmap-llvm.atz", lambda e: _of(e, "t_i32", "owned_t")),
+    "vec": ("vec", None, lambda builder: _of(builder, "t_i32", "owned_t")),
+    "slice": ("slice", "slice-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
+    "option": ("option", "option-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
+    "idmap": ("idmap", "idmap-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
     "map": (
         "map",
         "map-llvm.atz",
-        lambda e: [e.tup(e.v("t_i32"), e.v("t_i32")), e.tup(e.v("t_i32"), e.v("owned_t"))],
+        lambda builder: [
+            builder.tuple(builder.use("t_i32"), builder.use("t_i32")),
+            builder.tuple(builder.use("t_i32"), builder.use("owned_t")),
+        ],
     ),
-    "set": ("set", "set-llvm.atz", lambda e: _of(e, "t_i32")),
+    "set": ("set", "set-llvm.atz", lambda builder: _of(builder, "t_i32")),
     "record": (
         "record",
         "record-llvm.atz",
-        lambda e: [
-            e.rec(p("fields", e.rec(p("n", e.v("t_i32"))))),
-            e.rec(p("fields", e.rec(p("a", e.v("owned_t")), p("n", e.v("t_i32"))))),
+        lambda builder: [
+            builder.record(entry("fields", builder.record(entry("n", builder.use("t_i32"))))),
+            builder.record(
+                entry("fields", builder.record(entry("a", builder.use("owned_t")), entry("n", builder.use("t_i32"))))
+            ),
         ],
     ),
-    "box": ("box", "box-llvm.atz", lambda e: _of(e, "t_i32", "owned_t")),
-    "shared": ("shared", "shared-llvm.atz", lambda e: _of(e, "t_i32", "owned_t")),
-    "cell": ("cell", "cell-llvm.atz", lambda e: _of(e, "t_i32", "owned_t")),
+    "box": ("box", "box-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
+    "shared": ("shared", "shared-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
+    "cell": ("cell", "cell-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
 }
 
 
-def module(e, lib):
+def module(builder, lib):
     name, file, args = LIBS[lib]
     return coverage_app(
-        e,
+        builder,
         [] if file is None else [(name, file)],
-        [("inst_" + str(i), e.call(e.fld(e.v(name), "type"), arg)) for i, arg in enumerate(args(e))],
+        [
+            ("inst_" + str(i), builder.call(builder.field(builder.use(name), "type"), arg))
+            for i, arg in enumerate(args(builder))
+        ],
     )

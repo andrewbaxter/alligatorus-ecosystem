@@ -14,7 +14,7 @@ document is `calligraphy.json` next to this module. The app record owns the list
 the layer list, the clear button and the canvas."""
 
 from .app import App
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import (
     editor_canvas,
     editor_layers,
@@ -67,9 +67,9 @@ TEXTS = {
 }
 
 
-def module(e):
+def module(builder):
     app = App(
-        e,
+        builder,
         "calligraphy.json",
         "3",
         [
@@ -96,7 +96,7 @@ def module(e):
         ],
     )
     k = app.k
-    v = e.v
+    v = builder.use
     f = k.f64
     for name, text in TEXTS.items():
         app.text(name, text)
@@ -107,7 +107,7 @@ def module(e):
 
     def lib_constant(lib_, name, variant):
         """The enumeration constant `variant` of `name`, exported by the library `lib_`."""
-        return e.call(e.lower(e.fld(e.v(lib_), name + "_" + variant)), e.tup())
+        return builder.call(builder.lower(builder.field(builder.use(lib_), name + "_" + variant)), builder.tuple())
 
     CV0, LL0, REC0, SM0, ED0, RS0 = (lib(n) for n in ["canvas", "layers", "rec", "smooth", "edit", "raster"])
 
@@ -117,7 +117,7 @@ def module(e):
     # The components' functions over the app's records.
     def cvs():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(g("cv"), "state"), e.lower(app._type("canvas.cv_sref")))
+        return builder.module_builder.as_(builder.field(g("cv"), "state"), builder.lower(app._type("canvas.cv_sref")))
 
     def CV(fn, *args):
         return CV0(fn, cvs(), *args)
@@ -131,7 +131,7 @@ def module(e):
     def state(name, lib_):
         """A component's state as a borrow of its owner (what its operations take, each holding the state's guard
         for the call; the app owns the component)."""
-        return e.mb.as_(e.fld(g(name), "state"), e.lower(app._type(lib_ + "_sref")))
+        return builder.module_builder.as_(builder.field(g(name), "state"), builder.lower(app._type(lib_ + "_sref")))
 
     def sms():
         return state("sm", "smooth.sm")
@@ -151,7 +151,7 @@ def module(e):
     def RS(fn, *args):
         return RS0(fn, rss(), *args)
 
-    refresh = e.seq(
+    refresh = builder.sequence(
         LL("ll_sync"),
         REC("rec_sync"),
         SM("sm_sync", g("rec")),
@@ -161,28 +161,28 @@ def module(e):
 
     def changed():
         """A change of the document by the editor: an undo level, then everything follows it."""
-        return e.seq(app.commit(), refresh)
+        return builder.sequence(app.commit(), refresh)
 
     def sel_is(layer):
         """Whether `layer` is the selected layer."""
-        return e.match_of(
+        return builder.match_of(
             LL("ll_selected"),
             "__s",
             None,
-            p("some", k.eq(v("__s"), e.n(layer))),
-            p("none", k.b(False)),
+            entry("some", k.eq(v("__s"), builder.number(layer))),
+            entry("none", k.b(False)),
         )
 
     # the canvas's child: pointer events in the area the canvas did not take, to the selected layer's tool
-    pointer = e.seq(
+    pointer = builder.sequence(
         k.if_(
             sel_is(LAYER_STROKES),
-            e.match_of(
+            builder.match_of(
                 REC("rec_pointer", v("ptr")),
                 "_",
                 None,
-                p("some", changed()),
-                p("none", e.seq()),
+                entry("some", changed()),
+                entry("none", builder.sequence()),
             ),
         ),
         k.if_(
@@ -207,33 +207,33 @@ def module(e):
             ),
         ],
     )
-    start = e.seq(
-        e.let("app_el", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
+    start = builder.sequence(
+        builder.let("app_el", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
         app.ui("attr", v("app_el"), app.s("s_tabindex"), app.s("s_zero")),
-        e.let(
+        builder.let(
             "cv",
             CV0(
                 "cv_new",
                 v("app_el"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
+                editor_canvas.default_opts(builder, k, builder.lower(app._type("canvas.cv_opts_t"))),
             ),
         ),
-        e.let("side", app.ui("el", v("app_el"), app.s("s_div"), app.s("s_side"))),
-        e.let(
+        builder.let("side", app.ui("el", v("app_el"), app.s("s_div"), app.s("s_side"))),
+        builder.let(
             "ll",
             LL0("ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer")),
         ),
-        *[LL0("ll_add", v("ll"), e.n(id_), app.s(n)) for id_, n in LAYERS],
-        e.let("rec", REC0("rec_new", v("st"), app.s("k_strokes"))),
-        e.let("props_strokes", LL0("ll_props", v("ll"), e.n(LAYER_STROKES))),
-        e.let(
+        *[LL0("ll_add", v("ll"), builder.number(id_), app.s(n)) for id_, n in LAYERS],
+        builder.let("rec", REC0("rec_new", v("st"), app.s("k_strokes"))),
+        builder.let("props_strokes", LL0("ll_props", v("ll"), builder.number(LAYER_STROKES))),
+        builder.let(
             "b_clear",
             app.ui("button", v("props_strokes"), app.s("t_clear"), app.handler("on_clear")),
         ),
         *[
-            e.let(name, LL0("ll_props", v("ll"), e.n(layer)))
+            builder.let(name, LL0("ll_props", v("ll"), builder.number(layer)))
             for name, layer in [
                 ("props_smoothing", LAYER_SMOOTHING),
                 ("props_splines", LAYER_SPLINES),
@@ -241,24 +241,24 @@ def module(e):
             ]
         ],
         # smoothing: the channels' recorded columns (the tilt's second slot from tilt_y)
-        e.let("map", k.lib("smooth", "ssels_new")),
+        builder.let("map", k.lib("smooth", "ssels_new")),
         *[
             k.m(v("map"), "push", lib_constant("smooth", "ssel", sel))
             for sel in [ch[4] for ch in CHANNELS] + [TILT_Y_SELECTOR]
         ],
-        e.let(
+        builder.let(
             "sm",
             SM0(
                 "sm_new",
                 v("st"),
                 app.s("k_smoothing"),
                 app.s("k_smoothing_layer"),
-                k.m(v("map"), "move", e.tup()),
+                k.m(v("map"), "move", builder.tuple()),
                 v("props_smoothing"),
                 app.handler("on_smooth"),
             ),
         ),
-        e.let("chans", k.lib("edit", "chds_new")),
+        builder.let("chans", k.lib("edit", "chds_new")),
         *[
             k.m(
                 v("chans"),
@@ -266,47 +266,47 @@ def module(e):
                 ED0(
                     "ed_chd",
                     lib_constant("edit", "chk", kind),
-                    e.n(slot),
+                    builder.number(slot),
                     f(scale),
                     app.s("c_name%d" % i),
                 ),
             )
             for i, (kind, slot, scale, _, _) in enumerate(CHANNELS)
         ],
-        e.let(
+        builder.let(
             "ed",
             ED0(
                 "ed_new",
                 v("st"),
                 app.s("k_splines"),
-                k.m(v("chans"), "move", e.tup()),
+                k.m(v("chans"), "move", builder.tuple()),
                 v("props_splines"),
-                e.mb.as_(e.fld(v("sm"), "state"), e.lower(app._type("smooth.sm_sref"))),
+                builder.module_builder.as_(builder.field(v("sm"), "state"), builder.lower(app._type("smooth.sm_sref"))),
                 app.handler("on_edit"),
             ),
         ),
         # the brush reads the pressure, speed and tilt slots
-        e.let(
+        builder.let(
             "rs",
             RS0(
                 "rs_new",
                 v("st"),
                 app.s("k_brush"),
-                k.call("opt_usize_some", e.n(SLOT_PRESSURE)),
-                k.call("opt_usize_some", e.n(SLOT_SPEED)),
-                k.call("opt_usize_some", e.n(SLOT_TILT)),
-                k.call("opt_usize_some", e.n(SLOT_TILT + 1)),
+                k.call("opt_usize_some", builder.number(SLOT_PRESSURE)),
+                k.call("opt_usize_some", builder.number(SLOT_SPEED)),
+                k.call("opt_usize_some", builder.number(SLOT_TILT)),
+                k.call("opt_usize_some", builder.number(SLOT_TILT + 1)),
                 v("props_brush"),
                 app.handler("on_raster"),
             ),
         ),
-        e.let(
+        builder.let(
             "l_key",
             app.ui("listen_keydown", v("app_el"), app.handler("on_key")),
         ),
     )
     fields = {
-        name: k.m(v(name), "move", e.tup())
+        name: k.m(v(name), "move", builder.tuple())
         for name in ["l_key", "rs", "ed", "sm", "rec", "ll", "b_clear", "cv", "app_el"]
     }
 
@@ -323,25 +323,25 @@ def module(e):
     # a layer's visibility or opacity changed (the list wrote it): an undo level
     app.event("on_layer", changed())
     # removing strokes or changing a smoothing amount drops what depended on it, in the same change
-    stale = e.seq(
+    stale = builder.sequence(
         REC("rec_sync"),
         SM("sm_stale", g("rec")),
         SM("sm_sync", g("rec")),
         ED("ed_stale", sms()),
     )
-    app.event("on_clear", e.seq(REC("rec_clear"), stale, changed()))
-    app.event("on_smooth", e.seq(stale, changed()))
+    app.event("on_clear", builder.sequence(REC("rec_clear"), stale, changed()))
+    app.event("on_smooth", builder.sequence(stale, changed()))
     app.event("on_edit", changed())
     app.event("on_raster", changed())
 
     def visible(layer):
-        return LL("ll_visible", e.n(layer))
+        return LL("ll_visible", builder.number(layer))
 
     def opacity(layer):
-        return LL("ll_opacity", e.n(layer))
+        return LL("ll_opacity", builder.number(layer))
 
     app.frame(
-        e.seq(
+        builder.sequence(
             CV("cv_begin"),
             k.if_(visible(LAYER_BRUSH), RS("rs_draw", cvs(), opacity(LAYER_BRUSH))),
             k.if_(visible(LAYER_STROKES), REC("rec_draw", cvs(), opacity(LAYER_STROKES))),
@@ -349,8 +349,8 @@ def module(e):
             k.if_(visible(LAYER_SPLINES), ED("ed_draw", cvs(), opacity(LAYER_SPLINES))),
             k.if_(
                 RS("rs_frame", eds(), cvs()),
-                e.let("path", RS("rs_path")),
-                e.let("png", RS("rs_png")),
+                builder.let("path", RS("rs_path")),
+                builder.let("png", RS("rs_png")),
                 k.call(
                     "fs_write",
                     app.fs_req_tag("png"),
@@ -360,6 +360,6 @@ def module(e):
             ),
         )
     )
-    written = e.match_of(v("status"), "_", None, p("ok", k.b(True)), p("failed", k.b(False)))
-    fs = e.match_of(v("req"), "_", None, p("png", RS("rs_written", written)))
-    return app.finish(start, fields, refresh, fs, e.seq())
+    written = builder.match_of(v("status"), "_", None, entry("ok", k.b(True)), entry("failed", k.b(False)))
+    fs = builder.match_of(v("req"), "_", None, entry("png", RS("rs_written", written)))
+    return app.finish(start, fields, refresh, fs, builder.sequence())

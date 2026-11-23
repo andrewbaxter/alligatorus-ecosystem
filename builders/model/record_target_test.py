@@ -7,84 +7,89 @@ shared borrow element ends with the record, so the borrowed owner drops after it
 drop). The app exits 0 (tests/model/record-target-test.att)."""
 
 from ..root_mode import APP, platform_let, root_mode_finish
-from ..target_mb import a, body, const_fn, ok_cve, record_target, ret_m
+from ..target_mb import argument, body, const_function, ok_code_value, record_target, return_method
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    top.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
     top.append(
-        e.let(
+        builder.let(
             "main_fn_t",
-            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+            builder.call(
+                builder.field(builder.use("llvm"), "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+            ),
         )
     )
-    top.append(e.let("box", e.import_local("box", "box-llvm.atz")))
-    top.append(e.let("bi", e.call(e.fld(e.v("box"), "type"), e.v("t_i32"))))
-    top.append(e.let("bi_ref", e.fld(e.v("bi"), "ref")))
-    top.append(e.let("bi_new", e.fld(e.v("bi"), "new")))
-    top.append(e.let("d", e.define()))
-    const_fn(
-        e,
+    top.append(builder.let("box", builder.import_local("box", "box-llvm.atz")))
+    top.append(builder.let("bi", builder.call(builder.field(builder.use("box"), "type"), builder.use("t_i32"))))
+    top.append(builder.let("bi_ref", builder.field(builder.use("bi"), "ref")))
+    top.append(builder.let("bi_new", builder.field(builder.use("bi"), "new")))
+    top.append(builder.let("d", builder.define()))
+    const_function(
+        builder,
         top,
         "rv_b",
         "record_target_test.rv",
         body(
-            e,
-            e.let(
+            builder,
+            builder.let(
                 "fields",
-                e.map_new(
-                    e.mb.types_constkey(),
-                    e.call(e.mb.types_eresult(), e.mb.types_cve()),
-                    e.p("a", e.eresult_ok(e.mb.types_cve(), a(e, "argument"))),
+                builder.map_new(
+                    builder.module_builder.types_constkey(),
+                    builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve()),
+                    builder.entry(
+                        "a", builder.eresult_ok(builder.module_builder.types_cve(), argument(builder, "argument"))
+                    ),
                 ),
             ),
-            ret_m(e, ok_cve(e, record_target(e, e.v("fields")))),
+            return_method(builder, ok_code_value(builder, record_target(builder, builder.use("fields")))),
         ),
     )
-    top.append(e.finish(e.v("d")))
-    top.append(e.let("rv", e.fld(e.v("rv_b"), "func")))
+    top.append(builder.finish(builder.use("d")))
+    top.append(builder.let("rv", builder.field(builder.use("rv_b"), "func")))
 
     def i32(n):
-        return e.mb.as_(e.n(n), _lo(e, "t_i32"))
+        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
 
     def new(n):
-        return e.call(_lo(e, "bi_new"), i32(n))
+        return builder.call(_lo(builder, "bi_new"), i32(n))
 
     def ref(v):
-        return e.mb.as_(v, _lo(e, "bi_ref"))
+        return builder.module_builder.as_(v, _lo(builder, "bi_ref"))
 
     def rv(x):
-        return e.call(_lo(e, "rv"), x)
+        return builder.call(_lo(builder, "rv"), x)
 
-    main = e.seq(
-        e.seq(e.let("r1", e.rec(e.p("a", new(1))))),
-        e.seq(e.let("r2", rv(new(2)))),
-        e.let("x", new(3)),
-        e.seq(e.let("r3", e.rec(e.p("a", ref(e.v("x")))))),
-        e.seq(e.let("r4", rv(ref(e.v("x"))))),
-        e.ret(i32(0)),
+    main = builder.sequence(
+        builder.sequence(builder.let("r1", builder.record(builder.entry("a", new(1))))),
+        builder.sequence(builder.let("r2", rv(new(2)))),
+        builder.let("x", new(3)),
+        builder.sequence(builder.let("r3", builder.record(builder.entry("a", ref(builder.use("x")))))),
+        builder.sequence(builder.let("r4", rv(ref(builder.use("x"))))),
+        builder.return_(i32(0)),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(main)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(main)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

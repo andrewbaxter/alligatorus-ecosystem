@@ -47,7 +47,7 @@ operations (uv/tasks.py's `Http`): no formatting into scratch memory, no raw poi
 
 from ..core import values
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..http import http
 from . import tasks
@@ -123,29 +123,39 @@ LIB_NAMES = tasks.Http.LIB_NAMES + [
 ]
 
 
-def module(e, mode=APP):
-    k = Kit(e)
+def module(builder, mode=APP):
+    k = Kit(builder)
     top = []
     k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    tasks.bind_libs(e, k, top)
-    top.append(e.let("values", e.import_local("values", values.FILE)))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("http", e.import_local("http", http.FILE)))
-    top.append(e.let("h", e.call(e.fld(e.v("http"), "lib"), e.call(e.fld(e.v("http"), "setup"), e.tup()))))
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    tasks.bind_libs(builder, k, top)
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
+    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("http", builder.import_local("http", http.FILE)))
+    top.append(
+        builder.let(
+            "h",
+            builder.call(
+                builder.field(builder.use("http"), "lib"),
+                builder.call(builder.field(builder.use("http"), "setup"), builder.tuple()),
+            ),
+        )
+    )
     for name in LIB_NAMES:
-        top.append(e.let(name, e.fld(e.v("h"), name)))
+        top.append(builder.let(name, builder.field(builder.use("h"), name)))
     # a hex digit's value, when the byte is one
-    top.append(e.let("option_u8", e.call(e.fld(e.v("option"), "type"), e.v("t_u8"))))
-    top.append(e.let("t_option_u8", e.fld(e.v("option_u8"), "type")))
-    top.append(e.let("t_timeval64", e.fld(e.v("uv"), "timeval64")))
-    top.append(e.let("t_p_timeval64", e.fld(e.v("uv"), "p_timeval64")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
-    top.append(e.let("ticker_fn_t", k.fn_t(["t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("handler_fn_t", k.fn_t(["conn", "bytes", "t_u64"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(
+        builder.let("option_u8", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_u8")))
+    )
+    top.append(builder.let("t_option_u8", builder.field(builder.use("option_u8"), "type")))
+    top.append(builder.let("t_timeval64", builder.field(builder.use("uv"), "timeval64")))
+    top.append(builder.let("t_p_timeval64", builder.field(builder.use("uv"), "p_timeval64")))
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
+    top.append(builder.let("ticker_fn_t", k.fn_t(["t_u64"], "t_void")))
+    top.append(builder.let("acceptor_fn_t", k.fn_t(["t_stream", "t_u64", "t_u64"], "t_void")))
+    top.append(builder.let("handler_fn_t", k.fn_t(["conn", "bytes", "t_u64"], "t_void")))
+    top.append(builder.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
     # what the process exits with when a task stops the executor over a failure (the root unresolved)
     k.global_(top, "exit_status", "t_i32")
     texts = [
@@ -189,10 +199,10 @@ def module(e, mode=APP):
     for name, text_ in texts:
         k.text(top, name, text_)
 
-    v = e.v
-    let = e.let
-    io = tasks.Io(e, k)
-    hg = tasks.Http(e, k, io)
+    v = builder.use
+    let = builder.let
+    io = tasks.Io(builder, k)
+    hg = tasks.Http(builder, k, io)
     hg.texts(top, REASONS)
     hg.deps(top)
 
@@ -212,7 +222,7 @@ def module(e, mode=APP):
         return k.num(n, "t_u8")
 
     def now():
-        return io.ex("now", e.tup())
+        return io.ex("now", builder.tuple())
 
     lib = hg.lib
     awaited = hg.awaited
@@ -232,21 +242,21 @@ def module(e, mode=APP):
 
     def digit(x):
         """The hex digit (a u8) for the value `x` (a u8 below 16)."""
-        return k.if_else(k.lt(x, e.n(10)), k.add(x, u8(ord("0"))), k.add(x, u8(ord("A") - 10)))
+        return k.if_else(k.lt(x, builder.number(10)), k.add(x, u8(ord("0"))), k.add(x, u8(ord("A") - 10)))
 
     def is_between(ch, lo, hi):
-        return k.and_(k.ge(ch, e.n(ord(lo))), k.le(ch, e.n(ord(hi))))
+        return k.and_(k.ge(ch, builder.number(ord(lo))), k.le(ch, builder.number(ord(hi))))
 
     def control(byte):
         """Whether the byte (a u8) is a control character (NUL included), which no path holds."""
-        return k.or_(k.lt(byte, e.n(32)), k.eq(byte, e.n(127)))
+        return k.or_(k.lt(byte, builder.number(32)), k.eq(byte, builder.number(127)))
 
     def lower(x):
         """The byte `x` (u8) with an ASCII capital made small."""
         return k.if_else(is_between(x, "A", "Z"), k.add(x, u8(32)), x)
 
     def incr(name, by=1):
-        return k.set(v(name), k.add(v(name), e.n(by)))
+        return k.set(v(name), k.add(v(name), builder.number(by)))
 
     # hexval(ch): the value of a hex digit, `none` for anything else.
     def digit_range(lo, hi, base):
@@ -272,14 +282,18 @@ def module(e, mode=APP):
         """Statement: `var` the value of the hex digit at `i` of the target, or the decoding refused."""
         return let(
             var,
-            e.match_of(
-                k.call("hexval", bat(v("target"), i)), "__d", None, p("some", v("__d")), p("none", k.ret(k.b(False)))
+            builder.match_of(
+                k.call("hexval", bat(v("target"), i)),
+                "__d",
+                None,
+                entry("some", v("__d")),
+                entry("none", k.ret(k.b(False))),
             ),
         )
 
-    scheme_is = k.eq(lower(bat(v("target"), usize(0))), e.n(ord(SCHEME[0])))
+    scheme_is = k.eq(lower(bat(v("target"), usize(0))), builder.number(ord(SCHEME[0])))
     for j, ch in enumerate(SCHEME[1:], 1):
-        scheme_is = k.and_(scheme_is, k.eq(lower(bat(v("target"), usize(j))), e.n(ord(ch))))
+        scheme_is = k.and_(scheme_is, k.eq(lower(bat(v("target"), usize(j))), builder.number(ord(ch))))
     k.dep(
         top,
         "decode",
@@ -289,40 +303,40 @@ def module(e, mode=APP):
         let("n", blen(v("target"))),
         let("i", usize(0)),
         k.if_(
-            k.ge(v("n"), e.n(len(SCHEME))),
+            k.ge(v("n"), builder.number(len(SCHEME))),
             k.if_(
                 scheme_is,
                 k.set(v("i"), usize(len(SCHEME))),
                 k.loop(
                     "authority",
                     k.if_(
-                        k.or_(k.ge(v("i"), v("n")), k.eq(bat(v("target"), v("i")), e.n(ord("?")))),
+                        k.or_(k.ge(v("i"), v("n")), k.eq(bat(v("target"), v("i")), builder.number(ord("?")))),
                         push_byte(v("dst"), "/"),
                         k.ret(k.b(True)),
                     ),
-                    k.if_(k.eq(bat(v("target"), v("i")), e.n(ord("/"))), k.brk("authority")),
+                    k.if_(k.eq(bat(v("target"), v("i")), builder.number(ord("/"))), k.brk("authority")),
                     incr("i"),
                 ),
             ),
         ),
-        k.if_(k.or_(k.ge(v("i"), v("n")), k.ne(bat(v("target"), v("i")), e.n(ord("/")))), k.ret(k.b(False))),
+        k.if_(k.or_(k.ge(v("i"), v("n")), k.ne(bat(v("target"), v("i")), builder.number(ord("/")))), k.ret(k.b(False))),
         k.loop(
             "dec",
             k.if_(k.ge(v("i"), v("n")), k.brk("dec")),
             let("cur", bat(v("target"), v("i"))),
-            k.if_(k.eq(v("cur"), e.n(ord("?"))), k.brk("dec")),
+            k.if_(k.eq(v("cur"), builder.number(ord("?"))), k.brk("dec")),
             k.if_else(
-                k.eq(v("cur"), e.n(ord("%"))),
-                e.seq(
-                    k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.ret(k.b(False))),
-                    hex_at(k.add(v("i"), e.n(1)), "hi"),
-                    hex_at(k.add(v("i"), e.n(2)), "lo"),
+                k.eq(v("cur"), builder.number(ord("%"))),
+                builder.sequence(
+                    k.if_(k.gt(k.add(v("i"), builder.number(3)), v("n")), k.ret(k.b(False))),
+                    hex_at(k.add(v("i"), builder.number(1)), "hi"),
+                    hex_at(k.add(v("i"), builder.number(2)), "lo"),
                     let("val", k.add(k.mul(v("hi"), u8(16)), v("lo"))),
                     k.if_(control(v("val")), k.ret(k.b(False))),
                     push(v("dst"), v("val")),
                     incr("i", 3),
                 ),
-                e.seq(
+                builder.sequence(
                     k.if_(control(v("cur")), k.ret(k.b(False))),
                     push(v("dst"), v("cur")),
                     incr("i"),
@@ -336,7 +350,9 @@ def module(e, mode=APP):
     # a quote, a byte beyond ASCII) is `%XX`, so a decoded path goes back into a header as one token.
     def unreserved(ch):
         plain = is_between(ch, "a", "z")
-        for cond in [is_between(ch, "A", "Z"), is_between(ch, "0", "9")] + [k.eq(ch, e.n(ord(x))) for x in "-._~/"]:
+        for cond in [is_between(ch, "A", "Z"), is_between(ch, "0", "9")] + [
+            k.eq(ch, builder.number(ord(x))) for x in "-._~/"
+        ]:
             plain = k.or_(plain, cond)
         return plain
 
@@ -355,7 +371,7 @@ def module(e, mode=APP):
             k.if_else(
                 unreserved(v("ch")),
                 push(v("dst"), v("ch")),
-                e.seq(
+                builder.sequence(
                     push_byte(v("dst"), "%"),
                     push(v("dst"), digit(k.div(v("ch"), u8(16)))),
                     push(v("dst"), digit(k.rem(v("ch"), u8(16)))),
@@ -377,18 +393,18 @@ def module(e, mode=APP):
         let("i", usize(0)),
         k.loop(
             "scan",
-            k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.brk("scan")),
+            k.if_(k.gt(k.add(v("i"), builder.number(3)), v("n")), k.brk("scan")),
             k.if_(
                 k.and_(
                     k.and_(
-                        k.eq(bat(v("path"), v("i")), e.n(ord("/"))),
-                        k.eq(bat(v("path"), k.add(v("i"), e.n(1))), e.n(ord("."))),
+                        k.eq(bat(v("path"), v("i")), builder.number(ord("/"))),
+                        k.eq(bat(v("path"), k.add(v("i"), builder.number(1))), builder.number(ord("."))),
                     ),
                     k.and_(
-                        k.eq(bat(v("path"), k.add(v("i"), e.n(2))), e.n(ord("."))),
+                        k.eq(bat(v("path"), k.add(v("i"), builder.number(2))), builder.number(ord("."))),
                         k.or_(
-                            k.eq(k.add(v("i"), e.n(3)), v("n")),
-                            k.eq(bat(v("path"), k.add(v("i"), e.n(3))), e.n(ord("/"))),
+                            k.eq(k.add(v("i"), builder.number(3)), v("n")),
+                            k.eq(bat(v("path"), k.add(v("i"), builder.number(3))), builder.number(ord("/"))),
                         ),
                     ),
                 ),
@@ -437,7 +453,7 @@ def module(e, mode=APP):
             k.if_(k.ne(bat(v("real"), v("i")), bat(v("root"), v("i"))), k.ret(k.b(False))),
             incr("i"),
         ),
-        k.ret(k.or_(k.eq(v("n"), v("m")), k.eq(bat(v("real"), v("m")), e.n(ord("/"))))),
+        k.ret(k.or_(k.eq(v("n"), v("m")), k.eq(bat(v("real"), v("m")), builder.number(ord("/"))))),
     )
 
     # push_2d(dst, n): `n` (a u64 below 100) as two decimal digits pushed onto `dst`.
@@ -447,8 +463,8 @@ def module(e, mode=APP):
         ["dst", "n"],
         ["bytes_mut", "t_u64"],
         "t_void",
-        push(v("dst"), k.add(k.wrap(k.div(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
-        push(v("dst"), k.add(k.wrap(k.rem(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
+        push(v("dst"), k.add(k.wrap(k.div(v("n"), builder.number(10)), "t_u8"), u8(ord("0")))),
+        push(v("dst"), k.add(k.wrap(k.rem(v("n"), builder.number(10)), "t_u8"), u8(ord("0")))),
         k.ret(),
     )
 
@@ -459,16 +475,21 @@ def module(e, mode=APP):
         [],
         [],
         "t_u64",
-        let("tv", e.call(k.lof("values", "zero"), k.lo("t_timeval64"))),
-        let("tvp", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", v("tv")), p("to", k.lo("t_p_timeval64"))))),
+        let("tv", builder.call(k.lof("values", "zero"), k.lo("t_timeval64"))),
+        let(
+            "tvp",
+            builder.call(
+                k.lof("llvm", "addr_of"), builder.record(entry("value", v("tv")), entry("to", k.lo("t_p_timeval64")))
+            ),
+        ),
         k.lib("uv", "uv_gettimeofday", v("tvp")),
         k.ret(k.numc(k.fld(v("tvp"), "sec"), "t_u64")),
     )
 
     def name_of(names, index):
         """Statement: entry `index` (a u64) of the three-letter names text `names` pushed onto `dst`."""
-        at = k.numc(k.mul(index, e.n(3)), "t_usize")
-        return k.m(v("dst"), "extend", k.m(text_span(names), "sub", e.tup(at, k.add(at, e.n(3)))))
+        at = k.numc(k.mul(index, builder.number(3)), "t_usize")
+        return k.m(v("dst"), "extend", k.m(text_span(names), "sub", builder.tuple(at, k.add(at, builder.number(3)))))
 
     # date_push(dst, sec): the IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) of the epoch seconds `sec` pushed onto
     # `dst`: the weekday from the day count, the civil date by Hinnant's algorithm (all u64: no date before 1970).
@@ -478,83 +499,107 @@ def module(e, mode=APP):
         ["dst", "sec"],
         ["bytes_mut", "t_u64"],
         "t_void",
-        let("days", k.div(v("sec"), e.n(SECONDS_PER_DAY))),
-        let("tod", k.rem(v("sec"), e.n(SECONDS_PER_DAY))),
-        name_of("s_weekdays", k.rem(k.add(v("days"), e.n(EPOCH_WEEKDAY)), e.n(7))),
+        let("days", k.div(v("sec"), builder.number(SECONDS_PER_DAY))),
+        let("tod", k.rem(v("sec"), builder.number(SECONDS_PER_DAY))),
+        name_of("s_weekdays", k.rem(k.add(v("days"), builder.number(EPOCH_WEEKDAY)), builder.number(7))),
         push_byte(v("dst"), ","),
         push_byte(v("dst"), " "),
-        let("z", k.add(v("days"), e.n(DAYS_TO_UNIX_EPOCH))),
-        let("era", k.div(v("z"), e.n(DAYS_PER_ERA))),
-        let("doe", k.sub(v("z"), k.mul(v("era"), e.n(DAYS_PER_ERA)))),
+        let("z", k.add(v("days"), builder.number(DAYS_TO_UNIX_EPOCH))),
+        let("era", k.div(v("z"), builder.number(DAYS_PER_ERA))),
+        let("doe", k.sub(v("z"), k.mul(v("era"), builder.number(DAYS_PER_ERA)))),
         let(
             "yoe",
             k.div(
                 k.sub(
-                    k.add(k.sub(v("doe"), k.div(v("doe"), e.n(1460))), k.div(v("doe"), e.n(36524))),
-                    k.div(v("doe"), e.n(146096)),
+                    k.add(
+                        k.sub(v("doe"), k.div(v("doe"), builder.number(1460))), k.div(v("doe"), builder.number(36524))
+                    ),
+                    k.div(v("doe"), builder.number(146096)),
                 ),
-                e.n(365),
+                builder.number(365),
             ),
         ),
         let(
             "doy",
             k.sub(
                 v("doe"),
-                k.sub(k.add(k.mul(v("yoe"), e.n(365)), k.div(v("yoe"), e.n(4))), k.div(v("yoe"), e.n(100))),
+                k.sub(
+                    k.add(k.mul(v("yoe"), builder.number(365)), k.div(v("yoe"), builder.number(4))),
+                    k.div(v("yoe"), builder.number(100)),
+                ),
             ),
         ),
-        let("mp", k.div(k.add(k.mul(v("doy"), e.n(5)), e.n(2)), e.n(153))),
-        let("d", k.add(k.sub(v("doy"), k.div(k.add(k.mul(v("mp"), e.n(153)), e.n(2)), e.n(5))), e.n(1))),
-        let("m", k.if_else(k.lt(v("mp"), e.n(10)), k.add(v("mp"), e.n(3)), k.sub(v("mp"), e.n(9)))),
-        let("y", k.add(k.add(v("yoe"), k.mul(v("era"), e.n(400))), k.if_else(k.le(v("m"), e.n(2)), u64(1), u64(0)))),
+        let("mp", k.div(k.add(k.mul(v("doy"), builder.number(5)), builder.number(2)), builder.number(153))),
+        let(
+            "d",
+            k.add(
+                k.sub(
+                    v("doy"), k.div(k.add(k.mul(v("mp"), builder.number(153)), builder.number(2)), builder.number(5))
+                ),
+                builder.number(1),
+            ),
+        ),
+        let(
+            "m",
+            k.if_else(
+                k.lt(v("mp"), builder.number(10)), k.add(v("mp"), builder.number(3)), k.sub(v("mp"), builder.number(9))
+            ),
+        ),
+        let(
+            "y",
+            k.add(
+                k.add(v("yoe"), k.mul(v("era"), builder.number(400))),
+                k.if_else(k.le(v("m"), builder.number(2)), u64(1), u64(0)),
+            ),
+        ),
         k.call("push_2d", v("dst"), v("d")),
         push_byte(v("dst"), " "),
-        name_of("s_months", k.sub(v("m"), e.n(1))),
+        name_of("s_months", k.sub(v("m"), builder.number(1))),
         push_byte(v("dst"), " "),
         hg.push_u64(v("dst"), v("y")),
         push_byte(v("dst"), " "),
-        k.call("push_2d", v("dst"), k.div(v("tod"), e.n(3600))),
+        k.call("push_2d", v("dst"), k.div(v("tod"), builder.number(3600))),
         push_byte(v("dst"), ":"),
-        k.call("push_2d", v("dst"), k.rem(k.div(v("tod"), e.n(60)), e.n(60))),
+        k.call("push_2d", v("dst"), k.rem(k.div(v("tod"), builder.number(60)), builder.number(60))),
         push_byte(v("dst"), ":"),
-        k.call("push_2d", v("dst"), k.rem(v("tod"), e.n(60))),
+        k.call("push_2d", v("dst"), k.rem(v("tod"), builder.number(60))),
         hg.push_text(v("dst"), "s_gmt"),
         k.ret(),
     )
 
     def date_now():
         """A new owned byte vec holding the current IMF-fixdate."""
-        return e.mb.labeled(
+        return builder.module_builder.labeled(
             "__date",
-            e.seq(
-                let("__dt", lib("bytes_new", e.tup())),
-                k.call("date_push", v("__dt"), k.call("time_now", e.tup())),
-                e.mb.return_to("__date", e.call_m0(v("__dt"), "move")),
+            builder.sequence(
+                let("__dt", lib("bytes_new", builder.tuple())),
+                k.call("date_push", v("__dt"), k.call("time_now", builder.tuple())),
+                builder.module_builder.return_to("__date", builder.call_method_no_argument(v("__dt"), "move")),
             ),
         )
 
     # ticker(ms): every `ms` milliseconds, the time of day (UTC) on stdout.
-    ticker = e.seq(
+    ticker = builder.sequence(
         k.loop(
             "ticks",
             io.await_op(io.ex("sleep", v("ms"))),
-            let("tod", k.rem(k.call("time_now", e.tup()), e.n(SECONDS_PER_DAY))),
-            let("line", lib("bytes_new", e.tup())),
-            k.call("push_2d", v("line"), k.div(v("tod"), e.n(3600))),
+            let("tod", k.rem(k.call("time_now", builder.tuple()), builder.number(SECONDS_PER_DAY))),
+            let("line", lib("bytes_new", builder.tuple())),
+            k.call("push_2d", v("line"), k.div(v("tod"), builder.number(3600))),
             push_byte(v("line"), ":"),
-            k.call("push_2d", v("line"), k.rem(k.div(v("tod"), e.n(60)), e.n(60))),
+            k.call("push_2d", v("line"), k.rem(k.div(v("tod"), builder.number(60)), builder.number(60))),
             push_byte(v("line"), ":"),
-            k.call("push_2d", v("line"), k.rem(v("tod"), e.n(60))),
+            k.call("push_2d", v("line"), k.rem(v("tod"), builder.number(60))),
             hg.push_text(v("line"), "s_utc"),
             hg.print_("line"),
         ),
     )
-    tasks.coro(e, k, top, "ticker", ["ms"], "ticker_fn_t", ticker)
+    tasks.coro(builder, k, top, "ticker", ["ms"], "ticker_fn_t", ticker)
 
     # handler(conn, root, tmo): the requests of one connection, each answered; then the connection (owned) closes as
     # the task ends.
     def fail(code):
-        return e.seq(k.set(v("code"), i32(code)), k.brk("serve"))
+        return builder.sequence(k.set(v("code"), i32(code)), k.brk("serve"))
 
     def common_headers(hl, length):
         """Statements: `Date`, `Content-Length` (`length`, an owned byte vec expression) and, for a connection not
@@ -567,34 +612,37 @@ def module(e, mode=APP):
 
     def send(status, hl):
         """Statements: the response `status` with the header list binding `hl` (moved) written."""
-        return hg.send(status, e.call_m0(v(hl), "move"), v("head_only"))
+        return hg.send(status, builder.call_method_no_argument(v(hl), "move"), v("head_only"))
 
     def send_status(code):
         """Statements: the error status `code` with its `text/plain` body (unless `head_only`) written."""
         return [
-            let("ehl", lib("headers_new", e.tup())),
+            let("ehl", lib("headers_new", builder.tuple())),
             push_header(v("ehl"), "s_content_type", text("s_text_plain")),
             *common_headers(v("ehl"), text("s_err_len_%d" % code)),
             *([push_header(v("ehl"), "s_allow", text("s_allowed"))] if code == 405 else []),
             *send(code, "ehl"),
             k.if_(
-                e.not_(v("head_only")),
+                builder.not_(v("head_only")),
                 let("eb", text("s_err_%d" % code)),
                 awaited("body_write", v("conn"), v("eb"), usize(0), blen(v("eb")), v("dl")),
             ),
         ]
 
     def last_is_slash(path):
-        return k.eq(bat(path, k.sub(blen(path), e.n(1))), e.n(ord("/")))
+        return k.eq(bat(path, k.sub(blen(path), builder.number(1))), builder.number(ord("/")))
 
-    content_type = e.mb.labeled(
+    content_type = builder.module_builder.labeled(
         "ct",
-        e.seq(
+        builder.sequence(
             *[
-                k.if_(k.call("ends_with", v("fpath"), b("ext_%d" % i)), e.mb.return_to("ct", text("s_ct_%d" % i)))
+                k.if_(
+                    k.call("ends_with", v("fpath"), b("ext_%d" % i)),
+                    builder.module_builder.return_to("ct", text("s_ct_%d" % i)),
+                )
                 for i in range(len(CONTENT_TYPES))
             ],
-            e.mb.return_to("ct", text("s_ct_default")),
+            builder.module_builder.return_to("ct", text("s_ct_default")),
         ),
     )
 
@@ -610,19 +658,21 @@ def module(e, mode=APP):
             let("pending_" + nxt, fs_read_start(nxt)),
             k.set(v("dl"), k.add(now(), v("tmo"))),
             awaited("body_write", v("conn"), v(cur), usize(0), io.count(v(got)), v("dl")),
-            k.set(v(got_nxt), io.await_pending("fs_read", e.call_m0(v("pending_" + nxt), "move"))),
-            k.if_(k.le(v(got_nxt), e.n(0)), k.brk("body")),
+            k.set(
+                v(got_nxt), io.await_pending("fs_read", builder.call_method_no_argument(v("pending_" + nxt), "move"))
+            ),
+            k.if_(k.le(v(got_nxt), builder.number(0)), k.brk("body")),
         ]
 
     # the block answering a GET or HEAD, left (`fail`, `brk("serve")`) with `code` set when the answer is an error
     # status, else once the response is written
-    serve = e.mb.labeled(
+    serve = builder.module_builder.labeled(
         "serve",
-        e.seq(
-            k.if_(e.not_(k.call("decode", e.fld(v("req"), "target"), v("path"))), fail(400)),
+        builder.sequence(
+            k.if_(builder.not_(k.call("decode", builder.field(v("req"), "target"), v("path"))), fail(400)),
             k.if_(k.call("has_dotdot", v("path")), fail(403)),
             # the file's path: the root is the working directory
-            let("fpath", lib("bytes_new", e.tup())),
+            let("fpath", lib("bytes_new", builder.tuple())),
             push_byte(v("fpath"), "."),
             k.m(v("fpath"), "extend", k.m(v("path"), "slice")),
             let("dir", last_is_slash(v("path"))),
@@ -630,14 +680,14 @@ def module(e, mode=APP):
             # The file owned: every way out of `serve` closes it. Out of descriptors: the peer may retry.
             let(
                 "file",
-                e.match_of(
+                builder.match_of(
                     io.open(v("fpath"), k.lof("uv", "o_rdonly"), i32(0)),
                     "f",
                     None,
-                    p("file", e.call_m0(v("f"), "move")),
-                    p(
+                    entry("file", builder.call_method_no_argument(v("f"), "move")),
+                    entry(
                         "err",
-                        e.seq(
+                        builder.sequence(
                             k.if_else(
                                 k.eq(v("f"), k.lof("uv", "e_mfile")),
                                 k.set(v("code"), i32(503)),
@@ -652,31 +702,31 @@ def module(e, mode=APP):
             let("proc", text("s_proc_fd")),
             hg.push_u64(v("proc"), k.numc(io.ex("file_fd", v("file")), "t_u64")),
             let("rl", io.realpath(v("proc"), v("rbuf"))),
-            k.if_(k.lt(v("rl"), e.n(0)), fail(404)),
-            k.if_(e.not_(k.call("within_root", v("rbuf"), io.count(v("rl")), v("root"))), fail(403)),
+            k.if_(k.lt(v("rl"), builder.number(0)), fail(404)),
+            k.if_(builder.not_(k.call("within_root", v("rbuf"), io.count(v("rl")), v("root"))), fail(403)),
             let("size", io.fstat(v("file"))),
             k.if_(
-                k.lt(v("size"), e.n(0)),
+                k.lt(v("size"), builder.number(0)),
                 k.if_(
-                    k.and_(k.eq(v("size"), k.lof("uv", "e_isdir")), e.not_(v("dir"))),
+                    k.and_(k.eq(v("size"), k.lof("uv", "e_isdir")), builder.not_(v("dir"))),
                     # a directory asked without its slash: moved to the slashed path, encoded again
-                    let("loc", lib("bytes_new", e.tup())),
+                    let("loc", lib("bytes_new", builder.tuple())),
                     k.call("encode", v("path"), v("loc")),
                     push_byte(v("loc"), "/"),
-                    let("mhl", lib("headers_new", e.tup())),
-                    push_header(v("mhl"), "s_location", e.call_m0(v("loc"), "move")),
+                    let("mhl", lib("headers_new", builder.tuple())),
+                    push_header(v("mhl"), "s_location", builder.call_method_no_argument(v("loc"), "move")),
                     *common_headers(v("mhl"), text("s_zero")),
                     *send(301, "mhl"),
                     k.brk("serve"),
                 ),
                 fail(404),
             ),
-            let("ohl", lib("headers_new", e.tup())),
+            let("ohl", lib("headers_new", builder.tuple())),
             push_header(v("ohl"), "s_content_type", content_type),
             *common_headers(v("ohl"), hg.decimal(k.numc(v("size"), "t_u64"))),
             *send(200, "ohl"),
             k.if_(
-                e.not_(v("head_only")),
+                builder.not_(v("head_only")),
                 # Chunk by chunk, two buffers: the next read runs while the previous chunk goes out.
                 let("fa", io.ex("buf_new", usize(CHUNK))),
                 let("fb", io.ex("buf_new", usize(CHUNK))),
@@ -685,70 +735,70 @@ def module(e, mode=APP):
                 let("got_b", k.num(0, "t_i64")),
                 k.loop(
                     "body",
-                    k.if_(k.le(v("got_a"), e.n(0)), k.brk("body")),
+                    k.if_(k.le(v("got_a"), builder.number(0)), k.brk("body")),
                     *half("fa", "got_a", "fb", "got_b"),
                     *half("fb", "got_b", "fa", "got_a"),
                 ),
             ),
         ),
     )
-    one_request = e.seq(
+    one_request = builder.sequence(
         let("req", awaited("request_read", v("conn"), v("dl"))),
         # this server takes no body: what the request carries is read away (its `Expect` answered by the library)
         awaited("body_discard", v("conn"), v("dl")),
-        let("head_only", lib("text_eq", e.fld(v("req"), "method"), b("head"))),
-        let("close", e.not_(lib("conn_keep_alive", v("conn")))),
+        let("head_only", lib("text_eq", builder.field(v("req"), "method"), b("head"))),
+        let("close", builder.not_(lib("conn_keep_alive", v("conn")))),
         let("code", i32(0)),
         k.if_else(
-            k.or_(v("head_only"), lib("text_eq", e.fld(v("req"), "method"), b("get"))),
-            e.seq(let("path", lib("bytes_new", e.tup())), serve),
+            k.or_(v("head_only"), lib("text_eq", builder.field(v("req"), "method"), b("get"))),
+            builder.sequence(let("path", lib("bytes_new", builder.tuple())), serve),
             k.set(v("code"), i32(405)),
         ),
-        *[k.if_(k.eq(v("code"), e.n(code)), *send_status(code)) for code in ERRORS],
+        *[k.if_(k.eq(v("code"), builder.number(code)), *send_status(code)) for code in ERRORS],
         awaited("body_end", v("conn"), v("dl")),
         k.if_(v("close"), k.brk("requests")),
     )
 
     def refused(code):
         """The statement answering a head the library refused `code` with `Connection: close`, the connection done."""
-        return e.seq(*hg.refused(let("head_only", k.b(False)), let("close", k.b(True)), *send_status(code)))
+        return builder.sequence(*hg.refused(let("head_only", k.b(False)), let("close", k.b(True)), *send_status(code)))
 
-    handler = e.seq(
+    handler = builder.sequence(
         let("rbuf", io.ex("buf_new", usize(PATH_MAX))),
         *hg.texts_let("get", "head", "index", *["ext_%d" % i for i in range(len(CONTENT_TYPES))]),
         k.loop(
             "requests",
             let("dl", k.add(now(), v("tmo"))),
-            e.mb.try_catch_finally(one_request, ("err", k.lo("error"), hg.error_arm(refused)), None),
+            builder.module_builder.try_catch_finally(one_request, ("err", k.lo("error"), hg.error_arm(refused)), None),
         ),
         # the write side shut, then what the peer still sends read away until it closes
         let("dl", k.add(now(), v("tmo"))),
-        e.mb.try_catch_finally(
-            e.seq(awaited("shutdown", v("conn"), v("dl")), awaited("drain", v("conn"), v("dl"))),
-            ("__e3", k.lo("error"), e.seq()),
+        builder.module_builder.try_catch_finally(
+            builder.sequence(awaited("shutdown", v("conn"), v("dl")), awaited("drain", v("conn"), v("dl"))),
+            ("__e3", k.lo("error"), builder.sequence()),
             None,
         ),
     )
-    tasks.coro(e, k, top, "handler", ["conn", "root", "tmo"], "handler_fn_t", handler)
+    tasks.coro(builder, k, top, "handler", ["conn", "root", "tmo"], "handler_fn_t", handler)
 
     # acceptor(listener, port, tmo): the root resolved (the working directory; a failure stops the server with status
     # 1), then a handler task per connection, each owning its connection and a copy of the root; an accept that
     # fails is reported and retried after a pause (a full descriptor table clears as connections close).
-    accepting = e.seq(
+    accepting = builder.sequence(
         # the root as an owned byte vec (`/` is the empty root: every path is below it)
-        let("root", lib("bytes_new", e.tup())),
-        k.m(v("root"), "extend", k.m(k.m(v("rbuf"), "slice"), "sub", e.tup(usize(0), io.count(v("rl"))))),
-        k.if_(k.eq(blen(v("root")), e.n(1)), k.m(v("root"), "clear")),
+        let("root", lib("bytes_new", builder.tuple())),
+        k.m(v("root"), "extend", k.m(k.m(v("rbuf"), "slice"), "sub", builder.tuple(usize(0), io.count(v("rl"))))),
+        k.if_(k.eq(blen(v("root")), builder.number(1)), k.m(v("root"), "clear")),
         let("line", text("s_listening")),
         hg.push_u64(v("line"), v("port")),
         push_byte(v("line"), "\n"),
         hg.print_("line"),
         k.loop(
             "conns",
-            let("tcp", io.ex("tcp_new", e.tup())),
+            let("tcp", io.ex("tcp_new", builder.tuple())),
             let("st", io.accept(v("listener"), v("tcp"))),
             k.if_(
-                k.lt(v("st"), e.n(0)),
+                k.lt(v("st"), builder.number(0)),
                 let("msg", text("s_accept_failed")),
                 let("es", k.lib("uv", "uv_strerror", k.wrap(v("st"), "t_i32"))),
                 io.append(v("msg"), v("es"), c("strlen", v("es"))),
@@ -758,12 +808,12 @@ def module(e, mode=APP):
                 k.cont("conns"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
-            e.mb.try_catch_finally(
+            builder.module_builder.try_catch_finally(
                 tasks.spawn(
-                    e,
+                    builder,
                     k,
                     "handler",
-                    lib("conn_new", e.call_m0(v("tcp"), "move"), usize(CAP)),
+                    lib("conn_new", builder.call_method_no_argument(v("tcp"), "move"), usize(CAP)),
                     hg.copy(v("root")),
                     v("tmo"),
                 ),
@@ -772,66 +822,68 @@ def module(e, mode=APP):
             ),
         ),
     )
-    acceptor = e.seq(
+    acceptor = builder.sequence(
         let("rbuf", io.ex("buf_new", usize(PATH_MAX))),
         let("dot", text("s_dot")),
         let("rl", io.realpath(v("dot"), v("rbuf"))),
         k.if_else(
-            k.lt(v("rl"), e.n(0)),
-            e.seq(
+            k.lt(v("rl"), builder.number(0)),
+            builder.sequence(
                 let("msg", text("s_root_failed")),
                 hg.print_("msg"),
                 k.set(k.at(k.gptr("exit_status")), i32(1)),
-                io.ex("stop", e.tup()),
+                io.ex("stop", builder.tuple()),
             ),
             accepting,
         ),
     )
-    tasks.coro(e, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
+    tasks.coro(builder, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
 
     # stopper(signum): once the signal comes, the executor stops.
-    stopper = e.seq(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", e.tup()))
-    tasks.coro(e, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
+    stopper = builder.sequence(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", builder.tuple()))
+    tasks.coro(builder, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
 
     body = tasks.main_body(
-        e,
+        builder,
         k,
         hg.sigpipe_ignored(),
         *hg.env_u64("port", DEFAULT_PORT, 1, PORT_MAX, "s_port_bad"),
         *hg.env_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
-        let("listener", io.ex("tcp_new", e.tup())),
+        let("listener", io.ex("tcp_new", builder.tuple())),
         let("any", text("s_any")),
         let("r", io.ex("tcp_listen", v("listener"), v("any"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
         k.if_(
-            k.lt(v("r"), e.n(0)),
+            k.lt(v("r"), builder.number(0)),
             c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
-            e.mb.return_to("main", i32(1)),
+            builder.module_builder.return_to("main", i32(1)),
         ),
-        tasks.spawn(e, k, "ticker", u64(TICK_MS)),
-        tasks.spawn(e, k, "acceptor", e.call_m0(v("listener"), "move"), v("port"), v("tmo")),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
-        let("ran", io.ex("run", e.tup())),
+        tasks.spawn(builder, k, "ticker", u64(TICK_MS)),
+        tasks.spawn(
+            builder, k, "acceptor", builder.call_method_no_argument(v("listener"), "move"), v("port"), v("tmo")
+        ),
+        tasks.spawn(builder, k, "stopper", k.lof("uv", "sig_term")),
+        tasks.spawn(builder, k, "stopper", k.lof("uv", "sig_int")),
+        let("ran", io.ex("run", builder.tuple())),
         # a task that stopped the executor over a failure set the status
-        e.mb.return_to(
+        builder.module_builder.return_to(
             "main",
-            k.if_else(k.ne(k.at(k.gptr("exit_status")), e.n(0)), k.at(k.gptr("exit_status")), v("ran")),
+            k.if_else(k.ne(k.at(k.gptr("exit_status")), builder.number(0)), k.at(k.gptr("exit_status")), v("ran")),
         ),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    entry("mod", v("ll")),
+                    entry("params", builder.tuple()),
+                    entry("ty", v("main_fn_t")),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), v("ll")))
     return top

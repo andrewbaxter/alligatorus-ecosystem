@@ -11,8 +11,8 @@ message text (the error's code, node and offset are compared instead)."""
 
 import zlib
 
-from ..eco_mb import p
-from ..target_mb import body, ret_m
+from ..eco_mb import entry
+from ..target_mb import body, return_method
 from . import (
     iby_fns,
     iby_mirror,
@@ -30,146 +30,178 @@ from .iby_mirror import Rec, Var
 QUAL = "inarybay_formats_test"
 
 
-def _ub(e, n):
-    return e.mb.as_(e.n(n), e.mb.builtin("types", "ubyte"))
+def _ub(builder, n):
+    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ubyte"))
 
 
-def functions(e):
-    f = Fns(e, QUAL)
-    ub = e.mb.builtin("types", "ubyte")
-    s = e.fld(e.v("arg"), "inputs")
-    v = e.fld(e.v("arg"), "value")
+def functions(builder):
+    f = Fns(builder, QUAL)
+    ub = builder.module_builder.builtin("types", "ubyte")
+    s = builder.field(builder.use("arg"), "inputs")
+    v = builder.field(builder.use("arg"), "value")
     # tcp / ipv4: the options length from the header length in 32-bit words, and back
     f.func(
         "tcp_opts_len_read",
-        [p("inputs", ub), p("context", e.tup())],
+        [entry("inputs", ub), entry("context", builder.tuple())],
         ub,
         body(
-            e,
-            e.if_only(e.mb.operator_lt(s, _ub(e, 5)), f.throw("header length below the minimum header size")),
-            ret_m(e, e.mb.operator_sub(e.mb.operator_mul(s, _ub(e, 4)), _ub(e, 20))),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_lt(s, _ub(builder, 5)),
+                f.throw("header length below the minimum header size"),
+            ),
+            return_method(
+                builder,
+                builder.module_builder.operator_sub(
+                    builder.module_builder.operator_mul(s, _ub(builder, 4)), _ub(builder, 20)
+                ),
+            ),
         ),
     )
     f.func(
         "tcp_opts_len_write",
-        [p("value", ub), p("context", e.tup())],
+        [entry("value", ub), entry("context", builder.tuple())],
         ub,
         body(
-            e,
-            e.if_only(
-                e.if_else(
-                    e.not_(e.eq(e.mb.operator_mod(v, _ub(e, 4)), _ub(e, 0))),
-                    e.mb.as_(e.b(True), e.mb.types_bool()),
-                    e.mb.operator_gt(v, _ub(e, 40)),
+            builder,
+            builder.if_only(
+                builder.if_else(
+                    builder.not_(
+                        builder.equal(builder.module_builder.operator_mod(v, _ub(builder, 4)), _ub(builder, 0))
+                    ),
+                    builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()),
+                    builder.module_builder.operator_gt(v, _ub(builder, 40)),
                 ),
                 f.throw("options must be a multiple of 4 bytes, at most 40"),
             ),
-            ret_m(e, e.mb.operator_div(e.mb.operator_add(v, _ub(e, 20)), _ub(e, 4))),
+            return_method(
+                builder,
+                builder.module_builder.operator_div(
+                    builder.module_builder.operator_add(v, _ub(builder, 20)), _ub(builder, 4)
+                ),
+            ),
         ),
     )
-    _formats_functions(e, f)
+    _formats_functions(builder, f)
     return f
 
 
-def _t(e, name):
-    return e.mb.builtin("types", name)
+def _t(builder, name):
+    return builder.module_builder.builtin("types", name)
 
 
-def _formats_functions(e, f):
+def _formats_functions(builder, f):
     """The custom code of the schemas after ipv4."""
-    ub, ulong, ushort, uint = _t(e, "ubyte"), _t(e, "ulong"), _t(e, "ushort"), _t(e, "uint")
-    lng = e.mb.types_long()
-    bytes_t = e.list_type(ub)
-    true = e.mb.as_(e.b(True), e.mb.types_bool())
-    false = e.mb.as_(e.b(False), e.mb.types_bool())
-    s = e.fld(e.v("arg"), "inputs")
-    v = e.fld(e.v("arg"), "value")
-    cx = e.fld(e.v("arg"), "context")
-    L = Lib(e, QUAL, "inarybay_formats_test")
+    ub, ulong, ushort, uint = _t(builder, "ubyte"), _t(builder, "ulong"), _t(builder, "ushort"), _t(builder, "uint")
+    lng = builder.module_builder.types_long()
+    bytes_t = builder.list_type(ub)
+    true = builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
+    false = builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool())
+    s = builder.field(builder.use("arg"), "inputs")
+    v = builder.field(builder.use("arg"), "value")
+    cx = builder.field(builder.use("arg"), "context")
+    L = Lib(builder, QUAL, "inarybay_formats_test")
 
     def n(x, t_):
-        return e.mb.as_(e.n(x), t_)
+        return builder.module_builder.as_(builder.number(x), t_)
 
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
     f.func(
         "ws_u16_widen_read",
-        [p("inputs", ushort), p("context", e.tup())],
+        [entry("inputs", ushort), entry("context", builder.tuple())],
         ulong,
-        e.seq(e.ret(e.call_m(s, "wrap", ulong))),
+        builder.sequence(builder.return_(builder.call_method(s, "wrap", ulong))),
     )
     f.func(
         "ws_u16_widen_write",
-        [p("value", ulong), p("context", e.tup())],
+        [entry("value", ulong), entry("context", builder.tuple())],
         ushort,
         body(
-            e,
-            e.if_only(e.mb.operator_gt(v, n(0xFFFF, ulong)), f.throw("payload too long for 16 bit length")),
-            ret_m(e, e.call_m(v, "wrap", ushort)),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_gt(v, n(0xFFFF, ulong)), f.throw("payload too long for 16 bit length")
+            ),
+            return_method(builder, builder.call_method(v, "wrap", ushort)),
         ),
     )
     f.func(
-        "ws_small_widen_read", [p("inputs", ub), p("context", e.tup())], ulong, e.seq(e.ret(e.call_m(s, "wrap", ulong)))
+        "ws_small_widen_read",
+        [entry("inputs", ub), entry("context", builder.tuple())],
+        ulong,
+        builder.sequence(builder.return_(builder.call_method(s, "wrap", ulong))),
     )
     f.func(
         "ws_small_widen_write",
-        [p("value", ulong), p("context", e.tup())],
+        [entry("value", ulong), entry("context", builder.tuple())],
         ub,
         body(
-            e,
-            e.if_only(e.mb.operator_ge(v, n(126, ulong)), f.throw("payload too long for 7 bit length")),
-            ret_m(e, e.call_m(v, "wrap", ub)),
+            builder,
+            builder.if_only(
+                builder.module_builder.operator_ge(v, n(126, ulong)), f.throw("payload too long for 7 bit length")
+            ),
+            return_method(builder, builder.call_method(v, "wrap", ub)),
         ),
     )
     # png_crc: the crate's crc32 (crate_tests/src/lib.rs), checked when reading, computed when writing
-    c = e.v("__c")
+    c = builder.use("__c")
     f.plain(
         "crc32",
         bytes_t,
         uint,
-        e.seq(
-            e.let("__c", n(0xFFFFFFFF, lng)),
-            e.foreach(
-                e.v("arg"),
+        builder.sequence(
+            builder.let("__c", n(0xFFFFFFFF, lng)),
+            builder.foreach(
+                builder.use("arg"),
                 "__b",
-                e.seq(
-                    e.mb.set(c, e.mb.operator_xor(c, e.call_m(e.v("__b"), "wrap", lng))),
+                builder.sequence(
+                    builder.module_builder.set(
+                        c, builder.module_builder.operator_xor(c, builder.call_method(builder.use("__b"), "wrap", lng))
+                    ),
                     L.for_range(
                         "__k",
                         "__i",
-                        e.int_of(8),
-                        e.mb.set(
+                        builder.int_of(8),
+                        builder.module_builder.set(
                             c,
-                            e.if_else(
-                                e.eq(e.mb.operator_and(c, n(1, lng)), n(0, lng)),
-                                e.mb.operator_ushr(c, n(1, lng)),
-                                e.mb.operator_xor(e.mb.operator_ushr(c, n(1, lng)), n(0xEDB88320, lng)),
+                            builder.if_else(
+                                builder.equal(builder.module_builder.operator_and(c, n(1, lng)), n(0, lng)),
+                                builder.module_builder.operator_ushr(c, n(1, lng)),
+                                builder.module_builder.operator_xor(
+                                    builder.module_builder.operator_ushr(c, n(1, lng)), n(0xEDB88320, lng)
+                                ),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.call_m(e.mb.operator_xor(c, n(0xFFFFFFFF, lng)), "wrap", uint)),
+            builder.return_(
+                builder.call_method(builder.module_builder.operator_xor(c, n(0xFFFFFFFF, lng)), "wrap", uint)
+            ),
         ),
     )
     f.func(
         "png_crc_check",
-        [p("inputs", uint), p("context", bytes_t)],
+        [entry("inputs", uint), entry("context", bytes_t)],
         None,
-        e.if_only(e.not_(e.eq(s, f.call("crc32", cx))), f.throw("crc mismatch")),
+        builder.if_only(builder.not_(builder.equal(s, f.call("crc32", cx))), f.throw("crc mismatch")),
     )
-    f.func("png_crc_compute", [p("context", bytes_t)], uint, e.seq(e.ret(f.call("crc32", cx))))
+    f.func("png_crc_compute", [entry("context", bytes_t)], uint, builder.sequence(builder.return_(f.call("crc32", cx))))
     # labels: the array ends with the End label
-    label_t = e.call_m(e.v("g_labels"), "type", e.v("labels_h_Label"))
+    label_t = builder.call_method(builder.use("g_labels"), "type", builder.use("labels_h_Label"))
     f.late_func(
         "labels",
         "labels_is_end",
-        [p("context", label_t)],
-        e.mb.types_bool(),
-        e.seq(e.ret(e.mb.match_of(cx, e.s("__lb"), [(e.s("End"), true)], false))),
+        [entry("context", label_t)],
+        builder.module_builder.types_bool(),
+        builder.sequence(
+            builder.return_(
+                builder.module_builder.match_of(cx, builder.string("__lb"), [(builder.string("End"), true)], false)
+            )
+        ),
     )
     # trailer, sized_at: constant positions
     for name, value in [("trailer_footer_dist", 5), ("trailer_section_dist", 3), ("sized_at_first_pos", 0)]:
-        f.func(name, [p("context", e.tup())], ulong, e.seq(e.ret(n(value, ulong))))
+        f.func(name, [entry("context", builder.tuple())], ulong, builder.sequence(builder.return_(n(value, ulong))))
 
 
 MQTT_CONNECT = bytes([0x10, 0x12, 0x00, 0x04, *b"MQTT", 0x04, 0x02, 0x00, 0x3C, 0x00, 0x06, *b"client"])
@@ -250,11 +282,11 @@ def _connect(client_id):
     )
 
 
-def cases(e, k, mirrors):
+def cases(builder, k, mirrors):
     out = []
 
     def case(schema, label):
-        c = Case(e, k, mirrors[schema], label)
+        c = Case(builder, k, mirrors[schema], label)
         out.append(c)
         return c
 
@@ -736,50 +768,58 @@ def _cases_more(case):
     c.bytes_equal("again", _bench_bytes())
 
 
-def setup(e, fns):
+def setup(builder, fns):
     """`inarybay_dynamic_test.setup` with functions over a schema's model types (`Fns.late_func`): every function is
     declared first, a schema's late functions are implemented between its model (and graph) and its schema, the
     set is finished after the last schema and before the codecs are built. Yields (statements, mirrors)."""
     blk = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)),
-        e.let("ib", e.import_local("ib", inarybay.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
-        e.let("d", e.define()),
-        e.option_type_let(),
+        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("d", builder.define()),
+        builder.option_type_let(),
         *fns.decls,
         *fns.stmts,
     ]
     mirrors = {}
     for name, build in inarybay_formats.CASES.items():
-        m = iby_mirror.Mirror(e, name, fns.names)
+        m = iby_mirror.Mirror(builder, name, fns.names)
         head, schema = iby_mirror.run_parts(m, build)
         blk += head
-        blk.append(e.let("g_" + name, e.call(e.fld(e.v("tmd"), "build"), e.v(name + "_m"))))
+        blk.append(
+            builder.let("g_" + name, builder.call(builder.field(builder.use("tmd"), "build"), builder.use(name + "_m")))
+        )
         blk += fns.late.get(name, [])
         blk += schema
         mirrors[name] = m
-    blk.append(e.finish(e.v("d")))
+    blk.append(builder.finish(builder.use("d")))
     exports = []
     for name, m in mirrors.items():
         blk.append(
-            e.let(
+            builder.let(
                 "c_" + name,
-                e.call(e.fld(e.v("ibd"), "build"), e.rec(p("schema", e.v(name + "_s")), p("graph", e.v("g_" + name)))),
+                builder.call(
+                    builder.field(builder.use("ibd"), "build"),
+                    builder.record(entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))),
+                ),
             )
         )
-        exports += [p("c_" + name, e.v("c_" + name)), p("g_" + name, e.v("g_" + name))] + iby_mirror.exports(m)
-    blk.append(e.ret(e.rec(*exports)))
+        exports += [
+            entry("c_" + name, builder.use("c_" + name)),
+            entry("g_" + name, builder.use("g_" + name)),
+        ] + iby_mirror.exports(m)
+    blk.append(builder.return_(builder.record(*exports)))
     return blk, mirrors
 
 
-def module(e):
-    return iby_fns.test_module(e, functions(e), setup, cases)
+def module(builder):
+    return iby_fns.test_module(builder, functions(builder), setup, cases)
 
 
-def expected_text(e):
+def expected_text(builder):
     """The expected log: the lines the crate's assertions call for."""
-    return iby_fns.expected_log(e, functions(e), setup, cases)
+    return iby_fns.expected_log(builder, functions(builder), setup, cases)
 
 
 def _websocket_cases(case):

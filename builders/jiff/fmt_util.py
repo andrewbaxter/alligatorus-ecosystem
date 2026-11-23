@@ -178,7 +178,7 @@ def _offset_field(out, bound_lo, bound_hi, variant):
         bound_lo,
         bound_hi,
         f"fail {variant}(fmt_offset_field_error::end_of_input);",
-        lambda e: f"fail {variant}(fmt_offset_field_error::parse({e}));",
+        lambda builder: f"fail {variant}(fmt_offset_field_error::parse({builder}));",
     )
 
 

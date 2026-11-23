@@ -16,62 +16,62 @@ for exhaustiveness.
 
 from .. import target_mb as tm
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
     TargetLlvm,
-    a,
-    acc,
-    and_b,
-    asp_id,
-    asp_iface,
-    bim,
+    argument,
+    aspect_call,
+    and_bool,
+    aspect_id,
+    aspect_interface,
+    interface_call,
     body,
-    bool_t,
+    bool_type,
     callable_type,
     cast_value,
     code_none,
-    code_seq,
-    const_arg,
+    code_sequence,
+    const_argument,
     const_eval_in,
-    const_fn,
+    const_function,
     const_result,
     count_let,
     count_loop,
-    cv_of,
-    cve_code,
-    cve_t,
-    cve_type,
-    cve_value,
-    def_empty_binding,
-    def_iface,
-    def_obj,
-    err_cve,
+    code_value_of,
+    code_value_code,
+    code_value_type,
+    code_value_value_type,
+    code_value_value,
+    define_empty_binding,
+    define_interface,
+    define_object,
+    error_code_value,
     fresh_unique,
     graft,
-    has,
-    in_,
-    int_t,
+    has_aspect,
+    inner_field,
+    int_type,
     is_const,
     is_equal,
     loc,
-    lookup_v,
-    lower_wrap,
-    lv,
-    mk,
-    ok_cve,
-    op_id,
-    or_b,
+    aspect_of_type,
+    lower_wrapper,
+    lower_use,
+    construct,
+    ok_code_value,
+    operator_id,
+    or_bool,
     outer,
-    ret_m,
+    return_method,
     retag_values,
     self_type,
-    t,
-    ty,
-    ty_desc,
+    object_type,
+    eval_type,
+    type_description,
     type_aspect,
-    unique_t,
-    unwrap_cve_m,
-    unwrap_m,
+    unique_type,
+    unwrap_code_value_method,
+    unwrap_method,
     wrapper_data,
     xx,
 )
@@ -82,44 +82,55 @@ FILE = "enum-llvm.atz"
 # What an enumeration type carries: its identity, the variant names, i32 (its representation) and the target's unit
 # (every variant's payload type).
 FIELDS = [
-    ("id", unique_t),
-    ("names", lambda e: e.list_type(e.mb.types_constkey())),
-    ("i32", ty),
-    ("unit", ty),
+    ("id", unique_type),
+    ("names", lambda builder: builder.list_type(builder.module_builder.types_constkey())),
+    ("i32", eval_type),
+    ("unit", eval_type),
 ]
 
 
-def _staged(e, expr):
-    return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
+def _staged(builder, expr):
+    return unwrap_code_value_method(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)))
 
 
-def _as_i32(e, cv):
+def _as_i32(builder, cv):
     """The enumeration value `cv` viewed as its i32."""
-    return retag_values(e, cv, in_(e, "i32"))
+    return retag_values(builder, cv, inner_field(builder, "i32"))
 
 
-def _index_const(e, index_expr):
+def _index_const(builder, index_expr):
     """The i32 constant `index_expr` (a host int) in target code."""
-    return _staged(e, e.mb.as_(e.lower(index_expr), e.lower(in_(e, "i32"))))
+    return _staged(
+        builder, builder.module_builder.as_(builder.lower(index_expr), builder.lower(inner_field(builder, "i32")))
+    )
 
 
-def _unit_value(e):
-    return cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "unit")))
+def _unit_value(builder):
+    return code_value_of(
+        builder,
+        code_none(builder, loc(builder)),
+        builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "unit")),
+    )
 
 
-def _callable(e, x, obj, desc, fields, same, stmts):
+def _callable(builder, x, obj, desc, fields, same, stmts):
     """An enumeration's callable object type `obj` over `fields`: described by `desc` after the enumeration's, equal
     to another over the same `et` when `same(other)` holds; its call runs `stmts`, which end in `_call_result`.
     """
     callable_type(
-        e,
+        builder,
         x,
         obj,
-        e.cat(ty_desc(e, in_(e, "et")), e.s("." + desc)),
+        builder.concatenate(type_description(builder, inner_field(builder, "et")), builder.string("." + desc)),
         fields,
-        lambda other: and_b(
-            e,
-            is_equal(e, xx(e), in_(e, "et"), acc(e, xx(e), other, obj + "_m", "et")),
+        lambda other: and_bool(
+            builder,
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "et"),
+                aspect_call(builder, xx(builder), other, obj + "_m", "et"),
+            ),
             same(other),
         ),
         "eebinding",
@@ -127,103 +138,127 @@ def _callable(e, x, obj, desc, fields, same, stmts):
     )
 
 
-def _call_result(e, cv):
+def _call_result(builder, cv):
     """Ends a callable's call: the code value `cv` after the callee's own code."""
-    return e.ret(
-        ok_cve(
-            e,
-            cv_of(
-                e,
-                unwrap_m(
-                    e,
-                    code_seq(e, cve_code(e, a(e, "function")), cve_code(e, cv)),
-                    e.mb.types_cve(),
+    return builder.return_(
+        ok_code_value(
+            builder,
+            code_value_of(
+                builder,
+                unwrap_method(
+                    builder,
+                    code_sequence(
+                        builder, code_value_code(builder, argument(builder, "function")), code_value_code(builder, cv)
+                    ),
+                    builder.module_builder.types_cve(),
                 ),
-                cve_value(e, cv),
+                code_value_value(builder, cv),
             ),
         )
     )
 
 
-def _ctor(e, x):
+def _ctor(builder, x):
     """`ec{index, et}`: a variant's constructor, the callable whose call `red(())` yields the variant's constant;
     `eo{et, i32}`: the adopter, whose call views a runtime i32 as the enumeration (the library's own: nothing else
     converts a runtime integer into it); `eof{et, i32, count, some, none, adopt}`: `of_index`, whose call yields the
     option of the variant at a runtime index (`adopt` the adopter, `some`/`none` the option's constructors).
     """
-    def_empty_binding(e, x, "eebinding", "enumeration constant binding")
+    define_empty_binding(builder, x, "eebinding", "enumeration constant binding")
     _callable(
-        e,
+        builder,
         x,
         "ec",
         "constant",
-        [p("index", e.mb.types_int()), p("et", ty(e))],
-        lambda other: e.eq(in_(e, "index"), acc(e, xx(e), other, "ec_m", "index")),
+        [entry("index", builder.module_builder.types_int()), entry("et", eval_type(builder))],
+        lambda other: builder.equal(
+            inner_field(builder, "index"), aspect_call(builder, xx(builder), other, "ec_m", "index")
+        ),
         [
-            e.let(
+            builder.let(
                 "c",
-                unwrap_cve_m(
-                    e,
-                    cast_value(e, xx(e), loc(e), in_(e, "et"), _host_int(e, in_(e, "index"))),
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        inner_field(builder, "et"),
+                        _host_int(builder, inner_field(builder, "index")),
+                    ),
                 ),
             ),
-            _call_result(e, e.v("c")),
+            _call_result(builder, builder.use("c")),
         ],
     )
     _callable(
-        e,
+        builder,
         x,
         "eo",
         "adopt",
-        [p("et", ty(e)), p("i32", ty(e))],
-        lambda other: e.mb.as_(e.b(True), bool_t(e)),
+        [entry("et", eval_type(builder)), entry("i32", eval_type(builder))],
+        lambda other: builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
         [
-            e.let(
+            builder.let(
                 "c",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))),
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(
+                        builder, xx(builder), loc(builder), inner_field(builder, "i32"), argument(builder, "argument")
+                    ),
+                ),
             ),
-            e.let("r", retag_values(e, e.v("c"), in_(e, "et"))),
-            _call_result(e, e.v("r")),
+            builder.let("r", retag_values(builder, builder.use("c"), inner_field(builder, "et"))),
+            _call_result(builder, builder.use("r")),
         ],
     )
     _callable(
-        e,
+        builder,
         x,
         "eof",
         "of_index",
         [
-            p("et", ty(e)),
-            p("i32", ty(e)),
-            p("count", e.mb.types_int()),
-            p("some", e.mb.eval_value()),
-            p("none", e.mb.eval_value()),
-            p("adopt", e.mb.eval_value()),
+            entry("et", eval_type(builder)),
+            entry("i32", eval_type(builder)),
+            entry("count", builder.module_builder.types_int()),
+            entry("some", builder.module_builder.eval_value()),
+            entry("none", builder.module_builder.eval_value()),
+            entry("adopt", builder.module_builder.eval_value()),
         ],
-        lambda other: e.mb.as_(e.b(True), bool_t(e)),
+        lambda other: builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
         [
-            e.let(
+            builder.let(
                 "icv",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))),
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(
+                        builder, xx(builder), loc(builder), inner_field(builder, "i32"), argument(builder, "argument")
+                    ),
+                ),
             ),
-            e.let(
+            builder.let(
                 "r",
                 _staged(
-                    e,
-                    e.mb.labeled(
+                    builder,
+                    builder.module_builder.labeled(
                         "c",
-                        e.seq(
-                            e.let("__i", graft(e, e.v("icv"))),
-                            e.mb.return_to(
+                        builder.sequence(
+                            builder.let("__i", graft(builder, builder.use("icv"))),
+                            builder.module_builder.return_to(
                                 "c",
-                                e.if_else(
-                                    e.mb.operator_lt(e.v("__i"), e.n(0)),
-                                    e.call(e.lower(in_(e, "none")), e.tup()),
-                                    e.if_else(
-                                        e.mb.operator_ge(e.v("__i"), e.lower(in_(e, "count"))),
-                                        e.call(e.lower(in_(e, "none")), e.tup()),
-                                        e.call(
-                                            e.lower(in_(e, "some")),
-                                            e.call(e.lower(in_(e, "adopt")), e.v("__i")),
+                                builder.if_else(
+                                    builder.module_builder.operator_lt(builder.use("__i"), builder.number(0)),
+                                    builder.call(builder.lower(inner_field(builder, "none")), builder.tuple()),
+                                    builder.if_else(
+                                        builder.module_builder.operator_ge(
+                                            builder.use("__i"), builder.lower(inner_field(builder, "count"))
+                                        ),
+                                        builder.call(builder.lower(inner_field(builder, "none")), builder.tuple()),
+                                        builder.call(
+                                            builder.lower(inner_field(builder, "some")),
+                                            builder.call(
+                                                builder.lower(inner_field(builder, "adopt")), builder.use("__i")
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -232,127 +267,157 @@ def _ctor(e, x):
                     ),
                 ),
             ),
-            _call_result(e, e.v("r")),
+            _call_result(builder, builder.use("r")),
         ],
     )
 
 
-def _host_int(e, n):
+def _host_int(builder, n):
     """The host integer `n` as a code value (a constant: it casts to the enumeration in the caller's context)."""
-    return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(n))))
+    return unwrap_code_value_method(
+        builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(n)))
+    )
 
 
-def _delegated(e, key):
+def _delegated(builder, key):
     """Whether the aspect `key` is one an enumeration takes from its i32."""
-    ids = [e.lower(e.fld(e.v("lib"), "type_id")), e.lower(e.fld(e.v("lib"), "int_id"))]
-    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
-    ids += [asp_id(e, n) for n in ["initial_bind", "bind", "reference"]] + [
-        op_id(e, "eq"),
-        op_id(e, "ne"),
+    ids = [
+        builder.lower(builder.field(builder.use("lib"), "type_id")),
+        builder.lower(builder.field(builder.use("lib"), "int_id")),
     ]
-    test = e.eq(key, ids[0])
+    ids += [
+        builder.lower(builder.field(builder.use("values"), n))
+        for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
+    ]
+    ids += [aspect_id(builder, n) for n in ["initial_bind", "bind", "reference"]] + [
+        operator_id(builder, "eq"),
+        operator_id(builder, "ne"),
+    ]
+    test = builder.equal(key, ids[0])
     for i in ids[1:]:
-        test = or_b(e, test, e.eq(key, i))
+        test = or_bool(builder, test, builder.equal(key, i))
     return test
 
 
-def _objs(e, x):
-    _ctor(e, x)
-    fields = [p(f, ft(e)) for f, ft in FIELDS]
-    def_iface(e, x, "et_m", *fields)
-    def_obj(e, x, "et", "enumeration type", e.rec(*fields))
-    x.append(e.impl_interface(e.v("et"), t(e, "et_m"), *[p(f, in_(e, f)) for f, _ in FIELDS]))
+def _objs(builder, x):
+    _ctor(builder, x)
+    fields = [entry(f, ft(builder)) for f, ft in FIELDS]
+    define_interface(builder, x, "et_m", *fields)
+    define_object(builder, x, "et", "enumeration type", builder.record(*fields))
+    x.append(
+        builder.implement_interface(
+            builder.use("et"), object_type(builder, "et_m"), *[entry(f, inner_field(builder, f)) for f, _ in FIELDS]
+        )
+    )
     # ---- the type: an i32's aspects, except that it is read with `match`, its constants are its fields and
     # nothing but itself converts into it ----
     self_type(
-        e,
+        builder,
         x,
         "et",
-        e.cat(e.s("enum("), tm.keys_joined(e, in_(e, "names"), "|"), e.s(")")),
-        e.mb.if_of(
+        builder.concatenate(
+            builder.string("enum("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
+        ),
+        builder.module_builder.if_of(
             [
                 (
-                    e.eq(a(e, "key"), asp_id(e, "union")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), aspect_id(builder, "union")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), asp_id(e, "field")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), aspect_id(builder, "field")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), asp_id(e, "set")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), aspect_id(builder, "set")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), lv(e, "et_m_id")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "et_m_id")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
             ],
             # the integer's aspects an enumeration keeps: its target type, storage, identity, size and alignment,
             # hashing and equality; never its arithmetic, ordering or bit operations
-            e.if_else(
-                _delegated(e, a(e, "key")),
-                type_aspect(e, xx(e), in_(e, "i32"), a(e, "key")),
-                e.opt_none(e.mb.types_aspect()),
+            builder.if_else(
+                _delegated(builder, argument(builder, "key")),
+                type_aspect(builder, xx(builder), inner_field(builder, "i32"), argument(builder, "key")),
+                builder.option_none(builder.module_builder.types_aspect()),
             ),
         ),
         body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    is_const(e, xx(e), a(e, "source_type")),
+            builder,
+            builder.return_(
+                or_bool(
+                    builder,
+                    is_equal(builder, xx(builder), outer(builder), argument(builder, "source_type")),
+                    is_const(builder, xx(builder), argument(builder, "source_type")),
                 )
             ),
         ),
         body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            e.let(
+            builder.let(
                 "index",
-                e.call(
-                    e.eval_builtin("const_numeric_to_double"),
-                    e.rec(p("xx", xx(e)), p("value", cve_value(e, a(e, "cv")))),
-                ),
-            ),
-            e.let("ii", e.call_m(e.v("index"), "trunc", int_t(e))),
-            count_let(e, "n"),
-            count_loop(e, "n", in_(e, "names")),
-            e.if_only(
-                or_b(
-                    e,
-                    e.not_(e.eq(e.mb.as_(e.v("ii"), e.types_double()), e.v("index"))),
-                    or_b(
-                        e,
-                        e.mb.operator_lt(e.v("ii"), e.int_of(0)),
-                        e.not_(e.mb.operator_lt(e.v("ii"), e.fld(e.v("n"), "v"))),
+                builder.call(
+                    builder.eval_builtin("const_numeric_to_double"),
+                    builder.record(
+                        entry("xx", xx(builder)), entry("value", code_value_value(builder, argument(builder, "cv")))
                     ),
                 ),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "enum: the index is out of the enumeration's range"),
+            ),
+            builder.let("ii", builder.call_method(builder.use("index"), "trunc", int_type(builder))),
+            count_let(builder, "n"),
+            count_loop(builder, "n", inner_field(builder, "names")),
+            builder.if_only(
+                or_bool(
+                    builder,
+                    builder.not_(
+                        builder.equal(
+                            builder.module_builder.as_(builder.use("ii"), builder.types_double()), builder.use("index")
+                        )
+                    ),
+                    or_bool(
+                        builder,
+                        builder.module_builder.operator_lt(builder.use("ii"), builder.int_of(0)),
+                        builder.not_(
+                            builder.module_builder.operator_lt(builder.use("ii"), builder.field(builder.use("n"), "v"))
+                        ),
+                    ),
+                ),
+                return_method(
+                    builder,
+                    error_code_value(builder, loc(builder), "enum: the index is out of the enumeration's range"),
                 ),
             ),
-            e.let(
+            builder.let(
                 "iv",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "cv"))),
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(
+                        builder, xx(builder), loc(builder), inner_field(builder, "i32"), argument(builder, "cv")
+                    ),
+                ),
             ),
-            e.ret(ok_cve(e, retag_values(e, e.v("iv"), outer(e)))),
+            builder.return_(ok_code_value(builder, retag_values(builder, builder.use("iv"), outer(builder)))),
         ),
         # an enumeration value converts to its i32 (its index), and to nothing else
-        is_equal(e, xx(e), in_(e, "i32"), a(e, "dest_type")),
-        body(e, e.ret(ok_cve(e, _as_i32(e, a(e, "cv"))))),
+        is_equal(builder, xx(builder), inner_field(builder, "i32"), argument(builder, "dest_type")),
+        body(builder, builder.return_(ok_code_value(builder, _as_i32(builder, argument(builder, "cv"))))),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "et_m"),
-                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "et_m", "id")),
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "et_m"),
+                    builder.equal(
+                        inner_field(builder, "id"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "et_m", "id"),
+                    ),
                 )
             ),
         ),
@@ -360,28 +425,36 @@ def _objs(e, x):
     # Assignment: the value converted to the enumeration (a variant, or a constant index; never a runtime integer),
     # then the i32's store of it. A delegated `set` would let the i32's conversion take any integer.
     x.append(
-        e.impl_interface(
-            e.v("et"),
-            e.mb.eval_aspect_set(),
-            p(
+        builder.implement_interface(
+            builder.use("et"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
                 body(
-                    e,
-                    e.let(
+                    builder,
+                    builder.let(
                         "ev",
-                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value"))),
+                        unwrap_code_value_method(
+                            builder,
+                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
+                        ),
                     ),
-                    e.ret(
-                        bim(
-                            e,
-                            e.mb.eval_aspect_set(),
+                    builder.return_(
+                        interface_call(
+                            builder,
+                            builder.module_builder.eval_aspect_set(),
                             "set",
-                            lookup_v(e, xx(e), in_(e, "i32"), e.mb.eval_aspect_set()),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("target", a(e, "target")),
-                                p("value", _as_i32(e, e.v("ev"))),
+                            aspect_of_type(
+                                builder,
+                                xx(builder),
+                                inner_field(builder, "i32"),
+                                builder.module_builder.eval_aspect_set(),
+                            ),
+                            builder.record(
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("target", argument(builder, "target")),
+                                entry("value", _as_i32(builder, builder.use("ev"))),
                             ),
                         )
                     ),
@@ -391,45 +464,47 @@ def _objs(e, x):
     )
     # `match`: variant `i` holds when the index is `i`; every payload is the unit.
     x.append(
-        e.impl_interface(
-            e.v("et"),
-            e.eval_builtin("aspect_union"),
-            p(
+        builder.implement_interface(
+            builder.use("et"),
+            builder.eval_builtin("aspect_union"),
+            entry(
                 "variants",
-                e.seq(
-                    e.let("vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))),
-                    e.foreach(
-                        in_(e, "names"),
+                builder.sequence(
+                    builder.let(
+                        "vs", builder.list_new(builder.module_builder.builtin("types", "aspect_union_variant"))
+                    ),
+                    builder.foreach(
+                        inner_field(builder, "names"),
                         "n",
-                        e.push(
-                            e.v("vs"),
-                            e.call(
-                                e.eval_builtin("aspect_union_variant"),
-                                e.rec(
-                                    p("key", e.v("n")),
-                                    p("type", in_(e, "unit")),
+                        builder.push(
+                            builder.use("vs"),
+                            builder.call(
+                                builder.eval_builtin("aspect_union_variant"),
+                                builder.record(
+                                    entry("key", builder.use("n")),
+                                    entry("type", inner_field(builder, "unit")),
                                 ),
                             ),
                         ),
                     ),
-                    e.ret(e.v("vs")),
+                    builder.return_(builder.use("vs")),
                 ),
             ),
-            p(
+            entry(
                 "test",
                 body(
-                    e,
-                    e.let("v", _as_i32(e, a(e, "base"))),
-                    e.ret(
-                        e.eresult_ok(
-                            cve_t(e),
+                    builder,
+                    builder.let("v", _as_i32(builder, argument(builder, "base"))),
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_value_type(builder),
                             _staged(
-                                e,
-                                e.eq(
-                                    graft(e, e.v("v")),
-                                    e.mb.as_(
-                                        e.lower(a(e, "variant_index")),
-                                        e.lower(in_(e, "i32")),
+                                builder,
+                                builder.equal(
+                                    graft(builder, builder.use("v")),
+                                    builder.module_builder.as_(
+                                        builder.lower(argument(builder, "variant_index")),
+                                        builder.lower(inner_field(builder, "i32")),
                                     ),
                                 ),
                             ),
@@ -437,134 +512,163 @@ def _objs(e, x):
                     ),
                 ),
             ),
-            p("extract", body(e, e.ret(e.eresult_ok(cve_t(e), _unit_value(e))))),
+            entry(
+                "extract",
+                body(builder, builder.return_(builder.eresult_ok(code_value_type(builder), _unit_value(builder)))),
+            ),
         )
     )
     # The constants: `color.red` is the index of `red` as the enumeration.
     x.append(
-        e.impl_interface(
-            e.v("et"),
-            asp_iface(e, "field"),
-            p(
+        builder.implement_interface(
+            builder.use("et"),
+            aspect_interface(builder, "field"),
+            entry(
                 "field",
                 body(
-                    e,
-                    e.let("vi", tm.member_index(e, in_(e, "names"), a(e, "key"))),
-                    e.if_only(
-                        e.not_(e.eq(e.v("vi"), e.int_of(-1))),
-                        ret_m(e, ok_cve(e, retag_values(e, _index_const(e, e.v("vi")), outer(e)))),
+                    builder,
+                    builder.let(
+                        "vi", tm.member_index(builder, inner_field(builder, "names"), argument(builder, "key"))
                     ),
-                    e.ret(err_cve(e, loc(e), e.cat(e.s("enum: no variant "), tm.key_str(e, a(e, "key"))))),
+                    builder.if_only(
+                        builder.not_(builder.equal(builder.use("vi"), builder.int_of(-1))),
+                        return_method(
+                            builder,
+                            ok_code_value(
+                                builder, retag_values(builder, _index_const(builder, builder.use("vi")), outer(builder))
+                            ),
+                        ),
+                    ),
+                    builder.return_(
+                        error_code_value(
+                            builder,
+                            loc(builder),
+                            builder.concatenate(
+                                builder.string("enum: no variant "), tm.key_string(builder, argument(builder, "key"))
+                            ),
+                        )
+                    ),
                 ),
             ),
         )
     )
 
 
-def module(e):
+def module(builder):
     tg = TargetLlvm()
     x = []
-    tg.imports(e, x)
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("option", e.import_local("option", option_lib.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
-    x.append(e.let("unit", e.fld(e.v("lib"), "unit")))
-    _objs(e, x)
-    names_spec = ("tuple", "key", e.mb.types_constkey())
+    tg.imports(builder, x)
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x.append(builder.let("option", builder.import_local("option", option_lib.FILE)))
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
+    x.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
+    x.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
+    _objs(builder, x)
+    names_spec = ("tuple", "key", builder.module_builder.types_constkey())
     parts = [
-        *const_arg(e, "enum.type", a(e, "argument"), names_spec, "names"),
-        e.let(
+        *const_argument(builder, "enum.type", argument(builder, "argument"), names_spec, "names"),
+        builder.let(
             "et_i",
-            mk(
-                e,
+            construct(
+                builder,
                 "et",
-                p("id", fresh_unique(e)),
-                p("names", e.v("names")),
-                p("i32", e.lower(e.v("i32"))),
-                p("unit", e.lower(e.v("unit"))),
+                entry("id", fresh_unique(builder)),
+                entry("names", builder.use("names")),
+                entry("i32", builder.lower(builder.use("i32"))),
+                entry("unit", builder.lower(builder.use("unit"))),
             ),
         ),
-        e.let("et_t", e.mb.as_(e.v("et_i"), e.mb.eval_type())),
+        builder.let("et_t", builder.module_builder.as_(builder.use("et_i"), builder.module_builder.eval_type())),
         # the option over the enumeration (`of_index`'s result) and its constructors
-        e.let(
+        builder.let(
             "optr",
-            unwrap_m(
-                e,
-                e.call(
-                    e.lower(e.fld(e.v("option"), "types")),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", e.v("et_t"))),
+            unwrap_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.field(builder.use("option"), "types")),
+                    builder.record(
+                        entry("xx", xx(builder)), entry("loc", loc(builder)), entry("elem", builder.use("et_t"))
+                    ),
                 ),
-                cve_t(e),
+                code_value_type(builder),
             ),
         ),
-        count_let(e, "n"),
-        count_loop(e, "n", e.v("names")),
-        e.let(
+        count_let(builder, "n"),
+        count_loop(builder, "n", builder.use("names")),
+        builder.let(
             "eo_w",
-            lower_wrap(e, mk(e, "eo", p("et", e.v("et_t")), p("i32", e.lower(e.v("i32"))))),
+            lower_wrapper(
+                builder,
+                construct(
+                    builder, "eo", entry("et", builder.use("et_t")), entry("i32", builder.lower(builder.use("i32")))
+                ),
+            ),
         ),
-        e.let(
+        builder.let(
             "eof_w",
-            lower_wrap(
-                e,
-                mk(
-                    e,
+            lower_wrapper(
+                builder,
+                construct(
+                    builder,
                     "eof",
-                    p("et", e.v("et_t")),
-                    p("i32", e.lower(e.v("i32"))),
-                    p("count", e.fld(e.v("n"), "v")),
-                    p("some", e.fld(e.v("optr"), "some")),
-                    p("none", e.fld(e.v("optr"), "none")),
-                    p("adopt", e.v("eo_w")),
+                    entry("et", builder.use("et_t")),
+                    entry("i32", builder.lower(builder.use("i32"))),
+                    entry("count", builder.field(builder.use("n"), "v")),
+                    entry("some", builder.field(builder.use("optr"), "some")),
+                    entry("none", builder.field(builder.use("optr"), "none")),
+                    entry("adopt", builder.use("eo_w")),
                 ),
             ),
         ),
         # the constructors by name
-        e.let("make", e.map_new(e.mb.types_constkey(), e.mb.types_lower_empty())),
-        e.let("mi", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            e.v("names"),
+        builder.let(
+            "make", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.types_lower_empty())
+        ),
+        builder.let("mi", builder.record(entry("v", builder.int_of(0)))),
+        builder.foreach(
+            builder.use("names"),
             "mn",
-            e.seq(
-                e.call_m(
-                    e.v("make"),
+            builder.sequence(
+                builder.call_method(
+                    builder.use("make"),
                     "put",
-                    e.tup(
-                        e.v("mn"),
+                    builder.tuple(
+                        builder.use("mn"),
                         wrapper_data(
-                            e,
-                            lower_wrap(
-                                e,
-                                mk(
-                                    e,
+                            builder,
+                            lower_wrapper(
+                                builder,
+                                construct(
+                                    builder,
                                     "ec",
-                                    p("index", e.fld(e.v("mi"), "v")),
-                                    p("et", e.v("et_t")),
+                                    entry("index", builder.field(builder.use("mi"), "v")),
+                                    entry("et", builder.use("et_t")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.incr(e.fld(e.v("mi"), "v")),
+                builder.increment(builder.field(builder.use("mi"), "v")),
             ),
         ),
-        const_result(e, ("type", e.v("et_t")), ("of_index", e.v("eof_w")), ("make", e.v("make"))),
+        const_result(
+            builder, ("type", builder.use("et_t")), ("of_index", builder.use("eof_w")), ("make", builder.use("make"))
+        ),
     ]
-    const_fn(
-        e,
+    const_function(
+        builder,
         x,
         "enum_b",
         "enum.type",
-        body(e, *parts),
+        body(builder, *parts),
         result=(
             "rec",
             [("type", "type"), ("of_index", "wrapper"), ("make", ("keyed", "wrapper"))],
         ),
         arg=names_spec,
     )
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("enum_b"), "func")))))
+    x.append(builder.finish(builder.use("d")))
+    x.append(builder.return_(builder.record(entry("type", builder.field(builder.use("enum_b"), "func")))))
 
     return x

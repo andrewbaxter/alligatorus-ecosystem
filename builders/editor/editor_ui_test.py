@@ -4,14 +4,14 @@ undo level; the document's values are shown back in the controls (tests/editor/e
 the widgets (and so their listeners and elements) and the byte buffer the entries are written through.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from .app import App
 from .editor_json import written
 
 
-def module(e):
+def module(builder):
     app = App(
-        e,
+        builder,
         "editor-ui-test.json",
         "1",
         [],
@@ -25,7 +25,7 @@ def module(e):
         ],
     )
     k = app.k
-    v = e.v
+    v = builder.use
     for name, text in [
         ("s_div", "div"),
         ("s_side", "ed_side"),
@@ -48,32 +48,32 @@ def module(e):
 
     def put(id_, piece, value):
         """Writes the entry `id_` as the writer's `piece` of `value` and commits."""
-        return e.seq(
-            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+        return builder.sequence(
+            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
             J("jw_" + piece, v("w"), value),
-            S("st_put", app.st(), app.g("sec"), e.n(id_), written(e, v("w"))),
+            S("st_put", app.st(), app.g("sec"), builder.number(id_), written(builder, v("w"))),
             app.commit(),
         )
 
-    def entry(id_, some, none):
+    def entry_view(id_, some, none):
         """`some(text)` (a `str` view of the entry's copy) when the entry `id_` exists, else `none`."""
-        return e.match_of(
-            S("st_get", app.st(), app.g("sec"), e.n(id_)),
+        return builder.match_of(
+            S("st_get", app.st(), app.g("sec"), builder.number(id_)),
             "text",
             None,
-            p("some", some(k.bytes_str(v("text")))),
-            p("none", none),
+            entry("some", some(k.bytes_str(v("text")))),
+            entry("none", none),
         )
 
     def widget_el(name):
         """A widget's element (a borrow)."""
-        return e.fld(app.g(name), "el")
+        return builder.field(app.g(name), "el")
 
-    start = e.seq(
-        e.let("sec", S("st_section", v("st"), app.s("s_t"))),
-        e.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
-        e.let("btn", app.ui("button", v("side"), app.s("s_bump"), app.handler("on_bump"))),
-        e.let(
+    start = builder.sequence(
+        builder.let("sec", S("st_section", v("st"), app.s("s_t"))),
+        builder.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
+        builder.let("btn", app.ui("button", v("side"), app.s("s_bump"), app.handler("on_bump"))),
+        builder.let(
             "rng",
             app.ui(
                 "range",
@@ -86,24 +86,24 @@ def module(e):
                 app.handler("on_size"),
             ),
         ),
-        e.let("sel", app.ui("select", v("side"), app.s("s_kind"), app.handler("on_kind"))),
-        app.ui("option", e.fld(v("sel"), "el"), app.s("s_a")),
-        app.ui("option", e.fld(v("sel"), "el"), app.s("s_b")),
-        e.let(
+        builder.let("sel", app.ui("select", v("side"), app.s("s_kind"), app.handler("on_kind"))),
+        app.ui("option", builder.field(v("sel"), "el"), app.s("s_a")),
+        app.ui("option", builder.field(v("sel"), "el"), app.s("s_b")),
+        builder.let(
             "chk",
             app.ui("check", v("side"), app.s("s_on"), k.b(False), app.handler("on_on")),
         ),
-        e.let("txt", app.ui("textbox", v("side"), app.s("s_name"), app.handler("on_name"))),
+        builder.let("txt", app.ui("textbox", v("side"), app.s("s_name"), app.handler("on_name"))),
     )
     fields = {
         "sec": v("sec"),
-        **{w: k.m(v(w), "move", e.tup()) for w in ["btn", "rng", "sel", "chk", "txt"]},
+        **{w: k.m(v(w), "move", builder.tuple()) for w in ["btn", "rng", "sel", "chk", "txt"]},
     }
     app.event(
         "on_bump",
-        e.seq(
-            e.let("n", entry(1, lambda t: J("jr_int", t), k.i32(0))),
-            put(1, "int", k.add(v("n"), e.n(1))),
+        builder.sequence(
+            builder.let("n", entry_view(1, lambda t: J("jr_int", t), k.i32(0))),
+            put(1, "int", k.add(v("n"), builder.number(1))),
         ),
     )
     app.event("on_size", put(2, "num", app.ui("value", widget_el("rng"))))
@@ -111,43 +111,43 @@ def module(e):
     app.event("on_on", put(4, "bool", app.ui("checked", widget_el("chk"))))
     app.event(
         "on_name",
-        e.seq(
-            e.let("raw", app.ui("textbox_get", widget_el("txt"))),
+        builder.sequence(
+            builder.let("raw", app.ui("textbox_get", widget_el("txt"))),
             put(5, "string", k.bytes_str(v("raw"))),
         ),
     )
-    app.frame(e.seq())
-    sync = e.seq(
+    app.frame(builder.sequence())
+    sync = builder.sequence(
         k.for_(
             "i",
             k.num(0, "t_usize"),
             S("st_changed_count", app.st(), app.g("sec")),
             "changed",
-            e.let("id", S("st_changed_at", app.st(), app.g("sec"), v("i"))),
-            e.match_of(
+            builder.let("id", S("st_changed_at", app.st(), app.g("sec"), v("i"))),
+            builder.match_of(
                 S("st_get", app.st(), app.g("sec"), v("id")),
                 "text",
                 None,
-                p(
+                entry(
                     "some",
-                    e.seq(
+                    builder.sequence(
                         k.if_(
-                            k.eq(v("id"), e.n(2)),
+                            k.eq(v("id"), builder.number(2)),
                             app.ui("set_value", widget_el("rng"), J("jr_num", k.bytes_str(v("text")))),
                         ),
                         k.if_(
-                            k.eq(v("id"), e.n(3)),
+                            k.eq(v("id"), builder.number(3)),
                             app.ui("set_selected", widget_el("sel"), J("jr_int", k.bytes_str(v("text")))),
                         ),
                         k.if_(
-                            k.eq(v("id"), e.n(4)),
+                            k.eq(v("id"), builder.number(4)),
                             app.ui("set_checked", widget_el("chk"), J("jr_bool", v("text"))),
                         ),
                     ),
                 ),
-                p("none", e.seq()),
+                entry("none", builder.sequence()),
             ),
         ),
         S("st_changed_clear", app.st(), app.g("sec")),
     )
-    return app.finish(start, fields, sync, e.seq(), e.seq())
+    return app.finish(start, fields, sync, builder.sequence(), builder.sequence())

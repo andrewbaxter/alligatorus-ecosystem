@@ -4,7 +4,7 @@ where it states them, are in the expected log), read back and written again; and
 overflowing length or int, a read ending early, an unknown tag) logged with the failing node and offset.
 tests/model/inarybay-dynamic-test.att compares the log."""
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import iby_mirror, inarybay, inarybay_cases, inarybay_dynamic, themodel, themodel_dynamic
 from .iby_mirror import Rec, Var
 
@@ -52,143 +52,221 @@ WRITES = [
 READS = [("short", "int_multibyte_le", [1, 2]), ("unknown_tag", "enum", [9, 0])]
 
 
-def setup(e, cases, fns=None):
+def setup(builder, cases, fns=None):
     """The staged setup statements: the test's target functions (`fns`, an `inarybay_formats_test.Fns`: their own
     definition set), each case's model and schema, graph and codec; the record of what the tests use (`c_<case>`,
     `g_<case>`, the types and variant handles) is returned. Yields (statements, mirrors)."""
     blk = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)),
-        e.let("ib", e.import_local("ib", inarybay.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
     ]
     if fns is not None:
-        blk += [e.let("d", e.define()), e.option_type_let(), *fns.stmts, e.finish(e.v("d"))]
+        blk += [
+            builder.let("d", builder.define()),
+            builder.option_type_let(),
+            *fns.stmts,
+            builder.finish(builder.use("d")),
+        ]
     mirrors = {}
     exports = []
     for name, build in cases.items():
-        m = iby_mirror.Mirror(e, name, None if fns is None else fns.names)
+        m = iby_mirror.Mirror(builder, name, None if fns is None else fns.names)
         blk += m.run(build)
-        blk.append(e.let("g_" + name, e.call(e.fld(e.v("tmd"), "build"), e.v(name + "_m"))))
         blk.append(
-            e.let(
+            builder.let("g_" + name, builder.call(builder.field(builder.use("tmd"), "build"), builder.use(name + "_m")))
+        )
+        blk.append(
+            builder.let(
                 "c_" + name,
-                e.call(e.fld(e.v("ibd"), "build"), e.rec(p("schema", e.v(name + "_s")), p("graph", e.v("g_" + name)))),
+                builder.call(
+                    builder.field(builder.use("ibd"), "build"),
+                    builder.record(entry("schema", builder.use(name + "_s")), entry("graph", builder.use("g_" + name))),
+                ),
             )
         )
-        exports += [p("c_" + name, e.v("c_" + name)), p("g_" + name, e.v("g_" + name))] + iby_mirror.exports(m)
+        exports += [
+            entry("c_" + name, builder.use("c_" + name)),
+            entry("g_" + name, builder.use("g_" + name)),
+        ] + iby_mirror.exports(m)
         mirrors[name] = m
-    blk.append(e.ret(e.rec(*exports)))
+    blk.append(builder.return_(builder.record(*exports)))
     return blk, mirrors
 
 
-def hex_fn(e, top):
+def hex_fn(builder, top):
     """Binds `hex`, the hex digits of a byte list, as a host lambda over a digit table."""
-    top.append(e.let("digits", e.list_new(e.mb.types_string(), *[e.s(c) for c in "0123456789abcdef"])))
+    top.append(
+        builder.let(
+            "digits",
+            builder.list_new(builder.module_builder.types_string(), *[builder.string(c) for c in "0123456789abcdef"]),
+        )
+    )
 
 
-def hex_(e, bytes_expr):
-    return e.mb.labeled(
+def hex_(builder, bytes_expr):
+    return builder.module_builder.labeled(
         "__hx",
-        e.seq(
-            e.let("__parts", e.list_new(e.mb.types_string())),
-            e.foreach(
+        builder.sequence(
+            builder.let("__parts", builder.list_new(builder.module_builder.types_string())),
+            builder.foreach(
                 bytes_expr,
                 "__b",
-                e.seq(
-                    e.let("__n", e.mb.as_(e.v("__b"), e.mb.types_int())),
-                    e.push(e.v("__parts"), e.call_m(e.v("digits"), "get", e.mb.operator_div(e.v("__n"), e.int_of(16)))),
-                    e.push(e.v("__parts"), e.call_m(e.v("digits"), "get", e.mb.operator_mod(e.v("__n"), e.int_of(16)))),
+                builder.sequence(
+                    builder.let(
+                        "__n", builder.module_builder.as_(builder.use("__b"), builder.module_builder.types_int())
+                    ),
+                    builder.push(
+                        builder.use("__parts"),
+                        builder.call_method(
+                            builder.use("digits"),
+                            "get",
+                            builder.module_builder.operator_div(builder.use("__n"), builder.int_of(16)),
+                        ),
+                    ),
+                    builder.push(
+                        builder.use("__parts"),
+                        builder.call_method(
+                            builder.use("digits"),
+                            "get",
+                            builder.module_builder.operator_mod(builder.use("__n"), builder.int_of(16)),
+                        ),
+                    ),
                 ),
             ),
-            e.mb.return_to("__hx", e.join(e.v("__parts"), "")),
+            builder.module_builder.return_to("__hx", builder.join(builder.use("__parts"), "")),
         ),
     )
 
 
-def err_text(e, err):
+def err_text(builder, err):
     """The error's kind, node and offset (`-` for a write error)."""
-    return e.cat(
-        e.call(e.fld(e.v("ibd"), "error", "kind_name"), e.fld(err, "kind")),
-        e.s(" at "),
-        e.fld(err, "node"),
-        e.s(" "),
-        e.match_of(e.fld(err, "offset"), "__eo", None, p("some", e.to_str(e.v("__eo"))), p("none", e.dstr("-"))),
+    return builder.concatenate(
+        builder.call(builder.field(builder.use("ibd"), "error", "kind_name"), builder.field(err, "kind")),
+        builder.string(" at "),
+        builder.field(err, "node"),
+        builder.string(" "),
+        builder.match_of(
+            builder.field(err, "offset"),
+            "__eo",
+            None,
+            entry("some", builder.to_string(builder.use("__eo"))),
+            entry("none", builder.string_constant("-")),
+        ),
     )
 
 
-def round_trip(e, k, label, case, value, prefix=""):
+def round_trip(builder, k, label, case, value, prefix=""):
     """Writes `value`, reads it back, writes again; logs the hex of both writes (or the error)."""
-    c = e.fld(k, "c_" + case)
-    write = lambda v: e.call(e.fld(e.v("ibd"), "write"), e.tup(c, e.s(prefix), v))  # noqa: E731
-    read = lambda b: e.call(e.fld(e.v("ibd"), "read"), e.tup(c, e.s(prefix), b))  # noqa: E731
-    return e.mb.try_catch_finally(
-        e.seq(
-            e.let("__b1", write(value)),
-            e.let("__b2", write(read(e.v("__b1")))),
-            e.call(e.mb.log(), e.cat(e.s(label + ": "), hex_(e, e.v("__b1")), e.s(" "), hex_(e, e.v("__b2")))),
+    c = builder.field(k, "c_" + case)
+    write = lambda v: builder.call(
+        builder.field(builder.use("ibd"), "write"), builder.tuple(c, builder.string(prefix), v)
+    )  # noqa: E731
+    read = lambda b: builder.call(
+        builder.field(builder.use("ibd"), "read"), builder.tuple(c, builder.string(prefix), b)
+    )  # noqa: E731
+    return builder.module_builder.try_catch_finally(
+        builder.sequence(
+            builder.let("__b1", write(value)),
+            builder.let("__b2", write(read(builder.use("__b1")))),
+            builder.call(
+                builder.module_builder.log(),
+                builder.concatenate(
+                    builder.string(label + ": "),
+                    hex_(builder, builder.use("__b1")),
+                    builder.string(" "),
+                    hex_(builder, builder.use("__b2")),
+                ),
+            ),
         ),
         (
             "__err",
-            e.fld(e.v("ibd"), "error", "type"),
-            e.call(e.mb.log(), e.cat(e.s(label + ": error "), err_text(e, e.v("__err")))),
-        ),
-        None,
-    )
-
-
-def write_only(e, k, label, case, value, prefix=""):
-    c = e.fld(k, "c_" + case)
-    return e.mb.try_catch_finally(
-        e.seq(
-            e.let("__b1", e.call(e.fld(e.v("ibd"), "write"), e.tup(c, e.s(prefix), value))),
-            e.call(e.mb.log(), e.cat(e.s(label + ": ok "), hex_(e, e.v("__b1")))),
-        ),
-        (
-            "__err",
-            e.fld(e.v("ibd"), "error", "type"),
-            e.call(e.mb.log(), e.cat(e.s(label + ": error "), err_text(e, e.v("__err")))),
-        ),
-        None,
-    )
-
-
-def read_only(e, k, label, case, bytes_, prefix=""):
-    c = e.fld(k, "c_" + case)
-    ub = e.mb.builtin("types", "ubyte")
-    data = e.list_new(ub, *[e.mb.as_(e.n(b), ub) for b in bytes_])
-    return e.mb.try_catch_finally(
-        e.seq(
-            e.let("__v", e.call(e.fld(e.v("ibd"), "read"), e.tup(c, e.s(prefix), data))),
-            e.call(e.mb.log(), e.s(label + ": read")),
-        ),
-        (
-            "__err",
-            e.fld(e.v("ibd"), "error", "type"),
-            e.seq(
-                e.call(e.mb.log(), e.cat(e.s(label + ": error "), err_text(e, e.v("__err")))),
-                e.call(e.mb.log(), e.cat(e.s(label + ": "), e.call(e.fld(e.v("ibd"), "error", "text"), e.v("__err")))),
+            builder.field(builder.use("ibd"), "error", "type"),
+            builder.call(
+                builder.module_builder.log(),
+                builder.concatenate(builder.string(label + ": error "), err_text(builder, builder.use("__err"))),
             ),
         ),
         None,
     )
 
 
-def module(e):
-    blk, mirrors = setup(e, inarybay_cases.CASES)
+def write_only(builder, k, label, case, value, prefix=""):
+    c = builder.field(k, "c_" + case)
+    return builder.module_builder.try_catch_finally(
+        builder.sequence(
+            builder.let(
+                "__b1",
+                builder.call(
+                    builder.field(builder.use("ibd"), "write"), builder.tuple(c, builder.string(prefix), value)
+                ),
+            ),
+            builder.call(
+                builder.module_builder.log(),
+                builder.concatenate(builder.string(label + ": ok "), hex_(builder, builder.use("__b1"))),
+            ),
+        ),
+        (
+            "__err",
+            builder.field(builder.use("ibd"), "error", "type"),
+            builder.call(
+                builder.module_builder.log(),
+                builder.concatenate(builder.string(label + ": error "), err_text(builder, builder.use("__err"))),
+            ),
+        ),
+        None,
+    )
+
+
+def read_only(builder, k, label, case, bytes_, prefix=""):
+    c = builder.field(k, "c_" + case)
+    ub = builder.module_builder.builtin("types", "ubyte")
+    data = builder.list_new(ub, *[builder.module_builder.as_(builder.number(b), ub) for b in bytes_])
+    return builder.module_builder.try_catch_finally(
+        builder.sequence(
+            builder.let(
+                "__v",
+                builder.call(builder.field(builder.use("ibd"), "read"), builder.tuple(c, builder.string(prefix), data)),
+            ),
+            builder.call(builder.module_builder.log(), builder.string(label + ": read")),
+        ),
+        (
+            "__err",
+            builder.field(builder.use("ibd"), "error", "type"),
+            builder.sequence(
+                builder.call(
+                    builder.module_builder.log(),
+                    builder.concatenate(builder.string(label + ": error "), err_text(builder, builder.use("__err"))),
+                ),
+                builder.call(
+                    builder.module_builder.log(),
+                    builder.concatenate(
+                        builder.string(label + ": "),
+                        builder.call(builder.field(builder.use("ibd"), "error", "text"), builder.use("__err")),
+                    ),
+                ),
+            ),
+        ),
+        None,
+    )
+
+
+def module(builder):
+    blk, mirrors = setup(builder, inarybay_cases.CASES)
     top = [
-        e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
-        e.let("k", e.lower(e.seq(*blk))),
+        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("k", builder.lower(builder.sequence(*blk))),
     ]
-    hex_fn(e, top)
-    k = e.v("k")
+    hex_fn(builder, top)
+    k = builder.use("k")
     for case, value, _ in ROUND_TRIPS:
         m = mirrors[case]
-        top.append(round_trip(e, k, case, case, iby_mirror.value(m, k, iby_mirror.root_type(m), value)))
+        top.append(round_trip(builder, k, case, case, iby_mirror.value(m, k, iby_mirror.root_type(m), value)))
     for label, case, value in WRITES:
         m = mirrors[case]
-        top.append(write_only(e, k, label, case, iby_mirror.value(m, k, iby_mirror.root_type(m), value)))
+        top.append(write_only(builder, k, label, case, iby_mirror.value(m, k, iby_mirror.root_type(m), value)))
     for label, case, bytes_ in READS:
-        top.append(read_only(e, k, label, case, bytes_))
+        top.append(read_only(builder, k, label, case, bytes_))
     return top

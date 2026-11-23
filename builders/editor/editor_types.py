@@ -20,7 +20,7 @@ order). `opt_i32` (`opt_i32_t`, `_some`, `_none`) is an optional i32 value (an i
 or count; `opt_f64` an optional number.
 """
 
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import component
 from ..llvm.kit import Kit, library
 
@@ -87,41 +87,51 @@ POINTER_FIELDS = (
 )
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    k = Kit(builder)
     x = []
     k.bind(x)
-    x.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
-    x.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    x.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
+    x.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+    x.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    x.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    x.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
     # a pointer event's kind
-    component.enum(e, x, "pkind", ["down", "move", "up", "cancel"])
+    component.enum(builder, x, "pkind", ["down", "move", "up", "cancel"])
     # a colour (linear or sRGB by use: three or four f64 in 0..1) and the canvas's blend modes
-    x.append(e.let("rgb_t", e.call(e.fld(e.v("llvm"), "tuple"), e.tup(*[e.v("t_f64")] * 3))))
-    x.append(e.let("rgba_t", e.call(e.fld(e.v("llvm"), "tuple"), e.tup(*[e.v("t_f64")] * 4))))
-    component.enum(e, x, "cblend", ["normal", "difference"])
+    x.append(
+        builder.let(
+            "rgb_t",
+            builder.call(builder.field(builder.use("llvm"), "tuple"), builder.tuple(*[builder.use("t_f64")] * 3)),
+        )
+    )
+    x.append(
+        builder.let(
+            "rgba_t",
+            builder.call(builder.field(builder.use("llvm"), "tuple"), builder.tuple(*[builder.use("t_f64")] * 4)),
+        )
+    )
+    component.enum(builder, x, "cblend", ["normal", "difference"])
     # an optional value (an id) and an optional position or count
     for pre, elem in [("opt_i32", "t_i32"), ("opt_usize", "t_usize")]:
-        x.append(e.let(pre + "_r", e.call(e.fld(e.v("option"), "type"), e.v(elem))))
+        x.append(builder.let(pre + "_r", builder.call(builder.field(builder.use("option"), "type"), builder.use(elem))))
         for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-            x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), g)))
+            x.append(builder.let(pre + "_" + f, builder.field(builder.use(pre + "_r"), g)))
     # an optional number (a recorded sample's field the device did not give)
-    x.append(e.let("opt_f64_r", e.call(e.fld(e.v("option"), "type"), e.v("t_f64"))))
+    x.append(builder.let("opt_f64_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_f64"))))
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(e.let("opt_f64_" + f, e.fld(e.v("opt_f64_r"), g)))
+        x.append(builder.let("opt_f64_" + f, builder.field(builder.use("opt_f64_r"), g)))
     x.append(
-        e.let(
+        builder.let(
             "pointer_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(*[p(f, e.v(t)) for f, t in POINTER_FIELDS]),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(*[entry(f, builder.use(t)) for f, t in POINTER_FIELDS]),
             ),
         )
     )
-    x.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-    x.append(e.let("str_t", e.fld(e.v("str_r"), "type")))
-    x.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
+    x.append(builder.let("str_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8"))))
+    x.append(builder.let("str_t", builder.field(builder.use("str_r"), "type")))
+    x.append(builder.let("str_of", builder.field(builder.use("str_r"), "of")))
     for pre, elem in [
         ("bytes", "t_u8"),
         ("ints", "t_i32"),
@@ -129,29 +139,29 @@ def module(e):
         ("f64s", "t_f64"),
         ("f32s", "t_f32"),
     ]:
-        x.append(e.let(pre + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
+        x.append(builder.let(pre + "_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use(elem))))
         for f in ["t", "new", "ref", "mut"]:
-            x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f)))
-    v = e.v
+            x.append(builder.let(pre + "_" + f, builder.field(builder.use(pre + "_r"), "type" if f == "t" else f)))
+    v = builder.use
     k.dep(
         x,
         "str_eq",
         ["a", "b"],
         ["str_t", "str_t"],
         "t_bool",
-        e.seq(
-            k.if_(k.ne(e.fld(v("a"), "len"), e.fld(v("b"), "len")), k.ret(k.b(False))),
+        builder.sequence(
+            k.if_(k.ne(builder.field(v("a"), "len"), builder.field(v("b"), "len")), k.ret(k.b(False))),
             k.for_(
                 "i",
                 k.num(0, "t_usize"),
-                e.fld(v("a"), "len"),
+                builder.field(v("a"), "len"),
                 "bytes",
                 k.if_(
                     k.ne(k.m(v("a"), "at", v("i")), k.m(v("b"), "at", v("i"))),
                     k.ret(k.b(False)),
                 ),
             ),
-            e.ret(k.b(True)),
+            builder.return_(k.b(True)),
         ),
     )
     k.dep(
@@ -160,20 +170,20 @@ def module(e):
         ["a", "n"],
         ["ints_ref", "t_i32"],
         "t_usize",
-        e.seq(
-            e.let("lo", k.num(0, "t_usize")),
-            e.let("hi", k.num(e.fld(v("a"), "len"), "t_usize")),
+        builder.sequence(
+            builder.let("lo", k.num(0, "t_usize")),
+            builder.let("hi", k.num(builder.field(v("a"), "len"), "t_usize")),
             k.loop(
                 "search",
                 k.if_(k.ge(v("lo"), v("hi")), k.brk("search")),
-                e.let("mid", k.ushr(k.add(v("lo"), v("hi")), e.n(1))),
+                builder.let("mid", k.ushr(k.add(v("lo"), v("hi")), builder.number(1))),
                 k.if_else(
                     k.lt(k.m(v("a"), "at", v("mid")), v("n")),
-                    e.mb.set(v("lo"), k.add(v("mid"), e.n(1))),
-                    e.mb.set(v("hi"), v("mid")),
+                    builder.module_builder.set(v("lo"), k.add(v("mid"), builder.number(1))),
+                    builder.module_builder.set(v("hi"), v("mid")),
                 ),
             ),
-            e.ret(v("lo")),
+            builder.return_(v("lo")),
         ),
     )
     k.dep(
@@ -182,15 +192,15 @@ def module(e):
         ["a", "n"],
         ["ints_mut", "t_i32"],
         "t_void",
-        e.seq(
-            e.let("lo", k.call("ints_lower", v("a"), v("n"))),
+        builder.sequence(
+            builder.let("lo", k.call("ints_lower", v("a"), v("n"))),
             k.if_(
                 k.or_(
-                    k.ge(v("lo"), e.fld(v("a"), "len")),
+                    k.ge(v("lo"), builder.field(v("a"), "len")),
                     k.ne(k.m(v("a"), "at", v("lo")), v("n")),
                 ),
-                k.m(v("a"), "insert", e.tup(v("lo"), v("n"))),
+                k.m(v("a"), "insert", builder.tuple(v("lo"), v("n"))),
             ),
         ),
     )
-    return library(e, x, EXPORTS, FN_EXPORTS)
+    return library(builder, x, EXPORTS, FN_EXPORTS)

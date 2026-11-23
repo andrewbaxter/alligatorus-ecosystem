@@ -35,7 +35,7 @@ ascending; the entry may be gone),
 `st_changed_clear(st, sec)`."""
 
 from .component import imports, map_, record, trap, use, vec
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import component, editor_json, editor_types
 from .editor_json import next_event
 from ..llvm.kit import library
@@ -89,12 +89,12 @@ EXPORTS = [
 ]
 
 
-def module(e):
-    k = component.StateKit(e, "st", LOCKED)
+def module(builder):
+    k = component.StateKit(builder, "st", LOCKED)
     x = []
     k.bind(x)
     imports(
-        e,
+        builder,
         x,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
@@ -107,20 +107,22 @@ def module(e):
         ("types", editor_types.FILE),
         ("json", editor_json.FILE),
     )
-    use(e, x, "types", editor_types.EXPORTS)
+    use(builder, x, "types", editor_types.EXPORTS)
     # a section's handle: its index (a `usize`) viewed as its own type (only `st_section` makes one)
-    x.append(e.let("sec_h", e.call(e.fld(e.v("handle"), "type"), e.v("t_usize"))))
+    x.append(builder.let("sec_h", builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_usize"))))
     for f_ in ["t", "of", "raw"]:
-        x.append(e.let("sec_" + f_, e.fld(e.v("sec_h"), "type" if f_ == "t" else f_)))
-    x.append(e.let("opt_sec_r", e.call(e.fld(e.v("option"), "type"), e.v("sec_t"))))
+        x.append(builder.let("sec_" + f_, builder.field(builder.use("sec_h"), "type" if f_ == "t" else f_)))
+    x.append(builder.let("opt_sec_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("sec_t"))))
     for f_, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(e.let("opt_sec_" + f_, e.fld(e.v("opt_sec_r"), g)))
+        x.append(builder.let("opt_sec_" + f_, builder.field(builder.use("opt_sec_r"), g)))
     # an entry's text in a change, none when the entry is absent on that side
-    x.append(e.let("opt_bytes_r", e.call(e.fld(e.v("option"), "type"), e.v("bytes_t"))))
+    x.append(
+        builder.let("opt_bytes_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("bytes_t")))
+    )
     for f_, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(e.let("opt_bytes_" + f_, e.fld(e.v("opt_bytes_r"), g)))
+        x.append(builder.let("opt_bytes_" + f_, builder.field(builder.use("opt_bytes_r"), g)))
     record(
-        e,
+        builder,
         x,
         "change",
         [
@@ -130,17 +132,17 @@ def module(e):
             ("after", "opt_bytes_t"),
         ],
     )
-    record(e, x, "extra", [("key", "bytes_t"), ("value", "bytes_t")])
-    x.append(e.let("opt_str_r", e.call(e.fld(e.v("option"), "type"), e.v("str_t"))))
+    record(builder, x, "extra", [("key", "bytes_t"), ("value", "bytes_t")])
+    x.append(builder.let("opt_str_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("str_t"))))
     for f in ["t", "some", "none"]:
-        x.append(e.let("opt_str_" + f, e.fld(e.v("opt_str_r"), "type" if f == "t" else f)))
-    vec(e, x, "entries", "bytes_t", lib="idmap")
-    vec(e, x, "changes", "change_t")
-    vec(e, x, "extras", "extra_t")
+        x.append(builder.let("opt_str_" + f, builder.field(builder.use("opt_str_r"), "type" if f == "t" else f)))
+    vec(builder, x, "entries", "bytes_t", lib="idmap")
+    vec(builder, x, "changes", "change_t")
+    vec(builder, x, "extras", "extra_t")
     # an entry id to the index of its change
-    map_(e, x, "pending", "t_i32", "t_usize")
+    map_(builder, x, "pending", "t_i32", "t_usize")
     record(
-        e,
+        builder,
         x,
         "section",
         [
@@ -150,12 +152,12 @@ def module(e):
             ("pending", "pending_t"),
         ],
     )
-    vec(e, x, "sections", "section_t")
+    vec(builder, x, "sections", "section_t")
     # The store: an owned record of its fields in a cell, shared (component.shared_record); the operations below
     # are over the record (`<op>_in`), the exported ones over a borrow of an owner, holding the store's guard
-    component.shared_record(e, x, "st", ST_FIELDS)
+    component.shared_record(builder, x, "st", ST_FIELDS)
     k.text(x, "st_null", "null")
-    v = e.v
+    v = builder.use
 
     def J(f, *args):
         return k.lib("json", f, *args)
@@ -164,7 +166,7 @@ def module(e):
         return k.lib("types", f, *args)
 
     def st(name):
-        return e.fld(v("st"), name)
+        return builder.field(v("st"), name)
 
     def sec_at(i):
         """Section `i` (an index) of the store (a borrow of the record)."""
@@ -176,40 +178,40 @@ def module(e):
 
     def entries_of(s, kind="ref"):
         """Statements binding `ents` to section `s`'s entries map (a shared borrow, or `mut`)."""
-        return [e.let("ents", getattr(k, kind)(e.fld(sec(s), "entries"), "entries"))]
+        return [builder.let("ents", getattr(k, kind)(builder.field(sec(s), "entries"), "entries"))]
 
     def new_bytes():
-        return k.call("bytes_new", e.tup())
+        return k.call("bytes_new", builder.tuple())
 
     def bytes_copy(name, src):
         """Statements binding `name` to a new owned buffer holding the bytes of the `str` `src`."""
-        return [e.let(name, new_bytes()), k.m(v(name), "extend", src)]
+        return [builder.let(name, new_bytes()), k.m(v(name), "extend", src)]
 
     def with_text(ents, id_, use):
         """A statement running `use(s)` with `s` the text of entry `id_` in the map `ents` as a `str` (an entry the
         order lists is in the map: a missing one traps). The arms are statements: a handle value merged through a
         match comes out as its representation."""
-        return e.match_of(
+        return builder.match_of(
             k.m(ents, "get", id_),
             "pl",
             None,
-            p("some", use(k.bytes_str(k.at(v("pl"), 0)))),
-            p("none", trap(e)),
+            entry("some", use(k.bytes_str(k.at(v("pl"), 0)))),
+            entry("none", trap(builder)),
         )
 
     def with_entry(ents, id_, use):
         """A statement running `use(b)` with `b` the `bytes` of entry `id_` in the map `ents` (its place there; a
         missing entry traps)."""
-        return e.match_of(
+        return builder.match_of(
             k.m(ents, "get", id_),
             "pl",
             None,
-            p("some", use(k.at(v("pl"), 0))),
-            p("none", trap(e)),
+            entry("some", use(k.at(v("pl"), 0))),
+            entry("none", trap(builder)),
         )
 
     def secs_count():
-        return e.fld(st("sections"), "len")
+        return builder.field(st("sections"), "len")
 
     k.dep(
         x,
@@ -217,13 +219,15 @@ def module(e):
         [],
         [],
         "st_t",
-        e.seq(
-            e.let("sections", k.call("sections_new", e.tup())),
-            e.let("changes", k.call("changes_new", e.tup())),
-            e.let("doc", new_bytes()),
-            e.let("level", new_bytes()),
-            e.let("extra", k.call("extras_new", e.tup())),
-            e.ret(component.shared_new(e, k, "st", [(f, k.m(v(f), "move", e.tup())) for f, _ in ST_FIELDS])),
+        builder.sequence(
+            builder.let("sections", k.call("sections_new", builder.tuple())),
+            builder.let("changes", k.call("changes_new", builder.tuple())),
+            builder.let("doc", new_bytes()),
+            builder.let("level", new_bytes()),
+            builder.let("extra", k.call("extras_new", builder.tuple())),
+            builder.return_(
+                component.shared_new(builder, k, "st", [(f, k.m(v(f), "move", builder.tuple())) for f, _ in ST_FIELDS])
+            ),
         ),
     )
     k.dep(
@@ -232,7 +236,7 @@ def module(e):
         ["st"],
         ["st_sref"],
         "st_t",
-        e.ret(e.call(k.lo("st_clone"), v("st"))),
+        builder.return_(builder.call(k.lo("st_clone"), v("st"))),
     )
     k.dep(
         x,
@@ -240,33 +244,33 @@ def module(e):
         ["st", "key"],
         ["st_mut", "str_t"],
         "sec_t",
-        e.seq(
-            e.let("i", secs_count()),
-            e.let("entries", k.call("entries_new", e.tup())),
-            e.let("changed", k.call("ints_new", e.tup())),
-            e.let("pending", k.call("pending_new", e.tup())),
+        builder.sequence(
+            builder.let("i", secs_count()),
+            builder.let("entries", k.call("entries_new", builder.tuple())),
+            builder.let("changed", k.call("ints_new", builder.tuple())),
+            builder.let("pending", k.call("pending_new", builder.tuple())),
             # the section keeps its own copy of the key: the caller's text may not outlive the store
-            e.let("keyb", k.call("bytes_new", e.tup())),
+            builder.let("keyb", k.call("bytes_new", builder.tuple())),
             k.m(v("keyb"), "extend", v("key")),
             k.m(
                 st("sections"),
                 "push",
                 k.call(
                     "section_make",
-                    e.rec(
-                        p("key", k.m(v("keyb"), "move", e.tup())),
-                        p("entries", k.m(v("entries"), "move", e.tup())),
-                        p("changed", k.m(v("changed"), "move", e.tup())),
-                        p("pending", k.m(v("pending"), "move", e.tup())),
+                    builder.record(
+                        entry("key", k.m(v("keyb"), "move", builder.tuple())),
+                        entry("entries", k.m(v("entries"), "move", builder.tuple())),
+                        entry("changed", k.m(v("changed"), "move", builder.tuple())),
+                        entry("pending", k.m(v("pending"), "move", builder.tuple())),
                     ),
                 ),
             ),
-            e.ret(k.call("sec_of", v("i"))),
+            builder.return_(k.call("sec_of", v("i"))),
         ),
     )
 
     def key_of(sa):
-        return k.bytes_str(e.fld(sa, "key"))
+        return k.bytes_str(builder.field(sa, "key"))
 
     # The index of entry `id` in the section's order (ids ascending), none when missing.
     k.dep(
@@ -275,7 +279,7 @@ def module(e):
         ["st", "sec", "id"],
         ["st_ref", "sec_t", "t_i32"],
         "opt_usize_t",
-        e.seq(*entries_of(v("sec")), e.ret(k.m(v("ents"), "index_of", v("id")))),
+        builder.sequence(*entries_of(v("sec")), builder.return_(k.m(v("ents"), "index_of", v("id")))),
     )
     k.dep(
         x,
@@ -283,8 +287,8 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(
-            e.let("ch", k.mut(e.fld(sec(v("sec")), "changed"), "ints")),
+        builder.sequence(
+            builder.let("ch", k.mut(builder.field(sec(v("sec")), "changed"), "ints")),
             T("ints_add", v("ch"), v("id")),
         ),
     )
@@ -295,10 +299,10 @@ def module(e):
         ["st", "sec", "id", "text"],
         ["st_mut", "sec_t", "t_i32", "bytes_t"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("st_mark", v("st"), v("sec"), v("id")),
             *entries_of(v("sec"), "mut"),
-            k.m(v("ents"), "put", e.tup(v("id"), k.m(v("text"), "move", e.tup()))),
+            k.m(v("ents"), "put", builder.tuple(v("id"), k.m(v("text"), "move", builder.tuple()))),
         ),
     )
     # Removes entry `id` (nothing for a missing one); marks it changed.
@@ -308,10 +312,10 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("st_mark", v("st"), v("sec"), v("id")),
             *entries_of(v("sec"), "mut"),
-            e.seq(e.let("gone", k.m(v("ents"), "remove", v("id")))),
+            builder.sequence(builder.let("gone", k.m(v("ents"), "remove", v("id")))),
         ),
     )
     k.dep(
@@ -320,17 +324,17 @@ def module(e):
         ["st", "sec", "id"],
         ["st_ref", "sec_t", "t_i32"],
         "opt_str_t",
-        e.seq(
+        builder.sequence(
             *entries_of(v("sec")),
-            e.match_of(
+            builder.match_of(
                 k.m(v("ents"), "get", v("id")),
                 "pl",
                 None,
-                p(
+                entry(
                     "some",
                     k.ret(k.call("opt_str_some", k.bytes_str(k.at(v("pl"), 0)))),
                 ),
-                p("none", k.ret(k.call("opt_str_none", e.tup()))),
+                entry("none", k.ret(k.call("opt_str_none", builder.tuple()))),
             ),
         ),
     )
@@ -340,15 +344,15 @@ def module(e):
         ["st"],
         ["st_mut"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.for_(
                 "s",
                 k.num(0, "t_usize"),
                 secs_count(),
                 "secs",
-                k.m(e.fld(sec_at(v("s")), "pending"), "clear", e.tup()),
+                k.m(builder.field(sec_at(v("s")), "pending"), "clear", builder.tuple()),
             ),
-            k.m(st("changes"), "clear", e.tup()),
+            k.m(st("changes"), "clear", builder.tuple()),
         ),
     )
 
@@ -356,95 +360,97 @@ def module(e):
         """Statements recording a change of entry `id` (its text before the first change since the last commit, and
         after: `after_text`, a `str` or none), then applying it (`apply`)."""
         return [
-            e.let("found", k.call("opt_usize_none")),
+            builder.let("found", k.call("opt_usize_none")),
             # each borrow of the store is held in its own block, so the calls on `st` between them see no live borrow
-            e.seq(
-                e.let("pending", k.ref(e.fld(sec(v("sec")), "pending"), "pending")),
-                e.match_of(
+            builder.sequence(
+                builder.let("pending", k.ref(builder.field(sec(v("sec")), "pending"), "pending")),
+                builder.match_of(
                     k.m(v("pending"), "get", v("id")),
                     "pl",
                     None,
-                    p(
+                    entry(
                         "some",
-                        e.mb.set(
+                        builder.module_builder.set(
                             v("found"),
                             k.call("opt_usize_some", k.at(v("pl"), 0)),
                         ),
                     ),
-                    p("none", e.seq()),
+                    entry("none", builder.sequence()),
                 ),
             ),
-            e.let("at", k.num(0, "t_usize")),
-            e.match_of(
+            builder.let("at", k.num(0, "t_usize")),
+            builder.match_of(
                 v("found"),
                 "f",
                 None,
-                p("some", e.mb.set(v("at"), v("f"))),
-                p(
+                entry("some", builder.module_builder.set(v("at"), v("f"))),
+                entry(
                     "none",
-                    e.seq(
+                    builder.sequence(
                         # The text before the first change (none when the entry is new) goes into the new change
                         # record.
-                        e.let("old", k.call("opt_bytes_none")),
-                        e.match_of(
+                        builder.let("old", k.call("opt_bytes_none")),
+                        builder.match_of(
                             k.call("st_get_in", v("st"), v("sec"), v("id")),
                             "o",
                             None,
-                            p(
+                            entry(
                                 "some",
-                                e.seq(
+                                builder.sequence(
                                     *bytes_copy("ob", v("o")),
-                                    e.mb.set(
+                                    builder.module_builder.set(
                                         v("old"),
                                         k.call(
                                             "opt_bytes_some",
-                                            k.m(v("ob"), "move", e.tup()),
+                                            k.m(v("ob"), "move", builder.tuple()),
                                         ),
                                     ),
                                 ),
                             ),
-                            p("none", e.seq()),
+                            entry("none", builder.sequence()),
                         ),
-                        e.seq(
-                            e.let("chs", k.mut(st("changes"), "changes")),
+                        builder.sequence(
+                            builder.let("chs", k.mut(st("changes"), "changes")),
                             k.m(
                                 v("chs"),
                                 "push",
                                 k.call(
                                     "change_make",
-                                    e.rec(
-                                        p("sec", v("sec")),
-                                        p("id", v("id")),
-                                        p("before", v("old")),
-                                        p("after", k.call("opt_bytes_none")),
+                                    builder.record(
+                                        entry("sec", v("sec")),
+                                        entry("id", v("id")),
+                                        entry("before", v("old")),
+                                        entry("after", k.call("opt_bytes_none")),
                                     ),
                                 ),
                             ),
-                            e.mb.set(v("at"), k.sub(e.fld(v("chs"), "len"), e.n(1))),
-                        ),
-                        e.seq(
-                            e.let(
-                                "pending",
-                                k.mut(e.fld(sec(v("sec")), "pending"), "pending"),
+                            builder.module_builder.set(
+                                v("at"), k.sub(builder.field(v("chs"), "len"), builder.number(1))
                             ),
-                            k.m(v("pending"), "put", e.tup(v("id"), v("at"))),
+                        ),
+                        builder.sequence(
+                            builder.let(
+                                "pending",
+                                k.mut(builder.field(sec(v("sec")), "pending"), "pending"),
+                            ),
+                            k.m(v("pending"), "put", builder.tuple(v("id"), v("at"))),
                         ),
                     ),
                 ),
             ),
-            e.seq(
-                e.let("chs", k.mut(st("changes"), "changes")),
-                e.let("c3", k.mut(k.m(v("chs"), "at", v("at")), "change")),
+            builder.sequence(
+                builder.let("chs", k.mut(st("changes"), "changes")),
+                builder.let("c3", k.mut(k.m(v("chs"), "at", v("at")), "change")),
                 *(
                     [
                         *bytes_copy("ab", after_text),
                         k.set(
-                            e.fld(v("c3"), "after"),
-                            k.call("opt_bytes_some", k.m(v("ab"), "move", e.tup())),
+                            builder.field(v("c3"), "after"),
+                            k.call("opt_bytes_some", k.m(v("ab"), "move", builder.tuple())),
                         ),
                     ]
                     if after_text is not None
-                    else [k.set(e.fld(v("c3"), "after"), k.call("opt_bytes_none"))]
+                    else [k.set(builder.field(v("c3"), "after"), k.call("opt_bytes_none"))]
                 ),
             ),
             apply,
@@ -457,7 +463,7 @@ def module(e):
         ["st", "sec", "id", "text"],
         ["st_mut", "sec_t", "t_i32", "bytes_t"],
         "t_void",
-        e.seq(
+        builder.sequence(
             *change_recorded(
                 k.bytes_str(v("text")),
                 k.call(
@@ -465,7 +471,7 @@ def module(e):
                     v("st"),
                     v("sec"),
                     v("id"),
-                    k.m(v("text"), "move", e.tup()),
+                    k.m(v("text"), "move", builder.tuple()),
                 ),
             )
         ),
@@ -477,7 +483,7 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(*change_recorded(None, k.call("st_remove_raw", v("st"), v("sec"), v("id")))),
+        builder.sequence(*change_recorded(None, k.call("st_remove_raw", v("st"), v("sec"), v("id")))),
     )
     k.dep(
         x,
@@ -485,9 +491,9 @@ def module(e):
         ["st", "sec", "id", "text"],
         ["st_mut", "sec_t", "t_i32", "bytes_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             *bytes_copy("copy", k.bytes_str(v("text"))),
-            k.call("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())),
+            k.call("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", builder.tuple())),
         ),
     )
     k.dep(
@@ -496,13 +502,13 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(
-            e.match_of(
+        builder.sequence(
+            builder.match_of(
                 k.call("st_find", v("st"), v("sec"), v("id")),
                 "_",
                 None,
-                p("none", k.ret()),
-                p("some", e.seq()),
+                entry("none", k.ret()),
+                entry("some", builder.sequence()),
             ),
             k.call("st_change_del", v("st"), v("sec"), v("id")),
         ),
@@ -513,7 +519,7 @@ def module(e):
         ["st", "sec"],
         ["st_ref", "sec_t"],
         "t_usize",
-        e.ret(k.val(e.fld(e.fld(sec(v("sec")), "entries"), "len"), "t_usize")),
+        builder.return_(k.val(builder.field(builder.field(sec(v("sec")), "entries"), "len"), "t_usize")),
     )
     k.dep(
         x,
@@ -521,7 +527,7 @@ def module(e):
         ["st", "sec", "i"],
         ["st_ref", "sec_t", "t_usize"],
         "t_i32",
-        e.ret(k.m(e.fld(sec(v("sec")), "entries"), "id_at", v("i"))),
+        builder.return_(k.m(builder.field(sec(v("sec")), "entries"), "id_at", v("i"))),
     )
     k.dep(
         x,
@@ -529,7 +535,7 @@ def module(e):
         ["st", "sec", "i"],
         ["st_ref", "sec_t", "t_usize"],
         "str_t",
-        e.seq(
+        builder.sequence(
             *entries_of(v("sec")),
             with_text(v("ents"), k.m(v("ents"), "id_at", v("i")), lambda s_: k.ret(s_)),
         ),
@@ -540,11 +546,11 @@ def module(e):
         ["st", "sec"],
         ["st_ref", "sec_t"],
         "t_i32",
-        e.seq(
+        builder.sequence(
             *entries_of(v("sec")),
-            e.let("n", e.fld(v("ents"), "len")),
-            k.if_(k.eq(v("n"), e.n(0)), k.ret(k.i32(1))),
-            e.ret(k.add(k.m(v("ents"), "id_at", k.sub(v("n"), e.n(1))), e.n(1))),
+            builder.let("n", builder.field(v("ents"), "len")),
+            k.if_(k.eq(v("n"), builder.number(0)), k.ret(k.i32(1))),
+            builder.return_(k.add(k.m(v("ents"), "id_at", k.sub(v("n"), builder.number(1))), builder.number(1))),
         ),
     )
 
@@ -557,24 +563,24 @@ def module(e):
         ["st"],
         ["st_mut"],
         "t_void",
-        e.seq(
-            e.let("w", J("jw_new", new_bytes())),
+        builder.sequence(
+            builder.let("w", J("jw_new", new_bytes())),
             W("object_begin"),
             k.for_(
                 "s",
                 k.num(0, "t_usize"),
                 secs_count(),
                 "secs",
-                e.let("sa", k.ref(sec_at(v("s")), "section")),
+                builder.let("sa", k.ref(sec_at(v("s")), "section")),
                 W("key", key_of(v("sa"))),
                 W("object_begin"),
-                e.let("ents", k.ref(e.fld(v("sa"), "entries"), "entries")),
+                builder.let("ents", k.ref(builder.field(v("sa"), "entries"), "entries")),
                 k.for_(
                     "i",
                     k.num(0, "t_usize"),
-                    e.fld(v("ents"), "len"),
+                    builder.field(v("ents"), "len"),
                     "ents",
-                    e.let("id", k.m(v("ents"), "id_at", v("i"))),
+                    builder.let("id", k.m(v("ents"), "id_at", v("i"))),
                     J("jw_key_int", v("w"), v("id")),
                     with_entry(v("ents"), v("id"), lambda b_: J("jw_text", v("w"), b_)),
                 ),
@@ -583,11 +589,11 @@ def module(e):
             k.for_(
                 "j",
                 k.num(0, "t_usize"),
-                e.fld(st("extra"), "len"),
+                builder.field(st("extra"), "len"),
                 "extra",
-                e.let("ex", k.ref(k.m(st("extra"), "at", v("j")), "extra")),
-                W("key", k.bytes_str(e.fld(v("ex"), "key"))),
-                J("jw_text", v("w"), e.fld(v("ex"), "value")),
+                builder.let("ex", k.ref(k.m(st("extra"), "at", v("j")), "extra")),
+                W("key", k.bytes_str(builder.field(v("ex"), "key"))),
+                J("jw_text", v("w"), builder.field(v("ex"), "value")),
             ),
             W("object_end"),
             k.set(st("doc"), J("jw_into", v("w"))),
@@ -599,48 +605,48 @@ def module(e):
         ["st"],
         ["st_mut"],
         "t_bool",
-        e.seq(
-            k.if_(k.eq(e.fld(st("changes"), "len"), e.n(0)), k.ret(k.b(False))),
+        builder.sequence(
+            k.if_(k.eq(builder.field(st("changes"), "len"), builder.number(0)), k.ret(k.b(False))),
             # the borrows end with this block (the level's text its value), before the store is cleared and serialized
-            e.let(
+            builder.let(
                 "lv",
-                e.mb.labeled(
+                builder.module_builder.labeled(
                     "lv",
-                    e.seq(
-                        e.let("w", J("jw_new", new_bytes())),
-                        e.let("chs", k.ref(st("changes"), "changes")),
+                    builder.sequence(
+                        builder.let("w", J("jw_new", new_bytes())),
+                        builder.let("chs", k.ref(st("changes"), "changes")),
                         W("array_begin"),
                         k.for_(
                             "i",
                             k.num(0, "t_usize"),
-                            e.fld(v("chs"), "len"),
+                            builder.field(v("chs"), "len"),
                             "chs",
-                            e.let("c", k.ref(k.m(v("chs"), "at", v("i")), "change")),
-                            e.let("sa", k.ref(sec(e.fld(v("c"), "sec")), "section")),
+                            builder.let("c", k.ref(k.m(v("chs"), "at", v("i")), "change")),
+                            builder.let("sa", k.ref(sec(builder.field(v("c"), "sec")), "section")),
                             W("array_begin"),
                             W("string", key_of(v("sa"))),
-                            W("int", e.fld(v("c"), "id")),
+                            W("int", builder.field(v("c"), "id")),
                             *[
-                                e.match_of(
-                                    e.fld(v("c"), side),
+                                builder.match_of(
+                                    builder.field(v("c"), side),
                                     "t",
                                     None,
-                                    p("some", J("jw_text", v("w"), v("t"))),
-                                    p("none", W("null")),
+                                    entry("some", J("jw_text", v("w"), v("t"))),
+                                    entry("none", W("null")),
                                 )
                                 for side in ["before", "after"]
                             ],
                             W("array_end"),
                         ),
                         W("array_end"),
-                        e.mb.return_to("lv", J("jw_into", v("w"))),
+                        builder.module_builder.return_to("lv", J("jw_into", v("w"))),
                     ),
                 ),
             ),
-            k.set(st("level"), k.m(v("lv"), "move", e.tup())),
+            k.set(st("level"), k.m(v("lv"), "move", builder.tuple())),
             k.call("st_changes_clear", v("st")),
             k.call("st_serialize", v("st")),
-            e.ret(k.b(True)),
+            builder.return_(k.b(True)),
         ),
     )
     # The index of the registered section whose key is `key`, none for an unknown key.
@@ -650,7 +656,7 @@ def module(e):
         ["st", "key"],
         ["st_ref", "str_t"],
         "opt_sec_t",
-        e.seq(
+        builder.sequence(
             k.for_(
                 "s",
                 k.num(0, "t_usize"),
@@ -661,16 +667,16 @@ def module(e):
                     k.ret(k.call("opt_sec_some", k.call("sec_of", v("s")))),
                 ),
             ),
-            e.ret(k.call("opt_sec_none")),
+            builder.return_(k.call("opt_sec_none")),
         ),
     )
 
     def ev():
-        return next_event(k, e, v("p"))
+        return next_event(k, builder, v("p"))
 
     def expect(kind, *then):
         """The parser's next event must be `kind` (anything else: a malformed text, a trap); `then` follows."""
-        return e.match_of(ev(), "ev", trap(e), p(kind, e.seq(*then)))
+        return builder.match_of(ev(), "ev", trap(builder), entry(kind, builder.sequence(*then)))
 
     k.dep(
         x,
@@ -678,50 +684,50 @@ def module(e):
         ["st", "text", "redo"],
         ["st_mut", "bytes_ref", "t_bool"],
         "t_void",
-        e.seq(
+        builder.sequence(
             # a level replaces the document: edits pending since the last commit are discarded, not recorded over it
             k.call("st_changes_clear", v("st")),
-            e.let("p", J("jp_new", v("text"))),
+            builder.let("p", J("jp_new", v("text"))),
             expect("array_begin"),
             k.loop(
                 "chs",
-                e.match_of(
+                builder.match_of(
                     ev(),
                     "ev",
-                    trap(e),
-                    p("array_end", k.brk("chs")),
-                    p(
+                    trap(builder),
+                    entry("array_end", k.brk("chs")),
+                    entry(
                         "array_begin",
-                        e.seq(
-                            e.let("sec", k.call("opt_sec_none")),
+                        builder.sequence(
+                            builder.let("sec", k.call("opt_sec_none")),
                             expect(
                                 "string",
-                                e.mb.set(v("sec"), k.call("st_section_of", v("st"), v("ev"))),
+                                builder.module_builder.set(v("sec"), k.call("st_section_of", v("st"), v("ev"))),
                             ),
-                            e.let("id", k.i32(0)),
-                            expect("number", e.mb.set(v("id"), J("jr_int", v("ev")))),
+                            builder.let("id", k.i32(0)),
+                            expect("number", builder.module_builder.set(v("id"), J("jr_int", v("ev")))),
                             # before, then after: the side the direction wants is kept (empty: null, the entry
                             # absent)
-                            e.let("val", new_bytes()),
+                            builder.let("val", new_bytes()),
                             k.if_else(
                                 k.not_(v("redo")),
-                                e.seq(
-                                    e.mb.set(v("val"), J("jp_value_or_null", v("p"))),
+                                builder.sequence(
+                                    builder.module_builder.set(v("val"), J("jp_value_or_null", v("p"))),
                                     J("jp_skip", v("p")),
                                 ),
-                                e.seq(
+                                builder.sequence(
                                     J("jp_skip", v("p")),
-                                    e.mb.set(v("val"), J("jp_value_or_null", v("p"))),
+                                    builder.module_builder.set(v("val"), J("jp_value_or_null", v("p"))),
                                 ),
                             ),
-                            e.let("has", k.gt(e.fld(v("val"), "len"), e.n(0))),
+                            builder.let("has", k.gt(builder.field(v("val"), "len"), builder.number(0))),
                             expect("array_end"),
                             # a change of a section nobody registered is not applied
-                            e.match_of(
+                            builder.match_of(
                                 v("sec"),
                                 "s",
                                 None,
-                                p(
+                                entry(
                                     "some",
                                     k.if_else(
                                         v("has"),
@@ -730,20 +736,20 @@ def module(e):
                                             v("st"),
                                             v("s"),
                                             v("id"),
-                                            k.m(v("val"), "move", e.tup()),
+                                            k.m(v("val"), "move", builder.tuple()),
                                         ),
-                                        e.seq(
+                                        builder.sequence(
                                             k.call(
                                                 "st_remove_raw",
                                                 v("st"),
                                                 v("s"),
                                                 v("id"),
                                             ),
-                                            k.m(v("val"), "drop", e.tup()),
+                                            k.m(v("val"), "drop", builder.tuple()),
                                         ),
                                     ),
                                 ),
-                                p("none", k.m(v("val"), "drop", e.tup())),
+                                entry("none", k.m(v("val"), "drop", builder.tuple())),
                             ),
                         ),
                     ),
@@ -758,91 +764,91 @@ def module(e):
         ["st", "text"],
         ["st_mut", "bytes_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             # Every entry there was is changed (it may be gone).
             k.for_(
                 "s",
                 k.num(0, "t_usize"),
                 secs_count(),
                 "clear",
-                e.let("sh", k.call("sec_of", v("s"))),
+                builder.let("sh", k.call("sec_of", v("s"))),
                 k.loop(
                     "drop",
-                    e.let("n", k.call("st_count", v("st"), v("sh"))),
-                    k.if_(k.eq(v("n"), e.n(0)), k.brk("drop")),
+                    builder.let("n", k.call("st_count", v("st"), v("sh"))),
+                    k.if_(k.eq(v("n"), builder.number(0)), k.brk("drop")),
                     k.call(
                         "st_remove_raw",
                         v("st"),
                         v("sh"),
-                        k.call("st_id_at", v("st"), v("sh"), k.sub(v("n"), e.n(1))),
+                        k.call("st_id_at", v("st"), v("sh"), k.sub(v("n"), builder.number(1))),
                     ),
                 ),
             ),
-            k.m(st("extra"), "clear", e.tup()),
+            k.m(st("extra"), "clear", builder.tuple()),
             k.call("st_changes_clear", v("st")),
             # an empty text is the empty document
             k.if_(
-                k.eq(e.fld(v("text"), "len"), e.n(0)),
+                k.eq(builder.field(v("text"), "len"), builder.number(0)),
                 k.call("st_serialize", v("st")),
                 k.ret(),
             ),
-            e.let("p", J("jp_new", v("text"))),
+            builder.let("p", J("jp_new", v("text"))),
             expect("object_begin"),
             k.loop(
                 "secs",
-                e.match_of(
+                builder.match_of(
                     ev(),
                     "ev",
-                    trap(e),
-                    p("object_end", k.brk("secs")),
-                    p(
+                    trap(builder),
+                    entry("object_end", k.brk("secs")),
+                    entry(
                         "key",
-                        e.seq(
-                            e.match_of(
+                        builder.sequence(
+                            builder.match_of(
                                 k.call("st_section_of", v("st"), v("ev")),
                                 "sec",
                                 None,
-                                p(
+                                entry(
                                     "none",
                                     # a section nobody registered: kept as it is
-                                    e.seq(
+                                    builder.sequence(
                                         *bytes_copy("ka", v("ev")),
-                                        e.let("va", J("jp_value", v("p"))),
+                                        builder.let("va", J("jp_value", v("p"))),
                                         k.m(
                                             st("extra"),
                                             "push",
                                             k.call(
                                                 "extra_make",
-                                                e.rec(
-                                                    p(
+                                                builder.record(
+                                                    entry(
                                                         "key",
-                                                        k.m(v("ka"), "move", e.tup()),
+                                                        k.m(v("ka"), "move", builder.tuple()),
                                                     ),
-                                                    p(
+                                                    entry(
                                                         "value",
-                                                        k.m(v("va"), "move", e.tup()),
+                                                        k.m(v("va"), "move", builder.tuple()),
                                                     ),
                                                 ),
                                             ),
                                         ),
                                     ),
                                 ),
-                                p(
+                                entry(
                                     "some",
-                                    e.seq(
+                                    builder.sequence(
                                         expect("object_begin"),
                                         k.loop(
                                             "ents",
-                                            e.match_of(
+                                            builder.match_of(
                                                 ev(),
                                                 "ev",
-                                                trap(e),
-                                                p("object_end", k.brk("ents")),
-                                                p(
+                                                trap(builder),
+                                                entry("object_end", k.brk("ents")),
+                                                entry(
                                                     "key",
-                                                    e.seq(
-                                                        e.let("id", J("jr_int", v("ev"))),
-                                                        e.let("ev_text", J("jp_value", v("p"))),
+                                                    builder.sequence(
+                                                        builder.let("id", J("jr_int", v("ev"))),
+                                                        builder.let("ev_text", J("jp_value", v("p"))),
                                                         k.call(
                                                             "st_set_raw",
                                                             v("st"),
@@ -851,7 +857,7 @@ def module(e):
                                                             k.m(
                                                                 v("ev_text"),
                                                                 "move",
-                                                                e.tup(),
+                                                                builder.tuple(),
                                                             ),
                                                         ),
                                                     ),
@@ -868,15 +874,15 @@ def module(e):
             k.call("st_serialize", v("st")),
         ),
     )
-    k.dep(x, "st_doc_in", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("doc"))))
-    k.dep(x, "st_level_text_in", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level"))))
+    k.dep(x, "st_doc_in", ["st"], ["st_ref"], "str_t", builder.return_(k.bytes_str(st("doc"))))
+    k.dep(x, "st_level_text_in", ["st"], ["st_ref"], "str_t", builder.return_(k.bytes_str(st("level"))))
     k.dep(
         x,
         "st_changed_count",
         ["st", "sec"],
         ["st_ref", "sec_t"],
         "t_usize",
-        e.ret(k.val(e.fld(e.fld(sec(v("sec")), "changed"), "len"), "t_usize")),
+        builder.return_(k.val(builder.field(builder.field(sec(v("sec")), "changed"), "len"), "t_usize")),
     )
     k.dep(
         x,
@@ -884,7 +890,7 @@ def module(e):
         ["st", "sec", "i"],
         ["st_ref", "sec_t", "t_usize"],
         "t_i32",
-        e.ret(k.val(k.m(e.fld(sec(v("sec")), "changed"), "at", v("i")), "t_i32")),
+        builder.return_(k.val(k.m(builder.field(sec(v("sec")), "changed"), "at", v("i")), "t_i32")),
     )
     k.dep(
         x,
@@ -892,7 +898,7 @@ def module(e):
         ["st", "sec"],
         ["st_mut", "sec_t"],
         "t_void",
-        k.m(e.fld(sec(v("sec")), "changed"), "clear", e.tup()),
+        k.m(builder.field(sec(v("sec")), "changed"), "clear", builder.tuple()),
     )
     # The exported operations over a borrow of an owner, each holding the store's guard for the call (StateKit).
     k.finish(x)
@@ -906,7 +912,7 @@ def module(e):
             [params[0] + "_o"] + params[1:],
             ["st_sref"] + types[1:],
             ret,
-            component.locked(e, k, "st", v(params[0] + "_o"), "st", "ref", value, True),
+            component.locked(builder, k, "st", v(params[0] + "_o"), "st", "ref", value, True),
         )
 
     copied(
@@ -914,20 +920,22 @@ def module(e):
         ["st", "sec", "id"],
         ["st_ref", "sec_t", "t_i32"],
         "opt_bytes_t",
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "__g",
-            e.match_of(
+            builder.match_of(
                 k.call("st_get_in", v("st"), v("sec"), v("id")),
                 "t",
                 None,
-                p(
+                entry(
                     "some",
-                    e.seq(
+                    builder.sequence(
                         *bytes_copy("c", v("t")),
-                        e.mb.return_to("__g", k.call("opt_bytes_some", k.m(v("c"), "move", e.tup()))),
+                        builder.module_builder.return_to(
+                            "__g", k.call("opt_bytes_some", k.m(v("c"), "move", builder.tuple()))
+                        ),
                     ),
                 ),
-                p("none", e.mb.return_to("__g", k.call("opt_bytes_none"))),
+                entry("none", builder.module_builder.return_to("__g", k.call("opt_bytes_none"))),
             ),
         ),
     )
@@ -941,12 +949,12 @@ def module(e):
             params,
             types,
             "bytes_t",
-            e.mb.labeled(
+            builder.module_builder.labeled(
                 "__c",
-                e.seq(
+                builder.sequence(
                     *bytes_copy("c", k.call(name + "_in", *[v(pn) for pn in params])),
-                    e.mb.return_to("__c", k.m(v("c"), "move", e.tup())),
+                    builder.module_builder.return_to("__c", k.m(v("c"), "move", builder.tuple())),
                 ),
             ),
         )
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

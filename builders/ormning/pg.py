@@ -7,7 +7,12 @@ from .common import module as library_module
 FILE = "good-ormning-pg.atz"
 
 
-def module(e):
+def module(builder):
     return library_module(
-        e, "good-ormning-pg", '"', False, [pg_schema.declare, pg_query.declare, pg_migrate.declare], pg_query.exports
+        builder,
+        "good-ormning-pg",
+        '"',
+        False,
+        [pg_schema.declare, pg_query.declare, pg_migrate.declare],
+        pg_query.exports,
     )

@@ -34,8 +34,8 @@ EXTERNS = [
 ]
 
 
-def module(e):
+def module(builder):
     return [
-        e.let("core", e.import_local("core", "libc-core.atz")),
-        *externs_module(e, [(ex, []) for ex in EXTERNS], [ex.name for ex in libc_core.EXTERNS]),
+        builder.let("core", builder.import_local("core", "libc-core.atz")),
+        *externs_module(builder, [(ex, []) for ex in EXTERNS], [ex.name for ex in libc_core.EXTERNS]),
     ]

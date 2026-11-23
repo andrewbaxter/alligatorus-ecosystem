@@ -17,116 +17,152 @@ binding) with the staged statement `destroy()` over `self`.
 
 from ..collections import vec
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..memory import destructor
-from ..target_mb import TargetLlvm, conv
+from ..target_mb import TargetLlvm, convert
 from .kit import Kit
 from .extern import bind_types, llvm_top
 
 SLOT = 8
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
 def _words(size):
     return (size + SLOT - 1) // SLOT
 
 
-def prelude(e, out, raw_name, raw_file, sizes):
-    TargetLlvm().imports(e, out, heap=True, libs=("slice", "vec"))
-    out.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
-    out.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
-    out.append(e.let("values", e.import_local("values", values.FILE)))
-    out.append(e.let("raw", e.import_local(raw_name, raw_file)))
-    out.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    llvm = llvm_top(e)
-    out.append(e.let("llvm", e.v("lib")))
-    bind_types(e, out, llvm)
+def prelude(builder, out, raw_name, raw_file, sizes):
+    TargetLlvm().imports(builder, out, heap=True, libs=("slice", "vec"))
+    out.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
+    out.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
+    out.append(builder.let("values", builder.import_local("values", values.FILE)))
+    out.append(builder.let("raw", builder.import_local(raw_name, raw_file)))
+    out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    llvm = llvm_top(builder)
+    out.append(builder.let("llvm", builder.use("lib")))
+    bind_types(builder, out, llvm)
     # TargetLlvm's helpers read these names
-    out.append(e.let("i64", e.v("t_i64")))
-    out.append(e.let("pv", e.v("t_pv")))
+    out.append(builder.let("i64", builder.use("t_i64")))
+    out.append(builder.let("pv", builder.use("t_pv")))
     for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
-        out.append(e.let(name, llvm(name)))
+        out.append(builder.let(name, llvm(name)))
     for name in ["strlen", "memcpy"]:
-        out.append(e.let(name, e.fld(e.v("heap"), name)))
-    out.append(e.let("bytes_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-    out.append(e.let("bytes", e.fld(e.v("bytes_r"), "type")))
-    out.append(e.let("bytes_of", e.fld(e.v("bytes_r"), "of")))
-    _lets(e, out, sizes)
+        out.append(builder.let(name, builder.field(builder.use("heap"), name)))
+    out.append(builder.let("bytes_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8"))))
+    out.append(builder.let("bytes", builder.field(builder.use("bytes_r"), "type")))
+    out.append(builder.let("bytes_of", builder.field(builder.use("bytes_r"), "of")))
+    _lets(builder, out, sizes)
     return llvm
 
 
-def owned(e, out, name, under, destroy):
+def owned(builder, out, name, under, destroy):
     out.append(
-        e.let(
+        builder.let(
             name + "_r",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(p("under", e.v(under)), p("destroy", e.stage(e.seq(destroy())))),
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    entry("under", builder.use(under)), entry("destroy", builder.stage(builder.sequence(destroy())))
+                ),
             ),
         )
     )
-    out.append(e.let(name, e.fld(e.v(name + "_r"), "type")))
+    out.append(builder.let(name, builder.field(builder.use(name + "_r"), "type")))
     for part in ["own", "ref", "mut"]:
-        out.append(e.let(part + "_" + name if part == "own" else name + "_" + part, e.fld(e.v(name + "_r"), part)))
-
-
-def _lets(e, out, sizes):
-    out.append(e.let("scratch_vec", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
-    for words in sorted({_words(size) for size in sizes}):
         out.append(
-            e.let(
-                f"t_scratch_a{words}",
-                e.call(e.fld(e.v("llvm"), "array"), e.rec(p("elem", e.v("t_i64")), p("count", e.n(words)))),
+            builder.let(
+                part + "_" + name if part == "own" else name + "_" + part, builder.field(builder.use(name + "_r"), part)
             )
         )
-        out.append(e.let(f"t_scratch_{words}", Kit(e).struct_t(f"scratch.{words}", [("w", f"t_scratch_a{words}")])))
 
 
-def block(e, name, size):
+def _lets(builder, out, sizes):
+    out.append(builder.let("scratch_vec", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
+    for words in sorted({_words(size) for size in sizes}):
+        out.append(
+            builder.let(
+                f"t_scratch_a{words}",
+                builder.call(
+                    builder.field(builder.use("llvm"), "array"),
+                    builder.record(entry("elem", builder.use("t_i64")), entry("count", builder.number(words))),
+                ),
+            )
+        )
+        out.append(
+            builder.let(f"t_scratch_{words}", Kit(builder).struct_t(f"scratch.{words}", [("w", f"t_scratch_a{words}")]))
+        )
+
+
+def block(builder, name, size):
     """Statements binding `name` to a zeroed stack block of at least `size` bytes and `<name>_p` to its address
     (`ptr(void)`), valid until the function returns."""
     return [
-        e.let(name, e.call(e.lower(e.fld(e.v("values"), "zero")), _lo(e, f"t_scratch_{_words(size)}"))),
-        e.let(
+        builder.let(
+            name,
+            builder.call(
+                builder.lower(builder.field(builder.use("values"), "zero")), _lo(builder, f"t_scratch_{_words(size)}")
+            ),
+        ),
+        builder.let(
             name + "_p",
-            e.call(e.lower(e.fld(e.v("llvm"), "addr_of")), e.rec(p("value", e.v(name)), p("to", _lo(e, "t_pv")))),
+            builder.call(
+                builder.lower(builder.field(builder.use("llvm"), "addr_of")),
+                builder.record(entry("value", builder.use(name)), entry("to", _lo(builder, "t_pv"))),
+            ),
         ),
     ]
 
 
-def cstr_copy(e, name, b):
+def cstr_copy(builder, name, b):
     """Statements binding `name` to a NUL-terminated copy (a `ptr(u8)` into the owned byte vec `<name>_v`, alive as
     long as that binding) of the bound bytes `b`, and `<name>_whole` to whether the copy reads as all of them (no NUL
     byte among them)."""
-    n = e.fld(e.v(b), "len")
+    n = builder.field(builder.use(b), "len")
     vec = name + "_v"
     return [
-        e.let(vec, e.call(e.lower(e.fld(e.v("scratch_vec"), "new")), e.tup())),
+        builder.let(
+            vec, builder.call(builder.lower(builder.field(builder.use("scratch_vec"), "new")), builder.tuple())
+        ),
         # the bytes and the NUL after them, all zero
-        e.call(e.fld(e.v(vec), "zeroed"), e.mb.operator_add(n, e.n(1))),
-        e.let(name, conv(e, _lo(e, "ptr_cast"), e.mb.field(e.v(vec), _lo(e, "vec_data_key")), _lo(e, "t_pu8"))),
+        builder.call(
+            builder.field(builder.use(vec), "zeroed"), builder.module_builder.operator_add(n, builder.number(1))
+        ),
+        builder.let(
+            name,
+            convert(
+                builder,
+                _lo(builder, "ptr_cast"),
+                builder.module_builder.field(builder.use(vec), _lo(builder, "vec_data_key")),
+                _lo(builder, "t_pu8"),
+            ),
+        ),
         # an empty slice may have no data pointer, which memcpy must not be given
-        e.if_only(
-            e.not_(e.eq(n, e.n(0))),
-            e.seq(
-                e.let(
+        builder.if_only(
+            builder.not_(builder.equal(n, builder.number(0))),
+            builder.sequence(
+                builder.let(
                     name + "_c",
-                    e.call(
-                        _lo(e, "memcpy"),
-                        e.tup(
-                            conv(e, _lo(e, "ptr_cast"), e.v(name), _lo(e, "t_pv")),
-                            conv(e, _lo(e, "ptr_cast"), e.fld(e.v(b), "data"), _lo(e, "t_pv")),
+                    builder.call(
+                        _lo(builder, "memcpy"),
+                        builder.tuple(
+                            convert(builder, _lo(builder, "ptr_cast"), builder.use(name), _lo(builder, "t_pv")),
+                            convert(
+                                builder,
+                                _lo(builder, "ptr_cast"),
+                                builder.field(builder.use(b), "data"),
+                                _lo(builder, "t_pv"),
+                            ),
                             n,
                         ),
                     ),
                 )
             ),
         ),
-        e.let(
+        builder.let(
             name + "_whole",
-            e.eq(e.call(_lo(e, "strlen"), e.v(name)), n),
+            builder.equal(builder.call(_lo(builder, "strlen"), builder.use(name)), n),
         ),
     ]

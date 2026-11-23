@@ -10,69 +10,71 @@ ERR = "err"
 BLOCKS = [("n1", "node"), ("n2", "node"), ("ba", "ra"), ("bb", "rb")]
 
 
-def _types(e, app, implement):
+def _types(builder, app, implement):
     """The declared records and their pointer types; `implement` gives them their fields (the err module skips
     `node`'s)."""
     lib = app.lib_v()
-    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     for name in ["node", "ra", "rb"]:
-        app.let(name, e.call(e.fld(lib, "record_declare"), e.s(name)))
+        app.let(name, builder.call(builder.field(lib, "record_declare"), builder.string(name)))
         app.ptr("t_p" + name, name)
 
     def impl(name, fields):
         app.setup.append(
-            e.call(
-                e.fld(lib, "record_impl"),
-                e.rec(e.p("rec", e.v(name)), e.p("fields", e.rec(*fields))),
+            builder.call(
+                builder.field(lib, "record_impl"),
+                builder.record(
+                    builder.entry("rec", builder.use(name)), builder.entry("fields", builder.record(*fields))
+                ),
             )
         )
 
     if implement:
-        impl("node", [e.p("next", e.v("t_pnode")), e.p("v", e.v("t_i32"))])
-    impl("ra", [e.p("pb", e.v("t_prb")), e.p("x", e.v("t_i32"))])
-    impl("rb", [e.p("pa", e.v("t_pra")), e.p("y", e.v("t_i32"))])
+        impl("node", [builder.entry("next", builder.use("t_pnode")), builder.entry("v", builder.use("t_i32"))])
+    impl("ra", [builder.entry("pb", builder.use("t_prb")), builder.entry("x", builder.use("t_i32"))])
+    impl("rb", [builder.entry("pa", builder.use("t_pra")), builder.entry("y", builder.use("t_i32"))])
 
 
-def _checks(e, lo, check, err):
+def _checks(builder, lo, check, err):
     def fld(ptr, name):
         """Field `name` of the record the pointer `ptr` points at (its element 0)."""
-        return e.mb.field(tm.ptr_at(e, ptr, e.n(0)), e.s(name))
+        return builder.module_builder.field(tm.pointer_at(builder, ptr, builder.number(0)), builder.string(name))
 
     def block(name, to):
-        return tm.conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo(to))
+        return tm.convert(builder, lo("ptr_cast"), builder.call(lo(name), builder.tuple()), lo(to))
 
-    p1, p2, pa, pb = e.v("p1"), e.v("p2"), e.v("pa"), e.v("pb")
+    p1, p2, pa, pb = builder.use("p1"), builder.use("p2"), builder.use("pa"), builder.use("pb")
     if err:
-        return [e.let("p1", block("n1", "t_pnode")), check(e.eq(fld(p1, "v"), e.n(1)))]
+        return [builder.let("p1", block("n1", "t_pnode")), check(builder.equal(fld(p1, "v"), builder.number(1)))]
     return [
-        e.let("p1", block("n1", "t_pnode")),
-        e.let("p2", block("n2", "t_pnode")),
+        builder.let("p1", block("n1", "t_pnode")),
+        builder.let("p2", block("n2", "t_pnode")),
         # a self-referencing record: the pointer field is a place, and the pointee is read through it
-        e.mb.set(fld(p1, "v"), e.n(1)),
-        e.mb.set(fld(p1, "next"), p2),
-        e.mb.set(fld(p2, "v"), e.n(2)),
-        e.mb.set(fld(p2, "next"), p1),
-        check(e.eq(fld(p1, "next"), p2)),
-        check(e.eq(fld(fld(p1, "next"), "v"), e.n(2))),
-        check(e.eq(fld(fld(fld(p1, "next"), "next"), "v"), e.n(1))),
-        check(e.eq(fld(fld(p2, "next"), "v"), e.n(1))),
+        builder.module_builder.set(fld(p1, "v"), builder.number(1)),
+        builder.module_builder.set(fld(p1, "next"), p2),
+        builder.module_builder.set(fld(p2, "v"), builder.number(2)),
+        builder.module_builder.set(fld(p2, "next"), p1),
+        check(builder.equal(fld(p1, "next"), p2)),
+        check(builder.equal(fld(fld(p1, "next"), "v"), builder.number(2))),
+        check(builder.equal(fld(fld(fld(p1, "next"), "next"), "v"), builder.number(1))),
+        check(builder.equal(fld(fld(p2, "next"), "v"), builder.number(1))),
         # two mutually referencing records
-        e.let("pa", block("ba", "t_pra")),
-        e.let("pb", block("bb", "t_prb")),
-        e.mb.set(fld(pa, "x"), e.n(10)),
-        e.mb.set(fld(pa, "pb"), pb),
-        e.mb.set(fld(pb, "y"), e.n(20)),
-        e.mb.set(fld(pb, "pa"), pa),
-        check(e.eq(fld(fld(pa, "pb"), "y"), e.n(20))),
-        check(e.eq(fld(fld(pb, "pa"), "x"), e.n(10))),
-        check(e.eq(fld(fld(fld(pa, "pb"), "pa"), "x"), e.n(10))),
+        builder.let("pa", block("ba", "t_pra")),
+        builder.let("pb", block("bb", "t_prb")),
+        builder.module_builder.set(fld(pa, "x"), builder.number(10)),
+        builder.module_builder.set(fld(pa, "pb"), pb),
+        builder.module_builder.set(fld(pb, "y"), builder.number(20)),
+        builder.module_builder.set(fld(pb, "pa"), pa),
+        check(builder.equal(fld(fld(pa, "pb"), "y"), builder.number(20))),
+        check(builder.equal(fld(fld(pb, "pa"), "x"), builder.number(10))),
+        check(builder.equal(fld(fld(fld(pa, "pb"), "pa"), "x"), builder.number(10))),
     ]
 
 
-def module(e, mode=None):
-    app = AppTest(e)
-    _types(e, app, mode != ERR)
+def module(builder, mode=None):
+    app = AppTest(builder)
+    _types(builder, app, mode != ERR)
     for name, ty_ in BLOCKS:
         app.block(name, ty_)
     check = app.lower()
-    return app.finish(_checks(e, app.lo, check, mode == ERR))
+    return app.finish(_checks(builder, app.lo, check, mode == ERR))

@@ -75,7 +75,7 @@ USER_PRIM_TAG = {"str": "string"}
 
 
 def declare_prim_rules(L):
-    e = L.e
+    builder = L.builder
     for tag in PRIMS:
         L.func("prim_" + tag, "()", "type_prim", lambda tag=tag: [L.ret(L.var("type_prim", tag))])
 
@@ -83,11 +83,11 @@ def declare_prim_rules(L):
         return L.ret(L.some("type_prim", x))
 
     def unify_types():
-        left, r = e.v("l"), e.v("r")
+        left, r = builder.use("l"), builder.use("r")
         return [
-            e.let("l", L.a(0)),
-            e.let("r", L.a(1)),
-            L.if_(L.call("prim_eq", e.tup(left, r)), some_prim(left)),
+            builder.let("l", L.a(0)),
+            builder.let("r", L.a(1)),
+            L.if_(L.call("prim_eq", builder.tuple(left, r)), some_prim(left)),
             L.if_(
                 L.or_(
                     L.and_(L.is_tag(left, ["auto"]), L.is_tag(r, ["i64"])),
@@ -122,56 +122,56 @@ def declare_prim_rules(L):
 
 def fk_remote_keys(L):
     """Postgres requires a unique constraint or index on the referenced fields: their keys, in `rkeys`."""
-    e = L.e
+    builder = L.builder
     return [
-        e.let("remote_fields", L.new_list("str")),
+        builder.let("remote_fields", L.new_list("str")),
         L.each(
-            e.fld(e.v("ct"), "fields"),
+            builder.field(builder.use("ct"), "fields"),
             "pr",
-            L.push(e.v("remote_fields"), L.at(e.v("pr"), 1)),
+            L.push(builder.use("remote_fields"), L.at(builder.use("pr"), 1)),
         ),
         L.each(
-            L.g(e.v("remote"), "constraints"),
+            L.g(builder.use("remote"), "constraints"),
             "rc",
-            e.match_of(
-                L.g(e.v("rc"), "type"),
+            builder.match_of(
+                L.g(builder.use("rc"), "type"),
                 "rpk",
-                e.seq(),
+                builder.sequence(),
                 (
                     "primary_key",
                     L.if_(
                         L.call(
                             "str_set_eq",
-                            e.tup(e.fld(e.v("rpk"), "fields"), e.v("remote_fields")),
+                            builder.tuple(builder.field(builder.use("rpk"), "fields"), builder.use("remote_fields")),
                         ),
                         L.push(
-                            e.v("rkeys"),
-                            gid(L, GID_CONSTRAINT, e.v("rt_key"), L.g(e.v("rc"), "id")),
+                            builder.use("rkeys"),
+                            gid(L, GID_CONSTRAINT, builder.use("rt_key"), L.g(builder.use("rc"), "id")),
                         ),
                     ),
                 ),
             ),
         ),
         L.each(
-            L.g(e.v("remote"), "indices"),
+            L.g(builder.use("remote"), "indices"),
             "ri",
             L.if_(
                 L.and_(
-                    L.g(e.v("ri"), "unique"),
+                    L.g(builder.use("ri"), "unique"),
                     L.call(
                         "str_set_eq",
-                        e.tup(L.g(e.v("ri"), "fields"), e.v("remote_fields")),
+                        builder.tuple(L.g(builder.use("ri"), "fields"), builder.use("remote_fields")),
                     ),
                 ),
-                L.push(e.v("rkeys"), gid(L, GID_INDEX, e.v("rt_key"), L.g(e.v("ri"), "id"))),
+                L.push(builder.use("rkeys"), gid(L, GID_INDEX, builder.use("rt_key"), L.g(builder.use("ri"), "id"))),
             ),
         ),
-        L.each(e.v("rkeys"), "rk", L.push(e.v("deps"), e.v("rk"))),
+        L.each(builder.use("rkeys"), "rk", L.push(builder.use("deps"), builder.use("rk"))),
     ]
 
 
 def declare(L):
-    e = L.e
+    builder = L.builder
     schema_common.declare_types(L, PRIMS, PRIM_DEBUG, SQL_TYPE, USER_PRIMS, USER_PRIM_TAG, declare_prim_rules)
     schema_common.declare_versions(L)
     schema_common.declare_nodes(L, [("remote_keys", ("list", "str"))])
@@ -181,8 +181,8 @@ def declare(L):
         ("tup", ("list", "str"), ("list", "str")),
         "bool",
         lambda: [
-            L.each(L.a(0), "x", L.if_(L.not_(contains(L, L.a(1), lambda y: y, e.v("x"))), L.ret(L.false()))),
-            L.each(L.a(1), "x", L.if_(L.not_(contains(L, L.a(0), lambda y: y, e.v("x"))), L.ret(L.false()))),
+            L.each(L.a(0), "x", L.if_(L.not_(contains(L, L.a(1), lambda y: y, builder.use("x"))), L.ret(L.false()))),
+            L.each(L.a(1), "x", L.if_(L.not_(contains(L, L.a(0), lambda y: y, builder.use("x"))), L.ret(L.false()))),
             L.ret(L.true()),
         ],
     )

@@ -11,34 +11,36 @@ balance: every record freed).
 
 from .. import target_mb as tm
 
-from ..eco_mb import p
-from ..target_mb import conv
+from ..eco_mb import entry
+from ..target_mb import convert
 from . import record
 from ..llvm.app import AppTest
 
 
-def _keys(e, staged):
+def _keys(builder, staged):
     """The non-string field keys: an integer, a boolean, a record and a unique (a builtin's; lowered into staged
     code, which has no builtins in scope)."""
-    uniq = e.mb.eval_aspect_drop_dynamic_id()
+    uniq = builder.module_builder.eval_aspect_drop_dynamic_id()
     return [
-        e.n(3),
-        e.b(True),
-        e.mb.record([(e.s("a"), e.n(1))]),
-        e.lower(uniq) if staged else uniq,
+        builder.number(3),
+        builder.boolean(True),
+        builder.module_builder.record([(builder.string("a"), builder.number(1))]),
+        builder.lower(uniq) if staged else uniq,
     ]
 
 
-def module(e, err=None):
-    app = AppTest(e)
+def module(builder, err=None):
+    app = AppTest(builder)
     lib = app.lib_v()
     for name in ["void", "f64"]:
         app.prim(name)
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
-    app.let("pair_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
-    app.let("q_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_f64"), e.v("t_i32"))))
+    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
+    app.let(
+        "pair_t", builder.call(builder.field(lib, "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32")))
+    )
+    app.let("q_t", builder.call(builder.field(lib, "tuple"), builder.tuple(builder.use("t_f64"), builder.use("t_i32"))))
     app.fn_type("unary_t", ["t_pv"], "t_void")
     for name in ["counter_cell", "b_cell"]:
         app.block(name, "t_i32")
@@ -47,238 +49,316 @@ def module(e, err=None):
     lo = app.lo
 
     def cell(ptr):
-        return tm.ptr_at(e, conv(e, lo("ptr_cast"), ptr, lo("t_pi32")), e.n(0))
+        return tm.pointer_at(builder, convert(builder, lo("ptr_cast"), ptr, lo("t_pi32")), builder.number(0))
 
     def block(name):
         """The static block `name` as a `ptr(void)`."""
-        blk = e.call(lo(name), e.tup())
-        return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
+        blk = builder.call(lo(name), builder.tuple())
+        return convert(builder, lo("ptr_cast"), blk, lo("t_pv"))
 
     counter = cell(block("counter_cell"))
     top.append(
-        e.let(
+        builder.let(
             "blk_destroy",
-            e.call(
-                e.fld(lib, "func_dep"),
-                e.rec(
-                    p("name", e.s("blk_destroy")),
-                    p("params", e.tup(e.s("v"))),
-                    p("ty", e.v("unary_t")),
-                    p(
+            builder.call(
+                builder.field(lib, "func_dep"),
+                builder.record(
+                    entry("name", builder.string("blk_destroy")),
+                    entry("params", builder.tuple(builder.string("v"))),
+                    entry("ty", builder.use("unary_t")),
+                    entry(
                         "body",
-                        e.stage(e.seq(e.mb.set(counter, e.mb.operator_add(counter, e.n(1))))),
+                        builder.stage(
+                            builder.sequence(
+                                builder.module_builder.set(
+                                    counter, builder.module_builder.operator_add(counter, builder.number(1))
+                                )
+                            )
+                        ),
                     ),
                 ),
             ),
         )
     )
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
-        e.let(
+        builder.let(
             "blk_r",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    p("under", e.v("t_pv")),
-                    p(
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    entry("under", builder.use("t_pv")),
+                    entry(
                         "destroy",
-                        e.stage(e.call(e.lower(e.v("blk_destroy")), e.v("self"))),
+                        builder.stage(builder.call(builder.lower(builder.use("blk_destroy")), builder.use("self"))),
                     ),
                 ),
             ),
         )
     )
-    top.append(e.let("blk_t", e.fld(e.v("blk_r"), "type")))
-    top.append(e.let("blk_own", e.fld(e.v("blk_r"), "own")))
+    top.append(builder.let("blk_t", builder.field(builder.use("blk_r"), "type")))
+    top.append(builder.let("blk_own", builder.field(builder.use("blk_r"), "own")))
 
     # The record types.
-    top.append(e.let("record", e.import_local("record", record.FILE)))
+    top.append(builder.let("record", builder.import_local("record", record.FILE)))
     top.append(
-        e.let(
+        builder.let(
             "r",
-            e.call(
-                e.fld(e.v("record"), "type"),
-                e.rec(
-                    p(
+            builder.call(
+                builder.field(builder.use("record"), "type"),
+                builder.record(
+                    entry(
                         "fields",
-                        e.rec(
-                            p("n", e.v("t_i32")),
-                            p("x", e.v("t_f64")),
-                            p("b", e.v("blk_t")),
-                            p("p", e.v("pair_t")),
-                            p("q", e.v("q_t")),
+                        builder.record(
+                            entry("n", builder.use("t_i32")),
+                            entry("x", builder.use("t_f64")),
+                            entry("b", builder.use("blk_t")),
+                            entry("p", builder.use("pair_t")),
+                            entry("q", builder.use("q_t")),
                         ),
                     )
                 ),
             ),
         )
     )
-    top.append(e.let("r_new", e.fld(e.v("r"), "new")))
+    top.append(builder.let("r_new", builder.field(builder.use("r"), "new")))
     # two owned blocks and an i32: the consuming take
     top.append(
-        e.let(
+        builder.let(
             "tr",
-            e.call(
-                e.fld(e.v("record"), "type"),
-                e.rec(p("fields", e.rec(p("k", e.v("blk_t")), p("s", e.v("blk_t")), p("n", e.v("t_i32"))))),
+            builder.call(
+                builder.field(builder.use("record"), "type"),
+                builder.record(
+                    entry(
+                        "fields",
+                        builder.record(
+                            entry("k", builder.use("blk_t")),
+                            entry("s", builder.use("blk_t")),
+                            entry("n", builder.use("t_i32")),
+                        ),
+                    )
+                ),
             ),
         )
     )
-    top.append(e.let("tr_new", e.fld(e.v("tr"), "new")))
-    top.append(e.let("tr_take", e.fld(e.v("tr"), "take")))
-    top.append(e.let("empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))))
-    top.append(e.let("empty_new", e.fld(e.v("empty"), "new")))
+    top.append(builder.let("tr_new", builder.field(builder.use("tr"), "new")))
+    top.append(builder.let("tr_take", builder.field(builder.use("tr"), "take")))
+    top.append(
+        builder.let(
+            "empty",
+            builder.call(
+                builder.field(builder.use("record"), "type"), builder.record(entry("fields", builder.record()))
+            ),
+        )
+    )
+    top.append(builder.let("empty_new", builder.field(builder.use("empty"), "new")))
     # a record whose fields are keyed by an integer, a boolean, a record and a unique
     top.append(
-        e.let(
+        builder.let(
             "kr",
-            e.call(
-                e.fld(e.v("record"), "type"),
-                e.rec(p("fields", e.mb.record([(k, e.v("t_i32")) for k in _keys(e, False)]))),
+            builder.call(
+                builder.field(builder.use("record"), "type"),
+                builder.record(
+                    entry(
+                        "fields",
+                        builder.module_builder.record([(k, builder.use("t_i32")) for k in _keys(builder, False)]),
+                    )
+                ),
             ),
         )
     )
-    top.append(e.let("kr_new", e.fld(e.v("kr"), "new")))
+    top.append(builder.let("kr_new", builder.field(builder.use("kr"), "new")))
 
     def bcell(name):
-        return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
+        return tm.pointer_at(
+            builder,
+            convert(builder, lo("ptr_cast"), builder.call(lo(name), builder.tuple()), lo("t_pi32")),
+            builder.number(0),
+        )
 
     def fld(v, name):
-        return e.fld(e.v(v), name)
+        return builder.field(builder.use(v), name)
 
     def pair(a, b):
-        return e.mb.as_(e.tup(e.n(a), e.n(b)), lo("pair_t"))
+        return builder.module_builder.as_(builder.tuple(builder.number(a), builder.number(b)), lo("pair_t"))
 
     def counted(n):
-        return check(e.eq(bcell("counter_cell"), e.n(n)))
+        return check(builder.equal(bcell("counter_cell"), builder.number(n)))
 
     def tr_of(n):
-        return e.call(
+        return builder.call(
             lo("tr_new"),
-            e.rec(
-                p("k", e.mb.as_(block("b_cell"), lo("blk_own"))),
-                p("s", e.mb.as_(block("b_cell"), lo("blk_own"))),
-                p("n", e.n(n)),
+            builder.record(
+                entry("k", builder.module_builder.as_(block("b_cell"), lo("blk_own"))),
+                entry("s", builder.module_builder.as_(block("b_cell"), lo("blk_own"))),
+                entry("n", builder.number(n)),
             ),
         )
 
     def take(r, key):
-        return e.call(lo("tr_take"), e.tup(r, e.s(key)))
+        return builder.call(lo("tr_take"), builder.tuple(r, builder.string(key)))
 
     if err == "take_use":
         return app.finish(
-            [e.seq(e.let("t", tr_of(5)), e.let("kk", take(e.v("t"), "k")), check(e.eq(fld("t", "n"), e.n(5))))]
+            [
+                builder.sequence(
+                    builder.let("t", tr_of(5)),
+                    builder.let("kk", take(builder.use("t"), "k")),
+                    check(builder.equal(fld("t", "n"), builder.number(5))),
+                )
+            ]
         )
     assert err is None, err
     takes = [
-        e.mb.set(bcell("counter_cell"), e.n(0)),
+        builder.module_builder.set(bcell("counter_cell"), builder.number(0)),
         # an owned field taken out of a bound record: the other block drops at the take, the taken one with `kk`
-        e.seq(
-            e.let("t", tr_of(5)),
-            e.let("kk", take(e.v("t"), "k")),
+        builder.sequence(
+            builder.let("t", tr_of(5)),
+            builder.let("kk", take(builder.use("t"), "k")),
             counted(1),
             check(
-                e.eq(
-                    tm.ptr_at(
-                        e,
-                        conv(
-                            e,
+                builder.equal(
+                    tm.pointer_at(
+                        builder,
+                        convert(
+                            builder,
                             lo("ptr_cast"),
-                            tm.sys_raw(e, e.v("kk"), e.lower(e.fld(e.v("destructor"), "raw_key"))),
+                            tm.sys_raw(
+                                builder,
+                                builder.use("kk"),
+                                builder.lower(builder.field(builder.use("destructor"), "raw_key")),
+                            ),
                             lo("t_pi32"),
                         ),
-                        e.n(0),
+                        builder.number(0),
                     ),
-                    e.n(7),
+                    builder.number(7),
                 )
             ),
         ),
         counted(2),
         # a plain field taken: both blocks drop at the take
-        e.seq(e.let("t", tr_of(6)), e.let("nn", take(e.v("t"), "n")), counted(4), check(e.eq(e.v("nn"), e.n(6)))),
+        builder.sequence(
+            builder.let("t", tr_of(6)),
+            builder.let("nn", take(builder.use("t"), "n")),
+            counted(4),
+            check(builder.equal(builder.use("nn"), builder.number(6))),
+        ),
         counted(4),
         # out of a temporary
-        check(e.eq(take(tr_of(8), "n"), e.n(8))),
+        check(builder.equal(take(tr_of(8), "n"), builder.number(8))),
         counted(6),
     ]
     return app.finish(
         [
-            e.mb.set(bcell("counter_cell"), e.n(0)),
-            e.mb.set(bcell("b_cell"), e.n(7)),
-            e.seq(
-                e.let(
+            builder.module_builder.set(bcell("counter_cell"), builder.number(0)),
+            builder.module_builder.set(bcell("b_cell"), builder.number(7)),
+            builder.sequence(
+                builder.let(
                     "b",
-                    e.mb.as_(
+                    builder.module_builder.as_(
                         block("b_cell"),
                         lo("blk_own"),
                     ),
                 ),
-                e.let(
+                builder.let(
                     "r",
-                    e.call(
+                    builder.call(
                         lo("r_new"),
-                        e.rec(
-                            p("n", e.n(3)),
-                            p("x", e.mb.as_(e.n(2.5), lo("t_f64"))),
-                            p("b", e.call(e.fld(e.v("b"), "move"), e.tup())),
-                            p("p", pair(1, 2)),
-                            p(
+                        builder.record(
+                            entry("n", builder.number(3)),
+                            entry("x", builder.module_builder.as_(builder.number(2.5), lo("t_f64"))),
+                            entry("b", builder.call(builder.field(builder.use("b"), "move"), builder.tuple())),
+                            entry("p", pair(1, 2)),
+                            entry(
                                 "q",
-                                e.mb.as_(
-                                    e.tup(e.mb.as_(e.n(0.5), lo("t_f64")), e.n(9)),
+                                builder.module_builder.as_(
+                                    builder.tuple(
+                                        builder.module_builder.as_(builder.number(0.5), lo("t_f64")), builder.number(9)
+                                    ),
                                     lo("q_t"),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                check(e.eq(fld("r", "n"), e.n(3))),
-                check(e.eq(fld("r", "x"), e.n(2.5))),
+                check(builder.equal(fld("r", "n"), builder.number(3))),
+                check(builder.equal(fld("r", "x"), builder.number(2.5))),
                 # the owned field's raw block (a reference to an owned field is not its plain under): the block's cell
                 check(
-                    e.eq(
-                        tm.ptr_at(
-                            e,
-                            conv(
-                                e,
+                    builder.equal(
+                        tm.pointer_at(
+                            builder,
+                            convert(
+                                builder,
                                 lo("ptr_cast"),
-                                tm.sys_raw(e, fld("r", "b"), e.lower(e.fld(e.v("destructor"), "raw_key"))),
+                                tm.sys_raw(
+                                    builder,
+                                    fld("r", "b"),
+                                    builder.lower(builder.field(builder.use("destructor"), "raw_key")),
+                                ),
                                 lo("t_pi32"),
                             ),
-                            e.n(0),
+                            builder.number(0),
                         ),
-                        e.n(7),
+                        builder.number(7),
                     )
                 ),
-                e.mb.set(fld("r", "n"), e.mb.operator_add(fld("r", "n"), e.n(4))),
-                e.mb.set(fld("r", "x"), e.mb.operator_mul(fld("r", "x"), e.n(2))),
-                check(e.eq(fld("r", "n"), e.n(7))),
-                check(e.eq(fld("r", "x"), e.n(5))),
-                # tuple fields: read by component, assigned whole, without disturbing their neighbours
-                check(e.eq(e.mb.field(fld("r", "p"), e.n(0)), e.n(1))),
-                check(e.eq(e.mb.field(fld("r", "p"), e.n(1)), e.n(2))),
-                check(e.eq(e.mb.field(fld("r", "q"), e.n(0)), e.n(0.5))),
-                check(e.eq(e.mb.field(fld("r", "q"), e.n(1)), e.n(9))),
-                e.mb.set(fld("r", "p"), pair(5, 6)),
-                check(e.eq(e.mb.field(fld("r", "p"), e.n(0)), e.n(5))),
-                check(e.eq(e.mb.field(fld("r", "p"), e.n(1)), e.n(6))),
-                check(e.eq(fld("r", "n"), e.n(7))),
-                check(e.eq(fld("r", "x"), e.n(5))),
-                check(e.eq(e.mb.field(fld("r", "q"), e.n(1)), e.n(9))),
-                e.let("z", e.call(lo("empty_new"), e.rec())),
-                # fields keyed by other kinds of keys: made, read and assigned by those keys
-                e.let(
-                    "kv",
-                    e.call(lo("kr_new"), e.mb.record([(k, e.n(10 * (i + 1))) for i, k in enumerate(_keys(e, True))])),
+                builder.module_builder.set(
+                    fld("r", "n"), builder.module_builder.operator_add(fld("r", "n"), builder.number(4))
                 ),
-                *[check(e.eq(e.mb.field(e.v("kv"), k), e.n(10 * (i + 1)))) for i, k in enumerate(_keys(e, True))],
-                e.mb.set(e.mb.field(e.v("kv"), _keys(e, True)[0]), e.n(5)),
-                check(e.eq(e.mb.field(e.v("kv"), _keys(e, True)[0]), e.n(5))),
-                check(e.eq(e.mb.field(e.v("kv"), _keys(e, True)[3]), e.n(40))),
+                builder.module_builder.set(
+                    fld("r", "x"), builder.module_builder.operator_mul(fld("r", "x"), builder.number(2))
+                ),
+                check(builder.equal(fld("r", "n"), builder.number(7))),
+                check(builder.equal(fld("r", "x"), builder.number(5))),
+                # tuple fields: read by component, assigned whole, without disturbing their neighbours
+                check(builder.equal(builder.module_builder.field(fld("r", "p"), builder.number(0)), builder.number(1))),
+                check(builder.equal(builder.module_builder.field(fld("r", "p"), builder.number(1)), builder.number(2))),
+                check(
+                    builder.equal(builder.module_builder.field(fld("r", "q"), builder.number(0)), builder.number(0.5))
+                ),
+                check(builder.equal(builder.module_builder.field(fld("r", "q"), builder.number(1)), builder.number(9))),
+                builder.module_builder.set(fld("r", "p"), pair(5, 6)),
+                check(builder.equal(builder.module_builder.field(fld("r", "p"), builder.number(0)), builder.number(5))),
+                check(builder.equal(builder.module_builder.field(fld("r", "p"), builder.number(1)), builder.number(6))),
+                check(builder.equal(fld("r", "n"), builder.number(7))),
+                check(builder.equal(fld("r", "x"), builder.number(5))),
+                check(builder.equal(builder.module_builder.field(fld("r", "q"), builder.number(1)), builder.number(9))),
+                builder.let("z", builder.call(lo("empty_new"), builder.record())),
+                # fields keyed by other kinds of keys: made, read and assigned by those keys
+                builder.let(
+                    "kv",
+                    builder.call(
+                        lo("kr_new"),
+                        builder.module_builder.record(
+                            [(k, builder.number(10 * (i + 1))) for i, k in enumerate(_keys(builder, True))]
+                        ),
+                    ),
+                ),
+                *[
+                    check(
+                        builder.equal(builder.module_builder.field(builder.use("kv"), k), builder.number(10 * (i + 1)))
+                    )
+                    for i, k in enumerate(_keys(builder, True))
+                ],
+                builder.module_builder.set(
+                    builder.module_builder.field(builder.use("kv"), _keys(builder, True)[0]), builder.number(5)
+                ),
+                check(
+                    builder.equal(
+                        builder.module_builder.field(builder.use("kv"), _keys(builder, True)[0]), builder.number(5)
+                    )
+                ),
+                check(
+                    builder.equal(
+                        builder.module_builder.field(builder.use("kv"), _keys(builder, True)[3]), builder.number(40)
+                    )
+                ),
                 # nothing destroyed while r lives
-                check(e.eq(bcell("counter_cell"), e.n(0))),
+                check(builder.equal(bcell("counter_cell"), builder.number(0))),
             ),
-            check(e.eq(bcell("counter_cell"), e.n(1))),
+            check(builder.equal(bcell("counter_cell"), builder.number(1))),
             *takes,
         ],
     )

@@ -46,7 +46,7 @@ ten millimetres, the smallest at least 24 CSS pixels.
 from .. import target_mb as tm
 
 from ..collections import closure as closure_lib, iface as iface_lib
-from ..eco_mb import p
+from ..eco_mb import entry
 from .component import constant, record, trap, use
 from . import component, editor_mem, editor_types, editor_ui
 from ..numeric import math_llvm
@@ -60,16 +60,19 @@ MM_PER_PX = 25.4 / 96
 GREY = 200 / 255
 
 
-def default_opts(e, k, opts_t):
+def default_opts(builder, k, opts_t):
     """The canvas's default options as a literal of `opts_t` (the `cv_opts_t` type, lowered), in a staged body."""
-    return e.mb.as_(
-        e.rec(
-            e.p(
+    return builder.module_builder.as_(
+        builder.record(
+            builder.entry(
                 "background",
-                e.mb.as_(e.tup(e.n(GREY), e.n(GREY), e.n(GREY), e.n(1)), k.lo("rgba_t")),
+                builder.module_builder.as_(
+                    builder.tuple(builder.number(GREY), builder.number(GREY), builder.number(GREY), builder.number(1)),
+                    k.lo("rgba_t"),
+                ),
             ),
-            e.p("units", e.n(MM_PER_PX)),
-            e.p("blend", e.call(k.lo("cblend_difference"), e.tup())),
+            builder.entry("units", builder.number(MM_PER_PX)),
+            builder.entry("blend", builder.call(k.lo("cblend_difference"), builder.tuple())),
         ),
         opts_t,
     )
@@ -351,21 +354,21 @@ EXPORTS = [
 ]
 
 
-def module(e):
-    k = component.StateKit(e, "cv", [n for n in EXPORTS if n != "cv_new"])
+def module(builder):
+    k = component.StateKit(builder, "cv", [n for n in EXPORTS if n != "cv_new"])
     # Level one: the handle types, the editor-ui types, the WebGL constants.
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
-    x.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    x.append(e.let("ui", e.import_local("ui", editor_ui.FILE)))
+    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    x.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    x.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    x.append(builder.let("ui", builder.import_local("ui", editor_ui.FILE)))
     for n in UI_TYPES:
-        x.append(e.let(n, e.fld(e.v("ui"), n)))
+        x.append(builder.let(n, builder.field(builder.use("ui"), n)))
     # the pointer event kinds
-    x.append(e.let("types", e.import_local("types", editor_types.FILE)))
+    x.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
     use(
-        e,
+        builder,
         x,
         "types",
         ["pkind_t", "pkind_down", "pkind_move", "pkind_up", "pkind_cancel", "pointer_t"]
@@ -382,42 +385,42 @@ def module(e):
     # the canvas's options: its background, the world units per CSS pixel at scale 1 and the blend of the grid and
     # vector layers over the picture
     x.append(
-        e.let(
+        builder.let(
             "cv_opts_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(
-                    p("background", e.v("rgba_t")),
-                    p("units", e.v("t_f64")),
-                    p("blend", e.v("cblend_t")),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(
+                    entry("background", builder.use("rgba_t")),
+                    entry("units", builder.use("t_f64")),
+                    entry("blend", builder.use("cblend_t")),
                 ),
             ),
         )
     )
     # the listeners' vec (made before the closures capture the state)
-    x.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    x.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     for name, elem in VEC_TYPES:
-        x.append(e.let(name + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
+        x.append(builder.let(name + "_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use(elem))))
         for f in ["t", "new", "ref", "mut"]:
-            x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
+            x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_r"), "type" if f == "t" else f)))
     # the child interface
-    x.append(e.let("iface", e.import_local("iface", iface_lib.FILE)))
+    x.append(builder.let("iface", builder.import_local("iface", iface_lib.FILE)))
     x.append(
-        e.let(
+        builder.let(
             "cv_child_r",
-            e.call(
-                e.fld(e.v("iface"), "declare"),
-                e.rec(
-                    p(
+            builder.call(
+                builder.field(builder.use("iface"), "declare"),
+                builder.record(
+                    entry(
                         "methods",
-                        e.rec(
+                        builder.record(
                             *[
-                                p(
+                                entry(
                                     m,
-                                    e.rec(
-                                        p("arg", e.v("pointer_t")),
-                                        p("ret", e.v("t_void")),
-                                        p("self", e.s("mut")),
+                                    builder.record(
+                                        entry("arg", builder.use("pointer_t")),
+                                        entry("ret", builder.use("t_void")),
+                                        entry("self", builder.string("mut")),
                                     ),
                                 )
                                 for m in CHILD_METHODS
@@ -429,146 +432,158 @@ def module(e):
         )
     )
     for f in ["t", "ref", "mut"]:
-        x.append(e.let("cv_child_" + f, e.fld(e.v("cv_child_r"), f if f != "t" else "type")))
+        x.append(builder.let("cv_child_" + f, builder.field(builder.use("cv_child_r"), f if f != "t" else "type")))
     for pre, iface in HANDLES:
         x.append(
-            e.let(
+            builder.let(
                 "h_" + pre,
                 (
-                    e.call(e.fld(e.v("webidl"), "handle_any"), e.tup())
+                    builder.call(builder.field(builder.use("webidl"), "handle_any"), builder.tuple())
                     if iface is None
-                    else e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))
+                    else builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(iface))
                 ),
             )
         )
         for f in editor_ui.HANDLE_FIELDS:
-            x.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
-    editor_ui.hook_options(e, x)
+            x.append(builder.let(pre + "_" + f, builder.field(builder.use("h_" + pre), "type" if f == "t" else f)))
+    editor_ui.hook_options(builder, x)
     # the resize callback's argument: the observer's entries and the observer (owned handles, released unused)
-    x.append(e.let("ro_args_t", k.tuple_t(["any_t", "ro_t"])))
+    x.append(builder.let("ro_args_t", k.tuple_t(["any_t", "ro_t"])))
     for c in CONSTS:
         x.append(
-            e.let(
+            builder.let(
                 "k_" + c,
-                e.call(
-                    e.fld(e.v("webidl"), "const"),
-                    e.rec(p("iface", e.s("WebGL2RenderingContext")), p("member", e.s(c))),
+                builder.call(
+                    builder.field(builder.use("webidl"), "const"),
+                    builder.record(
+                        entry("iface", builder.string("WebGL2RenderingContext")), entry("member", builder.string(c))
+                    ),
                 ),
             )
         )
 
     # The resize callback's callable (closure-llvm.atz) over the argument tuple.
-    x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
+    x.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
     x.append(
-        e.let(
+        builder.let(
             "ro_cb_r",
-            e.call(
-                e.fld(e.v("closure"), "callable"),
-                e.rec(p("arg", e.v("ro_args_t")), p("ret", e.v("t_void"))),
+            builder.call(
+                builder.field(builder.use("closure"), "callable"),
+                builder.record(entry("arg", builder.use("ro_args_t")), entry("ret", builder.use("t_void"))),
             ),
         )
     )
     for f in ["t", "ref", "mut"]:
-        x.append(e.let("ro_cb_" + f, e.fld(e.v("ro_cb_r"), f if f != "t" else "type")))
+        x.append(builder.let("ro_cb_" + f, builder.field(builder.use("ro_cb_r"), f if f != "t" else "type")))
 
     # The resize observer's record (the observer and its callback's function, which owns the closure) and the
     # dependency disconnecting the observer, which the record's destroy runs before releasing them.
-    x.append(e.let("record", e.import_local("record", component.RECORD_FILE)))
+    x.append(builder.let("record", builder.import_local("record", component.RECORD_FILE)))
     x.append(
-        e.let(
+        builder.let(
             "h_ro_disconnect",
-            e.call(
-                e.fld(e.v("webidl"), "op"),
-                e.rec(p("iface", e.s("ResizeObserver")), p("member", e.s("disconnect"))),
-            ),
-        )
-    )
-    x.append(
-        e.let(
-            "rorec_s",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(
-                    p("ro", e.v("ro_t")),
-                    p("fn", e.v("ro_fn_t")),
+            builder.call(
+                builder.field(builder.use("webidl"), "op"),
+                builder.record(
+                    entry("iface", builder.string("ResizeObserver")), entry("member", builder.string("disconnect"))
                 ),
             ),
         )
     )
-    x.append(e.let("rorec_r", e.call(e.fld(e.v("record"), "over"), e.v("rorec_s"))))
-    x.append(e.let("rorec_raw", e.fld(e.v("rorec_r"), "raw")))
+    x.append(
+        builder.let(
+            "rorec_s",
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(
+                    entry("ro", builder.use("ro_t")),
+                    entry("fn", builder.use("ro_fn_t")),
+                ),
+            ),
+        )
+    )
+    x.append(builder.let("rorec_r", builder.call(builder.field(builder.use("record"), "over"), builder.use("rorec_s"))))
+    x.append(builder.let("rorec_raw", builder.field(builder.use("rorec_r"), "raw")))
     k.dep(
         x,
         "ro_stop",
         ["r"],
         ["rorec_raw"],
         "t_void",
-        e.seq(e.call(e.lower(e.v("h_ro_disconnect")), e.fld(e.v("r"), "ro"))),
+        builder.sequence(
+            builder.call(builder.lower(builder.use("h_ro_disconnect")), builder.field(builder.use("r"), "ro"))
+        ),
     )
 
     # The owned resize record type over the struct and the dependency.
     x.append(
-        e.let(
+        builder.let(
             "resize_r",
-            e.call(
-                e.fld(e.v("record"), "owning"),
-                e.rec(p("struct", e.v("rorec_s")), p("drop", e.v("ro_stop"))),
+            builder.call(
+                builder.field(builder.use("record"), "owning"),
+                builder.record(entry("struct", builder.use("rorec_s")), entry("drop", builder.use("ro_stop"))),
             ),
         )
     )
-    x.append(e.let("resize_t", e.fld(e.v("resize_r"), "type")))
-    x.append(e.let("rorec_new", e.fld(e.v("resize_r"), "new")))
+    x.append(builder.let("resize_t", builder.field(builder.use("resize_r"), "type")))
+    x.append(builder.let("rorec_new", builder.field(builder.use("resize_r"), "new")))
 
     # The record, the hooks and the dependencies.
     # an extent: a world rectangle, or none
     x.append(
-        e.let(
+        builder.let(
             "rect_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(*[p(f, e.v("t_f64")) for f in editor_types.RECT_FIELDS]),
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(*[entry(f, builder.use("t_f64")) for f in editor_types.RECT_FIELDS]),
             ),
         )
     )
-    x.append(e.let("rect_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("rect_t"))))
+    x.append(
+        builder.let("rect_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("rect_t")))
+    )
     for f in ["t", "some", "none"]:
-        x.append(e.let("rect_opt_" + f, e.fld(e.v("rect_opt_r"), "type" if f == "t" else f)))
-    x.append(e.let("math", e.import_local("math", math_llvm.FILE)))
+        x.append(builder.let("rect_opt_" + f, builder.field(builder.use("rect_opt_r"), "type" if f == "t" else f)))
+    x.append(builder.let("math", builder.import_local("math", math_llvm.FILE)))
     for bind, kind, iface, member in HOOKS:
         x.append(
-            e.let(
+            builder.let(
                 bind,
-                e.call(
-                    e.fld(e.v("webidl"), kind),
-                    e.rec(p("iface", e.s(iface)), p("member", e.s(member))),
+                builder.call(
+                    builder.field(builder.use("webidl"), kind),
+                    builder.record(entry("iface", builder.string(iface)), entry("member", builder.string(member))),
                 ),
             )
         )
     for name, text in TEXTS.items():
         k.text(x, name, text)
-    x.append(e.let("shaders", e.import_local("shaders", SHADERS_FILE)))
+    x.append(builder.let("shaders", builder.import_local("shaders", SHADERS_FILE)))
     for name in ["vs_text", "fs_text"]:
         x.append(
-            e.let(
+            builder.let(
                 "c_" + name,
-                e.call(
-                    e.fld(e.v("llvm"), "cstr_dep"),
-                    e.rec(p("name", e.s(name)), p("text", e.fld(e.v("shaders"), name))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.record(
+                        entry("name", builder.string(name)), entry("text", builder.field(builder.use("shaders"), name))
+                    ),
                 ),
             )
         )
-    x.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
-    x.append(e.let("cell", e.import_local("cell", "cell-llvm.atz")))
-    x.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
-    component.shared_record(e, x, "cv", FIELDS)
+    x.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
+    x.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    x.append(builder.let("mem", builder.import_local("mem", editor_mem.FILE)))
+    component.shared_record(builder, x, "cv", FIELDS)
     # the child, shared apart from the state: a pointer closure computes the pointer record under the state's guard,
     # then calls the child with the state released (the child reaches the canvas again)
-    component.shared_cell(e, x, "chd", "cv_child_t")
-    x.append(e.let("opt_ptr_r", e.call(e.fld(e.v("option"), "type"), e.v("pointer_t"))))
+    component.shared_cell(builder, x, "chd", "cv_child_t")
+    x.append(
+        builder.let("opt_ptr_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("pointer_t")))
+    )
     for f_, g_ in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(e.let("opt_ptr_" + f_, e.fld(e.v("opt_ptr_r"), g_)))
-    record(e, x, "cvc", COMPONENT_FIELDS)
-    v = e.v
+        x.append(builder.let("opt_ptr_" + f_, builder.field(builder.use("opt_ptr_r"), g_)))
+    record(builder, x, "cvc", COMPONENT_FIELDS)
+    v = builder.use
 
     def M(f, *args):
         return k.lib("math", f, *args)
@@ -578,10 +593,10 @@ def module(e):
 
     def share():
         """Another owner of the canvas's state, for a closure it registers (cv_new)."""
-        return component.share(e, k, "cv", v("cv_o"))
+        return component.share(builder, k, "cv", v("cv_o"))
 
     def c(name):
-        return e.fld(v("cv"), name)
+        return builder.field(v("cv"), name)
 
     def ts(name):
         return k.sconst(name)
@@ -599,16 +614,16 @@ def module(e):
         return c(name)
 
     def f64(i):
-        return e.mb.as_(i, k.lo("t_f64"))
+        return builder.module_builder.as_(i, k.lo("t_f64"))
 
     def cast_ret(opt):
         """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
-        return e.match_of(
+        return builder.match_of(
             opt,
             "c",
             None,
-            p("some", k.ret(k.m(v("c"), "move", e.tup()))),
-            p("none", trap(e)),
+            entry("some", k.ret(k.m(v("c"), "move", builder.tuple()))),
+            entry("none", trap(builder)),
         )
 
     # a canvas element (`createElement` yields an `Element`: the canvas is its cast)
@@ -618,8 +633,8 @@ def module(e):
         ["parent"],
         ["node_ref"],
         "canvas_t",
-        e.seq(
-            e.let("el", U("el", v("parent"), ts("t_canvas"), k.sconst("t_empty"))),
+        builder.sequence(
+            builder.let("el", U("el", v("parent"), ts("t_canvas"), k.sconst("t_empty"))),
             cast_ret(k.call("h_as_canvas", v("el"))),
         ),
     )
@@ -632,12 +647,12 @@ def module(e):
         ["canvas", "kind", "len"],
         ["canvas_ref", "t_pu8", "t_usize"],
         "any_t",
-        e.match_of(
+        builder.match_of(
             k.call("h_context", v("canvas"), v("kind"), v("len"), k.call("any_none")),
             "c",
             None,
-            p("some", k.ret(k.m(v("c"), "move", e.tup()))),
-            p("none", trap(e)),
+            entry("some", k.ret(k.m(v("c"), "move", builder.tuple()))),
+            entry("none", trap(builder)),
         ),
     )
     k.dep(
@@ -646,12 +661,12 @@ def module(e):
         ["gl", "kind"],
         ["gl_ref", "t_u32"],
         "shader_t",
-        e.match_of(
+        builder.match_of(
             k.call("g_create_shader", v("gl"), v("kind")),
             "s",
             None,
-            p("some", k.ret(k.m(v("s"), "move", e.tup()))),
-            p("none", trap(e)),
+            entry("some", k.ret(k.m(v("s"), "move", builder.tuple()))),
+            entry("none", trap(builder)),
         ),
     )
     k.dep(
@@ -660,12 +675,12 @@ def module(e):
         ["gl", "prog", "name", "len"],
         ["gl_ref", "prog_ref", "t_pu8", "t_usize"],
         "uloc_t",
-        e.match_of(
+        builder.match_of(
             k.call("g_uniform_loc", v("gl"), v("prog"), v("name"), v("len")),
             "u",
             None,
-            p("some", k.ret(k.m(v("u"), "move", e.tup()))),
-            p("none", trap(e)),
+            entry("some", k.ret(k.m(v("u"), "move", builder.tuple()))),
+            entry("none", trap(builder)),
         ),
     )
 
@@ -677,8 +692,8 @@ def module(e):
             ["canvas", "kind", "len"],
             ["canvas_ref", "t_pu8", "t_usize"],
             ret,
-            e.seq(
-                e.let("any", k.call("cv_context", v("canvas"), v("kind"), v("len"))),
+            builder.sequence(
+                builder.let("any", k.call("cv_context", v("canvas"), v("kind"), v("len"))),
                 cast_ret(k.call(hook, v("any"))),
             ),
         )
@@ -690,27 +705,27 @@ def module(e):
     def shader(glv, prog, kind, text):
         """Statements compiling a shader and attaching it to `prog` (the shader handle released after)."""
         return [
-            e.let("sh", k.call("cv_shader", glv, K(kind))),
+            builder.let("sh", k.call("cv_shader", glv, K(kind))),
             k.call("g_shader_source", glv, v("sh"), k.cstr(text), k.clen(text)),
             k.call("g_compile_shader", glv, v("sh")),
             k.call("g_attach", glv, prog, v("sh")),
         ]
 
-    k.dep(x, "cv_scale", ["cv"], ["cv_ref"], "t_f64", e.ret(k.val(c("scale"), "t_f64")))
+    k.dep(x, "cv_scale", ["cv"], ["cv_ref"], "t_f64", builder.return_(k.val(c("scale"), "t_f64")))
     # The area captures the pointer of `ev` (a child's drag goes on outside the area).
 
     # world to CSS pixels of the area
     def sx(wx):
-        return k.add(k.mul(k.sub(wx, c("cx")), c("scale")), k.mul(c("w"), e.n(0.5)))
+        return k.add(k.mul(k.sub(wx, c("cx")), c("scale")), k.mul(c("w"), builder.number(0.5)))
 
     def sy(wy):
-        return k.add(k.mul(k.sub(wy, c("cy")), c("scale")), k.mul(c("h"), e.n(0.5)))
+        return k.add(k.mul(k.sub(wy, c("cy")), c("scale")), k.mul(c("h"), builder.number(0.5)))
 
     def wx_of(px):
-        return k.add(c("cx"), k.div(k.sub(px, k.mul(c("w"), e.n(0.5))), c("scale")))
+        return k.add(c("cx"), k.div(k.sub(px, k.mul(c("w"), builder.number(0.5))), c("scale")))
 
     def wy_of(py):
-        return k.add(c("cy"), k.div(k.sub(py, k.mul(c("h"), e.n(0.5))), c("scale")))
+        return k.add(c("cy"), k.div(k.sub(py, k.mul(c("h"), builder.number(0.5))), c("scale")))
 
     def set_world(ctx):
         """The 2D context drawing in world coordinates."""
@@ -722,8 +737,8 @@ def module(e):
             k.f64(0),
             k.f64(0),
             d,
-            k.mul(k.sub(k.mul(c("w"), e.n(0.5)), k.mul(c("cx"), c("scale"))), c("dpr")),
-            k.mul(k.sub(k.mul(c("h"), e.n(0.5)), k.mul(c("cy"), c("scale"))), c("dpr")),
+            k.mul(k.sub(k.mul(c("w"), builder.number(0.5)), k.mul(c("cx"), c("scale"))), c("dpr")),
+            k.mul(k.sub(k.mul(c("h"), builder.number(0.5)), k.mul(c("cy"), c("scale"))), c("dpr")),
         )
 
     def white(ctx):
@@ -740,51 +755,51 @@ def module(e):
         ["cv"],
         ["cv_mut"],
         "t_void",
-        e.seq(
+        builder.sequence(
             # the step: down to a power of ten under 24 pixels, then up through 1, 2, 5 to the first at or over
-            e.let("step", k.f64(1)),
+            builder.let("step", k.f64(1)),
             k.loop(
                 "down",
-                k.if_(k.lt(k.mul(v("step"), c("scale")), e.n(24)), k.brk("down")),
-                e.mb.set(v("step"), k.mul(v("step"), e.n(0.1))),
+                k.if_(k.lt(k.mul(v("step"), c("scale")), builder.number(24)), k.brk("down")),
+                builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(0.1))),
             ),
             k.loop(
                 "pick",
-                k.if_(k.ge(k.mul(v("step"), c("scale")), e.n(24)), k.brk("pick")),
+                k.if_(k.ge(k.mul(v("step"), c("scale")), builder.number(24)), k.brk("pick")),
                 k.if_else(
-                    k.lt(k.mul(k.mul(v("step"), e.n(2)), c("scale")), e.n(24)),
+                    k.lt(k.mul(k.mul(v("step"), builder.number(2)), c("scale")), builder.number(24)),
                     k.if_else(
-                        k.lt(k.mul(k.mul(v("step"), e.n(5)), c("scale")), e.n(24)),
-                        e.mb.set(v("step"), k.mul(v("step"), e.n(10))),
-                        e.mb.set(v("step"), k.mul(v("step"), e.n(5))),
+                        k.lt(k.mul(k.mul(v("step"), builder.number(5)), c("scale")), builder.number(24)),
+                        builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(10))),
+                        builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(5))),
                     ),
-                    e.mb.set(v("step"), k.mul(v("step"), e.n(2))),
+                    builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(2))),
                 ),
             ),
             set_world("x_grid"),
             *white("x_grid"),
             k.call("x_alpha", cx("x_grid"), k.f64(0.25)),
-            k.call("x_line_width", cx("x_grid"), k.div(e.n(1), c("scale"))),
-            e.let("x0", wx_of(k.f64(0))),
-            e.let("x1", wx_of(c("w"))),
-            e.let("y0", wy_of(k.f64(0))),
-            e.let("y1", wy_of(c("h"))),
+            k.call("x_line_width", cx("x_grid"), k.div(builder.number(1), c("scale"))),
+            builder.let("x0", wx_of(k.f64(0))),
+            builder.let("x1", wx_of(c("w"))),
+            builder.let("y0", wy_of(k.f64(0))),
+            builder.let("y1", wy_of(c("h"))),
             k.call("x_begin", cx("x_grid")),
-            e.let("gx", k.mul(k.floor(k.div(v("x0"), v("step"))), v("step"))),
+            builder.let("gx", k.mul(k.floor(k.div(v("x0"), v("step"))), v("step"))),
             k.loop(
                 "vert",
                 k.if_(k.gt(v("gx"), v("x1")), k.brk("vert")),
                 k.call("x_move", cx("x_grid"), v("gx"), v("y0")),
                 k.call("x_line", cx("x_grid"), v("gx"), v("y1")),
-                e.mb.set(v("gx"), k.add(v("gx"), v("step"))),
+                builder.module_builder.set(v("gx"), k.add(v("gx"), v("step"))),
             ),
-            e.let("gy", k.mul(k.floor(k.div(v("y0"), v("step"))), v("step"))),
+            builder.let("gy", k.mul(k.floor(k.div(v("y0"), v("step"))), v("step"))),
             k.loop(
                 "horiz",
                 k.if_(k.gt(v("gy"), v("y1")), k.brk("horiz")),
                 k.call("x_move", cx("x_grid"), v("x0"), v("gy")),
                 k.call("x_line", cx("x_grid"), v("x1"), v("gy")),
-                e.mb.set(v("gy"), k.add(v("gy"), v("step"))),
+                builder.module_builder.set(v("gy"), k.add(v("gy"), v("step"))),
             ),
             k.call("x_stroke", cx("x_grid")),
             k.call("x_alpha", cx("x_grid"), k.f64(0.6)),
@@ -805,8 +820,10 @@ def module(e):
         ["cv"],
         ["cv_mut"],
         "t_void",
-        e.seq(
-            e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
+        builder.sequence(
+            builder.let(
+                "win", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
+            ),
             k.set(c("dpr"), k.call("h_dpr", v("win"))),
             k.set(c("w"), f64(k.call("h_client_w", c("el")))),
             k.set(c("h"), f64(k.call("h_client_h", c("el")))),
@@ -818,17 +835,19 @@ def module(e):
         ["cv"],
         ["cv_mut"],
         "t_void",
-        e.seq(
-            e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
+        builder.sequence(
+            builder.let(
+                "win", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
+            ),
             k.set(c("dpr"), k.call("h_dpr", v("win"))),
-            e.let("pw", k.trunc(k.ceil(k.mul(c("w"), c("dpr"))))),
-            e.let("ph", k.trunc(k.ceil(k.mul(c("h"), c("dpr"))))),
+            builder.let("pw", k.trunc(k.ceil(k.mul(c("w"), c("dpr"))))),
+            builder.let("ph", k.trunc(k.ceil(k.mul(c("h"), c("dpr"))))),
             k.if_(
                 k.or_(k.ne(v("pw"), c("pw")), k.ne(v("ph"), c("ph"))),
                 k.set(c("pw"), v("pw")),
                 k.set(c("ph"), v("ph")),
                 *[
-                    e.seq(
+                    builder.sequence(
                         k.call("h_set_w", c(cn), k.m(v("pw"), "wrap", k.lo("t_u32"))),
                         k.call("h_set_h", c(cn), k.m(v("ph"), "wrap", k.lo("t_u32"))),
                     )
@@ -838,7 +857,7 @@ def module(e):
                 k.call("x_join", cx("x_over"), *t("t_round")),
             ),
             *[
-                e.seq(
+                builder.sequence(
                     k.call("x_reset", cx(ctx)),
                     k.call(
                         "x_clear",
@@ -851,8 +870,8 @@ def module(e):
                 )
                 for ctx in ["x_grid", "x_over"]
             ],
-            k.call("g_viewport", gl(), e.n(0), e.n(0), c("pw"), c("ph")),
-            k.call("g_clear_color", gl(), e.n(0), e.n(0), e.n(0), e.n(0)),
+            k.call("g_viewport", gl(), builder.number(0), builder.number(0), c("pw"), c("ph")),
+            k.call("g_clear_color", gl(), builder.number(0), builder.number(0), builder.number(0), builder.number(0)),
             k.call("g_clear", gl(), K("COLOR_BUFFER_BIT")),
             k.if_(c("grid_on"), k.call("cv_grid_draw", v("cv"))),
             set_world("x_over"),
@@ -864,7 +883,7 @@ def module(e):
         return U(
             "hex_byte",
             buf,
-            k.trunc(k.add(k.mul(M("m_clamp", channel, k.f64(0), k.f64(1)), e.n(255)), e.n(0.5))),
+            k.trunc(k.add(k.mul(M("m_clamp", channel, k.f64(0), k.f64(1)), builder.number(255)), builder.number(0.5))),
         )
 
     # A colour as CSS text (`#rrggbb` for three channels, `#rrggbbaa` for four) in a byte buffer.
@@ -874,8 +893,8 @@ def module(e):
         ["buf", "r", "g", "b", "a"],
         ["bytes_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
-        e.seq(
-            k.m(v("buf"), "push", e.mb.as_(e.n(35), k.lo("t_u8"))),
+        builder.sequence(
+            k.m(v("buf"), "push", builder.module_builder.as_(builder.number(35), k.lo("t_u8"))),
             hex_push(v("buf"), v("r")),
             hex_push(v("buf"), v("g")),
             hex_push(v("buf"), v("b")),
@@ -890,9 +909,11 @@ def module(e):
         ["cv", "color", "width", "blend"],
         ["cv_mut", "rgba_t", "t_f64", "cblend_t"],
         "t_void",
-        e.seq(
-            e.let("buf", k.call("bytes_new", e.tup())),
-            k.call("cv_css", v("buf"), *[e.mb.field(v("color"), e.n(i)) for i in range(4)]),
+        builder.sequence(
+            builder.let("buf", k.call("bytes_new", builder.tuple())),
+            k.call(
+                "cv_css", v("buf"), *[builder.module_builder.field(v("color"), builder.number(i)) for i in range(4)]
+            ),
             k.call(
                 "x_stroke_style",
                 cx("x_over"),
@@ -905,12 +926,12 @@ def module(e):
             ),
             k.call("x_alpha", cx("x_over"), k.f64(1)),
             k.call("x_line_width", cx("x_over"), k.div(v("width"), c("scale"))),
-            e.match_of(
+            builder.match_of(
                 v("blend"),
                 "_",
                 None,
-                p("normal", k.call("x_composite", cx("x_over"), *t("t_source_over"))),
-                p(
+                entry("normal", k.call("x_composite", cx("x_over"), *t("t_source_over"))),
+                entry(
                     "difference",
                     k.call("x_composite", cx("x_over"), *t("t_difference")),
                 ),
@@ -923,7 +944,7 @@ def module(e):
         ["cv", "x0", "y0", "x1", "y1", "fill"],
         ["cv_mut", "t_f64", "t_f64", "t_f64", "t_f64", "t_bool"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("x_begin", cx("x_over")),
             k.call(
                 "x_rect",
@@ -947,15 +968,15 @@ def module(e):
         ["cv", "pts", "fill"],
         ["cv_mut", "f64s_ref", "t_bool"],
         "t_void",
-        e.seq(
-            e.let("n", k.div(e.fld(v("pts"), "len"), e.n(2))),
-            k.if_(k.lt(v("n"), e.n(2)), k.ret()),
+        builder.sequence(
+            builder.let("n", k.div(builder.field(v("pts"), "len"), builder.number(2))),
+            k.if_(k.lt(v("n"), builder.number(2)), k.ret()),
             k.call("x_begin", cx("x_over")),
             k.call(
                 "x_move",
                 cx("x_over"),
-                k.m(v("pts"), "at", e.n(0)),
-                k.m(v("pts"), "at", e.n(1)),
+                k.m(v("pts"), "at", builder.number(0)),
+                k.m(v("pts"), "at", builder.number(1)),
             ),
             k.for_(
                 "i",
@@ -965,8 +986,8 @@ def module(e):
                 k.call(
                     "x_line",
                     cx("x_over"),
-                    k.m(v("pts"), "at", k.mul(v("i"), e.n(2))),
-                    k.m(v("pts"), "at", k.add(k.mul(v("i"), e.n(2)), e.n(1))),
+                    k.m(v("pts"), "at", k.mul(v("i"), builder.number(2))),
+                    k.m(v("pts"), "at", k.add(k.mul(v("i"), builder.number(2)), builder.number(1))),
                 ),
             ),
             k.call("x_close", cx("x_over")),
@@ -984,14 +1005,14 @@ def module(e):
         ["cv", "x", "y", "text"],
         ["cv_mut", "t_f64", "t_f64", "str_t"],
         "t_void",
-        e.seq(
-            e.let(
+        builder.sequence(
+            builder.let(
                 "px",
-                k.add(k.mul(k.sub(v("x"), c("cx")), c("scale")), k.mul(c("w"), e.n(0.5))),
+                k.add(k.mul(k.sub(v("x"), c("cx")), c("scale")), k.mul(c("w"), builder.number(0.5))),
             ),
-            e.let(
+            builder.let(
                 "py",
-                k.add(k.mul(k.sub(v("y"), c("cy")), c("scale")), k.mul(c("h"), e.n(0.5))),
+                k.add(k.mul(k.sub(v("y"), c("cy")), c("scale")), k.mul(c("h"), builder.number(0.5))),
             ),
             k.call("x_reset", cx("x_over")),
             k.call(
@@ -1022,7 +1043,7 @@ def module(e):
         ["cv", "x0", "y0", "x1", "y1"],
         ["cv_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("x_begin", cx("x_over")),
             k.call("x_move", cx("x_over"), v("x0"), v("y0")),
             k.call("x_line", cx("x_over"), v("x1"), v("y1")),
@@ -1035,7 +1056,7 @@ def module(e):
         ["cv", "x", "y", "r", "fill"],
         ["cv_mut", "t_f64", "t_f64", "t_f64", "t_bool"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("x_begin", cx("x_over")),
             k.call(
                 "x_arc",
@@ -1061,7 +1082,7 @@ def module(e):
         ["cv", "x", "y"],
         ["cv_mut", "t_f64", "t_f64"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("x_begin", cx("x_over")),
             k.call("x_move", cx("x_over"), v("x"), v("y")),
         ),
@@ -1081,8 +1102,8 @@ def module(e):
         ["cv"],
         ["cv_mut"],
         "tex_t",
-        e.seq(
-            e.let("tex", k.call("g_create_tex", gl())),
+        builder.sequence(
+            builder.let("tex", k.call("g_create_tex", gl())),
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
             k.call(
                 "g_tex_param",
@@ -1112,7 +1133,7 @@ def module(e):
                 K("TEXTURE_WRAP_T"),
                 K("CLAMP_TO_EDGE"),
             ),
-            e.ret(k.m(v("tex"), "move", e.tup())),
+            builder.return_(k.m(v("tex"), "move", builder.tuple())),
         ),
     )
 
@@ -1121,9 +1142,9 @@ def module(e):
         negative one traps, the rest `wrap` losslessly); `px` holding another traps (the GL call reads exactly `n`
         bytes from it)."""
         return [
-            k.if_(k.or_(k.lt(v("w"), e.n(0)), k.lt(v("h"), e.n(0))), trap(e)),
-            e.let("n", k.mul(k.mul(k.wrap(v("w"), "t_usize"), k.wrap(v("h"), "t_usize")), e.n(4))),
-            k.if_(k.ne(e.fld(v("px"), "len"), v("n")), trap(e)),
+            k.if_(k.or_(k.lt(v("w"), builder.number(0)), k.lt(v("h"), builder.number(0))), trap(builder)),
+            builder.let("n", k.mul(k.mul(k.wrap(v("w"), "t_usize"), k.wrap(v("h"), "t_usize")), builder.number(4))),
+            k.if_(k.ne(builder.field(v("px"), "len"), v("n")), trap(builder)),
         ]
 
     k.dep(
@@ -1132,23 +1153,23 @@ def module(e):
         ["cv", "tex", "w", "h", "px"],
         ["cv_mut", "tex_ref", "t_i32", "t_i32", "bytes_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             *px_checked(),
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
             k.call(
                 "g_tex_image",
                 gl(),
                 K("TEXTURE_2D"),
-                e.n(0),
+                builder.number(0),
                 K("RGBA"),
                 v("w"),
                 v("h"),
-                e.n(0),
+                builder.number(0),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
                 k.call(
                     "opt_bytes_some",
-                    e.tup(e.fld(k.bytes_str(v("px")), "data"), v("n")),
+                    builder.tuple(builder.field(k.bytes_str(v("px")), "data"), v("n")),
                 ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
@@ -1162,14 +1183,14 @@ def module(e):
         ["cv", "tex", "x", "y", "w", "h", "px"],
         ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_i32", "t_i32", "bytes_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             *px_checked(),
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
             k.call(
                 "g_tex_sub",
                 gl(),
                 K("TEXTURE_2D"),
-                e.n(0),
+                builder.number(0),
                 v("x"),
                 v("y"),
                 v("w"),
@@ -1178,7 +1199,7 @@ def module(e):
                 K("UNSIGNED_BYTE"),
                 k.call(
                     "opt_bytes_some",
-                    e.tup(e.fld(k.bytes_str(v("px")), "data"), v("n")),
+                    builder.tuple(builder.field(k.bytes_str(v("px")), "data"), v("n")),
                 ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
@@ -1186,10 +1207,10 @@ def module(e):
     )
 
     def clip_x(wx):
-        return k.sub(k.mul(k.div(sx(wx), c("w")), e.n(2)), e.n(1))
+        return k.sub(k.mul(k.div(sx(wx), c("w")), builder.number(2)), builder.number(1))
 
     def clip_y(wy):
-        return k.sub(e.n(1), k.mul(k.div(sy(wy), c("h")), e.n(2)))
+        return k.sub(builder.number(1), k.mul(k.div(sy(wy), c("h")), builder.number(2)))
 
     def f32(val):
         return k.m(val, "to_float", k.lo("t_f32"))
@@ -1200,7 +1221,7 @@ def module(e):
         ["cv", "tex", "x0", "y0", "x1", "y1", "alpha"],
         ["cv_mut", "tex_ref", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
             k.call(
                 "g_uniform4f",
@@ -1212,7 +1233,7 @@ def module(e):
                 f32(clip_y(v("y1"))),
             ),
             k.call("g_uniform1f", gl(), k.call("uloc_some", c("u_alpha")), f32(v("alpha"))),
-            k.call("g_draw", gl(), K("TRIANGLE_STRIP"), e.n(0), e.n(4)),
+            k.call("g_draw", gl(), K("TRIANGLE_STRIP"), builder.number(0), builder.number(4)),
         ),
     )
 
@@ -1223,13 +1244,13 @@ def module(e):
         browser does not have). A valued block: the attribute is read once, then the option is the block's return.
         """
         return tm.body(
-            e,
-            e.let("raw", val),
-            tm.ret_m(
-                e,
+            builder,
+            builder.let("raw", val),
+            tm.return_method(
+                builder,
                 k.if_else(
                     k.ne(v("raw"), v("raw")),
-                    k.call("opt_f64_none", e.tup()),
+                    k.call("opt_f64_none", builder.tuple()),
                     k.call("opt_f64_some", v("raw")),
                 ),
             ),
@@ -1240,30 +1261,30 @@ def module(e):
         (a `PointerEvent` borrow of the same event; None: a mouse event has none)."""
 
         def pen(f):
-            return f(pe) if pe is not None else k.call("opt_f64_none", e.tup())
+            return f(pe) if pe is not None else k.call("opt_f64_none", builder.tuple())
 
-        return e.ret(
-            e.mb.as_(
-                e.rec(
-                    p("kind", v("kind")),
-                    p("x", wx_of(v("ox"))),
-                    p("y", wy_of(v("oy"))),
-                    p("px", v("ox")),
-                    p("py", v("oy")),
-                    p("button", e.mb.as_(k.call("h_button", me), k.lo("t_i32"))),
-                    p("pressure", pen(lambda pe: given(f64(k.call("h_pressure", pe))))),
-                    p("tilt_x", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_x", pe))))),
-                    p("tilt_y", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_y", pe))))),
-                    p("twist", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_twist", pe))))),
-                    p("tangential", pen(lambda pe: given(f64(k.call("h_tangential", pe))))),
-                    p("altitude", pen(lambda pe: given(k.call("h_altitude", pe)))),
-                    p("azimuth", pen(lambda pe: given(k.call("h_azimuth", pe)))),
-                    p("width", pen(lambda pe: given(k.call("h_width", pe)))),
-                    p("height", pen(lambda pe: given(k.call("h_height", pe)))),
-                    p("time", k.call("h_time", me)),
-                    p("shift", k.call("h_shift", me)),
-                    p("ctrl", k.call("h_ctrl", me)),
-                    p("alt", k.call("h_alt", me)),
+        return builder.return_(
+            builder.module_builder.as_(
+                builder.record(
+                    entry("kind", v("kind")),
+                    entry("x", wx_of(v("ox"))),
+                    entry("y", wy_of(v("oy"))),
+                    entry("px", v("ox")),
+                    entry("py", v("oy")),
+                    entry("button", builder.module_builder.as_(k.call("h_button", me), k.lo("t_i32"))),
+                    entry("pressure", pen(lambda pe: given(f64(k.call("h_pressure", pe))))),
+                    entry("tilt_x", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_x", pe))))),
+                    entry("tilt_y", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_y", pe))))),
+                    entry("twist", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_twist", pe))))),
+                    entry("tangential", pen(lambda pe: given(f64(k.call("h_tangential", pe))))),
+                    entry("altitude", pen(lambda pe: given(k.call("h_altitude", pe)))),
+                    entry("azimuth", pen(lambda pe: given(k.call("h_azimuth", pe)))),
+                    entry("width", pen(lambda pe: given(k.call("h_width", pe)))),
+                    entry("height", pen(lambda pe: given(k.call("h_height", pe)))),
+                    entry("time", k.call("h_time", me)),
+                    entry("shift", k.call("h_shift", me)),
+                    entry("ctrl", k.call("h_ctrl", me)),
+                    entry("alt", k.call("h_alt", me)),
                 ),
                 k.lo("pointer_t"),
             )
@@ -1277,9 +1298,9 @@ def module(e):
             ["cv", "ev", "kind"],
             ["cv_ref", ref, "pkind_t"],
             "pointer_t",
-            e.seq(
-                e.let("ox", k.call("h_offset_x", v("ev"))),
-                e.let("oy", k.call("h_offset_y", v("ev"))),
+            builder.sequence(
+                builder.let("ox", k.call("h_offset_x", v("ev"))),
+                builder.let("oy", k.call("h_offset_y", v("ev"))),
                 pointer_record(v("ev"), pen_of),
             ),
         )
@@ -1290,7 +1311,7 @@ def module(e):
         ["cv"],
         ["cv_ref"],
         "rect_t",
-        e.ret(
+        builder.return_(
             k.make(
                 "rect_t",
                 x0=wx_of(k.f64(0)),
@@ -1306,14 +1327,14 @@ def module(e):
         ["cv", "ev", "kind"],
         ["cv_mut", "pev_ref", "pkind_t"],
         "t_bool",
-        e.seq(
-            e.let("px", f64(k.call("h_client_x", v("ev")))),
-            e.let("py", f64(k.call("h_client_y", v("ev")))),
+        builder.sequence(
+            builder.let("px", f64(k.call("h_client_x", v("ev")))),
+            builder.let("py", f64(k.call("h_client_y", v("ev")))),
             k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "down")),
-                e.let("button", e.mb.as_(k.call("h_button", v("ev")), k.lo("t_i32"))),
+                k.eq(v("kind"), constant(builder, k, "pkind", "down")),
+                builder.let("button", builder.module_builder.as_(k.call("h_button", v("ev")), k.lo("t_i32"))),
                 k.if_(
-                    k.and_(k.ne(v("button"), e.n(1)), k.ne(v("button"), e.n(2))),
+                    k.and_(k.ne(v("button"), builder.number(1)), k.ne(v("button"), builder.number(2))),
                     k.ret(k.b(False)),
                 ),
                 k.set(c("panning"), k.b(True)),
@@ -1326,7 +1347,7 @@ def module(e):
             k.if_(k.not_(c("panning")), k.ret(k.b(False))),
             # a cancelled pointer ends the pan where it is (the event's position means nothing)
             k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "cancel")),
+                k.eq(v("kind"), constant(builder, k, "pkind", "cancel")),
                 k.set(c("panning"), k.b(False)),
                 k.ret(k.b(True)),
             ),
@@ -1335,10 +1356,10 @@ def module(e):
             k.set(c("pan_x"), v("px")),
             k.set(c("pan_y"), v("py")),
             k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "up")),
+                k.eq(v("kind"), constant(builder, k, "pkind", "up")),
                 k.set(c("panning"), k.b(False)),
             ),
-            e.ret(k.b(True)),
+            builder.return_(k.b(True)),
         ),
     )
     k.dep(
@@ -1347,29 +1368,35 @@ def module(e):
         ["cv", "ev"],
         ["cv_mut", "wheel_ref"],
         "t_void",
-        e.seq(
+        builder.sequence(
             U("prevent", v("ev")),
-            e.let("dy", k.call("h_delta_y", v("ev"))),
+            builder.let("dy", k.call("h_delta_y", v("ev"))),
             # lines and pages as about 16 and 400 pixels
-            e.let("mode", k.m(k.call("h_delta_mode", v("ev")), "wrap", k.lo("t_i32"))),
-            k.if_(k.eq(v("mode"), e.n(1)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(16)))),
-            k.if_(k.eq(v("mode"), e.n(2)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(400)))),
-            e.let("ox", k.call("h_offset_x", v("ev"))),
-            e.let("oy", k.call("h_offset_y", v("ev"))),
-            e.let("wx", wx_of(v("ox"))),
-            e.let("wy", wy_of(v("oy"))),
-            e.let("f", M("m_exp", k.mul(v("dy"), e.n(-0.0015)))),
+            builder.let("mode", k.m(k.call("h_delta_mode", v("ev")), "wrap", k.lo("t_i32"))),
+            k.if_(
+                k.eq(v("mode"), builder.number(1)),
+                builder.module_builder.set(v("dy"), k.mul(v("dy"), builder.number(16))),
+            ),
+            k.if_(
+                k.eq(v("mode"), builder.number(2)),
+                builder.module_builder.set(v("dy"), k.mul(v("dy"), builder.number(400))),
+            ),
+            builder.let("ox", k.call("h_offset_x", v("ev"))),
+            builder.let("oy", k.call("h_offset_y", v("ev"))),
+            builder.let("wx", wx_of(v("ox"))),
+            builder.let("wy", wy_of(v("oy"))),
+            builder.let("f", M("m_exp", k.mul(v("dy"), builder.number(-0.0015)))),
             k.set(
                 c("scale"),
                 M("m_clamp", k.mul(c("scale"), v("f")), k.f64(0.01), k.f64(10000)),
             ),
             k.set(
                 c("cx"),
-                k.sub(v("wx"), k.div(k.sub(v("ox"), k.mul(c("w"), e.n(0.5))), c("scale"))),
+                k.sub(v("wx"), k.div(k.sub(v("ox"), k.mul(c("w"), builder.number(0.5))), c("scale"))),
             ),
             k.set(
                 c("cy"),
-                k.sub(v("wy"), k.div(k.sub(v("oy"), k.mul(c("h"), e.n(0.5))), c("scale"))),
+                k.sub(v("wy"), k.div(k.sub(v("oy"), k.mul(c("h"), builder.number(0.5))), c("scale"))),
             ),
         ),
     )
@@ -1379,7 +1406,7 @@ def module(e):
         ["cv"],
         ["cv_mut"],
         "t_void",
-        e.seq(
+        builder.sequence(
             k.set(c("cx"), k.f64(0)),
             k.set(c("cy"), k.f64(0)),
             k.set(c("scale"), c("unit_px")),
@@ -1391,20 +1418,22 @@ def module(e):
         ["cv", "rect"],
         ["cv_mut", "rect_opt_t"],
         "t_void",
-        e.seq(
-            e.let("x0", k.f64(0)),
-            e.let("y0", k.f64(0)),
-            e.let("x1", k.f64(0)),
-            e.let("y1", k.f64(0)),
-            e.match_of(
+        builder.sequence(
+            builder.let("x0", k.f64(0)),
+            builder.let("y0", k.f64(0)),
+            builder.let("x1", k.f64(0)),
+            builder.let("y1", k.f64(0)),
+            builder.match_of(
                 v("rect"),
                 "r",
                 None,
-                p(
+                entry(
                     "some",
-                    e.seq(*[e.mb.set(v(n), e.fld(v("r"), n)) for n in editor_types.RECT_FIELDS]),
+                    builder.sequence(
+                        *[builder.module_builder.set(v(n), builder.field(v("r"), n)) for n in editor_types.RECT_FIELDS]
+                    ),
                 ),
-                p("none", e.seq()),
+                entry("none", builder.sequence()),
             ),
             k.if_(
                 k.or_(k.le(v("x1"), v("x0")), k.le(v("y1"), v("y0"))),
@@ -1412,8 +1441,8 @@ def module(e):
                 k.ret(),
             ),
             k.call("cv_measure", v("cv")),
-            k.set(c("cx"), k.mul(k.add(v("x0"), v("x1")), e.n(0.5))),
-            k.set(c("cy"), k.mul(k.add(v("y0"), v("y1")), e.n(0.5))),
+            k.set(c("cx"), k.mul(k.add(v("x0"), v("x1")), builder.number(0.5))),
+            k.set(c("cy"), k.mul(k.add(v("y0"), v("y1")), builder.number(0.5))),
             k.set(
                 c("scale"),
                 k.mul(
@@ -1421,7 +1450,7 @@ def module(e):
                         k.div(c("w"), k.sub(v("x1"), v("x0"))),
                         k.div(c("h"), k.sub(v("y1"), v("y0"))),
                     ),
-                    e.n(0.9),
+                    builder.number(0.9),
                 ),
             ),
         ),
@@ -1438,11 +1467,11 @@ def module(e):
     # child too): the toolbar's change its view; the listeners' pan (`cv_pointer`, else the child gets the event),
     # zoom, suppress the context menu and pass double clicks on. Each holds the state's writer for its own work only:
     # the child is called with it released. The event is released after.
-    cap = e.fld(e.v("self"), "cv")
+    cap = builder.field(builder.use("self"), "cv")
 
     def with_cv(*stmts):
         """`stmts` with `cv` the state's record (its writer held until they end)."""
-        return e.seq(*component.guarded(e, k, "cv", cap, "cv"), *stmts)
+        return builder.sequence(*component.guarded(builder, k, "cv", cap, "cv"), *stmts)
 
     def pointer_of(ev, kind, panned=None, record="cv_event"):
         """Statements leaving the block `__ph` with none when the canvas takes the event for its own pan (`panned` the
@@ -1453,38 +1482,53 @@ def module(e):
         if panned is not None:
             stmts.append(
                 k.if_(
-                    k.call("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", panned)),
-                    e.mb.return_to("__ph", k.call("opt_ptr_none")),
+                    k.call("cv_pointer", v("cv"), builder.use("arg"), constant(builder, k, "pkind", panned)),
+                    builder.module_builder.return_to("__ph", k.call("opt_ptr_none")),
                 )
             )
-        return stmts, k.call("opt_ptr_some", k.call(record, v("cv"), ev, constant(e, k, "pkind", kind)))
+        return stmts, k.call("opt_ptr_some", k.call(record, v("cv"), ev, constant(builder, k, "pkind", kind)))
 
     def to_child(method, opt):
         """The child's `method` with the pointer record `opt` holds (nothing for none), the child's writer held."""
-        return e.match_of(
+        return builder.match_of(
             opt,
             "__p",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
-                    e.let("__cg", k.call("chd_wguard", e.call(e.fld(e.fld(e.v("self"), "chd"), "get"), e.tup()))),
-                    e.call(e.fld(e.call(e.fld(v("__cg"), "get"), e.tup()), method), v("__p")),
+                builder.sequence(
+                    builder.let(
+                        "__cg",
+                        k.call(
+                            "chd_wguard",
+                            builder.call(
+                                builder.field(builder.field(builder.use("self"), "chd"), "get"), builder.tuple()
+                            ),
+                        ),
+                    ),
+                    builder.call(
+                        builder.field(builder.call(builder.field(v("__cg"), "get"), builder.tuple()), method), v("__p")
+                    ),
                 ),
             ),
-            p("none", e.seq()),
+            entry("none", builder.sequence()),
         )
 
     def phased(method, kind, panned=None, before=(), record="cv_event"):
         """The pointer record computed under the state's guard (`before` statements there first), then the child's
         `method` with the state released."""
-        stmts, value = pointer_of(e.v("arg"), kind, panned, record)
-        return e.seq(
-            e.let(
+        stmts, value = pointer_of(builder.use("arg"), kind, panned, record)
+        return builder.sequence(
+            builder.let(
                 "__pr",
-                e.mb.labeled(
+                builder.module_builder.labeled(
                     "__ph",
-                    e.seq(*component.guarded(e, k, "cv", cap, "cv"), *stmts, *before, e.mb.return_to("__ph", value)),
+                    builder.sequence(
+                        *component.guarded(builder, k, "cv", cap, "cv"),
+                        *stmts,
+                        *before,
+                        builder.module_builder.return_to("__ph", value),
+                    ),
                 ),
             ),
             to_child(method, v("__pr")),
@@ -1496,51 +1540,56 @@ def module(e):
 
         def one(ev):
             _, value = pointer_of(ev, "move")
-            return e.seq(
-                e.let(
+            return builder.sequence(
+                builder.let(
                     "__pr",
-                    e.mb.labeled(
-                        "__ph", e.seq(*component.guarded(e, k, "cv", cap, "cv"), e.mb.return_to("__ph", value))
+                    builder.module_builder.labeled(
+                        "__ph",
+                        builder.sequence(
+                            *component.guarded(builder, k, "cv", cap, "cv"),
+                            builder.module_builder.return_to("__ph", value),
+                        ),
                     ),
                 ),
                 to_child("move", v("__pr")),
             )
 
-        return e.seq(
-            e.let(
+        return builder.sequence(
+            builder.let(
                 "__panned",
-                e.mb.labeled(
+                builder.module_builder.labeled(
                     "__pp",
-                    e.seq(
-                        *component.guarded(e, k, "cv", cap, "cv"),
-                        e.mb.return_to(
-                            "__pp", k.call("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", "move"))
+                    builder.sequence(
+                        *component.guarded(builder, k, "cv", cap, "cv"),
+                        builder.module_builder.return_to(
+                            "__pp",
+                            k.call("cv_pointer", v("cv"), builder.use("arg"), constant(builder, k, "pkind", "move")),
                         ),
                     ),
                 ),
             ),
             k.if_(
                 k.not_(v("__panned")),
-                e.let("seq", k.call("h_coalesced", e.v("arg"))),
+                builder.let("seq", k.call("h_coalesced", builder.use("arg"))),
                 # the hooks' u32 count and index are wasm32's `usize`
-                e.let("n", k.call("h_seq_len", v("seq"))),
+                builder.let("n", k.call("h_seq_len", v("seq"))),
                 k.if_else(
-                    k.eq(v("n"), e.n(0)),
-                    one(e.v("arg")),
+                    k.eq(v("n"), builder.number(0)),
+                    one(builder.use("arg")),
                     k.for_(
                         "i",
                         k.num(0, "t_usize"),
                         v("n"),
                         "coalesced",
-                        e.let("one", k.call("h_seq_get", v("seq"), v("i"))),
+                        builder.let("one", k.call("h_seq_get", v("seq"), v("i"))),
                         # a sequence's element is any handle: borrowed as the PointerEvent the spec's
                         # `getCoalescedEvents` yields (none traps)
-                        e.match_of(
+                        builder.match_of(
                             k.call("h_ref_pev", v("one")),
                             "one_ev",
                             None,
-                            p("some", one(v("one_ev"))),
-                            p("none", trap(e)),
+                            entry("some", one(v("one_ev"))),
+                            entry("none", trap(builder)),
                         ),
                     ),
                 ),
@@ -1559,7 +1608,7 @@ def module(e):
                 "down",
                 "down",
                 "down",
-                [k.call("h_capture", e.fld(v("cv"), "c_over"), k.call("h_pointer_id", e.v("arg")))],
+                [k.call("h_capture", builder.field(v("cv"), "c_over"), k.call("h_pointer_id", builder.use("arg")))],
             ),
             True,
         ),
@@ -1568,22 +1617,22 @@ def module(e):
         # a cancelled pointer (the browser took it: a gesture, a lost capture) ends what it was doing, as a release
         ("cancel_make", phased("up", "up", "cancel"), True),
         ("dblclick_make", phased("dblclick", "down", record="cv_event_mouse"), True),
-        ("wheel_make", with_cv(k.call("cv_wheel", v("cv"), e.v("arg"))), False),
-        ("ctxmenu_make", U("prevent", e.v("arg")), False),
+        ("wheel_make", with_cv(k.call("cv_wheel", v("cv"), builder.use("arg"))), False),
+        ("ctxmenu_make", U("prevent", builder.use("arg")), False),
     ]
     POINTER = {name for name, _, child in closures if child}
     for name, body_, child in closures:
-        capture = [p("cv", e.v("cv_t"))] + ([p("chd", e.v("chd_t"))] if child else [])
+        capture = [entry("cv", builder.use("cv_t"))] + ([entry("chd", builder.use("chd_t"))] if child else [])
         x.append(
-            e.let(
+            builder.let(
                 name,
-                e.fld(
-                    e.call(
-                        e.fld(e.v("closure"), "new"),
-                        e.rec(
-                            p("callable", e.v(CLOSURE_CALLABLES[name])),
-                            p("capture", e.rec(*capture)),
-                            p("body", e.stage(body_)),
+                builder.field(
+                    builder.call(
+                        builder.field(builder.use("closure"), "new"),
+                        builder.record(
+                            entry("callable", builder.use(CLOSURE_CALLABLES[name])),
+                            entry("capture", builder.record(*capture)),
+                            entry("body", builder.stage(body_)),
                         ),
                     ),
                     "make",
@@ -1594,17 +1643,17 @@ def module(e):
     # The observer's callback: the area's size followed and a frame asked for (its arguments, two handles, are
     # released unused).
     x.append(
-        e.let(
+        builder.let(
             "resize_make",
-            e.fld(
-                e.call(
-                    e.fld(e.v("closure"), "new"),
-                    e.rec(
-                        p("callable", e.v("ro_cb_t")),
-                        p("capture", e.rec(p("cv", e.v("cv_t")))),
-                        p(
+            builder.field(
+                builder.call(
+                    builder.field(builder.use("closure"), "new"),
+                    builder.record(
+                        entry("callable", builder.use("ro_cb_t")),
+                        entry("capture", builder.record(entry("cv", builder.use("cv_t")))),
+                        entry(
                             "body",
-                            e.stage(e.seq(with_cv(k.call("cv_measure", v("cv"))), U("invalidate"))),
+                            builder.stage(builder.sequence(with_cv(k.call("cv_measure", v("cv"))), U("invalidate"))),
                         ),
                     ),
                 ),
@@ -1615,10 +1664,10 @@ def module(e):
 
     def closure(name):
         """An owned closure owning a share of the canvas's state (and of its child, for a pointer closure)."""
-        captures = [p("cv", share())]
+        captures = [entry("cv", share())]
         if name in POINTER:
-            captures.append(p("chd", component.share(e, k, "chd", v("chd_o"))))
-        return component.closure(e, k, name, e.rec(*captures))
+            captures.append(entry("chd", component.share(builder, k, "chd", v("chd_o"))))
+        return component.closure(builder, k, name, builder.record(*captures))
 
     k.dep(
         x,
@@ -1626,17 +1675,23 @@ def module(e):
         ["parent", "fit", "child", "opts"],
         ["node_ref", "ev_cb_t", "cv_child_t", "cv_opts_t"],
         "cvc_t",
-        e.seq(
+        builder.sequence(
             U("style", v("parent"), ts("t_css")),
-            e.let("el", U("el", v("parent"), ts("t_div"), ts("c_canvas"))),
+            builder.let("el", U("el", v("parent"), ts("t_div"), ts("c_canvas"))),
             # the background as an inline style
-            e.seq(
-                e.let("css", k.call("bytes_new", e.tup())),
-                *[k.m(v("css"), "push", e.mb.as_(e.n(b), k.lo("t_u8"))) for b in b"background: "],
+            builder.sequence(
+                builder.let("css", k.call("bytes_new", builder.tuple())),
+                *[
+                    k.m(v("css"), "push", builder.module_builder.as_(builder.number(b), k.lo("t_u8")))
+                    for b in b"background: "
+                ],
                 k.call(
                     "cv_css",
                     v("css"),
-                    *[e.mb.field(e.fld(v("opts"), "background"), e.n(i)) for i in range(4)],
+                    *[
+                        builder.module_builder.field(builder.field(v("opts"), "background"), builder.number(i))
+                        for i in range(4)
+                    ],
                 ),
                 k.call(
                     "h_set_attr",
@@ -1645,48 +1700,48 @@ def module(e):
                     *k.sargs(k.bytes_str(v("css"))),
                 ),
             ),
-            *[e.let(cn, k.call("cv_canvas", v("el"))) for cn in ["c_grid", "c_gl", "c_over"]],
+            *[builder.let(cn, k.call("cv_canvas", v("el"))) for cn in ["c_grid", "c_gl", "c_over"]],
             # the grid and vector layers blend over the picture as the options say
-            e.match_of(
-                e.fld(v("opts"), "blend"),
+            builder.match_of(
+                builder.field(v("opts"), "blend"),
                 "_",
                 None,
-                p("normal", e.seq()),
-                p(
+                entry("normal", builder.sequence()),
+                entry(
                     "difference",
-                    e.seq(
+                    builder.sequence(
                         *[k.call("h_set_attr", v(cn), *t("t_style"), *t("t_blend_css")) for cn in ["c_grid", "c_over"]]
                     ),
                 ),
             ),
-            e.let("bar", U("el", v("el"), ts("t_div"), ts("c_toolbar"))),
-            e.let("x_grid", context(v("c_grid"), "t_2d", "cv_ctx2d")),
-            e.let("x_over", context(v("c_over"), "t_2d", "cv_ctx2d")),
-            e.let("gl", context(v("c_gl"), "t_webgl2", "cv_gl")),
+            builder.let("bar", U("el", v("el"), ts("t_div"), ts("c_toolbar"))),
+            builder.let("x_grid", context(v("c_grid"), "t_2d", "cv_ctx2d")),
+            builder.let("x_over", context(v("c_over"), "t_2d", "cv_ctx2d")),
+            builder.let("gl", context(v("c_gl"), "t_webgl2", "cv_gl")),
             k.call("x_cap", v("x_over"), *t("t_round")),
             k.call("x_join", v("x_over"), *t("t_round")),
             # The tile program.
-            e.let("prog", k.call("g_create_program", v("gl"))),
+            builder.let("prog", k.call("g_create_program", v("gl"))),
             *shader(v("gl"), v("prog"), "VERTEX_SHADER", "c_vs_text"),
             *shader(v("gl"), v("prog"), "FRAGMENT_SHADER", "c_fs_text"),
             k.call("g_link", v("gl"), v("prog")),
             k.call("g_use", v("gl"), k.call("prog_some", v("prog"))),
-            e.let("u_rect", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_rect"))),
-            e.let("u_alpha", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_alpha"))),
+            builder.let("u_rect", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_rect"))),
+            builder.let("u_alpha", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_alpha"))),
             # the sampler reads texture unit 0, where `cv_image` binds the texture
-            e.let("u_tex", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_tex"))),
+            builder.let("u_tex", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_tex"))),
             k.call("g_uniform1i", v("gl"), k.call("uloc_some", v("u_tex")), k.i32(0)),
             k.call("g_enable", v("gl"), K("BLEND")),
             k.call("g_blend", v("gl"), K("ONE"), K("ONE_MINUS_SRC_ALPHA")),
-            e.let("chd_o", component.shared_value(e, k, "chd", k.m(v("child"), "move", e.tup()))),
-            e.let(
+            builder.let("chd_o", component.shared_value(builder, k, "chd", k.m(v("child"), "move", builder.tuple()))),
+            builder.let(
                 "cv_o",
                 component.shared_new(
-                    e,
+                    builder,
                     k,
                     "cv",
                     [
-                        *[(f, k.m(v(f), "move", e.tup())) for f, _ in MADE_FIELDS],
+                        *[(f, k.m(v(f), "move", builder.tuple())) for f, _ in MADE_FIELDS],
                         ("grid_on", k.b(True)),
                         ("panning", k.b(False)),
                         ("pw", k.i32(0)),
@@ -1696,18 +1751,18 @@ def module(e):
                         ("dpr", k.f64(1)),
                         ("cx", k.f64(0)),
                         ("cy", k.f64(0)),
-                        ("scale", k.div(e.n(1), e.fld(v("opts"), "units"))),
+                        ("scale", k.div(builder.number(1), builder.field(v("opts"), "units"))),
                         ("pan_x", k.f64(0)),
                         ("pan_y", k.f64(0)),
-                        ("unit_px", k.div(e.n(1), e.fld(v("opts"), "units"))),
+                        ("unit_px", k.div(builder.number(1), builder.field(v("opts"), "units"))),
                     ],
                 ),
             ),
             # the listeners and the toolbar's buttons over closures sharing the state (the area and the element
             # reached under the state's guard, released before the record is made)
-            e.let("listeners", k.call("listeners_new", e.tup())),
-            e.seq(
-                *component.guarded(e, k, "cv", v("cv_o"), "cv"),
+            builder.let("listeners", k.call("listeners_new", builder.tuple())),
+            builder.sequence(
+                *component.guarded(builder, k, "cv", v("cv_o"), "cv"),
                 *[
                     k.m(
                         v("listeners"),
@@ -1718,45 +1773,47 @@ def module(e):
                 ],
             ),
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
-            e.let("rcb", e.call(k.lo("resize_make"), e.rec(p("cv", share())))),
-            e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", k.m(v("rcb"), "move", e.tup())))),
-            e.let("ro", k.call("h_ro_new", v("rfn"))),
-            e.seq(
-                *component.guarded(e, k, "cv", v("cv_o"), "cv"),
+            builder.let("rcb", builder.call(k.lo("resize_make"), builder.record(entry("cv", share())))),
+            builder.let(
+                "rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", k.m(v("rcb"), "move", builder.tuple())))
+            ),
+            builder.let("ro", k.call("h_ro_new", v("rfn"))),
+            builder.sequence(
+                *component.guarded(builder, k, "cv", v("cv_o"), "cv"),
                 k.call("h_ro_observe", v("ro"), c("el"), k.call("any_none")),
             ),
-            e.let(
+            builder.let(
                 "rrec",
                 k.call(
                     "rorec_new",
-                    e.rec(
-                        p("ro", k.m(v("ro"), "move", e.tup())),
-                        p("fn", k.m(v("rfn"), "move", e.tup())),
+                    builder.record(
+                        entry("ro", k.m(v("ro"), "move", builder.tuple())),
+                        entry("fn", k.m(v("rfn"), "move", builder.tuple())),
                     ),
                 ),
             ),
             # the toolbar's buttons (`fit` is the editor's callable, taken owned), then the component record once
-            e.let(
+            builder.let(
                 "recenter_b",
                 U("button", v("bar"), ts("t_recenter"), closure("recenter_make")),
             ),
-            e.let(
+            builder.let(
                 "fit_b",
-                U("button", v("bar"), ts("t_fit"), k.m(v("fit"), "move", e.tup())),
+                U("button", v("bar"), ts("t_fit"), k.m(v("fit"), "move", builder.tuple())),
             ),
-            e.let("grid_b", U("button", v("bar"), ts("t_grid"), closure("grid_make"))),
-            e.ret(
+            builder.let("grid_b", U("button", v("bar"), ts("t_grid"), closure("grid_make"))),
+            builder.return_(
                 k.call(
                     "cvc_make",
-                    e.rec(
-                        p("listeners", k.m(v("listeners"), "move", e.tup())),
-                        *[p(c, k.m(v(c + "_b"), "move", e.tup())) for c in ["recenter", "fit", "grid"]],
-                        p("resize", k.m(v("rrec"), "move", e.tup())),
-                        p("state", k.m(v("cv_o"), "move", e.tup())),
+                    builder.record(
+                        entry("listeners", k.m(v("listeners"), "move", builder.tuple())),
+                        *[entry(c, k.m(v(c + "_b"), "move", builder.tuple())) for c in ["recenter", "fit", "grid"]],
+                        entry("resize", k.m(v("rrec"), "move", builder.tuple())),
+                        entry("state", k.m(v("cv_o"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
     k.finish(x)
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, x, TYPE_EXPORTS, EXPORTS)

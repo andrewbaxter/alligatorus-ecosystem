@@ -7,9 +7,9 @@ from .common import module as library_module
 FILE = "good-ormning-mariadb.atz"
 
 
-def module(e):
+def module(builder):
     return library_module(
-        e,
+        builder,
         "good-ormning-mariadb",
         "`",
         True,

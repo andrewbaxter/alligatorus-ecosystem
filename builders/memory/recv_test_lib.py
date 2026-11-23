@@ -13,28 +13,28 @@ type names the owned type's borrow (made from the handle value, which holds the 
 method name filled once the owned type exists."""
 
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..memory import destructor
 from ..memory.destructor import floor_none, levels_dispatch, levels_impl
 from ..target_mb import (
     TargetLlvm,
-    a,
+    argument,
     bind_value_aspects,
     body,
-    const_fn,
+    const_function,
     const_result,
-    conv,
-    fn_type_of,
-    func_dep,
+    convert,
+    function_type_of,
+    function_dependency,
     graft,
     handle_methods,
     handle_type,
-    mk,
-    ptr_at,
-    self_v,
-    str_,
-    ty,
-    up,
+    construct,
+    pointer_at,
+    self_value,
+    string_type,
+    eval_type,
+    lower_times,
 )
 
 FILE = "recv-test-lib-llvm.atz"
@@ -45,116 +45,149 @@ BODY_HOST = 1
 BODY_MOD = 2
 
 
-def _cell(e, ptr):
+def _cell(builder, ptr):
     """The cell of the block `ptr` (a `pv`, the representation: the void pointer every handle keeps), as an i32."""
-    return ptr_at(e, conv(e, up(e, e.v("ptr_cast"), BODY_HOST), ptr, up(e, e.v("pi32"), BODY_HOST)), e.n(0))
+    return pointer_at(
+        builder,
+        convert(
+            builder,
+            lower_times(builder, builder.use("ptr_cast"), BODY_HOST),
+            ptr,
+            lower_times(builder, builder.use("pi32"), BODY_HOST),
+        ),
+        builder.number(0),
+    )
 
 
-def _dep(e, name, params, param_types, ret, *body_):
+def _dep(builder, name, params, param_types, ret, *body_):
     """Host statement: the dependency `name` over the host-local types `param_types`/`ret`, bound as `name`."""
-    lib = e.lower(e.v("lib"))
-    return e.let(
+    lib = builder.lower(builder.use("lib"))
+    return builder.let(
         name,
-        func_dep(
-            e,
-            e.fld(lib, "h_func_dep"),
-            e.s(name),
+        function_dependency(
+            builder,
+            builder.field(lib, "h_func_dep"),
+            builder.string(name),
             params,
-            fn_type_of(e, lib, [e.v(t_) for t_ in param_types], e.v(ret)),
-            e.stage(e.seq(*body_)),
+            function_type_of(builder, lib, [builder.use(t_) for t_ in param_types], builder.use(ret)),
+            builder.stage(builder.sequence(*body_)),
         ),
     )
 
 
-def _setup(e, out, tg):
+def _setup(builder, out, tg):
     """In the const function's host body: the dependencies, the handle value, the owned type and the result."""
     for name in ["i32", "void", "ptr_cast", "pv", "pi32"]:
-        out.append(e.let(name, e.lower(e.v(name))))
+        out.append(builder.let(name, builder.lower(builder.use(name))))
     out.append(
         _dep(
-            e,
+            builder,
             "m_new",
             [],
             [],
             "pv",
-            e.let("__p", tg.malloc(e, e.n(4), BODY_MOD)),
-            e.mb.set(_cell(e, e.v("__p")), e.mb.as_(e.n(1), up(e, e.v("i32"), BODY_HOST))),
-            e.ret(e.v("__p")),
+            builder.let("__p", tg.malloc(builder, builder.number(4), BODY_MOD)),
+            builder.module_builder.set(
+                _cell(builder, builder.use("__p")),
+                builder.module_builder.as_(builder.number(1), lower_times(builder, builder.use("i32"), BODY_HOST)),
+            ),
+            builder.return_(builder.use("__p")),
         )
     )
-    out.append(_dep(e, "m_free", ["self"], ["pv"], "void", tg.free(e, e.v("self"), BODY_MOD)))
-    out.append(_dep(e, "m_get", ["self"], ["pv"], "i32", e.ret(_cell(e, e.v("self")))))
-    out.append(e.let("m_late", e.map_new(str_(e), e.mb.eval_value())))
+    out.append(_dep(builder, "m_free", ["self"], ["pv"], "void", tg.free(builder, builder.use("self"), BODY_MOD)))
+    out.append(_dep(builder, "m_get", ["self"], ["pv"], "i32", builder.return_(_cell(builder, builder.use("self")))))
+    out.append(builder.let("m_late", builder.map_new(string_type(builder), builder.module_builder.eval_value())))
     out.append(
-        e.let(
+        builder.let(
             "raw",
-            e.mb.as_(
-                mk(
-                    e,
+            builder.module_builder.as_(
+                construct(
+                    builder,
                     "ct",
-                    p("floor", floor_none(e)),
-                    p("pv", e.v("pv")),
-                    p("m_get", e.v("m_get")),
-                    p("m_late", e.v("m_late")),
+                    entry("floor", floor_none(builder)),
+                    entry("pv", builder.use("pv")),
+                    entry("m_get", builder.use("m_get")),
+                    entry("m_late", builder.use("m_late")),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     out.append(
-        e.let(
+        builder.let(
             "owned_r",
-            e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
-                e.rec(
-                    p("under", e.v("raw")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("m_free")), e.mb.as_(e.v("self"), e.lower(e.v("pv")))))),
-                    p("new", e.v("m_new")),
+            builder.call(
+                builder.lower(builder.field(builder.use("destructor"), "h_owning")),
+                builder.record(
+                    entry("under", builder.use("raw")),
+                    entry(
+                        "destroy",
+                        builder.stage(
+                            builder.call(
+                                builder.lower(builder.use("m_free")),
+                                builder.module_builder.as_(builder.use("self"), builder.lower(builder.use("pv"))),
+                            )
+                        ),
+                    ),
+                    entry("new", builder.use("m_new")),
                 ),
             ),
         )
     )
-    out.append(e.let("ref_t", e.fld(e.v("owned_r"), "ref")))
+    out.append(builder.let("ref_t", builder.field(builder.use("owned_r"), "ref")))
     # the referenced cell's value through its own `get` (a `shared`-self method on the borrow)
     out.append(
         _dep(
-            e,
+            builder,
             "m_add",
             ["self", "other"],
             ["pv", "ref_t"],
             "void",
-            e.mb.set(
-                _cell(e, e.v("self")),
-                e.mb.operator_add(_cell(e, e.v("self")), e.call(e.fld(e.v("other"), "get"), e.tup())),
+            builder.module_builder.set(
+                _cell(builder, builder.use("self")),
+                builder.module_builder.operator_add(
+                    _cell(builder, builder.use("self")),
+                    builder.call(builder.field(builder.use("other"), "get"), builder.tuple()),
+                ),
             ),
         )
     )
-    out.append(e.call_m(e.v("m_late"), "put", e.tup(e.s("add"), e.v("m_add"))))
-    out.append(e.call_m(e.v("m_late"), "put", e.tup(e.s("new"), e.fld(e.v("owned_r"), "new"))))
-    out.append(const_result(e, ("new", e.fld(e.v("owned_r"), "new")), ("ref", e.v("ref_t"))))
+    out.append(
+        builder.call_method(builder.use("m_late"), "put", builder.tuple(builder.string("add"), builder.use("m_add")))
+    )
+    out.append(
+        builder.call_method(
+            builder.use("m_late"),
+            "put",
+            builder.tuple(builder.string("new"), builder.field(builder.use("owned_r"), "new")),
+        )
+    )
+    out.append(
+        const_result(builder, ("new", builder.field(builder.use("owned_r"), "new")), ("ref", builder.use("ref_t")))
+    )
 
 
-def module(e):
+def module(builder):
     tg = TargetLlvm()
     x = []
-    tg.imports(e, x, heap=True)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    bind_value_aspects(e, x)
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
+    tg.imports(builder, x, heap=True)
+    x.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, x)
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
     for name in ["i32", "void", "ptr_cast", "ptr_to_int"]:
-        x.append(e.let(name, e.fld(e.v("lib"), name)))
-    x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
+        x.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    x.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    x.append(builder.let("pi32", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("i32"))))
     fields = [
-        p("floor", e.fld(e.v("destructor"), "floor_t")),
-        p("pv", ty(e)),
-        p("m_get", e.mb.eval_value()),
-        p("m_late", e.map_type(str_(e), e.mb.eval_value())),
+        entry("floor", builder.field(builder.use("destructor"), "floor_t")),
+        entry("pv", eval_type(builder)),
+        entry("m_get", builder.module_builder.eval_value()),
+        entry("m_late", builder.map_type(string_type(builder), builder.module_builder.eval_value())),
     ]
     handle_type(
-        e,
+        builder,
         x,
         "ct",
         "ct_m",
@@ -164,25 +197,28 @@ def module(e):
         METHODS,
         under="pv",
         kinds=KINDS,
-        extra_dispatch=[levels_dispatch(e)],
+        extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(e, x, "ct")
+    levels_impl(builder, x, "ct")
 
     def method_body(name):
         if name == "add":
-            return e.call(
-                e.lower(e.call_m(e.v("m_late"), "get", e.s("add"))), e.tup(self_v(e, "pv"), graft(e, a(e, "argument")))
+            return builder.call(
+                builder.lower(builder.call_method(builder.use("m_late"), "get", builder.string("add"))),
+                builder.tuple(self_value(builder, "pv"), graft(builder, argument(builder, "argument"))),
             )
         if name == "get":
-            return e.call(e.lower(e.v("m_get")), self_v(e, "pv"))
+            return builder.call(builder.lower(builder.use("m_get")), self_value(builder, "pv"))
         if name == "mk":
-            return e.call(e.lower(e.call_m(e.v("m_late"), "get", e.s("new"))), e.tup())
+            return builder.call(
+                builder.lower(builder.call_method(builder.use("m_late"), "get", builder.string("new"))), builder.tuple()
+            )
         raise AssertionError(name)
 
-    handle_methods(e, x, "ct", "ct_m", fields, METHODS, method_body)
+    handle_methods(builder, x, "ct", "ct_m", fields, METHODS, method_body)
     parts = []
-    _setup(e, parts, tg)
-    const_fn(e, x, "cell_b", "recv.cell", body(e, *parts))
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("cell", e.fld(e.v("cell_b"), "func")))))
+    _setup(builder, parts, tg)
+    const_function(builder, x, "cell_b", "recv.cell", body(builder, *parts))
+    x.append(builder.finish(builder.use("d")))
+    x.append(builder.return_(builder.record(entry("cell", builder.field(builder.use("cell_b"), "func")))))
     return x

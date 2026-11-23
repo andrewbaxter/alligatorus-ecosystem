@@ -6,194 +6,225 @@ filled in place; a dynamic segment, a nested scope's output, is built in memory)
 are streamed in order. The crate streams some nesting nodes straight into the output and patches sized lengths
 after; those are its optimizations, and give the same bytes as the buffered form made here."""
 
-from ..eco_mb import p
-from ..target_mb import body, cast_value, code_t, graft, loc, record_target, unwrap_cve_m, xx
+from ..eco_mb import entry
+from ..target_mb import body, cast_value, code_type, graft, loc, record_target, unwrap_code_value_method, xx
 from .inarybay_dyn_gen import RT, cell_get, cell_set, codec_spec, throw
 from .gen import cf_impl
 from .iby_snip import G, S, args, ib_call, key, lo, lo_key, push_code, ret_code, seq_codes, up
 
 
-def _l(e, n):
-    return e.mb.as_(e.n(n), e.mb.types_long())
+def _l(builder, n):
+    return builder.module_builder.as_(builder.number(n), builder.module_builder.types_long())
 
 
-def _wl(e, x):
-    return e.call_m(x, "wrap", e.mb.types_long())
+def _wl(builder, x):
+    return builder.call_method(x, "wrap", builder.module_builder.types_long())
 
 
-def _wi(e, x):
-    return e.call_m(x, "wrap", e.mb.types_int())
+def _wi(builder, x):
+    return builder.call_method(x, "wrap", builder.module_builder.types_int())
 
 
-def _offset(e, st):
-    return e.mb.field(st, e.s("offset"))
+def _offset(builder, st):
+    return builder.module_builder.field(st, builder.string("offset"))
 
 
-def _bump(e, st, n):
-    return e.mb.set(_offset(e, st), e.mb.operator_add(_offset(e, st), n))
-
-
-def _seg_slot(e, L, st, value):
-    """In a snippet: the node's segment slot (`segk` bound) set to `value`."""
-    return cell_set(e, st, lo(e, "segk"), value)
-
-
-def _seg_get(e, L, st):
-    return cell_get(e, st, lo(e, "segk"))
-
-
-def _new_writer(e, L):
-    return e.call(up(e, e.fld(e.v("writer"), "new")), e.rec(p("out", L.new_list(L.ubyte_t()))))
-
-
-def _new_reader(e, bytes_):
-    return e.call(
-        up(e, e.fld(e.v("reader"), "new")), e.rec(p("bytes", bytes_), p("pos", e.int_of(0)), p("end_tail", e.int_of(0)))
+def _bump(builder, st, n):
+    return builder.module_builder.set(
+        _offset(builder, st), builder.module_builder.operator_add(_offset(builder, st), n)
     )
 
 
-def _read_n(e, L, io, n, st):
-    return e.match_of(
-        e.call_m(io, "read", n),
+def _seg_slot(builder, L, st, value):
+    """In a snippet: the node's segment slot (`segk` bound) set to `value`."""
+    return cell_set(builder, st, lo(builder, "segk"), value)
+
+
+def _seg_get(builder, L, st):
+    return cell_get(builder, st, lo(builder, "segk"))
+
+
+def _new_writer(builder, L):
+    return builder.call(
+        up(builder, builder.field(builder.use("writer"), "new")), builder.record(entry("out", L.new_list(L.ubyte_t())))
+    )
+
+
+def _new_reader(builder, bytes_):
+    return builder.call(
+        up(builder, builder.field(builder.use("reader"), "new")),
+        builder.record(entry("bytes", bytes_), entry("pos", builder.int_of(0)), entry("end_tail", builder.int_of(0))),
+    )
+
+
+def _read_n(builder, L, io, n, st):
+    return builder.match_of(
+        builder.call_method(io, "read", n),
         "__rb",
         None,
-        p("some", e.v("__rb")),
-        p(
+        entry("some", builder.use("__rb")),
+        entry(
             "none",
-            throw(e, L, "eof", [("needed", n)], _offset(e, st)),
+            throw(builder, L, "eof", [("needed", n)], _offset(builder, st)),
         ),
     )
 
 
-def _host_port(e, var, name):
+def _host_port(builder, var, name):
     """Host let: the node's port `name` as `var`."""
-    return e.let(var, ib_call(e, "port_named", e.v("node"), e.s(name)))
+    return builder.let(var, ib_call(builder, "port_named", builder.use("node"), builder.string(name)))
 
 
-def scopes(e, L, top):
+def scopes(builder, L, top):
     """`gen_init((codec, scope))`: a fresh state of the scope: every slot none, the offsets 0, the parent none, the
     fixups empty; `gen_scope((codec, scope, io, st, write))`: the scope's nodes' code in the pass's order (writing:
     the fixed ranges' buffers, the values, then the stream)."""
-    ck = e.mb.types_constkey()
-    er = lambda cv: e.eresult_ok(e.mb.types_cve(), cv)  # noqa: E731
-    put = lambda k, cv: e.call_m(e.v("fields"), "put", e.tup(k, er(cv)))  # noqa: E731
+    ck = builder.module_builder.types_constkey()
+    er = lambda cv: builder.eresult_ok(builder.module_builder.types_cve(), cv)  # noqa: E731
+    put = lambda k, cv: builder.call_method(builder.use("fields"), "put", builder.tuple(k, er(cv)))  # noqa: E731
     cf_impl(
-        e,
+        builder,
         top,
         "gen_init",
         body(
-            e,
-            *args(e, "gen_init", [("codec", codec_spec(e)), ("scope", "scope")]),
-            e.let("fields", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
-            put(key(e, e.s("offset")), S(e, e.int_of(0))),
-            put(key(e, e.s("start")), S(e, e.int_of(0))),
-            e.foreach(
-                e.fld(e.v("scope"), "parent"),
+            builder,
+            *args(builder, "gen_init", [("codec", codec_spec(builder)), ("scope", "scope")]),
+            builder.let(
+                "fields",
+                builder.map_new(
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                ),
+            ),
+            put(key(builder, builder.string("offset")), S(builder, builder.int_of(0))),
+            put(key(builder, builder.string("start")), S(builder, builder.int_of(0))),
+            builder.foreach(
+                builder.field(builder.use("scope"), "parent"),
                 "__p",
-                e.seq(
-                    e.let("pst", e.call_m(e.v("codec"), "state", e.fld(e.v("__p"), "scope"))),
+                builder.sequence(
+                    builder.let(
+                        "pst",
+                        builder.call_method(builder.use("codec"), "state", builder.field(builder.use("__p"), "scope")),
+                    ),
                     put(
-                        key(e, e.s("parent")),
-                        S(e, e.call_m(e.list_type(lo(e, "pst")), "new", e.tup())),
+                        key(builder, builder.string("parent")),
+                        S(builder, builder.call_method(builder.list_type(lo(builder, "pst")), "new", builder.tuple())),
                     ),
                 ),
             ),
-            e.if_only(
-                L.and_(ib_call(e, "is_stream_root", e.v("scope")), ib_call(e, "needs_seek", e.v("scope"))),
-                put(key(e, e.s("fixups")), S(e, L.new_list(up(e, e.fld(e.v("fixup_r"), "type"))))),
+            builder.if_only(
+                L.and_(
+                    ib_call(builder, "is_stream_root", builder.use("scope")),
+                    ib_call(builder, "needs_seek", builder.use("scope")),
+                ),
+                put(
+                    key(builder, builder.string("fixups")),
+                    S(builder, L.new_list(up(builder, builder.field(builder.use("fixup_r"), "type")))),
+                ),
             ),
-            e.foreach(
-                e.call_m(e.v("codec"), "slots_list", e.v("scope")),
+            builder.foreach(
+                builder.call_method(builder.use("codec"), "slots_list", builder.use("scope")),
                 "__sl",
-                e.seq(
-                    e.let("__t", e.fld(e.v("__sl"), "type")),
-                    put(e.fld(e.v("__sl"), "key"), S(e, e.call_m(e.list_type(lo(e, "__t")), "new", e.tup()))),
+                builder.sequence(
+                    builder.let("__t", builder.field(builder.use("__sl"), "type")),
+                    put(
+                        builder.field(builder.use("__sl"), "key"),
+                        S(builder, builder.call_method(builder.list_type(lo(builder, "__t")), "new", builder.tuple())),
+                    ),
                 ),
             ),
             # a fixed range's buffer exists from the state's start: when writing, a node of a nested scope (or the
             # nested scope's root, assigned before its nodes run) may write into it before the range's own turn
-            e.foreach(
-                e.fld(e.v("scope"), "nodes"),
+            builder.foreach(
+                builder.field(builder.use("scope"), "nodes"),
                 "__n",
-                e.match_of(
-                    e.fld(e.v("__n"), "kind"),
+                builder.match_of(
+                    builder.field(builder.use("__n"), "kind"),
                     "__k",
-                    e.seq(),
-                    p(
+                    builder.sequence(),
+                    entry(
                         "fixed_range",
-                        e.seq(
-                            e.let("__len", e.fld(e.v("__k"), "len")),
+                        builder.sequence(
+                            builder.let("__len", builder.field(builder.use("__k"), "len")),
                             put(
-                                L.call("slot_key", e.s("s"), e.fld(e.v("__n"), "uid")),
-                                S(e, L.new_list(L.ubytes_t(), RT(e, "zeros", lo(e, "__len")))),
+                                L.call("slot_key", builder.string("s"), builder.field(builder.use("__n"), "uid")),
+                                S(builder, L.new_list(L.ubytes_t(), RT(builder, "zeros", lo(builder, "__len")))),
                             ),
                         ),
                     ),
                 ),
             ),
             ret_code(
-                e,
-                unwrap_cve_m(
-                    e,
+                builder,
+                unwrap_code_value_method(
+                    builder,
                     cast_value(
-                        e,
-                        xx(e),
-                        loc(e),
-                        e.call_m(e.v("codec"), "state", e.v("scope")),
-                        record_target(e, e.v("fields")),
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        builder.call_method(builder.use("codec"), "state", builder.use("scope")),
+                        record_target(builder, builder.use("fields")),
                     ),
                 ),
             ),
         ),
     )
-    io = graft(e, e.v("io"))
-    st = graft(e, e.v("st"))
-    node_code = lambda fn: S(e, G(e, fn, lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "n"), io, st))  # noqa: E731
+    io = graft(builder, builder.use("io"))
+    st = graft(builder, builder.use("st"))
+    node_code = lambda fn: S(
+        builder, G(builder, fn, lo(builder, "codec"), lo_key(builder, "scope"), lo_key(builder, "n"), io, st)
+    )  # noqa: E731
     cf_impl(
-        e,
+        builder,
         top,
         "gen_scope",
         body(
-            e,
+            builder,
             *args(
-                e,
+                builder,
                 "gen_scope",
-                [("codec", codec_spec(e)), ("scope", "scope"), ("io", None), ("st", None), ("write", "bool")],
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("io", None), ("st", None), ("write", "bool")],
             ),
-            e.let("codes", L.new_list(code_t(e))),
-            e.if_else(
-                e.v("write"),
-                e.seq(
-                    e.foreach(
-                        ib_call(e, "order", e.v("scope"), L.true()),
+            builder.let("codes", L.new_list(code_type(builder))),
+            builder.if_else(
+                builder.use("write"),
+                builder.sequence(
+                    builder.foreach(
+                        ib_call(builder, "order", builder.use("scope"), L.true()),
                         "n",
-                        push_code(e, "codes", node_code("gen_write_node")),
+                        push_code(builder, "codes", node_code("gen_write_node")),
                     ),
-                    e.foreach(
-                        e.fld(e.v("scope"), "serial_nodes"), "n", push_code(e, "codes", node_code("gen_stream_node"))
+                    builder.foreach(
+                        builder.field(builder.use("scope"), "serial_nodes"),
+                        "n",
+                        push_code(builder, "codes", node_code("gen_stream_node")),
                     ),
-                    e.if_only(
-                        L.and_(ib_call(e, "is_stream_root", e.v("scope")), ib_call(e, "needs_seek", e.v("scope"))),
+                    builder.if_only(
+                        L.and_(
+                            ib_call(builder, "is_stream_root", builder.use("scope")),
+                            ib_call(builder, "needs_seek", builder.use("scope")),
+                        ),
                         push_code(
-                            e,
+                            builder,
                             "codes",
                             S(
-                                e,
+                                builder,
                                 RT(
-                                    e,
+                                    builder,
                                     "apply_fixups",
                                     io,
-                                    e.mb.field(st, e.s("fixups")),
+                                    builder.module_builder.field(st, builder.string("fixups")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.foreach(
-                    ib_call(e, "order", e.v("scope"), L.false()), "n", push_code(e, "codes", node_code("gen_read_node"))
+                builder.foreach(
+                    ib_call(builder, "order", builder.use("scope"), L.false()),
+                    "n",
+                    push_code(builder, "codes", node_code("gen_read_node")),
                 ),
             ),
-            ret_code(e, seq_codes(e, e.v("codes"))),
+            ret_code(builder, seq_codes(builder, builder.use("codes"))),
         ),
     )
 
@@ -206,154 +237,214 @@ class N:
     """The node generator's shorthands: `val(port_var)` and `assign(port_var, value, write)` are snippet calls of
     gen_val / gen_assign for a host-bound port; `nest_*` compose a nested scope run."""
 
-    def __init__(self, e, L):
-        self.e = e
+    def __init__(self, builder, L):
+        self.builder = builder
         self.L = L
-        self.io = graft(e, e.v("io"))
-        self.st = graft(e, e.v("st"))
+        self.io = graft(builder, builder.use("io"))
+        self.st = graft(builder, builder.use("st"))
 
     def val(self, port_var, st=None, scope_var="scope"):
-        e = self.e
-        return G(e, "gen_val", lo(e, "codec"), lo_key(e, scope_var), lo_key(e, port_var), self.st if st is None else st)
+        builder = self.builder
+        return G(
+            builder,
+            "gen_val",
+            lo(builder, "codec"),
+            lo_key(builder, scope_var),
+            lo_key(builder, port_var),
+            self.st if st is None else st,
+        )
 
     def assign(self, port_var, value, write, st=None, scope_var="scope"):
-        e = self.e
+        builder = self.builder
         return G(
-            e,
+            builder,
             "gen_assign",
-            lo(e, "codec"),
-            lo_key(e, scope_var),
-            lo_key(e, port_var),
+            lo(builder, "codec"),
+            lo_key(builder, scope_var),
+            lo_key(builder, port_var),
             self.st if st is None else st,
             value,
-            e.b(bool(write)),
+            builder.boolean(bool(write)),
         )
 
     def nest_state(self, elem_var, init_var, offset=None):
         """Snippet statements binding `__st2`: a fresh state of the element scope, its parent this scope's state,
         its offsets this scope's offset (or `offset`)."""
-        e = self.e
-        off = _offset(e, self.st) if offset is None else offset
+        builder = self.builder
+        off = _offset(builder, self.st) if offset is None else offset
         return [
-            e.let("__st2", graft(e, e.v(init_var))),
-            e.push(e.mb.field(e.v("__st2"), e.s("parent")), self.st),
-            e.mb.set(_offset(e, e.v("__st2")), off),
-            e.mb.set(e.mb.field(e.v("__st2"), e.s("start")), off),
+            builder.let("__st2", graft(builder, builder.use(init_var))),
+            builder.push(builder.module_builder.field(builder.use("__st2"), builder.string("parent")), self.st),
+            builder.module_builder.set(_offset(builder, builder.use("__st2")), off),
+            builder.module_builder.set(
+                builder.module_builder.field(builder.use("__st2"), builder.string("start")), off
+            ),
         ]
 
     def nest_write_state(self, init_var):
         """Writing: a fresh state of the element scope with this scope's as its parent (offsets 0: the element
         writes into its own buffer)."""
-        e = self.e
+        builder = self.builder
         return [
-            e.let("__st2", graft(e, e.v(init_var))),
-            e.push(e.mb.field(e.v("__st2"), e.s("parent")), self.st),
+            builder.let("__st2", graft(builder, builder.use(init_var))),
+            builder.push(builder.module_builder.field(builder.use("__st2"), builder.string("parent")), self.st),
         ]
 
     def run(self, elem_var, io, write):
-        e = self.e
-        return G(e, "gen_scope", lo(e, "codec"), lo_key(e, elem_var), io, e.v("__st2"), e.b(bool(write)))
+        builder = self.builder
+        return G(
+            builder,
+            "gen_scope",
+            lo(builder, "codec"),
+            lo_key(builder, elem_var),
+            io,
+            builder.use("__st2"),
+            builder.boolean(bool(write)),
+        )
 
     def elem_val(self, elem_var, port_var):
-        return self.val(port_var, st=self.e.v("__st2"), scope_var=elem_var)
+        return self.val(port_var, st=self.builder.use("__st2"), scope_var=elem_var)
 
 
-def elem_lets(e, L, elem_expr):
+def elem_lets(builder, L, elem_expr):
     """Host lets for a nested scope: `elem`, its `init` code, its root port `rp`, `pst` (this scope's state type)."""
     return [
-        e.let("elem", elem_expr),
-        e.let("init", S(e, G(e, "gen_init", lo(e, "codec"), lo_key(e, "elem")))),
-        e.let("rp", ib_call(e, "root_port", e.v("elem"))),
-        e.let("pst", e.call_m(e.v("codec"), "state", e.v("scope"))),
+        builder.let("elem", elem_expr),
+        builder.let("init", S(builder, G(builder, "gen_init", lo(builder, "codec"), lo_key(builder, "elem")))),
+        builder.let("rp", ib_call(builder, "root_port", builder.use("elem"))),
+        builder.let("pst", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
     ]
 
 
-def first_elem(e):
-    return e.call_m(e.fld(e.v("node"), "element"), "get", e.int_of(0))
+def first_elem(builder):
+    return builder.call_method(builder.field(builder.use("node"), "element"), "get", builder.int_of(0))
 
 
-def node_prelude(e, L, label):
+def node_prelude(builder, L, label):
     return [
         *args(
-            e,
+            builder,
             label,
-            [("codec", codec_spec(e)), ("scope", "scope"), ("node", "node"), ("io", None), ("st", None)],
+            [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("io", None), ("st", None)],
         ),
-        e.let("nid", e.fld(e.v("node"), "id")),
-        e.let("pname", e.fld(e.v("node"), "id")),
-        e.let("g", e.call_m0(e.v("codec"), "graph")),
-        e.let("segk", L.call("slot_key", e.s("s"), e.fld(e.v("node"), "uid"))),
+        builder.let("nid", builder.field(builder.use("node"), "id")),
+        builder.let("pname", builder.field(builder.use("node"), "id")),
+        builder.let("g", builder.call_method_no_argument(builder.use("codec"), "graph")),
+        builder.let("segk", L.call("slot_key", builder.string("s"), builder.field(builder.use("node"), "uid"))),
     ]
 
 
-def ctx_value(e, L, st, writing):
-    return e.mb.as_(
-        e.rec(
-            p("node", lo(e, "nid")),
-            p("offset", _offset(e, st)),
-            p("writing", L.true() if writing else L.false()),
+def ctx_value(builder, L, st, writing):
+    return builder.module_builder.as_(
+        builder.record(
+            entry("node", lo(builder, "nid")),
+            entry("offset", _offset(builder, st)),
+            entry("writing", L.true() if writing else L.false()),
         ),
-        up(e, e.fld(e.v("ctx_r"), "type")),
+        up(builder, builder.field(builder.use("ctx_r"), "type")),
     )
 
 
-def tuple_cv(e, L, ports_expr, st_cv):
+def tuple_cv(builder, L, ports_expr, st_cv):
     """Host: the cve of the ports' values: the value itself for one port, a tuple for several, `()` for none."""
-    ck = e.mb.types_constkey()
-    return e.mb.labeled(
+    ck = builder.module_builder.types_constkey()
+    return builder.module_builder.labeled(
         "__tv",
-        e.seq(
-            e.let("__ps", ports_expr),
-            e.if_only(
-                e.eq(L.length(e.v("__ps")), e.int_of(0)),
-                e.mb.return_to("__tv", S(e, e.tup())),
+        builder.sequence(
+            builder.let("__ps", ports_expr),
+            builder.if_only(
+                builder.equal(L.length(builder.use("__ps")), builder.int_of(0)),
+                builder.module_builder.return_to("__tv", S(builder, builder.tuple())),
             ),
-            e.if_only(
-                e.eq(L.length(e.v("__ps")), e.int_of(1)),
-                e.seq(
-                    e.let("__p0", L.first(e.v("__ps"))),
-                    e.mb.return_to(
+            builder.if_only(
+                builder.equal(L.length(builder.use("__ps")), builder.int_of(1)),
+                builder.sequence(
+                    builder.let("__p0", L.first(builder.use("__ps"))),
+                    builder.module_builder.return_to(
                         "__tv",
-                        S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "__p0"), graft(e, st_cv))),
-                    ),
-                ),
-            ),
-            e.let("__parts", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
-            e.let("__i", e.int_of(0)),
-            e.foreach(
-                e.v("__ps"),
-                "__pi",
-                e.seq(
-                    e.let(
-                        "__cv",
-                        S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "__pi"), graft(e, st_cv))),
-                    ),
-                    e.call_m(
-                        e.v("__parts"),
-                        "put",
-                        e.tup(
-                            e.call(e.eval_builtin("constkey_int"), e.call_m(e.v("__i"), "wrap", e.mb.types_long())),
-                            e.eresult_ok(e.mb.types_cve(), e.v("__cv")),
+                        S(
+                            builder,
+                            G(
+                                builder,
+                                "gen_val",
+                                lo(builder, "codec"),
+                                lo_key(builder, "scope"),
+                                lo_key(builder, "__p0"),
+                                graft(builder, st_cv),
+                            ),
                         ),
                     ),
-                    e.incr(e.v("__i")),
                 ),
             ),
-            e.mb.return_to("__tv", record_target(e, e.v("__parts"))),
+            builder.let(
+                "__parts",
+                builder.map_new(
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                ),
+            ),
+            builder.let("__i", builder.int_of(0)),
+            builder.foreach(
+                builder.use("__ps"),
+                "__pi",
+                builder.sequence(
+                    builder.let(
+                        "__cv",
+                        S(
+                            builder,
+                            G(
+                                builder,
+                                "gen_val",
+                                lo(builder, "codec"),
+                                lo_key(builder, "scope"),
+                                lo_key(builder, "__pi"),
+                                graft(builder, st_cv),
+                            ),
+                        ),
+                    ),
+                    builder.call_method(
+                        builder.use("__parts"),
+                        "put",
+                        builder.tuple(
+                            builder.call(
+                                builder.eval_builtin("constkey_int"),
+                                builder.call_method(builder.use("__i"), "wrap", builder.module_builder.types_long()),
+                            ),
+                            builder.eresult_ok(builder.module_builder.types_cve(), builder.use("__cv")),
+                        ),
+                    ),
+                    builder.increment(builder.use("__i")),
+                ),
+            ),
+            builder.module_builder.return_to("__tv", record_target(builder, builder.use("__parts"))),
         ),
     )
 
 
-def record_cv(e, L, pairs):
+def record_cv(builder, L, pairs):
     """Host: the cve of a record over named cves (`pairs`: (name, host cve expression))."""
-    ck = e.mb.types_constkey()
-    stmts = [e.let("__rf", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve())))]
+    ck = builder.module_builder.types_constkey()
+    stmts = [
+        builder.let(
+            "__rf",
+            builder.map_new(
+                ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+            ),
+        )
+    ]
     for name, cv in pairs:
-        stmts.append(e.call_m(e.v("__rf"), "put", e.tup(key(e, e.s(name)), e.eresult_ok(e.mb.types_cve(), cv))))
-    return e.mb.labeled(
+        stmts.append(
+            builder.call_method(
+                builder.use("__rf"),
+                "put",
+                builder.tuple(
+                    key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_cve(), cv)
+                ),
+            )
+        )
+    return builder.module_builder.labeled(
         "__rc",
-        e.seq(
+        builder.sequence(
             *stmts,
-            e.mb.return_to("__rc", record_target(e, e.v("__rf"))),
+            builder.module_builder.return_to("__rc", record_target(builder, builder.use("__rf"))),
         ),
     )

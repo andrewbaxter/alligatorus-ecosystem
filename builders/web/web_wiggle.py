@@ -14,38 +14,38 @@ BLOCK = "u"
 SIZE_CM = 3.0
 
 
-def _g(e, name):
-    return e.lower(e.fld(e.v("glsl"), name))
+def _g(builder, name):
+    return builder.lower(builder.field(builder.use("glsl"), name))
 
 
-def _fn(e, name, arg):
-    return e.call(e.lower(e.fld(e.v("glsl"), "builtins", name)), arg)
+def _fn(builder, name, arg):
+    return builder.call(builder.lower(builder.field(builder.use("glsl"), "builtins", name)), arg)
 
 
-def _fn_tup(e, name, *args):
-    return e.call(e.lower(e.fld(e.v("glsl"), "builtins", name)), e.tup(*args))
+def _fn_tup(builder, name, *args):
+    return builder.call(builder.lower(builder.field(builder.use("glsl"), "builtins", name)), builder.tuple(*args))
 
 
-def block_fields(e):
-    return e.tup(
-        e.tup(e.s("time"), e.fld(e.v("glsl"), "float")),
-        e.tup(e.s("resolution"), e.fld(e.v("glsl"), "vec2")),
+def block_fields(builder):
+    return builder.tuple(
+        builder.tuple(builder.string("time"), builder.field(builder.use("glsl"), "float")),
+        builder.tuple(builder.string("resolution"), builder.field(builder.use("glsl"), "vec2")),
     )
 
 
-def shader_setup(e):
+def shader_setup(builder):
     setup = []
-    setup.append(e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")))
-    setup.append(e.let("vs", e.call(e.fld(e.v("glsl"), "new"), e.tup())))
-    setup.append(e.let("fs", e.call(e.fld(e.v("glsl"), "new"), e.tup())))
+    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    setup.append(builder.let("vs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
+    setup.append(builder.let("fs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
     setup.append(
-        e.let(
+        builder.let(
             "main_t",
-            e.call(
-                e.fld(e.v("glsl"), "fn"),
-                e.rec(
-                    e.p("params", e.list_new(e.mb.eval_type())),
-                    e.p("ret", e.fld(e.v("glsl"), "void")),
+            builder.call(
+                builder.field(builder.use("glsl"), "fn"),
+                builder.record(
+                    builder.entry("params", builder.list_new(builder.module_builder.eval_type())),
+                    builder.entry("ret", builder.field(builder.use("glsl"), "void")),
                 ),
             ),
         )
@@ -53,163 +53,199 @@ def shader_setup(e):
     return setup
 
 
-def shaders(e, out):
-    id_ = e.lower(e.v("gl_VertexID"))
-    vertex_body = e.stage(
-        e.seq(
-            e.let(
+def shaders(builder, out):
+    id_ = builder.lower(builder.use("gl_VertexID"))
+    vertex_body = builder.stage(
+        builder.sequence(
+            builder.let(
                 "x",
-                e.mb.operator_sub(
-                    e.call(
-                        e.fld(
-                            e.mb.operator_shl(e.mb.operator_and(id_, e.n(1)), e.n(2)),
+                builder.module_builder.operator_sub(
+                    builder.call(
+                        builder.field(
+                            builder.module_builder.operator_shl(
+                                builder.module_builder.operator_and(id_, builder.number(1)), builder.number(2)
+                            ),
                             "to_float",
                         ),
-                        _g(e, "float"),
+                        _g(builder, "float"),
                     ),
-                    e.n(1),
+                    builder.number(1),
                 ),
             ),
-            e.let(
+            builder.let(
                 "y",
-                e.mb.operator_sub(
-                    e.call(
-                        e.fld(
-                            e.mb.operator_shl(e.mb.operator_and(id_, e.n(2)), e.n(1)),
+                builder.module_builder.operator_sub(
+                    builder.call(
+                        builder.field(
+                            builder.module_builder.operator_shl(
+                                builder.module_builder.operator_and(id_, builder.number(2)), builder.number(1)
+                            ),
                             "to_float",
                         ),
-                        _g(e, "float"),
+                        _g(builder, "float"),
                     ),
-                    e.n(1),
+                    builder.number(1),
                 ),
             ),
-            e.mb.set(
-                e.lower(e.v("gl_Position")),
-                e.mb.as_(e.tup(e.v("x"), e.v("y"), e.n(0), e.n(1)), _g(e, "vec4")),
+            builder.module_builder.set(
+                builder.lower(builder.use("gl_Position")),
+                builder.module_builder.as_(
+                    builder.tuple(builder.use("x"), builder.use("y"), builder.number(0), builder.number(1)),
+                    _g(builder, "vec4"),
+                ),
             ),
         )
     )
-    u = e.lower(e.v("u"))
-    frag = e.lower(e.v("gl_FragCoord"))
-    qx = e.fld(e.v("q"), "x")
-    qy = e.fld(e.v("q"), "y")
-    half = e.n(0.5)
-    s_top = e.mb.operator_mul(e.mb.operator_add(qx, e.n(1)), half)
-    s_right = e.mb.operator_add(
-        e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qy), e.n(1)), half),
-        e.n(1),
+    u = builder.lower(builder.use("u"))
+    frag = builder.lower(builder.use("gl_FragCoord"))
+    qx = builder.field(builder.use("q"), "x")
+    qy = builder.field(builder.use("q"), "y")
+    half = builder.number(0.5)
+    s_top = builder.module_builder.operator_mul(builder.module_builder.operator_add(qx, builder.number(1)), half)
+    s_right = builder.module_builder.operator_add(
+        builder.module_builder.operator_mul(
+            builder.module_builder.operator_add(builder.module_builder.operator_neg(qy), builder.number(1)), half
+        ),
+        builder.number(1),
     )
-    s_bottom = e.mb.operator_add(
-        e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qx), e.n(1)), half),
-        e.n(2),
+    s_bottom = builder.module_builder.operator_add(
+        builder.module_builder.operator_mul(
+            builder.module_builder.operator_add(builder.module_builder.operator_neg(qx), builder.number(1)), half
+        ),
+        builder.number(2),
     )
-    s_left = e.mb.operator_add(e.mb.operator_mul(e.mb.operator_add(qy, e.n(1)), half), e.n(3))
-    fragment_body = e.stage(
-        e.seq(
-            e.let(
+    s_left = builder.module_builder.operator_add(
+        builder.module_builder.operator_mul(builder.module_builder.operator_add(qy, builder.number(1)), half),
+        builder.number(3),
+    )
+    fragment_body = builder.stage(
+        builder.sequence(
+            builder.let(
                 "p",
-                e.mb.operator_sub(
-                    e.mb.operator_mul(
-                        e.mb.operator_div(e.fld(frag, "xy"), e.fld(u, "resolution")),
-                        e.n(2),
+                builder.module_builder.operator_sub(
+                    builder.module_builder.operator_mul(
+                        builder.module_builder.operator_div(builder.field(frag, "xy"), builder.field(u, "resolution")),
+                        builder.number(2),
                     ),
-                    e.n(1),
+                    builder.number(1),
                 ),
             ),
-            e.let("a", _fn(e, "abs", e.v("p"))),
-            e.let("d", _fn_tup(e, "max", e.fld(e.v("a"), "x"), e.fld(e.v("a"), "y"))),
-            e.let("q", e.mb.operator_div(e.v("p"), e.v("d"))),
-            e.let(
+            builder.let("a", _fn(builder, "abs", builder.use("p"))),
+            builder.let(
+                "d", _fn_tup(builder, "max", builder.field(builder.use("a"), "x"), builder.field(builder.use("a"), "y"))
+            ),
+            builder.let("q", builder.module_builder.operator_div(builder.use("p"), builder.use("d"))),
+            builder.let(
                 "s",
-                e.if_else(
-                    e.mb.operator_ge(e.fld(e.v("a"), "y"), e.fld(e.v("a"), "x")),
-                    e.if_else(e.mb.operator_gt(e.fld(e.v("p"), "y"), e.n(0)), s_top, s_bottom),
-                    e.if_else(e.mb.operator_gt(e.fld(e.v("p"), "x"), e.n(0)), s_right, s_left),
+                builder.if_else(
+                    builder.module_builder.operator_ge(
+                        builder.field(builder.use("a"), "y"), builder.field(builder.use("a"), "x")
+                    ),
+                    builder.if_else(
+                        builder.module_builder.operator_gt(builder.field(builder.use("p"), "y"), builder.number(0)),
+                        s_top,
+                        s_bottom,
+                    ),
+                    builder.if_else(
+                        builder.module_builder.operator_gt(builder.field(builder.use("p"), "x"), builder.number(0)),
+                        s_right,
+                        s_left,
+                    ),
                 ),
             ),
-            e.let(
+            builder.let(
                 "wave",
-                e.mb.operator_mul(
+                builder.module_builder.operator_mul(
                     _fn(
-                        e,
+                        builder,
                         "sin",
-                        e.mb.operator_sub(
-                            e.mb.operator_mul(e.v("s"), e.n(6.283185307179586)),
-                            e.mb.operator_mul(e.fld(u, "time"), e.n(3)),
+                        builder.module_builder.operator_sub(
+                            builder.module_builder.operator_mul(builder.use("s"), builder.number(6.283185307179586)),
+                            builder.module_builder.operator_mul(builder.field(u, "time"), builder.number(3)),
                         ),
                     ),
-                    e.n(0.05),
+                    builder.number(0.05),
                 ),
             ),
-            e.let(
+            builder.let(
                 "dist",
-                e.mb.operator_sub(e.v("d"), e.mb.operator_add(e.v("wave"), e.n(0.6))),
+                builder.module_builder.operator_sub(
+                    builder.use("d"), builder.module_builder.operator_add(builder.use("wave"), builder.number(0.6))
+                ),
             ),
-            e.let("aa", _fn(e, "fwidth", e.v("dist"))),
-            e.let(
+            builder.let("aa", _fn(builder, "fwidth", builder.use("dist"))),
+            builder.let(
                 "cov",
                 _fn_tup(
-                    e,
+                    builder,
                     "smoothstep",
-                    e.mb.operator_neg(e.v("aa")),
-                    e.v("aa"),
-                    e.v("dist"),
+                    builder.module_builder.operator_neg(builder.use("aa")),
+                    builder.use("aa"),
+                    builder.use("dist"),
                 ),
             ),
-            e.mb.set(
-                e.lower(e.v("color")),
-                e.mb.as_(
-                    e.tup(
+            builder.module_builder.set(
+                builder.lower(builder.use("color")),
+                builder.module_builder.as_(
+                    builder.tuple(
                         _fn_tup(
-                            e,
+                            builder,
                             "mix",
-                            e.mb.as_(e.n(0), _g(e, "vec3")),
-                            e.mb.as_(e.n(0.5), _g(e, "vec3")),
-                            e.v("cov"),
+                            builder.module_builder.as_(builder.number(0), _g(builder, "vec3")),
+                            builder.module_builder.as_(builder.number(0.5), _g(builder, "vec3")),
+                            builder.use("cov"),
                         ),
-                        e.n(1),
+                        builder.number(1),
                     ),
-                    _g(e, "vec4"),
+                    _g(builder, "vec4"),
                 ),
             ),
         )
     )
     for gv in ["gl_VertexID", "gl_Position", "gl_FragCoord"]:
-        out.append(e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(e.p("name", e.s(gv))))))
+        out.append(
+            builder.let(
+                gv,
+                builder.call(
+                    builder.field(builder.use("glsl"), "gl_fn"),
+                    builder.record(builder.entry("name", builder.string(gv))),
+                ),
+            )
+        )
     out.append(
-        e.let(
+        builder.let(
             "color",
-            e.call(
-                e.fld(e.v("glsl"), "out_fn"),
-                e.rec(
-                    e.p("mod", e.v("fs")),
-                    e.p("name", e.s("color")),
-                    e.p("ty", e.fld(e.v("glsl"), "vec4")),
+            builder.call(
+                builder.field(builder.use("glsl"), "out_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("fs")),
+                    builder.entry("name", builder.string("color")),
+                    builder.entry("ty", builder.field(builder.use("glsl"), "vec4")),
                 ),
             ),
         )
     )
     out.append(
-        e.call(
-            e.fld(e.v("glsl"), "export_fn"),
-            e.rec(
-                e.p("mod", e.v("vs")),
-                e.p("name", e.s("main")),
-                e.p("params", e.tup()),
-                e.p("ty", e.v("main_t")),
-                e.p("body", vertex_body),
+        builder.call(
+            builder.field(builder.use("glsl"), "export_fn"),
+            builder.record(
+                builder.entry("mod", builder.use("vs")),
+                builder.entry("name", builder.string("main")),
+                builder.entry("params", builder.tuple()),
+                builder.entry("ty", builder.use("main_t")),
+                builder.entry("body", vertex_body),
             ),
         )
     )
     out.append(
-        e.call(
-            e.fld(e.v("glsl"), "export_fn"),
-            e.rec(
-                e.p("mod", e.v("fs")),
-                e.p("name", e.s("main")),
-                e.p("params", e.tup()),
-                e.p("ty", e.v("main_t")),
-                e.p("body", fragment_body),
+        builder.call(
+            builder.field(builder.use("glsl"), "export_fn"),
+            builder.record(
+                builder.entry("mod", builder.use("fs")),
+                builder.entry("name", builder.string("main")),
+                builder.entry("params", builder.tuple()),
+                builder.entry("ty", builder.use("main_t")),
+                builder.entry("body", fragment_body),
             ),
         )
     )
@@ -277,124 +313,175 @@ HOOKS = [
 ]
 
 
-def _byte_count(e, text):
-    return e.seq(
-        e.let("__n", e.rec(e.p("v", e.int_of(0)))),
-        e.foreach(e.call(e.mb.eval_str_utf8(), text), "_", e.incr(e.fld(e.v("__n"), "v"))),
-        e.ret(e.fld(e.v("__n"), "v")),
+def _byte_count(builder, text):
+    return builder.sequence(
+        builder.let("__n", builder.record(builder.entry("v", builder.int_of(0)))),
+        builder.foreach(
+            builder.call(builder.module_builder.eval_str_utf8(), text),
+            "_",
+            builder.increment(builder.field(builder.use("__n"), "v")),
+        ),
+        builder.return_(builder.field(builder.use("__n"), "v")),
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
+    k = Kit(builder)
     k.bind(top)
-    v = e.v
-    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
-    top.append(e.let("record", e.import_local("record", record_lib.FILE)))
-    top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(platform_let(e))
-    top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("start_fn_t", k.fn_t([], "t_void")))
+    v = builder.use
+    top.append(builder.let("m", builder.call(k.llvm("new"), builder.tuple())))
+    top.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
+    top.append(builder.let("record", builder.import_local("record", record_lib.FILE)))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    top.append(platform_let(builder))
+    top.append(builder.let("uniforms", builder.import_local("uniforms", "webgl-uniforms.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("start_fn_t", k.fn_t([], "t_void")))
     top.append(
-        e.let(
+        builder.let(
             "frame_cb_t",
-            e.fld(
-                e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_f64")), e.p("ret", v("t_void")))),
+            builder.field(
+                builder.call(
+                    builder.field(v("closure"), "callable"),
+                    builder.record(builder.entry("arg", v("t_f64")), builder.entry("ret", v("t_void"))),
+                ),
                 "type",
             ),
         )
     )
     # the options of the hooks' optional arguments: a text, any handle
-    top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
-    top.append(e.let("any_h", e.call(e.fld(v("webidl"), "handle_any"), e.tup())))
+    top.append(
+        builder.let(
+            "opt_bytes", builder.call(builder.field(v("option"), "type"), builder.field(v("webidl"), "bytes_t"))
+        )
+    )
+    top.append(builder.let("any_h", builder.call(builder.field(v("webidl"), "handle_any"), builder.tuple())))
     for name, iface in HANDLES:
-        top.append(e.let(name, e.call(e.fld(v("webidl"), "handle"), e.s(iface))))
-    top.extend(shader_setup(e))
+        top.append(builder.let(name, builder.call(builder.field(v("webidl"), "handle"), builder.string(iface))))
+    top.extend(shader_setup(builder))
     for bind, fn, mod in [("u", "glsl_fn", "fs"), ("ub", "llvm_fn", "m")]:
         top.append(
-            e.let(
+            builder.let(
                 bind,
-                e.call(
-                    e.fld(v("uniforms"), fn),
-                    e.rec(e.p("mod", v(mod)), e.p("name", e.s(BLOCK)), e.p("fields", block_fields(e))),
+                builder.call(
+                    builder.field(v("uniforms"), fn),
+                    builder.record(
+                        builder.entry("mod", v(mod)),
+                        builder.entry("name", builder.string(BLOCK)),
+                        builder.entry("fields", block_fields(builder)),
+                    ),
                 ),
             )
         )
-    shaders(e, top)
+    shaders(builder, top)
     for name, shader in [("v", "vs"), ("f", "fs")]:
-        top.append(e.let(name + "text", e.fld(e.call_m0(v(shader), "render"), "glsl")))
         top.append(
-            e.let(
+            builder.let(name + "text", builder.field(builder.call_method_no_argument(v(shader), "render"), "glsl"))
+        )
+        top.append(
+            builder.let(
                 name + "src",
-                e.call(k.llvm("cstr_dep"), e.rec(e.p("name", e.s(name + "src")), e.p("text", v(name + "text")))),
+                builder.call(
+                    k.llvm("cstr_dep"),
+                    builder.record(
+                        builder.entry("name", builder.string(name + "src")), builder.entry("text", v(name + "text"))
+                    ),
+                ),
             )
         )
-        top.append(e.let(name + "len", _byte_count(e, v(name + "text"))))
+        top.append(builder.let(name + "len", _byte_count(builder, v(name + "text"))))
     for bind, text in TEXTS:
         k.text(top, bind, text)
     # The state: the window, the context and the frame callback's handle, owned; the global holds an option of it.
     top.append(
-        e.let(
+        builder.let(
             "st_r",
-            e.call(
-                e.fld(v("record"), "type"),
-                e.rec(e.p("fields", e.rec(*[e.p(f, e.fld(v(h), "type")) for f, h in STATE]))),
+            builder.call(
+                builder.field(v("record"), "type"),
+                builder.record(
+                    builder.entry(
+                        "fields", builder.record(*[builder.entry(f, builder.field(v(h), "type")) for f, h in STATE])
+                    )
+                ),
             ),
         )
     )
-    top.append(e.let("st_new", e.fld(v("st_r"), "new")))
-    top.append(e.let("st_opt", e.call(e.fld(v("option"), "type"), e.fld(v("st_r"), "type"))))
-    top.append(e.let("cell_s", e.call(k.llvm("record"), e.rec(e.p("st", e.fld(v("st_opt"), "type"))))))
-    top.append(e.let("cell_raw", e.fld(e.call(e.fld(v("record"), "over"), v("cell_s")), "raw")))
-    top.append(e.let("cell", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("cell")), e.p("ty", v("cell_s"))))))
+    top.append(builder.let("st_new", builder.field(v("st_r"), "new")))
+    top.append(
+        builder.let("st_opt", builder.call(builder.field(v("option"), "type"), builder.field(v("st_r"), "type")))
+    )
+    top.append(
+        builder.let(
+            "cell_s",
+            builder.call(k.llvm("record"), builder.record(builder.entry("st", builder.field(v("st_opt"), "type")))),
+        )
+    )
+    top.append(
+        builder.let("cell_raw", builder.field(builder.call(builder.field(v("record"), "over"), v("cell_s")), "raw"))
+    )
+    top.append(
+        builder.let(
+            "cell",
+            builder.call(
+                k.llvm("alloc_dep"),
+                builder.record(builder.entry("name", builder.string("cell")), builder.entry("ty", v("cell_s"))),
+            ),
+        )
+    )
     for bind, kind, iface, member in HOOKS:
         top.append(
-            e.let(bind, e.call(e.fld(v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
+            builder.let(
+                bind,
+                builder.call(
+                    builder.field(v("webidl"), kind),
+                    builder.record(
+                        builder.entry("iface", builder.string(iface)), builder.entry("member", builder.string(member))
+                    ),
+                ),
+            )
         )
 
     def text(name):
         """The text dependency `name` as a hook's text argument: (ptr(u8), its byte count)."""
-        return [k.cstr(name), e.n(len(dict(TEXTS)[name].encode()))]
+        return [k.cstr(name), builder.number(len(dict(TEXTS)[name].encode()))]
 
     def cell():
         """The global's place: the option of the state."""
-        return e.fld(e.mb.as_(k.gptr("cell"), k.lo("cell_raw")), "st")
+        return builder.field(builder.module_builder.as_(k.gptr("cell"), k.lo("cell_raw")), "st")
 
     def must(opt, name, *rest):
         """`rest` with `name` bound to the payload of the option `opt` (a nullable result that is never null here;
         none traps)."""
-        return e.match_of(
+        return builder.match_of(
             opt,
             name,
             None,
-            e.p("some", e.seq(*rest)),
-            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
+            builder.entry("some", builder.sequence(*rest)),
+            builder.entry("none", builder.call(k.lof("llvm", "trap"), builder.tuple())),
         )
 
     px = v("px")
-    ub = e.lower(v("ub"))
-    start = e.seq(
-        e.let("win", e.call(k.lof("webidl", "global"), e.tup())),
-        e.let("doc", k.call("h_document", v("win"))),
+    ub = builder.lower(v("ub"))
+    start = builder.sequence(
+        builder.let("win", builder.call(k.lof("webidl", "global"), builder.tuple())),
+        builder.let("doc", k.call("h_document", v("win"))),
         must(
             k.call("h_body", v("doc")),
             "body",
             k.call("h_set_attr", v("body"), *text("s_style"), *text("s_body_style")),
             # `createElement` yields an `Element`: the canvas's handle is its cast
-            e.let("el", k.call("h_create", v("doc"), *text("s_canvas"), k.none("opt_bytes"))),
+            builder.let("el", k.call("h_create", v("doc"), *text("s_canvas"), k.none("opt_bytes"))),
             must(
                 k.call("h_as_canvas", v("el")),
                 "canvas",
                 k.call("h_set_attr", v("canvas"), *text("s_style"), *text("s_canvas_style")),
                 k.call("h_append", v("body"), v("canvas")),
-                e.let("dpr", k.call("h_dpr", v("win"))),
-                e.let("cw", k.call("h_client_width", v("canvas"))),
-                e.let("px", k.trunc(k.mul(k.to_f64(v("cw")), v("dpr")))),
-                k.call("h_width", v("canvas"), int_as(e, px, k.lo("t_u32"))),
-                k.call("h_height", v("canvas"), int_as(e, px, k.lo("t_u32"))),
+                builder.let("dpr", k.call("h_dpr", v("win"))),
+                builder.let("cw", k.call("h_client_width", v("canvas"))),
+                builder.let("px", k.trunc(k.mul(k.to_f64(v("cw")), v("dpr")))),
+                k.call("h_width", v("canvas"), int_as(builder, px, k.lo("t_u32"))),
+                k.call("h_height", v("canvas"), int_as(builder, px, k.lo("t_u32"))),
                 must(
                     k.call("h_get_context", v("canvas"), *text("s_webgl2"), k.none("any_h")),
                     "gl0",
@@ -404,58 +491,72 @@ def module(e):
                         must(
                             k.call("h_create_shader", v("gl"), k.lo("c_vertex")),
                             "vsh",
-                            k.call("h_shader_source", v("gl"), v("vsh"), k.cstr("vsrc"), e.lower(v("vlen"))),
+                            k.call("h_shader_source", v("gl"), v("vsh"), k.cstr("vsrc"), builder.lower(v("vlen"))),
                             k.call("h_compile_shader", v("gl"), v("vsh")),
                             must(
                                 k.call("h_create_shader", v("gl"), k.lo("c_fragment")),
                                 "fsh",
-                                k.call("h_shader_source", v("gl"), v("fsh"), k.cstr("fsrc"), e.lower(v("flen"))),
+                                k.call("h_shader_source", v("gl"), v("fsh"), k.cstr("fsrc"), builder.lower(v("flen"))),
                                 k.call("h_compile_shader", v("gl"), v("fsh")),
-                                e.let("prog", k.call("h_create_program", v("gl"))),
+                                builder.let("prog", k.call("h_create_program", v("gl"))),
                                 k.call("h_attach", v("gl"), v("prog"), v("vsh")),
                                 k.call("h_attach", v("gl"), v("prog"), v("fsh")),
                                 k.call("h_link", v("gl"), v("prog")),
                                 k.call("h_use_program", v("gl"), k.some("prog_h", v("prog"))),
-                                e.let("buf", k.call("h_create_buffer", v("gl"))),
+                                builder.let("buf", k.call("h_create_buffer", v("gl"))),
                                 k.call("h_bind_buffer", v("gl"), k.lo("c_uniform_buffer"), k.some("buf_h", v("buf"))),
                                 k.call(
                                     "h_bind_buffer_base",
                                     v("gl"),
                                     k.lo("c_uniform_buffer"),
-                                    e.n(0),
+                                    builder.number(0),
                                     k.some("buf_h", v("buf")),
                                 ),
-                                e.let("idx", k.call("h_block_index", v("gl"), v("prog"), *text("s_block"))),
-                                k.call("h_block_binding", v("gl"), v("prog"), v("idx"), e.n(0)),
-                                k.call("h_viewport", v("gl"), e.n(0), e.n(0), px, px),
-                                e.mb.set(
-                                    e.fld(ub, "resolution"),
-                                    e.tup(
-                                        e.call(e.fld(px, "to_float"), k.lo("t_f32")),
-                                        e.call(e.fld(px, "to_float"), k.lo("t_f32")),
+                                builder.let("idx", k.call("h_block_index", v("gl"), v("prog"), *text("s_block"))),
+                                k.call("h_block_binding", v("gl"), v("prog"), v("idx"), builder.number(0)),
+                                k.call("h_viewport", v("gl"), builder.number(0), builder.number(0), px, px),
+                                builder.module_builder.set(
+                                    builder.field(ub, "resolution"),
+                                    builder.tuple(
+                                        builder.call(builder.field(px, "to_float"), k.lo("t_f32")),
+                                        builder.call(builder.field(px, "to_float"), k.lo("t_f32")),
                                     ),
                                 ),
                                 # The frame closure moves into the callback's handle; the handle, the window and the
                                 # context outlive `_start`: they move into the state the global holds.
-                                e.let("frame", e.call(k.lo("frame_make"), e.rec())),
-                                e.let(
+                                builder.let("frame", builder.call(k.lo("frame_make"), builder.record())),
+                                builder.let(
                                     "cb",
                                     k.call(
                                         "h_frame_cb",
-                                        e.call(
-                                            k.lof("closure", "callback_of"), e.call(e.fld(v("frame"), "move"), e.tup())
+                                        builder.call(
+                                            k.lof("closure", "callback_of"),
+                                            builder.call(builder.field(v("frame"), "move"), builder.tuple()),
                                         ),
                                     ),
                                 ),
                                 k.call("h_raf", v("win"), v("cb")),
-                                e.let(
+                                builder.let(
                                     "st",
-                                    e.call(
+                                    builder.call(
                                         k.lo("st_new"),
-                                        e.rec(*[e.p(f, e.call(e.fld(v(f), "move"), e.tup())) for f, _ in STATE]),
+                                        builder.record(
+                                            *[
+                                                builder.entry(
+                                                    f, builder.call(builder.field(v(f), "move"), builder.tuple())
+                                                )
+                                                for f, _ in STATE
+                                            ]
+                                        ),
                                     ),
                                 ),
-                                k.set(cell(), e.call(k.lof("st_opt", "some"), e.call(e.fld(v("st"), "move"), e.tup()))),
+                                k.set(
+                                    cell(),
+                                    builder.call(
+                                        k.lof("st_opt", "some"),
+                                        builder.call(builder.field(v("st"), "move"), builder.tuple()),
+                                    ),
+                                ),
                             ),
                         ),
                     ),
@@ -463,56 +564,69 @@ def module(e):
             ),
         ),
     )
-    frame = e.seq(
-        e.mb.set(
-            e.fld(ub, "time"),
-            e.call(e.fld(k.mul(v("arg"), e.n(0.001)), "to_float"), k.lo("t_f32")),
+    frame = builder.sequence(
+        builder.module_builder.set(
+            builder.field(ub, "time"),
+            builder.call(builder.field(k.mul(v("arg"), builder.number(0.001)), "to_float"), k.lo("t_f32")),
         ),
         # the state, borrowed from the global (set before the first frame runs)
-        e.match_of(
+        builder.match_of(
             cell(),
             "st",
             None,
-            e.p(
+            builder.entry(
                 "some",
-                e.seq(
+                builder.sequence(
                     k.call(
                         "h_buffer_data",
-                        e.fld(v("st"), "gl"),
+                        builder.field(v("st"), "gl"),
                         k.lo("c_uniform_buffer"),
-                        k.some("opt_bytes", e.tup(k.cast(e.fld(ub, "ptr"), "t_pu8"), e.fld(ub, "size"))),
+                        k.some(
+                            "opt_bytes",
+                            builder.tuple(k.cast(builder.field(ub, "ptr"), "t_pu8"), builder.field(ub, "size")),
+                        ),
                         k.lo("c_dynamic_draw"),
                     ),
-                    k.call("h_draw_arrays", e.fld(v("st"), "gl"), k.lo("c_triangles"), e.n(0), e.n(3)),
-                    k.call("h_raf", e.fld(v("st"), "win"), e.fld(v("st"), "cb")),
+                    k.call(
+                        "h_draw_arrays",
+                        builder.field(v("st"), "gl"),
+                        k.lo("c_triangles"),
+                        builder.number(0),
+                        builder.number(3),
+                    ),
+                    k.call("h_raf", builder.field(v("st"), "win"), builder.field(v("st"), "cb")),
                 ),
             ),
-            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
+            builder.entry("none", builder.call(k.lof("llvm", "trap"), builder.tuple())),
         ),
     )
     # the frame: a closure without captures (the window and callback handles are in the global's state)
     top.append(
-        e.let(
+        builder.let(
             "frame_make",
-            e.fld(
-                e.call(
-                    e.fld(v("closure"), "new"),
-                    e.rec(e.p("callable", v("frame_cb_t")), e.p("capture", e.rec()), e.p("body", e.stage(frame))),
+            builder.field(
+                builder.call(
+                    builder.field(v("closure"), "new"),
+                    builder.record(
+                        builder.entry("callable", v("frame_cb_t")),
+                        builder.entry("capture", builder.record()),
+                        builder.entry("body", builder.stage(frame)),
+                    ),
                 ),
                 "make",
             ),
         )
     )
     top.append(
-        e.call(
-            e.fld(e.v("platform"), "main_fn"),
-            e.rec(
-                e.p("mod", v("m")),
-                e.p("params", e.tup()),
-                e.p("ty", v("start_fn_t")),
-                e.p("body", e.stage(start)),
+        builder.call(
+            builder.field(builder.use("platform"), "main_fn"),
+            builder.record(
+                builder.entry("mod", v("m")),
+                builder.entry("params", builder.tuple()),
+                builder.entry("ty", v("start_fn_t")),
+                builder.entry("body", builder.stage(start)),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("m")))
     return top

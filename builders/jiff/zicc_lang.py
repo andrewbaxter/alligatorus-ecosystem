@@ -491,7 +491,7 @@ class _Gen:
             name, args = x[-2], x[-1]
             assert name in c.f.calls and spec.fn_named(name).fallible, (c.f.name, name)
             values = [self.expr(a) for a in args]
-            call = c.e.call(c.op("f_" + name), values[0] if len(values) == 1 else c.e.tup(*values))
+            call = c.builder.call(c.op("f_" + name), values[0] if len(values) == 1 else c.builder.tuple(*values))
             if k == "catch":
                 return call
             m = c.fresh("ctx")

@@ -6,62 +6,72 @@ reservation its load holds ends there, and the handle ends the one the conversio
 `view`)."""
 
 from ..core import values
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..target_mb import (
     TargetLlvm,
-    a,
+    argument,
     body,
     const_eval_in,
-    const_fn,
-    const_type_arg,
-    cve_has,
-    err_cve,
+    const_function,
+    const_type_argument,
+    code_value_has_value,
+    error_code_value,
     handle_type,
     loc,
-    mk,
-    ret_m,
-    ty,
-    unwrap_cve_m,
+    construct,
+    return_method,
+    eval_type,
+    unwrap_code_value_method,
     xx,
 )
 
 FILE = "view-test-lib-llvm.atz"
 
 
-def module(e):
+def module(builder):
     tg = TargetLlvm()
     x = []
-    tg.imports(e, x)
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
+    tg.imports(builder, x)
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
     handle_type(
-        e,
+        builder,
         x,
         "vw",
         "vw_m",
         "record view",
-        [p("rm", ty(e))],
-        {"n": lambda self_as: e.fld(self_as("rm"), "n")},
+        [entry("rm", eval_type(builder))],
+        {"n": lambda self_as: builder.field(self_as("rm"), "n")},
         [],
         under="rm",
     )
     parts = [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "view.of: argument has no value")),
+        builder.let("argv", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            return_method(builder, error_code_value(builder, loc(builder), "view.of: argument has no value")),
         ),
-        *const_type_arg(e, "view.of", e.v("argv"), "rm"),
-        e.let("vw_t", e.mb.as_(mk(e, "vw", p("rm", e.v("rm"))), e.mb.eval_type())),
-        e.ret(
-            e.eresult_ok(
-                e.mb.types_cve(),
-                unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("vw_t"))))),
+        *const_type_argument(builder, "view.of", builder.use("argv"), "rm"),
+        builder.let(
+            "vw_t",
+            builder.module_builder.as_(
+                construct(builder, "vw", entry("rm", builder.use("rm"))), builder.module_builder.eval_type()
+            ),
+        ),
+        builder.return_(
+            builder.eresult_ok(
+                builder.module_builder.types_cve(),
+                unwrap_code_value_method(
+                    builder,
+                    const_eval_in(
+                        builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("vw_t")))
+                    ),
+                ),
             )
         ),
     ]
-    const_fn(e, x, "of_b", "view.of", body(e, *parts), result="type", arg="type")
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("of", e.fld(e.v("of_b"), "func")))))
+    const_function(builder, x, "of_b", "view.of", body(builder, *parts), result="type", arg="type")
+    x.append(builder.finish(builder.use("d")))
+    x.append(builder.return_(builder.record(entry("of", builder.field(builder.use("of_b"), "func")))))
     return x

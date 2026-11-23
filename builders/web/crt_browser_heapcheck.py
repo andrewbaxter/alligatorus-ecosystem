@@ -12,8 +12,8 @@ from . import crt_browser
 FILE = "crt-browser-heapcheck.atz"
 
 
-def module(e):
-    crt = crt_browser.Crt(e)
+def module(builder):
+    crt = crt_browser.Crt(builder)
     k = crt.k
     for name in heapcheck.HEAP_FNS:
         ex = next(x for x in libc_core.EXTERNS if x.name == name)
@@ -21,7 +21,7 @@ def module(e):
     crt.global_("heap_live", "t_i32")
     live = k.at(k.gptr("heap_live"))
     for name, params, stmts in heapcheck.counting_fns(
-        e, k, lambda name: "dl" + name, lambda delta: k.set(live, k.add(live, e.n(delta))), k.ret
+        builder, k, lambda name: "dl" + name, lambda delta: k.set(live, k.add(live, builder.number(delta))), k.ret
     ):
         crt.fn(name, params, stmts)
     crt.host_fn("heap_live", k.fn_t([], "t_i32"), [k.ret(live)])

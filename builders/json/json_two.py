@@ -8,7 +8,7 @@ module holds one `next` for the parser and one of each writer piece, shared by b
 """
 
 from ..root_mode import APP, platform_let, root_mode_finish
-from ..target_mb import fn_const_type, int_as
+from ..target_mb import function_const_type, int_as
 
 PIECES = [
     "null",
@@ -30,97 +30,116 @@ ERR_STEPS = ["parser_escape", "text_mut", "writer_moved", "writer_into"]
 DOCS = ['{"a": [1, 2, 3], "b": "x"}', '[true, null, {"k": "v"}, -5.5e1]']
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lo(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def _byte(e, b):
+def _byte(builder, b):
     """The i32 (or constant) `b` as a u8: a constant casts (range-checked), a runtime value wraps."""
-    return int_as(e, b, _lo(e, "t_u8"))
+    return int_as(builder, b, _lo(builder, "t_u8"))
 
 
-def _json_lets(e, top, lib_file, vec_file, slice_file, t_u8):
+def _json_lets(builder, top, lib_file, vec_file, slice_file, t_u8):
     """The parser over a byte vec and the writer into one, the byte vec type and the byte slice constructor."""
-    top.append(e.let("json", e.import_local("json", lib_file)))
-    top.append(e.let("vec", e.import_local("vec", vec_file)))
-    top.append(e.let("slice", e.import_local("slice", slice_file)))
-    top.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v(t_u8))))
-    top.append(e.let("bytes_new", e.fld(e.v("bytes"), "new")))
-    top.append(e.let("bytes_of", e.fld(e.call(e.fld(e.v("slice"), "type"), e.v(t_u8)), "of")))
+    top.append(builder.let("json", builder.import_local("json", lib_file)))
+    top.append(builder.let("vec", builder.import_local("vec", vec_file)))
+    top.append(builder.let("slice", builder.import_local("slice", slice_file)))
+    top.append(builder.let("bytes", builder.call(builder.field(builder.use("vec"), "type"), builder.use(t_u8))))
+    top.append(builder.let("bytes_new", builder.field(builder.use("bytes"), "new")))
+    top.append(
+        builder.let(
+            "bytes_of",
+            builder.field(builder.call(builder.field(builder.use("slice"), "type"), builder.use(t_u8)), "of"),
+        )
+    )
     for f in ["new", "next"]:
-        top.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
+        top.append(builder.let("jp_" + f, builder.field(builder.field(builder.use("json"), "bytes_parser"), f)))
     for f in ["new", "into"] + PIECES:
-        top.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
+        top.append(builder.let("jw_" + f, builder.field(builder.field(builder.use("json"), "vec_writer"), f)))
 
 
-def _err_step(e, err, doc):
+def _err_step(builder, err, doc):
     """The step of ERR_STEPS `err` (must fail to compile) over the document `doc` (a (pointer, length) pair)."""
 
     def call(name, *args):
-        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(_lo(builder, name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def text(name):
         return [
-            e.let(name, call("bytes_new", e.tup())),
-            e.call(e.fld(e.v(name), "extend"), e.mb.as_(e.tup(*doc), _lo(e, "bytes_of"))),
+            builder.let(name, call("bytes_new", builder.tuple())),
+            builder.call(
+                builder.field(builder.use(name), "extend"),
+                builder.module_builder.as_(builder.tuple(*doc), _lo(builder, "bytes_of")),
+            ),
         ]
 
     if err == "parser_escape":
-        return e.let(
+        return builder.let(
             "pe",
-            e.mb.labeled("lb", e.seq(*text("t"), e.mb.return_to("lb", call("jp_new", e.v("t"))))),
+            builder.module_builder.labeled(
+                "lb",
+                builder.sequence(*text("t"), builder.module_builder.return_to("lb", call("jp_new", builder.use("t")))),
+            ),
         )
     if err == "text_mut":
-        return e.seq(*text("t"), e.let("pt", call("jp_new", e.v("t"))), e.call(e.fld(e.v("t"), "clear"), e.tup()))
+        return builder.sequence(
+            *text("t"),
+            builder.let("pt", call("jp_new", builder.use("t"))),
+            builder.call(builder.field(builder.use("t"), "clear"), builder.tuple()),
+        )
     if err == "writer_moved":
-        return e.seq(
-            e.let("b", call("bytes_new", e.tup())),
-            e.let("wb", call("jw_new", e.v("b"))),
-            e.call(e.fld(e.v("b"), "clear"), e.tup()),
+        return builder.sequence(
+            builder.let("b", call("bytes_new", builder.tuple())),
+            builder.let("wb", call("jw_new", builder.use("b"))),
+            builder.call(builder.field(builder.use("b"), "clear"), builder.tuple()),
         )
     if err == "writer_into":
-        return e.seq(
-            e.let("wb", call("jw_new", call("bytes_new", e.tup()))),
-            e.let("b", call("jw_into", e.v("wb"))),
-            call("jw_null", e.v("wb")),
+        return builder.sequence(
+            builder.let("wb", call("jw_new", call("bytes_new", builder.tuple()))),
+            builder.let("b", call("jw_into", builder.use("wb"))),
+            call("jw_null", builder.use("wb")),
         )
     raise AssertionError(err)
 
 
-def _body(e, docs, write_byte, t_i32, err=None):
+def _body(builder, docs, write_byte, t_i32, err=None):
     """The interleaved parse of the two documents into two vecs, then the vecs to stdout; with `err`, the error step
     first."""
 
     def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def call(name, *args):
-        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
+        return builder.call(_lo(builder, name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def step(i):
         """One event of document `i` into its writer; `done<i>` set at the end (an error is reported there too)."""
         w = f"w{i}"
 
         def piece(name, *args):
-            return e.p(name, call("jw_" + name, e.v(w), *args))
+            return builder.entry(name, call("jw_" + name, builder.use(w), *args))
 
-        return e.match_of(
-            call("jp_next", e.v(f"p{i}")),
+        return builder.match_of(
+            call("jp_next", builder.use(f"p{i}")),
             "ev",
             None,
-            e.p("end", e.mb.set(e.v(f"done{i}"), e.n(1))),
-            e.p(
+            builder.entry("end", builder.module_builder.set(builder.use(f"done{i}"), builder.number(1))),
+            builder.entry(
                 "error",
-                e.seq(
-                    call("jw_int", e.v(w), e.mb.operator_sub(e.n(0), e.v("ev"))),
-                    e.mb.set(e.v(f"done{i}"), e.n(1)),
+                builder.sequence(
+                    call(
+                        "jw_int",
+                        builder.use(w),
+                        builder.module_builder.operator_sub(builder.number(0), builder.use("ev")),
+                    ),
+                    builder.module_builder.set(builder.use(f"done{i}"), builder.number(1)),
                 ),
             ),
             piece("null"),
-            piece("bool", e.v("ev")),
-            piece("number", e.v("ev")),
-            piece("string", e.v("ev")),
-            piece("key", e.v("ev")),
+            piece("bool", builder.use("ev")),
+            piece("number", builder.use("ev")),
+            piece("string", builder.use("ev")),
+            piece("key", builder.use("ev")),
             piece("object_begin"),
             piece("object_end"),
             piece("array_begin"),
@@ -128,42 +147,53 @@ def _body(e, docs, write_byte, t_i32, err=None):
         )
 
     def print_vec(i):
-        return e.seq(
-            e.let("n", e.fld(e.v(f"v{i}p"), "len")),
-            e.let("j", e.mb.as_(e.n(0), _lo(e, "t_usize"))),
-            e.mb.labeled(
+        return builder.sequence(
+            builder.let("n", builder.field(builder.use(f"v{i}p"), "len")),
+            builder.let("j", builder.module_builder.as_(builder.number(0), _lo(builder, "t_usize"))),
+            builder.module_builder.labeled(
                 "out",
-                e.mb.loop(
-                    e.seq(
-                        e.if_only(
-                            e.mb.operator_ge(e.v("j"), e.v("n")),
-                            e.mb.return_label("out"),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ge(builder.use("j"), builder.use("n")),
+                            builder.module_builder.return_label("out"),
                         ),
-                        write_byte(e.mb.as_(method(f"v{i}p", "at", e.v("j")), _lo(e, t_i32))),
-                        e.mb.set(e.v("j"), e.mb.operator_add(e.v("j"), e.n(1))),
+                        write_byte(
+                            builder.module_builder.as_(method(f"v{i}p", "at", builder.use("j")), _lo(builder, t_i32))
+                        ),
+                        builder.module_builder.set(
+                            builder.use("j"), builder.module_builder.operator_add(builder.use("j"), builder.number(1))
+                        ),
                     )
                 ),
             ),
-            write_byte(e.n(ord("\n"))),
+            write_byte(builder.number(ord("\n"))),
         )
 
-    parts = [] if err is None else [_err_step(e, err, docs[0])]
+    parts = [] if err is None else [_err_step(builder, err, docs[0])]
     for i, (doc_ptr, doc_len) in enumerate(docs):
         # the document copied into a byte vec the parser borrows (shared) while it lives
-        parts.append(e.let(f"r{i}", call("bytes_new", e.tup())))
-        parts.append(method(f"r{i}", "extend", e.mb.as_(e.tup(doc_ptr, doc_len), _lo(e, "bytes_of"))))
-        parts.append(e.let(f"p{i}", call("jp_new", e.v(f"r{i}"))))
+        parts.append(builder.let(f"r{i}", call("bytes_new", builder.tuple())))
+        parts.append(
+            method(
+                f"r{i}", "extend", builder.module_builder.as_(builder.tuple(doc_ptr, doc_len), _lo(builder, "bytes_of"))
+            )
+        )
+        parts.append(builder.let(f"p{i}", call("jp_new", builder.use(f"r{i}"))))
         # the writer owns the byte vec it writes into until `into` takes it back at the end
-        parts.append(e.let(f"w{i}", call("jw_new", call("bytes_new", e.tup()))))
-        parts.append(e.let(f"done{i}", e.mb.as_(e.n(0), _lo(e, t_i32))))
+        parts.append(builder.let(f"w{i}", call("jw_new", call("bytes_new", builder.tuple()))))
+        parts.append(builder.let(f"done{i}", builder.module_builder.as_(builder.number(0), _lo(builder, t_i32))))
     parts.append(
-        e.mb.labeled(
+        builder.module_builder.labeled(
             "both",
-            e.mb.loop(
-                e.seq(
-                    e.if_only(
-                        e.mb.operator_ge(e.mb.operator_add(e.v("done0"), e.v("done1")), e.n(2)),
-                        e.mb.return_label("both"),
+            builder.module_builder.loop(
+                builder.sequence(
+                    builder.if_only(
+                        builder.module_builder.operator_ge(
+                            builder.module_builder.operator_add(builder.use("done0"), builder.use("done1")),
+                            builder.number(2),
+                        ),
+                        builder.module_builder.return_label("both"),
                     ),
                     step(0),
                     step(1),
@@ -172,47 +202,49 @@ def _body(e, docs, write_byte, t_i32, err=None):
         )
     )
     for i in range(len(docs)):
-        parts.append(e.let(f"v{i}p", call("jw_into", e.v(f"w{i}"))))
+        parts.append(builder.let(f"v{i}p", call("jw_into", builder.use(f"w{i}"))))
     parts.append(print_vec(0))
     parts.append(print_vec(1))
-    return e.seq(*parts)
+    return builder.sequence(*parts)
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     setup = []
-    setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    setup.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     for prim in ["i32", "usize", "u8", "void"]:
-        setup.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
-    setup.append(e.let("main_fn_t", fn_const_type(e, "llvm", [], "t_i32")))
+        setup.append(builder.let("t_" + prim, builder.field(builder.use("llvm"), prim)))
+    setup.append(builder.let("main_fn_t", function_const_type(builder, "llvm", [], "t_i32")))
     top = setup
     for i, doc in enumerate(DOCS):
-        top.append(e.let(f"doc{i}", e.call_m(e.v("ll"), "cstr", e.s(doc))))
-    _json_lets(e, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "t_u8")
+        top.append(builder.let(f"doc{i}", builder.call_method(builder.use("ll"), "cstr", builder.string(doc))))
+    _json_lets(builder, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "t_u8")
 
     def write_byte(b):
-        return e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), b), e.seq())
+        return builder.sequence(
+            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), b), builder.sequence()
+        )
 
-    docs = [(_lo(e, f"doc{i}"), e.n(len(doc.encode()))) for i, doc in enumerate(DOCS)]
+    docs = [(_lo(builder, f"doc{i}"), builder.number(len(doc.encode()))) for i, doc in enumerate(DOCS)]
     err = mode[4:] if mode.startswith("err_") else None
     if err is not None:
         mode = APP
-    body = e.seq(_body(e, docs, write_byte, "t_i32", err), e.ret(e.n(0)))
-    top.append(platform_let(e))
+    body = builder.sequence(_body(builder, docs, write_byte, "t_i32", err), builder.return_(builder.number(0)))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
     return top

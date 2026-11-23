@@ -10,7 +10,7 @@ spawns a coroutine handed a mutable borrow of a local of `main` (its frame by va
 address of the local past it: refused there): each must fail to compile."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..eco_mb import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
@@ -20,17 +20,17 @@ ERR_PENDING = "err_pending"
 ERR_BORROW = "err_borrow"
 
 
-def module(e, mode=APP):
-    k = Kit(e)
+def module(builder, mode=APP):
+    k = Kit(builder)
     top = []
     k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    tasks.bind_libs(e, k, top)
-    top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
-    top.append(e.let("ticker_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
-    top.append(e.let("waiter_fn_t", k.fn_t(["t_event"], "t_void")))
-    top.append(e.let("files_fn_t", k.fn_t(["t_i32"], "t_void")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    tasks.bind_libs(builder, k, top)
+    top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
+    top.append(builder.let("ticker_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
+    top.append(builder.let("waiter_fn_t", k.fn_t(["t_event"], "t_void")))
+    top.append(builder.let("files_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
     for name, text in [
         ("s_tick", "tick 0\n"),
         ("s_mid", "mid\n"),
@@ -43,16 +43,24 @@ def module(e, mode=APP):
         ("s_missing", "no-such-file"),
     ]:
         k.text(top, name, text)
-    top.append(e.let("fails", e.call(k.llvm("alloc_dep"), e.rec(p("name", e.s("fails")), p("ty", e.v("t_i32"))))))
-    v = e.v
-    let = e.let
-    io = tasks.Io(e, k)
+    top.append(
+        builder.let(
+            "fails",
+            builder.call(
+                k.llvm("alloc_dep"),
+                builder.record(entry("name", builder.string("fails")), entry("ty", builder.use("t_i32"))),
+            ),
+        )
+    )
+    v = builder.use
+    let = builder.let
+    io = tasks.Io(builder, k)
 
     def fails():
         return k.at(k.gptr("fails"))
 
     def check(cond):
-        return k.if_(e.not_(cond), k.set(fails(), k.add(fails(), e.n(1))), io.print_("s_bad"))
+        return k.if_(builder.not_(cond), k.set(fails(), k.add(fails(), builder.number(1))), io.print_("s_bad"))
 
     def u64(n):
         return k.num(n, "t_u64")
@@ -65,11 +73,11 @@ def module(e, mode=APP):
 
     def open_(path, flags):
         """The text dependency `path` opened (the text as an owned buffer bound for the call)."""
-        return e.mb.labeled(
+        return builder.module_builder.labeled(
             "__op",
-            e.seq(
+            builder.sequence(
                 let("__opb", io.text_buf(path)),
-                e.mb.return_to("__op", io.open(v("__opb"), flags, i32(0o644))),
+                builder.module_builder.return_to("__op", io.open(v("__opb"), flags, i32(0o644))),
             ),
         )
 
@@ -77,133 +85,154 @@ def module(e, mode=APP):
         """Binds `name` to the file `path` opens; an error ends the run (a failed check, then a trap)."""
         return let(
             name,
-            e.match_of(
+            builder.match_of(
                 open_(path, flags),
                 "f",
                 None,
-                p("file", e.call(e.fld(v("f"), "move"), e.tup())),
-                p("err", e.seq(check(e.b(False)), e.call(k.lof("llvm", "trap"), e.tup()))),
+                entry("file", builder.call(builder.field(v("f"), "move"), builder.tuple())),
+                entry(
+                    "err",
+                    builder.sequence(
+                        check(builder.boolean(False)), builder.call(k.lof("llvm", "trap"), builder.tuple())
+                    ),
+                ),
             ),
         )
 
     def open_status(path, flags):
         """The status of opening `path`: 0 when it opened (the file dropped at once)."""
-        return e.match_of(open_(path, flags), "f", None, p("file", i32(0)), p("err", v("f")))
+        return builder.match_of(open_(path, flags), "f", None, entry("file", i32(0)), entry("err", v("f")))
 
-    ticker = e.seq(
+    ticker = builder.sequence(
         let("i", i32(0)),
         let("line", io.text_buf("s_tick")),
         k.loop(
             "ticks",
             k.if_(k.eq(v("i"), v("n")), k.brk("ticks")),
             io.await_op(io.ex("sleep", u64(100))),
-            k.set(k.m(v("line"), "at", usize(5)), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
+            k.set(k.m(v("line"), "at", usize(5)), k.wrap(k.add(v("i"), builder.number(48)), "t_u8")),
             io.stdout(v("line"), usize(0), usize(7)),
-            k.if_(k.eq(v("i"), e.n(0)), io.ex("event_set", v("ev"))),
-            k.set(v("i"), k.add(v("i"), e.n(1))),
+            k.if_(k.eq(v("i"), builder.number(0)), io.ex("event_set", v("ev"))),
+            k.set(v("i"), k.add(v("i"), builder.number(1))),
         ),
     )
-    tasks.coro(e, k, top, "ticker", ["ev", "n"], "ticker_fn_t", ticker)
+    tasks.coro(builder, k, top, "ticker", ["ev", "n"], "ticker_fn_t", ticker)
 
-    waiter = e.seq(
-        check(k.eq(io.event_wait(v("ev")), e.n(0))),
+    waiter = builder.sequence(
+        check(k.eq(io.event_wait(v("ev")), builder.number(0))),
         io.print_("s_woken"),
         let("sig", io.ex("signal", k.lof("uv", "sig_usr1"))),
         k.lib("c_linux", "raise", k.lof("uv", "sig_usr1")),
-        check(k.eq(io.await_op(e.call(e.fld(v("sig"), "move"), e.tup())), k.lof("uv", "sig_usr1"))),
+        check(
+            k.eq(io.await_op(builder.call(builder.field(v("sig"), "move"), builder.tuple())), k.lof("uv", "sig_usr1"))
+        ),
         io.print_("s_signal"),
     )
-    tasks.coro(e, k, top, "waiter", ["ev"], "waiter_fn_t", waiter)
+    tasks.coro(builder, k, top, "waiter", ["ev"], "waiter_fn_t", waiter)
 
     content_len = len("file content\n")
-    files = e.seq(
+    files = builder.sequence(
         io.await_op(io.ex("sleep", u64(150))),
         io.print_("s_mid"),
-        e.seq(
+        builder.sequence(
             must_open(
                 "wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))
             ),
             let("content", io.text_buf("s_content")),
             let("wrote", io.fwrite(v("wf"), v("content"), usize(0), usize(content_len), k.num(0, "t_i64"))),
-            check(k.eq(v("wrote"), e.n(content_len))),
+            check(k.eq(v("wrote"), builder.number(content_len))),
         ),
         must_open("rf", "s_path", k.lof("uv", "o_rdonly")),
-        check(k.eq(io.fstat(v("rf")), e.n(content_len))),
+        check(k.eq(io.fstat(v("rf")), builder.number(content_len))),
         *(
             [
                 # The buffer moved out while an operation filling it is pending: a compile error.
-                e.let("tmp", io.ex("buf_new", usize(8))),
-                e.let(
+                builder.let("tmp", io.ex("buf_new", usize(8))),
+                builder.let(
                     "held",
                     io.ex("fs_read", v("rf"), v("tmp"), usize(0), usize(8), k.num(0, "t_i64")),
                 ),
-                e.let("stolen", e.call(e.fld(v("tmp"), "move"), e.tup())),
+                builder.let("stolen", builder.call(builder.field(v("tmp"), "move"), builder.tuple())),
             ]
             if mode == ERR_PENDING
             else []
         ),
         let("buf", io.ex("buf_new", usize(64))),
         let("got", io.fread(v("rf"), v("buf"), usize(0), usize(64), k.num(0, "t_i64"))),
-        check(k.eq(v("got"), e.n(content_len))),
+        check(k.eq(v("got"), builder.number(content_len))),
         io.stdout(v("buf"), usize(0), io.count(v("got"))),
-        check(k.eq(io.fread(v("rf"), v("buf"), usize(0), usize(64), v("got")), e.n(0))),
+        check(k.eq(io.fread(v("rf"), v("buf"), usize(0), usize(64), v("got")), builder.number(0))),
         # A directory is not a regular file; a missing file does not open.
         must_open("df", "s_dot", k.lof("uv", "o_rdonly")),
         check(k.eq(io.fstat(v("df")), k.lof("uv", "e_isdir"))),
         check(k.eq(open_status("s_missing", k.lof("uv", "o_rdonly")), k.lof("uv", "e_noent"))),
     )
-    tasks.coro(e, k, top, "files", ["n"], "files_fn_t", files)
+    tasks.coro(builder, k, top, "files", ["n"], "files_fn_t", files)
 
     spawns = [
-        tasks.spawn(e, k, "ticker", io.ex("event_clone", v("ev")), i32(3)),
-        tasks.spawn(e, k, "waiter", io.ex("event_clone", v("ev"))),
-        tasks.spawn(e, k, "files", i32(0)),
+        tasks.spawn(builder, k, "ticker", io.ex("event_clone", v("ev")), i32(3)),
+        tasks.spawn(builder, k, "waiter", io.ex("event_clone", v("ev"))),
+        tasks.spawn(builder, k, "files", i32(0)),
     ]
     if mode == ERR_RET:
-        top.append(e.let("ret_fn_t", k.fn_t(["t_i32"], "t_i32")))
-        tasks.coro(e, k, top, "bad", ["n"], "ret_fn_t", e.seq(e.ret(v("n"))))
-        spawns.append(tasks.spawn(e, k, "bad", i32(1)))
+        top.append(builder.let("ret_fn_t", k.fn_t(["t_i32"], "t_i32")))
+        tasks.coro(builder, k, top, "bad", ["n"], "ret_fn_t", builder.sequence(builder.return_(v("n"))))
+        spawns.append(tasks.spawn(builder, k, "bad", i32(1)))
     if mode == ERR_THROW:
         top.append(
-            e.let(
+            builder.let(
                 "throw_fn_t",
-                e.call(
+                builder.call(
                     k.llvm("fn_throws"),
-                    e.rec(p("params", e.tup(v("t_i32"))), p("ret", v("t_void")), p("throws", v("t_i32"))),
+                    builder.record(
+                        entry("params", builder.tuple(v("t_i32"))),
+                        entry("ret", v("t_void")),
+                        entry("throws", v("t_i32")),
+                    ),
                 ),
             )
         )
-        tasks.coro(e, k, top, "bad", ["n"], "throw_fn_t", e.seq(e.call(k.lof("llvm", "throw"), v("n"))))
-        spawns.append(tasks.spawn(e, k, "bad", i32(1)))
+        tasks.coro(
+            builder, k, top, "bad", ["n"], "throw_fn_t", builder.sequence(builder.call(k.lof("llvm", "throw"), v("n")))
+        )
+        spawns.append(tasks.spawn(builder, k, "bad", i32(1)))
     if mode == ERR_BORROW:
-        top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
-        top.append(e.let("i32_mut", e.call(e.fld(v("lt"), "mut_type"), v("t_i32"))))
-        top.append(e.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
-        tasks.coro(e, k, top, "bad", ["m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))))
-        spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("q"))])
+        top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
+        top.append(builder.let("i32_mut", builder.call(builder.field(v("lt"), "mut_type"), v("t_i32"))))
+        top.append(builder.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
+        tasks.coro(
+            builder,
+            k,
+            top,
+            "bad",
+            ["m"],
+            "borrow_fn_t",
+            builder.sequence(k.set(v("m"), k.add(v("m"), builder.number(1)))),
+        )
+        spawns.extend([let("q", i32(1)), tasks.spawn(builder, k, "bad", v("q"))])
     body = tasks.main_body(
-        e,
+        builder,
         k,
         k.set(fails(), i32(0)),
-        let("ev", io.ex("event_new", e.tup())),
+        let("ev", io.ex("event_new", builder.tuple())),
         *spawns,
-        let("left", io.ex("run", e.tup())),
-        e.mb.return_to("main", k.add(v("left"), fails())),
+        let("left", io.ex("run", builder.tuple())),
+        builder.module_builder.return_to("main", k.add(v("left"), fails())),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    entry("mod", v("ll")),
+                    entry("params", builder.tuple()),
+                    entry("ty", v("main_fn_t")),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), v("ll")))
     return top

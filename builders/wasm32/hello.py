@@ -11,25 +11,25 @@ from ..wasi import wasi
 MESSAGE = "hello wasm32!\n"
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
+    k = Kit(builder)
     k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("t_iov", k.struct_t("iovec", [("buf", "t_pu8"), ("len", "t_usize")])))
-    top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
-    top.append(e.let("wasi", e.import_local("wasi", wasi.FILE)))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    top.append(builder.let("t_iov", k.struct_t("iovec", [("buf", "t_pu8"), ("len", "t_usize")])))
+    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+    top.append(builder.let("wasi", builder.import_local("wasi", wasi.FILE)))
+    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
     for name in ["fd_write", "proc_exit"]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("wasm32"), "import_fn"),
-                    e.rec(
-                        e.p("module", e.fld(e.v("wasi"), "module")),
-                        e.p("name", e.s(name)),
-                        e.p("ty", e.fld(e.v("wasi"), name + "_t")),
+                builder.call(
+                    builder.field(builder.use("wasm32"), "import_fn"),
+                    builder.record(
+                        builder.entry("module", builder.field(builder.use("wasi"), "module")),
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("ty", builder.field(builder.use("wasi"), name + "_t")),
                     ),
                 ),
             )
@@ -37,30 +37,30 @@ def module(e):
     k.global_(top, "iov", "t_iov")
     k.global_(top, "nwritten", "t_u32")
     k.text(top, "s_hello", MESSAGE)
-    body = e.seq(
+    body = builder.sequence(
         k.set(k.fld(k.gptr("iov"), "buf"), k.cstr("s_hello")),
         k.set(k.fld(k.gptr("iov"), "len"), k.num(len(MESSAGE.encode()), "t_usize")),
-        e.let(
+        builder.let(
             "errno",
             k.call("fd_write", k.num(1, "t_i32"), k.cast(k.gptr("iov"), "t_pv"), k.num(1, "t_u32"), k.gptr("nwritten")),
         ),
-        k.call("proc_exit", k.wrap(e.v("errno"), "t_u32")),
-        e.ret(k.num(0, "t_i32")),
+        k.call("proc_exit", k.wrap(builder.use("errno"), "t_u32")),
+        builder.return_(k.num(0, "t_i32")),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_fn"),
+                builder.record(
+                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("params", builder.tuple()),
+                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

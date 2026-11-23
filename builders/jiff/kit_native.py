@@ -30,7 +30,7 @@ appended (it points into the buffer: read it before the buffer grows again; a pr
 sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
 from .. import target_mb as tm
-from ..eco_mb import p
+from ..eco_mb import entry
 from . import core, kit, spec, table, tzdb_module
 
 # the kit's name (spec.KITS)
@@ -69,11 +69,11 @@ BOUND_PRIMS = sorted(set(PRIMS.values()) | {"i128", "usize"})
 class Body:
     """Op values in a function body: the module's bindings one stage up."""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, builder):
+        self.builder = builder
 
     def _lo(self, name):
-        return self.e.lower(self.e.v(name))
+        return self.builder.lower(self.builder.use(name))
 
     def prim(self, prim):
         if prim == "i128":
@@ -92,29 +92,31 @@ class Body:
         return self._lo(ref_name(ty))
 
     def shared_type(self, name):
-        return self.e.lower(self.e.fld(self.e.v("sh_" + name), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use("sh_" + name), "type"))
 
     def union(self, name):
         return self._lo("u_" + name)
 
     def enum_type(self, name):
-        return self.e.lower(self.e.fld(self.e.v("u_n_" + name), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use("u_n_" + name), "type"))
 
     def option(self, ty):
         return self._lo("o_" + ty)
 
     def option_type(self, ty):
-        return self.e.lower(self.e.fld(self.e.v("o_" + ty), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use("o_" + ty), "type"))
 
     def fn(self, name):
         return self._lo("fn_" + name)
 
     def param(self, name):
-        return self.e.v(name)
+        return self.builder.use(name)
 
     def text_const(self, value):
         """A `str` over the constant's `cstr_dep` (bound at the module level, before the functions)."""
-        return self.e.mb.as_(self.e.call(self._lo(core.text_op(value)), self.e.tup()), self._lo("str_of"))
+        return self.builder.module_builder.as_(
+            self.builder.call(self._lo(core.text_op(value)), self.builder.tuple()), self._lo("str_of")
+        )
 
     def core(self, area):
         return self._lo("jiff_" + area)
@@ -123,30 +125,30 @@ class Body:
 class SetupBody:
     """The setup block's own bindings, where the types are made."""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, builder):
+        self.builder = builder
 
     def prim(self, prim):
         if prim == "i128":
-            return self.e.v("t_i128")
+            return self.builder.use("t_i128")
         if spec.is_kit_type(prim):
-            return self.e.v("t_" + prim)
-        return self.e.v("t_" + PRIMS[prim])
+            return self.builder.use("t_" + prim)
+        return self.builder.use("t_" + PRIMS[prim])
 
     def struct(self, name):
-        return self.e.v("s_" + name)
+        return self.builder.use("s_" + name)
 
     def ref_type(self, ty):
-        return self.e.v(ref_name(ty))
+        return self.builder.use(ref_name(ty))
 
     def shared_type(self, name):
-        return self.e.fld(self.e.v("sh_" + name), "type")
+        return self.builder.field(self.builder.use("sh_" + name), "type")
 
     def enum_type(self, name):
-        return self.e.v("ut_n_" + name)
+        return self.builder.use("ut_n_" + name)
 
     def option_type(self, ty):
-        return self.e.fld(self.e.v("o_" + ty), "type")
+        return self.builder.field(self.builder.use("o_" + ty), "type")
 
 
 def ref_name(ty):
@@ -172,18 +174,18 @@ def handles():
     return [h for h in spec.HANDLES.values() if h.name + "_new" in names]
 
 
-def _ref_type(e, ty):
+def _ref_type(builder, ty):
     """The borrow type of the type reference `ty` (spec.ref_): a vec's, a union's, an option's or a counted type's own
     `ref`, a struct's lifetimes.atz `ref_type` (a plain record holding owned fields)."""
     if ty in spec.BUF_TYPES:
-        return e.fld(e.v("bytes_r"), "ref")
+        return builder.field(builder.use("bytes_r"), "ref")
     if spec.is_shared(ty):
-        return e.fld(e.v("sh_" + spec.shared_inner(ty)), "ref")
+        return builder.field(builder.use("sh_" + spec.shared_inner(ty)), "ref")
     if spec.is_option(ty):
-        return e.fld(e.v("o_" + spec.option_inner(ty)), "ref")
+        return builder.field(builder.use("o_" + spec.option_inner(ty)), "ref")
     if spec.is_enum(ty):
-        return e.fld(e.v("ui_n_" + ty), "ref")
-    return e.call(e.fld(e.v("lt"), "ref_type"), e.v("s_" + ty))
+        return builder.field(builder.use("ui_n_" + ty), "ref")
+    return builder.call(builder.field(builder.use("lt"), "ref_type"), builder.use("s_" + ty))
 
 
 def _by_value_order(structs):
@@ -235,72 +237,95 @@ def _by_value_order(structs):
 
 def _ret_t(sb, f):
     if f.fallible:
-        return sb.e.v("ut_" + spec.result_name(f.ret))
+        return sb.builder.use("ut_" + spec.result_name(f.ret))
     return kit.ty_of(sb, f.ret)
 
 
-def _union(e, out, sb, name, variants):
+def _union(builder, out, sb, name, variants):
     """The union-<target>.atz union `name`: `ut_<name>` its type, `u_<name>` its op value."""
     tags = [variant for variant, _ in variants]
-    out.append(e.let("ud_" + name, e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(t) for t in tags]))))
-    payloads = []
-    for variant, payload in variants:
-        if payload is None:
-            ty = e.fld(e.v("lib"), "unit")
-        elif payload == "e":
-            ty = e.v("ut_e")
-        elif payload == kit.STRING:
-            ty = e.v("t_text")
-        else:
-            ty = kit.ty_of(sb, payload)
-        payloads.append(p(variant, ty))
     out.append(
-        e.let(
-            "ui_" + name,
-            e.call(
-                e.fld(e.v("union"), "impl"),
-                e.rec(p("union", e.fld(e.v("ud_" + name), "raw")), p("payloads", e.rec(*payloads))),
+        builder.let(
+            "ud_" + name,
+            builder.call(
+                builder.field(builder.use("union"), "declare"), builder.tuple(*[builder.string(t) for t in tags])
             ),
         )
     )
-    out.append(e.let("ut_" + name, e.fld(e.v("ui_" + name), "type")))
+    payloads = []
+    for variant, payload in variants:
+        if payload is None:
+            ty = builder.field(builder.use("lib"), "unit")
+        elif payload == "e":
+            ty = builder.use("ut_e")
+        elif payload == kit.STRING:
+            ty = builder.use("t_text")
+        else:
+            ty = kit.ty_of(sb, payload)
+        payloads.append(entry(variant, ty))
+    out.append(
+        builder.let(
+            "ui_" + name,
+            builder.call(
+                builder.field(builder.use("union"), "impl"),
+                builder.record(
+                    entry("union", builder.field(builder.use("ud_" + name), "raw")),
+                    entry("payloads", builder.record(*payloads)),
+                ),
+            ),
+        )
+    )
+    out.append(builder.let("ut_" + name, builder.field(builder.use("ui_" + name), "type")))
     # the constructors map (a constant of lowering wrappers) cast to a host map once: each `get` of the constant
     # would convert the whole map again (a constant container of non-primitive elements converts per element)
-    make_t = e.map_type(e.mb.types_constkey(), e.mb.types_lower_empty())
-    out.append(e.let("um_" + name, e.mb.as_(e.fld(e.v("ui_" + name), "make"), make_t)))
-    ctors = [p(t, e.call_m(e.v("um_" + name), "get", e.s(t))) for t in tags]
-    out.append(e.let("u_" + name, e.rec(p("type", e.v("ut_" + name)), *ctors)))
+    make_t = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.types_lower_empty())
+    out.append(
+        builder.let("um_" + name, builder.module_builder.as_(builder.field(builder.use("ui_" + name), "make"), make_t))
+    )
+    ctors = [entry(t, builder.call_method(builder.use("um_" + name), "get", builder.string(t))) for t in tags]
+    out.append(builder.let("u_" + name, builder.record(entry("type", builder.use("ut_" + name)), *ctors)))
 
 
-def _text_setup(e, out):
+def _text_setup(builder, out):
     """Binds the text bindings (TEXT_BINDINGS) into the setup block `out`."""
-    lib = e.v("lib")
-    out.append(e.let("slice", e.import_local("slice", SLICE)))
-    out.append(e.let("vec", e.import_local("vec", VEC)))
-    out.append(e.let("t_u8", e.fld(lib, "u8")))
-    out.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-    out.append(e.let("t_text", e.fld(e.v("str_r"), "type")))
-    out.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
+    lib = builder.use("lib")
+    out.append(builder.let("slice", builder.import_local("slice", SLICE)))
+    out.append(builder.let("vec", builder.import_local("vec", VEC)))
+    out.append(builder.let("t_u8", builder.field(lib, "u8")))
+    out.append(builder.let("str_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8"))))
+    out.append(builder.let("t_text", builder.field(builder.use("str_r"), "type")))
+    out.append(builder.let("str_of", builder.field(builder.use("str_r"), "of")))
     # binary data (spec.KIT_TYPES `bytes`) is a `str` too
-    out.append(e.let("t_bytes", e.fld(e.v("str_r"), "type")))
-    out.append(e.let("bytes_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
+    out.append(builder.let("t_bytes", builder.field(builder.use("str_r"), "type")))
+    out.append(builder.let("bytes_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
     for name, field in [("bytes_t", "type"), ("t_sink", "mut"), ("bytes_new", "new")]:
-        out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
+        out.append(builder.let(name, builder.field(builder.use("bytes_r"), field)))
     # the owned buffers (spec.BUF_TYPES) are byte vecs
     for name in BUF_BINDINGS:
-        out.append(e.let(name, e.v("bytes_t")))
+        out.append(builder.let(name, builder.use("bytes_t")))
 
 
-def _tzdb_setup(e, out):
+def _tzdb_setup(builder, out):
     """Binds TZDB_BINDINGS into the setup block `out`: a `tzdb` is the record of `str` views on the kit's data
     (`_tzdb_data`), the names' bytes, the TZif data's and the index (a `slice(usize)` of positions, four per name:
     tzdb_module.flat_lets)."""
-    lib = e.v("lib")
-    out.append(e.let("tzdb_index_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_usize"))))
-    out.append(e.let("tzdb_index_of", e.fld(e.v("tzdb_index_r"), "of")))
-    out.append(e.let("t_tzdb", e.call(e.fld(lib, "record_declare"), e.s("jiff_tzdb"))))
-    fields = e.rec(p("names", e.v("t_text")), p("data", e.v("t_bytes")), p("index", e.fld(e.v("tzdb_index_r"), "type")))
-    out.append(e.call(e.fld(lib, "record_impl"), e.rec(p("rec", e.v("t_tzdb")), p("fields", fields))))
+    lib = builder.use("lib")
+    out.append(
+        builder.let("tzdb_index_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_usize")))
+    )
+    out.append(builder.let("tzdb_index_of", builder.field(builder.use("tzdb_index_r"), "of")))
+    out.append(builder.let("t_tzdb", builder.call(builder.field(lib, "record_declare"), builder.string("jiff_tzdb"))))
+    fields = builder.record(
+        entry("names", builder.use("t_text")),
+        entry("data", builder.use("t_bytes")),
+        entry("index", builder.field(builder.use("tzdb_index_r"), "type")),
+    )
+    out.append(
+        builder.call(
+            builder.field(lib, "record_impl"),
+            builder.record(entry("rec", builder.use("t_tzdb")), entry("fields", fields)),
+        )
+    )
 
 
 # The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
@@ -312,118 +337,153 @@ TZDB_DATA = [
 ]
 
 
-def _tzdb_data(e, x):
+def _tzdb_data(builder, x):
     """The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a
     `data_dep` (`<list>_dep`, its length `<list>_n`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
-    lib = e.v("lib")
-    x += tzdb_module.lists(e)
+    lib = builder.use("lib")
+    x += tzdb_module.lists(builder)
     for _, values, elem, _ in TZDB_DATA:
-        dep = e.rec(p("name", e.s("jiff_" + values)), p("elem", e.fld(lib, elem)), p("values", e.v(values)))
-        x.append(e.let(values + "_dep", e.call(e.fld(lib, "data_dep"), dep)))
-        x.append(e.let(values + "_n", e.fld(e.v(values), "len")))
+        dep = builder.record(
+            entry("name", builder.string("jiff_" + values)),
+            entry("elem", builder.field(lib, elem)),
+            entry("values", builder.use(values)),
+        )
+        x.append(builder.let(values + "_dep", builder.call(builder.field(lib, "data_dep"), dep)))
+        x.append(builder.let(values + "_n", builder.field(builder.use(values), "len")))
 
 
-def _kit_body(e, body, f):
+def _kit_body(builder, body, f):
     """The body (statements) of the kit function `f` (text.py): a text is a `str`, a sink a `bytes_mut`."""
-    v = e.v
+    v = builder.use
 
     def wrap(x, prim):
-        return e.call_m(x, "wrap", body.prim(prim))
+        return builder.call_method(x, "wrap", body.prim(prim))
 
     def index(name):
         """The core's i64 position parameter `name` as the view's usize index."""
-        return e.call_m(v(name), "wrap", body.usize())
+        return builder.call_method(v(name), "wrap", body.usize())
 
     def length(name):
-        return wrap(e.fld(v(name), "len"), "i64")
+        return wrap(builder.field(v(name), "len"), "i64")
 
     def byte(t):
-        return [e.ret(e.mb.as_(e.call_m(v(t), "at", index("i")), body.prim("i32")))]
+        return [
+            builder.return_(builder.module_builder.as_(builder.call_method(v(t), "at", index("i")), body.prim("i32")))
+        ]
 
     def sub(t):
-        return [e.ret(e.call_m(v(t), "sub", e.tup(index("start"), index("end"))))]
+        return [builder.return_(builder.call_method(v(t), "sub", builder.tuple(index("start"), index("end"))))]
 
     def usize(n):
-        return e.mb.as_(e.n(n), body.usize())
+        return builder.module_builder.as_(builder.number(n), body.usize())
 
     def tzdb_at(k):
         """The name `i`'s entry `k` in a `tzdb`'s index (kit.tzdb_entry)."""
-        return e.call_m(e.fld(v("db"), "index"), "at", kit.tzdb_entry(e, index("i"), k, usize))
+        return builder.call_method(builder.field(v("db"), "index"), "at", kit.tzdb_entry(builder, index("i"), k, usize))
 
     def tzdb_view(field, k):
-        return [e.ret(e.call_m(e.fld(v("db"), field), "sub", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
+        return [
+            builder.return_(
+                builder.call_method(builder.field(v("db"), field), "sub", builder.tuple(tzdb_at(k), tzdb_at(k + 1)))
+            )
+        ]
 
     def buf_of(name):
         """A new byte vec holding the bytes of the view parameter `name`."""
         return [
-            e.let("out", e.call(e.lower(v("bytes_new")), e.tup())),
-            e.call_m(v("out"), "extend", v(name)),
-            e.ret(v("out")),
+            builder.let("out", builder.call(builder.lower(v("bytes_new")), builder.tuple())),
+            builder.call_method(v("out"), "extend", v(name)),
+            builder.return_(v("out")),
         ]
 
     def tzdb_data(field, values, _, of):
         """The field `field` of the record of views: the view on the data `values` (`_tzdb_data`)."""
-        n = e.mb.as_(e.lower(e.v(values + "_n")), body.usize())
-        return p(field, e.mb.as_(e.tup(e.call(e.lower(e.v(values + "_dep")), e.tup()), n), e.lower(e.v(of))))
+        n = builder.module_builder.as_(builder.lower(builder.use(values + "_n")), body.usize())
+        return entry(
+            field,
+            builder.module_builder.as_(
+                builder.tuple(builder.call(builder.lower(builder.use(values + "_dep")), builder.tuple()), n),
+                builder.lower(builder.use(of)),
+            ),
+        )
 
     bodies = {
-        "text_len": lambda: [e.ret(length("t"))],
+        "text_len": lambda: [builder.return_(length("t"))],
         "text_byte": lambda: byte("t"),
         "text_sub": lambda: sub("t"),
-        "bytes_len": lambda: [e.ret(length("b"))],
+        "bytes_len": lambda: [builder.return_(length("b"))],
         "bytes_byte": lambda: byte("b"),
         "bytes_text": lambda: sub("b"),
         "bytes_sub": lambda: sub("b"),
         "sink_push": lambda: [
-            e.call_m(v("w"), "push", e.call_m(v("b"), "wrap", e.lower(v("t_u8")))),
-            e.ret(length("w")),
+            builder.call_method(v("w"), "push", builder.call_method(v("b"), "wrap", builder.lower(v("t_u8")))),
+            builder.return_(length("w")),
         ],
-        "sink_len": lambda: [e.ret(length("w"))],
+        "sink_len": lambda: [builder.return_(length("w"))],
         "tzdb_len": lambda: [
-            e.ret(wrap(e.mb.operator_div(e.fld(e.fld(v("db"), "index"), "len"), usize(kit.TZDB_STRIDE)), "i64"))
+            builder.return_(
+                wrap(
+                    builder.module_builder.operator_div(
+                        builder.field(builder.field(v("db"), "index"), "len"), usize(kit.TZDB_STRIDE)
+                    ),
+                    "i64",
+                )
+            )
         ],
         "tzdb_name": lambda: tzdb_view("names", kit.TZDB_NAME),
         "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),
         # the record of views on the kit's data (`_tzdb_data`)
-        "tzdb_bundled": lambda: [e.ret(e.mb.as_(e.rec(*[tzdb_data(*d) for d in TZDB_DATA]), body.prim("tzdb")))],
+        "tzdb_bundled": lambda: [
+            builder.return_(
+                builder.module_builder.as_(builder.record(*[tzdb_data(*d) for d in TZDB_DATA]), body.prim("tzdb"))
+            )
+        ],
         # an owned buffer (spec.BUF_TYPES) is a byte vec: a copy of the view's bytes, viewed as its slice
         "text_buf_of": lambda: buf_of("t"),
-        "text_buf_text": lambda: [e.ret(e.call_m(v("b"), "slice", e.tup()))],
+        "text_buf_text": lambda: [builder.return_(builder.call_method(v("b"), "slice", builder.tuple()))],
         "bytes_buf_of": lambda: buf_of("b"),
-        "bytes_buf_bytes": lambda: [e.ret(e.call_m(v("b"), "slice", e.tup()))],
+        "bytes_buf_bytes": lambda: [builder.return_(builder.call_method(v("b"), "slice", builder.tuple()))],
     }
     for h in handles():
-        bodies.update(_handle_bodies(e, body, h))
+        bodies.update(_handle_bodies(builder, body, h))
     return bodies[f.name]()
 
 
-def _handle_bodies(e, body, h):
+def _handle_bodies(builder, body, h):
     """{kit function: body} of the handle `h` (spec.handle): shared-llvm.atz's counted block of the owned struct,
     `new` moving it in, `clone` counting a borrow once more, `view` the view struct of the element (each buffer's
     slice, an option of one matched in place) or its field `h.field`."""
-    v = e.v
-    sh = lambda f: e.lower(e.fld(e.v("sh_" + h.owned), f))  # noqa: E731
-    elem = lambda: e.call_m(v("h"), "get", e.tup())  # noqa: E731
+    v = builder.use
+    sh = lambda f: builder.lower(builder.field(builder.use("sh_" + h.owned), f))  # noqa: E731
+    elem = lambda: builder.call_method(v("h"), "get", builder.tuple())  # noqa: E731
 
     def viewed(name, ty):
-        field = e.fld(elem(), name)
+        field = builder.field(elem(), name)
         if ty in spec.BUF_TYPES:
-            return e.call_m(field, "slice", e.tup())
+            return builder.call_method(field, "slice", builder.tuple())
         if spec.is_option(ty) and spec.option_inner(ty) in spec.BUF_TYPES:
             o = body.option(spec.view_of(spec.option_inner(ty)))
-            some = e.call(e.fld(o, "some"), e.call_m(v("__b"), "slice", e.tup()))
-            return e.match_of(field, "__b", None, e.p("some", some), e.p("none", e.call(e.fld(o, "none"), e.tup())))
+            some = builder.call(builder.field(o, "some"), builder.call_method(v("__b"), "slice", builder.tuple()))
+            return builder.match_of(
+                field,
+                "__b",
+                None,
+                builder.entry("some", some),
+                builder.entry("none", builder.call(builder.field(o, "none"), builder.tuple())),
+            )
         return field
 
     if h.field is not None:
-        view = e.fld(elem(), h.field)
+        view = builder.field(elem(), h.field)
     else:
         fields = spec.struct_named(h.owned).fields
-        view = e.mb.as_(e.rec(*[p(n, viewed(n, ty)) for n, ty in fields]), body.struct(h.view))
+        view = builder.module_builder.as_(
+            builder.record(*[entry(n, viewed(n, ty)) for n, ty in fields]), body.struct(h.view)
+        )
     return {
-        h.name + "_new": lambda: [e.ret(e.call(sh("new"), v("value")))],
-        h.name + "_clone": lambda: [e.ret(e.call(sh("clone"), v("h")))],
-        h.name + "_view": lambda: [e.ret(view)],
+        h.name + "_new": lambda: [builder.return_(builder.call(sh("new"), v("value")))],
+        h.name + "_clone": lambda: [builder.return_(builder.call(sh("clone"), v("h")))],
+        h.name + "_view": lambda: [builder.return_(view)],
     }
 
 
@@ -453,40 +513,65 @@ def now_texts():
     return [n for n in _now_ops() if core.is_text_op(n)]
 
 
-def _kit_fns(e, body):
+def _kit_fns(builder, body):
     """{kit function name: its staged body} of this module's kit functions (`_kit_body`)."""
-    return {g.name: e.stage(e.seq(*_kit_body(e, body, g))) for g in own_fns() if spec.is_kit_fn(g)}
+    return {
+        g.name: builder.stage(builder.sequence(*_kit_body(builder, body, g))) for g in own_fns() if spec.is_kit_fn(g)
+    }
 
 
-def _printer_body(e, body, f):
+def _printer_body(builder, body, f):
     """The exported form of the printer `f`: calls it, then yields the `str` view of what it appended to its
     buffer (a fallible printer's in the result union spec.PRINTER_RESULT, or its error)."""
     (w,) = [n for n, ty in f.params if ty == "sink"]
-    args = [e.v(n) for n, _ in f.params]
-    call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
+    args = [builder.use(n) for n, _ in f.params]
+    call = builder.call(body.fn(f.name), args[0] if len(args) == 1 else builder.tuple(*args))
 
     def view():
-        return e.call_m(e.call_m(e.v(w), "slice", e.tup()), "sub", e.tup(e.v("start"), e.fld(e.v(w), "len")))
+        return builder.call_method(
+            builder.call_method(builder.use(w), "slice", builder.tuple()),
+            "sub",
+            builder.tuple(builder.use("start"), builder.field(builder.use(w), "len")),
+        )
 
     if not f.fallible:
-        return e.seq(e.let("start", e.fld(e.v(w), "len")), call, e.ret(view()))
+        return builder.sequence(
+            builder.let("start", builder.field(builder.use(w), "len")), call, builder.return_(view())
+        )
 
-    printed = kit.printer_result(e, lambda: body.union(spec.PRINTER_RESULT), call, view())
-    return e.seq(e.let("start", e.fld(e.v(w), "len")), e.ret(printed))
+    printed = kit.printer_result(builder, lambda: body.union(spec.PRINTER_RESULT), call, view())
+    return builder.sequence(builder.let("start", builder.field(builder.use(w), "len")), builder.return_(printed))
 
 
 TEXT_TO_STRING_CALLS = ["text_len", "tzif_utf8_valid"]
 
 
-def _text_to_string(e, body):
+def _text_to_string(builder, body):
     """The body of `text_to_string(t)`: `t` itself when its bytes are UTF-8, else `text_invalid_utf8`."""
     r = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
     errs = lambda: body.union("e")  # noqa: E731
-    zero = tm.int_const(e, 0, lambda: body.prim("i64"))
-    valid = e.call(body.fn("tzif_utf8_valid"), e.tup(e.v("t"), zero, e.call(body.fn("text_len"), e.v("t"))))
-    invalid = e.mb.as_(e.call(e.fld(errs(), "text_invalid_utf8"), e.tup()), e.fld(errs(), "type"))
-    ok = e.mb.as_(e.call(e.fld(r(), "ok"), e.v("t")), e.fld(r(), "type"))
-    return e.seq(e.ret(e.if_else(valid, ok, e.mb.as_(e.call(e.fld(r(), "err"), invalid), e.fld(r(), "type")))))
+    zero = tm.int_const(builder, 0, lambda: body.prim("i64"))
+    valid = builder.call(
+        body.fn("tzif_utf8_valid"),
+        builder.tuple(builder.use("t"), zero, builder.call(body.fn("text_len"), builder.use("t"))),
+    )
+    invalid = builder.module_builder.as_(
+        builder.call(builder.field(errs(), "text_invalid_utf8"), builder.tuple()), builder.field(errs(), "type")
+    )
+    ok = builder.module_builder.as_(
+        builder.call(builder.field(r(), "ok"), builder.use("t")), builder.field(r(), "type")
+    )
+    return builder.sequence(
+        builder.return_(
+            builder.if_else(
+                valid,
+                ok,
+                builder.module_builder.as_(
+                    builder.call(builder.field(r(), "err"), invalid), builder.field(r(), "type")
+                ),
+            )
+        )
+    )
 
 
 def printers(fns):
@@ -507,128 +592,170 @@ def setup_names():
     return out
 
 
-def _core_imports(e):
+def _core_imports(builder):
     """The bindings `jiff_<area>` of the core modules of this module's areas."""
     return [
-        e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a)))
+        builder.let("jiff_" + a, builder.import_local("jiff_" + a, core.file_of(a)))
         for a in table.AREAS
         if KIT in table.kits_of(a) and a != NOW
     ]
 
 
-def declare(e, x, f):
+def declare(builder, x, f):
     """Declares the function dependency `fn_<f>` (its body given by `impl`)."""
-    declared = e.rec(
-        p("name", e.s("jiff_" + f.name)),
-        p("params", e.tup(*[e.s(n) for n, _ in f.params])),
-        p("ty", e.v("fn_t_" + f.name)),
+    declared = builder.record(
+        entry("name", builder.string("jiff_" + f.name)),
+        entry("params", builder.tuple(*[builder.string(n) for n, _ in f.params])),
+        entry("ty", builder.use("fn_t_" + f.name)),
     )
-    x.append(e.let("fn_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
+    x.append(builder.let("fn_" + f.name, builder.call(builder.field(builder.use("lib"), "func_declare"), declared)))
 
 
-def impl(e, x, name, staged):
+def impl(builder, x, name, staged):
     """Implements the function dependency `name` with the staged body `staged`."""
-    dep = e.rec(p("dep", e.v(name)), p("body", staged))
-    x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
+    dep = builder.record(entry("dep", builder.use(name)), entry("body", staged))
+    x.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "func_impl"), dep)))
 
 
-def impl_fns(e, x, body, fns, kit_fns):
+def impl_fns(builder, x, body, fns, kit_fns):
     """Implements `fns` (declared): a kit function by its body in `kit_fns`, another by its core function; then
     declares and implements the exported form of each printer among them."""
     for f in fns:
         if spec.is_kit_fn(f):
-            impl(e, x, "fn_" + f.name, kit_fns[f.name])
+            impl(builder, x, "fn_" + f.name, kit_fns[f.name])
         else:
-            impl(e, x, "fn_" + f.name, e.stage(e.seq(e.ret(kit.core_call(e, body, f, REPR)))))
+            impl(
+                builder,
+                x,
+                "fn_" + f.name,
+                builder.stage(builder.sequence(builder.return_(kit.core_call(builder, body, f, REPR)))),
+            )
     for f in printers(fns):
-        declared = e.rec(
-            p("name", e.s("jiff_" + f.name + "_str")),
-            p("params", e.tup(*[e.s(n) for n, _ in f.params])),
-            p("ty", e.v("fn_tp_" + f.name)),
+        declared = builder.record(
+            entry("name", builder.string("jiff_" + f.name + "_str")),
+            entry("params", builder.tuple(*[builder.string(n) for n, _ in f.params])),
+            entry("ty", builder.use("fn_tp_" + f.name)),
         )
-        x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
-        impl(e, x, "fnp_" + f.name, e.stage(_printer_body(e, body, f)))
+        x.append(
+            builder.let("fnp_" + f.name, builder.call(builder.field(builder.use("lib"), "func_declare"), declared))
+        )
+        impl(builder, x, "fnp_" + f.name, builder.stage(_printer_body(builder, body, f)))
 
 
-def fn_exports(e, fns):
+def fn_exports(builder, fns):
     """The exports of `fns`: each exported function (a printer by its public form) and its type."""
     public = [f for f in fns if kit.exported(f)]
-    out = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
-    out += [p("fn_t_" + f.name, e.v(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public]
+    out = [builder.entry(f.name, builder.use(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
+    out += [
+        entry("fn_t_" + f.name, builder.use(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public
+    ]
     return out
 
 
-def module(e):
-    sb = SetupBody(e)
+def module(builder):
+    sb = SetupBody(builder)
     structs = spec.structs_for(REPR, KIT)
-    setup = [e.let("lib", e.import_local("lib", LIB)), e.let("union", e.import_local("union", UNION))]
-    setup.append(e.let("option", e.import_local("option", OPTION)))
-    setup.append(e.let("shared", e.import_local("shared", SHARED)))
-    setup.append(e.let("lt", e.import_local("lifetimes", LIFETIMES)))
+    setup = [
+        builder.let("lib", builder.import_local("lib", LIB)),
+        builder.let("union", builder.import_local("union", UNION)),
+    ]
+    setup.append(builder.let("option", builder.import_local("option", OPTION)))
+    setup.append(builder.let("shared", builder.import_local("shared", SHARED)))
+    setup.append(builder.let("lt", builder.import_local("lifetimes", LIFETIMES)))
     for prim in BOUND_PRIMS:
-        setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
-    _text_setup(e, setup)
-    _tzdb_setup(e, setup)
+        setup.append(builder.let("t_" + prim, builder.field(builder.use("lib"), prim)))
+    _text_setup(builder, setup)
+    _tzdb_setup(builder, setup)
     for s in structs:
-        setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
+        setup.append(
+            builder.let(
+                "s_" + s.name,
+                builder.call(builder.field(builder.use("lib"), "record_declare"), builder.string("jiff_" + s.name)),
+            )
+        )
     for kind_, item in _by_value_order(structs):
         if kind_ == "enum":
-            _union(e, setup, sb, "n_" + item, kit.enums_by_name(KIT)[item])
+            _union(builder, setup, sb, "n_" + item, kit.enums_by_name(KIT)[item])
         elif kind_ == "option":
-            setup.append(e.let("o_" + item, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, item))))
-        elif kind_ == "shared":
-            setup.append(e.let("sh_" + item, e.call(e.fld(e.v("shared"), "type"), e.v("s_" + item))))
-        else:
-            fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in item.fields])
             setup.append(
-                e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + item.name)), p("fields", fields)))
+                builder.let(
+                    "o_" + item, builder.call(builder.field(builder.use("option"), "type"), kit.ty_of(sb, item))
+                )
+            )
+        elif kind_ == "shared":
+            setup.append(
+                builder.let(
+                    "sh_" + item, builder.call(builder.field(builder.use("shared"), "type"), builder.use("s_" + item))
+                )
+            )
+        else:
+            fields = builder.record(*[entry(n, kit.ty_of(sb, ty)) for n, ty in item.fields])
+            setup.append(
+                builder.call(
+                    builder.field(builder.use("lib"), "record_impl"),
+                    builder.record(entry("rec", builder.use("s_" + item.name)), entry("fields", fields)),
+                )
             )
     for name, variants in kit.unions(KIT):
-        _union(e, setup, sb, name, variants)
+        _union(builder, setup, sb, name, variants)
     for ty in refs():
-        setup.append(e.let(ref_name(ty), _ref_type(e, ty)))
+        setup.append(builder.let(ref_name(ty), _ref_type(builder, ty)))
     for f in spec.fns_for(KIT):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
-        setup.append(e.let("fn_t_" + f.name, kit.fn_t(e, "lib", params, _ret_t(sb, f))))
+        setup.append(builder.let("fn_t_" + f.name, kit.fn_t(builder, "lib", params, _ret_t(sb, f))))
         if spec.is_printer(f) and kit.exported(f):
-            printed = e.v("ut_" + spec.PRINTER_RESULT) if f.fallible else e.v("t_text")
+            printed = builder.use("ut_" + spec.PRINTER_RESULT) if f.fallible else builder.use("t_text")
             params = [kit.ty_of(sb, ty) for _, ty in f.params]
-            setup.append(e.let("fn_tp_" + f.name, kit.fn_t(e, "lib", params, printed)))
+            setup.append(builder.let("fn_tp_" + f.name, kit.fn_t(builder, "lib", params, printed)))
     names = [f.name for f in spec.fns_for(KIT)]
     assert all(n in names for n in TEXT_TO_STRING_CALLS) and spec.fallible_printers(KIT), KIT
-    setup.append(e.let("fn_t_text_to_string", kit.fn_t(e, "lib", [e.v("t_text")], e.v("ut_" + spec.PRINTER_RESULT))))
+    setup.append(
+        builder.let(
+            "fn_t_text_to_string",
+            kit.fn_t(builder, "lib", [builder.use("t_text")], builder.use("ut_" + spec.PRINTER_RESULT)),
+        )
+    )
     exported = setup_names()
-    setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
+    setup.append(builder.return_(builder.record(*[entry(n, builder.use(n)) for n in exported])))
 
-    x = [*_core_imports(e), e.let("lib", e.import_local("lib", LIB))]
-    x.append(e.let("k", e.lower(e.mb.seq(setup))))
+    x = [*_core_imports(builder), builder.let("lib", builder.import_local("lib", LIB))]
+    x.append(builder.let("k", builder.lower(builder.module_builder.sequence(setup))))
     for n in exported:
-        x.append(e.let(n, e.fld(e.v("k"), n)))
+        x.append(builder.let(n, builder.field(builder.use("k"), n)))
     for name in core.text_ops():
         # a text constant of the bodies (core.Ctx.text_k): its bytes, a data dependency
-        dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(core.text_of_op(name))))
-        x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
+        dep = builder.record(
+            entry("name", builder.string("jiff_" + name)), entry("text", builder.string(core.text_of_op(name)))
+        )
+        x.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "cstr_dep"), dep)))
     for f in own_fns():
-        declare(e, x, f)
-    body = Body(e)
-    _tzdb_data(e, x)
-    impl_fns(e, x, body, own_fns(), _kit_fns(e, body))
-    declared = e.rec(
-        p("name", e.s("jiff_text_to_string")), p("params", e.tup(e.s("t"))), p("ty", e.v("fn_t_text_to_string"))
+        declare(builder, x, f)
+    body = Body(builder)
+    _tzdb_data(builder, x)
+    impl_fns(builder, x, body, own_fns(), _kit_fns(builder, body))
+    declared = builder.record(
+        entry("name", builder.string("jiff_text_to_string")),
+        entry("params", builder.tuple(builder.string("t"))),
+        entry("ty", builder.use("fn_t_text_to_string")),
     )
-    x.append(e.let("fn_text_to_string", e.call(e.fld(e.v("lib"), "func_declare"), declared)))
-    impl(e, x, "fn_text_to_string", e.stage(_text_to_string(e, body)))
-    exports = fn_exports(e, own_fns())
-    exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
-    exports += [p("text_to_string", e.v("fn_text_to_string")), p("fn_t_text_to_string", e.v("fn_t_text_to_string"))]
-    exports += [p("tzdb", e.v("t_tzdb"))]
-    exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
-    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
-    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]
-    exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.options_for(KIT)]
+    x.append(
+        builder.let("fn_text_to_string", builder.call(builder.field(builder.use("lib"), "func_declare"), declared))
+    )
+    impl(builder, x, "fn_text_to_string", builder.stage(_text_to_string(builder, body)))
+    exports = fn_exports(builder, own_fns())
+    exports += [entry(TEXT_EXPORTS.get(n, n), builder.use(n)) for n in TEXT_BINDINGS]
+    exports += [
+        entry("text_to_string", builder.use("fn_text_to_string")),
+        entry("fn_t_text_to_string", builder.use("fn_t_text_to_string")),
+    ]
+    exports += [entry("tzdb", builder.use("t_tzdb"))]
+    exports += [entry(s.name, builder.use("s_" + s.name)) for s in structs]
+    exports += [entry(n.name, builder.use("u_n_" + n.name)) for n in spec.enums_for(KIT)]
+    exports += [entry(name, builder.use("u_" + name)) for name, _ in kit.unions(KIT)]
+    exports += [entry("o_" + ty, builder.use("o_" + ty)) for ty in spec.options_for(KIT)]
     # what the now area's module builds on (now_native.py)
-    exports += [p("setup", e.v("k"))]
-    exports += [p("fns", e.rec(*[p(n, e.v("fn_" + n)) for n in now_calls()]))]
-    exports += [p("texts", e.rec(*[p(n, e.v(n)) for n in now_texts()]))]
-    x.append(e.ret(e.rec(*exports)))
+    exports += [entry("setup", builder.use("k"))]
+    exports += [entry("fns", builder.record(*[entry(n, builder.use("fn_" + n)) for n in now_calls()]))]
+    exports += [entry("texts", builder.record(*[entry(n, builder.use(n)) for n in now_texts()]))]
+    x.append(builder.return_(builder.record(*exports)))
     return x
