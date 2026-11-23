@@ -6,7 +6,8 @@ and libuv-1.52.atz (the sys layer: externs, C callbacks).
 Loops and threads: the executor is a value. `group(n)` yields the owned `group` of `n` libuv loops, each on a thread of
 its own (thread-per-core: a task runs on its loop's thread from its spawn to its end, so nothing of a task migrates;
 libuv handles belong to their loop's thread), and nothing is found implicitly: no global, no thread-local.
-`loop_at(ref group, i)` is a `loop` handle (owned, dropping nothing; `loop_clone(ref loop)` another of the same loop):
+`loop_at(ref group, i)` is a `loop` handle (owned, counted on its group: dropping the group while one lives is a bug, a
+trap; `loop_clone(ref loop)` another of the same loop):
 what every spawn names and what a task is given as a parameter (by convention its first, `l`) to make resources and
 operations on. A loop used from a thread that is not its own traps (the core compares thread ids). `run(ref group)`
 (on the thread that made the group) starts the other loops' threads, runs loop 0 on the caller's until the group ends
@@ -64,8 +65,8 @@ operation's), and libuv's completion frees what was released. `timeout(op, ms)` 
 it the operation is ready with `uv.e_timedout` (awaiting then cancels it); a later `timeout` on the same operation
 replaces the deadline. Operations that refer to nothing the caller holds are owned `op` values (awaited with
 `op_ready`/`op_take`):
-- `sleep(ms)` (0), `signal(signum)` (the signal, once delivered: one-shot, the default action is back afterwards);
-- `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(signum)`, owned: the signal is
+- `sleep(loop, ms)` (0), `signal(loop, signum)` (the signal, once delivered: one-shot, the default action is back afterwards);
+- `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(loop, signum)`, owned: the signal is
   caught while it lives, deliveries nobody waits for are counted);
 - `write(stream, buf, at, len)` (`len` bytes of the borrowed buffer from `at`, copied, so the buffer is free at
   once), `write_own(stream, buf, len)` (the owned buffer moves into the write, which drops it once libuv is done:
@@ -74,15 +75,15 @@ replaces the deadline. Operations that refer to nothing the caller holds are own
   span_of`), views of bytes the caller holds; what the stream takes at once is written straight from them, only the
   rest copied, so they are free once the call returns), `shutdown(stream)` (the write side, once the pending writes
   are out); closing the stream
-  completes a pending write with `uv.e_canceled`; `stdout_write(buf, at, len)` writes to fd 1 (copied; blocking
+  completes a pending write with `uv.e_canceled`; `stdout_write(loop, buf, at, len)` writes to fd 1 (copied; blocking
   writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers
   see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
-- `fs_open(path, flags, mode)` (`path` a text: a borrowed byte vec, `buf_ref`, as every text an operation takes; the
+- `fs_open(loop, path, flags, mode)` (`path` a text: a borrowed byte vec, `buf_ref`, as every text an operation takes; the
   executor copies it NUL-terminated for libuv, and one holding a NUL byte is refused with `uv.e_inval`; awaited with
   `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the owned file or `err` the status; a result not
   taken closes with the operation), `fs_fstat(file)` (the size of a
   regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, buf, at, len, offset)` (copied);
-- `resolve(host, port, ms)` (`uv_getaddrinfo` on the thread pool over the text `host`, a name or a numeric address
+- `resolve(loop, host, port, ms)` (`uv_getaddrinfo` on the thread pool over the text `host`, a name or a numeric address
   (a NUL byte in it `uv.e_inval`), and the decimal `port` (u16) as the service, stream sockets of any family, within
   `ms` milliseconds; awaited
   with `resolve_ready`/`resolve_take`: a `resolved` union, `addrs` holding the owned address list or `err` the
@@ -97,25 +98,25 @@ filled; a pending value converts to no type that does not hold its loans, so it 
 borrows (bind it where it is made): `read(stream, buf, at, len)` (into `buf` from `at`: the byte count, `uv.e_eof` at
 the end),
 `read_within(stream, buf, at, len, ms)` (with a deadline), `accept(listener, client)` (a connection of `listener`
-accepted into the fresh `client`: 0, or the error), `event_wait(event)` (0, once the event is set; `uv.e_busy` while
+accepted into the fresh `client`: 0, or the error), `event_wait(loop, event)` (0, once the event is set; `uv.e_busy` while
 another wait on it is pending), `fs_read(file, buf, at, len, offset)` (the bytes read, 0 at the end),
-`fs_realpath(path, buf)` (the canonical form of the text `path` (a NUL byte in it `uv.e_inval`) into `buf`, which
+`fs_realpath(loop, path, buf)` (the canonical form of the text `path` (a NUL byte in it `uv.e_inval`) into `buf`, which
 must hold it with its NUL: its length, or the error),
 `tcp_connect(stream, addrs, i, ms)` (the fresh TCP `stream` connected to address `i` of `addrs`, an index past the
 list being a bug, within `ms` milliseconds: 0 once connected, or the error, `uv.e_connrefused` and `uv.e_timedout`
-among them; a failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new()`; the request
+among them; a failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new(loop)`; the request
 runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`).
 Each is awaited with its `<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills
 an operation-owned buffer and copies into `buf` on completion, so a cancelled one that the thread pool had started
 never writes into released memory. A range `at`/`len` past a buffer's end traps (a bug, not an outcome), as does a
-libuv status the executor cannot report (a handle that fails to initialize) and `run()` called from a task.
+libuv status the executor cannot report (a handle that fails to initialize) and `run` called from a task or from a thread other than the group's.
 
 Sizes: every length, offset into a buffer, byte count and index (`at`, `len`, `buf_new`'s length, `addrs_len`,
 `tcp_connect`'s `i`) is a `usize`; deadlines and times are u64 milliseconds, file offsets i64 (libuv's `int64_t`) and
 outcomes i64. `count(n)` is an outcome that is a byte count (a read's, a write's, checked non-negative first) as a
 `usize` length: the one conversion from the signed outcome (a negative one traps).
 
-Owned values (destructor.atz): `stream` (`tcp_new()`, `pipe_new()`; set up by `tcp_listen(stream, host, port,
+Owned values (destructor.atz): `stream` (`tcp_new(loop)`, `pipe_new(loop)`; set up by `tcp_listen(stream, host, port,
 backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16; `tcp_listen_flags` takes the
 `uv_tcp_bind` flags too: `uv.tcp_reuseport` lets every loop bind its own listener to one port) and `pipe_open(stream,
 fd)`, each a libuv status; dropping one closes it, its memory freed once libuv has
@@ -128,7 +129,7 @@ under one), `buf` (vec-llvm.atz's byte vec, `vec(u8)`: `buf_new(len)` is one of 
 (shared-llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the same event for another
 task; the event goes with its last owner) is an auto-reset flag: `event_set(event)` completes the pending
 `event_wait` or, with none, the next one. One read per stream and one accept per listener are pending at a time
-(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now()` is
+(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now(loop)` is
 the loop's time in milliseconds (for deadlines).
 """
 
@@ -463,9 +464,9 @@ def module(e):
         top.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
         top.append(e.let(name + "_ref", e.fld(e.v(name + "_r"), "ref")))
 
-    # the group: owned, torn down when dropped (after `run`: with a task live or a loop running, a bug); the loop
-    # handle: a plain pointer to a loop of the group, any thread's to hold (a loop used from a thread other than its
-    # own traps in the core), dropping nothing
+    # the group: owned, torn down when dropped (after `run`: with a task live, a loop running or a loop handle still
+    # held, a bug); the loop handle: a pointer to a loop of the group, any thread's to hold (a loop used from a thread
+    # other than its own traps in the core), counted on the group while it lives
     owned("group", "t_p_group", call("ex_teardown", v("self")))
     top.append(
         e.let(
@@ -474,7 +475,7 @@ def module(e):
                 e.fld(e.v("destructor"), "type_thread"),
                 e.rec(
                     p("under", e.v("t_p_loop")),
-                    p("destroy", e.stage(e.tup())),
+                    p("destroy", e.stage(call("ex_loop_release", v("self")))),
                     p("send", e.b(True)),
                     p("sync", e.b(True)),
                 ),
@@ -485,7 +486,8 @@ def module(e):
         top.append(e.let(name, e.fld(e.v("loop_r"), part)))
 
     def as_loop(l):
-        return e.mb.as_(l, k.lo("own_loop"))
+        """A fresh handle of the loop `l` (a statement list: counted, then the owned value)."""
+        return seq(call("ex_loop_hold", l), k.ret(e.mb.as_(l, k.lo("own_loop"))))
 
     k.dep(
         top,
@@ -505,14 +507,15 @@ def module(e):
         "t_void",
         call("ex_stop", k.cast(k.fld(raw(v("lr")), "group"), "t_p_group")),
     )
-    k.dep(top, "ex_loop_clone", ["lr"], ["loop_ref"], "loop_t", k.ret(as_loop(raw(v("lr")))))
+    k.dep(top, "ex_loop_clone", ["lr"], ["loop_ref"], "loop_t", let("l", raw(v("lr"))), as_loop(v("l")))
     k.dep(
         top,
         "ex_loop_at_group",
         ["gr", "i"],
         ["group_ref", "t_i32"],
         "loop_t",
-        k.ret(as_loop(call("ex_loop_at", raw(v("gr")), v("i")))),
+        let("l", call("ex_loop_at", raw(v("gr")), v("i"))),
+        as_loop(v("l")),
     )
     k.dep(top, "ex_now_loop", ["lr"], ["loop_ref"], "t_u64", k.ret(call("ex_now", raw(v("lr")))))
     owned("op", "t_p_op", call("ex_op_release", v("self")))
@@ -821,6 +824,7 @@ def module(e):
         ["loop_ref", "t_i32"],
         "signal_watch_t",
         let("l", raw(v("lr"))),
+        call("ex_loop_check", v("l")),
         let("w", as_watch(malloc(sizeof("t_p_watch")))),
         let("h", malloc(uv("uv_handle_size", kon("handle_signal")))),
         k.set(watch(v("w"), "loop"), k.cast(v("l"), "t_pv")),
@@ -2060,16 +2064,16 @@ def module(e):
     def macro_rec(bind, fields):
         return mtype(bind, e.fld(e.v("llvm"), "record"), e.rec(*fields))
 
-    def owned_thread(bind, under, destroy):
+    def owned_thread(bind, under, destroy, send):
         """Host statements: `bind_type`, `bind_ref`, `bind_own` of the owned type over the host local `under`, declared
-        to move to other threads (destructor-sys's `h_type_thread`: a host call, so `destroy` is staged one below
-        this body)."""
+        to move to other threads when `send` (destructor-sys's `h_type_thread`: a host call, so `destroy` is staged
+        one below this body), else of one thread like the executor's other operations."""
         return [
             e.let(
                 bind + "_r",
                 e.call(
                     e.lower(e.fld(e.v("destructor"), "h_type_thread")),
-                    e.rec(p("under", e.v(under)), p("destroy", destroy), p("send", e.b(True)), p("sync", e.b(False))),
+                    e.rec(p("under", e.v(under)), p("destroy", destroy), p("send", e.b(send)), p("sync", e.b(False))),
                 ),
             ),
             *[e.let(bind + "_" + f, e.fld(e.v(bind + "_r"), f)) for f in ["type", "ref", "own"]],
@@ -2141,9 +2145,10 @@ def module(e):
             *mtypes("opt", e.fld(e.v("option"), "type"), h1("elem"), ["type"], ["some", "none"]),
             e.let("rx_drop", dep("_rx_drop", ["ch"], [hm("t_pv")], hm("t_void"), e.stage(rx_drop_body))),
             # the owned handles: they move to other threads (nothing of a thread's own in them) but are not shared
-            *owned_thread("tx", "tx_rec", e.stage(e.call(m2("ex_sender_drop"), e.fld(e.v("self"), "ch")))),
-            *owned_thread("rx", "rx_rec", e.stage(e.call(h1("rx_drop"), e.fld(e.v("self"), "ch")))),
-            *owned_thread("pd", "pd_rec", e.stage(e.call(m2("ex_recv_drop"), e.fld(e.v("self"), "r")))),
+            *owned_thread("tx", "tx_rec", e.stage(e.call(m2("ex_sender_drop"), e.fld(e.v("self"), "ch"))), True),
+            *owned_thread("rx", "rx_rec", e.stage(e.call(h1("rx_drop"), e.fld(e.v("self"), "ch"))), True),
+            # (the pending receive names the task waiting: of one thread)
+            *owned_thread("pd", "pd_rec", e.stage(e.call(m2("ex_recv_drop"), e.fld(e.v("self"), "r"))), False),
             e.let(
                 "new_dep",
                 dep(
@@ -2326,165 +2331,157 @@ def module(e):
         arg="type",
     )
 
-    # spawn_join(co), spawn_join_on(co): the coroutine returns a value, delivered through a channel of its result
-    # type whose receiver the spawn yields (closed without a value when the task is destroyed instead)
-    for name, on in [("spawn_join", True)]:
-        top.append(e.let(name + "_b", e.def_func(e.v("d"), name)))
+    # spawn_join(co): the coroutine returns a value, delivered through a channel of its result type whose receiver the
+    # spawn yields (closed without a value when the task is destroyed instead)
+    name = "spawn_join"
+    top.append(e.let(name + "_b", e.def_func(e.v("d"), name)))
 
-        def place_j(n):
-            return tm.ptr_at(e, k2.cast_to(k2.lib("core", "ex_chan_node_elem", n), k2.host("pelem")), e.n(0))
+    def place_j(n):
+        return tm.ptr_at(e, k2.cast_to(k2.lib("core", "ex_chan_node_elem", n), k2.host("pelem")), e.n(0))
 
-        join_end_body = e.seq(
-            let("ch", k2.cast_to(v("ctx"), k2.lof("core", "t_p_chan"))),
-            let("n", k2.lib("core", "ex_chan_node_new", v("ch"))),
-            e.call(
-                k2.lof("values", "elem_put"),
-                e.tup(place_j(v("n")), e.call(k2.host("result"), k2.cast_to(v("fr"), fr_ptr_t))),
-            ),
-            let("st", k2.lib("core", "ex_chan_push", v("ch"), v("n"))),
-            k2.if_(
-                k2.ne(v("st"), e.n(0)),
-                let("__x", e.call(k2.lof("values", "elem_take"), place_j(v("n")))),
-                k2.lib("core", "ex_chan_node_free", v("n")),
-            ),
-            k2.lib("core", "ex_chan_sender_release", v("ch")),
-        )
-        join_abort_body = e.seq(
-            k2.lib("core", "ex_chan_sender_release", k2.cast_to(v("ctx"), k2.lof("core", "t_p_chan")))
-        )
-        spawn_join_body = e.seq(
-            let(
-                "ch",
-                k2.lib(
-                    "core",
-                    "ex_chan_new",
-                    k2.num(e.call(k2.lof("values", "size"), k2.host("ret_t")), "t_usize"),
-                ),
-            ),
-            # the task is the channel's one sender
-            k2.lib("core", "ex_chan_sender_add", v("ch")),
-            let(
-                "p",
-                tm.alloc_or_trap(
-                    e,
-                    k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
-                    k2.lof("llvm", "ptr_to_int"),
-                    k2.lo("t_isize"),
-                    e.call(k2.lof("llvm", "trap"), e.tup()),
-                ),
-            ),
-            k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+    join_end_body = e.seq(
+        let("ch", k2.cast_to(v("ctx"), k2.lof("core", "t_p_chan"))),
+        let("n", k2.lib("core", "ex_chan_node_new", v("ch"))),
+        e.call(
+            k2.lof("values", "elem_put"),
+            e.tup(place_j(v("n")), e.call(k2.host("result"), k2.cast_to(v("fr"), fr_ptr_t))),
+        ),
+        let("st", k2.lib("core", "ex_chan_push", v("ch"), v("n"))),
+        k2.if_(
+            k2.ne(v("st"), e.n(0)),
+            let("__x", e.call(k2.lof("values", "elem_take"), place_j(v("n")))),
+            k2.lib("core", "ex_chan_node_free", v("n")),
+        ),
+        k2.lib("core", "ex_chan_sender_release", v("ch")),
+    )
+    join_abort_body = e.seq(k2.lib("core", "ex_chan_sender_release", k2.cast_to(v("ctx"), k2.lof("core", "t_p_chan"))))
+    spawn_join_body = e.seq(
+        let(
+            "ch",
             k2.lib(
                 "core",
-                "ex_spawn_at",
-                loop_arg(),
-                v("p"),
-                fn_ptr2("resume"),
-                fn_ptr2("destroy"),
-                e.call(
-                    k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_end"))), p("to", k2.lo("t_pv")))
-                ),
-                e.call(
-                    k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_abort"))), p("to", k2.lo("t_pv")))
-                ),
-                k2.cast_to(v("ch"), k2.lo("t_pv")),
+                "ex_chan_new",
+                k2.num(e.call(k2.lof("values", "size"), k2.host("ret_t")), "t_usize"),
             ),
-            e.ret(
-                e.mb.as_(
-                    e.rec(
-                        p("ch", k2.cast_to(v("ch"), k2.lo("t_pv"))),
-                        p(
-                            "rx",
-                            tm.conv(
-                                e, k2.lof("llvm", "int_to_ptr"), e.mb.as_(e.n(0), k2.lo("t_isize")), k2.host("pelem")
+        ),
+        # the task is the channel's one sender
+        k2.lib("core", "ex_chan_sender_add", v("ch")),
+        let(
+            "p",
+            tm.alloc_or_trap(
+                e,
+                k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
+                k2.lof("llvm", "ptr_to_int"),
+                k2.lo("t_isize"),
+                e.call(k2.lof("llvm", "trap"), e.tup()),
+            ),
+        ),
+        k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+        k2.lib(
+            "core",
+            "ex_spawn_at",
+            loop_arg(),
+            v("p"),
+            fn_ptr2("resume"),
+            fn_ptr2("destroy"),
+            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_end"))), p("to", k2.lo("t_pv")))),
+            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_abort"))), p("to", k2.lo("t_pv")))),
+            k2.cast_to(v("ch"), k2.lo("t_pv")),
+        ),
+        e.ret(
+            e.mb.as_(
+                e.rec(
+                    p("ch", k2.cast_to(v("ch"), k2.lo("t_pv"))),
+                    p(
+                        "rx",
+                        tm.conv(e, k2.lof("llvm", "int_to_ptr"), e.mb.as_(e.n(0), k2.lo("t_isize")), k2.host("pelem")),
+                    ),
+                ),
+                k2.host("rx_own"),
+            )
+        ),
+    )
+    top.append(
+        e.func_impl(
+            e.v(name + "_b"),
+            co_t,
+            e.option_type_some(e.rec(p("spawn", e.mb.eval_value()), p("channel", chan_pub_t))),
+            e.option_type_some(errs_t(e)),
+            e.stage(
+                e.seq(
+                    e.if_only(
+                        arg("throws"),
+                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                    ),
+                    e.if_only(
+                        e.not_(arg("returns")),
+                        module_fail(e, arg("loc"), "executor-uv: spawn_join takes a coroutine returning a value"),
+                    ),
+                    *thread_checks(on),
+                    e.let("ret_t", arg("ret")),
+                    e.let(
+                        "chn",
+                        tm.module_must(
+                            e,
+                            tm.hf_rec(
+                                e,
+                                "c_channel",
+                                p("xx", tm.runtime_xx(e)),
+                                p("loc", arg("loc")),
+                                p("elem", e.v("ret_t")),
                             ),
                         ),
                     ),
-                    k2.host("rx_own"),
+                    e.let("rx_own", e.fld(e.v("chn"), "receiver_own")),
+                    e.let("resume", arg("resume")),
+                    e.let("destroy", arg("destroy")),
+                    e.let("result", arg("result")),
+                    e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
+                    e.let("pelem", e.call(lo_llvm("h_ptr"), e.v("ret_t"))),
+                    e.let(
+                        "join_end",
+                        tm.func_dep(
+                            e,
+                            lo_llvm("h_func_dep"),
+                            e.s("join_end"),
+                            ["fr", "ctx"],
+                            tm.fn_type_of(e, hm("llvm"), [hm("t_pv"), hm("t_pv")], hm("t_void")),
+                            e.stage(join_end_body),
+                        ),
+                    ),
+                    e.let(
+                        "join_abort",
+                        tm.func_dep(
+                            e,
+                            lo_llvm("h_func_dep"),
+                            e.s("join_abort"),
+                            ["ctx"],
+                            tm.fn_type_of(e, hm("llvm"), [hm("t_pv")], hm("t_void")),
+                            e.stage(join_abort_body),
+                        ),
+                    ),
+                    e.ret(
+                        e.rec(
+                            p(
+                                "spawn",
+                                tm.func_dep(
+                                    e,
+                                    lo_llvm("h_func_dep"),
+                                    e.s("spawn_join"),
+                                    params,
+                                    tm.fn_type_of(
+                                        e, hm("llvm"), param_types, e.fld(e.fld(e.v("chn"), "pub"), "receiver")
+                                    ),
+                                    e.stage(spawn_join_body),
+                                ),
+                            ),
+                            p("channel", e.fld(e.v("chn"), "pub")),
+                        )
+                    ),
                 )
             ),
         )
-        top.append(
-            e.func_impl(
-                e.v(name + "_b"),
-                co_t,
-                e.option_type_some(e.rec(p("spawn", e.mb.eval_value()), p("channel", chan_pub_t))),
-                e.option_type_some(errs_t(e)),
-                e.stage(
-                    e.seq(
-                        e.if_only(
-                            arg("throws"),
-                            module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
-                        ),
-                        e.if_only(
-                            e.not_(arg("returns")),
-                            module_fail(e, arg("loc"), "executor-uv: spawn_join takes a coroutine returning a value"),
-                        ),
-                        *thread_checks(on),
-                        e.let("ret_t", arg("ret")),
-                        e.let(
-                            "chn",
-                            tm.module_must(
-                                e,
-                                tm.hf_rec(
-                                    e,
-                                    "c_channel",
-                                    p("xx", tm.runtime_xx(e)),
-                                    p("loc", arg("loc")),
-                                    p("elem", e.v("ret_t")),
-                                ),
-                            ),
-                        ),
-                        e.let("rx_own", e.fld(e.v("chn"), "receiver_own")),
-                        e.let("resume", arg("resume")),
-                        e.let("destroy", arg("destroy")),
-                        e.let("result", arg("result")),
-                        e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
-                        e.let("pelem", e.call(lo_llvm("h_ptr"), e.v("ret_t"))),
-                        e.let(
-                            "join_end",
-                            tm.func_dep(
-                                e,
-                                lo_llvm("h_func_dep"),
-                                e.s("join_end"),
-                                ["fr", "ctx"],
-                                tm.fn_type_of(e, hm("llvm"), [hm("t_pv"), hm("t_pv")], hm("t_void")),
-                                e.stage(join_end_body),
-                            ),
-                        ),
-                        e.let(
-                            "join_abort",
-                            tm.func_dep(
-                                e,
-                                lo_llvm("h_func_dep"),
-                                e.s("join_abort"),
-                                ["ctx"],
-                                tm.fn_type_of(e, hm("llvm"), [hm("t_pv")], hm("t_void")),
-                                e.stage(join_abort_body),
-                            ),
-                        ),
-                        e.ret(
-                            e.rec(
-                                p(
-                                    "spawn",
-                                    tm.func_dep(
-                                        e,
-                                        lo_llvm("h_func_dep"),
-                                        e.s("spawn_join"),
-                                        params,
-                                        tm.fn_type_of(
-                                            e, hm("llvm"), param_types, e.fld(e.fld(e.v("chn"), "pub"), "receiver")
-                                        ),
-                                        e.stage(spawn_join_body),
-                                    ),
-                                ),
-                                p("channel", e.fld(e.v("chn"), "pub")),
-                            )
-                        ),
-                    )
-                ),
-            )
-        )
+    )
 
     top.append(e.finish(e.v("d")))
 

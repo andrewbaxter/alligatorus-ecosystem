@@ -4188,6 +4188,18 @@ def _def_asm_type(e, x):
 ATOMIC_KINDS = ["load", "store", "rmw", "cmpxchg", "fence"]
 ATOMIC_RMW_OPS = ["add", "sub", "xchg", "and", "or", "xor"]
 ATOMIC_ORDERINGS = ["monotonic", "acquire", "release", "acq_rel", "seq_cst"]
+# what each kind admits: a load never releases, a store never acquires, a fence orders both ways or one
+ATOMIC_KIND_ORDERINGS = {
+    "load": ["monotonic", "acquire", "seq_cst"],
+    "store": ["monotonic", "release", "seq_cst"],
+    "rmw": ATOMIC_ORDERINGS,
+    "cmpxchg": ATOMIC_ORDERINGS,
+    "fence": ["acquire", "release", "acq_rel", "seq_cst"],
+}
+# a failed exchange writes nothing, so its ordering never releases
+ATOMIC_FAILURE_ORDERINGS = ["monotonic", "acquire", "seq_cst"]
+# the integer widths the hardware accesses atomically
+ATOMIC_BITS = [8, 16, 32, 64]
 
 
 def _def_atomic_type(e, x):
@@ -4202,6 +4214,9 @@ def _def_atomic_type(e, x):
 
     def is_one_of(value, names):
         return functools.reduce(lambda acc, n: or_b(e, acc, e.eq(value, e.s(n))), names, e.b(False))
+
+    def is_one_of_n(value, numbers):
+        return functools.reduce(lambda acc, n: or_b(e, acc, e.eq(value, num(e, n))), numbers, e.b(False))
 
     def fail(msg):
         return ret_m(e, err_cve(e, loc(e), msg))
@@ -4246,8 +4261,8 @@ def _def_atomic_type(e, x):
         )
         out.append(
             e.if_only(
-                e.mb.operator_lt(acc(e, xx(e), value_t, "lint", "bits"), num(e, 8)),
-                fail("llvm atomic_fn " + kind + ": the value type must have 8 bits or more"),
+                e.not_(is_one_of_n(acc(e, xx(e), value_t, "lint", "bits"), ATOMIC_BITS)),
+                fail("llvm atomic_fn " + kind + ": the value type must be an integer of 8, 16, 32 or 64 bits"),
             )
         )
         if value_at is not None:
@@ -4285,9 +4300,19 @@ def _def_atomic_type(e, x):
             e.not_(is_one_of(in_(e, "kind"), ATOMIC_KINDS)),
             fail("llvm atomic_fn kind must be one of " + ", ".join(ATOMIC_KINDS)),
         ),
-        e.if_only(
-            e.not_(is_one_of(in_(e, "ordering"), ATOMIC_ORDERINGS)),
-            fail("llvm atomic_fn ordering must be one of " + ", ".join(ATOMIC_ORDERINGS)),
+        # the orderings each kind admits (a load never releases, a store never acquires, a fence orders both ways)
+        e.mb.if_of(
+            [
+                (
+                    kind_is(kind),
+                    e.if_only(
+                        e.not_(is_one_of(in_(e, "ordering"), orderings)),
+                        fail("llvm atomic_fn " + kind + " ordering must be one of " + ", ".join(orderings)),
+                    ),
+                )
+                for kind, orderings in ATOMIC_KIND_ORDERINGS.items()
+            ],
+            e.seq(),
         ),
         e.if_only(
             e.not_(e.if_else(kind_is("rmw"), is_one_of(in_(e, "op"), ATOMIC_RMW_OPS), e.eq(in_(e, "op"), e.s("")))),
@@ -4296,10 +4321,16 @@ def _def_atomic_type(e, x):
         e.if_only(
             e.not_(
                 e.if_else(
-                    kind_is("cmpxchg"), is_one_of(in_(e, "failure"), ATOMIC_ORDERINGS), e.eq(in_(e, "failure"), e.s(""))
+                    kind_is("cmpxchg"),
+                    is_one_of(in_(e, "failure"), ATOMIC_FAILURE_ORDERINGS),
+                    e.eq(in_(e, "failure"), e.s("")),
                 )
             ),
-            fail("llvm atomic_fn failure is an ordering for cmpxchg and empty otherwise"),
+            fail(
+                "llvm atomic_fn failure is one of "
+                + ", ".join(ATOMIC_FAILURE_ORDERINGS)
+                + " for cmpxchg (no release: a failed exchange writes nothing) and empty otherwise"
+            ),
         ),
         e.let("at_params", params),
         e.let("at_value_t", e.rec(e.p("v", e.opt_none(ty(e))))),

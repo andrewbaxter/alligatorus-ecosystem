@@ -2,7 +2,8 @@
 an owned guard), here in the uv project since it links libuv; see box.py's docstring."""
 
 from ..memory import box
+from .libuv import MUTEX_SIZE
 
 
 def module(e):
-    return box.module(e, box.MUTEX)
+    return box.module(e, box.MUTEX, mutex_size=MUTEX_SIZE)

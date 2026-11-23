@@ -7,15 +7,20 @@ counter behind a mutex (mutex-uv.atz) shared through an atomic shared pointer (s
 `bumper` tasks, one per loop, each lock and add one to a thousand times, and a second counter in a static slot
 (static-llvm.atz: a mutex nobody passes around, reached through the slot's handle) they raise the same way, each
 sending a done signal through a second channel; `main_task` then locks and prints both counts (`count 4000`, `static
-4000`); `main` takes the static's mutex out at the end so it drops. The exit status is what `run` returns.
+4000`), and sends on a sender whose receiver it has dropped (`late -125`: `uv.e_canceled`); `main` takes the static's
+mutex out at the end so it drops. The exit status is what `run` returns.
 
 The ERR variants must each fail to compile: `task` handed a record holding a raw pointer (`raw`: it may alias
 anything), a shared (non-atomic) record (`shared`), a mutable borrow of a local (`borrow`), a byte slice (`slice`: a
 view of memory, refused like a pointer); a channel of a record holding a raw pointer (`chan_raw`); an atomic shared
 pointer over a mutex of a record holding a raw pointer (`arc_raw`: the mutex is no more sendable than its element) and
 over a channel sender (`arc_sender`: sendable, not shareable); `spawn_join` over a coroutine that throws
-(`join_throws`) and over one returning nothing (`join_void`); a mutex guard held across an awaited sleep (`guard`:
-refused at the suspension); a static of a record holding a raw pointer (`static`: not shareable)."""
+(`join_throws`), over one returning nothing (`join_void`) and over one returning a record holding a raw pointer
+(`join_raw`: the result crosses to the receiver's thread); `task` handed one of the executor's own owned values, a
+stream (`task_stream`: of one loop's thread, declared `send` by nothing); a mutex guard held across an awaited sleep (`guard`:
+refused at the suspension) and one that is a temporary of the suspending statement (`guard_temp`: a locked count
+and an awaited sleep as the arguments of one call); a static of a record holding a raw pointer (`static`: not shareable).
+"""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
@@ -24,6 +29,8 @@ from . import tasks
 
 LOOPS = 4
 BUMPS = 1000
+# libuv's UV_ECANCELED: what a send yields once the receiver is gone
+E_CANCELED = -125
 ERRS = [
     "raw",
     "shared",
@@ -34,17 +41,21 @@ ERRS = [
     "arc_sender",
     "join_throws",
     "join_void",
+    "join_raw",
+    "task_stream",
     "guard",
+    "guard_temp",
     "static",
 ]
 
 
 def expected():
-    return "sum %d\nsquares %d\ncount %d\nstatic %d\n" % (
+    return "sum %d\nsquares %d\ncount %d\nstatic %d\nlate %d\n" % (
         sum(range(LOOPS)),
         sum(i * i for i in range(LOOPS)),
         LOOPS * BUMPS,
         LOOPS * BUMPS,
+        E_CANCELED,
     )
 
 
@@ -117,6 +128,7 @@ def module(e, mode=APP):
         ("s_squares", "squares %d\n"),
         ("s_count", "count %d\n"),
         ("s_static", "static %d\n"),
+        ("s_late", "late %d\n"),
     ]:
         k.text(top, name, text)
 
@@ -164,6 +176,10 @@ def module(e, mode=APP):
         e.seq(let("g", e.call(k.lof("mx", "lock"), get(v("a")))), printf(k.cstr("s_count"), get(v("g")))),
         let("sh", e.call(k.lof("st", "at"), e.tup())),
         e.seq(let("g2", e.call(k.lof("mx", "lock"), get(v("sh")))), printf(k.cstr("s_static"), get(v("g2")))),
+        # a sender outliving its receiver: the send is refused with e_canceled (the element dropped)
+        let("tx_late", e.call(k.lof("ch", "sender_of"), v("rx"))),
+        e.seq(let("__rx_gone", move(v("rx")))),
+        printf(k.cstr("s_late"), k.call("ch_send", v("tx_late"), i32(9))),
     )
     tasks.coro(e, k, top, "main_task", main_params, "main_task_fn_t", main_task)
 
@@ -259,10 +275,60 @@ def module(e, mode=APP):
             ),
         )
         spawns.append(tasks.spawn(e, k, "bad", v("l1"), li(1), e.call(k.lof("ar", "clone"), v("a"))))
+    if err == "guard_temp":
+        # the guard an unnamed intermediate of the statement that suspends: the lock's result and an awaited sleep as
+        # the arguments of one call taking the guard by value
+        top.append(e.let("mx_guard", e.fld(e.v("mx"), "guard")))
+        top.append(e.let("bad_fn_t", k.fn_t(["t_loop", "ar_t"], "t_void")))
+        k.dep(top, "hold", ["g", "n"], ["mx_guard", "t_i32"], "t_void", k.set(get(v("g")), k.add(get(v("g")), v("n"))))
+        tasks.coro(
+            e,
+            k,
+            top,
+            "bad",
+            ["l", "a"],
+            "bad_fn_t",
+            e.seq(
+                k.call(
+                    "hold",
+                    e.call(k.lof("mx", "lock"), get(v("a"))),
+                    k.numc(
+                        e.call(
+                            e.call(
+                                k.lof("llvm", "await_fn"),
+                                e.rec(p("resume", k.lof("ex", "op_ready")), p("result", k.lof("ex", "op_take"))),
+                            ),
+                            k.lib("ex", "sleep", v("l"), k.num(10, "t_u64")),
+                        ),
+                        "t_i32",
+                    ),
+                )
+            ),
+        )
+        spawns.append(tasks.spawn(e, k, "bad", v("l1"), li(1), e.call(k.lof("ar", "clone"), v("a"))))
     if err == "static":
         # a static of a record holding a raw pointer: not shareable between threads
         top.append(e.let("bad_t", k.record_t([("p", "t_pv"), ("n", "t_i32")])))
         top.append(e.let("bad_st", e.call(e.fld(e.v("staticm"), "type"), e.v("bad_t"))))
+    if err == "join_raw":
+        top.append(e.let("bad_t", k.record_t([("p", "t_pv"), ("n", "t_i32")])))
+        top.append(e.let("raw_fn_t", k.fn_t(["t_loop", "t_i32"], "bad_t")))
+        tasks.coro(
+            e,
+            k,
+            top,
+            "bad",
+            ["l", "n"],
+            "raw_fn_t",
+            e.seq(e.ret(e.mb.as_(e.rec(p("p", k.null()), p("n", v("n"))), k.lo("bad_t")))),
+            spawned=False,
+        )
+        top.append(e.let("bad_sj", e.call(ex("spawn_join"), e.v("bad"))))
+    if err == "task_stream":
+        top.append(e.let("ex_stream", e.fld(e.v("ex"), "stream")))
+        top.append(e.let("bad_fn_t", k.fn_t(["t_loop", "ex_stream"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["l", "s"], "bad_fn_t", e.seq())
+        spawns.append(tasks.spawn(e, k, "bad", v("l1"), li(1), k.lib("ex", "tcp_new", v("l1"))))
     if err == "join_void":
         top.append(e.let("void_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
         tasks.coro(e, k, top, "bad", ["l", "n"], "void_fn_t", e.seq(), spawned=False)

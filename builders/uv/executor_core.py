@@ -7,8 +7,8 @@ A group (`uv_exec.group`, `ex_group_new(n)`) is `count` loops (`uv_exec.loop`, `
 of its own (`uv_loop_init`) with its task lists, its stdout queue and an inbox; loop 0 runs on the thread that made
 the group (its thread id is recorded there), loops 1.. each on a thread of their own (`uv_thread_create`, at
 `ex_run`), and a task runs on its loop's thread from its spawn to its end (libuv handles belong to their loop's
-thread, so nothing of a task migrates). Whether the calling thread is a loop's is its recorded thread id against
-`uv_thread_self` (`ex_loop_is_here`): what decides between a local and a remote wake or spawn, and what
+thread, so nothing of a task migrates). Whether the calling thread is a loop's is its recorded thread id (stored
+atomically by the thread running it, 0 while none does) against `uv_thread_self`: what decides between a local and a remote wake or spawn, and what
 `ex_loop_check` traps on when a loop is used from another thread (a resource made on it, a task spawned locally). The
 group's first use holds the standard descriptors: one the process was started without is /dev/null opened the other
 way, so its use fails with EBADF and no descriptor libuv opens takes its number.
@@ -18,7 +18,8 @@ allocated, freed here at the task's end) into a task of `loop`: on that loop's t
 else it is pushed onto the loop's inbox (a mutex-protected list, `uv_async_send` waking the loop), which the owning
 thread drains (`ex_on_async`). `ex_spawn_local` is the same for the calling thread's own loop alone (a trap else).
 `end(frame, ctx)` runs on the task's thread when its coroutine completes (the typed layer's result delivery),
-`abort(ctx)` when the task is destroyed instead (the executor stopping); either may be null.
+`abort(ctx)` when the task is destroyed instead (the executor stopping, or a spawn that reached a loop whose run had
+ended); either may be null.
 
 Waking: every completion calls `ex_wake(task)`: on the task's own thread it joins the ready list; from another
 thread (a channel send) the task is pushed onto its loop's inbox with its `inflight` count raised, and the owning
@@ -37,7 +38,9 @@ loop's async sent); each loop then destroys its remaining tasks (their frames' d
 one), settles (libuv done with what they released) and its thread ends; `ex_run` joins them and yields 0 after a
 stop, else the number of tasks that were waiting for what never comes. `ex_run` may be called again.
 `ex_teardown(g)` closes every loop, frees the group and shuts libuv down (nothing of any executor may be used after
-it); a loop still running, a task still live or a handle still open is a bug (a trap).
+it); a loop still running, a task still live, a loop handle still held (`ex_loop_hold`/`ex_loop_release`: the typed
+layer's handles, counted on the group) or a libuv handle still open is a bug (a trap). The one process-wide state is
+the flag that the standard descriptors were held (the first group's making does it, once).
 
 Operations (`uv_exec.op`, each of one loop: `ex_op_new(loop, req_size)`): the readiness protocol the typed layer's
 awaits use (`ex_op_done`, `ex_op_take`, `ex_op_finish`, `ex_op_release`, the deadline timers `ex_op_arm`/
@@ -116,6 +119,7 @@ GROUP = [
     ("stopping", "t_i32"),
     ("stop_requested", "t_i32"),
     ("running", "t_i32"),
+    ("handles", "t_i32"),
 ]
 OP = [
     ("task", "t_pv"),
@@ -159,6 +163,8 @@ FN_EXPORTS = [
     "ex_now",
     "ex_group_new",
     "ex_loop_at",
+    "ex_loop_hold",
+    "ex_loop_release",
     "ex_wake",
     "ex_spawn_at",
     "ex_spawn_local",
@@ -201,6 +207,7 @@ def module(e):
     top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
     top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
     top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    top.append(e.let("t_pusize", k.ptr_t("t_usize")))
     for name, fields in STRUCTS:
         top.append(e.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
         top.append(e.let("t_p_" + name, k.ptr_t("t_" + name)))
@@ -218,6 +225,9 @@ def module(e):
     k.atomic(top, "at_sub", "rmw", ["t_pi32", "t_i32"], "t_i32", op="sub")
     k.atomic(top, "at_load", "load", ["t_pi32"], "t_i32", ordering="acquire")
     k.atomic(top, "at_store", "store", ["t_pi32", "t_i32"], "t_void", ordering="release")
+    # a loop's thread id: stored by the thread that runs the loop, read by any thread deciding whether it is that one
+    k.atomic(top, "at_load_tid", "load", ["t_pusize"], "t_usize", ordering="acquire")
+    k.atomic(top, "at_store_tid", "store", ["t_pusize", "t_usize"], "t_void", ordering="release")
     k.text(top, "s_dev_null", "/dev/null")
 
     v = e.v
@@ -271,10 +281,10 @@ def module(e):
     def not_null(ptr):
         return e.not_(k.is_null(ptr))
 
-    def addr(place):
-        """The address of the i32 field place `place` (an atomic operand)."""
+    def addr(place, ptr_ty="t_pi32"):
+        """The address of the field place `place` (an atomic operand), as the pointer type binding `ptr_ty`."""
         return k.cast_to(
-            e.call(k.lof("llvm", "addr_of"), e.rec(p("value", place), p("to", k.lo("t_pv")))), k.lo("t_pi32")
+            e.call(k.lof("llvm", "addr_of"), e.rec(p("value", place), p("to", k.lo("t_pv")))), k.lo(ptr_ty)
         )
 
     def at_add(place, n):
@@ -288,6 +298,12 @@ def module(e):
 
     def at_store(place, n):
         return call("at_store", addr(place), i32(n))
+
+    def tid_load(l):
+        return call("at_load_tid", addr(lp(l, "tid"), "t_pusize"))
+
+    def tid_store(l, value):
+        return call("at_store_tid", addr(lp(l, "tid"), "t_pusize"), value)
 
     def task(t, name):
         return k.fld(k.cast(t, "t_p_task"), name)
@@ -313,8 +329,9 @@ def module(e):
         return uv("uv_mutex_unlock", m)
 
     def here(l):
-        """Whether the calling thread is the loop `l`'s."""
-        return k.eq(lp(l, "tid"), uv("uv_thread_self", e.tup()))
+        """Whether the calling thread is the loop `l`'s: its recorded thread id (0 while no thread runs it: a loop
+        of a thread not yet started, or whose run ended, is nobody's, so it is reached through its inbox)."""
+        return k.eq(tid_load(l), uv("uv_thread_self", e.tup()))
 
     def op_loop(o):
         return k.cast(op(o, "loop"), "t_p_loop")
@@ -382,11 +399,27 @@ def module(e):
         "t_void",
         free(v("t")),
     )
+    # A fresh task that arrived once its loop's run ended (spawned after a stop): destroyed unrun, as the tasks left
+    # at the end are.
+    k.dep(
+        top,
+        "ex_task_discard",
+        ["t"],
+        ["t_pv"],
+        "t_void",
+        e.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
+        k.if_(
+            not_null(task(v("t"), "abort")),
+            e.call(k.fn_of(task(v("t"), "abort"), "abort_fn_t"), task(v("t"), "ctx")),
+        ),
+        free(task(v("t"), "frame")),
+        call("ex_task_free", v("t")),
+    )
     k.dep(
         top,
         "ex_inbox_drain",
-        ["l"],
-        ["t_p_loop"],
+        ["l", "running"],
+        ["t_p_loop", "t_i1"],
         "t_void",
         lock(lp(v("l"), "inbox_mutex")),
         let("t", lp(v("l"), "inbox_head")),
@@ -399,7 +432,7 @@ def module(e):
             let("n", task(v("t"), "inbox_next")),
             k.if_else(
                 k.is_null(task(v("t"), "loop")),
-                call("ex_adopt", v("l"), v("t")),
+                k.if_else(v("running"), call("ex_adopt", v("l"), v("t")), call("ex_task_discard", v("t"))),
                 seq(
                     let("was", at_sub(task(v("t"), "inflight"), 1)),
                     k.if_else(
@@ -419,7 +452,7 @@ def module(e):
         ["h"],
         ["t_pv"],
         "t_void",
-        call("ex_inbox_drain", k.cast(uv("uv_handle_get_data", v("h")), "t_p_loop")),
+        call("ex_inbox_drain", k.cast(uv("uv_handle_get_data", v("h")), "t_p_loop"), true()),
     )
     # --- the current loop ---
     k.dep(
@@ -453,7 +486,9 @@ def module(e):
         "t_void",
         *[k.set(lp(v("l"), f), k.null()) for f, t in LOOP if t == "t_pv"],
         *[k.set(lp(v("l"), f), i32(0)) for f, t in LOOP if t == "t_i32"],
-        k.set(lp(v("l"), "tid"), uv("uv_thread_self", e.tup())),
+        # loop 0 is the group's thread's from the start; the others are their threads' once those run (`ex_thread_main`)
+        k.set(lp(v("l"), "tid"), k.num(0, "t_usize")),
+        k.if_(k.eq(v("i"), e.n(0)), k.set(lp(v("l"), "tid"), uv("uv_thread_self", e.tup()))),
         k.set(lp(v("l"), "group"), k.cast(v("g"), "t_pv")),
         k.set(lp(v("l"), "index"), v("i")),
         k.set(lp(v("l"), "uv"), malloc(uv("uv_loop_size", e.tup()))),
@@ -475,13 +510,15 @@ def module(e):
         "t_p_group",
         k.if_(k.lt(v("n"), e.n(1)), trap()),
         k.if_(
-            k.eq(k.at(k.gptr("ex_stdio_held")), e.n(0)),
-            k.set(k.at(k.gptr("ex_stdio_held")), i32(1)),
+            k.eq(call("at_add", k.cast_to(k.gptr("ex_stdio_held"), k.lo("t_pi32")), i32(1)), e.n(0)),
             call("ex_stdio_hold"),
         ),
         let("g", k.cast(malloc(sizeof("t_p_group")), "t_p_group")),
         k.set(grp(v("g"), "count"), v("n")),
-        *[k.set(grp(v("g"), f), i32(0)) for f in ["waiting", "pending", "stopping", "stop_requested", "running"]],
+        *[
+            k.set(grp(v("g"), f), i32(0))
+            for f in ["waiting", "pending", "stopping", "stop_requested", "running", "handles"]
+        ],
         k.set(grp(v("g"), "mutex"), malloc(k.num(kon("mutex_size"), "t_usize"))),
         checked(uv("uv_mutex_init", grp(v("g"), "mutex"))),
         k.set(grp(v("g"), "loops"), malloc(k.mul(sizeof("t_p_loop"), k.numc(v("n"), "t_usize")))),
@@ -491,7 +528,19 @@ def module(e):
     # A loop used from a thread that is not its own: a bug.
     k.dep(top, "ex_loop_check", ["l"], ["t_p_loop"], "t_void", k.if_(e.not_(here(v("l"))), trap()))
     k.dep(top, "ex_loop_uv", ["l"], ["t_p_loop"], "t_pv", k.ret(lp(v("l"), "uv")))
-    k.dep(top, "ex_now", ["l"], ["t_p_loop"], "t_u64", k.ret(uv("uv_now", lp(v("l"), "uv"))))
+    k.dep(
+        top,
+        "ex_now",
+        ["l"],
+        ["t_p_loop"],
+        "t_u64",
+        call("ex_loop_check", v("l")),
+        k.ret(uv("uv_now", lp(v("l"), "uv"))),
+    )
+    # The handles the typed layer hands out for a loop are counted on its group (any thread's): a group torn down
+    # while one is held is a bug.
+    k.dep(top, "ex_loop_hold", ["l"], ["t_p_loop"], "t_void", at_add(grp(lp(v("l"), "group"), "handles"), 1))
+    k.dep(top, "ex_loop_release", ["l"], ["t_p_loop"], "t_void", at_sub(grp(lp(v("l"), "group"), "handles"), 1))
 
     # --- waking a task: on its own thread the ready list, from another its loop's inbox ---
     k.dep(
@@ -956,8 +1005,8 @@ def module(e):
             k.set(lp(v("l"), "tail"), k.null()),
         ),
         call("ex_settle", v("l")),
-        # messages that arrived meanwhile (wakes of tasks now gone) are dropped
-        call("ex_inbox_drain", v("l")),
+        # messages that arrived meanwhile: wakes of tasks now gone are dropped, fresh tasks destroyed unrun
+        call("ex_inbox_drain", v("l"), false()),
         k.set(lp(v("l"), "running"), i32(0)),
     )
     k.dep(
@@ -966,8 +1015,10 @@ def module(e):
         ["arg"],
         ["t_pv"],
         "t_void",
-        k.set(lp(v("arg"), "tid"), uv("uv_thread_self", e.tup())),
+        tid_store(k.cast(v("arg"), "t_p_loop"), uv("uv_thread_self", e.tup())),
         call("ex_run_loop", k.cast(v("arg"), "t_p_loop")),
+        # (the thread's id may be reused by a later thread: the loop is nobody's again)
+        tid_store(k.cast(v("arg"), "t_p_loop"), k.num(0, "t_usize")),
     )
     k.dep(
         top,
@@ -1012,6 +1063,7 @@ def module(e):
         ["t_p_group"],
         "t_void",
         k.if_(k.ne(grp(v("g"), "running"), e.n(0)), trap()),
+        k.if_(k.ne(at_load(grp(v("g"), "handles")), e.n(0)), trap()),
         k.for_(
             "i",
             0,

@@ -7,8 +7,8 @@ as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`u
 (`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
 `ptr(void)` parameters (a function through `llvm.fn_to_ptr`). Constants are ints: the handle and request kinds, the
 run modes, the errors the executor and its users compare against, the `uv_fs_open` flags, the `uv_tcp_bind` flags, the
-signal numbers (Linux) and the sizes of the opaque thread structs (`uv_thread_t`, `uv_mutex_t`, `uv_cond_t`,
-`uv_key_t`: Linux x86_64 glibc), which a caller allocates as blocks of that many bytes. Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over it.
+signal numbers (Linux) and the sizes of the opaque thread structs (`uv_thread_t`, `uv_mutex_t`: Linux x86_64 glibc),
+which a caller allocates as blocks of that many bytes. Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over it.
 """
 
 from collections import namedtuple
@@ -72,11 +72,10 @@ EXTERNS = [
     Extern("uv_signal_stop", ["pv"], "i32", False),
     Extern("uv_ref", ["pv"], "void", False),
     Extern("uv_unref", ["pv"], "void", False),
-    # loops of a thread's own, async wakeups, threads, mutexes, condition variables and thread-local keys (the
-    # executor's threaded form); their structs are opaque: `thread_size`, `mutex_size`, `cond_size`, `key_size` below
+    # loops of a thread's own, async wakeups, threads and mutexes (the executor's threaded form); their structs are
+    # opaque: `thread_size`, `mutex_size` below
     Extern("uv_loop_init", ["pv"], "i32", False),
     Extern("uv_loop_size", [], "usize", False),
-    Extern("uv_loop_alive", ["pv"], "i32", False),
     Extern("uv_async_init", ["pv", "pv", "pv"], "i32", False),
     Extern("uv_async_send", ["pv"], "i32", False),
     Extern("uv_thread_create", ["pv", "pv", "pv"], "i32", False),
@@ -86,16 +85,6 @@ EXTERNS = [
     Extern("uv_mutex_destroy", ["pv"], "void", False),
     Extern("uv_mutex_lock", ["pv"], "void", False),
     Extern("uv_mutex_unlock", ["pv"], "void", False),
-    Extern("uv_cond_init", ["pv"], "i32", False),
-    Extern("uv_cond_destroy", ["pv"], "void", False),
-    Extern("uv_cond_wait", ["pv", "pv"], "void", False),
-    Extern("uv_cond_signal", ["pv"], "void", False),
-    Extern("uv_cond_broadcast", ["pv"], "void", False),
-    Extern("uv_key_create", ["pv"], "i32", False),
-    Extern("uv_key_delete", ["pv"], "void", False),
-    Extern("uv_key_get", ["pv"], "pv", False),
-    Extern("uv_key_set", ["pv", "pv"], "void", False),
-    Extern("uv_queue_work", ["pv", "pv", "pv", "pv"], "i32", False),
 ]
 
 _Field = namedtuple("_Field", ["name", "ty"])
@@ -153,14 +142,11 @@ KONSTS = [
     ("req_write", 3),
     ("req_shutdown", 4),
     ("req_fs", 6),
-    ("req_work", 7),
     ("req_getaddrinfo", 8),
-    # the sizes of the opaque thread structs (Linux x86_64 glibc: pthread_t, pthread_mutex_t, pthread_cond_t,
-    # pthread_key_t), for the blocks holding them
+    # the sizes of the opaque thread structs (Linux x86_64 glibc: pthread_t, pthread_mutex_t), for the blocks holding
+    # them
     ("thread_size", 8),
     ("mutex_size", MUTEX_SIZE),
-    ("cond_size", 48),
-    ("key_size", 4),
     # uv_tcp_bind flags
     ("tcp_reuseport", 2),
     # address families and socket types (`addrinfo` hints)

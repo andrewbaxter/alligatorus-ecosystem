@@ -2,14 +2,16 @@
 every task: the opt-in, checked form of a global (llvm's `alloc_dep` is the raw one, the sys layer's).
 
 `static.type(elem)` yields `{type, at, init, take}` for a constant element type `elem`, which must pass values.atz's
-`sync` walk (readers on several threads reach it at once: an atomic shared pointer, a mutex of a sendable element, a
-number; a raw pointer or a non-atomic shared value is refused) and hold no lifetime level. Each call makes one slot
-(a zeroed global of the element type) and its initialized flag:
-- `init(x)` moves `x` into the slot, once, before the threads that read it start (a second `init` traps);
+`detach` walk (the slot is no function's: no borrow, no lifetime level, no loan), its `sync` walk (readers on several
+threads reach it at once: an atomic shared pointer, a mutex of a sendable element, a number; a raw pointer or a
+non-atomic shared value is refused) and its `send` walk (`init` and `take` move the element between the threads that
+call them). Each call makes one slot (a zeroed global of the element type) and its initialized flag:
+- `init(x)` moves `x` into the slot, once, on one thread before the threads that read it start (a second `init`
+  traps; the flag is plain memory, ordered against the readers by their threads' start);
 - `at()` is the slot's handle (`type`: an unowned, copyable value, `send` and `sync`; as every box handle it is made
   from a pointer, so a raw `llvm.ptr` cast to it is the sys-level forgery a raw pointer always is) whose `get()` is the
-  element's shared in-place use (values.atz's element aspect, as a shared owner's) on any thread; a `get` before
-  `init` reads a zeroed slot, so an app initializes first;
+  element's shared in-place use (values.atz's element aspect, as a shared owner's) on any thread; `at` before `init`
+  traps (the slot holds no element yet), and a handle taken before `take` is the app's to stop using;
 - `take()` moves the element out (the slot zeroed and uninitialized again: a later `init` may refill it): what an
   app does at its end so the element drops (the heap check counts what a static keeps).
 The slot's functions (`static_<elem>_elem`, `_init`, `_take`, `_at`) are dependencies defined once per slot.
@@ -105,15 +107,19 @@ def module(e):
         e.let("argv", a(e, "argument")),
         e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), label + ": argument has no value"))),
         *const_type_arg(e, label, e.v("argv"), "elem"),
-        # readers on several threads: the element must be shareable; a level would tie the slot to a function
-        tm.unwrap_or(
-            e,
-            e.call(
-                e.lower(e.fld(e.v("values"), "sync_check")),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem"))),
-            ),
-            tm.fail_ret(e),
-        ),
+        # the slot is no function's (`detach`), readers on several threads reach it (`sync`), `init` and `take` move
+        # the element between threads (`send`)
+        *[
+            tm.unwrap_or(
+                e,
+                e.call(
+                    e.lower(e.fld(e.v("values"), check)),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem"))),
+                ),
+                tm.fail_ret(e),
+            )
+            for check in ["detach_check", "sync_check", "send_check"]
+        ],
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), cve_t(e))),
         e.if_only(
             e.fld(e.v("floor"), "is_some"),
@@ -163,7 +169,13 @@ def module(e):
         e.let("handle_t", _raw_of(e, "st")),
         e.let(
             "at_dep",
-            dep("_at", (), [], e.v("handle_t"), e.stage(e.seq(e.ret(e.mb.as_(slot_addr(), h1("handle_t")))))),
+            dep(
+                "_at",
+                (),
+                [],
+                e.v("handle_t"),
+                e.stage(e.seq(e.if_only(e.eq(flag(), e.n(0)), trap()), e.ret(e.mb.as_(slot_addr(), h1("handle_t"))))),
+            ),
         ),
         e.let(
             "init_dep",

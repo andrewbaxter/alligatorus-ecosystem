@@ -90,8 +90,9 @@ borrow);
 it). `send_check`, `sync_check` and `detach_check` (each `({xx, loc, type}) -> eresult(())`) walk a type for
 a thread aspect: the type's own answer when it has one, else every part (`parts_i`) checked, their errors gathered
 under one naming the whole; a type with neither is an error (never assumed safe). `suspend_check({xx, loc}) ->
-eresult(())` walks the live scope's bindings (`eval.scope_bindings`, a composite's parts too) and refuses when one
-holds a value whose type refuses `suspend_i`. The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
+eresult(())` walks the live scope's bindings (`eval.scope_bindings`, a composite's parts too) and the scope's live
+temporaries (`eval.scope_temp_types`) and refuses when one holds a value whose type refuses `suspend_i`, itself or
+through its parts (`suspend_type_check({xx, loc, type})`). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
 its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is every type's
 `merge` (the `eval.type` method, asked of the first valued arrival's type with the other arrivals' types in order;
 every arrival is then cast to the answer by the ordinary cast), which lifetimes.atz's borrow and level types answer
@@ -459,12 +460,69 @@ def _thread_check(e, top, name):
 
 
 def _suspend_check(e, top):
-    """`suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
-    a composite binding too) whose held type (`held_i`) refuses `suspend_i` is an error."""
+    """`suspend_type_check({xx, loc, type}) -> eresult(())`: the type's own `suspend_i` answer when it has one, else
+    every part (`parts_i`) checked, else accepted (a type that answers nothing may stay live).
+    `suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
+    a composite binding too) whose held type (`held_i`) refuses that walk is an error, as is every temporary the scope
+    keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
     unit = e.tup()
     suspend_i = e.lower(e.fld(e.v("suspend_i"), "type"))
     held_i = e.lower(e.fld(e.v("held_i"), "type"))
     parts_i = e.lower(e.fld(e.v("binding_parts"), "type"))
+    type_parts_i = e.lower(e.fld(e.v("parts_i"), "type"))
+    fn_def(
+        e,
+        top,
+        "values",
+        "suspend_type_check",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("type", e.mb.eval_type())),
+        unit,
+    )
+    tm.fn_fails(e, "suspend_type_check")
+
+    def type_check(t):
+        return e.call(e.lower(e.v("suspend_type_check")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", t)))
+
+    fn_impl(
+        e,
+        top,
+        "suspend_type_check",
+        body(
+            e,
+            e.if_only(
+                e.fld(lookup(e, xx(e), a(e, "type"), suspend_i), "is_some"),
+                e.seq(
+                    tm.must_ok(
+                        e,
+                        bim(
+                            e,
+                            suspend_i,
+                            "suspend",
+                            e.fld(lookup(e, xx(e), a(e, "type"), suspend_i), "value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                        ),
+                    ),
+                    ret_m(e, unit),
+                ),
+            ),
+            e.if_only(
+                e.fld(lookup(e, xx(e), a(e, "type"), type_parts_i), "is_some"),
+                e.foreach(
+                    bim(
+                        e,
+                        type_parts_i,
+                        "part_types",
+                        e.fld(lookup(e, xx(e), a(e, "type"), type_parts_i), "value"),
+                        unit,
+                    ),
+                    "__sp",
+                    # (a failing function's call: its errors leave this one)
+                    e.seq(type_check(e.fld(e.v("__sp"), "value"))),
+                ),
+            ),
+            e.ret(unit),
+        ),
+    )
     fn_def(e, top, "values", "suspend_check", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), unit)
     tm.fn_fails(e, "suspend_check")
     fn_impl(
@@ -498,31 +556,12 @@ def _suspend_check(e, top):
                         e.let("__h", tm.reinterpret_opt(e, e.v("__sb"), held_i, "__hv")),
                         e.if_only(
                             e.fld(e.v("__h"), "is_some"),
-                            e.seq(
-                                e.let("__ht", bim(e, held_i, "held_type", e.fld(e.v("__h"), "value"), unit)),
-                                e.if_only(
-                                    e.fld(lookup(e, xx(e), e.v("__ht"), suspend_i), "is_some"),
-                                    e.seq(
-                                        e.let(
-                                            "__sr",
-                                            tm.must_ok(
-                                                e,
-                                                bim(
-                                                    e,
-                                                    suspend_i,
-                                                    "suspend",
-                                                    e.fld(lookup(e, xx(e), e.v("__ht"), suspend_i), "value"),
-                                                    e.rec(p("xx", xx(e)), p("loc", loc(e))),
-                                                ),
-                                            ),
-                                        )
-                                    ),
-                                ),
-                            ),
+                            e.seq(type_check(bim(e, held_i, "held_type", e.fld(e.v("__h"), "value"), unit))),
                         ),
                     )
                 ),
             ),
+            e.foreach(e.call(e.eval_builtin("scope_temp_types"), xx(e)), "__tt", e.seq(type_check(e.v("__tt")))),
             e.ret(unit),
         ),
     )
@@ -1205,7 +1244,7 @@ def module(e):
         p("loans_i", e.fld(e.v("loans_i"), "type")),
         *[p(n + "_i", e.fld(e.v(n + "_i"), "type")) for n in THREAD_ASPECTS + ["suspend", "held"]],
         *[p(n + "_id", e.v(n + "_id")) for n in THREAD_ASPECTS + ["suspend", "held"]],
-        *[p(n + "_check", e.v(n + "_check")) for n in THREAD_ASPECTS + ["suspend"]],
+        *[p(n + "_check", e.v(n + "_check")) for n in THREAD_ASPECTS + ["suspend", "suspend_type"]],
         *[p("is_" + n, e.fld(e.v("is_" + n + "_b"), "func")) for n in THREAD_ASPECTS],
         p("bkind_t", e.fld(e.v("bkind_u"), "type")),
         p("bk_ref", e.v("bk_ref")),

@@ -56,7 +56,6 @@ from . import destructor
 from ..core import values
 from ..eco_mb import p
 from ..collections.vec import size_of
-from ..uv.libuv import MUTEX_SIZE
 from .destructor import floor_join, floor_none, levels_dispatch, levels_impl, refuse_borrow_part
 from ..target_mb import (
     Fail,
@@ -166,13 +165,13 @@ def _uv(e, name, *args):
     return e.call(up(e, e.fld(e.v("uv"), name), BODY_MOD), args[0] if len(args) == 1 else e.tup(*args))
 
 
-def _header(variant):
-    """The bytes before the element: none in a box, the count (i32) in a counted variant and a cell, the OS mutex in
-    a mutex."""
+def _header(variant, mutex_size):
+    """The bytes before the element: none in a box, the count (i32) in a counted variant and a cell, the OS mutex
+    (`mutex_size` bytes, the caller's platform fact) in a mutex."""
     if variant == BOX:
         return 0
     if variant == MUTEX:
-        return MUTEX_SIZE
+        return mutex_size
     return COUNT_BYTES
 
 
@@ -511,7 +510,7 @@ def _declare(e, variant, label):
     return body(e, *out)
 
 
-def _define(e, tg, variant, label):
+def _define(e, tg, variant, label, header):
     """The body of `h_define({xx, loc, decl, elem})`: the element checks (no borrow part, a size and an alignment, no
     level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s dependency;
     yields `new`, the owning constructor."""
@@ -548,7 +547,7 @@ def _define(e, tg, variant, label):
     out.append(e.let("pfin", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
     out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), drop_i(e))))
     # the element at its alignment after the header (a count, a mutex); a block of at least one byte
-    out.append(e.let("off", tm.round_up(e, e.int_of(_header(variant)), e.v("elem_align"))))
+    out.append(e.let("off", tm.round_up(e, e.int_of(header), e.v("elem_align"))))
     out.append(e.let("bsum", e.mb.operator_add(e.v("off"), e.v("elem_size"))))
     out.append(e.let("bsize", e.if_else(e.eq(e.v("bsum"), e.int_of(0)), e.int_of(1), e.v("bsum"))))
 
@@ -694,7 +693,9 @@ def _guards(e, label, fail, variant):
     return out
 
 
-def module(e, variant=BOX):
+def module(e, variant=BOX, mutex_size=0):
+    """The module of the box `variant`; `mutex_size` the bytes of the OS mutex a mutex block starts with (the uv
+    project's fact, given by uv/mutex.py)."""
     tg = TargetLlvm()
     label = variant + ".type"
     x = []
@@ -793,7 +794,7 @@ def module(e, variant=BOX):
         "h_define",
         e.rec(*xl, p("decl", t(e, "bdecl")), p("elem", ty(e))),
         e.mb.eval_value(),
-        _define(e, tg, variant, label),
+        _define(e, tg, variant, label, _header(variant, mutex_size)),
         fails=True,
     )
     results = [(f, e.call_m0(e.v("__bd"), f)) for f in ["type", "ref", "mut"]] + [("new", e.v("__bn"))]

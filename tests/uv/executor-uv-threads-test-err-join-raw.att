@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor-uv-threads-test-err-join-raw.atz",
+  "mode": "build_fail"
+}
