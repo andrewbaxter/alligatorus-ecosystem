@@ -5,7 +5,7 @@ are function dependencies (`func_declare`, then `func_impl`), so their bodies ca
 struct is a `js.record` (a record literal converts to it), declared first and given its fields by `js.record_impl` (so
 an option of it, or a struct holding that option, can name it before), a union a `js.tagged` with a `js.variant`
 constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a `js.object` with methods
-(its op value a `js.method_ref` per method), an implementation a `js.impl` (its op value the `js.impl_new`
+(its operand value a `js.method_ref` per method), an implementation a `js.impl` (its operand value the `js.impl_new`
 constructor)."""
 
 from . import keys
@@ -21,40 +21,40 @@ class Body:
     def __init__(self, builder):
         self.builder = builder
 
-    def _lo(self, name):
+    def _lowered(self, name):
         return self.builder.lower(self.builder.use(name))
 
-    def ty(self, name):
+    def type_(self, name):
         return self.builder.lower(_type(self.builder, name))
 
-    def bool_t(self):
+    def boolean_type(self):
         return self.builder.lower(_type(self.builder, "bool"))
 
     def matrix(self):
-        return self._lo("matrix")
+        return self._lowered("matrix")
 
-    def fn(self, key):
-        return self._lo("fn_" + key)
+    def function(self, key):
+        return self._lowered("function_" + key)
 
-    def decl(self, key):
-        return self._lo("decl_" + key)
+    def declaration(self, key):
+        return self._lowered("declaration_" + key)
 
-    def decl_type(self, key):
-        return self._lo("decl_t_" + key)
+    def declaration_type(self, key):
+        return self._lowered("declaration_type_" + key)
 
-    def param(self, name):
+    def parameter(self, name):
         return self.builder.use(name)
 
     def fail(self, index, message):
         return self.builder.call(
-            self._lo("exit"), self.builder.module_builder.as_(self.builder.number(index), self.ty("number"))
+            self._lowered("exit"), self.builder.module_builder.as_(self.builder.number(index), self.type_("number"))
         )
 
 
-def _fn_t(builder, params, ret):
+def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret)),
+        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
     )
 
 
@@ -64,97 +64,111 @@ class TopBody:
     def __init__(self, builder):
         self.builder = builder
 
-    def ty(self, name):
+    def type_(self, name):
         return _type(self.builder, name)
 
-    def bool_t(self):
+    def boolean_type(self):
         return _type(self.builder, "bool")
 
-    def decl_type(self, key):
-        return self.builder.use("decl_t_" + key)
+    def declaration_type(self, key):
+        return self.builder.use("declaration_type_" + key)
 
 
-def _decl(builder, out, decl, tb):
-    """Binds `decl_t_<key>` to the declaration's type and `decl_<key>` to its op value (a struct's type is bound
-    already: declared first)."""
-    key = decl.key
-    if decl.kind == "struct":
+def _declaration(builder, out, declaration, top_body):
+    """Binds `declaration_type_<key>` to the declaration's type and `declaration_<key>` to its operand value (a struct's
+    type is bound already: declared first)."""
+    key = declaration.key
+    if declaration.kind == "struct":
         # the js.record (declared already) given the fields: a record literal converts to it
-        fields = keys.rec_of(builder, [(name, ty(tb)) for name, ty in decl.members])
+        fields = keys.record_of(builder, [(name, type_in(top_body)) for name, type_in in declaration.members])
         out.append(
             builder.call(
                 builder.field(builder.use("js"), "record_impl"),
-                builder.record(builder.entry("rec", builder.use("decl_t_" + key)), builder.entry("fields", fields)),
+                builder.record(
+                    builder.entry("rec", builder.use("declaration_type_" + key)), builder.entry("fields", fields)
+                ),
             )
         )
-        out.append(builder.let("decl_" + key, builder.use("decl_t_" + key)))
-    elif decl.kind in ("union", "option"):
+        out.append(builder.let("declaration_" + key, builder.use("declaration_type_" + key)))
+    elif declaration.kind in ("union", "option"):
         # a js.tagged union (an option is the one of `some` and `none`), a variant without a payload taking
-        # `undefined` (so its constructor takes `()`); the op value is the type and a constructor per variant
-        members = list(decl.members) + ([("none", None)] if decl.kind == "option" else [])
-        variants = [(name, _type(builder, "undefined") if ty is None else ty(tb)) for name, ty in members]
+        # `undefined` (so its constructor takes `()`); the operand value is the type and a constructor per variant
+        members = list(declaration.members) + ([("none", None)] if declaration.kind == "option" else [])
+        variants = [
+            (name, _type(builder, "undefined") if type_in is None else type_in(top_body)) for name, type_in in members
+        ]
         out.append(
             builder.let(
-                "decl_t_" + key,
-                builder.call(builder.field(builder.use("js"), "tagged"), keys.rec_of(builder, variants)),
+                "declaration_type_" + key,
+                builder.call(builder.field(builder.use("js"), "tagged"), keys.record_of(builder, variants)),
             )
         )
-        ctors = [
+        constructors = [
             (
-                n,
+                variant,
                 builder.call(
                     builder.field(builder.use("js"), "variant"),
                     builder.record(
-                        builder.entry("ty", builder.use("decl_t_" + key)),
-                        builder.entry("key", keys.key_expr(builder, n)),
+                        builder.entry("ty", builder.use("declaration_type_" + key)),
+                        builder.entry("key", keys.key_expression(builder, variant)),
                     ),
                 ),
             )
-            for n, _ in variants
+            for variant, _ in variants
         ]
-        out.append(builder.let("decl_" + key, keys.rec_of(builder, [("type", builder.use("decl_t_" + key)), *ctors])))
-    elif decl.kind == "iface":
-        # a js.object with the methods (of no arguments); the op value holds a method reference per method
-        # (`S.val((x))` is `x.val()`)
         out.append(
             builder.let(
-                "decl_t_" + key,
+                "declaration_" + key,
+                keys.record_of(builder, [("type", builder.use("declaration_type_" + key)), *constructors]),
+            )
+        )
+    elif declaration.kind == "interface":
+        # a js.object with the methods (of no arguments); the operand value holds a method reference per method
+        # (`valued.value((x))` is `x.value()`)
+        out.append(
+            builder.let(
+                "declaration_type_" + key,
                 builder.call(
                     builder.field(builder.use("js"), "object"),
                     builder.record(builder.entry("name", builder.string(key))),
                 ),
             )
         )
-        methods = builder.record(*[builder.entry(name, _fn_t(builder, [], ty(tb))) for name, ty in decl.members])
+        methods = builder.record(
+            *[
+                builder.entry(name, _function_type(builder, [], type_in(top_body)))
+                for name, type_in in declaration.members
+            ]
+        )
         out.append(
             builder.call(
                 builder.field(builder.use("js"), "members"),
                 builder.record(
-                    builder.entry("object", builder.use("decl_t_" + key)),
+                    builder.entry("object", builder.use("declaration_type_" + key)),
                     builder.entry("fields", builder.record()),
                     builder.entry("methods", methods),
                 ),
             )
         )
-        refs = [
+        references = [
             builder.entry(
                 name,
                 builder.call(
                     builder.field(builder.use("js"), "method_ref"),
                     builder.record(
-                        builder.entry("object", builder.use("decl_t_" + key)),
+                        builder.entry("object", builder.use("declaration_type_" + key)),
                         builder.entry("name", builder.string(name)),
                     ),
                 ),
             )
-            for name, _ in decl.members
+            for name, _ in declaration.members
         ]
-        out.append(builder.let("decl_" + key, builder.record(*refs)))
-    elif decl.kind == "impl":
-        # a js.impl of the interface, each method's body the case's method body (over `inner`); the op value holds
+        out.append(builder.let("declaration_" + key, builder.record(*references)))
+    elif declaration.kind == "implementation":
+        # a js.impl of the interface, each method's body the case's method body (over `inner`); the operand value holds
         # the constructor
-        inner = decl.inner(tb)
-        impls = [
+        inner = declaration.inner(top_body)
+        implementations = [
             builder.entry(
                 name,
                 builder.record(
@@ -162,38 +176,38 @@ def _decl(builder, out, decl, tb):
                     builder.entry("body", builder.stage(builder.sequence(builder.return_(call(Body(builder)))))),
                 ),
             )
-            for name, call in decl.members
+            for name, call in declaration.members
         ]
         out.append(
             builder.let(
-                "decl_t_" + key,
+                "declaration_type_" + key,
                 builder.call(
                     builder.field(builder.use("js"), "impl"),
                     builder.record(
                         builder.entry("name", builder.string(key)),
-                        builder.entry("object", builder.use("decl_t_" + decl.iface)),
+                        builder.entry("object", builder.use("declaration_type_" + declaration.interface)),
                         builder.entry("inner", inner),
-                        builder.entry("methods", builder.record(*impls)),
+                        builder.entry("methods", builder.record(*implementations)),
                     ),
                 ),
             )
         )
-        new = builder.call(
+        constructor = builder.call(
             builder.field(builder.use("js"), "impl_new"),
-            builder.record(builder.entry("ty", builder.use("decl_t_" + key))),
+            builder.record(builder.entry("ty", builder.use("declaration_type_" + key))),
         )
-        out.append(builder.let("decl_" + key, builder.record(builder.entry("new", new))))
+        out.append(builder.let("declaration_" + key, builder.record(builder.entry("new", constructor))))
     else:
-        raise AssertionError(decl.kind)
+        raise AssertionError(declaration.kind)
 
 
-def program(builder, matrix_file, decls, fns, stmts):
-    from .. import target_mb as tm  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+def program(builder, matrix_file, declarations, functions, statements):
+    from .. import target_mb  # the registry imports the kits: target_mb (through eco_mb) imports the registry
 
     top = []
     top.append(builder.let("matrix", builder.import_local("matrix", matrix_file)))
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
+    top.append(builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
     top.append(
         builder.let(
             "exit",
@@ -201,56 +215,60 @@ def program(builder, matrix_file, decls, fns, stmts):
                 builder.field(builder.use("js"), "global_fn"),
                 builder.record(
                     builder.entry("name", builder.string("process.exit")),
-                    builder.entry("ty", _fn_t(builder, [_type(builder, "number")], _type(builder, "void"))),
+                    builder.entry("ty", _function_type(builder, [_type(builder, "number")], _type(builder, "void"))),
                 ),
             ),
         )
     )
-    tb = TopBody(builder)
+    top_body = TopBody(builder)
     # Every struct is declared (a js.record without fields) before any declaration is made, so any can name it.
-    for decl in decls:
-        if decl.kind == "struct":
+    for declaration in declarations:
+        if declaration.kind == "struct":
             top.append(
                 builder.let(
-                    "decl_t_" + decl.key,
+                    "declaration_type_" + declaration.key,
                     builder.call(
                         builder.field(builder.use("js"), "record_declare"),
-                        builder.record(builder.entry("name", builder.string(decl.key))),
+                        builder.record(builder.entry("name", builder.string(declaration.key))),
                     ),
                 )
             )
-    for decl in decls:
-        _decl(builder, top, decl, tb)
+    for declaration in declarations:
+        _declaration(builder, top, declaration, top_body)
     # Every function is declared before any body is given, so bodies can call each other and themselves.
-    for fn in fns:
-        params = [ty(tb) for _, ty in fn.params]
-        ret = _type(builder, "void") if fn.ret is None else fn.ret(tb)
+    for function in functions:
+        parameters = [type_in(top_body) for _, type_in in function.parameters]
+        return_type = _type(builder, "void") if function.return_type is None else function.return_type(top_body)
         top.append(
             builder.let(
-                "fn_" + fn.key,
+                "function_" + function.key,
                 builder.call(
                     builder.field(builder.use("js"), "func_declare"),
                     builder.record(
-                        builder.entry("name", builder.string(fn.key)),
-                        builder.entry("params", builder.tuple(*[builder.string(name) for name, _ in fn.params])),
-                        builder.entry("ty", _fn_t(builder, params, ret)),
+                        builder.entry("name", builder.string(function.key)),
+                        builder.entry(
+                            "params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
+                        ),
+                        builder.entry("ty", _function_type(builder, parameters, return_type)),
                     ),
                 ),
             )
         )
-    for fn in fns:
+    for function in functions:
         body = Body(builder)
         top.append(
             builder.let(
-                "fn_" + fn.key,
+                "function_" + function.key,
                 builder.call(
                     builder.field(builder.use("js"), "func_impl"),
                     builder.record(
-                        builder.entry("dep", builder.use("fn_" + fn.key)),
+                        builder.entry("dep", builder.use("function_" + function.key)),
                         builder.entry(
                             "body",
                             builder.stage(
-                                builder.sequence(builder.return_(fn.call(body))) if fn.valued else fn.call(body)
+                                builder.sequence(builder.return_(function.call(body)))
+                                if function.valued
+                                else function.call(body)
                             ),
                         ),
                     ),
@@ -258,18 +276,22 @@ def program(builder, matrix_file, decls, fns, stmts):
             )
         )
     top.append(
-        tm.module_must(
+        target_mb.module_must(
             builder,
-            builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*stmts(Body(builder))))),
+            builder.call_method(
+                builder.use("js_module"), "run", builder.stage(builder.sequence(*statements(Body(builder))))
+            ),
         )
     )
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )

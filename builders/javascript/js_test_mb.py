@@ -2,7 +2,7 @@
 
 
 def log_num(builder, label, number):
-    """Logs `label n` (`n` a number) through the level's `log` (console.log) and `str` (String) imports."""
+    """Logs `label number` (`number` a number) through the level's `log` (console.log) and `str` (String) imports."""
     return builder.call(
         builder.lower(builder.use("log")),
         builder.module_builder.operator_add(

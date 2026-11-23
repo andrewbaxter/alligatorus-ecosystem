@@ -71,16 +71,16 @@ def module(builder, part):
             builder,
             top,
             "byte_at",
-            ["i"],
+            ["index"],
             _function_type(builder, [number()], number()),
             builder.sequence(
-                builder.return_(builder.call_method(builder.lower(builder.use("bytes")), "at", builder.use("i")))
+                builder.return_(builder.call_method(builder.lower(builder.use("bytes")), "at", builder.use("index")))
             ),
         )
         _function_dependency(
             builder,
             top,
-            "bytes_len",
+            "bytes_length",
             [],
             _function_type(builder, [], number()),
             builder.sequence(builder.return_(builder.field(builder.lower(builder.use("bytes")), "length"))),
@@ -89,21 +89,21 @@ def module(builder, part):
             builder,
             top,
             "int_at",
-            ["i"],
+            ["index"],
             _function_type(builder, [number()], number()),
             builder.sequence(
-                builder.return_(builder.call_method(builder.lower(builder.use("ints")), "at", builder.use("i")))
+                builder.return_(builder.call_method(builder.lower(builder.use("ints")), "at", builder.use("index")))
             ),
         )
-        exports = [builder.entry(name, builder.use(name)) for name in ["ints", "byte_at", "bytes_len", "int_at"]]
+        exports = [builder.entry(name, builder.use(name)) for name in ["ints", "byte_at", "bytes_length", "int_at"]]
         top.append(builder.return_(builder.record(*exports)))
         return top
-    top.append(builder.let("lib", builder.import_local("lib", "js-const-test.atz")))
-    top.append(builder.let("m", builder.call(_js_field(builder, "new"), builder.tuple())))
+    top.append(builder.let("library", builder.import_local("library", "js-const-test.atz")))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     string = _js_field(builder, "string")
     for name, js_name, type_ in [
         ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
-        ("str", "String", _function_type(builder, [number()], _js_field(builder, "string"))),
+        ("to_string", "String", _function_type(builder, [number()], _js_field(builder, "string"))),
     ]:
         top.append(
             builder.let(
@@ -115,12 +115,12 @@ def module(builder, part):
         )
 
     def library_field(name):
-        return builder.lower(builder.field(builder.use("lib"), name))
+        return builder.lower(builder.field(builder.use("library"), name))
 
     def log(label, value):
         text = builder.module_builder.operator_add(
             builder.module_builder.as_(builder.string(label + " "), builder.lower(_js_field(builder, "string"))),
-            builder.call(builder.lower(builder.use("str")), value),
+            builder.call(builder.lower(builder.use("to_string")), value),
         )
         return builder.call(builder.lower(builder.use("log")), text)
 
@@ -132,7 +132,7 @@ def module(builder, part):
             )
             for i in range(len(BYTES))
         ],
-        log("bytes len", builder.call(library_field("bytes_len"), builder.tuple())),
+        log("bytes len", builder.call(library_field("bytes_length"), builder.tuple())),
         *[
             log(
                 "int %d" % i,
@@ -149,14 +149,16 @@ def module(builder, part):
             ),
         ),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(staged))))
+    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
     top.append(
         builder.let(
             "out",
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )

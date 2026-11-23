@@ -3,15 +3,15 @@ alone, so this module imports nothing of the builders. A kit (kit_dynamic.py, ki
 its `program`) is named by its table's `target`; `run` is what makes its module run its checks ("run" or "build"),
 `exclusive` the resources its tests hold alone (`at test`), `types` the type names of each numeric category, `bits`
 each numeric type's width (an integer's None when unbounded), `exclusions` and `gaps` {case id: reason} and
-`check_exclusions` {(check name, assignment name): reason}: one check on one op assignment the target can't express
+`check_exclusions` {(check name, assignment name): reason}: one check on one operand assignment the target can't express
 by its nature, which the root then doesn't stage."""
 
 from collections import namedtuple
 
 Kit = namedtuple("Kit", ["target", "run", "exclusive", "types", "bits", "exclusions", "check_exclusions", "gaps"])
 
-# The cases a by-value kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
-# record holding it) would be infinite.
+# The cases a by-value kit excludes: a struct holds its fields by value, so one holding an option of itself (or of a
+# struct holding it) would be infinite.
 HEAP = "recursive data types need heap allocation; the llvm target expresses by-value data"
 
 # The dynamic target (the builtin target `lower` blocks run on): `at build` runs the checks (they run as the module

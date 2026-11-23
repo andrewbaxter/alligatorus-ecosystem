@@ -36,12 +36,12 @@ def module(builder):
     kit = Kit(builder)
     kit.bind(top)
     top.append(builder.let("target", builder.use("llvm")))
-    top.append(builder.let("m", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     for name, text in [("tag", TAG), ("text", MESSAGE)]:
         kit.text(top, name, text)
     top.append(
         builder.let(
-            "start_fn_t",
+            "start_function_type",
             builder.call(
                 builder.field(builder.use("target"), "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_void"))),
@@ -54,70 +54,71 @@ def module(builder):
     # the option of a hook's optional text argument
     top.append(
         builder.let(
-            "opt_bytes",
+            "option_bytes",
             builder.call(builder.field(builder.use("option"), "type"), builder.field(builder.use("webidl"), "bytes_t")),
         )
     )
-    top.append(builder.let("document", _hook(builder, "get", "Window", "document")))
-    top.append(builder.let("create", _hook(builder, "op", "Document", "createElement")))
-    top.append(builder.let("set_text", _hook(builder, "set", "Node", "textContent")))
-    top.append(builder.let("body", _hook(builder, "get", "Document", "body")))
-    top.append(builder.let("append", _hook(builder, "op", "Node", "appendChild")))
+    top.append(builder.let("hook_document", _hook(builder, "get", "Window", "document")))
+    top.append(builder.let("hook_create", _hook(builder, "op", "Document", "createElement")))
+    top.append(builder.let("hook_set_text", _hook(builder, "set", "Node", "textContent")))
+    top.append(builder.let("hook_body", _hook(builder, "get", "Document", "body")))
+    top.append(builder.let("hook_append", _hook(builder, "op", "Node", "appendChild")))
     top.append(
         builder.let(
             "start",
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("m")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("start_fn_t")),
+                    builder.entry("ty", builder.use("start_function_type")),
                     builder.entry(
                         "body",
                         builder.stage(
                             builder.sequence(
                                 builder.let(
-                                    "win",
+                                    "window",
                                     builder.call(
                                         builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple()
                                     ),
                                 ),
                                 builder.let(
-                                    "doc", builder.call(builder.lower(builder.use("document")), builder.use("win"))
+                                    "document",
+                                    builder.call(builder.lower(builder.use("hook_document")), builder.use("window")),
                                 ),
                                 builder.let(
                                     "h1",
                                     builder.call(
-                                        builder.lower(builder.use("create")),
+                                        builder.lower(builder.use("hook_create")),
                                         builder.tuple(
-                                            builder.use("doc"),
+                                            builder.use("document"),
                                             kit.cstr("tag"),
                                             _length(builder, TAG),
-                                            _none(builder, "opt_bytes"),
+                                            _none(builder, "option_bytes"),
                                         ),
                                     ),
                                 ),
                                 builder.call(
-                                    builder.lower(builder.use("set_text")),
+                                    builder.lower(builder.use("hook_set_text")),
                                     builder.tuple(
                                         builder.use("h1"),
                                         _some(
                                             builder,
-                                            "opt_bytes",
+                                            "option_bytes",
                                             builder.tuple(kit.cstr("text"), _length(builder, MESSAGE)),
                                         ),
                                     ),
                                 ),
                                 # `Document.body` is nullable: its option is matched (a document without one traps).
                                 builder.match_of(
-                                    builder.call(builder.lower(builder.use("body")), builder.use("doc")),
-                                    "b",
+                                    builder.call(builder.lower(builder.use("hook_body")), builder.use("document")),
+                                    "body",
                                     None,
                                     builder.entry(
                                         "some",
                                         builder.call(
-                                            builder.lower(builder.use("append")),
-                                            builder.tuple(builder.use("b"), builder.use("h1")),
+                                            builder.lower(builder.use("hook_append")),
+                                            builder.tuple(builder.use("body"), builder.use("h1")),
                                         ),
                                     ),
                                     builder.entry(
@@ -134,5 +135,5 @@ def module(builder):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("m")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

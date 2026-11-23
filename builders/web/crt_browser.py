@@ -24,7 +24,7 @@ call (the browser has none); compiler-rt's sources include musl's freestanding h
 which (run as `sh crt/build.sh CC ABI TARGET...` in the build's directory after `ir`, under the triple, is written
 to `crt/crt.ll`) leaves every object in `crt/obj/`: crt.ll stripped of its debug info (its line table would name the
 app's frame sidecar) through `opt` and `llc`, the C files through `CC`. `ABI` is the wasm ABI the whole module is
-compiled under (platform-browser.atz `MV_ABI`, the multivalue one; the app's IR is compiled under it too): `llc`
+compiled under (platform-browser.atz `MULTIVALUE_ABI`, the multivalue one; the app's IR is compiled under it too): `llc`
 gets it as `-target-abi`, `CC` as the cc1 option `-target-abi` through `-Xclang`, so the runtime's objects and the
 app's are one ABI, and the link takes nothing from outside the build.
 
@@ -210,14 +210,14 @@ def _bytes_type(builder):
 def _read(builder, file):
     """The bytes of the imported file `file` (opened and read in one expression)."""
     return builder.sequence(
-        builder.let("f", file),
+        builder.let("file", file),
         builder.return_(
             builder.module_builder.as_(
                 builder.call_method(
-                    builder.use("f"),
+                    builder.use("file"),
                     "read",
                     builder.record(
-                        entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("f"), "len"))
+                        entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("file"), "len"))
                     ),
                 ),
                 _bytes_type(builder),
@@ -228,8 +228,9 @@ def _read(builder, file):
 
 class Crt:
     """The runtime's module under composition: the llvm code's externs (`extern`), globals (`global_`) and exported
-    functions (`fn`, each `no-builtins`), the functions exported to the host (`host_fn`) and dlmalloc's extra flags
-    (`dlmalloc_flags`), the module's own (the module's doc) added first; `finish` is the module's expressions."""
+    functions (`function`, each `no-builtins`), the functions exported to the host (`host_function`) and dlmalloc's
+    extra flags (`dlmalloc_flags`), the module's own (the module's doc) added first; `finish` is the module's
+    expressions."""
 
     def __init__(self, builder):
         self.builder = builder
@@ -238,7 +239,7 @@ class Crt:
         kit.bind(top)
         top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
         top.append(builder.let("t_pi32", kit.ptr_t("t_i32")))
-        top.append(builder.let("m", builder.call(kit.llvm("new"), builder.tuple())))
+        top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
         self.externs = []
         self.globals = []
         self.functions = []
@@ -247,23 +248,25 @@ class Crt:
         self.types = {extern.name: extern for extern in libc_core.EXTERNS}
         self.types["sbrk"] = Extern("sbrk", ["isize"], "pv", False)
         self.types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
-        self.extern("i_memcpy", f"llvm.memcpy.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
-        self.extern("i_memmove", f"llvm.memmove.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
-        self.extern("i_memset", f"llvm.memset.p0.i{BITS}", ["pv", "i8", "usize", "i1"], "void")
-        self.extern("i_fmin", "llvm.minimumnum.f64", ["f64", "f64"], "f64")
-        self.extern("i_fmax", "llvm.maximumnum.f64", ["f64", "f64"], "f64")
+        self.extern("intrinsic_memcpy", f"llvm.memcpy.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
+        self.extern("intrinsic_memmove", f"llvm.memmove.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
+        self.extern("intrinsic_memset", f"llvm.memset.p0.i{BITS}", ["pv", "i8", "usize", "i1"], "void")
+        self.extern("intrinsic_fmin", "llvm.minimumnum.f64", ["f64", "f64"], "f64")
+        self.extern("intrinsic_fmax", "llvm.maximumnum.f64", ["f64", "f64"], "f64")
         for operation in ["sqrt", "floor", "ceil", "fabs"]:
             for float_type in ["f64", "f32"]:
-                self.extern(f"i_{operation}_{float_type}", f"llvm.{operation}.{float_type}", [float_type], float_type)
+                self.extern(
+                    f"intrinsic_{operation}_{float_type}", f"llvm.{operation}.{float_type}", [float_type], float_type
+                )
         self.global_("errno", "t_i32")
         self._own_functions()
 
     def extern(self, name, symbol, parameters, return_type):
-        """The extern `sym` (an intrinsic, or a function of the C objects) bound under `name`."""
+        """The extern `symbol` (an intrinsic, or a function of the C objects) bound under `name`."""
         self.externs.append((name, symbol, parameters, return_type))
 
     def global_(self, name, type_):
-        """A zeroed global of the type binding `ty`, bound under `name` (`Kit.gptr` its address)."""
+        """A zeroed global of the type binding `type_`, bound under `name` (`Kit.gptr` its address)."""
         self.globals.append((name, type_))
 
     def function(self, name, parameters, statements):
@@ -272,7 +275,7 @@ class Crt:
         self.functions.append((name, parameters, statements))
 
     def host_function(self, name, type_, statements):
-        """The function `name` exported to the host, of the function type `ty`, with the body `stmts`."""
+        """The function `name` exported to the host, of the function type `type_`, with the body `statements`."""
         self.host_functions.append((name, type_, statements))
 
     def _own_functions(self):
@@ -280,7 +283,7 @@ class Crt:
         kit = self.kit
         use = builder.use
         not_volatile = kit.b(False)
-        i, size = use("i"), use("n")
+        i, size = use("i"), use("size")
 
         def byte_loop(label, *body):
             """`i` (usize) from 0 while the loop runs: `body` per byte, then the next."""
@@ -293,59 +296,77 @@ class Crt:
             return tm.convert(builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pv"))
 
         self.function(
-            "memcpy", ["d", "s", "n"], [kit.call("i_memcpy", use("d"), use("s"), size, not_volatile), kit.ret(use("d"))]
+            "memcpy",
+            ["destination", "source", "size"],
+            [
+                kit.call("intrinsic_memcpy", use("destination"), use("source"), size, not_volatile),
+                kit.ret(use("destination")),
+            ],
         )
         self.function(
             "memmove",
-            ["d", "s", "n"],
-            [kit.call("i_memmove", use("d"), use("s"), size, not_volatile), kit.ret(use("d"))],
+            ["destination", "source", "size"],
+            [
+                kit.call("intrinsic_memmove", use("destination"), use("source"), size, not_volatile),
+                kit.ret(use("destination")),
+            ],
         )
         self.function(
             "memset",
-            ["d", "c", "n"],
-            [kit.call("i_memset", use("d"), kit.wrap(use("c"), "t_i8"), size, not_volatile), kit.ret(use("d"))],
+            ["destination", "value", "size"],
+            [
+                kit.call("intrinsic_memset", use("destination"), kit.wrap(use("value"), "t_i8"), size, not_volatile),
+                kit.ret(use("destination")),
+            ],
         )
         self.function(
             "memcmp",
-            ["a", "b", "n"],
+            ["left", "right", "size"],
             [
-                builder.let("pa", kit.cast(use("a"), "t_pu8")),
-                builder.let("pb", kit.cast(use("b"), "t_pu8")),
+                builder.let("left_bytes", kit.cast(use("left"), "t_pu8")),
+                builder.let("right_bytes", kit.cast(use("right"), "t_pu8")),
                 *byte_loop(
-                    "l",
-                    kit.if_(kit.ge(i, size), kit.brk("l")),
-                    builder.let("x", kit.numc(kit.at(use("pa"), i), "t_i32")),
-                    builder.let("y", kit.numc(kit.at(use("pb"), i), "t_i32")),
-                    kit.if_(kit.ne(use("x"), use("y")), kit.ret(kit.sub(use("x"), use("y")))),
+                    "each_byte",
+                    kit.if_(kit.ge(i, size), kit.brk("each_byte")),
+                    builder.let("left_byte", kit.numc(kit.at(use("left_bytes"), i), "t_i32")),
+                    builder.let("right_byte", kit.numc(kit.at(use("right_bytes"), i), "t_i32")),
+                    kit.if_(
+                        kit.ne(use("left_byte"), use("right_byte")),
+                        kit.ret(kit.sub(use("left_byte"), use("right_byte"))),
+                    ),
                 ),
                 kit.ret(kit.i32(0)),
             ],
         )
         self.function(
-            "strlen", ["s"], byte_loop("l", kit.if_(kit.eq(kit.at(use("s"), i), builder.number(0)), kit.ret(i)))
+            "strlen",
+            ["string"],
+            byte_loop("each_byte", kit.if_(kit.eq(kit.at(use("string"), i), builder.number(0)), kit.ret(i))),
         )
-        self.function("fmin", ["x", "y"], [kit.ret(kit.call("i_fmin", use("x"), use("y")))])
-        self.function("fmax", ["x", "y"], [kit.ret(kit.call("i_fmax", use("x"), use("y")))])
+        self.function("fmin", ["left", "right"], [kit.ret(kit.call("intrinsic_fmin", use("left"), use("right")))])
+        self.function("fmax", ["left", "right"], [kit.ret(kit.call("intrinsic_fmax", use("left"), use("right")))])
         for operation in ["sqrt", "floor", "ceil", "fabs"]:
             for float_type, suffix in [("f64", ""), ("f32", "f")]:
                 if any(extern.name == operation + suffix for extern in libc_core.EXTERNS):
                     self.function(
-                        operation + suffix, ["x"], [kit.ret(kit.call(f"i_{operation}_{float_type}", use("x")))]
+                        operation + suffix,
+                        ["value"],
+                        [kit.ret(kit.call(f"intrinsic_{operation}_{float_type}", use("value")))],
                     )
         self.function(
             "sbrk",
-            ["n"],
+            ["size"],
             [
                 kit.if_(kit.lt(size, builder.number(0)), kit.ret(minus_one())),
                 kit.if_(kit.ne(kit.rem(size, builder.number(PAGE)), builder.number(0)), kit.trap()),
                 builder.let(
-                    "old",
+                    "previous_pages",
                     builder.call(
                         kit.lof("wasm32", "memory_grow"), builder.tuple(kit.i32(0), kit.div(size, builder.number(PAGE)))
                     ),
                 ),
                 kit.if_(
-                    kit.eq(use("old"), kit.num(-1, "t_isize")),
+                    kit.eq(use("previous_pages"), kit.num(-1, "t_isize")),
                     kit.set(kit.at(kit.gptr("errno")), kit.i32(ENOMEM)),
                     kit.ret(minus_one()),
                 ),
@@ -353,7 +374,7 @@ class Crt:
                     tm.convert(
                         builder,
                         kit.lof("llvm", "int_to_ptr"),
-                        kit.mul(use("old"), builder.number(PAGE)),
+                        kit.mul(use("previous_pages"), builder.number(PAGE)),
                         kit.lo("t_pv"),
                     )
                 ),
@@ -387,11 +408,11 @@ class Crt:
             extern = self.types[name]
             top.append(
                 builder.let(
-                    "d_" + name,
+                    "definition_" + name,
                     builder.call(
                         kit.llvm("export_attrs_fn"),
                         builder.record(
-                            entry("mod", use("m")),
+                            entry("mod", use("llvm_module")),
                             entry("name", builder.string(name)),
                             entry(
                                 "params",
@@ -410,11 +431,11 @@ class Crt:
         for name, type_, body in self.host_functions:
             top.append(
                 builder.let(
-                    "d_" + name,
+                    "definition_" + name,
                     builder.call(
                         builder.field(use("wasm32"), "export_host_fn"),
                         builder.record(
-                            entry("mod", use("m")),
+                            entry("mod", use("llvm_module")),
                             entry("name", builder.string(name)),
                             entry("params", builder.list_new(builder.module_builder.types_string())),
                             entry("ty", type_),
@@ -423,7 +444,11 @@ class Crt:
                     ),
                 )
             )
-        top.append(builder.let("render", tm.module_must(builder, builder.call_method_no_argument(use("m"), "render"))))
+        top.append(
+            builder.let(
+                "render", tm.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render"))
+            )
+        )
         utf8 = builder.module_builder.eval_str_utf8()
         entries = [entry("crt/build.sh", builder.call(utf8, builder.string(_script(self.dlmalloc_flags))))]
         entries += [entry(f"{GENERATED}/{path}", builder.call(utf8, builder.string(text))) for path, text in _headers()]

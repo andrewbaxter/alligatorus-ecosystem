@@ -1,10 +1,10 @@
 """webgl-uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `alloc_dep` block of u32
 cells) and declared in glsl.
 
-`llvm_fn {mod, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target code
-`ub.<field> = ...` stores a scalar, vector or matrix field, `ub.<field>.<i>` is a component's place, `ub.ptr` the
-block's address and `ub.size` its byte size (for `bufferData`). `glsl_fn {mod, name, fields}` declares the same
-block in a shader (std140)."""
+`llvm_block {mod, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target code
+`block.<field> = ...` stores a scalar, vector or matrix field, `block.<field>.<i>` is a component's place,
+`block.pointer` the block's address and `block.size` its byte size (for `bufferData`). `glsl_block {mod, name, fields}`
+declares the same block in a shader (std140)."""
 
 from .. import target_mb as tm
 from ..core import values
@@ -64,7 +64,7 @@ from ..target_mb import (
 
 TARGET = "uniforms"
 
-BLOCK_FUNCTIONS = ["llvm_fn", "glsl_fn"]
+BLOCK_FUNCTIONS = ["llvm_block", "glsl_block"]
 
 
 def _staged(builder, expr):
@@ -95,30 +95,30 @@ def _element_type(builder, kind):
 
 
 def _block_pointer(builder, self_code_value):
-    """The block's address: the call of its allocation (the dependency `alloc` names, an empty value, defined in the
-    module on first use), with the code of `self_cv`."""
+    """The block's address: the call of its allocation (the dependency `allocation` names, an empty value, defined in
+    the module on first use), with the code of `self_code_value`."""
     return builder.sequence(
         builder.let(
-            "__gv",
+            "__global_value",
             code_value_of(
                 builder,
                 code_value_code(builder, self_code_value),
-                builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "alloc")),
+                builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "allocation")),
             ),
         ),
-        builder.return_(_staged(builder, builder.call(graft(builder, builder.use("__gv")), builder.tuple()))),
+        builder.return_(_staged(builder, builder.call(graft(builder, builder.use("__global_value")), builder.tuple()))),
     )
 
 
 def _place(builder, self_code_value, kind, byte_offset):
     return builder.sequence(
-        builder.let("__et", _element_type(builder, kind)),
-        builder.let("__pt", builder.call(builder.lower_use("c_ptr"), builder.use("__et"))),
+        builder.let("__element_type", _element_type(builder, kind)),
+        builder.let("__pointer_type", builder.call(builder.lower_use("llvm_pointer"), builder.use("__element_type"))),
         # The block's address as the field's element pointer: the named conversion, staged over it.
-        builder.let("__gv", _block_pointer(builder, self_code_value)),
-        builder.let("__pc", builder.lower_use("c_ptr_cast")),
+        builder.let("__global_value", _block_pointer(builder, self_code_value)),
+        builder.let("__pointer_cast", builder.lower_use("llvm_pointer_cast")),
         builder.let(
-            "__pv",
+            "__pointer_value",
             unwrap_code_value_method(
                 builder,
                 const_eval_in(
@@ -128,9 +128,9 @@ def _place(builder, self_code_value, kind, byte_offset):
                     builder.stage(
                         tm.convert(
                             builder,
-                            builder.lower(builder.use("__pc")),
-                            graft(builder, builder.use("__gv")),
-                            builder.lower(builder.use("__pt")),
+                            builder.lower(builder.use("__pointer_cast")),
+                            graft(builder, builder.use("__global_value")),
+                            builder.lower(builder.use("__pointer_type")),
                         )
                     ),
                 ),
@@ -138,7 +138,7 @@ def _place(builder, self_code_value, kind, byte_offset):
         ),
         # the field's cell: element `byte_offset / 4` after the block's pointer
         builder.let(
-            "__ix", _int_code_value(builder, builder.module_builder.operator_div(byte_offset, builder.int_of(4)))
+            "__index", _int_code_value(builder, builder.module_builder.operator_div(byte_offset, builder.int_of(4)))
         ),
         builder.return_(
             unwrap_code_value_method(
@@ -148,7 +148,11 @@ def _place(builder, self_code_value, kind, byte_offset):
                     xx(builder),
                     loc(builder),
                     builder.stage(
-                        tm.pointer_at(builder, graft(builder, builder.use("__pv")), graft(builder, builder.use("__ix")))
+                        tm.pointer_at(
+                            builder,
+                            graft(builder, builder.use("__pointer_value")),
+                            graft(builder, builder.use("__index")),
+                        )
                     ),
                 ),
             )
@@ -163,68 +167,73 @@ def module(builder):
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     for type_name in ["f32", "i32", "u32", "void"]:
         out.append(builder.let("t_" + type_name, builder.field(builder.use("llvm"), type_name)))
-    out.append(builder.let("c_ptr", builder.field(builder.use("llvm"), "h_ptr")))
-    out.append(builder.let("c_ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
+    out.append(builder.let("llvm_pointer", builder.field(builder.use("llvm"), "h_ptr")))
+    out.append(builder.let("llvm_pointer_cast", builder.field(builder.use("llvm"), "ptr_cast")))
     out.append(builder.let("d", builder.define()))
     out.append(builder.option_type_let())
-    tm.define_interface(builder, out, "ufield_m")
-    tm.define_interface(builder, out, "ublock_m", builder.entry("name", string_type(builder)))
+    tm.define_interface(builder, out, "aspect_uniform_field")
+    tm.define_interface(builder, out, "aspect_uniform_block", builder.entry("name", string_type(builder)))
     tm.define_interface(
         builder,
         out,
-        "uvec_m",
+        "aspect_uniform_vector",
         builder.entry("offset", int_type(builder)),
         builder.entry("kind", string_type(builder)),
-        builder.entry("n", int_type(builder)),
-        builder.entry("mat", bool_type(builder)),
+        builder.entry("dimension", int_type(builder)),
+        builder.entry("matrix", bool_type(builder)),
     )
     tm.define_object(
         builder,
         out,
-        "ufield",
+        "uniform_field",
         "std140 field",
         builder.record(
             builder.entry("key", builder.module_builder.types_constkey()),
             builder.entry("ty", eval_type(builder)),
             builder.entry("offset", int_type(builder)),
             builder.entry("kind", string_type(builder)),
-            builder.entry("n", int_type(builder)),
-            builder.entry("mat", bool_type(builder)),
+            builder.entry("dimension", int_type(builder)),
+            builder.entry("matrix", bool_type(builder)),
         ),
     )
-    tm.accessor(builder, out, "ufield", "key", builder.module_builder.types_constkey())
-    tm.accessor(builder, out, "ufield", "kind", string_type(builder))
-    for field in ["offset", "n"]:
-        tm.accessor(builder, out, "ufield", field, int_type(builder))
-    tm.accessor(builder, out, "ufield", "ty", eval_type(builder))
-    tm.accessor(builder, out, "ufield", "mat", bool_type(builder))
+    tm.accessor(builder, out, "uniform_field", "key", builder.module_builder.types_constkey())
+    tm.accessor(builder, out, "uniform_field", "kind", string_type(builder))
+    for field in ["offset", "dimension"]:
+        tm.accessor(builder, out, "uniform_field", field, int_type(builder))
+    tm.accessor(builder, out, "uniform_field", "ty", eval_type(builder))
+    tm.accessor(builder, out, "uniform_field", "matrix", bool_type(builder))
     tm.marker_type(
-        builder, out, "ufield", "ufield", "ufield_m", builder.aspect_dispatch(lower_use(builder, "ufield_m_id"))
+        builder,
+        out,
+        "uniform_field",
+        "uniform_field",
+        "aspect_uniform_field",
+        builder.aspect_dispatch(lower_use(builder, "aspect_uniform_field_id")),
     )
-    out.append(builder.implement_interface(builder.use("ufield"), object_type(builder, "ufield_m")))
+    out.append(builder.implement_interface(builder.use("uniform_field"), object_type(builder, "aspect_uniform_field")))
     tm.define_object(
         builder,
         out,
-        "ut_block",
+        "type_uniform_block",
         "std140 block in memory",
         builder.record(
             builder.entry("name", string_type(builder)),
-            builder.entry("alloc", eval_type(builder)),
+            builder.entry("allocation", eval_type(builder)),
             builder.entry("size", int_type(builder)),
-            builder.entry("fields", builder.list_type(object_type(builder, "ufield"))),
+            builder.entry("fields", builder.list_type(object_type(builder, "uniform_field"))),
         ),
     )
     tm.define_object(
         builder,
         out,
-        "ut_vec",
+        "type_uniform_vector",
         "std140 vector or matrix field",
         builder.record(
-            builder.entry("alloc", eval_type(builder)),
+            builder.entry("allocation", eval_type(builder)),
             builder.entry("offset", int_type(builder)),
             builder.entry("kind", string_type(builder)),
-            builder.entry("n", int_type(builder)),
-            builder.entry("mat", bool_type(builder)),
+            builder.entry("dimension", int_type(builder)),
+            builder.entry("matrix", bool_type(builder)),
         ),
     )
 
@@ -232,17 +241,17 @@ def module(builder):
     _function_definition(
         builder,
         out,
-        "h_layout",
+        "host_layout",
         builder.record(builder.entry("xx", xx_type(builder)), builder.entry("fields", builder.list_type(pair_type))),
         builder.record(
             builder.entry("size", int_type(builder)),
-            builder.entry("fields", builder.list_type(object_type(builder, "ufield"))),
+            builder.entry("fields", builder.list_type(object_type(builder, "uniform_field"))),
         ),
     )
     _function_definition(
         builder,
         out,
-        "h_elements",
+        "host_elements",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -250,30 +259,30 @@ def module(builder):
         ),
         builder.list_type(code_value_type(builder)),
     )
-    function_fails(builder, "h_elements")
+    function_fails(builder, "host_elements")
     _function_definition(
         builder,
         out,
-        "h_align",
-        builder.record(builder.entry("v", int_type(builder)), builder.entry("a", int_type(builder))),
+        "host_align",
+        builder.record(builder.entry("value", int_type(builder)), builder.entry("alignment", int_type(builder))),
         int_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_align",
+        "host_align",
         body(
             builder,
             builder.return_(
                 builder.module_builder.operator_mul(
                     builder.module_builder.operator_div(
                         builder.module_builder.operator_add(
-                            argument(builder, "v"),
-                            builder.module_builder.operator_sub(argument(builder, "a"), builder.int_of(1)),
+                            argument(builder, "value"),
+                            builder.module_builder.operator_sub(argument(builder, "alignment"), builder.int_of(1)),
                         ),
-                        argument(builder, "a"),
+                        argument(builder, "alignment"),
                     ),
-                    argument(builder, "a"),
+                    argument(builder, "alignment"),
                 )
             ),
         ),
@@ -281,74 +290,77 @@ def module(builder):
     function_implementation(
         builder,
         out,
-        "h_elements",
+        "host_elements",
         body(
             builder,
-            builder.let("els", builder.list_new(builder.module_builder.types_code_value())),
+            builder.let("elements", builder.list_new(builder.module_builder.types_code_value())),
             builder.if_only(
                 builder.not_(code_value_has_value(builder, argument(builder, "cv"))),
                 fail_error(builder, loc(builder), "argument has no value"),
             ),
-            builder.let("tk", tm.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv"))),
+            builder.let("tuple_parts", tm.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv"))),
             builder.if_only(
-                builder.not_(builder.field(builder.use("tk"), "is_some")),
+                builder.not_(builder.field(builder.use("tuple_parts"), "is_some")),
                 fail_error(builder, loc(builder), "uniforms: fields must be a tuple of (key, type) tuples"),
             ),
             # every element's errors are the call's
-            tm.gather_let(builder, "__hec"),
+            tm.gather_let(builder, "__element_errors"),
             builder.foreach(
-                builder.field(builder.use("tk"), "value"),
-                "er",
+                builder.field(builder.use("tuple_parts"), "value"),
+                "element_result",
                 builder.match_eresult(
-                    builder.use("er"),
-                    "__r",
-                    push(builder, builder.use("els"), builder.use("__r")),
+                    builder.use("element_result"),
+                    "__result",
+                    push(builder, builder.use("elements"), builder.use("__result")),
                     builder.foreach(
-                        builder.use("__r"), "__ce", builder.push(builder.use("__hec"), builder.use("__ce"))
+                        builder.use("__result"),
+                        "__error",
+                        builder.push(builder.use("__element_errors"), builder.use("__error")),
                     ),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("__hec"), "len"), builder.int_of(0))),
-                tm.fail_errors(builder, builder.use("__hec")),
+                builder.not_(builder.equal(builder.field(builder.use("__element_errors"), "len"), builder.int_of(0))),
+                tm.fail_errors(builder, builder.use("__element_errors")),
             ),
-            builder.return_(builder.use("els")),
+            builder.return_(builder.use("elements")),
         ),
     )
     function_implementation(
         builder,
         out,
-        "h_layout",
+        "host_layout",
         body(
             builder,
-            builder.let("fields", builder.list_new(lowered_object_type(builder, "ufield"))),
-            builder.let("cur", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("fields", builder.list_new(lowered_object_type(builder, "uniform_field"))),
+            builder.let("cursor", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
                 argument(builder, "fields"),
-                "pr",
+                "pair",
                 builder.sequence(
-                    builder.let("fty", builder.module_builder.field(builder.use("pr"), builder.number(1))),
+                    builder.let("field_type", builder.module_builder.field(builder.use("pair"), builder.number(1))),
                     builder.let(
-                        "d",
+                        "description",
                         builder.call(
                             builder.lower(builder.field(builder.use("glsl"), "desc")),
                             builder.record(
-                                builder.entry("xx", argument(builder, "xx")), builder.entry("ty", builder.use("fty"))
+                                builder.entry("xx", argument(builder, "xx")),
+                                builder.entry("ty", builder.use("field_type")),
                             ),
                         ),
                     ),
-                    builder.let("n", builder.field(builder.use("d"), "n")),
+                    builder.let("dimension", builder.field(builder.use("description"), "n")),
                     builder.let(
-                        "align",
+                        "alignment",
                         builder.if_else(
                             or_bool(
                                 builder,
-                                builder.field(builder.use("d"), "mat"),
-                                builder.module_builder.operator_ge(builder.use("n"), number(builder, 3)),
+                                builder.field(builder.use("description"), "mat"),
+                                builder.module_builder.operator_ge(builder.use("dimension"), number(builder, 3)),
                             ),
                             builder.int_of(16),
                             builder.if_else(
-                                builder.equal(builder.use("n"), number(builder, 2)),
+                                builder.equal(builder.use("dimension"), number(builder, 2)),
                                 builder.int_of(8),
                                 builder.int_of(4),
                             ),
@@ -357,22 +369,22 @@ def module(builder):
                     builder.let(
                         "size",
                         builder.if_else(
-                            builder.field(builder.use("d"), "mat"),
-                            builder.module_builder.operator_mul(builder.use("n"), builder.int_of(16)),
-                            builder.module_builder.operator_mul(builder.use("n"), builder.int_of(4)),
+                            builder.field(builder.use("description"), "mat"),
+                            builder.module_builder.operator_mul(builder.use("dimension"), builder.int_of(16)),
+                            builder.module_builder.operator_mul(builder.use("dimension"), builder.int_of(4)),
                         ),
                     ),
                     builder.let(
                         "offset",
                         host_call_record(
                             builder,
-                            "h_align",
-                            builder.entry("v", builder.field(builder.use("cur"), "v")),
-                            builder.entry("a", builder.use("align")),
+                            "host_align",
+                            builder.entry("value", builder.field(builder.use("cursor"), "value")),
+                            builder.entry("alignment", builder.use("alignment")),
                         ),
                     ),
                     builder.module_builder.set(
-                        builder.field(builder.use("cur"), "v"),
+                        builder.field(builder.use("cursor"), "value"),
                         builder.module_builder.operator_add(builder.use("offset"), builder.use("size")),
                     ),
                     push(
@@ -380,13 +392,13 @@ def module(builder):
                         builder.use("fields"),
                         construct(
                             builder,
-                            "ufield",
-                            builder.entry("key", builder.module_builder.field(builder.use("pr"), builder.number(0))),
-                            builder.entry("ty", builder.use("fty")),
+                            "uniform_field",
+                            builder.entry("key", builder.module_builder.field(builder.use("pair"), builder.number(0))),
+                            builder.entry("ty", builder.use("field_type")),
                             builder.entry("offset", builder.use("offset")),
-                            builder.entry("kind", builder.field(builder.use("d"), "kind")),
-                            builder.entry("n", builder.use("n")),
-                            builder.entry("mat", builder.field(builder.use("d"), "mat")),
+                            builder.entry("kind", builder.field(builder.use("description"), "kind")),
+                            builder.entry("dimension", builder.use("dimension")),
+                            builder.entry("matrix", builder.field(builder.use("description"), "mat")),
                         ),
                     ),
                 ),
@@ -397,9 +409,9 @@ def module(builder):
                         "size",
                         host_call_record(
                             builder,
-                            "h_align",
-                            builder.entry("v", builder.field(builder.use("cur"), "v")),
-                            builder.entry("a", builder.int_of(16)),
+                            "host_align",
+                            builder.entry("value", builder.field(builder.use("cursor"), "value")),
+                            builder.entry("alignment", builder.int_of(16)),
                         ),
                     ),
                     builder.entry("fields", builder.use("fields")),
@@ -411,9 +423,9 @@ def module(builder):
     self_type(
         builder,
         out,
-        "ut_block",
+        "type_uniform_block",
         builder.concatenate(builder.string("std140 block "), inner_field(builder, "name")),
-        builder.aspect_dispatch(lower_use(builder, "ublock_m_id"), aspect_id(builder, "field")),
+        builder.aspect_dispatch(lower_use(builder, "aspect_uniform_block_id"), aspect_id(builder, "field")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         no_cast_to(builder),
@@ -423,10 +435,10 @@ def module(builder):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "ublock_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_uniform_block"),
                     builder.equal(
                         inner_field(builder, "name"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "ublock_m", "name"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_uniform_block", "name"),
                     ),
                 )
             ),
@@ -434,21 +446,21 @@ def module(builder):
     )
     out.append(
         builder.implement_interface(
-            builder.use("ut_block"),
-            object_type(builder, "ublock_m"),
+            builder.use("type_uniform_block"),
+            object_type(builder, "aspect_uniform_block"),
             builder.entry("name", inner_field(builder, "name")),
         )
     )
     out.append(
         builder.implement_interface(
-            builder.use("ut_block"),
+            builder.use("type_uniform_block"),
             aspect_interface(builder, "field"),
             builder.entry(
                 "field",
                 body(
                     builder,
                     builder.if_only(
-                        tm.key_equals(builder, argument(builder, "key"), "ptr"),
+                        tm.key_equals(builder, argument(builder, "key"), "pointer"),
                         return_method(
                             builder, ok_code_value(builder, _block_pointer(builder, argument(builder, "value")))
                         ),
@@ -460,26 +472,27 @@ def module(builder):
                         ),
                     ),
                     builder.let(
-                        "ff",
+                        "found_field",
                         tm.member_find(
                             builder,
                             inner_field(builder, "fields"),
-                            lowered_object_type(builder, "ufield"),
+                            lowered_object_type(builder, "uniform_field"),
                             lambda member: builder.call_method(member, "key", builder.tuple()),
                             argument(builder, "key"),
                         ),
                     ),
                     builder.if_only(
-                        builder.field(builder.use("ff"), "is_some"),
+                        builder.field(builder.use("found_field"), "is_some"),
                         builder.sequence(
-                            builder.let("f", builder.field(builder.use("ff"), "value", "m")),
+                            builder.let("member", builder.field(builder.use("found_field"), "value", "m")),
                             builder.if_only(
                                 and_bool(
                                     builder,
                                     builder.equal(
-                                        builder.call_method(builder.use("f"), "n", builder.tuple()), number(builder, 1)
+                                        builder.call_method(builder.use("member"), "dimension", builder.tuple()),
+                                        number(builder, 1),
                                     ),
-                                    builder.not_(builder.call_method(builder.use("f"), "mat", builder.tuple())),
+                                    builder.not_(builder.call_method(builder.use("member"), "matrix", builder.tuple())),
                                 ),
                                 return_method(
                                     builder,
@@ -488,8 +501,8 @@ def module(builder):
                                         _place(
                                             builder,
                                             argument(builder, "value"),
-                                            builder.call_method(builder.use("f"), "kind", builder.tuple()),
-                                            builder.call_method(builder.use("f"), "offset", builder.tuple()),
+                                            builder.call_method(builder.use("member"), "kind", builder.tuple()),
+                                            builder.call_method(builder.use("member"), "offset", builder.tuple()),
                                         ),
                                     ),
                                 ),
@@ -506,12 +519,12 @@ def module(builder):
                                             builder.module_builder.as_(
                                                 construct(
                                                     builder,
-                                                    "ut_vec",
-                                                    builder.entry("alloc", inner_field(builder, "alloc")),
+                                                    "type_uniform_vector",
+                                                    builder.entry("allocation", inner_field(builder, "allocation")),
                                                     builder.entry(
                                                         "offset",
                                                         builder.call_method(
-                                                            builder.use("f"),
+                                                            builder.use("member"),
                                                             "offset",
                                                             builder.tuple(),
                                                         ),
@@ -519,18 +532,22 @@ def module(builder):
                                                     builder.entry(
                                                         "kind",
                                                         builder.call_method(
-                                                            builder.use("f"),
+                                                            builder.use("member"),
                                                             "kind",
                                                             builder.tuple(),
                                                         ),
                                                     ),
                                                     builder.entry(
-                                                        "n",
-                                                        builder.call_method(builder.use("f"), "n", builder.tuple()),
+                                                        "dimension",
+                                                        builder.call_method(
+                                                            builder.use("member"), "dimension", builder.tuple()
+                                                        ),
                                                     ),
                                                     builder.entry(
-                                                        "mat",
-                                                        builder.call_method(builder.use("f"), "mat", builder.tuple()),
+                                                        "matrix",
+                                                        builder.call_method(
+                                                            builder.use("member"), "matrix", builder.tuple()
+                                                        ),
                                                     ),
                                                 ),
                                                 eval_type(builder),
@@ -561,7 +578,7 @@ def module(builder):
     self_type(
         builder,
         out,
-        "ut_vec",
+        "type_uniform_vector",
         builder.concatenate(
             builder.string("std140 "),
             inner_field(builder, "kind"),
@@ -569,7 +586,7 @@ def module(builder):
             to_string(builder, inner_field(builder, "offset")),
         ),
         builder.aspect_dispatch(
-            lower_use(builder, "uvec_m_id"), aspect_id(builder, "field"), aspect_id(builder, "set")
+            lower_use(builder, "aspect_uniform_vector_id"), aspect_id(builder, "field"), aspect_id(builder, "set")
         ),
         can_cast_from_self(builder),
         cast_from_self(builder),
@@ -580,10 +597,12 @@ def module(builder):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "uvec_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_uniform_vector"),
                     builder.equal(
                         inner_field(builder, "offset"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "uvec_m", "offset"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), "aspect_uniform_vector", "offset"
+                        ),
                     ),
                 )
             ),
@@ -591,57 +610,59 @@ def module(builder):
     )
     out.append(
         builder.implement_interface(
-            builder.use("ut_vec"),
-            object_type(builder, "uvec_m"),
+            builder.use("type_uniform_vector"),
+            object_type(builder, "aspect_uniform_vector"),
             builder.entry("offset", inner_field(builder, "offset")),
             builder.entry("kind", inner_field(builder, "kind")),
-            builder.entry("n", inner_field(builder, "n")),
-            builder.entry("mat", inner_field(builder, "mat")),
+            builder.entry("dimension", inner_field(builder, "dimension")),
+            builder.entry("matrix", inner_field(builder, "matrix")),
         )
     )
     element_offset = builder.if_else(
-        inner_field(builder, "mat"),
+        inner_field(builder, "matrix"),
         builder.module_builder.operator_add(
             inner_field(builder, "offset"),
             builder.module_builder.operator_add(
                 builder.module_builder.operator_mul(
-                    builder.module_builder.operator_div(builder.use("idx"), inner_field(builder, "n")),
+                    builder.module_builder.operator_div(builder.use("index"), inner_field(builder, "dimension")),
                     builder.int_of(16),
                 ),
                 builder.module_builder.operator_mul(
-                    builder.module_builder.operator_mod(builder.use("idx"), inner_field(builder, "n")),
+                    builder.module_builder.operator_mod(builder.use("index"), inner_field(builder, "dimension")),
                     builder.int_of(4),
                 ),
             ),
         ),
         builder.module_builder.operator_add(
-            inner_field(builder, "offset"), builder.module_builder.operator_mul(builder.use("idx"), builder.int_of(4))
+            inner_field(builder, "offset"), builder.module_builder.operator_mul(builder.use("index"), builder.int_of(4))
         ),
     )
     count = builder.if_else(
-        inner_field(builder, "mat"),
-        builder.module_builder.operator_mul(inner_field(builder, "n"), inner_field(builder, "n")),
-        inner_field(builder, "n"),
+        inner_field(builder, "matrix"),
+        builder.module_builder.operator_mul(inner_field(builder, "dimension"), inner_field(builder, "dimension")),
+        inner_field(builder, "dimension"),
     )
     out.append(
         builder.implement_interface(
-            builder.use("ut_vec"),
+            builder.use("type_uniform_vector"),
             aspect_interface(builder, "field"),
             builder.entry(
                 "field",
                 body(
                     builder,
                     builder.let(
-                        "idx",
+                        "index",
                         builder.module_builder.labeled(
-                            "__ci",
+                            "__component_index",
                             builder.sequence(
-                                builder.let("ci", builder.record(builder.entry("v", builder.int_of(0)))),
+                                builder.let(
+                                    "component_counter", builder.record(builder.entry("value", builder.int_of(0)))
+                                ),
                                 builder.module_builder.loop(
                                     builder.sequence(
                                         builder.if_only(
                                             builder.module_builder.operator_ge(
-                                                builder.field(builder.use("ci"), "v"), count
+                                                builder.field(builder.use("component_counter"), "value"), count
                                             ),
                                             return_method(
                                                 builder,
@@ -657,14 +678,17 @@ def module(builder):
                                         ),
                                         builder.if_only(
                                             builder.equal(
-                                                tm.index_key(builder, builder.field(builder.use("ci"), "v")),
+                                                tm.index_key(
+                                                    builder, builder.field(builder.use("component_counter"), "value")
+                                                ),
                                                 argument(builder, "key"),
                                             ),
                                             builder.module_builder.return_to(
-                                                "__ci", builder.field(builder.use("ci"), "v")
+                                                "__component_index",
+                                                builder.field(builder.use("component_counter"), "value"),
                                             ),
                                         ),
-                                        builder.increment(builder.field(builder.use("ci"), "v")),
+                                        builder.increment(builder.field(builder.use("component_counter"), "value")),
                                     )
                                 ),
                             ),
@@ -682,21 +706,21 @@ def module(builder):
     )
     out.append(
         builder.implement_interface(
-            builder.use("ut_vec"),
+            builder.use("type_uniform_vector"),
             builder.module_builder.eval_aspect_set(),
             builder.entry(
                 "set",
                 body(
                     builder,
                     builder.let(
-                        "elems",
+                        "elements",
                         unwrap_method(
                             builder,
                             as_eresult(
                                 builder,
                                 host_call_record(
                                     builder,
-                                    "h_elements",
+                                    "host_elements",
                                     builder.entry("xx", xx(builder)),
                                     builder.entry("loc", loc(builder)),
                                     builder.entry("cv", argument(builder, "value")),
@@ -706,10 +730,10 @@ def module(builder):
                             code_value_type(builder),
                         ),
                     ),
-                    count_let(builder, "ne"),
-                    count_loop(builder, "ne", builder.use("elems")),
+                    count_let(builder, "element_count"),
+                    count_loop(builder, "element_count", builder.use("elements")),
                     builder.if_only(
-                        builder.not_(builder.equal(builder.field(builder.use("ne"), "v"), count)),
+                        builder.not_(builder.equal(builder.field(builder.use("element_count"), "v"), count)),
                         return_method(
                             builder,
                             error_code_value(
@@ -724,23 +748,23 @@ def module(builder):
                         ),
                     ),
                     builder.let("out", builder.list_new(code_value_type(builder))),
-                    builder.let("idxc", builder.record(builder.entry("v", builder.int_of(0)))),
+                    builder.let("index_counter", builder.record(builder.entry("value", builder.int_of(0)))),
                     # every component is set before any failure leaves: the errors of all of them are the set's
-                    tm.gather_let(builder, "__usc"),
+                    tm.gather_let(builder, "__set_errors"),
                     builder.foreach(
-                        builder.use("elems"),
-                        "ec",
+                        builder.use("elements"),
+                        "component",
                         builder.sequence(
-                            builder.let("idx", builder.field(builder.use("idxc"), "v")),
+                            builder.let("index", builder.field(builder.use("index_counter"), "value")),
                             builder.let(
-                                "pl",
+                                "place",
                                 _place(
                                     builder, argument(builder, "target"), inner_field(builder, "kind"), element_offset
                                 ),
                             ),
-                            builder.let("et", _element_type(builder, inner_field(builder, "kind"))),
+                            builder.let("element_type", _element_type(builder, inner_field(builder, "kind"))),
                             builder.module_builder.labeled(
-                                "__usl",
+                                "__set_component",
                                 builder.sequence(
                                     push(
                                         builder,
@@ -754,27 +778,29 @@ def module(builder):
                                                 aspect_of_type(
                                                     builder,
                                                     xx(builder),
-                                                    builder.use("et"),
+                                                    builder.use("element_type"),
                                                     builder.module_builder.eval_aspect_set(),
                                                 ),
                                                 builder.record(
                                                     builder.entry("xx", xx(builder)),
                                                     builder.entry("loc", loc(builder)),
-                                                    builder.entry("target", builder.use("pl")),
-                                                    builder.entry("value", builder.use("ec")),
+                                                    builder.entry("target", builder.use("place")),
+                                                    builder.entry("value", builder.use("component")),
                                                 ),
                                             ),
                                             tm.fail_collect(
-                                                builder, "__usc", builder.module_builder.return_label("__usl")
+                                                builder,
+                                                "__set_errors",
+                                                builder.module_builder.return_label("__set_component"),
                                             ),
                                         ),
                                     ),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("idxc"), "v")),
+                            builder.increment(builder.field(builder.use("index_counter"), "value")),
                         ),
                     ),
-                    tm.fail_gathered(builder, "__usc", tm.fail_return(builder)),
+                    tm.fail_gathered(builder, "__set_errors", tm.fail_return(builder)),
                     # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the
                     # literal's), then each component's store
                     builder.let(
@@ -783,8 +809,8 @@ def module(builder):
                     ),
                     builder.foreach(
                         builder.use("out"),
-                        "c",
-                        push(builder, builder.use("codes"), code_value_code(builder, builder.use("c"))),
+                        "store",
+                        push(builder, builder.use("codes"), code_value_code(builder, builder.use("store"))),
                     ),
                     builder.return_(
                         ok_code_value(
@@ -816,16 +842,16 @@ def module(builder):
     out.append(builder.finish(builder.use("d")))
 
     top = out
-    # The block definitions as host functions over the module objects: `llvm_fn` lays the block out, allocates it
+    # The block definitions as host functions over the module objects: `llvm_block` lays the block out, allocates it
     # (`llvm.alloc_dep` over an array of u32 cells, the size a multiple of 16) and yields the lowering wrapper over
-    # `ut_block` (naming the allocation's type), `glsl_fn` declares the uniform block in the shader
+    # `type_uniform_block` (naming the allocation's type), `glsl_block` declares the uniform block in the shader
     # (`glsl.uniform_block_fn`, std140).
     top.append(builder.let("d", builder.define()))
     pair_type = builder.module_builder.tuple_of(builder.module_builder.types_constkey(), eval_type(builder))
     _function_definition(
         builder,
         top,
-        "llvm_fn",
+        "llvm_block",
         builder.record(
             builder.entry("mod", builder.field(builder.use("llvm"), "mod_t")),
             builder.entry("name", string_type(builder)),
@@ -836,14 +862,14 @@ def module(builder):
     function_implementation(
         builder,
         top,
-        "llvm_fn",
+        "llvm_block",
         body(
             builder,
             builder.let(
                 "layout",
                 host_call_record(
                     builder,
-                    "h_layout",
+                    "host_layout",
                     builder.entry(
                         "xx",
                         builder.call_method(
@@ -854,7 +880,7 @@ def module(builder):
                 ),
             ),
             builder.let(
-                "alloc",
+                "allocation",
                 builder.call(
                     builder.lower(builder.field(builder.use("llvm"), "h_alloc_dep")),
                     builder.record(
@@ -882,9 +908,9 @@ def module(builder):
                     builder,
                     construct(
                         builder,
-                        "ut_block",
+                        "type_uniform_block",
                         builder.entry("name", argument(builder, "name")),
-                        builder.entry("alloc", tm.wrapper_type(builder, builder.use("alloc"))),
+                        builder.entry("allocation", tm.wrapper_type(builder, builder.use("allocation"))),
                         builder.entry("size", builder.field(builder.use("layout"), "size")),
                         builder.entry("fields", builder.field(builder.use("layout"), "fields")),
                     ),
@@ -895,7 +921,7 @@ def module(builder):
     _function_definition(
         builder,
         top,
-        "glsl_fn",
+        "glsl_block",
         builder.record(
             builder.entry("mod", builder.field(builder.use("glsl"), "mod_t")),
             builder.entry("name", string_type(builder)),
@@ -906,7 +932,7 @@ def module(builder):
     function_implementation(
         builder,
         top,
-        "glsl_fn",
+        "glsl_block",
         body(
             builder,
             builder.return_(

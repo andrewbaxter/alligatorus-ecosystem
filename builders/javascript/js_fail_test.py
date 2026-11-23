@@ -1,5 +1,5 @@
 """js-fail-<case>.atz: js apps that must fail to build with a static error (tests/javascript/js-fail-<case>.att checks
-the message): an undeclared member, a wrong argument type, a union whose members share a runtime tag, a non-bool
+the message): an undeclared member, a wrong argument type, a union whose members share a dynamic tag, a non-bool
 condition, an undeclared global's type, a `throw` in a function declaring no exception type, a data dependency's
 value out of its element type's range.
 """
@@ -24,7 +24,7 @@ def _function_type(builder, parameters, return_type):
 def module(builder, case):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("m", builder.call(_js_field(builder, "new"), builder.tuple())))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     number, string = _js_field(builder, "number"), _js_field(builder, "string")
     top.append(
         builder.let(
@@ -51,24 +51,29 @@ def module(builder, case):
     if case == "member":
         staged = builder.sequence(
             builder.let(
-                "p",
+                "point_value",
                 builder.module_builder.as_(
                     builder.record(builder.entry("x", builder.number(1))), builder.lower(builder.use("point"))
                 ),
             ),
-            builder.call(builder.lower(builder.use("log")), builder.field(builder.use("p"), "z")),
+            builder.call(builder.lower(builder.use("log")), builder.field(builder.use("point_value"), "undeclared")),
         )
     elif case == "arg":
         staged = builder.call(builder.lower(builder.use("log")), number_value)
     elif case == "union":
         top.append(
-            builder.let("u", _js_define(builder, "union", builder.entry("a", number), builder.entry("b", number)))
+            builder.let(
+                "ambiguous_union",
+                _js_define(builder, "union", builder.entry("first", number), builder.entry("second", number)),
+            )
         )
         staged = builder.sequence()
     elif case == "cond":
         staged = builder.if_only(number_value, builder.call(builder.lower(builder.use("log")), builder.string("x")))
     elif case == "untyped":
-        top.append(builder.let("g", _js_define(builder, "global_fn", builder.entry("name", builder.string("g")))))
+        top.append(
+            builder.let("untyped", _js_define(builder, "global_fn", builder.entry("name", builder.string("untyped"))))
+        )
         staged = builder.sequence()
     elif case == "data":
         values = builder.list_new(builder.module_builder.types_int(), builder.int_of(1), builder.int_of(256))
@@ -84,20 +89,24 @@ def module(builder, case):
                 ),
             )
         )
-        staged = builder.sequence(builder.let("b", builder.field(builder.lower(builder.use("bytes")), "length")))
+        staged = builder.sequence(
+            builder.let("bytes_length", builder.field(builder.lower(builder.use("bytes")), "length"))
+        )
     else:
         staged = builder.call(
             builder.lower(_js_field(builder, "throw")),
             builder.module_builder.as_(builder.string("x"), builder.lower(string)),
         )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(staged))))
+    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
     top.append(
         builder.let(
             "out",
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )

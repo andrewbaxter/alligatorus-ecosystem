@@ -36,8 +36,8 @@ def _utf8(builder, text):
 def module(builder, kind):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("lib", builder.import_local("lib", "reference-test-lib.atz")))
-    top.append(builder.let("m", builder.call(_jsf(builder, "new"), builder.tuple())))
+    top.append(builder.let("library", builder.import_local("library", "reference-test-lib.atz")))
+    top.append(builder.let("js_module", builder.call(_jsf(builder, "new"), builder.tuple())))
     number, string = _jsf(builder, "number"), _jsf(builder, "string")
     top.append(builder.let("point", _def(builder, "object", builder.entry("name", builder.string("Point")))))
     top.append(
@@ -60,34 +60,34 @@ def module(builder, kind):
             )
         )
     shared_read, keep_mutable, assign_through = [
-        builder.lower(builder.field(builder.use("lib"), field_name))
+        builder.lower(builder.field(builder.use("library"), field_name))
         for field_name in ["shared_read", "keep_mut", "assign_through"]
     ]
     statements = [
-        builder.let("n", builder.module_builder.as_(builder.number(5), builder.lower(number))),
-        _log(builder, "shared", builder.call(shared_read, builder.use("n"))),
-        builder.let("a1", builder.call(assign_through, builder.use("n"))),
-        _log(builder, "assign", builder.use("n")),
-        _log(builder, "through", builder.use("a1")),
+        builder.let("number", builder.module_builder.as_(builder.number(5), builder.lower(number))),
+        _log(builder, "shared", builder.call(shared_read, builder.use("number"))),
+        builder.let("assigned", builder.call(assign_through, builder.use("number"))),
+        _log(builder, "assign", builder.use("number")),
+        _log(builder, "through", builder.use("assigned")),
     ]
     if kind == FAIL:
         # a kept mutable reference to a slot value: refused
-        statements.append(builder.let("k", builder.call(keep_mutable, builder.use("n"))))
+        statements.append(builder.let("kept", builder.call(keep_mutable, builder.use("number"))))
     statements += [
         builder.let(
-            "p",
+            "point_value",
             builder.module_builder.as_(
                 builder.record(builder.entry("x", builder.number(1))), builder.lower(builder.use("point"))
             ),
         ),
         builder.module_builder.set(
-            builder.field(builder.call(keep_mutable, builder.use("p")), "x"), builder.number(11)
+            builder.field(builder.call(keep_mutable, builder.use("point_value")), "x"), builder.number(11)
         ),
-        _log(builder, "field", builder.field(builder.use("p"), "x")),
+        _log(builder, "field", builder.field(builder.use("point_value"), "x")),
     ]
     top.append(
         tm.module_must(
-            builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*statements)))
+            builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*statements)))
         )
     )
     top.append(
@@ -96,7 +96,9 @@ def module(builder, kind):
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )
