@@ -17,6 +17,7 @@ libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `usize` and 
 from collections import namedtuple
 
 from ..eco_mb import p
+from ..collections import vec
 from ..core import values
 from ..llvm.app import typed_func_dep
 from ..target_mb import conv, ptr_at
@@ -61,6 +62,8 @@ def top(e, x):
         x.append(e.let(name, e.call(e.fld(lib, factory), e.rec(p("name", e.s(name)), field))))
 
     x.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
+    x.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    x.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     dep("jiff_c_tz", "cstr_dep", p("text", e.s("TZ")))
     dep("jiff_cache_registered", "alloc_dep", p("ty", e.fld(lib, "i8")))
     dep("jiff_cache", "alloc_dep", p("ty", e.v("t_cache")))
@@ -189,7 +192,8 @@ class Code:
         return [e.let("out", e.call(self.lo("bytes_new"), e.tup())), e.call_m(e.v("out"), "extend", sub)]
 
     def data(self, name):
-        return self.e.fld(self.e.v(name), "data")
+        """The raw storage of the byte vec binding `name` (vec's sys `data_key`): the buffer a platform call fills."""
+        return self.e.mb.field(self.e.v(name), self.lo("vec_data_key"))
 
     def union(self, name, variant, payload=None):
         """The kit union `name`'s (`n_<enum>`) value `variant`."""

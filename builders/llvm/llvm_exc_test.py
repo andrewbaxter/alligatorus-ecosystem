@@ -231,7 +231,7 @@ def module(e, mode=APP):
                                     e.seq(
                                         e.let("vs", e.v("p")),
                                         e.let("sn", e.fld(e.v("vs"), "len")),
-                                        e.let("sd", e.fld(e.v("vs"), "data")),
+                                        e.let("sd", e.fld(e.call_m(e.v("vs"), "slice", e.tup()), "data")),
                                         e.if_only(e.mb.operator_gt(n, e.n(2)), throw(n)),
                                     ),
                                 ),

@@ -148,6 +148,10 @@ SYS_IMPORTERS = (
         # through vec's `data_key`
         ("http", "test_app"),
         ("platform", "heap_leak_test"),
+        # the now layers' platform calls (clock_gettime, readlink, read, WASI clock_time_get) fill byte vec storage
+        # through vec's `data_key`
+        ("jiff", "now_linux"),
+        ("jiff", "now_wasi"),
         # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
         # here as the one place the editors hand raw memory to a host; it imports no sys-only module
         ("editor", "editor_mem"),

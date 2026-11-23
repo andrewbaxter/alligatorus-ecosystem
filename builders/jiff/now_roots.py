@@ -48,7 +48,7 @@ def _native(e, now_file):
         e.let("out", e.call(jl("bytes_new"), e.tup())),
         e.call(e.lower(e.fld(v("now"), "system_report")), e.mb.as_(v("out"), jl("bytes_mut"))),
     ]
-    data = e.fld(v("out"), "data")
+    data = e.fld(e.call_m(v("out"), "slice", e.tup()), "data")
     x.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     written = e.call(
         e.lower(e.fld(v("c"), "write")),
