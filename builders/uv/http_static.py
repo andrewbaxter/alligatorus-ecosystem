@@ -562,8 +562,7 @@ def module(e, mode=APP):
         return [
             push_header(hl, "s_date", date_now()),
             push_header(hl, "s_content_length", length),
-            # (the push yields a value: an `if` without an `else` yields none, so it is bound and dropped)
-            k.if_(v("close"), let("__closed", push_header(hl, "s_connection", text("s_close")))),
+            k.if_(v("close"), push_header(hl, "s_connection", text("s_close"))),
         ]
 
     def send(status, hl):

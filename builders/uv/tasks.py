@@ -453,11 +453,15 @@ class Http:
                         self.lib("text_u64", v(name + "_b")),
                         "__n",
                         None,
+                        # (a block yields through `return_to`: a sequence alone yields nothing)
                         p(
                             "some",
-                            e.seq(
-                                k.set(v(name), v("__n")),
-                                k.and_(k.ge(v("__n"), e.n(lo)), k.le(v("__n"), e.n(hi))),
+                            e.mb.labeled(
+                                "__ok",
+                                e.seq(
+                                    k.set(v(name), v("__n")),
+                                    e.mb.return_to("__ok", k.and_(k.ge(v("__n"), e.n(lo)), k.le(v("__n"), e.n(hi)))),
+                                ),
                             ),
                         ),
                         p("none", k.b(False)),
