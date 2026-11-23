@@ -4,24 +4,24 @@ allocation that fails traps.
 
 `record.type({fields: {name: type, ...}})` yields `{type, ref, mut, new}` for constant field types (each with
 values.atz's `size` aspect): `type` is the owned record (destructor.atz) over the record handle (the struct's pointer
-type `ptr(st)` by representation), `ref`/`mut` its borrow types. `new({name: value, ...})` (a constant callable: its
-lowering wrapper, the function value where lowered) allocates the record (libc), stores every field and yields the
-owned record: the only way one is made. On a record value `r`, `r.name` is the field's place: it reads and assigns. A
+type `ptr(layout)` by representation), `ref`/`mut` its borrow types. `new({name: value, ...})` (a constant callable: its
+lowering wrapper, the function value where lowered) allocates the record (libc), stores every field and yields the owned
+record: the only way one is made. On a record value `item`, `item.name` is the field's place: it reads and assigns. A
 field whose type drops is stored as itself and handled through its type's element aspect (values.atz's `elem_i`): `new`
-puts the value (moving it: the record owns it from then on), `r.name` is its in-place use (an owned type's is a mutable
-borrow: assigning an owned value through it destroys the old one; a record with owned fields' an element view),
-and the record's destroy takes it out and drops it. Dropping an owned record drops those fields, then frees the
-record. A level reference field (`L<i>`) is plain data.
+puts the value (moving it: the record owns it from then on), `item.name` is its in-place use (an owned type's is a
+mutable borrow: assigning an owned value through it destroys the old one; a record with owned fields' an element view),
+and the record's destroy takes it out and drops it. Dropping an owned record drops those fields, then frees the record.
+A level reference field (`L<i>`) is plain data.
 
-`record.type`'s result also has `take`, the consuming field take (Rust's `let R {f, ..} = r`): `take((r, key))`, `r`
-the owned record and `key` a constant field key, consumes `r` (a binding's reference moves it: a use of the binding
-after is a compile error), takes the field out (a field that drops: through its element aspect, the value owned by the
-result; a plain field: its value), drops every other field that drops, frees the record and yields the field.
-`record.owning`'s records have no `take`: their destroy runs a dependency first, which a take would skip.
+`record.type`'s result also has `take`, the consuming field take (Rust's `let Record {field, ..} = item`): `take((item,
+key))`, `item` the owned record and `key` a constant field key, consumes `item` (a binding's reference moves it: a use
+of the binding after is a compile error), takes the field out (a field that drops: through its element aspect, the value
+owned by the result; a plain field: its value), drops every other field that drops, frees the record and yields the
+field. `record.owning`'s records have no `take`: their destroy runs a dependency first, which a take would skip.
 
-The fields are laid out by the struct of their types (`llvm.record({name: type})`, `rt.st`): each at
+The fields are laid out by the struct of their types (`llvm.record({name: type})`, `record_handle.layout`): each at
 its C offset in canonical key order, the size the struct's; a record without fields has no storage (a null pointer,
-which `free` ignores). A field's place is the struct's field through the handle as its representation, `ptr(st)`.
+which `free` ignores). A field's place is the struct's field through the handle as its representation, `ptr(layout)`.
 
 `record.over(S)`, for a struct type `S` (an `llvm.record` whose fields are the declared types, owned ones included),
 yields `{raw, ptr, store, destroy, drop, size}` (see `_over`), and `record.owning({struct: S, drop})` the same
@@ -31,8 +31,8 @@ goes (a listener removing itself) declares that dependency over `over(S).raw` an
 `types.record` (the dynamic target's value record) is a different thing: a value, not a heap block.
 
 The Python functions here also define the record machinery inside closure-llvm.atz (a closure's captures are such a
-record): `fields_parts`, `ctor`, `destroy_body` are the host statements a const function uses to lay a record out,
-make its constructor and its destroy dependency.
+record): `fields_parts`, `constructor`, `destroy_body` are the host statements a const function uses to lay a record
+out, make its constructor and its destroy dependency.
 """
 
 from .. import target_mb as tm
@@ -129,7 +129,7 @@ BODY_HOST = 1
 # The constructor kinds: `new` allocates and stores (through `store`, over the record argument), `drop` destroys the
 # owned fields. A constructor carries the record handle type and the target types it allocates and frees with; the
 # pointer conversion is the module's.
-CONSTRUCTOR_TYPES = ["rt", "pv"]
+CONSTRUCTOR_TYPES = ["record_handle", "pv"]
 
 
 def _field_access(builder, field_object, name):
@@ -146,29 +146,29 @@ def _element_function(builder, name, *fields):
 
 
 def place_lets(builder, bind, pointer_code_value, field_object, pointer_struct_type, which, fail):
-    """Host statements binding `bind` to the place of the field `c` in the record at `ptr_cv` (a code value of the
-    handle, a variable reference), viewed as `which` (`ty` the stored type, `ref` the read type): the struct's
-    field through the pointer as its representation `pst` (`ptr(st)`), retagged to that type (the same
+    """Host statements binding `bind` to the place of the field `field_object` in the record at `pointer_code_value` (a
+    code value of the handle, a variable reference), viewed as `which` (`stored_type`, the stored type): the struct's
+    field through the pointer as its representation `layout_pointer` (`ptr(layout)`), retagged to that type (the same
     representation); an error leaves by `fail` (a `Fail`).
     """
     return [
-        builder.let(bind + "_v", retag_values(builder, pointer_code_value, pointer_struct_type)),
+        builder.let(bind + "_value", retag_values(builder, pointer_code_value, pointer_struct_type)),
         # the record the pointer points at (its element 0), then the record's field
         builder.let(
-            bind + "_r",
+            bind + "_record",
             unwrap_or(
                 builder,
                 const_eval_in(
                     builder,
                     xx(builder),
                     loc(builder),
-                    builder.stage(pointer_at(builder, graft(builder, builder.use(bind + "_v")), builder.number(0))),
+                    builder.stage(pointer_at(builder, graft(builder, builder.use(bind + "_value")), builder.number(0))),
                 ),
                 fail,
             ),
         ),
         builder.let(
-            bind + "_p",
+            bind + "_place",
             unwrap_or(
                 builder,
                 interface_call(
@@ -178,80 +178,85 @@ def place_lets(builder, bind, pointer_code_value, field_object, pointer_struct_t
                     aspect_of_type(
                         builder,
                         xx(builder),
-                        code_value_value_type(builder, builder.use(bind + "_r")),
+                        code_value_value_type(builder, builder.use(bind + "_record")),
                         aspect_interface(builder, "field"),
                     ),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
-                        entry("value", builder.use(bind + "_r")),
+                        entry("value", builder.use(bind + "_record")),
                         entry("key", _field_access(builder, field_object, "key")),
                     ),
                 ),
                 fail,
             ),
         ),
-        builder.let(bind, retag_values(builder, builder.use(bind + "_p"), _field_access(builder, field_object, which))),
+        builder.let(
+            bind, retag_values(builder, builder.use(bind + "_place"), _field_access(builder, field_object, which))
+        ),
     ]
 
 
 def record_field(builder, statements):
-    """A field: its key, type (`ty`) and whether it drops (`drops`: handled through its type's element aspect); its
-    offset is the struct's (`rt.st`)."""
+    """A field: its key, type (`stored_type`) and whether it drops (`drops`: handled through its type's element aspect);
+    its offset is the struct's (`record_handle.layout`)."""
     fields = [
         ("key", builder.module_builder.types_constkey()),
-        ("ty", eval_type(builder)),
+        ("stored_type", eval_type(builder)),
         ("drops", bool_type(builder)),
     ]
     define_object(
         builder,
         statements,
-        "rfield",
+        "record_field",
         "record field",
         builder.record(*[entry(field_name, field_type) for field_name, field_type in fields]),
     )
     for field_name, field_type in fields:
-        accessor(builder, statements, "rfield", field_name, field_type)
+        accessor(builder, statements, "record_field", field_name, field_type)
 
 
 def record_handle(builder, statements, description):
-    """The record handle type `rt`: the struct's pointer `pst` whose fields are the record's field places (the
-    struct `st`'s, through the handle as that pointer); two handle types are equal when their structs are.
+    """The record handle type `record_handle`: the struct's pointer `layout_pointer` whose fields are the record's field
+    places (the struct `layout`'s, through the handle as that pointer); two handle types are equal when their structs
+    are.
     """
     fields = [
-        entry("caps", builder.list_type(object_type(builder, "rfield"))),
+        entry("record_fields", builder.list_type(object_type(builder, "record_field"))),
         entry("size", builder.module_builder.types_int()),
         entry("floor", builder.field(builder.use("destructor"), "floor_t")),
-        entry("st", eval_type(builder)),
-        entry("pst", eval_type(builder)),
+        entry("layout", eval_type(builder)),
+        entry("layout_pointer", eval_type(builder)),
     ]
 
     field_body = body(
         builder,
         builder.let(
-            "cf",
+            "found_field",
             tm.member_find(
                 builder,
-                inner_field(builder, "caps"),
-                lowered_object_type(builder, "rfield"),
+                inner_field(builder, "record_fields"),
+                lowered_object_type(builder, "record_field"),
                 lambda member: _field_access(builder, member, "key"),
                 argument(builder, "key"),
             ),
         ),
         builder.if_only(
-            builder.field(builder.use("cf"), "is_some"),
+            builder.field(builder.use("found_field"), "is_some"),
             builder.sequence(
                 *place_lets(
                     builder,
                     "__pl",
                     argument(builder, "value"),
-                    builder.field(builder.use("cf"), "value", "m"),
-                    inner_field(builder, "pst"),
-                    "ty",
+                    builder.field(builder.use("found_field"), "value", "m"),
+                    inner_field(builder, "layout_pointer"),
+                    "stored_type",
                     fail_return(builder),
                 ),
                 builder.if_only(
-                    builder.not_(_field_access(builder, builder.field(builder.use("cf"), "value", "m"), "drops")),
+                    builder.not_(
+                        _field_access(builder, builder.field(builder.use("found_field"), "value", "m"), "drops")
+                    ),
                     return_method(builder, ok_code_value(builder, builder.use("__pl"))),
                 ),
                 return_method(builder, _element_function(builder, "elem_use_fn", entry("cv", builder.use("__pl")))),
@@ -270,20 +275,20 @@ def record_handle(builder, statements, description):
     handle_type(
         builder,
         statements,
-        "rt",
-        "rt_m",
+        "record_handle",
+        "record_handle_m",
         description,
         fields,
         {},
         [],
-        under="pst",
+        under="layout_pointer",
         from_under=True,
         description_expression=builder.string(description),
-        identity="st",
+        identity="layout",
         field=field_body,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, statements, "rt")
+    levels_impl(builder, statements, "record_handle")
 
 
 def codes_sequence(builder, codes):
@@ -312,13 +317,13 @@ def allocate(builder, target, size_expression):
 
 
 def _staged_or(builder, expression, fail):
-    """The code value of `expr` staged in (`staged_in`), its errors leaving by `fail` (a `Fail`)."""
+    """The code value of `expression` staged in (`staged_in`), its errors leaving by `fail` (a `Fail`)."""
     return unwrap_or(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expression)), fail)
 
 
 def store_parts(builder, label):
-    """The `store` constructor's call: `(p, {name: value, ...})`, each field's value cast to its type into its place
-    (a field that drops: put through its type's element aspect, moving the value: the record owns it from then
+    """The `store` constructor's call: `(pointer, {name: value, ...})`, each field's value cast to its type into its
+    place (a field that drops: put through its type's element aspect, moving the value: the record owns it from then
     on). The two elements, then every field, are taken before any failure leaves: the errors of all of them are the
     call's."""
 
@@ -327,85 +332,93 @@ def store_parts(builder, label):
         # may be computed by an earlier part's code)
         return builder.foreach(
             builder.use("fields"),
-            "fen",
+            "field_entry",
             part.block(
                 builder.let(
-                    "cf",
+                    "found_field",
                     tm.member_find(
                         builder,
-                        aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "caps"),
-                        lowered_object_type(builder, "rfield"),
+                        aspect_call(
+                            builder,
+                            xx(builder),
+                            inner_field(builder, "record_handle"),
+                            "record_handle_m",
+                            "record_fields",
+                        ),
+                        lowered_object_type(builder, "record_field"),
                         lambda member: _field_access(builder, member, "key"),
-                        builder.field(builder.use("fen"), "key"),
+                        builder.field(builder.use("field_entry"), "key"),
                     ),
                 ),
                 builder.if_only(
-                    builder.not_(builder.field(builder.use("cf"), "is_some")),
+                    builder.not_(builder.field(builder.use("found_field"), "is_some")),
                     part.fail(
                         builder.concatenate(
                             builder.string(label + ": no field "),
-                            key_string(builder, builder.field(builder.use("fen"), "key")),
+                            key_string(builder, builder.field(builder.use("field_entry"), "key")),
                         )
                     ),
                 ),
-                builder.let("c", builder.field(builder.use("cf"), "value", "m")),
+                builder.let("field_object", builder.field(builder.use("found_field"), "value", "m")),
                 builder.let(
-                    "vcv",
+                    "value_code_value",
                     unwrap_or(
                         builder,
                         cast_value(
                             builder,
                             xx(builder),
                             loc(builder),
-                            _field_access(builder, builder.use("c"), "ty"),
-                            unwrap_or(builder, builder.field(builder.use("fen"), "value"), part.fail),
+                            _field_access(builder, builder.use("field_object"), "stored_type"),
+                            unwrap_or(builder, builder.field(builder.use("field_entry"), "value"), part.fail),
                         ),
                         part.fail,
                     ),
                 ),
                 *place_lets(
                     builder,
-                    "pl",
-                    builder.use("pcv"),
-                    builder.use("c"),
-                    aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "pst"),
-                    "ty",
+                    "place",
+                    builder.use("pointer_code_value"),
+                    builder.use("field_object"),
+                    aspect_call(
+                        builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "layout_pointer"
+                    ),
+                    "stored_type",
                     part.fail,
                 ),
                 builder.let(
-                    "scv",
+                    "store_code_value",
                     builder.if_else(
-                        _field_access(builder, builder.use("c"), "drops"),
+                        _field_access(builder, builder.use("field_object"), "drops"),
                         unwrap_or(
                             builder,
                             _element_function(
                                 builder,
                                 "elem_put_fn",
-                                entry("place", builder.use("pl")),
-                                entry("cv", builder.use("vcv")),
+                                entry("place", builder.use("place")),
+                                entry("cv", builder.use("value_code_value")),
                             ),
                             part.fail,
                         ),
                         _staged_or(
                             builder,
                             builder.module_builder.set(
-                                graft(builder, builder.use("pl")), graft(builder, builder.use("vcv"))
+                                graft(builder, builder.use("place")), graft(builder, builder.use("value_code_value"))
                             ),
                             part.fail,
                         ),
                     ),
                 ),
-                builder.push(builder.use("codes"), code_value_code(builder, builder.use("scv"))),
+                builder.push(builder.use("codes"), code_value_code(builder, builder.use("store_code_value"))),
             ),
         )
 
     return [
-        builder.let("els", composite_parts(builder, argument(builder, "argument"), "record")),
-        tm.gather_let(builder, "sp_ec"),
+        builder.let("elements", composite_parts(builder, argument(builder, "argument"), "record")),
+        tm.gather_let(builder, "store_errors"),
         *[
             tm.part_option(
                 builder,
-                "sp_ec",
+                "store_errors",
                 name,
                 code_value_type(builder),
                 lambda fail, i=i, name=name: [
@@ -413,23 +426,25 @@ def store_parts(builder, label):
                         name,
                         unwrap_or(
                             builder,
-                            builder.call_method(builder.use("els"), "get", tm.index_key(builder, builder.int_of(i))),
+                            builder.call_method(
+                                builder.use("elements"), "get", tm.index_key(builder, builder.int_of(i))
+                            ),
                             fail,
                         ),
                     )
                 ],
             )
-            for i, name in enumerate(["pcv", "rcv"])
+            for i, name in enumerate(["pointer_code_value", "record_code_value"])
         ],
-        tm.fail_gathered(builder, "sp_ec", fail_return(builder)),
-        tm.part_value(builder, "pcv"),
-        tm.part_value(builder, "rcv"),
+        tm.fail_gathered(builder, "store_errors", fail_return(builder)),
+        tm.part_value(builder, "pointer_code_value"),
+        tm.part_value(builder, "record_code_value"),
         builder.if_only(
             builder.not_(
                 has_aspect_type(
                     builder,
                     xx(builder),
-                    code_value_value_type(builder, builder.use("rcv")),
+                    code_value_value_type(builder, builder.use("record_code_value")),
                     aspect_interface(builder, "record"),
                 )
             ),
@@ -437,24 +452,26 @@ def store_parts(builder, label):
                 builder, error_code_value(builder, loc(builder), label + ": new takes a record of the fields")
             ),
         ),
-        builder.let("fields", composite_parts(builder, builder.use("rcv"), "record")),
+        builder.let("fields", composite_parts(builder, builder.use("record_code_value"), "record")),
         builder.let("codes", builder.list_new(code_type(builder))),
-        builder.push(builder.use("codes"), code_value_code(builder, builder.use("pcv"))),
+        builder.push(builder.use("codes"), code_value_code(builder, builder.use("pointer_code_value"))),
         # every field is given
         *tm.parts_each(
             builder,
             fail_return(builder),
-            "sg",
+            "store_given",
             lambda part: builder.foreach(
-                aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "caps"),
-                "c",
+                aspect_call(
+                    builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"
+                ),
+                "field_object",
                 part.block(
                     builder.let(
-                        "fcv",
+                        "field_code_value",
                         unwrap_or(
                             builder,
                             builder.call_method(
-                                builder.use("fields"), "get", _field_access(builder, builder.use("c"), "key")
+                                builder.use("fields"), "get", _field_access(builder, builder.use("field_object"), "key")
                             ),
                             part.fail,
                         ),
@@ -462,7 +479,7 @@ def store_parts(builder, label):
                 ),
             ),
         ),
-        *tm.parts_each(builder, fail_return(builder), "sf", fields_loop),
+        *tm.parts_each(builder, fail_return(builder), "store_fields", fields_loop),
         return_method(
             builder, ok_code_value(builder, code_value_no_value(builder, codes_sequence(builder, builder.use("codes"))))
         ),
@@ -470,38 +487,46 @@ def store_parts(builder, label):
 
 
 def _drop_fields_loop(builder, part, handle_code_value, skip):
-    """The loop taking every field that drops (but the field `skip`, a constkey, when given) of the record at `hcv`
-    out of its place and dropping it, its codes pushed to `codes`."""
-    drops = _field_access(builder, builder.use("c"), "drops")
+    """The loop taking every field that drops (but the field `skip`, a constkey, when given) of the record at
+    `handle_code_value` out of its place and dropping it, its codes pushed to `codes`."""
+    drops = _field_access(builder, builder.use("field_object"), "drops")
     if skip is not None:
         drops = and_bool(
-            builder, drops, builder.not_(builder.equal(_field_access(builder, builder.use("c"), "key"), skip))
+            builder,
+            drops,
+            builder.not_(builder.equal(_field_access(builder, builder.use("field_object"), "key"), skip)),
         )
     return builder.foreach(
-        aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "caps"),
-        "c",
+        aspect_call(builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"),
+        "field_object",
         part.block(
             builder.if_only(
                 drops,
                 builder.sequence(
                     *place_lets(
                         builder,
-                        "pl",
+                        "place",
                         handle_code_value,
-                        builder.use("c"),
-                        aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "pst"),
-                        "ty",
+                        builder.use("field_object"),
+                        aspect_call(
+                            builder,
+                            xx(builder),
+                            inner_field(builder, "record_handle"),
+                            "record_handle_m",
+                            "layout_pointer",
+                        ),
+                        "stored_type",
                         part.fail,
                     ),
                     builder.let(
-                        "tcv",
+                        "taken_code_value",
                         unwrap_or(
                             builder,
-                            _element_function(builder, "elem_take_fn", entry("cv", builder.use("pl"))),
+                            _element_function(builder, "elem_take_fn", entry("cv", builder.use("place"))),
                             part.fail,
                         ),
                     ),
-                    builder.push(builder.use("codes"), code_value_code(builder, builder.use("tcv"))),
+                    builder.push(builder.use("codes"), code_value_code(builder, builder.use("taken_code_value"))),
                     builder.push(
                         builder.use("codes"),
                         unwrap_or(
@@ -516,7 +541,7 @@ def _drop_fields_loop(builder, part, handle_code_value, skip):
                                         code_value_of(
                                             builder,
                                             code_none(builder, loc(builder)),
-                                            code_value_value(builder, builder.use("tcv")),
+                                            code_value_value(builder, builder.use("taken_code_value")),
                                         ),
                                     ),
                                 ),
@@ -539,7 +564,7 @@ def drop_parts(builder):
         *tm.parts_each(
             builder,
             fail_return(builder),
-            "df",
+            "drop_fields",
             lambda part: _drop_fields_loop(builder, part, argument(builder, "argument"), None),
         ),
         return_method(
@@ -552,12 +577,12 @@ def _pair_parts(builder, label, names):
     """Host statements binding the two code values of the call's argument, a pair, to `names`; then the second, a
     constant key, as `key` (both elements are taken before any failure leaves)."""
     return [
-        builder.let("els", composite_parts(builder, argument(builder, "argument"), "record")),
-        tm.gather_let(builder, "pp_ec"),
+        builder.let("elements", composite_parts(builder, argument(builder, "argument"), "record")),
+        tm.gather_let(builder, "pair_errors"),
         *[
             tm.part_option(
                 builder,
-                "pp_ec",
+                "pair_errors",
                 name,
                 code_value_type(builder),
                 lambda fail, i=i, name=name: [
@@ -565,7 +590,9 @@ def _pair_parts(builder, label, names):
                         name,
                         unwrap_or(
                             builder,
-                            builder.call_method(builder.use("els"), "get", tm.index_key(builder, builder.int_of(i))),
+                            builder.call_method(
+                                builder.use("elements"), "get", tm.index_key(builder, builder.int_of(i))
+                            ),
                             fail,
                         ),
                     )
@@ -573,27 +600,29 @@ def _pair_parts(builder, label, names):
             )
             for i, name in enumerate(names)
         ],
-        tm.fail_gathered(builder, "pp_ec", fail_return(builder)),
+        tm.fail_gathered(builder, "pair_errors", fail_return(builder)),
         *[tm.part_value(builder, name) for name in names],
         *const_argument(builder, label, builder.use(names[1]), "key", "key"),
     ]
 
 
 def _field_of_key(builder, label):
-    """Host statements binding `c` to the field `key` of the constructor's record, else erroring out."""
+    """Host statements binding `field_object` to the field `key` of the constructor's record, else erroring out."""
     return [
         builder.let(
-            "cf",
+            "found_field",
             tm.member_find(
                 builder,
-                aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "caps"),
-                lowered_object_type(builder, "rfield"),
+                aspect_call(
+                    builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"
+                ),
+                lowered_object_type(builder, "record_field"),
                 lambda member: _field_access(builder, member, "key"),
                 builder.use("key"),
             ),
         ),
         builder.if_only(
-            builder.not_(builder.field(builder.use("cf"), "is_some")),
+            builder.not_(builder.field(builder.use("found_field"), "is_some")),
             return_method(
                 builder,
                 error_code_value(
@@ -603,46 +632,48 @@ def _field_of_key(builder, label):
                 ),
             ),
         ),
-        builder.let("c", builder.field(builder.use("cf"), "value", "m")),
+        builder.let("field_object", builder.field(builder.use("found_field"), "value", "m")),
     ]
 
 
 def take_field_parts(builder):
-    """The `takef` constructor's call: `(h, key)`, `h` the record handle (a variable reference): the field `key`
-    taken out of its place (a field that drops: through its type's element aspect, the value owned by the taker; a
-    plain field: its place, read where the result is bound)."""
+    """The `take_field` constructor's call: `(handle, key)`, `handle` the record handle (a variable reference): the
+    field `key` taken out of its place (a field that drops: through its type's element aspect, the value owned by the
+    taker; a plain field: its place, read where the result is bound)."""
     return [
-        *_pair_parts(builder, "record take", ["hcv", "kcv"]),
+        *_pair_parts(builder, "record take", ["handle_code_value", "key_code_value"]),
         *_field_of_key(builder, "record take"),
         *place_lets(
             builder,
-            "pl",
-            builder.use("hcv"),
-            builder.use("c"),
-            aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "pst"),
-            "ty",
+            "place",
+            builder.use("handle_code_value"),
+            builder.use("field_object"),
+            aspect_call(
+                builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "layout_pointer"
+            ),
+            "stored_type",
             fail_return(builder),
         ),
         builder.if_only(
-            _field_access(builder, builder.use("c"), "drops"),
-            builder.return_(_element_function(builder, "elem_take_fn", entry("cv", builder.use("pl")))),
+            _field_access(builder, builder.use("field_object"), "drops"),
+            builder.return_(_element_function(builder, "elem_take_fn", entry("cv", builder.use("place")))),
         ),
-        return_method(builder, ok_code_value(builder, builder.use("pl"))),
+        return_method(builder, ok_code_value(builder, builder.use("place"))),
     ]
 
 
 def rest_parts(builder):
-    """The `rest` constructor's call: `(h, key)`: every field that drops but `key` taken out of its place and
+    """The `rest` constructor's call: `(handle, key)`: every field that drops but `key` taken out of its place and
     dropped, then the record freed (the field `key` was taken out before)."""
     return [
-        *_pair_parts(builder, "record take", ["hcv", "kcv"]),
+        *_pair_parts(builder, "record take", ["handle_code_value", "key_code_value"]),
         builder.let("codes", builder.list_new(code_type(builder))),
-        builder.push(builder.use("codes"), code_value_code(builder, builder.use("hcv"))),
+        builder.push(builder.use("codes"), code_value_code(builder, builder.use("handle_code_value"))),
         *tm.parts_each(
             builder,
             fail_return(builder),
-            "rf",
-            lambda part: _drop_fields_loop(builder, part, builder.use("hcv"), builder.use("key")),
+            "rest_fields",
+            lambda part: _drop_fields_loop(builder, part, builder.use("handle_code_value"), builder.use("key")),
         ),
         builder.push(
             builder.use("codes"),
@@ -656,9 +687,15 @@ def rest_parts(builder):
                             builder,
                             lower_times(builder, builder.use("ptr_cast"), BODY_MODULE),
                             builder.module_builder.as_(
-                                graft(builder, builder.use("hcv")),
+                                graft(builder, builder.use("handle_code_value")),
                                 builder.lower(
-                                    aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "pst")
+                                    aspect_call(
+                                        builder,
+                                        xx(builder),
+                                        inner_field(builder, "record_handle"),
+                                        "record_handle_m",
+                                        "layout_pointer",
+                                    )
                                 ),
                             ),
                             builder.lower(inner_field(builder, "pv")),
@@ -674,9 +711,10 @@ def rest_parts(builder):
 
 
 def take_parts(builder):
-    """The `take` constructor's call: `(r, key)`: the owned record `r` consumed (cast to the owned type `ot`: a
-    binding's reference moves it, so a use of the binding after is an error), its field `key` taken out and yielded,
-    every other field that drops dropped and the record freed. The field is checked before the record is moved."""
+    """The `take` constructor's call: `(owned, key)`: the owned record `owned` consumed (cast to the owned type
+    `owned_type`: a binding's reference moves it, so a use of the binding after is an error), its field `key` taken out
+    and yielded, every other field that drops dropped and the record freed. The field is checked before the record is
+    moved."""
 
     def taken(result):
         # the field is taken into a binding before the rest drops and the record is freed; a field that drops leaves
@@ -684,34 +722,43 @@ def take_parts(builder):
         return builder.module_builder.labeled(
             "m",
             builder.sequence(
-                builder.let("__h", graft(builder, builder.use("hcv"))),
+                builder.let("__handle", graft(builder, builder.use("handle_code_value"))),
                 builder.let(
-                    "__v",
+                    "__value",
                     builder.call(
-                        builder.lower(builder.use("takef")),
-                        builder.tuple(builder.use("__h"), graft(builder, builder.use("kcv"))),
+                        builder.lower(builder.use("take_field")),
+                        builder.tuple(builder.use("__handle"), graft(builder, builder.use("key_code_value"))),
                     ),
                 ),
                 builder.call(
                     builder.lower(builder.use("rest")),
-                    builder.tuple(builder.use("__h"), graft(builder, builder.use("kcv"))),
+                    builder.tuple(builder.use("__handle"), graft(builder, builder.use("key_code_value"))),
                 ),
                 builder.module_builder.return_to("m", result),
             ),
         )
 
     return [
-        *_pair_parts(builder, "record take", ["rcv", "kcv"]),
+        *_pair_parts(builder, "record take", ["record_code_value", "key_code_value"]),
         *_field_of_key(builder, "record take"),
         builder.let(
-            "ocv",
+            "owned_code_value",
             unwrap_or(
                 builder,
-                cast_value(builder, xx(builder), loc(builder), inner_field(builder, "ot"), builder.use("rcv")),
+                cast_value(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    inner_field(builder, "owned_type"),
+                    builder.use("record_code_value"),
+                ),
                 fail_return(builder),
             ),
         ),
-        builder.let("hcv", retag_values(builder, builder.use("ocv"), inner_field(builder, "rt"))),
+        builder.let(
+            "handle_code_value",
+            retag_values(builder, builder.use("owned_code_value"), inner_field(builder, "record_handle")),
+        ),
         *[
             builder.let(
                 name,
@@ -719,7 +766,7 @@ def take_parts(builder):
                     builder,
                     construct(
                         builder,
-                        "rctor_" + name,
+                        "record_constructor_" + name,
                         *[
                             entry(field_name, inner_field(builder, field_name))
                             for field_name in ["size"] + CONSTRUCTOR_TYPES
@@ -727,7 +774,7 @@ def take_parts(builder):
                     ),
                 ),
             )
-            for name in ["takef", "rest"]
+            for name in ["take_field", "rest"]
         ],
         *call_result(
             builder,
@@ -738,15 +785,15 @@ def take_parts(builder):
                     xx(builder),
                     loc(builder),
                     builder.if_else(
-                        _field_access(builder, builder.use("c"), "drops"),
+                        _field_access(builder, builder.use("field_object"), "drops"),
                         builder.module_builder.as_(
                             builder.stage(
-                                taken(builder.call(builder.field(builder.use("__v"), "move"), builder.tuple()))
+                                taken(builder.call(builder.field(builder.use("__value"), "move"), builder.tuple()))
                             ),
                             builder.module_builder.types_expr(),
                         ),
                         builder.module_builder.as_(
-                            builder.stage(taken(builder.use("__v"))), builder.module_builder.types_expr()
+                            builder.stage(taken(builder.use("__value"))), builder.module_builder.types_expr()
                         ),
                     ),
                 ),
@@ -758,7 +805,7 @@ def take_parts(builder):
 def constructor_type(builder, statements, object_name, description, call_statements, extra_fields):
     """A constructor type `obj`: a constant callable (its lowering wrapper in host code, its empty, the function
     value, in a body) whose call emits
-    the code of `call_stmts` (host statements) over the record's types and `extra_fields`; two are equal when they
+    the code of `call_statements` (host statements) over the record's types and `extra_fields`; two are equal when they
     are the same constructor over equal record types."""
     spec = (
         [("size", builder.module_builder.types_int())]
@@ -794,8 +841,10 @@ def constructor_type(builder, statements, object_name, description, call_stateme
                     is_equal(
                         builder,
                         xx(builder),
-                        inner_field(builder, "rt"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), object_name + "_m", "rt"),
+                        inner_field(builder, "record_handle"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), object_name + "_m", "record_handle"
+                        ),
                     ),
                 )
             ),
@@ -813,9 +862,11 @@ def constructor_type(builder, statements, object_name, description, call_stateme
 
 
 def record_constructors(builder, statements, target):
-    """The record constructor types: `rctor_new` (allocate, store the fields, yield the raw record), `rctor_store`,
-    `rctor_drop`, and `rctor_take` (the consuming field take, over the owned type `ot`) with its two halves over the
-    record handle, `rctor_takef` (the field taken out) and `rctor_rest` (the other fields dropped, the record freed)."""
+    """The record constructor types: `record_constructor_new` (allocate, store the fields, yield the raw record),
+    `record_constructor_store`, `record_constructor_drop`, and `record_constructor_take` (the consuming field take, over
+    the owned type `owned_type`) with its two halves over the record handle, `record_constructor_take_field` (the field
+    taken out) and `record_constructor_rest` (the other fields dropped, the record freed).
+    """
 
     def new_parts():
         return [
@@ -825,7 +876,7 @@ def record_constructors(builder, statements, target):
                     builder,
                     construct(
                         builder,
-                        "rctor_store",
+                        "record_constructor_store",
                         *[
                             entry(field_name, inner_field(builder, field_name))
                             for field_name in ["size"] + CONSTRUCTOR_TYPES
@@ -842,24 +893,30 @@ def record_constructors(builder, statements, target):
                         builder.sequence(
                             # the allocation as the struct's pointer: the handle's representation
                             builder.let(
-                                "__p",
+                                "__pointer",
                                 convert(
                                     builder,
                                     lower_times(builder, builder.use("ptr_cast"), BODY_MODULE),
                                     allocate(builder, target, builder.lower(inner_field(builder, "size"))),
                                     builder.lower(
-                                        aspect_call(builder, xx(builder), inner_field(builder, "rt"), "rt_m", "pst")
+                                        aspect_call(
+                                            builder,
+                                            xx(builder),
+                                            inner_field(builder, "record_handle"),
+                                            "record_handle_m",
+                                            "layout_pointer",
+                                        )
                                     ),
                                 ),
                             ),
                             builder.call(
                                 builder.lower(builder.use("store")),
-                                builder.tuple(builder.use("__p"), graft(builder, argument(builder, "argument"))),
+                                builder.tuple(builder.use("__pointer"), graft(builder, argument(builder, "argument"))),
                             ),
                             builder.module_builder.return_to(
                                 "m",
                                 builder.module_builder.as_(
-                                    builder.use("__p"), builder.lower(inner_field(builder, "rt"))
+                                    builder.use("__pointer"), builder.lower(inner_field(builder, "record_handle"))
                                 ),
                             ),
                         ),
@@ -868,28 +925,44 @@ def record_constructors(builder, statements, target):
             ),
         ]
 
-    constructor_type(builder, statements, "rctor_store", "record constructor store", store_parts(builder, "record"), [])
-    constructor_type(builder, statements, "rctor_drop", "record constructor drop", drop_parts(builder), [])
-    constructor_type(builder, statements, "rctor_new", "record constructor new", new_parts(), [])
-    constructor_type(builder, statements, "rctor_takef", "record constructor take field", take_field_parts(builder), [])
-    constructor_type(builder, statements, "rctor_rest", "record constructor take rest", rest_parts(builder), [])
     constructor_type(
-        builder, statements, "rctor_take", "record constructor take", take_parts(builder), [("ot", eval_type(builder))]
+        builder, statements, "record_constructor_store", "record constructor store", store_parts(builder, "record"), []
+    )
+    constructor_type(builder, statements, "record_constructor_drop", "record constructor drop", drop_parts(builder), [])
+    constructor_type(builder, statements, "record_constructor_new", "record constructor new", new_parts(), [])
+    constructor_type(
+        builder,
+        statements,
+        "record_constructor_take_field",
+        "record constructor take field",
+        take_field_parts(builder),
+        [],
+    )
+    constructor_type(
+        builder, statements, "record_constructor_rest", "record constructor take rest", rest_parts(builder), []
+    )
+    constructor_type(
+        builder,
+        statements,
+        "record_constructor_take",
+        "record constructor take",
+        take_parts(builder),
+        [("owned_type", eval_type(builder))],
     )
 
 
 def types_of_record_code_value(builder, label, code_value, bind):
     """Host statements binding `bind` to the map of field key to declared type of the constant record of types
-    `cv`, else erroring out (every field's type is taken before the errors of all of them leave)."""
+    `code_value`, else erroring out (every field's type is taken before the errors of all of them leave)."""
     return [
         builder.let(
-            bind + "_rk",
+            bind + "_record_implementation",
             aspect_lookup(
                 builder, xx(builder), code_value_value_type(builder, code_value), aspect_interface(builder, "record")
             ),
         ),
         builder.if_only(
-            builder.not_(builder.field(builder.use(bind + "_rk"), "is_some")),
+            builder.not_(builder.field(builder.use(bind + "_record_implementation"), "is_some")),
             return_method(
                 builder, error_code_value(builder, loc(builder), label + ": fields must be a record of types")
             ),
@@ -904,26 +977,26 @@ def types_of_record_code_value(builder, label, code_value, bind):
                     builder,
                     aspect_interface(builder, "record"),
                     "take_fields",
-                    builder.field(builder.use(bind + "_rk"), "value"),
+                    builder.field(builder.use(bind + "_record_implementation"), "value"),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
                         entry("value", code_value_value(builder, code_value)),
                     ),
                 ),
-                bind + "_en",
+                bind + "_entry",
                 part.block(
                     *const_type_argument(
                         builder,
                         label,
-                        unwrap_or(builder, builder.field(builder.use(bind + "_en"), "value"), part.fail),
-                        bind + "_ty",
+                        unwrap_or(builder, builder.field(builder.use(bind + "_entry"), "value"), part.fail),
+                        bind + "_type",
                         part.fail,
                     ),
                     builder.call_method(
                         builder.use(bind),
                         "put",
-                        builder.tuple(builder.field(builder.use(bind + "_en"), "key"), builder.use(bind + "_ty")),
+                        builder.tuple(builder.field(builder.use(bind + "_entry"), "key"), builder.use(bind + "_type")),
                     ),
                 ),
             ),
@@ -932,14 +1005,15 @@ def types_of_record_code_value(builder, label, code_value, bind):
 
 
 def types_of_struct(builder, label, struct_type, bind, fail):
-    """Host statements binding `bind` to the map of field key to declared type of the struct type `st` (an
+    """Host statements binding `bind` to the map of field key to declared type of the struct type `layout` (an
     `llvm.record`), else leaving by `fail` (a `Fail`)."""
     return [
         builder.let(
-            bind + "_rk", aspect_lookup(builder, xx(builder), struct_type, aspect_interface(builder, "record"))
+            bind + "_record_implementation",
+            aspect_lookup(builder, xx(builder), struct_type, aspect_interface(builder, "record")),
         ),
         builder.if_only(
-            builder.not_(builder.field(builder.use(bind + "_rk"), "is_some")),
+            builder.not_(builder.field(builder.use(bind + "_record_implementation"), "is_some")),
             fail(label + ": struct must be a record type (llvm.record)"),
         ),
         builder.let(bind, builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))),
@@ -948,15 +1022,15 @@ def types_of_struct(builder, label, struct_type, bind, fail):
                 builder,
                 aspect_interface(builder, "record"),
                 "field_types",
-                builder.field(builder.use(bind + "_rk"), "value"),
+                builder.field(builder.use(bind + "_record_implementation"), "value"),
             ),
-            bind + "_en",
+            bind + "_entry",
             builder.call_method(
                 builder.use(bind),
                 "put",
                 builder.tuple(
-                    builder.field(builder.use(bind + "_en"), "key"),
-                    builder.field(builder.use(bind + "_en"), "value"),
+                    builder.field(builder.use(bind + "_entry"), "key"),
+                    builder.field(builder.use(bind + "_entry"), "value"),
                 ),
             ),
         ),
@@ -964,32 +1038,33 @@ def types_of_struct(builder, label, struct_type, bind, fail):
 
 
 def fields_parts(builder, label, type_map, fail):
-    """Host statements laying out the fields `tmap` (a map of field key to declared type): bind `caps` (the
-    `rfield` list), `st` (the struct of the stored types, the layout), `size`, and `rtt` (the record handle type, a
-    type value). Every field is checked before the errors of all of them leave by `fail` (a `Fail`)."""
+    """Host statements laying out the fields `type_map` (a map of field key to declared type): bind `record_fields` (the
+    `record_field` list), `layout` (the struct of the stored types, the layout), `size`, and `record_handle_type` (the
+    record handle type, a type value). Every field is checked before the errors of all of them leave by `fail` (a
+    `Fail`)."""
     parts = []
-    parts.append(builder.let("fl", builder.record(entry("v", floor_none(builder)))))
-    parts.append(builder.let("caps", builder.list_new(lowered_object_type(builder, "rfield"))))
+    parts.append(builder.let("floor_cell", builder.record(entry("value", floor_none(builder)))))
+    parts.append(builder.let("record_fields", builder.list_new(lowered_object_type(builder, "record_field"))))
     parts.append(builder.let("stored", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))))
     parts += tm.parts_each(
         builder,
         fail,
-        "fp",
+        "field_parts",
         lambda part: builder.foreach(
             type_map,
-            "cent",
+            "type_entry",
             part.block(
-                builder.let("cname", builder.field(builder.use("cent"), "key")),
-                builder.let("cty", builder.field(builder.use("cent"), "value")),
+                builder.let("field_name", builder.field(builder.use("type_entry"), "key")),
+                builder.let("field_type", builder.field(builder.use("type_entry"), "value")),
                 refuse_borrow_part(
                     builder,
                     label,
-                    builder.concatenate(builder.string("field "), key_string(builder, builder.use("cname"))),
-                    builder.use("cty"),
+                    builder.concatenate(builder.string("field "), key_string(builder, builder.use("field_name"))),
+                    builder.use("field_type"),
                     part.fail,
                 ),
                 builder.module_builder.set(
-                    builder.field(builder.use("fl"), "v"),
+                    builder.field(builder.use("floor_cell"), "value"),
                     unwrap_or(
                         builder,
                         builder.call(
@@ -997,8 +1072,8 @@ def fields_parts(builder, label, type_map, fail):
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
-                                entry("acc", builder.field(builder.use("fl"), "v")),
-                                entry("type", builder.use("cty")),
+                                entry("acc", builder.field(builder.use("floor_cell"), "value")),
+                                entry("type", builder.use("field_type")),
                             ),
                         ),
                         part.fail,
@@ -1006,31 +1081,31 @@ def fields_parts(builder, label, type_map, fail):
                 ),
                 # a level reference (`L<i>`) field is plain data: its level is the record's floor
                 builder.let(
-                    "cdrops",
+                    "field_drops",
                     and_bool(
                         builder,
-                        has_aspect_type(builder, xx(builder), builder.use("cty"), drop_aspect(builder)),
+                        has_aspect_type(builder, xx(builder), builder.use("field_type"), drop_aspect(builder)),
                         builder.not_(
                             has_aspect_type(
                                 builder,
                                 xx(builder),
-                                builder.use("cty"),
+                                builder.use("field_type"),
                                 builder.lower(builder.field(builder.use("destructor"), "lat_m")),
                             )
                         ),
                     ),
                 ),
                 builder.call_method(
-                    builder.use("stored"), "put", builder.tuple(builder.use("cname"), builder.use("cty"))
+                    builder.use("stored"), "put", builder.tuple(builder.use("field_name"), builder.use("field_type"))
                 ),
                 builder.push(
-                    builder.use("caps"),
+                    builder.use("record_fields"),
                     construct(
                         builder,
-                        "rfield",
-                        entry("key", builder.use("cname")),
-                        entry("ty", builder.use("cty")),
-                        entry("drops", builder.use("cdrops")),
+                        "record_field",
+                        entry("key", builder.use("field_name")),
+                        entry("stored_type", builder.use("field_type")),
+                        entry("drops", builder.use("field_drops")),
                     ),
                 ),
             ),
@@ -1039,25 +1114,28 @@ def fields_parts(builder, label, type_map, fail):
     # The layout is the struct of the field types: the target's composite, laid out as C does.
     parts.append(
         builder.let(
-            "st", builder.call(builder.lower(builder.field(builder.use("lib"), "h_record")), builder.use("stored"))
+            "layout", builder.call(builder.lower(builder.field(builder.use("lib"), "h_record")), builder.use("stored"))
         )
     )
     parts.append(
-        builder.let("pst", builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("st")))
+        builder.let(
+            "layout_pointer",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("layout")),
+        )
     )
-    parts += size_of(builder, label, builder.use("st"), "size")
+    parts += size_of(builder, label, builder.use("layout"), "size")
     parts.append(
         builder.let(
-            "rtt",
+            "record_handle_type",
             builder.module_builder.as_(
                 construct(
                     builder,
-                    "rt",
-                    entry("caps", builder.use("caps")),
+                    "record_handle",
+                    entry("record_fields", builder.use("record_fields")),
                     entry("size", builder.use("size")),
-                    entry("floor", builder.field(builder.use("fl"), "v")),
-                    entry("st", builder.use("st")),
-                    entry("pst", builder.use("pst")),
+                    entry("floor", builder.field(builder.use("floor_cell"), "value")),
+                    entry("layout", builder.use("layout")),
+                    entry("layout_pointer", builder.use("layout_pointer")),
                 ),
                 eval_type(builder),
             ),
@@ -1067,15 +1145,15 @@ def fields_parts(builder, label, type_map, fail):
 
 
 def constructor(builder, object_name, extra):
-    """A constructor's lowering wrapper (host) of `obj` over the host's `rtt`, `size` and target types, plus the
-    `extra` fields (pairs)."""
+    """A constructor's lowering wrapper (host) of `obj` over the host's `record_handle_type`, `size` and target types,
+    plus the `extra` fields (pairs)."""
     return lower_wrapper(
         builder,
         construct(
             builder,
             object_name,
             entry("size", builder.use("size")),
-            entry("rt", builder.use("rtt")),
+            entry("record_handle", builder.use("record_handle_type")),
             entry("pv", builder.use("pv")),
             *extra,
         ),
@@ -1083,9 +1161,9 @@ def constructor(builder, object_name, extra):
 
 
 def destroy_body(builder, drop_constructor, hooks):
-    """Host expression: the staged destroy body of the record `rtt`: the `hooks` (host type values: dependencies
-    over `rtt`) in order, the owned fields (the `drop` constructor `dropt_expr`, a host type value), then `free`;
-    `self` is the record handle."""
+    """Host expression: the staged destroy body of the record `record_handle_type`: the `hooks` (host type values:
+    dependencies over `record_handle_type`) in order, the owned fields (the `drop` constructor `drop_constructor`, a
+    host type value), then `free`; `self` is the record handle."""
     steps = [
         *[builder.call(lower_times(builder, hook, BODY_HOST), builder.use("self")) for hook in hooks],
         builder.call(lower_times(builder, drop_constructor, BODY_HOST), builder.use("self")),
@@ -1094,7 +1172,9 @@ def destroy_body(builder, drop_constructor, hooks):
             convert(
                 builder,
                 lower_times(builder, builder.use("ptr_cast"), BODY_MODULE),
-                builder.module_builder.as_(builder.use("self"), lower_times(builder, builder.use("pst"), BODY_HOST)),
+                builder.module_builder.as_(
+                    builder.use("self"), lower_times(builder, builder.use("layout_pointer"), BODY_HOST)
+                ),
                 lower_times(builder, builder.use("pv"), BODY_HOST),
             ),
         ),
@@ -1135,16 +1215,18 @@ def host_lets(builder):
 
 
 def _owned_result(builder, destroy, take):
-    """Host statements ending the const function: its constant result, the owned type over the host's `rtt` with
-    its destroy body `destroy` (a host stage expression), its borrow types and `new` (`newt`); with `take`, the
-    consuming field take over the owned type too (`taket`)."""
+    """Host statements ending the const function: its constant result, the owned type over the host's
+    `record_handle_type` with its destroy body `destroy` (a host stage expression), its borrow types and `new`
+    (`new_constructor`); with `take`, the consuming field take over the owned type too (`take_constructor`)."""
     out = [
         builder.let(
             "__owned",
             builder.call(
                 builder.lower(builder.field(builder.use("destructor"), "h_owning")),
                 builder.record(
-                    entry("under", builder.use("rtt")), entry("destroy", destroy), entry("new", builder.use("newt"))
+                    entry("under", builder.use("record_handle_type")),
+                    entry("destroy", destroy),
+                    entry("new", builder.use("new_constructor")),
                 ),
             ),
         ),
@@ -1153,11 +1235,15 @@ def _owned_result(builder, destroy, take):
     if take:
         out.append(
             builder.let(
-                "taket",
-                constructor(builder, "rctor_take", [entry("ot", builder.field(builder.use("__owned"), "type"))]),
+                "take_constructor",
+                constructor(
+                    builder,
+                    "record_constructor_take",
+                    [entry("owned_type", builder.field(builder.use("__owned"), "type"))],
+                ),
             )
         )
-        extra.append(("take", builder.use("taket")))
+        extra.append(("take", builder.use("take_constructor")))
     out.append(
         tm.const_result(
             builder,
@@ -1174,11 +1260,13 @@ def _type(builder, statements):
     parts = []
     parts += argument_fields(builder, "record.type", "fields")
     parts += host_lets(builder)
-    parts += types_of_record_code_value(builder, "record.type", field(builder, builder.use("fields"), "fields"), "tmap")
-    parts += fields_parts(builder, "record.type", builder.use("tmap"), fail_return(builder))
-    parts.append(builder.let("dropt", constructor(builder, "rctor_drop", [])))
-    parts.append(builder.let("newt", constructor(builder, "rctor_new", [])))
-    parts += _owned_result(builder, destroy_body(builder, builder.use("dropt"), []), True)
+    parts += types_of_record_code_value(
+        builder, "record.type", field(builder, builder.use("fields"), "fields"), "type_map"
+    )
+    parts += fields_parts(builder, "record.type", builder.use("type_map"), fail_return(builder))
+    parts.append(builder.let("drop_constructor", constructor(builder, "record_constructor_drop", [])))
+    parts.append(builder.let("new_constructor", constructor(builder, "record_constructor_new", [])))
+    parts += _owned_result(builder, destroy_body(builder, builder.use("drop_constructor"), []), True)
     const_function(
         builder,
         statements,
@@ -1203,15 +1291,15 @@ def _over(builder, statements):
     parts = []
     parts += host_lets(builder)
     parts += const_type_argument(builder, "record.over", argument(builder, "argument"), "struct")
-    parts += types_of_struct(builder, "record.over", builder.use("struct"), "tmap", fail_return(builder))
-    parts += fields_parts(builder, "record.over", builder.use("tmap"), fail_return(builder))
-    parts.append(builder.let("dropt", constructor(builder, "rctor_drop", [])))
-    parts.append(builder.let("storet", constructor(builder, "rctor_store", [])))
+    parts += types_of_struct(builder, "record.over", builder.use("struct"), "type_map", fail_return(builder))
+    parts += fields_parts(builder, "record.over", builder.use("type_map"), fail_return(builder))
+    parts.append(builder.let("drop_constructor", constructor(builder, "record_constructor_drop", [])))
+    parts.append(builder.let("store_constructor", constructor(builder, "record_constructor_store", [])))
     parts.append(
         builder.let(
             "destroy",
             builder.module_builder.as_(
-                destroy_body(builder, builder.use("dropt"), []), builder.module_builder.types_expr()
+                destroy_body(builder, builder.use("drop_constructor"), []), builder.module_builder.types_expr()
             ),
         )
     )
@@ -1220,7 +1308,9 @@ def _over(builder, statements):
         builder.let(
             "drop_body",
             builder.module_builder.as_(
-                builder.stage(builder.call(lower_times(builder, builder.use("dropt"), BODY_HOST), builder.use("self"))),
+                builder.stage(
+                    builder.call(lower_times(builder, builder.use("drop_constructor"), BODY_HOST), builder.use("self"))
+                ),
                 builder.module_builder.types_expr(),
             ),
         )
@@ -1235,7 +1325,7 @@ def _over(builder, statements):
                         "name",
                         builder.concatenate(
                             builder.string("record_drop_"),
-                            identifier_of(builder, type_description(builder, builder.use("rtt"))),
+                            identifier_of(builder, type_description(builder, builder.use("record_handle_type"))),
                         ),
                     ),
                     entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("self"))),
@@ -1244,7 +1334,7 @@ def _over(builder, statements):
                         function_type_of(
                             builder,
                             builder.lower(builder.use("lib")),
-                            [builder.use("rtt")],
+                            [builder.use("record_handle_type")],
                             builder.lower(builder.use("void")),
                         ),
                     ),
@@ -1256,9 +1346,9 @@ def _over(builder, statements):
     parts.append(
         tm.const_result(
             builder,
-            ("raw", builder.use("rtt")),
-            ("ptr", builder.use("pst")),
-            ("store", builder.use("storet")),
+            ("raw", builder.use("record_handle_type")),
+            ("ptr", builder.use("layout_pointer")),
+            ("store", builder.use("store_constructor")),
             ("destroy", builder.use("destroy")),
             ("drop", builder.use("drop")),
             ("size", builder.use("size")),
@@ -1294,7 +1384,7 @@ def _owning(builder, statements):
     parts = []
     parts += argument_fields(builder, label, "fields")
     parts += host_lets(builder)
-    parts.append(tm.gather_let(builder, "ow_ec"))
+    parts.append(tm.gather_let(builder, "owning_errors"))
     wrapper_type = tm.bound_type(builder, "wrapper")
 
     def drop_value(fail):
@@ -1320,12 +1410,14 @@ def _owning(builder, statements):
             ),
         ]
 
-    parts.append(tm.part_option(builder, "ow_ec", "drop", wrapper_type, drop_value))
+    parts.append(tm.part_option(builder, "owning_errors", "drop", wrapper_type, drop_value))
     # the struct's failures leave with the drop's errors gathered so far
     struct_failure = tm.fail_collect(
         builder,
-        "ow_ec",
-        return_method(builder, builder.eresult_errors(builder.module_builder.types_code_value(), builder.use("ow_ec"))),
+        "owning_errors",
+        return_method(
+            builder, builder.eresult_errors(builder.module_builder.types_code_value(), builder.use("owning_errors"))
+        ),
     )
     parts += const_type_argument(
         builder,
@@ -1334,13 +1426,15 @@ def _owning(builder, statements):
         "struct",
         struct_failure,
     )
-    parts += types_of_struct(builder, label, builder.use("struct"), "tmap", struct_failure)
-    parts += fields_parts(builder, label, builder.use("tmap"), struct_failure)
-    parts.append(tm.fail_gathered(builder, "ow_ec", fail_return(builder)))
+    parts += types_of_struct(builder, label, builder.use("struct"), "type_map", struct_failure)
+    parts += fields_parts(builder, label, builder.use("type_map"), struct_failure)
+    parts.append(tm.fail_gathered(builder, "owning_errors", fail_return(builder)))
     parts.append(tm.part_value(builder, "drop"))
-    parts.append(builder.let("dropt", constructor(builder, "rctor_drop", [])))
-    parts.append(builder.let("newt", constructor(builder, "rctor_new", [])))
-    parts += _owned_result(builder, destroy_body(builder, builder.use("dropt"), [builder.use("drop")]), False)
+    parts.append(builder.let("drop_constructor", constructor(builder, "record_constructor_drop", [])))
+    parts.append(builder.let("new_constructor", constructor(builder, "record_constructor_new", [])))
+    parts += _owned_result(
+        builder, destroy_body(builder, builder.use("drop_constructor"), [builder.use("drop")]), False
+    )
     const_function(
         builder,
         statements,
@@ -1368,7 +1462,7 @@ def module(builder):
             builder.record(
                 *[entry(name, builder.field(builder.use(name + "_b"), "func")) for name in ["type", "over", "owning"]],
                 # the handle type's interface (size, fields, struct), for a library reading an `over` result
-                entry("handle_m", object_type(builder, "rt_m")),
+                entry("handle_m", object_type(builder, "record_handle_m")),
             )
         )
     )

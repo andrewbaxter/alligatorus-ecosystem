@@ -25,21 +25,21 @@ def _checks(builder, lower_use, check, bump):
     return [
         builder.module_builder.set(cell(), builder.number(0)),
         builder.let("one", builder.module_builder.as_(builder.number(1), lower_use("t_i32"))),
-        builder.let("t", builder.equal(builder.use("one"), builder.number(1))),
-        builder.let("f", builder.equal(builder.use("one"), builder.number(2))),
+        builder.let("true_value", builder.equal(builder.use("one"), builder.number(1))),
+        builder.let("false_value", builder.equal(builder.use("one"), builder.number(2))),
         # the left operand decides: the right one does not run
-        check(builder.not_(builder.module_builder.operator_and(builder.use("f"), bumped()))),
+        check(builder.not_(builder.module_builder.operator_and(builder.use("false_value"), bumped()))),
         check(builder.equal(cell(), builder.number(0))),
-        check(builder.module_builder.operator_or(builder.use("t"), bumped())),
+        check(builder.module_builder.operator_or(builder.use("true_value"), bumped())),
         check(builder.equal(cell(), builder.number(0))),
         # the left operand does not decide: the right one runs and decides
-        check(builder.module_builder.operator_and(builder.use("t"), bumped())),
+        check(builder.module_builder.operator_and(builder.use("true_value"), bumped())),
         check(builder.equal(cell(), builder.number(1))),
-        check(builder.module_builder.operator_or(builder.use("f"), bumped())),
+        check(builder.module_builder.operator_or(builder.use("false_value"), bumped())),
         check(builder.equal(cell(), builder.number(2))),
-        check(builder.not_(builder.not_(builder.use("t")))),
-        builder.module_builder.set(builder.use("f"), builder.use("t")),
-        check(builder.use("f")),
+        check(builder.not_(builder.not_(builder.use("true_value")))),
+        builder.module_builder.set(builder.use("false_value"), builder.use("true_value")),
+        check(builder.use("false_value")),
     ]
 
 
@@ -55,7 +55,7 @@ def module(builder):
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
     app.block("count", "t_i32")
-    app.fn_type("bump_fn_t", [], "t_i32")
+    app.fn_type("bump_function_type", [], "t_i32")
     check = app.lower()
     lower_use = app.lo
     cell = tm.pointer_at(
@@ -65,5 +65,5 @@ def module(builder):
         ),
         builder.number(0),
     )
-    app.func("bump", [], "bump_fn_t", _bump_body(builder, cell))
+    app.func("bump", [], "bump_function_type", _bump_body(builder, cell))
     return app.finish(_checks(builder, lower_use, check, lower_use("bump")))

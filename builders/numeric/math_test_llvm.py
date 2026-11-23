@@ -13,7 +13,7 @@ def module(builder):
     kit = Kit(builder)
     kit.bind(top)
     kit.text(top, "nl", "\n")
-    kit.text(top, "ok_s", "ok")
+    kit.text(top, "ok_text", "ok")
     use = builder.use
 
     def f64_value(value):
@@ -60,7 +60,7 @@ def module(builder):
                 builder.module_builder.return_to("main", kit.num(1, "t_i32")),
             )
         )
-    body.append(line(builder, kit, string_constant(builder, kit, "ok_s")))
+    body.append(line(builder, kit, string_constant(builder, kit, "ok_text")))
     return app_main(
         builder,
         kit,

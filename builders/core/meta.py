@@ -6,13 +6,13 @@ VARIANTS = ["str", "int", "float", "bool", "list", "map"]
 
 
 def _value_type(builder):
-    return builder.field(builder.use("value_u"), "type")
+    return builder.field(builder.use("value_union"), "type")
 
 
 def module(builder):
     top = []
     top.append(builder.let("d", builder.define()))
-    top.append(builder.let("value_u", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("value_union", builder.call_method_no_argument(builder.use("d"), "union")))
     for tag in VARIANTS:
         if tag == "str":
             type_ref = builder.module_builder.types_string()
@@ -30,9 +30,9 @@ def module(builder):
             raise AssertionError(tag)
         top.append(
             builder.let(
-                "v_" + tag,
+                "variant_" + tag,
                 builder.call_method(
-                    builder.use("value_u"),
+                    builder.use("value_union"),
                     "variant",
                     builder.record(builder.entry("tag", builder.string(tag)), builder.entry("type_ref", type_ref)),
                 ),
@@ -51,6 +51,6 @@ def module(builder):
         )
     )
     for tag in VARIANTS:
-        definitions.append(builder.entry(tag, builder.use("v_" + tag)))
+        definitions.append(builder.entry(tag, builder.use("variant_" + tag)))
     top.append(builder.return_(builder.record(*definitions)))
     return top

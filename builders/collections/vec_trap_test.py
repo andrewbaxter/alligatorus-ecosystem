@@ -25,9 +25,9 @@ def module(builder):
     for member in ["type", "new"]:
         top.append(builder.let("ints_" + member, builder.field(builder.use("ints"), member)))
     body = builder.sequence(
-        builder.let("v", builder.call(builder.lower(builder.use("ints_new")), builder.tuple())),
-        builder.let("x", builder.call(builder.field(builder.use("v"), "at"), builder.number(0))),
-        builder.return_(builder.use("x")),
+        builder.let("empty", builder.call(builder.lower(builder.use("ints_new")), builder.tuple())),
+        builder.let("element", builder.call(builder.field(builder.use("empty"), "at"), builder.number(0))),
+        builder.return_(builder.use("element")),
     )
     top.append(
         builder.let(

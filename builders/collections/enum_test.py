@@ -2,7 +2,7 @@
 (with and without a fallback), compared with `==`, bound and assigned, passed to and returned from a function, and
 stored in a vec. It prints `fail N` per failed check and exits with the number of failed checks.
 
-enum-test-err-set.atz (mode `err_set`) must fail to build: a runtime i32 assigned to an enumeration binding.
+enum-test-err-set.atz (mode `err_set`) must fail to build: a dynamic i32 assigned to an enumeration binding.
 enum-test-err.atz (mode `err`) must fail to build: a match over an enumeration missing a variant and without a
 fallback."""
 
@@ -29,24 +29,25 @@ def _checks(builder, lower_use, check, next_):
         return builder.match_of(value, "_", None, *[builder.entry(name, i32(i)) for i, name in enumerate(NAMES)])
 
     return [
-        builder.let("c", color("green")),
-        check(builder.equal(index_of(builder.use("c")), builder.number(1))),
-        check(builder.equal(builder.use("c"), color("green"))),
-        check(builder.not_(builder.equal(builder.use("c"), color("red")))),
-        builder.module_builder.set(builder.use("c"), color("blue")),
-        check(builder.equal(index_of(builder.use("c")), builder.number(2))),
+        builder.let("current", color("green")),
+        check(builder.equal(index_of(builder.use("current")), builder.number(1))),
+        check(builder.equal(builder.use("current"), color("green"))),
+        check(builder.not_(builder.equal(builder.use("current"), color("red")))),
+        builder.module_builder.set(builder.use("current"), color("blue")),
+        check(builder.equal(index_of(builder.use("current")), builder.number(2))),
         check(
             builder.equal(
-                builder.match_of(builder.use("c"), "_", i32(9), builder.entry("red", i32(0))), builder.number(9)
+                builder.match_of(builder.use("current"), "_", i32(9), builder.entry("red", i32(0))), builder.number(9)
             )
         ),
         check(builder.equal(index_of(builder.call(next_, color("red"))), builder.number(1))),
         check(builder.equal(index_of(builder.call(next_, color("blue"))), builder.number(0))),
-        builder.let("v", builder.call(lower_use("colors_new"), builder.tuple())),
-        builder.call(builder.field(builder.use("v"), "push"), color("green")),
+        builder.let("color_vec", builder.call(lower_use("color_vecs_new"), builder.tuple())),
+        builder.call(builder.field(builder.use("color_vec"), "push"), color("green")),
         check(
             builder.equal(
-                index_of(builder.call(builder.field(builder.use("v"), "at"), builder.number(0))), builder.number(1)
+                index_of(builder.call(builder.field(builder.use("color_vec"), "at"), builder.number(0))),
+                builder.number(1),
             )
         ),
     ]
@@ -55,7 +56,7 @@ def _checks(builder, lower_use, check, next_):
 def _next_body(builder, lower_use):
     """next(c): the following variant, wrapping."""
     return builder.match_of(
-        builder.use("c"),
+        builder.use("current"),
         "_",
         None,
         *[
@@ -73,12 +74,12 @@ def _error_body(builder, lower_use):
 
 
 def _error_set_body(builder, lower_use):
-    """A runtime i32 assigned to an enumeration binding: a compile error (an enumeration converts from a variant or a
+    """A dynamic i32 assigned to an enumeration binding: a compile error (an enumeration converts from a variant or a
     constant index only)."""
     return builder.sequence(
-        builder.let("c", builder.call(lower_use("color_red"), builder.tuple())),
-        builder.let("n", builder.module_builder.as_(builder.number(2), lower_use("t_i32"))),
-        builder.module_builder.set(builder.use("c"), builder.use("n")),
+        builder.let("current", builder.call(lower_use("color_red"), builder.tuple())),
+        builder.let("number", builder.module_builder.as_(builder.number(2), lower_use("t_i32"))),
+        builder.module_builder.set(builder.use("current"), builder.use("number")),
     )
 
 
@@ -98,21 +99,21 @@ def module(builder, mode=APP):
             ),
         )
     )
-    app.let("color_t", builder.field(builder.use("color"), "type"))
+    app.let("color_type", builder.field(builder.use("color"), "type"))
     for name in NAMES:
         app.let(
             "color_" + name,
             builder.call_method(builder.field(builder.use("color"), "make"), "get", builder.string(name)),
         )
-    app.fn_type("next_fn_t", ["color_t"], "color_t")
+    app.fn_type("next_function_type", ["color_type"], "color_type")
     app.sibling("vec")
     check = app.lower()
     app.top.append(
-        builder.let("colors", builder.call(builder.field(builder.use("vec"), "type"), builder.use("color_t")))
+        builder.let("color_vecs", builder.call(builder.field(builder.use("vec"), "type"), builder.use("color_type")))
     )
-    app.top.append(builder.let("colors_new", builder.field(builder.use("colors"), "new")))
+    app.top.append(builder.let("color_vecs_new", builder.field(builder.use("color_vecs"), "new")))
     lower_use = app.lo
-    app.func("next", ["c"], "next_fn_t", _next_body(builder, lower_use))
+    app.func("next", ["current"], "next_function_type", _next_body(builder, lower_use))
     if mode == ERROR:
         return _error_entry(builder, app, _error_body(builder, lower_use))
     if mode == ERROR_SET:

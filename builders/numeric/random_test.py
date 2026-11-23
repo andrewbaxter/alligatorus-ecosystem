@@ -14,8 +14,8 @@ def module(builder):
     top = []
     kit.bind(top)
     kit.text(top, "nl", "\n")
-    kit.text(top, "ok_s", "ok")
-    kit.text(top, "bad_s", "bad")
+    kit.text(top, "ok_text", "ok")
+    kit.text(top, "bad_text", "bad")
     use = builder.use
 
     def line(text):
@@ -37,15 +37,17 @@ def module(builder):
         body.append(
             line(kit.lib("text", "int_text", builder.module_builder.as_(use("out"), kit.lo("bytes_mut")), use("state")))
         )
-        body.append(builder.let("u", kit.lib("random", "r_unit", use("state"))))
+        body.append(builder.let("unit", kit.lib("random", "r_unit", use("state"))))
         body.append(
             kit.if_(
-                kit.or_(kit.lt(use("u"), builder.number(0.0)), kit.ge(use("u"), builder.number(1.0))),
+                kit.or_(kit.lt(use("unit"), builder.number(0.0)), kit.ge(use("unit"), builder.number(1.0))),
                 builder.module_builder.set(use("good"), i32(0)),
             )
         )
     body.append(
-        line(kit.if_else(kit.ne(use("good"), builder.number(0)), string_constant("ok_s"), string_constant("bad_s")))
+        line(
+            kit.if_else(kit.ne(use("good"), builder.number(0)), string_constant("ok_text"), string_constant("bad_text"))
+        )
     )
     imports = [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("random", random.FILE, [])]
     return text_test_llvm.app_main(builder, kit, top, imports, body)

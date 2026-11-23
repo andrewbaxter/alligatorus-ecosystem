@@ -4,9 +4,9 @@
 keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a
 pointer or an owned handle; `union.impl({union: raw, payloads: {idle: unit, painting: paint_t, ...}})` gives it its
 payloads (a map from each name to its type; the target's unit for a variant without one) and yields `{type, ref, mut,
-make}`: the types and `make`, a map from each name to its constructor, `make.get("painting")(v)` the value of
-that variant over `v` (a function value, as option.atz's `some`). Both take the function at the caller's compile time
-for constant arguments and its host-runtime twin for types made at runtime, as every library factory.
+make}`: the types and `make`, a map from each name to its constructor, `make.get("painting")(v)` the value of that
+variant over `v` (a function value, as option.atz's `some`). Both take the function at the caller's compile time for
+constant arguments and its host-dynamic twin for types made dynamically, as every library factory.
 
 A union is a tag and its variants' storage: the target's tuple `(i32, s1, ..., sn)` viewed as its own type (`raw`). The
 first component is the tag (the variant's index in the declared order); the rest are the union's parts, derived from the
@@ -19,20 +19,19 @@ binds, is assigned, passed and returned exactly like that tuple, but exposes no 
 type implements `eval.aspect_union` (one variant per name with its payload, the unit for a variant without one), whose
 `test` compares the tag and whose `extract` reads the payload from the storage's view. The type's values.atz aspects
 (size, zero, ...) are the tuple's. A payload that reaches a union still being implemented (itself, or another declared
-one, through records and tuples) would make it infinite: `impl` refuses it; such a payload sits behind a pointer or an
-owned handle.
+one, through records and tuples) would make it infinite: `implemented` refuses it; such a payload sits behind a pointer
+or an owned handle.
 
-A payload type with a destructor (destructor.atz) makes the union drop; `type` is the view itself either
-way (the union is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the
-plain tuple; the ownership is tracked by the bound union's binding (`tagged.py`): it keeps, per variant, whether the
-payload was moved out, and is a root in the borrow tracker. The constructors take ownership of the payload
-(`make.get("painting")(v.move())`), dropping an unmatched union destroys the active payload (read from its parts)
-when it has a destructor, and `match` moves the payload out of a union it consumes (a temporary, or a bound union: the
-case gets the payload as an owned value and the variant is marked moved; a binding's `.move()`); matched in
-place (a union borrowed, or one held in a record or a container), it hands the payload out as a borrow of it there at
-the place's access (shared or mutable, tied to the place's root by lifetimes.atz: a payload whose parts drop is bound
-as that borrow, never moved out), leaving the union as it is.
-"""
+A payload type with a destructor (destructor.atz) makes the union drop; `type` is the view itself either way (the union
+is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the plain tuple; the
+ownership is tracked by the bound union's binding (`tagged.py`): it keeps, per variant, whether the payload was moved
+out, and is a root in the borrow tracker. The constructors take ownership of the payload
+(`make.get("painting")(v.move())`), dropping an unmatched union destroys the active payload (read from its parts) when
+it has a destructor, and `match` moves the payload out of a union it consumes (a temporary, or a bound union: the case
+gets the payload as an owned value and the variant is marked moved; a binding's `.move()`); matched in place (a union
+borrowed, or one held in a record or a container), it hands the payload out as a borrow of it there at the place's
+access (shared or mutable, tied to the place's root by lifetimes.atz: a payload whose parts drop is bound as that
+borrow, never moved out), leaving the union as it is."""
 
 from .. import target_mb as tm
 from ..core import elem_view, values
@@ -117,11 +116,11 @@ TARGET = "union"
 # What a union type carries: its identity, the variant names, their payload types, each variant's parts (`pooled`:
 # the storage's part index; none for a unit payload), the type of every part (the tuple's
 # components after the tag), whether each payload has a destructor, i32 (the tag), the target's unit, the tuple type
-# the union is a view of, the level floor of the payloads, and whether the payloads are given (`impl`).
+# the union is a view of, the level floor of the payloads, and whether the payloads are given (`implemented`).
 BASE_TYPES = [
     ("id", unique_type),
     ("names", lambda builder: builder.list_type(builder.module_builder.types_constkey())),
-    ("elems", lambda builder: builder.list_type(eval_type(builder))),
+    ("elements", lambda builder: builder.list_type(eval_type(builder))),
     (
         "pooled",
         lambda builder: builder.list_type(
@@ -132,16 +131,16 @@ BASE_TYPES = [
     ("drops", lambda builder: builder.list_type(bool_type(builder))),
     ("i32", eval_type),
     ("unit", eval_type),
-    ("pt", eval_type),
-    ("impl", bool_type),
+    ("pair_type", eval_type),
+    ("implemented", bool_type),
 ]
 BASE = [name for name, _ in BASE_TYPES] + ["floor"]
-# What `impl` sets.
-PAYLOAD_FIELDS = ["elems", "pooled", "parts", "drops", "pt", "floor"]
+# What `implemented` sets.
+PAYLOAD_FIELDS = ["elements", "pooled", "parts", "drops", "pair_type", "floor"]
 
 
 def _valued(builder, label, *statements):
-    """A valued block `label` over `stmts`, which leave it with `_leave`."""
+    """A valued block `label` over `statements`, which leave it with `_leave`."""
     return builder.module_builder.labeled(label, builder.sequence(*statements))
 
 
@@ -161,16 +160,16 @@ def _codes(builder, *codes):
 
 def _union_type_field(builder, field):
     """Inside a constructor method: the union type's field `field` (through its interface)."""
-    return aspect_call(builder, xx(builder), inner_field(builder, "ut"), "ut_m", field)
+    return aspect_call(builder, xx(builder), inner_field(builder, "union_type"), "union_type_interface", field)
 
 
 def _pair_of(builder):
     """Inside a union type method: the tuple the union is a view of; a union without its payloads yet has none."""
     return _valued(
         builder,
-        "__pt",
+        "__pair_type",
         builder.if_only(
-            builder.not_(inner_field(builder, "impl")),
+            builder.not_(inner_field(builder, "implemented")),
             builder.module_builder.panic(
                 builder.concatenate(
                     builder.string("union: "),
@@ -179,12 +178,12 @@ def _pair_of(builder):
                 )
             ),
         ),
-        _leave(builder, "__pt", inner_field(builder, "pt")),
+        _leave(builder, "__pair_type", inner_field(builder, "pair_type")),
     )
 
 
 def _as_pair(builder, code_value):
-    """The union value `cv` viewed as its tuple."""
+    """The union value `code_value` viewed as its tuple."""
     return retag_values(builder, code_value, _pair_of(builder))
 
 
@@ -193,33 +192,42 @@ def _objects(builder, statements):
     base_fields = [entry(field_name, field_type(builder)) for field_name, field_type in BASE_TYPES] + [
         entry("floor", builder.field(builder.use("destructor"), "floor_t"))
     ]
-    define_interface(builder, statements, "ut_m", *base_fields)
-    define_object(builder, statements, "ut", "union type", builder.record(*base_fields))
-    define_empty_binding(builder, statements, "uebinding", "union constructor binding")
+    define_interface(builder, statements, "union_type_interface", *base_fields)
+    define_object(builder, statements, "union_type", "union type", builder.record(*base_fields))
+    define_empty_binding(builder, statements, "union_constructor_binding", "union constructor binding")
     tagged.bound(builder, shape, statements)
 
-    # ---- the constructors, one callable object type `uc` (the union type, the variant's index, the result type):
-    # `make.get("painting")(v)` is the tuple with the tag and `v` in its component, zeros elsewhere, viewed as the
-    # union ----
+    # ---- the constructors, one callable object type `union_constructor` (the union type, the variant's index, the
+    # result type): `make.get("painting")(v)` is the tuple with the tag and `v` in its component, zeros elsewhere,
+    # viewed as the union ----
     def cell(expr):
         return builder.stage(expr)
 
     callable_type(
         builder,
         statements,
-        "uc",
+        "union_constructor",
         builder.concatenate(
-            builder.string("union constructor "), type_description(builder, inner_field(builder, "ut"))
+            builder.string("union constructor "), type_description(builder, inner_field(builder, "union_type"))
         ),
-        [entry("ut", eval_type(builder)), entry("index", int_type(builder)), entry("rt", eval_type(builder))],
+        [
+            entry("union_type", eval_type(builder)),
+            entry("index", int_type(builder)),
+            entry("result_type", eval_type(builder)),
+        ],
         lambda other: and_bool(
             builder,
-            builder.equal(inner_field(builder, "index"), aspect_call(builder, xx(builder), other, "uc_m", "index")),
+            builder.equal(
+                inner_field(builder, "index"), aspect_call(builder, xx(builder), other, "union_constructor_m", "index")
+            ),
             is_equal(
-                builder, xx(builder), inner_field(builder, "ut"), aspect_call(builder, xx(builder), other, "uc_m", "ut")
+                builder,
+                xx(builder),
+                inner_field(builder, "union_type"),
+                aspect_call(builder, xx(builder), other, "union_constructor_m", "union_type"),
             ),
         ),
-        "uebinding",
+        "union_constructor_binding",
         [
             builder.let("cells", builder.list_new(builder.module_builder.types_expr())),
             builder.push(
@@ -232,19 +240,19 @@ def _objects(builder, statements):
             ),
             # the payload, converted (an owned one taken over); a unit variant takes `()`
             builder.let(
-                "pay",
+                "payload",
                 builder.match_of(
                     builder.call_method(_union_type_field(builder, "pooled"), "get", inner_field(builder, "index")),
-                    "__c",
+                    "__pooled",
                     None,
                     entry("none", builder.option_none(code_value_type(builder))),
                     entry(
                         "some",
                         _valued(
                             builder,
-                            "__pay",
+                            "__payload",
                             builder.let(
-                                "c",
+                                "converted",
                                 unwrap_code_value_method(
                                     builder,
                                     cast_value(
@@ -252,7 +260,7 @@ def _objects(builder, statements):
                                         xx(builder),
                                         loc(builder),
                                         builder.call_method(
-                                            _union_type_field(builder, "elems"), "get", inner_field(builder, "index")
+                                            _union_type_field(builder, "elements"), "get", inner_field(builder, "index")
                                         ),
                                         argument(builder, "argument"),
                                     ),
@@ -261,15 +269,15 @@ def _objects(builder, statements):
                             # the union takes the converted payload whole (what the conversion made it hold ends)
                             *tm.taken_whole(
                                 builder,
-                                builder.use("c"),
+                                builder.use("converted"),
                                 lambda errors: tm.return_method(
                                     builder, builder.eresult_errors(tm.code_value_type(builder), errors)
                                 ),
                             ),
                             _leave(
                                 builder,
-                                "__pay",
-                                builder.option_some(code_value_type(builder), builder.use("c")),
+                                "__payload",
+                                builder.option_some(code_value_type(builder), builder.use("converted")),
                             ),
                         ),
                     ),
@@ -282,24 +290,26 @@ def _objects(builder, statements):
     # ---- the union type: the tuple's aspects, except that it has no components and matches as a union ----
     statements.append(
         builder.implement_interface(
-            builder.use("ut"),
-            object_type(builder, "ut_m"),
+            builder.use("union_type"),
+            object_type(builder, "union_type_interface"),
             *[entry(field_name, inner_field(builder, field_name)) for field_name in BASE],
         )
     )
-    levels_impl(builder, statements, "ut")
+    levels_impl(builder, statements, "union_type")
     statements.append(
         builder.implement_interface(
-            builder.use("ut"), builder.field(builder.use("destructor"), "owner_m"), entry("under", _pair_of(builder))
+            builder.use("union_type"),
+            builder.field(builder.use("destructor"), "owner_m"),
+            entry("under", _pair_of(builder)),
         )
     )
     tagged.bound_type(builder, shape, statements)
     tagged.element_implementation(builder, shape, statements)
     tagged.raw_set_implementation(builder, shape, statements)
-    # `impl` gives a declared union its payloads, once.
+    # `implemented` gives a declared union its payloads, once.
     statements.append(
         builder.method_implementation(
-            builder.use("ut"),
+            builder.use("union_type"),
             "set_payloads",
             builder.record(
                 *[
@@ -314,7 +324,7 @@ def _objects(builder, statements):
             builder.stage(
                 builder.sequence(
                     builder.if_only(
-                        inner_field(builder, "impl"),
+                        inner_field(builder, "implemented"),
                         builder.module_builder.panic(
                             builder.concatenate(
                                 builder.string("union: "),
@@ -328,7 +338,7 @@ def _objects(builder, statements):
                         for field_name in PAYLOAD_FIELDS
                     ],
                     builder.module_builder.set(
-                        inner_field(builder, "impl"),
+                        inner_field(builder, "implemented"),
                         builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
                     ),
                 )
@@ -338,7 +348,7 @@ def _objects(builder, statements):
     self_type(
         builder,
         statements,
-        "ut",
+        "union_type",
         builder.concatenate(
             builder.string("union("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
         ),
@@ -349,7 +359,7 @@ def _objects(builder, statements):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "ut_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "union_type_interface_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
@@ -374,7 +384,7 @@ def _objects(builder, statements):
                     builder.equal(argument(builder, "key"), aspect_id(builder, "field")),
                     builder.option_none(builder.module_builder.types_aspect()),
                 ),
-                # a union whose payloads drop drops, binds and takes parameters per variant (`_bound`)
+                # a union whose payloads drop drops, binds and takes parameters per variant (`bound`)
                 (
                     builder.equal(argument(builder, "key"), drop_aspect_id(builder)),
                     builder.if_else(
@@ -441,10 +451,10 @@ def _objects(builder, statements):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "ut_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "union_type_interface"),
                     builder.equal(
                         inner_field(builder, "id"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "ut_m", "id"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "union_type_interface", "id"),
                     ),
                 )
             ),
@@ -455,16 +465,18 @@ def _objects(builder, statements):
     # binding's reference) gives its payload up: the case takes it.
     statements.append(
         builder.implement_interface(
-            builder.use("ut"),
+            builder.use("union_type"),
             builder.eval_builtin("aspect_union"),
-            entry("variants", tagged.variants(builder, inner_field(builder, "names"), inner_field(builder, "elems"))),
+            entry(
+                "variants", tagged.variants(builder, inner_field(builder, "names"), inner_field(builder, "elements"))
+            ),
             entry(
                 "test",
                 body(
                     builder,
                     builder.let("pair", _as_pair(builder, argument(builder, "base"))),
                     builder.let(
-                        "ptag",
+                        "pair_tag",
                         tagged.component(builder, builder.use("pair"), builder.int_of(0), code_value_type(builder)),
                     ),
                     builder.return_(
@@ -472,7 +484,7 @@ def _objects(builder, statements):
                             code_value_type(builder),
                             shape.tag_test(
                                 builder,
-                                builder.use("ptag"),
+                                builder.use("pair_tag"),
                                 outer(builder),
                                 argument(builder, "variant_index"),
                                 code_value_type(builder),
@@ -506,11 +518,11 @@ def _objects(builder, statements):
 
 
 def _constructor_tuple(builder):
-    """Constructor statements over `cells` (the tag's and the parts' staged code values): binds `pv`, the tuple of
-    them as the union's tuple type."""
+    """Constructor statements over `cells` (the tag's and the parts' staged code values): binds `pair_value`, the tuple
+    of them as the union's tuple type."""
     return [
         builder.let(
-            "tup",
+            "tuple_value",
             unwrap_code_value_method(
                 builder,
                 builder.call(
@@ -530,22 +542,28 @@ def _constructor_tuple(builder):
             ),
         ),
         builder.let(
-            "pv",
+            "pair_value",
             unwrap_code_value_method(
                 builder,
-                cast_value(builder, xx(builder), loc(builder), _union_type_field(builder, "pt"), builder.use("tup")),
+                cast_value(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    _union_type_field(builder, "pair_type"),
+                    builder.use("tuple_value"),
+                ),
             ),
         ),
     ]
 
 
 def _constructor_stored(builder, cell):
-    """Constructor statements past the payload `pay`: the payload in the storage, then the result."""
+    """Constructor statements past the payload `payload`: the payload in the storage, then the result."""
     return [
         # the payload in the storage (the one part, laid out for the largest payload), the storage's zero for a unit
         # variant; its code before the tuple's
         builder.let(
-            "ust",
+            "stored_payload",
             builder.if_else(
                 builder.module_builder.operator_gt(
                     builder.field(_union_type_field(builder, "parts"), "len"), builder.int_of(0)
@@ -557,7 +575,7 @@ def _constructor_stored(builder, cell):
                         tagged.storage_store(
                             builder,
                             builder.call_method(_union_type_field(builder, "parts"), "get", builder.int_of(0)),
-                            builder.use("pay"),
+                            builder.use("payload"),
                         ),
                     ),
                 ),
@@ -565,17 +583,17 @@ def _constructor_stored(builder, cell):
             ),
         ),
         builder.if_only(
-            builder.field(builder.use("ust"), "is_some"),
+            builder.field(builder.use("stored_payload"), "is_some"),
             builder.sequence(
                 builder.let(
-                    "usv",
+                    "stored_value",
                     code_value_of(
                         builder,
                         tm.code_none(builder, loc(builder)),
-                        code_value_value(builder, builder.field(builder.use("ust"), "value")),
+                        code_value_value(builder, builder.field(builder.use("stored_payload"), "value")),
                     ),
                 ),
-                builder.push(builder.use("cells"), cell(graft(builder, builder.use("usv")))),
+                builder.push(builder.use("cells"), cell(graft(builder, builder.use("stored_value")))),
             ),
         ),
         *_constructor_tuple(builder),
@@ -587,34 +605,34 @@ def _constructor_stored(builder, cell):
                 _codes(
                     builder,
                     builder.if_else(
-                        builder.field(builder.use("pay"), "is_some"),
+                        builder.field(builder.use("payload"), "is_some"),
                         tm.code_none(builder, loc(builder)),
                         code_value_code(builder, argument(builder, "argument")),
                     ),
                     builder.if_else(
-                        builder.field(builder.use("ust"), "is_some"),
-                        code_value_code(builder, builder.field(builder.use("ust"), "value")),
+                        builder.field(builder.use("stored_payload"), "is_some"),
+                        code_value_code(builder, builder.field(builder.use("stored_payload"), "value")),
                         tm.code_none(builder, loc(builder)),
                     ),
-                    code_value_code(builder, builder.use("pv")),
+                    code_value_code(builder, builder.use("pair_value")),
                 ),
-                code_value_value(builder, builder.use("pv")),
+                code_value_value(builder, builder.use("pair_value")),
             ),
-            inner_field(builder, "rt"),
+            inner_field(builder, "result_type"),
         ),
     ]
 
 
 def _reaches_unimplemented(builder, statements):
-    """`h_reaches_unimplemented{xx, ty}`: whether `ty` is, or holds as a record field or tuple element, a union
+    """`host_reaches_unimplemented{xx, type}`: whether `type` is, or holds as a record field or tuple element, a union
     without its payloads yet (one being implemented: a payload of it would make the union infinite).
     """
     function_definition(
         builder,
         statements,
         TARGET,
-        "h_reaches_unimplemented",
-        builder.record(entry("xx", xx_type(builder)), entry("ty", eval_type(builder))),
+        "host_reaches_unimplemented",
+        builder.record(entry("xx", xx_type(builder)), entry("type", eval_type(builder))),
         bool_type(builder),
     )
     record_interface = aspect_interface(builder, "record")
@@ -622,13 +640,13 @@ def _reaches_unimplemented(builder, statements):
     def part_reaches(types_expr):
         return builder.foreach(
             types_expr,
-            "__pt",
+            "__part_type",
             builder.if_only(
                 host_call_record(
                     builder,
-                    "h_reaches_unimplemented",
+                    "host_reaches_unimplemented",
                     entry("xx", argument(builder, "xx")),
-                    entry("ty", builder.use("__pt")),
+                    entry("type", builder.use("__part_type")),
                 ),
                 return_method(builder, builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
             ),
@@ -637,33 +655,43 @@ def _reaches_unimplemented(builder, statements):
     function_implementation(
         builder,
         statements,
-        "h_reaches_unimplemented",
+        "host_reaches_unimplemented",
         body(
             builder,
             builder.if_only(
-                has_aspect(builder, argument(builder, "xx"), argument(builder, "ty"), "ut_m"),
+                has_aspect(builder, argument(builder, "xx"), argument(builder, "type"), "union_type_interface"),
                 return_method(
                     builder,
                     builder.not_(
-                        aspect_call(builder, argument(builder, "xx"), argument(builder, "ty"), "ut_m", "impl")
+                        aspect_call(
+                            builder,
+                            argument(builder, "xx"),
+                            argument(builder, "type"),
+                            "union_type_interface",
+                            "implemented",
+                        )
                     ),
                 ),
             ),
             builder.let(
-                "rk", aspect_lookup(builder, argument(builder, "xx"), argument(builder, "ty"), record_interface)
+                "record_aspect",
+                aspect_lookup(builder, argument(builder, "xx"), argument(builder, "type"), record_interface),
             ),
             builder.if_only(
-                builder.field(builder.use("rk"), "is_some"),
+                builder.field(builder.use("record_aspect"), "is_some"),
                 builder.sequence(
-                    builder.let("fts", builder.list_new(eval_type(builder))),
+                    builder.let("field_types", builder.list_new(eval_type(builder))),
                     builder.foreach(
                         interface_call_no_argument(
-                            builder, record_interface, "field_types", builder.field(builder.use("rk"), "value")
+                            builder,
+                            record_interface,
+                            "field_types",
+                            builder.field(builder.use("record_aspect"), "value"),
                         ),
-                        "__fe",
-                        builder.push(builder.use("fts"), builder.field(builder.use("__fe"), "value")),
+                        "__field_entry",
+                        builder.push(builder.use("field_types"), builder.field(builder.use("__field_entry"), "value")),
                     ),
-                    part_reaches(builder.use("fts")),
+                    part_reaches(builder.use("field_types")),
                 ),
             ),
             builder.return_(builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
@@ -672,65 +700,73 @@ def _reaches_unimplemented(builder, statements):
 
 
 def _implementation_parts(builder, fail):
-    """Host statements of `union.impl` over `__a` (`{union, payloads}`): the payloads in the declared order, the
-    tuple type, the destroy dependency, the owned type and the constructors; binds `rt`, `uref`, `umut`,
-    `view_t` and `make`. Past the union's own check, every error (implemented twice, the payload count, each
-    variant's payload) is gathered in `ui_ec` and they leave by `fail` together."""
+    """Host statements of `union.impl` over `__argument` (`{union, payloads}`): the payloads in the declared order, the
+    tuple type, the destroy dependency, the owned type and the constructors; binds `result_type`, `reference_type`,
+    `mutable_type`, `view_type` and `make`. Past the union's own check, every error (implemented twice, the payload
+    count, each variant's payload) is gathered in `implement_errors` and they leave by `fail` together."""
     # an independent check: its error is gathered and the checks go on
-    check_fail = tm.fail_collect(builder, "ui_ec", builder.sequence())
+    check_fail = tm.fail_collect(builder, "implement_errors", builder.sequence())
     # a variant's checks: its first error is gathered and the variant left
-    variant_fail = tm.fail_collect(builder, "ui_ec", builder.module_builder.return_label("ui_pl"))
+    variant_fail = tm.fail_collect(
+        builder, "implement_errors", builder.module_builder.return_label("implement_payload")
+    )
     return [
-        builder.let("view_t", builder.field(builder.use("__a"), "union")),
-        builder.let("pays", builder.field(builder.use("__a"), "payloads")),
+        builder.let("view_type", builder.field(builder.use("__argument"), "union")),
+        builder.let("payloads", builder.field(builder.use("__argument"), "payloads")),
         builder.if_only(
-            builder.not_(has_aspect(builder, xx(builder), builder.use("view_t"), "ut_m")),
+            builder.not_(has_aspect(builder, xx(builder), builder.use("view_type"), "union_type_interface")),
             fail(
                 builder.concatenate(
                     builder.string("union.impl: union must be a declared union, not "),
-                    type_description(builder, builder.use("view_t")),
+                    type_description(builder, builder.use("view_type")),
                 )
             ),
         ),
-        builder.let("names", aspect_call(builder, xx(builder), builder.use("view_t"), "ut_m", "names")),
-        tm.gather_let(builder, "ui_ec"),
+        builder.let(
+            "names", aspect_call(builder, xx(builder), builder.use("view_type"), "union_type_interface", "names")
+        ),
+        tm.gather_let(builder, "implement_errors"),
         builder.if_only(
-            aspect_call(builder, xx(builder), builder.use("view_t"), "ut_m", "impl"),
+            aspect_call(builder, xx(builder), builder.use("view_type"), "union_type_interface", "implemented"),
             check_fail(
                 builder.concatenate(
                     builder.string("union.impl: "),
-                    type_description(builder, builder.use("view_t")),
+                    type_description(builder, builder.use("view_type")),
                     builder.string(" is implemented twice"),
                 )
             ),
         ),
-        count_let(builder, "nn"),
-        count_loop(builder, "nn", builder.use("names")),
-        count_let(builder, "np"),
-        count_loop(builder, "np", builder.use("pays")),
+        count_let(builder, "name_count"),
+        count_loop(builder, "name_count", builder.use("names")),
+        count_let(builder, "payload_count"),
+        count_loop(builder, "payload_count", builder.use("payloads")),
         builder.if_only(
-            builder.not_(builder.equal(builder.field(builder.use("nn"), "v"), builder.field(builder.use("np"), "v"))),
+            builder.not_(
+                builder.equal(
+                    builder.field(builder.use("name_count"), "v"), builder.field(builder.use("payload_count"), "v")
+                )
+            ),
             check_fail(
                 builder.concatenate(
                     builder.string("union.impl: the payloads must name exactly the variants of "),
-                    type_description(builder, builder.use("view_t")),
+                    type_description(builder, builder.use("view_type")),
                 )
             ),
         ),
         builder.let("i32", builder.lower(builder.use("i32"))),
         builder.let("unit", builder.lower(builder.use("unit"))),
-        builder.let("elems", builder.list_new(eval_type(builder))),
+        builder.let("elements", builder.list_new(eval_type(builder))),
         builder.let("drops", builder.list_new(bool_type(builder))),
         *_stored_lets(builder),
-        builder.let("fl", builder.record(entry("v", floor_none(builder)))),
+        builder.let("floor_accumulator", builder.record(entry("value", floor_none(builder)))),
         builder.foreach(
             builder.use("names"),
             "name",
             builder.module_builder.labeled(
-                "ui_pl",
+                "implement_payload",
                 builder.sequence(
                     builder.if_only(
-                        builder.not_(builder.call_method(builder.use("pays"), "has", builder.use("name"))),
+                        builder.not_(builder.call_method(builder.use("payloads"), "has", builder.use("name"))),
                         variant_fail(
                             builder.concatenate(
                                 builder.string("union.impl: no payload for the variant "),
@@ -738,17 +774,22 @@ def _implementation_parts(builder, fail):
                             )
                         ),
                     ),
-                    builder.let("pl", builder.call_method(builder.use("pays"), "get", builder.use("name"))),
+                    builder.let(
+                        "payload_type", builder.call_method(builder.use("payloads"), "get", builder.use("name"))
+                    ),
                     builder.if_only(
                         host_call_record(
-                            builder, "h_reaches_unimplemented", entry("xx", xx(builder)), entry("ty", builder.use("pl"))
+                            builder,
+                            "host_reaches_unimplemented",
+                            entry("xx", xx(builder)),
+                            entry("type", builder.use("payload_type")),
                         ),
                         variant_fail(
                             builder.concatenate(
                                 builder.string("union.impl: the payload of "),
                                 tm.key_string(builder, builder.use("name")),
                                 builder.string(", "),
-                                type_description(builder, builder.use("pl")),
+                                type_description(builder, builder.use("payload_type")),
                                 builder.string(
                                     ", holds a union being implemented: an infinite union (put it behind a pointer)"
                                 ),
@@ -761,11 +802,11 @@ def _implementation_parts(builder, fail):
                         builder.concatenate(
                             builder.string("the payload of "), tm.key_string(builder, builder.use("name"))
                         ),
-                        builder.use("pl"),
+                        builder.use("payload_type"),
                         variant_fail,
                     ),
                     builder.module_builder.set(
-                        builder.field(builder.use("fl"), "v"),
+                        builder.field(builder.use("floor_accumulator"), "value"),
                         tm.unwrap_or(
                             builder,
                             builder.call(
@@ -773,50 +814,58 @@ def _implementation_parts(builder, fail):
                                 builder.record(
                                     entry("xx", xx(builder)),
                                     entry("loc", loc(builder)),
-                                    entry("acc", builder.field(builder.use("fl"), "v")),
-                                    entry("type", builder.use("pl")),
+                                    entry("acc", builder.field(builder.use("floor_accumulator"), "value")),
+                                    entry("type", builder.use("payload_type")),
                                 ),
                             ),
                             variant_fail,
                         ),
                     ),
                     # A payload that drops makes the union drop (by its tag): the union's binding tracks it.
-                    builder.let("d", has_aspect_type(builder, xx(builder), builder.use("pl"), drop_aspect(builder))),
-                    builder.push(builder.use("elems"), builder.use("pl")),
-                    builder.push(builder.use("drops"), builder.use("d")),
+                    builder.let(
+                        "payload_drops",
+                        has_aspect_type(builder, xx(builder), builder.use("payload_type"), drop_aspect(builder)),
+                    ),
+                    builder.push(builder.use("elements"), builder.use("payload_type")),
+                    builder.push(builder.use("drops"), builder.use("payload_drops")),
                     *_variant_stored(builder),
                 ),
             ),
         ),
-        tm.fail_gathered(builder, "ui_ec", fail),
+        tm.fail_gathered(builder, "implement_errors", fail),
         *_storage(builder),
         # The tuple type the union is a view of: the tag, then the parts.
-        builder.let("ctypes", builder.list_new(eval_type(builder), builder.use("i32"))),
-        builder.foreach(builder.use("parts"), "ctp", builder.push(builder.use("ctypes"), builder.use("ctp"))),
+        builder.let("component_types", builder.list_new(eval_type(builder), builder.use("i32"))),
+        builder.foreach(
+            builder.use("parts"),
+            "component_type",
+            builder.push(builder.use("component_types"), builder.use("component_type")),
+        ),
         builder.let(
-            "pt", builder.call(builder.lower(builder.field(builder.use("lib"), "h_tuple")), builder.use("ctypes"))
+            "pair_type",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "h_tuple")), builder.use("component_types")),
         ),
         # the declared type gets its payloads
         builder.call_method(
             builder.call(
                 builder.module_builder.must_reinterpret(),
-                builder.tuple(builder.use("view_t"), lowered_union_type(builder)),
+                builder.tuple(builder.use("view_type"), lowered_union_type(builder)),
             ),
             "set_payloads",
             builder.record(
-                entry("elems", builder.use("elems")),
+                entry("elements", builder.use("elements")),
                 entry("pooled", builder.use("pooled")),
                 entry("parts", builder.use("parts")),
                 entry("drops", builder.use("drops")),
-                entry("pt", builder.use("pt")),
-                entry("floor", builder.field(builder.use("fl"), "v")),
+                entry("pair_type", builder.use("pair_type")),
+                entry("floor", builder.field(builder.use("floor_accumulator"), "value")),
             ),
         ),
         # The union is its own type: what it holds is owned through its binding (`tagged.py`).
         builder.let(
-            "oo",
+            "owner_types",
             builder.record(
-                entry("type", builder.use("view_t")),
+                entry("type", builder.use("view_type")),
                 *[
                     entry(
                         borrow_kind,
@@ -825,7 +874,7 @@ def _implementation_parts(builder, fail):
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
-                                entry("type", builder.use("view_t")),
+                                entry("type", builder.use("view_type")),
                             ),
                         ),
                     )
@@ -833,39 +882,39 @@ def _implementation_parts(builder, fail):
                 ],
             ),
         ),
-        builder.let("rt", builder.field(builder.use("oo"), "type")),
-        builder.let("uref", builder.field(builder.use("oo"), "ref")),
-        builder.let("umut", builder.field(builder.use("oo"), "mut")),
+        builder.let("result_type", builder.field(builder.use("owner_types"), "type")),
+        builder.let("reference_type", builder.field(builder.use("owner_types"), "ref")),
+        builder.let("mutable_type", builder.field(builder.use("owner_types"), "mut")),
         # the constructors by name
         builder.let(
             "make", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.types_lower_empty())
         ),
-        builder.let("ci", builder.record(entry("v", builder.int_of(0)))),
+        builder.let("constructor_index", builder.record(entry("value", builder.int_of(0)))),
         builder.foreach(
             builder.use("names"),
-            "__n",
+            "__name",
             builder.sequence(
                 builder.call_method(
                     builder.use("make"),
                     "put",
                     builder.tuple(
-                        builder.use("__n"),
+                        builder.use("__name"),
                         wrapper_data(
                             builder,
                             lower_wrapper(
                                 builder,
                                 construct(
                                     builder,
-                                    "uc",
-                                    entry("ut", builder.use("view_t")),
-                                    entry("index", builder.field(builder.use("ci"), "v")),
-                                    entry("rt", builder.use("rt")),
+                                    "union_constructor",
+                                    entry("union_type", builder.use("view_type")),
+                                    entry("index", builder.field(builder.use("constructor_index"), "value")),
+                                    entry("result_type", builder.use("result_type")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("ci"), "v")),
+                builder.increment(builder.field(builder.use("constructor_index"), "value")),
             ),
         ),
     ]
@@ -884,11 +933,11 @@ def _stored_lets(builder):
 
 
 def _variant_stored(builder):
-    """`union.impl`'s statements placing the variant's payload `pl`: a unit payload has no storage, any other
+    """`union.impl`'s statements placing the variant's payload `payload_type`: a unit payload has no storage, any other
     is all of the storage."""
     return [
         builder.if_else(
-            is_equal(builder, xx(builder), builder.use("pl"), builder.use("unit")),
+            is_equal(builder, xx(builder), builder.use("payload_type"), builder.use("unit")),
             builder.push(builder.use("pooled"), builder.option_none(builder.list_type(int_type(builder)))),
             builder.sequence(
                 builder.push(
@@ -897,7 +946,7 @@ def _variant_stored(builder):
                         builder.list_type(int_type(builder)), builder.list_new(int_type(builder), builder.int_of(0))
                     ),
                 ),
-                builder.push(builder.use("stored"), builder.use("pl")),
+                builder.push(builder.use("stored"), builder.use("payload_type")),
             ),
         )
     ]
@@ -919,12 +968,12 @@ def _storage(builder):
 
 
 def lowered_union_type(builder):
-    return builder.lower(object_type(builder, "ut"))
+    return builder.lower(object_type(builder, "union_type"))
 
 
 def _tag_test(builder, tag_code_value, union_type, index, return_type):
-    """The staged test of the tag code value `tag_cv` against the variant `index` (a host int) of the union type
-    `ut`: the tag is the variant's index."""
+    """The staged test of the tag code value `tag_code_value` against the variant `index` (a host int) of the union type
+    `union_type`: the tag is the variant's index."""
     return unwrap_method(
         builder,
         const_eval_in(
@@ -936,7 +985,7 @@ def _tag_test(builder, tag_code_value, union_type, index, return_type):
                     graft(builder, tag_code_value),
                     builder.module_builder.as_(
                         builder.lower(index),
-                        builder.lower(aspect_call(builder, xx(builder), union_type, "ut_m", "i32")),
+                        builder.lower(aspect_call(builder, xx(builder), union_type, "union_type_interface", "i32")),
                     ),
                 )
             ),
@@ -948,11 +997,11 @@ def _tag_test(builder, tag_code_value, union_type, index, return_type):
 def _shape():
     """A union's variants, for the bound-union machinery (tagged.py): a payload is read from the storage."""
     return tagged.Shape(
-        "ut",
-        lambda builder, union_type, field: aspect_call(builder, xx(builder), union_type, "ut_m", field),
+        "union_type",
+        lambda builder, union_type, field: aspect_call(builder, xx(builder), union_type, "union_type_interface", field),
         lambda builder, union_type, field: tm.lowered_interface_call_no_argument(
             builder,
-            "ut_m",
+            "union_type_interface",
             field,
             builder.call(
                 builder.module_builder.must_reinterpret(), builder.tuple(union_type, lowered_union_type(builder))
@@ -997,13 +1046,13 @@ def module(builder):
             builder,
             *const_argument(builder, "union.declare", argument(builder, "argument"), names_specification, "names"),
             builder.let(
-                "ut_i",
+                "declared_type",
                 construct(
                     builder,
-                    "ut",
+                    "union_type",
                     entry("id", fresh_unique(builder)),
                     entry("names", builder.use("names")),
-                    entry("elems", builder.list_new(eval_type(builder))),
+                    entry("elements", builder.list_new(eval_type(builder))),
                     entry(
                         "pooled",
                         builder.list_new(
@@ -1014,13 +1063,14 @@ def module(builder):
                     entry("drops", builder.list_new(bool_type(builder))),
                     entry("i32", builder.lower(builder.use("i32"))),
                     entry("unit", builder.lower(builder.use("unit"))),
-                    entry("pt", builder.lower(builder.use("unit"))),
-                    entry("impl", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
+                    entry("pair_type", builder.lower(builder.use("unit"))),
+                    entry("implemented", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
                     entry("floor", floor_none(builder)),
                 ),
             ),
             const_result(
-                builder, ("raw", builder.module_builder.as_(builder.use("ut_i"), builder.module_builder.eval_type()))
+                builder,
+                ("raw", builder.module_builder.as_(builder.use("declared_type"), builder.module_builder.eval_type())),
             ),
         ),
         result=("rec", [("raw", "type")]),
@@ -1034,13 +1084,15 @@ def module(builder):
         "union.impl",
         body(
             builder,
-            *const_argument(builder, "union.impl", argument(builder, "argument"), implementation_specification, "__a"),
+            *const_argument(
+                builder, "union.impl", argument(builder, "argument"), implementation_specification, "__argument"
+            ),
             *_implementation_parts(builder, fail_return(builder)),
             const_result(
                 builder,
-                ("type", builder.use("rt")),
-                ("ref", builder.use("uref")),
-                ("mut", builder.use("umut")),
+                ("type", builder.use("result_type")),
+                ("ref", builder.use("reference_type")),
+                ("mut", builder.use("mutable_type")),
                 ("make", builder.use("make")),
             ),
         ),
@@ -1061,4 +1113,4 @@ def module(builder):
 
 def _any_drops(builder):
     """Inside a union type method: whether a payload drops."""
-    return tm.any_of(builder, inner_field(builder, "drops"), "dq", builder.use("dq"), "ad")
+    return tm.any_of(builder, inner_field(builder, "drops"), "__drops_item", builder.use("__drops_item"), "any_drops")

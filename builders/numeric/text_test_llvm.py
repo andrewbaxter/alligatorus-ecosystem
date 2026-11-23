@@ -9,15 +9,15 @@ from . import text_llvm
 
 INTEGERS = [0, 7, -7, 2147483647, -2147483648]
 PARSES = [
-    ("p42", "42"),
-    ("pm9", "-9"),
-    ("pe", ""),
-    ("pm", "-"),
-    ("p1x", "1x"),
-    ("p007", "007"),
-    ("pmax1", "2147483648"),
-    ("pmin", "-2147483648"),
-    ("pmin1", "-2147483649"),
+    ("parse_42", "42"),
+    ("parse_minus_9", "-9"),
+    ("parse_empty", ""),
+    ("parse_minus", "-"),
+    ("parse_1x", "1x"),
+    ("parse_007", "007"),
+    ("parse_max_plus_one", "2147483648"),
+    ("parse_min", "-2147483648"),
+    ("parse_min_minus_one", "-2147483649"),
 ]
 
 
@@ -63,7 +63,7 @@ def app_main(builder, kit, top, imports, body, extra=()):
 
 
 def print_string(builder, kit, text):
-    """A statement writing the `str` `s` to stdout (libc's `write`)."""
+    """A statement writing the `str` `text` to stdout (libc's `write`)."""
     return builder.sequence(
         builder.let("ps", text),
         builder.let(
@@ -85,7 +85,7 @@ def string_constant(builder, kit, name):
 
 
 def line(builder, kit, text):
-    """A statement writing the `str` `s` and a newline (the text dependency `nl`)."""
+    """A statement writing the `str` `text` and a newline (the text dependency `nl`)."""
     return builder.sequence(
         print_string(builder, kit, text), print_string(builder, kit, string_constant(builder, kit, "nl"))
     )
@@ -96,7 +96,7 @@ def module(builder):
     kit = Kit(builder)
     kit.bind(top)
     kit.text(top, "nl", "\n")
-    kit.text(top, "none_s", "none")
+    kit.text(top, "none_text", "none")
     for name, text in PARSES:
         kit.text(top, name, text)
     use = builder.use
@@ -111,10 +111,10 @@ def module(builder):
         body.append(
             builder.match_of(
                 kit.lib("text", "int_parse", string_constant(builder, kit, name)),
-                "pv",
+                "parsed",
                 None,
-                entry("some", line(builder, kit, int_text(use("pv")))),
-                entry("none", line(builder, kit, string_constant(builder, kit, "none_s"))),
+                entry("some", line(builder, kit, int_text(use("parsed")))),
+                entry("none", line(builder, kit, string_constant(builder, kit, "none_text"))),
             )
         )
     return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body)

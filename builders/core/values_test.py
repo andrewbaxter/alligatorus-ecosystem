@@ -59,13 +59,13 @@ def _seed_and_hash(builder, hash_function):
 def module(builder, mode=APP):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     llvm = builder.use("llvm")
     for type_name in ["i32", "i64"]:
         top.append(builder.let("t_" + type_name, builder.field(llvm, type_name)))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
                 builder.field(llvm, "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
@@ -76,7 +76,7 @@ def module(builder, mode=APP):
     top.append(builder.let("t_pi64", builder.call(builder.field(llvm, "ptr"), builder.use("t_i64"))))
     top.append(builder.let("ptr_cast", builder.field(llvm, "ptr_cast")))
     # The module's own key block (an alloc dependency is its instance, so a block of the same name would be another).
-    top.append(builder.let("key", builder.call_method(builder.use("ll"), "siphash_key", builder.tuple())))
+    top.append(builder.let("key", builder.call_method(builder.use("llvm_module"), "siphash_key", builder.tuple())))
     hash_function = builder.lower(builder.field(builder.use("values"), "hash"))
     body = builder.sequence(*_seed_and_hash(builder, hash_function), builder.return_(builder.use("status")))
     top.append(platform_let(builder))
@@ -86,13 +86,13 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("ty", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

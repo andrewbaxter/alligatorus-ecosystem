@@ -1,8 +1,8 @@
-"""math-llvm.atz: elementary math for the llvm target, with its exports: libm's (libc-core.atz: every
-platform's C runtime has it, a browser's included) `m_sin`, `m_cos`, `m_exp`, `m_log` (f64 ->
-f64), `m_atan2(y, x)`, `m_pow(x, y)` and `m_hypot(x, y)` (libm's `sin`, ..., `hypot`: correctly scaled, so it
-neither overflows nor underflows in between), and the dependencies `m_clamp(x, lo, hi)` (libm's `fmax` then `fmin`)
-and `m_lerp(a, b, t)`, which a module gets on first use."""
+"""math-llvm.atz: elementary math for the llvm target, with its exports: libm's (libc-core.atz: every platform's C
+runtime has it, a browser's included) `m_sin`, `m_cos`, `m_exp`, `m_log` (f64 -> f64), `m_atan2(y, x)`, `m_pow(x, y)`
+and `m_hypot(x, y)` (libm's `sin`, ..., `hypot`: correctly scaled, so it neither overflows nor underflows in between),
+and the dependencies `m_clamp(value, low, high)` (libm's `fmax` then `fmin`) and `m_lerp(start, end, fraction)`, which a
+module gets on first use."""
 
 from ..eco_mb import entry
 from ..llvm.kit import Kit
@@ -44,17 +44,17 @@ def module(builder):
     kit.dep(
         top,
         "m_clamp",
-        ["x", "lo", "hi"],
+        ["value", "low", "high"],
         ["t_f64", "t_f64", "t_f64"],
         "t_f64",
-        kit.ret(kit.lib("libc", "fmin", kit.lib("libc", "fmax", use("x"), use("lo")), use("hi"))),
+        kit.ret(kit.lib("libc", "fmin", kit.lib("libc", "fmax", use("value"), use("low")), use("high"))),
     )
     kit.dep(
         top,
         "m_lerp",
-        ["a", "b", "t"],
+        ["start", "end", "fraction"],
         ["t_f64", "t_f64", "t_f64"],
         "t_f64",
-        kit.ret(kit.add(use("a"), kit.mul(kit.sub(use("b"), use("a")), use("t")))),
+        kit.ret(kit.add(use("start"), kit.mul(kit.sub(use("end"), use("start")), use("fraction")))),
     )
     return top + [builder.return_(builder.record(*[entry(name, use(name)) for name in EXPORTS]))]

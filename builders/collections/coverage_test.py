@@ -32,9 +32,12 @@ LIBRARIES = {
         "record",
         "record-llvm.atz",
         lambda builder: [
-            builder.record(entry("fields", builder.record(entry("n", builder.use("t_i32"))))),
+            builder.record(entry("fields", builder.record(entry("number", builder.use("t_i32"))))),
             builder.record(
-                entry("fields", builder.record(entry("a", builder.use("owned_t")), entry("n", builder.use("t_i32"))))
+                entry(
+                    "fields",
+                    builder.record(entry("owned", builder.use("owned_t")), entry("number", builder.use("t_i32"))),
+                )
             ),
         ],
     ),
@@ -50,7 +53,7 @@ def module(builder, library):
         builder,
         [] if file is None else [(name, file)],
         [
-            ("inst_" + str(i), builder.call(builder.field(builder.use(name), "type"), argument))
+            ("instance_" + str(i), builder.call(builder.field(builder.use(name), "type"), argument))
             for i, argument in enumerate(arguments(builder))
         ],
     )

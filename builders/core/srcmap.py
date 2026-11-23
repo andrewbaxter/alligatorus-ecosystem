@@ -46,11 +46,11 @@ def _table_type(builder):
 
 
 def _cell(builder, name, value):
-    return builder.let(name, builder.record(entry("v", value)))
+    return builder.let(name, builder.record(entry("value", value)))
 
 
 def _cell_value(builder, name):
-    return builder.field(builder.use(name), "v")
+    return builder.field(builder.use(name), "value")
 
 
 def _get_int(builder, map_, key):
@@ -82,18 +82,18 @@ def _index_body(builder):
     return builder.sequence(
         # The chain innermost first, then folded from its root so each frame's parent is interned before it.
         builder.let("chain", builder.list_new(location_type)),
-        _cell(builder, "cur", builder.option_some(location_type, builder.use("arg"))),
+        _cell(builder, "current", builder.option_some(location_type, builder.use("arg"))),
         builder.module_builder.labeled(
             "walk",
             builder.module_builder.loop(
                 builder.sequence(
                     builder.if_only(
-                        builder.not_(builder.field(_cell_value(builder, "cur"), "is_some")),
+                        builder.not_(builder.field(_cell_value(builder, "current"), "is_some")),
                         builder.module_builder.return_label("walk"),
                     ),
-                    push(builder, builder.use("chain"), builder.field(_cell_value(builder, "cur"), "value")),
+                    push(builder, builder.use("chain"), builder.field(_cell_value(builder, "current"), "value")),
                     builder.module_builder.set(
-                        _cell_value(builder, "cur"), builder.field(_cell_value(builder, "cur"), "value", "site")
+                        _cell_value(builder, "current"), builder.field(_cell_value(builder, "current"), "value", "site")
                     ),
                 )
             ),
@@ -112,23 +112,23 @@ def _index_body(builder):
                         builder.module_builder.operator_lt(_cell_value(builder, "j"), builder.int_of(0)),
                         builder.module_builder.return_label("fold"),
                     ),
-                    builder.let("l", builder.call_method(builder.use("chain"), "get", _cell_value(builder, "j"))),
+                    builder.let("link", builder.call_method(builder.use("chain"), "get", _cell_value(builder, "j"))),
                     builder.let(
-                        "src",
+                        "source",
                         builder.call_method(
-                            builder.field(builder.use("l"), "source", "value"),
+                            builder.field(builder.use("link"), "source", "value"),
                             "wrap",
                             builder.module_builder.types_int(),
                         ),
                     ),
                     builder.let(
-                        "ex",
+                        "expression",
                         builder.if_else(
-                            builder.field(builder.use("l"), "expr", "is_some"),
+                            builder.field(builder.use("link"), "expr", "is_some"),
                             builder.option_some(
                                 builder.module_builder.types_int(),
                                 builder.call_method(
-                                    builder.field(builder.use("l"), "expr", "value"),
+                                    builder.field(builder.use("link"), "expr", "value"),
                                     "wrap",
                                     builder.module_builder.types_int(),
                                 ),
@@ -139,9 +139,9 @@ def _index_body(builder):
                     builder.let(
                         "key",
                         builder.concatenate(
-                            builder.to_string(builder.use("src")),
+                            builder.to_string(builder.use("source")),
                             builder.string(":"),
-                            _or_dash(builder, builder.use("ex")),
+                            _or_dash(builder, builder.use("expression")),
                             builder.string(":"),
                             _or_dash(builder, _cell_value(builder, "parent")),
                         ),
@@ -156,23 +156,28 @@ def _index_body(builder):
                             ),
                         ),
                         builder.sequence(
-                            builder.let("idx", builder.field(inner_field(builder, "f_source"), "len")),
-                            push(builder, inner_field(builder, "f_source"), builder.use("src")),
-                            push(builder, inner_field(builder, "f_expr"), builder.use("ex")),
-                            push(builder, inner_field(builder, "f_parent"), _cell_value(builder, "parent")),
-                            _put(builder, inner_field(builder, "keys"), builder.use("key"), builder.use("idx")),
+                            builder.let("index", builder.field(inner_field(builder, "frame_source"), "len")),
+                            push(builder, inner_field(builder, "frame_source"), builder.use("source")),
+                            push(builder, inner_field(builder, "frame_expr"), builder.use("expression")),
+                            push(builder, inner_field(builder, "frame_parent"), _cell_value(builder, "parent")),
+                            _put(builder, inner_field(builder, "keys"), builder.use("key"), builder.use("index")),
                             builder.module_builder.set(
                                 _cell_value(builder, "parent"),
-                                builder.option_some(builder.module_builder.types_int(), builder.use("idx")),
+                                builder.option_some(builder.module_builder.types_int(), builder.use("index")),
                             ),
-                            builder.let("sk", builder.to_string(builder.use("src"))),
+                            builder.let("source_key", builder.to_string(builder.use("source"))),
                             builder.if_only(
                                 builder.not_(
-                                    builder.call_method(inner_field(builder, "seen"), "has", builder.use("sk"))
+                                    builder.call_method(inner_field(builder, "seen"), "has", builder.use("source_key"))
                                 ),
                                 builder.sequence(
-                                    push(builder, inner_field(builder, "sources"), builder.use("src")),
-                                    _put(builder, inner_field(builder, "seen"), builder.use("sk"), builder.int_of(0)),
+                                    push(builder, inner_field(builder, "sources"), builder.use("source")),
+                                    _put(
+                                        builder,
+                                        inner_field(builder, "seen"),
+                                        builder.use("source_key"),
+                                        builder.int_of(0),
+                                    ),
                                 ),
                             ),
                         ),
@@ -194,41 +199,43 @@ def _render_body(builder):
         builder.let("parts", builder.list_new(builder.module_builder.types_string())),
         _cell(builder, "i", builder.int_of(0)),
         builder.foreach(
-            inner_field(builder, "f_source"),
-            "s",
+            inner_field(builder, "frame_source"),
+            "source",
             builder.sequence(
                 builder.let(
-                    "ex", builder.call_method(inner_field(builder, "f_expr"), "get", _cell_value(builder, "i"))
+                    "expression",
+                    builder.call_method(inner_field(builder, "frame_expr"), "get", _cell_value(builder, "i")),
                 ),
                 builder.let(
-                    "par", builder.call_method(inner_field(builder, "f_parent"), "get", _cell_value(builder, "i"))
+                    "parent",
+                    builder.call_method(inner_field(builder, "frame_parent"), "get", _cell_value(builder, "i")),
                 ),
                 push(
                     builder,
                     builder.use("parts"),
                     builder.concatenate(
                         builder.string('{"source":'),
-                        builder.to_string(builder.use("s")),
+                        builder.to_string(builder.use("source")),
                         builder.string(',"expr":'),
-                        _or_null(builder, builder.use("ex")),
+                        _or_null(builder, builder.use("expression")),
                         builder.string(',"parent":'),
-                        _or_null(builder, builder.use("par")),
+                        _or_null(builder, builder.use("parent")),
                         builder.string("}"),
                     ),
                 ),
                 builder.increment(_cell_value(builder, "i")),
             ),
         ),
-        builder.let("srcs", builder.list_new(builder.module_builder.types_string())),
+        builder.let("source_texts", builder.list_new(builder.module_builder.types_string())),
         builder.foreach(
             inner_field(builder, "sources"),
-            "s",
-            push(builder, builder.use("srcs"), builder.to_string(builder.use("s"))),
+            "source",
+            push(builder, builder.use("source_texts"), builder.to_string(builder.use("source"))),
         ),
         builder.return_(
             builder.concatenate(
                 builder.string('{"sources":['),
-                builder.join(builder.use("srcs"), ","),
+                builder.join(builder.use("source_texts"), ","),
                 builder.string('],"frames":['),
                 builder.join(builder.use("parts"), ","),
                 builder.string("]}\n"),
@@ -241,14 +248,14 @@ def _vlq_body(builder):
     """The base64 VLQ of the integer `arg` (a source map segment field)."""
     return builder.sequence(
         builder.let(
-            "b64",
+            "base64_digits",
             builder.list_new(
                 builder.module_builder.types_string(), *[builder.string(character) for character in VLQ_ALPHABET]
             ),
         ),
         _cell(
             builder,
-            "v",
+            "remaining",
             builder.if_else(
                 builder.module_builder.operator_lt(builder.use("arg"), builder.int_of(0)),
                 builder.module_builder.operator_or(
@@ -266,16 +273,17 @@ def _vlq_body(builder):
             builder.module_builder.loop(
                 builder.sequence(
                     builder.let(
-                        "digit", builder.module_builder.operator_and(_cell_value(builder, "v"), builder.int_of(31))
+                        "digit",
+                        builder.module_builder.operator_and(_cell_value(builder, "remaining"), builder.int_of(31)),
                     ),
                     builder.module_builder.set(
-                        _cell_value(builder, "v"),
-                        builder.module_builder.operator_ushr(_cell_value(builder, "v"), builder.int_of(5)),
+                        _cell_value(builder, "remaining"),
+                        builder.module_builder.operator_ushr(_cell_value(builder, "remaining"), builder.int_of(5)),
                     ),
                     builder.let(
-                        "d",
+                        "encoded_digit",
                         builder.if_else(
-                            builder.module_builder.operator_gt(_cell_value(builder, "v"), builder.int_of(0)),
+                            builder.module_builder.operator_gt(_cell_value(builder, "remaining"), builder.int_of(0)),
                             builder.module_builder.operator_or(builder.use("digit"), builder.int_of(32)),
                             builder.use("digit"),
                         ),
@@ -284,11 +292,11 @@ def _vlq_body(builder):
                         _cell_value(builder, "out"),
                         builder.concatenate(
                             _cell_value(builder, "out"),
-                            builder.call_method(builder.use("b64"), "get", builder.use("d")),
+                            builder.call_method(builder.use("base64_digits"), "get", builder.use("encoded_digit")),
                         ),
                     ),
                     builder.if_only(
-                        builder.equal(_cell_value(builder, "v"), builder.int_of(0)),
+                        builder.equal(_cell_value(builder, "remaining"), builder.int_of(0)),
                         builder.module_builder.return_label("digits"),
                     ),
                 )
@@ -302,31 +310,33 @@ def _map_body(builder):
     """Source map v3 over one source, the sidecar: the fields of a segment are deltas from the previous segment's, and
     only the original line (the frame) moves."""
     return builder.sequence(
-        builder.let("segs", builder.list_new(builder.module_builder.types_string())),
-        _cell(builder, "prev", builder.int_of(0)),
+        builder.let("segments", builder.list_new(builder.module_builder.types_string())),
+        _cell(builder, "previous", builder.int_of(0)),
         builder.foreach(
             argument(builder, "lines"),
-            "fo",
+            "frame",
             builder.if_else(
-                builder.field(builder.use("fo"), "is_some"),
+                builder.field(builder.use("frame"), "is_some"),
                 builder.sequence(
                     push(
                         builder,
-                        builder.use("segs"),
+                        builder.use("segments"),
                         builder.concatenate(
                             builder.string("AA"),
                             builder.call(
                                 builder.lower_use("vlq"),
                                 builder.module_builder.operator_sub(
-                                    builder.field(builder.use("fo"), "value"), _cell_value(builder, "prev")
+                                    builder.field(builder.use("frame"), "value"), _cell_value(builder, "previous")
                                 ),
                             ),
                             builder.string("A"),
                         ),
                     ),
-                    builder.module_builder.set(_cell_value(builder, "prev"), builder.field(builder.use("fo"), "value")),
+                    builder.module_builder.set(
+                        _cell_value(builder, "previous"), builder.field(builder.use("frame"), "value")
+                    ),
                 ),
-                push(builder, builder.use("segs"), builder.string_constant("")),
+                push(builder, builder.use("segments"), builder.string_constant("")),
             ),
         ),
         builder.return_(
@@ -334,7 +344,7 @@ def _map_body(builder):
                 builder.string('{"version":3,"sources":['),
                 builder.call(builder.eval_builtin("str_to_json"), argument(builder, "frames")),
                 builder.string('],"names":[],"mappings":"'),
-                builder.join(builder.use("segs"), ";"),
+                builder.join(builder.use("segments"), ";"),
                 builder.string('"}\n'),
             )
         ),
@@ -353,9 +363,9 @@ def module(builder):
         builder.record(
             entry("sources", _int_list(builder)),
             entry("seen", _int_map(builder)),
-            entry("f_source", _int_list(builder)),
-            entry("f_expr", builder.list_type(_option_int(builder))),
-            entry("f_parent", builder.list_type(_option_int(builder))),
+            entry("frame_source", _int_list(builder)),
+            entry("frame_expr", builder.list_type(_option_int(builder))),
+            entry("frame_parent", builder.list_type(_option_int(builder))),
             entry("keys", _int_map(builder)),
         ),
     )
@@ -369,16 +379,16 @@ def module(builder):
         "count",
         builder.tuple(),
         builder.module_builder.types_int(),
-        builder.field(inner_field(builder, "f_source"), "len"),
+        builder.field(inner_field(builder, "frame_source"), "len"),
     )
     method(
         builder, top, "table", "render", builder.tuple(), builder.module_builder.types_string(), _render_body(builder)
     )
-    top.append(builder.let("vlq_b", builder.define_function(builder.use("d"), "srcmap.vlq")))
-    top.append(builder.let("vlq", builder.field(builder.use("vlq_b"), "func")))
+    top.append(builder.let("vlq_definition", builder.define_function(builder.use("d"), "srcmap.vlq")))
+    top.append(builder.let("vlq", builder.field(builder.use("vlq_definition"), "func")))
     top.append(
         builder.function_implementation(
-            builder.use("vlq_b"),
+            builder.use("vlq_definition"),
             builder.module_builder.types_int(),
             builder.option_type_some(builder.module_builder.types_string()),
             builder.module_builder.option_none_type(),
@@ -397,10 +407,10 @@ def module(builder):
         builder.module_builder.types_string(),
         _map_body(builder),
     )
-    top.append(builder.let("new_b", builder.define_function(builder.use("d"), "srcmap.new")))
+    top.append(builder.let("new_definition", builder.define_function(builder.use("d"), "srcmap.new")))
     top.append(
         builder.function_implementation(
-            builder.use("new_b"),
+            builder.use("new_definition"),
             builder.tuple(),
             builder.option_type_some(_table_type(builder)),
             builder.module_builder.option_none_type(),
@@ -413,9 +423,9 @@ def module(builder):
                         "seen",
                         builder.map_new(builder.module_builder.types_string(), builder.module_builder.types_int_box()),
                     ),
-                    entry("f_source", builder.list_new(builder.module_builder.types_int())),
-                    entry("f_expr", builder.list_new(_option_int(builder))),
-                    entry("f_parent", builder.list_new(_option_int(builder))),
+                    entry("frame_source", builder.list_new(builder.module_builder.types_int())),
+                    entry("frame_expr", builder.list_new(_option_int(builder))),
+                    entry("frame_parent", builder.list_new(_option_int(builder))),
                     entry(
                         "keys",
                         builder.map_new(builder.module_builder.types_string(), builder.module_builder.types_int_box()),
@@ -429,7 +439,7 @@ def module(builder):
         builder.return_(
             builder.record(
                 entry("table_t", _table_type(builder)),
-                entry("new", builder.field(builder.use("new_b"), "func")),
+                entry("new", builder.field(builder.use("new_definition"), "func")),
                 entry("vlq", builder.use("vlq")),
             )
         )

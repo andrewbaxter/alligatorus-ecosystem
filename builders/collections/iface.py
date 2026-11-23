@@ -5,20 +5,20 @@ at runtime.
 (destructor.atz) and its borrow types; interface values are made by `upcast` only. An interface value is the pair
 `(object: ptr(void), vtable)` (a target tuple): the vtable holds a reference to each method's function in declaration
 order, then to the implementation's destroy; an entry is the function's pointer (the vtable a `ptr(ptr(void))`).
-`v.name(arg)` calls through the vtable with the object pointer first; dropping an owned interface value destroys the
+`value.name(arg)` calls through the vtable with the object pointer first; dropping an owned interface value destroys the
 object through the vtable's last entry. A method's `arg` is one target type (`void` for none) and `ret` one target type
 (`void` for none).
 
 `iface.impl({iface, self, methods: {name: fn, ...}})` for the type `self` and one function per declared method (a
 function dependency, given as its type, or any function value the table takes) of type `fn([under, arg], ret)`
 (`fn([under], ret)` for a `void` arg), `under` what `self` reads as (an owner type's under, lifetimes' `owner_m`; else
-`self` itself) yields `{upcast}`: `upcast(u)` (a function dependency) is the owned interface value over the `self`
-value `u`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) is taken by move (`upcast(v)`
-moves an owned binding `v`; a temporary is taken as it is): its object passes to the interface value, which drops it
-when dropped (the vtable's destroy takes the object as a `self` value, which its parameter drops). A `self` that does
-not drop (a pointer, `ptr_cast` to the object pointer, or a value that casts to one) makes interface values that own
-nothing: their drop does nothing, and the object must outlive them (a stateless implementation's self is the null
-pointer). The vtable is one constant table per implementation and module (`fnptr_dep_keys`).
+`self` itself) yields `{upcast}`: `upcast(object)` (a function dependency) is the owned interface value over the `self`
+value `object`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) is taken by move
+(`upcast(binding)` moves an owned binding `binding`; a temporary is taken as it is): its object passes to the interface
+value, which drops it when dropped (the vtable's destroy takes the object as a `self` value, which its parameter drops).
+A `self` that does not drop (a pointer, `ptr_cast` to the object pointer, or a value that casts to one) makes interface
+values that own nothing: their drop does nothing, and the object must outlive them (a stateless implementation's self is
+the null pointer). The vtable is one constant table per implementation and module (`fnptr_dep_keys`).
 
 Method arguments and results are scalars (an i32 handle, a pointer, a number); tuples are not taken.
 
@@ -98,8 +98,8 @@ def vtable_pointer_type(builder):
 
 
 def vtable(builder, name, entry_type, keys):
-    """Host expression: the vtable data dependency `name` over the function keys `keys` (in order), `pv` the host's
-    `ptr(void)` (the entry type)."""
+    """Host expression: the vtable data dependency `name` over the function keys `keys` (in order), `entry_type` the
+    host's `ptr(void)` (the entry type)."""
     return builder.call(
         builder.lower(builder.field(builder.use("lib"), "fnptr_dep_keys")),
         builder.record(entry("name", builder.string(name)), entry("elem", entry_type), entry("keys", keys)),
@@ -107,9 +107,9 @@ def vtable(builder, name, entry_type, keys):
 
 
 def entry_function(builder, vtable_value, index, function_type):
-    """Staged in a body (two stages below the module): the vtable `vt`'s entry `index`, a function pointer, as the
-    callable of the function type `to` (`ptr_to_fn`: an indirect call); called where it stands (a function value
-    does not bind)."""
+    """Staged in a body (two stages below the module): the vtable `vtable_value`'s entry `index`, a function pointer, as
+    the callable of the function type `function_type` (`ptr_to_fn`: an indirect call); called where it stands (a
+    function value does not bind)."""
     return convert(
         builder,
         lower_times(builder, builder.field(builder.use("lib"), "ptr_to_fn"), BODY_MODULE),
@@ -119,18 +119,19 @@ def entry_function(builder, vtable_value, index, function_type):
 
 
 def object_pointer(builder, value, pointer_type):
-    """Staged in a dependency body: `value` (the implementation's under) as the object pointer `pv` (the pointer
-    retag, `ptr_cast`)."""
+    """Staged in a dependency body: `value` (the implementation's under) as the object pointer `pointer_type` (the
+    pointer retag, `ptr_cast`)."""
     return convert(
         builder, lower_times(builder, builder.field(builder.use("lib"), "ptr_cast"), BODY_MODULE), value, pointer_type
     )
 
 
 def _interface_type(builder, statements):
-    """The interface value type `it`: a handle over the pair tuple, whose fields are the declared methods."""
+    """The interface value type `interface_value`: a handle over the pair tuple, whose fields are the declared
+    methods."""
     fields = [
         entry("id", unique_type(builder)),
-        entry("methods", builder.list_type(object_type(builder, "imeth"))),
+        entry("methods", builder.list_type(object_type(builder, "interface_method"))),
         entry("pt", eval_type(builder)),
         entry("pv", eval_type(builder)),
         entry("pvt", eval_type(builder)),
@@ -144,14 +145,16 @@ def _interface_type(builder, statements):
                 builder.eval_builtin("value_empty"),
                 construct(
                     builder,
-                    "it_meth",
-                    entry("ht", outer(builder)),
+                    "interface_bound_method",
+                    entry("handle_type", outer(builder)),
                     entry(
                         "self",
-                        builder.call_method(builder.field(builder.use("mf"), "value", "m"), "self", builder.tuple()),
+                        builder.call_method(
+                            builder.field(builder.use("found_method"), "value", "m"), "self", builder.tuple()
+                        ),
                     ),
-                    entry("index", builder.field(builder.use("mf"), "value", "at")),
-                    entry("method", builder.field(builder.use("mf"), "value", "m")),
+                    entry("index", builder.field(builder.use("found_method"), "value", "at")),
+                    entry("method", builder.field(builder.use("found_method"), "value", "m")),
                     entry(
                         "recv",
                         code_value_of(
@@ -167,17 +170,18 @@ def _interface_type(builder, statements):
     field_body = body(
         builder,
         builder.let(
-            "mf",
+            "found_method",
             tm.member_find(
                 builder,
                 inner_field(builder, "methods"),
-                lowered_object_type(builder, "imeth"),
+                lowered_object_type(builder, "interface_method"),
                 lambda method: builder.call_method(method, "key", builder.tuple()),
                 argument(builder, "key"),
             ),
         ),
         builder.if_only(
-            builder.field(builder.use("mf"), "is_some"), return_method(builder, ok_code_value(builder, method_value()))
+            builder.field(builder.use("found_method"), "is_some"),
+            return_method(builder, ok_code_value(builder, method_value())),
         ),
         builder.return_(
             error_code_value(
@@ -194,13 +198,13 @@ def _interface_type(builder, statements):
     tm.method_type(
         builder,
         statements,
-        "it_meth",
+        "interface_bound_method",
         "interface method",
         fields=[
-            entry("ht", eval_type(builder)),
+            entry("handle_type", eval_type(builder)),
             entry("self", builder.field(builder.use("values"), "mself_t")),
             entry("index", int_type(builder)),
-            entry("method", object_type(builder, "imeth")),
+            entry("method", object_type(builder, "interface_method")),
         ],
         description_expression=builder.concatenate(
             builder.string("interface."),
@@ -211,7 +215,7 @@ def _interface_type(builder, statements):
     handle_type(
         builder,
         statements,
-        "it",
+        "interface_value",
         "it_m",
         "interface",
         fields,
@@ -231,24 +235,25 @@ def _interface_type(builder, statements):
     # An interface value's size (values.atz): the pair's two pointers, so records and vecs can hold one.
     statements.append(
         builder.implement_interface(
-            builder.use("it"),
+            builder.use("interface_value"),
             builder.field(builder.use("values"), "size_i"),
             entry(
-                "size", builder.module_builder.operator_mul(builder.lower(builder.use("ptr_bytes")), builder.int_of(2))
+                "size",
+                builder.module_builder.operator_mul(builder.lower(builder.use("pointer_bytes")), builder.int_of(2)),
             ),
         )
     )
     statements.append(
         builder.implement_interface(
-            builder.use("it"),
+            builder.use("interface_value"),
             builder.field(builder.use("values"), "align_i"),
-            entry("align", builder.lower(builder.use("ptr_bytes"))),
+            entry("align", builder.lower(builder.use("pointer_bytes"))),
         )
     )
     # How a bound method borrows its receiver: as the method was declared; its result is a value.
     statements.append(
         builder.implement_interface(
-            builder.use("it_meth"),
+            builder.use("interface_bound_method"),
             builder.field(builder.use("values"), "mkind_i"),
             entry(
                 "method_kinds",
@@ -265,73 +270,91 @@ def _interface_type(builder, statements):
 
     def callee():
         return entry_function(
-            builder, builder.use("__v"), builder.lower(builder.use("kidx")), builder.lower(builder.use("fnt"))
+            builder,
+            builder.use("__vtable"),
+            builder.lower(builder.use("method_index")),
+            builder.lower(builder.use("function_type")),
         )
 
     # The bound method's call: its function type over the object pointer, and the staged call through the vtable at
     # the method's index (in the caller's code).
     statements.append(
         builder.implement_interface(
-            builder.use("it_meth"),
+            builder.use("interface_bound_method"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
                     builder.let("recv", receiver_of(builder)),
-                    builder.let("ht", inner_field(builder, "ht")),
-                    builder.let("m", inner_field(builder, "method")),
-                    builder.let("marg", builder.call_method(builder.use("m"), "arg", builder.tuple())),
-                    builder.let("mret", builder.call_method(builder.use("m"), "ret", builder.tuple())),
-                    builder.let("pv", aspect_call(builder, xx(builder), builder.use("ht"), "it_m", "pv")),
-                    builder.let("pt", aspect_call(builder, xx(builder), builder.use("ht"), "it_m", "pt")),
+                    builder.let("handle_type", inner_field(builder, "handle_type")),
+                    builder.let("method", inner_field(builder, "method")),
                     builder.let(
-                        "noarg", is_equal(builder, xx(builder), builder.use("marg"), builder.lower(builder.use("void")))
+                        "method_argument_type", builder.call_method(builder.use("method"), "arg", builder.tuple())
                     ),
                     builder.let(
-                        "fnt",
+                        "method_result_type", builder.call_method(builder.use("method"), "ret", builder.tuple())
+                    ),
+                    builder.let("pv", aspect_call(builder, xx(builder), builder.use("handle_type"), "it_m", "pv")),
+                    builder.let("pt", aspect_call(builder, xx(builder), builder.use("handle_type"), "it_m", "pt")),
+                    builder.let(
+                        "no_argument",
+                        is_equal(
+                            builder,
+                            xx(builder),
+                            builder.use("method_argument_type"),
+                            builder.lower(builder.use("void")),
+                        ),
+                    ),
+                    builder.let(
+                        "function_type",
                         builder.if_else(
-                            builder.use("noarg"),
+                            builder.use("no_argument"),
                             function_type_of(
-                                builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.use("mret")
+                                builder,
+                                builder.lower(builder.use("lib")),
+                                [builder.use("pv")],
+                                builder.use("method_result_type"),
                             ),
                             function_type_of(
                                 builder,
                                 builder.lower(builder.use("lib")),
-                                [builder.use("pv"), builder.use("marg")],
-                                builder.use("mret"),
+                                [builder.use("pv"), builder.use("method_argument_type")],
+                                builder.use("method_result_type"),
                             ),
                         ),
                     ),
-                    builder.let("kidx", inner_field(builder, "index")),
+                    builder.let("method_index", inner_field(builder, "index")),
                     *call_result(
                         builder,
                         staged_in(
                             builder,
                             builder.module_builder.labeled(
-                                "c",
+                                "call",
                                 builder.sequence(
                                     builder.let(
-                                        "__s",
+                                        "__pair",
                                         builder.module_builder.as_(
                                             graft(builder, builder.use("recv")), builder.lower(builder.use("pt"))
                                         ),
                                     ),
                                     builder.let(
-                                        "__o", builder.module_builder.field(builder.use("__s"), builder.number(0))
+                                        "__object",
+                                        builder.module_builder.field(builder.use("__pair"), builder.number(0)),
                                     ),
                                     builder.let(
-                                        "__v", builder.module_builder.field(builder.use("__s"), builder.number(1))
+                                        "__vtable",
+                                        builder.module_builder.field(builder.use("__pair"), builder.number(1)),
                                     ),
                                     builder.module_builder.return_to(
-                                        "c",
+                                        "call",
                                         builder.if_else(
-                                            builder.lower(builder.use("noarg")),
-                                            builder.call(callee(), builder.use("__o")),
+                                            builder.lower(builder.use("no_argument")),
+                                            builder.call(callee(), builder.use("__object")),
                                             builder.call(
                                                 callee(),
                                                 builder.tuple(
-                                                    builder.use("__o"),
+                                                    builder.use("__object"),
                                                     graft(builder, argument(builder, "argument")),
                                                 ),
                                             ),
@@ -352,30 +375,30 @@ def _declare(builder, statements):
     """`iface.declare`: the method list from the record, the pair type, the destroy dependency, the owned type."""
     parts = []
     parts += argument_fields(builder, "iface.declare", "fields")
-    parts.append(builder.let("mcv", field(builder, builder.use("fields"), "methods")))
-    parts += record_fields(builder, "iface.declare", builder.use("mcv"), "mfields")
-    parts.append(builder.let("methods", builder.list_new(lowered_object_type(builder, "imeth"))))
+    parts.append(builder.let("methods_code_value", field(builder, builder.use("fields"), "methods")))
+    parts += record_fields(builder, "iface.declare", builder.use("methods_code_value"), "method_fields")
+    parts.append(builder.let("methods", builder.list_new(lowered_object_type(builder, "interface_method"))))
 
     def signature_get(name, fail):
-        return tm.unwrap_or(builder, builder.call_method(builder.use("sig"), "get", builder.string(name)), fail)
+        return tm.unwrap_or(builder, builder.call_method(builder.use("signature"), "get", builder.string(name)), fail)
 
     def self_statements(fail):
         self_message = 'iface.declare: a method\'s self must be "shared" or "mut"'
         return [
-            builder.let("selfcv", signature_get("self", fail)),
+            builder.let("self_code_value", signature_get("self", fail)),
             builder.if_only(
                 builder.not_(
                     has_aspect_type(
                         builder,
                         xx(builder),
-                        code_value_value_type(builder, builder.use("selfcv")),
+                        code_value_value_type(builder, builder.use("self_code_value")),
                         builder.module_builder.eval_aspect_string_const(),
                     )
                 ),
                 fail(self_message),
             ),
             builder.let(
-                "mself",
+                "method_self",
                 interface_call(
                     builder,
                     builder.module_builder.eval_aspect_string_const(),
@@ -383,18 +406,18 @@ def _declare(builder, statements):
                     aspect_of_type(
                         builder,
                         xx(builder),
-                        code_value_value_type(builder, builder.use("selfcv")),
+                        code_value_value_type(builder, builder.use("self_code_value")),
                         builder.module_builder.eval_aspect_string_const(),
                     ),
-                    code_value_value(builder, builder.use("selfcv")),
+                    code_value_value(builder, builder.use("self_code_value")),
                 ),
             ),
             builder.if_only(
                 builder.not_(
                     or_bool(
                         builder,
-                        builder.equal(builder.use("mself"), builder.string("shared")),
-                        builder.equal(builder.use("mself"), builder.string("mut")),
+                        builder.equal(builder.use("method_self"), builder.string("shared")),
+                        builder.equal(builder.use("method_self"), builder.string("mut")),
                     )
                 ),
                 fail(self_message),
@@ -402,54 +425,61 @@ def _declare(builder, statements):
         ]
 
     # every method is checked before any failure leaves; within one, its arg, ret and self together (their errors
-    # go to the methods' collector `__dm_ec`, and a failed one leaves the method's block `__dm_pl`)
+    # go to the methods' collector `__methods_ec`, and a failed one leaves the method's block `__methods_pl`)
     def method_part(part):
         return part.block(
-            builder.let("mname", builder.field(builder.use("ment"), "key")),
-            builder.let("sigcv", tm.unwrap_or(builder, builder.field(builder.use("ment"), "value"), part.fail)),
-            *tm.record_fields(builder, "iface.declare", builder.use("sigcv"), "sig", part.fail),
+            builder.let("method_name", builder.field(builder.use("method_entry"), "key")),
+            builder.let(
+                "signature_code_value",
+                tm.unwrap_or(builder, builder.field(builder.use("method_entry"), "value"), part.fail),
+            ),
+            *tm.record_fields(builder, "iface.declare", builder.use("signature_code_value"), "signature", part.fail),
             tm.part_option(
                 builder,
-                "__dm_ec",
-                "margt",
+                "__methods_ec",
+                "method_argument_type",
                 eval_type(builder),
-                lambda fail: const_type_argument(builder, "iface.declare", signature_get("arg", fail), "margt", fail),
+                lambda fail: const_type_argument(
+                    builder, "iface.declare", signature_get("arg", fail), "method_argument_type", fail
+                ),
             ),
             tm.part_option(
                 builder,
-                "__dm_ec",
-                "mrett",
+                "__methods_ec",
+                "method_result_type",
                 eval_type(builder),
-                lambda fail: const_type_argument(builder, "iface.declare", signature_get("ret", fail), "mrett", fail),
+                lambda fail: const_type_argument(
+                    builder, "iface.declare", signature_get("ret", fail), "method_result_type", fail
+                ),
             ),
-            tm.part_option(builder, "__dm_ec", "mself", tm.string_type(builder), self_statements),
+            tm.part_option(builder, "__methods_ec", "method_self", tm.string_type(builder), self_statements),
             builder.if_only(
                 builder.not_(
                     tm.and_bool(
                         builder,
-                        builder.field(builder.use("margt_o"), "is_some"),
+                        builder.field(builder.use("method_argument_type_o"), "is_some"),
                         tm.and_bool(
                             builder,
-                            builder.field(builder.use("mrett_o"), "is_some"),
-                            builder.field(builder.use("mself_o"), "is_some"),
+                            builder.field(builder.use("method_result_type_o"), "is_some"),
+                            builder.field(builder.use("method_self_o"), "is_some"),
                         ),
                     )
                 ),
-                builder.module_builder.return_label("__dm_pl"),
+                builder.module_builder.return_label("__methods_pl"),
             ),
-            *[tm.part_value(builder, name) for name in ["margt", "mrett", "mself"]],
+            *[tm.part_value(builder, name) for name in ["method_argument_type", "method_result_type", "method_self"]],
             builder.push(
                 builder.use("methods"),
                 construct(
                     builder,
-                    "imeth",
-                    entry("key", builder.use("mname")),
-                    entry("arg", builder.use("margt")),
-                    entry("ret", builder.use("mrett")),
+                    "interface_method",
+                    entry("key", builder.use("method_name")),
+                    entry("arg", builder.use("method_argument_type")),
+                    entry("ret", builder.use("method_result_type")),
                     entry(
                         "self",
                         builder.if_else(
-                            builder.equal(builder.use("mself"), builder.string("mut")),
+                            builder.equal(builder.use("method_self"), builder.string("mut")),
                             builder.call(
                                 builder.lower(builder.field(builder.use("values"), "ms_mut")), builder.record()
                             ),
@@ -465,17 +495,19 @@ def _declare(builder, statements):
     parts += tm.parts_each(
         builder,
         tm.fail_return(builder),
-        "__dm",
-        lambda part: builder.foreach(builder.use("mfields"), "ment", method_part(part)),
+        "__methods",
+        lambda part: builder.foreach(builder.use("method_fields"), "method_entry", method_part(part)),
     )
-    parts.append(builder.let("n", builder.record(entry("v", builder.int_of(0)))))
-    parts.append(builder.foreach(builder.use("methods"), "_", builder.increment(builder.field(builder.use("n"), "v"))))
+    parts.append(builder.let("method_count", builder.record(entry("v", builder.int_of(0)))))
+    parts.append(
+        builder.foreach(builder.use("methods"), "_", builder.increment(builder.field(builder.use("method_count"), "v")))
+    )
     parts.append(builder.let("pv", builder.lower(builder.use("pv"))))
     parts.append(builder.let("pvt", builder.lower(builder.use("pvt"))))
     parts.append(builder.let("pt", builder.lower(builder.use("pt"))))
     parts.append(
         builder.let(
-            "destroy_t",
+            "destroy_type",
             function_type_of(
                 builder, builder.lower(builder.use("lib")), [builder.use("pt")], builder.lower(builder.use("void"))
             ),
@@ -483,13 +515,13 @@ def _declare(builder, statements):
     )
     parts.append(
         builder.let(
-            "dref_t",
+            "destroy_reference_type",
             function_type_of(
                 builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.lower(builder.use("void"))
             ),
         )
     )
-    parts.append(builder.let("nidx", builder.field(builder.use("n"), "v")))
+    parts.append(builder.let("destroy_index", builder.field(builder.use("method_count"), "v")))
     # destroy(v): the vtable's entry after the methods, called with the object pointer
     parts.append(
         builder.let(
@@ -497,22 +529,24 @@ def _declare(builder, statements):
             builder.call(
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
-                    entry("name", builder.string("iface_destroy")),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("v"))),
-                    entry("ty", builder.use("destroy_t")),
+                    entry("name", builder.string("interface_destroy")),
+                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("pair"))),
+                    entry("ty", builder.use("destroy_type")),
                     entry(
                         "body",
                         builder.stage(
                             builder.sequence(
-                                builder.let("__v", builder.module_builder.field(builder.use("v"), builder.number(1))),
+                                builder.let(
+                                    "__vtable", builder.module_builder.field(builder.use("pair"), builder.number(1))
+                                ),
                                 builder.call(
                                     entry_function(
                                         builder,
-                                        builder.use("__v"),
-                                        lower_times(builder, builder.use("nidx"), BODY_HOST),
-                                        lower_times(builder, builder.use("dref_t"), BODY_HOST),
+                                        builder.use("__vtable"),
+                                        lower_times(builder, builder.use("destroy_index"), BODY_HOST),
+                                        lower_times(builder, builder.use("destroy_reference_type"), BODY_HOST),
                                     ),
-                                    builder.module_builder.field(builder.use("v"), builder.number(0)),
+                                    builder.module_builder.field(builder.use("pair"), builder.number(0)),
                                 ),
                             )
                         ),
@@ -526,7 +560,7 @@ def _declare(builder, statements):
             "__raw",
             builder.module_builder.as_(
                 builder.call(
-                    builder.lower(builder.field(builder.use("it"), "new")),
+                    builder.lower(builder.field(builder.use("interface_value"), "new")),
                     builder.record(
                         entry("id", fresh_unique(builder)),
                         entry("methods", builder.use("methods")),
@@ -591,12 +625,12 @@ def _implement(builder, statements):
     parts.append(builder.let("owned_m", builder.lower(builder.field(builder.use("destructor"), "owned_m"))))
 
     # the interface and self types: the errors of both together
-    parts.append(tm.gather_let(builder, "__ic"))
+    parts.append(tm.gather_let(builder, "__implementation_errors"))
     parts.append(
         tm.part_option(
             builder,
-            "__ic",
-            "ifacet",
+            "__implementation_errors",
+            "interface_type",
             eval_type(builder),
             lambda fail: [
                 *const_type_argument(
@@ -605,17 +639,19 @@ def _implement(builder, statements):
                     tm.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string("iface")), fail
                     ),
-                    "ifacet",
+                    "interface_type",
                     fail,
                 ),
                 # the interface is given as its owned type (iface.declare's `type`); `raw` is its under, `own` its
                 # adopting type
                 builder.if_only(
-                    builder.not_(has_aspect_type(builder, xx(builder), builder.use("ifacet"), builder.use("owned_m"))),
+                    builder.not_(
+                        has_aspect_type(builder, xx(builder), builder.use("interface_type"), builder.use("owned_m"))
+                    ),
                     fail(
                         builder.concatenate(
                             builder.string("iface.impl: iface must be the owned interface type, not "),
-                            type_description(builder, builder.use("ifacet")),
+                            type_description(builder, builder.use("interface_type")),
                         )
                     ),
                 ),
@@ -625,21 +661,21 @@ def _implement(builder, statements):
     parts.append(
         tm.part_option(
             builder,
-            "__ic",
-            "selft",
+            "__implementation_errors",
+            "self_type",
             eval_type(builder),
             lambda fail: const_type_argument(
                 builder,
                 "iface.impl",
                 tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string("self")), fail),
-                "selft",
+                "self_type",
                 fail,
             ),
         )
     )
-    parts.append(tm.fail_gathered(builder, "__ic", tm.fail_return(builder)))
-    parts.append(tm.part_value(builder, "ifacet"))
-    parts.append(tm.part_value(builder, "selft"))
+    parts.append(tm.fail_gathered(builder, "__implementation_errors", tm.fail_return(builder)))
+    parts.append(tm.part_value(builder, "interface_type"))
+    parts.append(tm.part_value(builder, "self_type"))
     parts.append(
         builder.let(
             "raw",
@@ -648,14 +684,17 @@ def _implement(builder, statements):
                 builder.use("owned_m"),
                 "under",
                 builder.field(
-                    aspect_lookup(builder, xx(builder), builder.use("ifacet"), builder.use("owned_m")), "value"
+                    aspect_lookup(builder, xx(builder), builder.use("interface_type"), builder.use("owned_m")), "value"
                 ),
             ),
         )
     )
     parts.append(
         builder.let(
-            "own", builder.call(builder.lower(builder.field(builder.use("destructor"), "adopt")), builder.use("ifacet"))
+            "own",
+            builder.call(
+                builder.lower(builder.field(builder.use("destructor"), "adopt")), builder.use("interface_type")
+            ),
         )
     )
     parts.append(
@@ -679,7 +718,7 @@ def _implement(builder, statements):
     # and the object must outlive it); it reads as `under`: an owner type's under (lifetimes' `owner_m`), else itself
     parts.append(
         builder.let(
-            "plain", builder.not_(has_aspect_type(builder, xx(builder), builder.use("selft"), drop_aspect(builder)))
+            "plain", builder.not_(has_aspect_type(builder, xx(builder), builder.use("self_type"), drop_aspect(builder)))
         )
     )
     parts.append(builder.let("owner_m", builder.lower(builder.field(builder.use("lifetimes"), "owner_m"))))
@@ -687,16 +726,16 @@ def _implement(builder, statements):
         builder.let(
             "under",
             builder.if_else(
-                has_aspect_type(builder, xx(builder), builder.use("selft"), builder.use("owner_m")),
+                has_aspect_type(builder, xx(builder), builder.use("self_type"), builder.use("owner_m")),
                 interface_call_no_argument(
                     builder,
                     builder.use("owner_m"),
                     "under",
                     builder.field(
-                        aspect_lookup(builder, xx(builder), builder.use("selft"), builder.use("owner_m")), "value"
+                        aspect_lookup(builder, xx(builder), builder.use("self_type"), builder.use("owner_m")), "value"
                     ),
                 ),
-                builder.use("selft"),
+                builder.use("self_type"),
             ),
         )
     )
@@ -704,18 +743,18 @@ def _implement(builder, statements):
     # object pointer the vtable call passes), whose empty body leaves the parameter to drop
     parts.append(
         builder.let(
-            "ddep",
+            "destroy_dependency",
             builder.call(
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
-                    entry("name", builder.string("impl_destroy")),
+                    entry("name", builder.string("implementation_destroy")),
                     entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("self"))),
                     entry(
                         "ty",
                         function_type_of(
                             builder,
                             builder.lower(builder.use("lib")),
-                            [builder.use("selft")],
+                            [builder.use("self_type")],
                             builder.lower(builder.use("void")),
                         ),
                     ),
@@ -729,8 +768,8 @@ def _implement(builder, statements):
             ),
         )
     )
-    parts.append(builder.let("mcv", field(builder, builder.use("fields"), "methods")))
-    parts += record_fields(builder, "iface.impl", builder.use("mcv"), "mfields")
+    parts.append(builder.let("methods_code_value", field(builder, builder.use("fields"), "methods")))
+    parts += record_fields(builder, "iface.impl", builder.use("methods_code_value"), "method_fields")
     parts.append(builder.let("keys", builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")))))
     parts.append(builder.let("pv", aspect_call(builder, xx(builder), builder.use("raw"), "it_m", "pv")))
     parts.append(builder.let("pt", aspect_call(builder, xx(builder), builder.use("raw"), "it_m", "pt")))
@@ -765,43 +804,58 @@ def _implement(builder, statements):
     parts += tm.parts_each(
         builder,
         tm.fail_return(builder),
-        "__im",
+        "__implementation_methods",
         lambda part: builder.foreach(
             aspect_call(builder, xx(builder), builder.use("raw"), "it_m", "methods"),
-            "m0",
+            "method",
             part.block(
-                builder.let("mname", builder.call_method(builder.use("m0"), "key", builder.tuple())),
-                builder.let("margt", builder.call_method(builder.use("m0"), "arg", builder.tuple())),
+                builder.let("method_name", builder.call_method(builder.use("method"), "key", builder.tuple())),
+                builder.let("method_argument_type", builder.call_method(builder.use("method"), "arg", builder.tuple())),
                 builder.let(
                     "expected",
                     builder.if_else(
-                        is_equal(builder, xx(builder), builder.use("margt"), builder.lower(builder.use("void"))),
+                        is_equal(
+                            builder,
+                            xx(builder),
+                            builder.use("method_argument_type"),
+                            builder.lower(builder.use("void")),
+                        ),
                         function_type_of(
                             builder,
                             builder.lower(builder.use("lib")),
                             [builder.use("under")],
-                            builder.call_method(builder.use("m0"), "ret", builder.tuple()),
+                            builder.call_method(builder.use("method"), "ret", builder.tuple()),
                         ),
                         function_type_of(
                             builder,
                             builder.lower(builder.use("lib")),
-                            [builder.use("under"), builder.use("margt")],
-                            builder.call_method(builder.use("m0"), "ret", builder.tuple()),
+                            [builder.use("under"), builder.use("method_argument_type")],
+                            builder.call_method(builder.use("method"), "ret", builder.tuple()),
                         ),
                     ),
                 ),
                 builder.let(
-                    "fcv",
+                    "function_code_value",
                     tm.unwrap_or(
-                        builder, builder.call_method(builder.use("mfields"), "get", builder.use("mname")), part.fail
+                        builder,
+                        builder.call_method(builder.use("method_fields"), "get", builder.use("method_name")),
+                        part.fail,
                     ),
                 ),
-                *tm.const_argument(builder, "iface.impl", builder.use("fcv"), "wrapper", "fw", "method", part.fail),
-                builder.let("key", function_key(builder.use("fw"))),
+                *tm.const_argument(
+                    builder,
+                    "iface.impl",
+                    builder.use("function_code_value"),
+                    "wrapper",
+                    "function_wrapper",
+                    "method",
+                    part.fail,
+                ),
+                builder.let("key", function_key(builder.use("function_wrapper"))),
                 check_function(
                     builder.use("key"),
                     builder.use("expected"),
-                    builder.concatenate(builder.string("method "), tm.key_string(builder, builder.use("mname"))),
+                    builder.concatenate(builder.string("method "), tm.key_string(builder, builder.use("method_name"))),
                     part.fail,
                 ),
                 builder.push(builder.use("keys"), builder.use("key")),
@@ -810,19 +864,21 @@ def _implement(builder, statements):
     )
     parts.append(
         builder.let(
-            "dkey",
+            "destroy_key",
             builder.call(
                 builder.lower(builder.field(builder.use("lib"), "dep_key")),
-                builder.record(entry("dep", builder.use("ddep"))),
+                builder.record(entry("dep", builder.use("destroy_dependency"))),
             ),
         )
     )
-    parts.append(builder.push(builder.use("keys"), builder.use("dkey")))
-    parts.append(builder.let("vt", vtable(builder, "vtable", builder.use("pv"), builder.use("keys"))))
+    parts.append(builder.push(builder.use("keys"), builder.use("destroy_key")))
+    parts.append(builder.let("vtable", vtable(builder, "vtable", builder.use("pv"), builder.use("keys"))))
     parts.append(
         builder.let(
-            "upcast_t",
-            function_type_of(builder, builder.lower(builder.use("lib")), [builder.use("selft")], builder.use("ifacet")),
+            "upcast_type",
+            function_type_of(
+                builder, builder.lower(builder.use("lib")), [builder.use("self_type")], builder.use("interface_type")
+            ),
         )
     )
 
@@ -842,7 +898,7 @@ def _implement(builder, statements):
                                         ),
                                         builder.module_builder.as_(
                                             builder.call(
-                                                lower_times(builder, builder.use("vt"), BODY_HOST), builder.tuple()
+                                                lower_times(builder, builder.use("vtable"), BODY_HOST), builder.tuple()
                                             ),
                                             lower_times(builder, builder.use("pvt"), BODY_MODULE),
                                         ),
@@ -859,8 +915,8 @@ def _implement(builder, statements):
             builder.module_builder.types_expr(),
         )
 
-    # upcast(u): `u` a `self` value, taken by move when it drops (its ownership passes to the interface value: the
-    # parameter's binding gives up its under, the object the vtable's destroy drops), else read as it is
+    # upcast(object): `object` a `self` value, taken by move when it drops (its ownership passes to the interface value:
+    # the parameter's binding gives up its under, the object the vtable's destroy drops), else read as it is
     parts.append(
         builder.let(
             "upcast",
@@ -868,17 +924,17 @@ def _implement(builder, statements):
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
                     entry("name", builder.string("upcast")),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("u"))),
-                    entry("ty", builder.use("upcast_t")),
+                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("object"))),
+                    entry("ty", builder.use("upcast_type")),
                     entry(
                         "body",
                         builder.if_else(
                             builder.use("plain"),
-                            upcast_body(builder.use("u")),
+                            upcast_body(builder.use("object")),
                             upcast_body(
                                 tm.sys_forget(
                                     builder,
-                                    builder.use("u"),
+                                    builder.use("object"),
                                     lower_times(
                                         builder, builder.field(builder.use("destructor"), "forget_key"), BODY_MODULE
                                     ),
@@ -941,11 +997,11 @@ def module(builder):
             ),
         )
     )
-    statements.append(builder.let("ptr_bytes", tm.pointer_bytes(builder)))
+    statements.append(builder.let("pointer_bytes", tm.pointer_bytes(builder)))
     define_object(
         builder,
         statements,
-        "imeth",
+        "interface_method",
         "interface method",
         builder.record(
             entry("key", builder.module_builder.types_constkey()),
@@ -960,7 +1016,7 @@ def module(builder):
         ("ret", eval_type(builder)),
         ("self", _method_self_type(builder)),
     ]:
-        accessor(builder, statements, "imeth", field_name, field_type)
+        accessor(builder, statements, "interface_method", field_name, field_type)
     _interface_type(builder, statements)
     _declare(builder, statements)
     _implement(builder, statements)

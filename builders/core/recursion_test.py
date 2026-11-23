@@ -8,7 +8,7 @@ from ..target_mb import library_function_implementation
 
 def module(builder):
     app = AppTest(builder)
-    app.fn_type("i32_fn_t", ["t_i32"], "t_i32")
+    app.fn_type("i32_function_type", ["t_i32"], "t_i32")
     app.lower()
     llvm = app.lib_v()
     lower_use = app.lo
@@ -20,8 +20,8 @@ def module(builder):
                     builder.field(llvm, "func_declare"),
                     builder.record(
                         builder.entry("name", builder.string(name)),
-                        builder.entry("params", builder.tuple(builder.string("n"))),
-                        builder.entry("ty", builder.use("i32_fn_t")),
+                        builder.entry("params", builder.tuple(builder.string("number"))),
+                        builder.entry("ty", builder.use("i32_function_type")),
                     ),
                 ),
             )
@@ -33,7 +33,7 @@ def module(builder):
     def implement(name, body):
         library_function_implementation(builder, app.top, llvm, name, body)
 
-    parameter = builder.use("n")
+    parameter = builder.use("number")
     implement(
         "fact",
         builder.if_else(

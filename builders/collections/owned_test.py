@@ -47,7 +47,7 @@ def module(builder, mode=APP):
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
-            "destroy_fn_t",
+            "destroy_function_type",
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
@@ -87,8 +87,8 @@ def module(builder, mode=APP):
                 builder.field(library, "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("destroy")),
-                    builder.entry("params", builder.tuple(builder.string("p"))),
-                    builder.entry("ty", builder.use("destroy_fn_t")),
+                    builder.entry("params", builder.tuple(builder.string("pointer"))),
+                    builder.entry("ty", builder.use("destroy_function_type")),
                     builder.entry(
                         "body",
                         builder.stage(
@@ -96,7 +96,7 @@ def module(builder, mode=APP):
                                 builder.module_builder.set(
                                     cell(), builder.module_builder.operator_add(cell(), builder.number(1))
                                 ),
-                                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("p")),
+                                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("pointer")),
                             )
                         ),
                     ),
@@ -111,7 +111,7 @@ def module(builder, mode=APP):
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -125,41 +125,44 @@ def module(builder, mode=APP):
         )
     )
     for member in ["type", "own", "ref"]:
-        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
+        top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
 
     # A function taking a block owned (destroyed when it returns) and yielding a fresh one, owned by the caller.
     top.append(
         builder.let(
-            "renew_fn_t",
+            "renew_function_type",
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("blk_type"))),
-                    builder.entry("ret", builder.use("blk_type")),
+                    builder.entry("params", builder.tuple(builder.use("block_type"))),
+                    builder.entry("ret", builder.use("block_type")),
                 ),
             ),
         )
     )
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(builder.let("map", builder.import_local("map", "map-llvm.atz")))
-    top.append(builder.let("blks", builder.call(builder.field(builder.use("vec"), "type"), builder.use("blk_type"))))
-    top.append(builder.let("blks_new", builder.field(builder.use("blks"), "new")))
+    top.append(
+        builder.let("blocks", builder.call(builder.field(builder.use("vec"), "type"), builder.use("block_type")))
+    )
+    top.append(builder.let("blocks_new", builder.field(builder.use("blocks"), "new")))
     top.append(
         builder.let(
-            "bmap",
+            "block_map",
             builder.call(
-                builder.field(builder.use("map"), "type"), builder.tuple(builder.use("t_i32"), builder.use("blk_type"))
+                builder.field(builder.use("map"), "type"),
+                builder.tuple(builder.use("t_i32"), builder.use("block_type")),
             ),
         )
     )
-    top.append(builder.let("bmap_new", builder.field(builder.use("bmap"), "new")))
+    top.append(builder.let("block_map_new", builder.field(builder.use("block_map"), "new")))
 
     def allocation():
         return builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16))
 
     def block():
         """A fresh owned block (an owned temporary)."""
-        return builder.module_builder.as_(allocation(), _lower_use(builder, "blk_own"))
+        return builder.module_builder.as_(allocation(), _lower_use(builder, "block_own"))
 
     top.append(
         builder.let(
@@ -169,7 +172,7 @@ def module(builder, mode=APP):
                 builder.record(
                     builder.entry("name", builder.string("renew")),
                     builder.entry("params", builder.tuple(builder.string("old"))),
-                    builder.entry("ty", builder.use("renew_fn_t")),
+                    builder.entry("ty", builder.use("renew_function_type")),
                     builder.entry("body", builder.stage(block())),
                 ),
             ),
@@ -184,46 +187,49 @@ def module(builder, mode=APP):
 
     body = builder.sequence(
         builder.sequence(
-            builder.let("v", builder.call(_lower_use(builder, "blks_new"), builder.tuple())),
-            method("v", "push", block()),
-            method("v", "push", block()),
-            method("v", "push", block()),
-            builder.sequence(builder.let("p", method("v", "pop", builder.tuple()))),
-            builder.module_builder.set(method("v", "at", builder.number(0)), block()),
+            builder.let("blocks_vec", builder.call(_lower_use(builder, "blocks_new"), builder.tuple())),
+            method("blocks_vec", "push", block()),
+            method("blocks_vec", "push", block()),
+            method("blocks_vec", "push", block()),
+            builder.sequence(builder.let("popped", method("blocks_vec", "pop", builder.tuple()))),
+            builder.module_builder.set(method("blocks_vec", "at", builder.number(0)), block()),
             # a shared borrow of an element, used (reborrowed), dropped with its block before the vec changes
             builder.sequence(
                 builder.let(
-                    "r",
-                    builder.module_builder.as_(method("v", "at", builder.number(1)), _lower_use(builder, "blk_ref")),
+                    "element_borrow",
+                    builder.module_builder.as_(
+                        method("blocks_vec", "at", builder.number(1)), _lower_use(builder, "block_ref")
+                    ),
                 ),
-                builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref")),
+                builder.module_builder.as_(builder.use("element_borrow"), _lower_use(builder, "block_ref")),
             ),
-            method("v", "clear", builder.tuple()),
-            method("v", "push", block()),
-            method("v", "push", block()),
-            builder.let("m", builder.call(_lower_use(builder, "bmap_new"), builder.tuple())),
-            method("m", "put", builder.number(1), block()),
-            method("m", "put", builder.number(1), block()),
-            builder.let("removed", method("m", "remove", builder.number(1))),
-            method("m", "put", builder.number(2), block()),
-            method("m", "put", builder.number(3), block()),
-            method("m", "clear", builder.tuple()),
-            method("m", "put", builder.number(4), block()),
+            method("blocks_vec", "clear", builder.tuple()),
+            method("blocks_vec", "push", block()),
+            method("blocks_vec", "push", block()),
+            builder.let("blocks_map", builder.call(_lower_use(builder, "block_map_new"), builder.tuple())),
+            method("blocks_map", "put", builder.number(1), block()),
+            method("blocks_map", "put", builder.number(1), block()),
+            builder.let("removed", method("blocks_map", "remove", builder.number(1))),
+            method("blocks_map", "put", builder.number(2), block()),
+            method("blocks_map", "put", builder.number(3), block()),
+            method("blocks_map", "clear", builder.tuple()),
+            method("blocks_map", "put", builder.number(4), block()),
             builder.let(
-                "w",
+                "yielded",
                 builder.module_builder.labeled(
-                    "lb",
+                    "yield_label",
                     builder.sequence(
-                        builder.let("t", block()),
-                        builder.module_builder.return_to("lb", method("t", "move", builder.tuple())),
+                        builder.let("temporary", block()),
+                        builder.module_builder.return_to("yield_label", method("temporary", "move", builder.tuple())),
                     ),
                 ),
             ),
             # an assignment whose right side moves the binding out first: the moved value drops with the block that
             # took it (1), nothing drops at the assignment, the new value drops with the binding (1)
-            builder.let("x", block()),
+            builder.let("renewed", block()),
             builder.module_builder.set(
-                builder.use("x"), builder.call(_lower_use(builder, "renew"), method("x", "move", builder.tuple()))
+                builder.use("renewed"),
+                builder.call(_lower_use(builder, "renew"), method("renewed", "move", builder.tuple())),
             ),
         ),
     )
@@ -233,31 +239,34 @@ def module(builder, mode=APP):
         held = (
             builder.sequence(
                 builder.let(
-                    "r",
-                    builder.module_builder.as_(method("v", "at", builder.number(0)), _lower_use(builder, "blk_ref")),
+                    "element_borrow",
+                    builder.module_builder.as_(
+                        method("blocks_vec", "at", builder.number(0)), _lower_use(builder, "block_ref")
+                    ),
                 ),
-                method("v", "push", block()),
-                builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref")),
+                method("blocks_vec", "push", block()),
+                builder.module_builder.as_(builder.use("element_borrow"), _lower_use(builder, "block_ref")),
             )
             if mode == ERROR_ALIAS
             else builder.tuple(
-                method("v", "at", builder.number(0)),
+                method("blocks_vec", "at", builder.number(0)),
                 builder.module_builder.labeled(
                     "grow",
                     builder.sequence(
-                        method("v", "push", block()), builder.module_builder.return_to("grow", builder.number(0))
+                        method("blocks_vec", "push", block()),
+                        builder.module_builder.return_to("grow", builder.number(0)),
                     ),
                 ),
             )
         )
         bad = builder.sequence(
-            builder.let("v", builder.call(_lower_use(builder, "blks_new"), builder.tuple())),
-            method("v", "push", block()),
+            builder.let("blocks_vec", builder.call(_lower_use(builder, "blocks_new"), builder.tuple())),
+            method("blocks_vec", "push", block()),
             held,
         )
         if mode == ERROR_RECEIVER:
             bad = builder.call(
-                builder.field(builder.call(_lower_use(builder, "blks_new"), builder.tuple()), "push"), block()
+                builder.field(builder.call(_lower_use(builder, "blocks_new"), builder.tuple()), "push"), block()
             )
         top.append(
             builder.let(

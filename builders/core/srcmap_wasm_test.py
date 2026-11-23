@@ -159,17 +159,17 @@ def reference_rows(data, sections):
         _, i = entries(i)
         files, i = entries(i)
         i = program_start
-        state = {"addr": 0, "file": 1, "line": 1}
+        state = {"address": 0, "file": 1, "line": 1}
 
         def emit(end):
-            rows.append((state["addr"], files[state["file"]], state["line"], end))
+            rows.append((state["address"], files[state["file"]], state["line"], end))
 
         while i < unit_end:
             opcode = data[i]
             i += 1
             if opcode >= opcode_base:
                 adjusted = opcode - opcode_base
-                state["addr"] += (adjusted // line_range) * minimum_instruction_length
+                state["address"] += (adjusted // line_range) * minimum_instruction_length
                 state["line"] += line_base + adjusted % line_range
                 emit(False)
             elif opcode == 0:
@@ -178,24 +178,24 @@ def reference_rows(data, sections):
                 extended_opcode = data[i]
                 if extended_opcode == 1:
                     emit(True)
-                    state.update(addr=0, file=1, line=1)
+                    state.update(address=0, file=1, line=1)
                 elif extended_opcode == 2:
-                    state["addr"] = _read_u32(data, i + 1)[0]
+                    state["address"] = _read_u32(data, i + 1)[0]
                 i = extended_end
             elif opcode == 1:
                 emit(False)
             elif opcode == 2:
                 value, i = _read_uleb(data, i)
-                state["addr"] += value * minimum_instruction_length
+                state["address"] += value * minimum_instruction_length
             elif opcode == 3:
                 value, i = _read_sleb(data, i)
                 state["line"] += value
             elif opcode == 4:
                 state["file"], i = _read_uleb(data, i)
             elif opcode == 8:
-                state["addr"] += ((255 - opcode_base) // line_range) * minimum_instruction_length
+                state["address"] += ((255 - opcode_base) // line_range) * minimum_instruction_length
             elif opcode == 9:
-                state["addr"] += data[i] | data[i + 1] << 8
+                state["address"] += data[i] | data[i + 1] << 8
                 i += 2
             else:
                 for _ in range(standard_lengths[opcode - 1]):
@@ -416,38 +416,41 @@ def module(builder):
     def check_bytes(what, got, want):
         """`got` (a byte list) equal to the byte list `want`."""
         return builder.sequence(
-            builder.let("__g", got),
-            builder.let("__w", want),
+            builder.let("__got", got),
+            builder.let("__want", want),
             check(
                 what + " length",
-                builder.to_string(builder.field(builder.use("__g"), "len")),
-                builder.to_string(builder.field(builder.use("__w"), "len")),
+                builder.to_string(builder.field(builder.use("__got"), "len")),
+                builder.to_string(builder.field(builder.use("__want"), "len")),
             ),
-            builder.let("__i", builder.record(entry("v", builder.int_of(0)))),
+            builder.let("__index", builder.record(entry("value", builder.int_of(0)))),
             builder.foreach(
-                builder.use("__w"),
-                "__b",
+                builder.use("__want"),
+                "__byte",
                 builder.sequence(
                     builder.let(
-                        "__x", builder.call_method(builder.use("__g"), "get", builder.field(builder.use("__i"), "v"))
+                        "__got_byte",
+                        builder.call_method(
+                            builder.use("__got"), "get", builder.field(builder.use("__index"), "value")
+                        ),
                     ),
                     builder.if_only(
                         builder.not_(
                             builder.equal(
-                                module_builder.as_(builder.use("__x"), int_type),
-                                module_builder.as_(builder.use("__b"), int_type),
+                                module_builder.as_(builder.use("__got_byte"), int_type),
+                                module_builder.as_(builder.use("__byte"), int_type),
                             )
                         ),
                         module_builder.panic(
                             builder.concatenate(
                                 builder.string("srcmap-wasm-test: " + what + " differs at "),
-                                builder.to_string(builder.field(builder.use("__i"), "v")),
+                                builder.to_string(builder.field(builder.use("__index"), "value")),
                             )
                         ),
                     ),
                     module_builder.set(
-                        builder.field(builder.use("__i"), "v"),
-                        module_builder.operator_add(builder.field(builder.use("__i"), "v"), builder.int_of(1)),
+                        builder.field(builder.use("__index"), "value"),
+                        module_builder.operator_add(builder.field(builder.use("__index"), "value"), builder.int_of(1)),
                     ),
                 ),
             ),
@@ -455,20 +458,23 @@ def module(builder):
 
     def render_sections(sections):
         return [
-            builder.let("__rs", builder.list_new(module_builder.types_string())),
+            builder.let("__rendered_sections", builder.list_new(module_builder.types_string())),
             builder.foreach(
                 sections,
-                "s",
+                "section",
                 builder.push(
-                    builder.use("__rs"),
+                    builder.use("__rendered_sections"),
                     builder.concatenate(
-                        builder.to_string(builder.field(builder.use("s"), "id")),
+                        builder.to_string(builder.field(builder.use("section"), "id")),
                         builder.string(","),
-                        builder.field(builder.use("s"), "name"),
+                        builder.field(builder.use("section"), "name"),
                         *[
                             part
                             for field in ["start", "payload", "content", "end"]
-                            for part in (builder.string(","), builder.to_string(builder.field(builder.use("s"), field)))
+                            for part in (
+                                builder.string(","),
+                                builder.to_string(builder.field(builder.use("section"), field)),
+                            )
                         ],
                     ),
                 ),
@@ -477,21 +483,21 @@ def module(builder):
 
     def render_rows(rows):
         return [
-            builder.let("__rr", builder.list_new(module_builder.types_string())),
+            builder.let("__rendered_rows", builder.list_new(module_builder.types_string())),
             builder.foreach(
                 rows,
-                "r",
+                "row",
                 builder.push(
-                    builder.use("__rr"),
+                    builder.use("__rendered_rows"),
                     builder.concatenate(
-                        builder.to_string(builder.field(builder.use("r"), "address")),
+                        builder.to_string(builder.field(builder.use("row"), "address")),
                         builder.string(","),
-                        builder.field(builder.use("r"), "file"),
+                        builder.field(builder.use("row"), "file"),
                         builder.string(","),
-                        builder.to_string(builder.field(builder.use("r"), "line")),
+                        builder.to_string(builder.field(builder.use("row"), "line")),
                         builder.string(","),
                         builder.if_else(
-                            builder.field(builder.use("r"), "end"),
+                            builder.field(builder.use("row"), "end"),
                             builder.string_constant("e"),
                             builder.string_constant("-"),
                         ),
@@ -501,7 +507,7 @@ def module(builder):
         ]
 
     def exported(name):
-        return builder.field(builder.use("sw"), name)
+        return builder.field(builder.use("srcmap_wasm"), name)
 
     synthetic_bytes = synthetic()
     synthetic_sections = reference_sections(synthetic_bytes)
@@ -513,16 +519,23 @@ def module(builder):
     assert len(synthetic_rows) == 13 and len({row[0] for row in synthetic_rows}) < len(synthetic_rows)
 
     top = [
-        builder.let("sw", builder.import_local("srcmap_wasm", srcmap_wasm.FILE)),
-        builder.let("syn", _byte_list(builder, synthetic_bytes)),
-        builder.let("secs", builder.call(exported("sections"), builder.use("syn"))),
-        *render_sections(builder.use("secs")),
-        check("sections", builder.join(builder.use("__rs"), ";"), builder.string(_render_sections(synthetic_sections))),
+        builder.let("srcmap_wasm", builder.import_local("srcmap_wasm", srcmap_wasm.FILE)),
+        builder.let("synthetic", _byte_list(builder, synthetic_bytes)),
+        builder.let("sections", builder.call(exported("sections"), builder.use("synthetic"))),
+        *render_sections(builder.use("sections")),
+        check(
+            "sections",
+            builder.join(builder.use("__rendered_sections"), ";"),
+            builder.string(_render_sections(synthetic_sections)),
+        ),
         builder.let(
-            "rows", builder.call(exported("line_rows"), builder.tuple(builder.use("syn"), builder.use("secs")))
+            "rows",
+            builder.call(exported("line_rows"), builder.tuple(builder.use("synthetic"), builder.use("sections"))),
         ),
         *render_rows(builder.use("rows")),
-        check("line_rows", builder.join(builder.use("__rr"), ";"), builder.string(_render_rows(synthetic_rows))),
+        check(
+            "line_rows", builder.join(builder.use("__rendered_rows"), ";"), builder.string(_render_rows(synthetic_rows))
+        ),
         check(
             "mappings",
             builder.call(
@@ -534,7 +547,7 @@ def module(builder):
         check_bytes(
             "strip",
             builder.call(
-                exported("strip"), builder.tuple(builder.use("syn"), builder.use("secs"), builder.string(URL))
+                exported("strip"), builder.tuple(builder.use("synthetic"), builder.use("sections"), builder.string(URL))
             ),
             _byte_list(builder, reference_strip(synthetic_bytes, synthetic_sections, URL)),
         ),
@@ -544,7 +557,7 @@ def module(builder):
                 exported("build"),
                 builder.module_builder.as_(
                     builder.record(
-                        entry("wasm", builder.use("syn")),
+                        entry("wasm", builder.use("synthetic")),
                         entry("source", builder.string(SOURCE)),
                         entry("url", builder.string(URL)),
                     ),

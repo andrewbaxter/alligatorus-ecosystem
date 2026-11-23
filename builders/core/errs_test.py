@@ -4,7 +4,9 @@ check panics, failing the build).
 - `add` gathers the errors of failures only: two failures and a success leave two errors in the collector; a
   result with several errors adds all of them; results kept in a list add the same way.
 
-The err module throws, from its top level, a collector holding a failure, which must fail the build."""
+The error-throwing module (errs-test-err-throw.atz) throws, from its top level, a collector holding a failure, which
+must fail the build.
+"""
 
 ERROR_THROW = "err_throw"
 
@@ -31,11 +33,11 @@ def _expect_length(builder, collector, count):
 def module(builder, mode=None):
     top = [
         builder.let("errs", builder.import_local("errs", "errs.atz")),
-        builder.let("l", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.number(0)))),
+        builder.let("location", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.number(0)))),
     ]
 
     def error(message):
-        return builder.eresult_error(_box(builder), builder.use("l"), builder.string(message))
+        return builder.eresult_error(_box(builder), builder.use("location"), builder.string(message))
 
     def ok(value):
         return builder.eresult_ok(
@@ -48,38 +50,40 @@ def module(builder, mode=None):
     if mode == ERROR_THROW:
         # Module-level code throws the collected errors: its top level declares them.
         top += [
-            builder.let("c", _collector(builder)),
-            _add(builder, "c", error("seven")),
+            builder.let("collector", _collector(builder)),
+            _add(builder, "collector", error("seven")),
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("c"), "len"), builder.int_of(0))),
-                builder.module_builder.throw_(builder.use("c")),
+                builder.not_(builder.equal(builder.field(builder.use("collector"), "len"), builder.int_of(0))),
+                builder.module_builder.throw_(builder.use("collector")),
             ),
         ]
         return top
     assert mode is None, mode
     top += [
-        builder.let("c1", _collector(builder)),
-        _add(builder, "c1", error("one")),
-        _add(builder, "c1", ok(3)),
-        _add(builder, "c1", error("two")),
-        _expect_length(builder, "c1", 2),
-        builder.let("c2", _collector(builder)),
+        builder.let("collector_1", _collector(builder)),
+        _add(builder, "collector_1", error("one")),
+        _add(builder, "collector_1", ok(3)),
+        _add(builder, "collector_1", error("two")),
+        _expect_length(builder, "collector_1", 2),
+        builder.let("collector_2", _collector(builder)),
         builder.let("many", builder.list_new(builder.module_builder.builtin("types", "expr_err"))),
         *[
             builder.match_eresult(
                 error(message),
-                "__x",
+                "__errors",
                 builder.sequence(),
-                builder.foreach(builder.use("__x"), "__e", builder.push(builder.use("many"), builder.use("__e"))),
+                builder.foreach(
+                    builder.use("__errors"), "__error", builder.push(builder.use("many"), builder.use("__error"))
+                ),
             )
             for message in ("three", "four")
         ],
-        _add(builder, "c2", builder.eresult_errors(_box(builder), builder.use("many"))),
+        _add(builder, "collector_2", builder.eresult_errors(_box(builder), builder.use("many"))),
         builder.let(
-            "rs",
+            "results",
             builder.list_new(builder.call(builder.module_builder.types_eresult(), _box(builder)), error("five"), ok(1)),
         ),
-        builder.foreach(builder.use("rs"), "r", _add(builder, "c2", builder.use("r"))),
-        _expect_length(builder, "c2", 3),
+        builder.foreach(builder.use("results"), "result", _add(builder, "collector_2", builder.use("result"))),
+        _expect_length(builder, "collector_2", 3),
     ]
     return top

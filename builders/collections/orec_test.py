@@ -1,13 +1,13 @@
 """orec-test.atz (an llvm app): composites, containers and functions over values that drop
-(destructor.atz blocks over `ptr(void)`, a record `{a: block, n: i32}` holding one, a record holding two, a union
-over the record, a declared record, a vec and an option of records, an owned type over the record), each step
+(destructor.atz blocks over `ptr(void)`, a record `{block: block, number: i32}` holding one, a record holding two, a
+union over the record, a declared record, a vec and an option of records, an owned type over the record), each step
 bound in a sequence of its own and checked against the destroy count it must leave: the exit status is 0, else the
 number of the first step whose count was wrong (100 + the number for a count checked inside the step). The steps:
 
 - records: a bound record drops its field; the field read as a borrow; assigned (the old block drops at once);
   bound out of the record (moved); the record bound to another, passed by value, read from a temporary;
-- the owned type over the record (`orec`): the same, plus `move()`, the field assigned, the value passed to an owned
-  parameter; an owned type over a record with no owned field bound to another (nothing drops);
+- the owned type over the record (`owned_row`): the same, plus `move()`, the field assigned, the value passed to an
+owned   parameter; an owned type over a record with no owned field bound to another (nothing drops);
 - owned bindings: bound to another, passed to an owned parameter; an owned block borrowed whole twice; an owned
   record borrowed whole, read through the borrow (a field, a field borrowed, a field bound: a borrow), the record
   read after, passed to a function taking its borrow (a field read, a field borrowed there) directly and as a
@@ -198,7 +198,7 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "destroy_fn_t",
+            "destroy_function_type",
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
@@ -239,19 +239,19 @@ def module(builder, mode=APP):
     top.append(
         function_dependency(
             "destroy",
-            ["p"],
+            ["pointer"],
             ["t_pv"],
             "t_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("p")),
+                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("pointer")),
             ),
         )
     )
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -265,42 +265,48 @@ def module(builder, mode=APP):
         )
     )
     for member in ["type", "own", "ref", "mut"]:
-        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
-    fields = builder.record(builder.entry("a", builder.use("blk_type")), builder.entry("n", builder.use("t_i32")))
-    top.append(builder.let("rec_t", builder.call(builder.field(library, "record"), fields)))
+        top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
+    fields = builder.record(
+        builder.entry("block", builder.use("block_type")), builder.entry("number", builder.use("t_i32"))
+    )
+    top.append(builder.let("row_type", builder.call(builder.field(library, "record"), fields)))
     top.append(
         builder.let(
-            "rec2_t",
+            "two_block_row_type",
             builder.call(
                 builder.field(library, "record"),
                 builder.record(
-                    builder.entry("a", builder.use("blk_type")),
-                    builder.entry("b", builder.use("blk_type")),
-                    builder.entry("n", builder.use("t_i32")),
+                    builder.entry("block", builder.use("block_type")),
+                    builder.entry("extra_block", builder.use("block_type")),
+                    builder.entry("number", builder.use("t_i32")),
                 ),
             ),
         )
     )
     top.append(
-        builder.let("decl_t", builder.call(builder.field(library, "record_declare"), builder.string("orec_row")))
+        builder.let(
+            "declared_row_type", builder.call(builder.field(library, "record_declare"), builder.string("declared_row"))
+        )
     )
     top.append(
         builder.call(
             builder.field(library, "record_impl"),
-            builder.record(builder.entry("rec", builder.use("decl_t")), builder.entry("fields", fields)),
+            builder.record(builder.entry("rec", builder.use("declared_row_type")), builder.entry("fields", fields)),
         )
     )
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    top.append(builder.let("rows", builder.call(builder.field(builder.use("vec"), "type"), builder.use("rec_t"))))
+    top.append(builder.let("rows", builder.call(builder.field(builder.use("vec"), "type"), builder.use("row_type"))))
     top.append(builder.let("rows_new", builder.field(builder.use("rows"), "new")))
     top.append(builder.let("rows_ref", builder.field(builder.use("rows"), "ref")))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    top.append(builder.let("orow", builder.call(builder.field(builder.use("option"), "type"), builder.use("rec_t"))))
-    top.append(builder.let("orow_some", builder.field(builder.use("orow"), "some")))
+    top.append(
+        builder.let("row_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("row_type")))
+    )
+    top.append(builder.let("row_option_some", builder.field(builder.use("row_option"), "some")))
     top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
     top.append(
         builder.let(
-            "ud",
+            "row_union_declaration",
             builder.call(
                 builder.field(builder.use("union"), "declare"),
                 builder.tuple(builder.string("row"), builder.string("none")),
@@ -309,15 +315,15 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "ui",
+            "row_union",
             builder.call(
                 builder.field(builder.use("union"), "impl"),
                 builder.record(
-                    builder.entry("union", builder.field(builder.use("ud"), "raw")),
+                    builder.entry("union", builder.field(builder.use("row_union_declaration"), "raw")),
                     builder.entry(
                         "payloads",
                         builder.record(
-                            builder.entry("row", builder.use("rec_t")), builder.entry("none", builder.use("t_i32"))
+                            builder.entry("row", builder.use("row_type")), builder.entry("none", builder.use("t_i32"))
                         ),
                     ),
                 ),
@@ -326,50 +332,62 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "u_row", builder.call(builder.field(builder.field(builder.use("ui"), "make"), "get"), builder.string("row"))
+            "row_union_row",
+            builder.call(builder.field(builder.field(builder.use("row_union"), "make"), "get"), builder.string("row")),
         )
     )
-    top.append(builder.let("u_t", builder.field(builder.use("ui"), "type")))
+    top.append(builder.let("row_union_type", builder.field(builder.use("row_union"), "type")))
     # the union's whole borrow (lifetimes.atz's `ref` over it: it reads as its tuple) and a vec of unions
-    top.append(builder.let("u_ref", builder.field(builder.use("ui"), "ref")))
-    top.append(builder.let("u_mut", builder.field(builder.use("ui"), "mut")))
-    top.append(builder.let("urows", builder.call(builder.field(builder.use("vec"), "type"), builder.use("u_t"))))
-    top.append(builder.let("urows_new", builder.field(builder.use("urows"), "new")))
-    top.append(builder.let("urows_ref", builder.field(builder.use("urows"), "ref")))
-    top.append(builder.let("urows_mut", builder.field(builder.use("urows"), "mut")))
-    top.append(builder.let("urows_t", builder.field(builder.use("urows"), "type")))
+    top.append(builder.let("row_union_ref", builder.field(builder.use("row_union"), "ref")))
+    top.append(builder.let("row_union_mut", builder.field(builder.use("row_union"), "mut")))
+    top.append(
+        builder.let(
+            "union_rows", builder.call(builder.field(builder.use("vec"), "type"), builder.use("row_union_type"))
+        )
+    )
+    top.append(builder.let("union_rows_new", builder.field(builder.use("union_rows"), "new")))
+    top.append(builder.let("union_rows_ref", builder.field(builder.use("union_rows"), "ref")))
+    top.append(builder.let("union_rows_mut", builder.field(builder.use("union_rows"), "mut")))
+    top.append(builder.let("union_rows_type", builder.field(builder.use("union_rows"), "type")))
     # a record holding the union (its field matched in place) and a vec of such records
     top.append(
         builder.let(
-            "urec_t",
+            "union_record_type",
             builder.call(
                 builder.field(library, "record"),
-                builder.record(builder.entry("u", builder.use("u_t")), builder.entry("n", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("union", builder.use("row_union_type")), builder.entry("number", builder.use("t_i32"))
+                ),
             ),
         )
     )
-    top.append(builder.let("urecs", builder.call(builder.field(builder.use("vec"), "type"), builder.use("urec_t"))))
-    top.append(builder.let("urecs_new", builder.field(builder.use("urecs"), "new")))
     top.append(
         builder.let(
-            "ud2",
+            "union_records", builder.call(builder.field(builder.use("vec"), "type"), builder.use("union_record_type"))
+        )
+    )
+    top.append(builder.let("union_records_new", builder.field(builder.use("union_records"), "new")))
+    top.append(
+        builder.let(
+            "block_union_declaration",
             builder.call(
-                builder.field(builder.use("union"), "declare"), builder.tuple(builder.string("b"), builder.string("n"))
+                builder.field(builder.use("union"), "declare"),
+                builder.tuple(builder.string("extra_block"), builder.string("number")),
             ),
         )
     )
     top.append(
         builder.let(
-            "ui2",
+            "block_union",
             builder.call(
                 builder.field(builder.use("union"), "impl"),
                 builder.record(
-                    builder.entry("union", builder.field(builder.use("ud2"), "raw")),
+                    builder.entry("union", builder.field(builder.use("block_union_declaration"), "raw")),
                     builder.entry(
                         "payloads",
                         builder.record(
-                            builder.entry("b", builder.use("blk_type")),
-                            builder.entry("n", builder.field(library, "unit")),
+                            builder.entry("extra_block", builder.use("block_type")),
+                            builder.entry("number", builder.field(library, "unit")),
                         ),
                     ),
                 ),
@@ -378,30 +396,33 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "u_b", builder.call(builder.field(builder.field(builder.use("ui2"), "make"), "get"), builder.string("b"))
+            "block_union_block",
+            builder.call(
+                builder.field(builder.field(builder.use("block_union"), "make"), "get"), builder.string("extra_block")
+            ),
         )
     )
     # a union holding the union over the record (nested owned unions), and its whole borrow
     top.append(
         builder.let(
-            "ud4",
+            "nested_union_declaration",
             builder.call(
                 builder.field(builder.use("union"), "declare"),
-                builder.tuple(builder.string("u"), builder.string("none")),
+                builder.tuple(builder.string("union"), builder.string("none")),
             ),
         )
     )
     top.append(
         builder.let(
-            "ui4",
+            "nested_union",
             builder.call(
                 builder.field(builder.use("union"), "impl"),
                 builder.record(
-                    builder.entry("union", builder.field(builder.use("ud4"), "raw")),
+                    builder.entry("union", builder.field(builder.use("nested_union_declaration"), "raw")),
                     builder.entry(
                         "payloads",
                         builder.record(
-                            builder.entry("u", builder.use("u_t")),
+                            builder.entry("union", builder.use("row_union_type")),
                             builder.entry("none", builder.field(library, "unit")),
                         ),
                     ),
@@ -411,45 +432,52 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "u_u", builder.call(builder.field(builder.field(builder.use("ui4"), "make"), "get"), builder.string("u"))
+            "nested_union_union",
+            builder.call(
+                builder.field(builder.field(builder.use("nested_union"), "make"), "get"), builder.string("union")
+            ),
         )
     )
-    top.append(builder.let("uu_ref", builder.field(builder.use("ui4"), "ref")))
+    top.append(builder.let("nested_union_ref", builder.field(builder.use("nested_union"), "ref")))
     # a record holding an option of an owned block, and a union over it
-    top.append(builder.let("oblk", builder.call(builder.field(builder.use("option"), "type"), builder.use("blk_type"))))
-    top.append(builder.let("oblk_some", builder.field(builder.use("oblk"), "some")))
     top.append(
         builder.let(
-            "ropt_t",
+            "block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("block_type"))
+        )
+    )
+    top.append(builder.let("block_option_some", builder.field(builder.use("block_option"), "some")))
+    top.append(
+        builder.let(
+            "option_row_type",
             builder.call(
                 builder.field(library, "record"),
                 builder.record(
-                    builder.entry("o", builder.field(builder.use("oblk"), "type")),
-                    builder.entry("n", builder.use("t_i32")),
+                    builder.entry("option", builder.field(builder.use("block_option"), "type")),
+                    builder.entry("number", builder.use("t_i32")),
                 ),
             ),
         )
     )
     top.append(
         builder.let(
-            "ud3",
+            "option_union_declaration",
             builder.call(
                 builder.field(builder.use("union"), "declare"),
-                builder.tuple(builder.string("ro"), builder.string("none")),
+                builder.tuple(builder.string("option_row"), builder.string("none")),
             ),
         )
     )
     top.append(
         builder.let(
-            "ui3",
+            "option_union",
             builder.call(
                 builder.field(builder.use("union"), "impl"),
                 builder.record(
-                    builder.entry("union", builder.field(builder.use("ud3"), "raw")),
+                    builder.entry("union", builder.field(builder.use("option_union_declaration"), "raw")),
                     builder.entry(
                         "payloads",
                         builder.record(
-                            builder.entry("ro", builder.use("ropt_t")),
+                            builder.entry("option_row", builder.use("option_row_type")),
                             builder.entry("none", builder.field(library, "unit")),
                         ),
                     ),
@@ -459,30 +487,33 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "u_ro", builder.call(builder.field(builder.field(builder.use("ui3"), "make"), "get"), builder.string("ro"))
+            "option_union_row",
+            builder.call(
+                builder.field(builder.field(builder.use("option_union"), "make"), "get"), builder.string("option_row")
+            ),
         )
     )
-    top.append(function_dependency("usink", ["q"], ["u_t"], "t_void", builder.sequence()))
-    top.append(function_dependency("uvsink", ["q"], ["urows_t"], "t_void", builder.sequence()))
-    top.append(function_dependency("sink", ["q"], ["rec_t"], "t_void", builder.sequence()))
-    top.append(function_dependency("rosink", ["q"], ["ropt_t"], "t_void", builder.sequence()))
+    top.append(function_dependency("union_sink", ["parameter"], ["row_union_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("union_rows_sink", ["parameter"], ["union_rows_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("sink", ["parameter"], ["row_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("option_row_sink", ["parameter"], ["option_row_type"], "t_void", builder.sequence()))
     top.append(
         function_dependency(
-            "take_a",
-            ["q"],
-            ["rec_t"],
+            "take_block",
+            ["parameter"],
+            ["row_type"],
             "t_void",
-            builder.sequence(builder.let("qa", builder.field(builder.use("q"), "a"))),
+            builder.sequence(builder.let("taken_block", builder.field(builder.use("parameter"), "block"))),
         )
     )
-    top.append(function_dependency("bsink", ["q"], ["blk_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("block_sink", ["parameter"], ["block_type"], "t_void", builder.sequence()))
     top.append(
         builder.let(
-            "orec",
+            "owned_row",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("rec_t")),
+                    builder.entry("under", builder.use("row_type")),
                     builder.entry(
                         "destroy", builder.stage(builder.call(builder.lower(builder.use("sink")), builder.use("self")))
                     ),
@@ -491,43 +522,50 @@ def module(builder, mode=APP):
         )
     )
     for member in ["type", "own", "ref", "mut"]:
-        top.append(builder.let("orec_" + member, builder.field(builder.use("orec"), member)))
-    top.append(function_dependency("sink2", ["q"], ["rec2_t"], "t_void", builder.sequence()))
+        top.append(builder.let("owned_row_" + member, builder.field(builder.use("owned_row"), member)))
+    top.append(
+        function_dependency("two_block_sink", ["parameter"], ["two_block_row_type"], "t_void", builder.sequence())
+    )
     top.append(
         builder.let(
-            "prec_t",
-            builder.call(builder.field(library, "record"), builder.record(builder.entry("n", builder.use("t_i32")))),
+            "plain_row_type",
+            builder.call(
+                builder.field(library, "record"), builder.record(builder.entry("number", builder.use("t_i32")))
+            ),
         )
     )
-    top.append(function_dependency("sink3", ["q"], ["prec_t"], "t_void", builder.sequence()))
+    top.append(function_dependency("plain_sink", ["parameter"], ["plain_row_type"], "t_void", builder.sequence()))
     top.append(
         builder.let(
-            "oprec",
+            "owned_plain_row",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("prec_t")),
+                    builder.entry("under", builder.use("plain_row_type")),
                     builder.entry(
-                        "destroy", builder.stage(builder.call(builder.lower(builder.use("sink3")), builder.use("self")))
+                        "destroy",
+                        builder.stage(builder.call(builder.lower(builder.use("plain_sink")), builder.use("self"))),
                     ),
                 ),
             ),
         )
     )
     for member in ["type", "own"]:
-        top.append(builder.let("oprec_" + member, builder.field(builder.use("oprec"), member)))
-    top.append(function_dependency("osink", ["q"], ["orec_type"], "t_void", builder.sequence()))
+        top.append(builder.let("owned_plain_row_" + member, builder.field(builder.use("owned_plain_row"), member)))
+    top.append(function_dependency("owned_sink", ["parameter"], ["owned_row_type"], "t_void", builder.sequence()))
     top.append(
         function_dependency(
-            "osinkr",
-            ["q"],
-            ["orec_ref"],
+            "owned_borrow_sink",
+            ["parameter"],
+            ["owned_row_ref"],
             "t_void",
             builder.sequence(
-                builder.let("qn", builder.field(builder.use("q"), "n")),
+                builder.let("read_number", builder.field(builder.use("parameter"), "number")),
                 builder.let(
-                    "qa",
-                    builder.module_builder.as_(builder.field(builder.use("q"), "a"), _lower_use(builder, "blk_ref")),
+                    "taken_block",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("parameter"), "block"), _lower_use(builder, "block_ref")
+                    ),
                 ),
             ),
         )
@@ -536,15 +574,15 @@ def module(builder, mode=APP):
         # a field taken as owned through a borrowed record parameter
         top.append(
             function_dependency(
-                "pmv",
-                ["q"],
-                ["orec_ref"],
+                "parameter_move",
+                ["parameter"],
+                ["owned_row_ref"],
                 "t_void",
                 builder.sequence(
                     builder.let(
-                        "x",
+                        "owner",
                         builder.module_builder.as_(
-                            builder.field(builder.use("q"), "a"), _lower_use(builder, "blk_type")
+                            builder.field(builder.use("parameter"), "block"), _lower_use(builder, "block_type")
                         ),
                     )
                 ),
@@ -554,14 +592,14 @@ def module(builder, mode=APP):
     def block():
         return builder.module_builder.as_(
             builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16)),
-            _lower_use(builder, "blk_own"),
+            _lower_use(builder, "block_own"),
         )
 
-    def row(type_name="rec_t"):
+    def row(type_name="row_type"):
         return builder.module_builder.as_(
             builder.record(
-                builder.entry("a", block()),
-                builder.entry("n", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+                builder.entry("block", block()),
+                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
             ),
             _lower_use(builder, type_name),
         )
@@ -569,104 +607,134 @@ def module(builder, mode=APP):
     def row2():
         return builder.module_builder.as_(
             builder.record(
-                builder.entry("a", block()),
-                builder.entry("n", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
-                builder.entry("b", block()),
+                builder.entry("block", block()),
+                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+                builder.entry("extra_block", block()),
             ),
-            _lower_use(builder, "rec2_t"),
+            _lower_use(builder, "two_block_row_type"),
         )
 
-    # a function returning its own owned local: the return moves it out (`mkb`); one returning a record (`mkr`)
+    # a function returning its own owned local: the return moves it out (`make_block`); one returning a record
+    # (`make_row`)
     top.append(
         function_dependency(
-            "mkb", [], [], "blk_type", builder.sequence(builder.let("b", block()), builder.return_(builder.use("b")))
+            "make_block",
+            [],
+            [],
+            "block_type",
+            builder.sequence(builder.let("borrow", block()), builder.return_(builder.use("borrow"))),
         )
     )
     top.append(
         function_dependency(
-            "mkr", [], [], "rec_t", builder.sequence(builder.let("r", row()), builder.return_(builder.use("r")))
+            "make_row",
+            [],
+            [],
+            "row_type",
+            builder.sequence(builder.let("row_value", row()), builder.return_(builder.use("row_value"))),
         )
     )
     # lifetime functions (lifetimes.atz)
-    top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
-        builder.let("ropt_ref", builder.call(builder.field(builder.use("lt"), "ref_type"), builder.use("ropt_t")))
+        builder.let(
+            "option_row_ref",
+            builder.call(builder.field(builder.use("lifetimes"), "ref_type"), builder.use("option_row_type")),
+        )
     )
     top.append(
-        builder.let("urec_ref", builder.call(builder.field(builder.use("lt"), "ref_type"), builder.use("urec_t")))
+        builder.let(
+            "union_record_ref",
+            builder.call(builder.field(builder.use("lifetimes"), "ref_type"), builder.use("union_record_type")),
+        )
     )
     # a borrow type over the plain record holding an owned option field
 
     def lifetime_function(name, parameters, types, result, body):
         """A lifetime function `name`: each borrow parameter an input at its own level, the result the output."""
-        top.extend(lifetime_func_deps(builder, library, builder.use("lt"), name, parameters, types, result, body))
+        top.extend(
+            lifetime_func_deps(builder, library, builder.use("lifetimes"), name, parameters, types, result, body)
+        )
 
-    # `idf(b: mut blk) -> mut blk` returns its parameter; `nestf` returns a call's result over its parameter (Rust's
-    # `fn nestf<'a>(b: &'a mut B) -> &'a mut B { idf(b) }`); `twof` returns either of two inputs
-    lifetime_function("idf", ["b"], ["blk_mut"], "blk_mut", builder.sequence(builder.return_(builder.use("b"))))
+    # `identity(borrow: mut block) -> mut block` returns its parameter; `nested` returns a call's result over its
+    # parameter (Rust's `fn nested<'a>(b: &'a mut B) -> &'a mut B { identity(b) }`); `either` returns either of two
+    # inputs
     lifetime_function(
-        "nestf",
-        ["b"],
-        ["blk_mut"],
-        "blk_mut",
-        builder.sequence(builder.return_(builder.call(_lower_use(builder, "idf"), builder.use("b")))),
+        "identity", ["borrow"], ["block_mut"], "block_mut", builder.sequence(builder.return_(builder.use("borrow")))
     )
     lifetime_function(
-        "twof",
-        ["b", "c"],
-        ["blk_mut", "blk_mut"],
-        "blk_mut",
+        "nested",
+        ["borrow"],
+        ["block_mut"],
+        "block_mut",
+        builder.sequence(builder.return_(builder.call(_lower_use(builder, "identity"), builder.use("borrow")))),
+    )
+    lifetime_function(
+        "either",
+        ["borrow", "second"],
+        ["block_mut", "block_mut"],
+        "block_mut",
         builder.sequence(
             builder.return_(
-                builder.if_else(builder.equal(cell(), builder.number(0)), builder.use("b"), builder.use("c"))
+                builder.if_else(builder.equal(cell(), builder.number(0)), builder.use("borrow"), builder.use("second"))
             )
         ),
     )
     if error_step == "lfbad":
         # a local's borrow returned
         lifetime_function(
-            "badf",
-            ["b"],
-            ["blk_mut"],
-            "blk_mut",
+            "bad_local",
+            ["borrow"],
+            ["block_mut"],
+            "block_mut",
             builder.sequence(
-                builder.let("y", block()),
-                builder.return_(builder.module_builder.as_(builder.use("y"), _lower_use(builder, "blk_mut"))),
+                builder.let("other_owner", block()),
+                builder.return_(
+                    builder.module_builder.as_(builder.use("other_owner"), _lower_use(builder, "block_mut"))
+                ),
             ),
         )
     if error_step == "lfrefmut":
         # a shared input as a mutable result
-        lifetime_function("rmf", ["b"], ["blk_ref"], "blk_mut", builder.sequence(builder.return_(builder.use("b"))))
+        lifetime_function(
+            "shared_as_mut",
+            ["borrow"],
+            ["block_ref"],
+            "block_mut",
+            builder.sequence(builder.return_(builder.use("borrow"))),
+        )
 
     def let_rows():
-        return builder.let("v", builder.call(_lower_use(builder, "rows_new"), builder.tuple()))
+        return builder.let("rows_value", builder.call(_lower_use(builder, "rows_new"), builder.tuple()))
 
     def move_option_field():
-        return builder.call(builder.field(builder.field(builder.use("r"), "o"), "move"), builder.tuple())
+        return builder.call(builder.field(builder.field(builder.use("row_value"), "option"), "move"), builder.tuple())
 
     def option_row():
         return builder.module_builder.as_(
             builder.record(
-                builder.entry("o", builder.call(_lower_use(builder, "oblk_some"), block())),
-                builder.entry("n", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+                builder.entry("option", builder.call(_lower_use(builder, "block_option_some"), block())),
+                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
             ),
-            _lower_use(builder, "ropt_t"),
+            _lower_use(builder, "option_row_type"),
         )
 
     def push_row():
-        return builder.call(builder.field(builder.use("v"), "push"), row())
+        return builder.call(builder.field(builder.use("rows_value"), "push"), row())
 
     def first_row():
         return builder.call(
-            builder.field(builder.use("v"), "at"),
+            builder.field(builder.use("rows_value"), "at"),
             builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_usize")),
         )
 
     def let_union_rows():
-        return builder.let("v", builder.call(_lower_use(builder, "urows_new"), builder.tuple()))
+        return builder.let("rows_value", builder.call(_lower_use(builder, "union_rows_new"), builder.tuple()))
 
     def push_union_row():
-        return builder.call(builder.field(builder.use("v"), "push"), builder.call(_lower_use(builder, "u_row"), row()))
+        return builder.call(
+            builder.field(builder.use("rows_value"), "push"), builder.call(_lower_use(builder, "row_union_row"), row())
+        )
 
     def first_element(vector):
         return builder.call(
@@ -692,17 +760,18 @@ def module(builder, mode=APP):
     def union_record():
         return builder.module_builder.as_(
             builder.record(
-                builder.entry("u", builder.call(_lower_use(builder, "u_row"), row())), builder.entry("n", i32(2))
+                builder.entry("union", builder.call(_lower_use(builder, "row_union_row"), row())),
+                builder.entry("number", i32(2)),
             ),
-            _lower_use(builder, "urec_t"),
+            _lower_use(builder, "union_record_type"),
         )
 
     def row_number_is(union, expected, code):
-        """Statement: `fail(code)` unless the row payload of the union `v` holds `n == k`."""
+        """Statement: `fail(code)` unless the row payload of the union `union` holds `number == expected`."""
         return match_row(
             union,
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("it"), "n"), i32(expected))), fail(code)
+                builder.not_(builder.equal(builder.field(builder.use("it"), "number"), i32(expected))), fail(code)
             ),
         )
 
@@ -715,278 +784,358 @@ def module(builder, mode=APP):
             )
 
         return {
-            "s1": builder.sequence(builder.let("r", row())),
+            "s1": builder.sequence(builder.let("row_value", row())),
             "s2": builder.sequence(
-                builder.let("r", row()),
+                builder.let("row_value", row()),
                 builder.let(
-                    "b",
-                    builder.module_builder.as_(builder.field(builder.use("r"), "a"), _lower_use(builder, "blk_ref")),
+                    "borrow",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("row_value"), "block"), _lower_use(builder, "block_ref")
+                    ),
                 ),
             ),
             "s3": builder.sequence(
-                builder.let("r", row()),
-                builder.module_builder.set(builder.field(builder.use("r"), "a"), block()),
+                builder.let("row_value", row()),
+                builder.module_builder.set(builder.field(builder.use("row_value"), "block"), block()),
                 check_inside(1),
             ),
-            "bind": builder.sequence(builder.let("r", row()), builder.let("b", builder.field(builder.use("r"), "a"))),
-            "mv": builder.sequence(builder.let("r", row()), builder.let("r2", builder.use("r"))),
-            "pass": builder.sequence(builder.let("r", row()), call("sink", builder.use("r"))),
-            "tmp": builder.sequence(builder.let("n", builder.field(row(), "n"))),
-            "own": builder.sequence(builder.let("r", row("orec_own"))),
+            "bind": builder.sequence(
+                builder.let("row_value", row()), builder.let("borrow", builder.field(builder.use("row_value"), "block"))
+            ),
+            "mv": builder.sequence(
+                builder.let("row_value", row()), builder.let("second_row", builder.use("row_value"))
+            ),
+            "pass": builder.sequence(builder.let("row_value", row()), call("sink", builder.use("row_value"))),
+            "tmp": builder.sequence(builder.let("number_read", builder.field(row(), "number"))),
+            "own": builder.sequence(builder.let("row_value", row("owned_row_own"))),
             "own_ref": builder.sequence(
-                builder.let("r", row("orec_own")),
+                builder.let("row_value", row("owned_row_own")),
                 builder.let(
-                    "b",
-                    builder.module_builder.as_(builder.field(builder.use("r"), "a"), _lower_use(builder, "blk_ref")),
+                    "borrow",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("row_value"), "block"), _lower_use(builder, "block_ref")
+                    ),
                 ),
             ),
             "own_wref": builder.sequence(
-                builder.let("r", row("orec_own")),
-                builder.let("b", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "orec_ref"))),
-                builder.let("n", builder.field(builder.use("b"), "n")),
+                builder.let("row_value", row("owned_row_own")),
                 builder.let(
-                    "ba",
-                    builder.module_builder.as_(builder.field(builder.use("b"), "a"), _lower_use(builder, "blk_ref")),
+                    "borrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "owned_row_ref"))
                 ),
-                builder.let("bb", builder.field(builder.use("b"), "a")),
-                builder.let("n2", builder.field(builder.use("r"), "n")),
+                builder.let("number_read", builder.field(builder.use("borrow"), "number")),
+                builder.let(
+                    "borrowed_block",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("borrow"), "block"), _lower_use(builder, "block_ref")
+                    ),
+                ),
+                builder.let("bound_block", builder.field(builder.use("borrow"), "block")),
+                builder.let("second_number", builder.field(builder.use("row_value"), "number")),
             ),
             "own_pref": builder.sequence(
-                builder.let("r", row("orec_own")),
-                call("osinkr", builder.use("r")),
-                builder.let("n2", builder.field(builder.use("r"), "n")),
+                builder.let("row_value", row("owned_row_own")),
+                call("owned_borrow_sink", builder.use("row_value")),
+                builder.let("second_number", builder.field(builder.use("row_value"), "number")),
             ),
             "own_prefb": builder.sequence(
-                builder.let("r", row("orec_own")),
-                builder.let("b", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "orec_ref"))),
-                call("osinkr", builder.use("b")),
-                builder.let("n2", builder.field(builder.use("r"), "n")),
+                builder.let("row_value", row("owned_row_own")),
+                builder.let(
+                    "borrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "owned_row_ref"))
+                ),
+                call("owned_borrow_sink", builder.use("borrow")),
+                builder.let("second_number", builder.field(builder.use("row_value"), "number")),
             ),
             # a mutable whole borrow: a field read and assigned through it (the old block drops at once), a field
             # borrowed through it, the record read after
             "own_wmut": builder.sequence(
-                builder.let("r", row("orec_own")),
+                builder.let("row_value", row("owned_row_own")),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "orec_mut"))),
-                    builder.let("n", builder.field(builder.use("b"), "n")),
-                    builder.module_builder.set(builder.field(builder.use("b"), "a"), block()),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "owned_row_mut")),
+                    ),
+                    builder.let("number_read", builder.field(builder.use("borrow"), "number")),
+                    builder.module_builder.set(builder.field(builder.use("borrow"), "block"), block()),
                     check_inside(1),
                     builder.let(
-                        "ba",
+                        "borrowed_block",
                         builder.module_builder.as_(
-                            builder.field(builder.use("b"), "a"), _lower_use(builder, "blk_ref")
+                            builder.field(builder.use("borrow"), "block"), _lower_use(builder, "block_ref")
                         ),
                     ),
                 ),
-                builder.let("n2", builder.field(builder.use("r"), "n")),
+                builder.let("second_number", builder.field(builder.use("row_value"), "number")),
             ),
             # the whole record assigned through a mutable whole borrow (the old record drops at once)
             "own_wmset": builder.sequence(
-                builder.let("r", row("orec_own")),
+                builder.let("row_value", row("owned_row_own")),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "orec_mut"))),
-                    builder.module_builder.set(builder.use("b"), row("orec_own")),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "owned_row_mut")),
+                    ),
+                    builder.module_builder.set(builder.use("borrow"), row("owned_row_own")),
                     check_inside(1),
                 ),
-                builder.let("n2", builder.field(builder.use("r"), "n")),
+                builder.let("second_number", builder.field(builder.use("row_value"), "number")),
             ),
             # a temporary owned record passed directly to a parameter taking its borrow: refused (a borrow needs a
             # binding, or the owner moves into an owned parameter)
-            "ptmp": builder.sequence(call("osinkr", row("orec_own"))),
-            "bpmv": builder.sequence(builder.let("r", row("orec_own")), call("pmv", builder.use("r"))),
+            "ptmp": builder.sequence(call("owned_borrow_sink", row("owned_row_own"))),
+            "bpmv": builder.sequence(
+                builder.let("row_value", row("owned_row_own")), call("parameter_move", builder.use("row_value"))
+            ),
             "bwmv": builder.sequence(
-                builder.let("r", row("orec_own")),
-                builder.let("b", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "orec_ref"))),
+                builder.let("row_value", row("owned_row_own")),
                 builder.let(
-                    "x",
-                    builder.module_builder.as_(builder.field(builder.use("b"), "a"), _lower_use(builder, "blk_type")),
+                    "borrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "owned_row_ref"))
+                ),
+                builder.let(
+                    "owner",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("borrow"), "block"), _lower_use(builder, "block_type")
+                    ),
                 ),
             ),
             "vwref": builder.sequence(
                 let_rows(),
                 push_row(),
-                builder.let("b", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "rows_ref"))),
+                builder.let(
+                    "borrow", builder.module_builder.as_(builder.use("rows_value"), _lower_use(builder, "rows_ref"))
+                ),
             ),
             "blk_wref": builder.sequence(
-                builder.let("x", block()),
-                builder.let("p", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "blk_ref"))),
-                builder.let("p2", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "blk_ref"))),
+                builder.let("owner", block()),
+                builder.let(
+                    "reborrow", builder.module_builder.as_(builder.use("owner"), _lower_use(builder, "block_ref"))
+                ),
+                builder.let(
+                    "second_reborrow",
+                    builder.module_builder.as_(builder.use("owner"), _lower_use(builder, "block_ref")),
+                ),
             ),
             "own_bind": builder.sequence(
-                builder.let("r", row("orec_own")), builder.let("b", builder.field(builder.use("r"), "a"))
+                builder.let("row_value", row("owned_row_own")),
+                builder.let("borrow", builder.field(builder.use("row_value"), "block")),
             ),
-            "own_mv": builder.sequence(builder.let("r", row("orec_own")), builder.let("r2", builder.use("r"))),
-            "own_pass": builder.sequence(builder.let("r", row("orec_own")), call("osink", builder.use("r"))),
+            "own_mv": builder.sequence(
+                builder.let("row_value", row("owned_row_own")), builder.let("second_row", builder.use("row_value"))
+            ),
+            "own_pass": builder.sequence(
+                builder.let("row_value", row("owned_row_own")), call("owned_sink", builder.use("row_value"))
+            ),
             "oprec_mv": builder.sequence(
                 builder.let(
-                    "r",
+                    "row_value",
                     builder.module_builder.as_(
-                        builder.record(builder.entry("n", i32(1))), _lower_use(builder, "oprec_own")
+                        builder.record(builder.entry("number", i32(1))), _lower_use(builder, "owned_plain_row_own")
                     ),
                 ),
-                builder.let("r2", builder.use("r")),
+                builder.let("second_row", builder.use("row_value")),
             ),
             "own_move": builder.sequence(
-                builder.let("r", row("orec_own")),
-                builder.let("r2", builder.call(builder.field(builder.use("r"), "move"), builder.tuple())),
+                builder.let("row_value", row("owned_row_own")),
+                builder.let(
+                    "second_row", builder.call(builder.field(builder.use("row_value"), "move"), builder.tuple())
+                ),
             ),
             "own_set": builder.sequence(
-                builder.let("r", row("orec_own")),
-                builder.module_builder.set(builder.field(builder.use("r"), "a"), block()),
+                builder.let("row_value", row("owned_row_own")),
+                builder.module_builder.set(builder.field(builder.use("row_value"), "block"), block()),
                 check_inside(1),
             ),
-            "omv": builder.sequence(builder.let("b", block()), builder.let("b2", builder.use("b"))),
-            "opass": builder.sequence(builder.let("b", block()), call("bsink", builder.use("b"))),
+            "omv": builder.sequence(
+                builder.let("borrow", block()), builder.let("second_borrow", builder.use("borrow"))
+            ),
+            "opass": builder.sequence(builder.let("borrow", block()), call("block_sink", builder.use("borrow"))),
             "ouse": builder.sequence(
-                builder.let("b", block()), builder.let("b2", builder.use("b")), builder.let("b3", builder.use("b"))
+                builder.let("borrow", block()),
+                builder.let("second_borrow", builder.use("borrow")),
+                builder.let("third_borrow", builder.use("borrow")),
             ),
             "pm2": builder.sequence(
-                builder.let("r", row()),
-                builder.let("b", builder.field(builder.use("r"), "a")),
-                builder.let("c", builder.field(builder.use("r"), "a")),
+                builder.let("row_value", row()),
+                builder.let("borrow", builder.field(builder.use("row_value"), "block")),
+                builder.let("moved_block", builder.field(builder.use("row_value"), "block")),
             ),
             "pmw": builder.sequence(
-                builder.let("r", row()),
-                builder.let("b", builder.field(builder.use("r"), "a")),
-                call("sink", builder.use("r")),
+                builder.let("row_value", row()),
+                builder.let("borrow", builder.field(builder.use("row_value"), "block")),
+                call("sink", builder.use("row_value")),
             ),
             "br1": builder.sequence(
-                builder.let("r", row()),
+                builder.let("row_value", row()),
                 builder.if_only(
                     builder.equal(cell(), builder.number(base)),
-                    builder.sequence(builder.let("b", builder.field(builder.use("r"), "a"))),
+                    builder.sequence(builder.let("borrow", builder.field(builder.use("row_value"), "block"))),
                 ),
             ),
             "br2": builder.sequence(
-                builder.let("r", row()),
+                builder.let("row_value", row()),
                 builder.if_else(
                     builder.equal(cell(), builder.number(base)),
-                    builder.sequence(builder.let("b", builder.field(builder.use("r"), "a"))),
-                    builder.sequence(builder.let("c", builder.field(builder.use("r"), "a"))),
+                    builder.sequence(builder.let("borrow", builder.field(builder.use("row_value"), "block"))),
+                    builder.sequence(builder.let("moved_block", builder.field(builder.use("row_value"), "block"))),
                 ),
             ),
             "revive": builder.sequence(
-                builder.let("r", row()),
-                builder.let("b", builder.field(builder.use("r"), "a")),
-                builder.module_builder.set(builder.field(builder.use("r"), "a"), block()),
+                builder.let("row_value", row()),
+                builder.let("borrow", builder.field(builder.use("row_value"), "block")),
+                builder.module_builder.set(builder.field(builder.use("row_value"), "block"), block()),
             ),
-            "param": builder.sequence(call("take_a", row())),
+            "param": builder.sequence(call("take_block", row())),
             "setw": builder.sequence(
-                builder.let("r", row()), builder.module_builder.set(builder.use("r"), row()), check_inside(1)
-            ),
-            "two_mv": builder.sequence(builder.let("r", row2()), builder.let("r2", builder.use("r"))),
-            "two_pass": builder.sequence(builder.let("r", row2()), call("sink2", builder.use("r"))),
-            "um": builder.sequence(
-                builder.let("u", call("u_row", row())),
-                match_row(builder.use("u"), builder.sequence(builder.let("rr", builder.use("it")))),
-            ),
-            "uset": builder.sequence(
-                builder.let("u", call("u_row", row())),
-                builder.module_builder.set(builder.use("u"), call("u_row", row())),
+                builder.let("row_value", row()),
+                builder.module_builder.set(builder.use("row_value"), row()),
                 check_inside(1),
             ),
-            "upass": builder.sequence(builder.let("u", call("u_row", row())), call("usink", builder.use("u"))),
+            "two_mv": builder.sequence(
+                builder.let("row_value", row2()), builder.let("second_row", builder.use("row_value"))
+            ),
+            "two_pass": builder.sequence(
+                builder.let("row_value", row2()), call("two_block_sink", builder.use("row_value"))
+            ),
+            "um": builder.sequence(
+                builder.let("union_value", call("row_union_row", row())),
+                match_row(builder.use("union_value"), builder.sequence(builder.let("row_reborrow", builder.use("it")))),
+            ),
+            "uset": builder.sequence(
+                builder.let("union_value", call("row_union_row", row())),
+                builder.module_builder.set(builder.use("union_value"), call("row_union_row", row())),
+                check_inside(1),
+            ),
+            "upass": builder.sequence(
+                builder.let("union_value", call("row_union_row", row())), call("union_sink", builder.use("union_value"))
+            ),
             "uleft": builder.sequence(
-                builder.let("u", call("u_row", row())), match_row(builder.use("u"), builder.sequence())
+                builder.let("union_value", call("row_union_row", row())),
+                match_row(builder.use("union_value"), builder.sequence()),
             ),
             "utmp": builder.sequence(
-                match_row(call("u_row", row()), builder.sequence(builder.let("rr", builder.use("it"))))
+                match_row(
+                    call("row_union_row", row()), builder.sequence(builder.let("row_reborrow", builder.use("it")))
+                )
             ),
             "umuse": builder.sequence(
-                builder.let("u", call("u_row", row())),
-                match_row(builder.use("u"), builder.sequence(builder.let("rr", builder.use("it")))),
-                call("usink", builder.use("u")),
+                builder.let("union_value", call("row_union_row", row())),
+                match_row(builder.use("union_value"), builder.sequence(builder.let("row_reborrow", builder.use("it")))),
+                call("union_sink", builder.use("union_value")),
             ),
             "ubm": builder.sequence(
-                builder.let("u", call("u_b", block())),
+                builder.let("union_value", call("block_union_block", block())),
                 builder.match_of(
-                    builder.use("u"),
+                    builder.use("union_value"),
                     "it",
                     None,
-                    builder.entry("b", builder.sequence(builder.let("rr", builder.use("it")))),
-                    builder.entry("n", builder.sequence()),
+                    builder.entry("extra_block", builder.sequence(builder.let("row_reborrow", builder.use("it")))),
+                    builder.entry("number", builder.sequence()),
                 ),
             ),
             "ubv": builder.sequence(
-                builder.let("u", call("u_b", block())),
+                builder.let("union_value", call("block_union_block", block())),
                 builder.let(
-                    "t",
+                    "temporary",
                     builder.match_of(
-                        builder.use("u"), "it", None, builder.entry("b", i32(1)), builder.entry("n", i32(0))
+                        builder.use("union_value"),
+                        "it",
+                        None,
+                        builder.entry("extra_block", i32(1)),
+                        builder.entry("number", i32(0)),
                     ),
                 ),
             ),
             # a union holding a record borrowed whole, matched through the borrow: the payload is a reference derived
             # from it (a field read, a field borrowed), the union read after
             "uwref": builder.sequence(
-                builder.let("u", call("u_row", row())),
+                builder.let("union_value", call("row_union_row", row())),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "u_ref"))),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "row_union_ref")),
+                    ),
                     match_row(
-                        builder.use("b"),
+                        builder.use("borrow"),
                         builder.sequence(
-                            builder.let("n", builder.field(builder.use("it"), "n")),
+                            builder.let("number_read", builder.field(builder.use("it"), "number")),
                             builder.let(
-                                "ba",
+                                "borrowed_block",
                                 builder.module_builder.as_(
-                                    builder.field(builder.use("it"), "a"), _lower_use(builder, "blk_ref")
+                                    builder.field(builder.use("it"), "block"), _lower_use(builder, "block_ref")
                                 ),
                             ),
                         ),
                     ),
                 ),
-                match_row(builder.use("u"), builder.sequence()),
+                match_row(builder.use("union_value"), builder.sequence()),
             ),
             # a union matched through a mutable whole borrow: the payload's plain field assigned, its owned field
             # replaced (the old block destroyed at once), in place: the union read after holds the new values
             "uwmut": builder.sequence(
-                builder.let("u", call("u_row", row())),
+                builder.let("union_value", call("row_union_row", row())),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "u_mut"))),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "row_union_mut")),
+                    ),
                     match_row(
-                        builder.use("b"),
+                        builder.use("borrow"),
                         builder.module_builder.set(
-                            builder.field(builder.use("it"), "n"),
+                            builder.field(builder.use("it"), "number"),
                             builder.module_builder.as_(builder.number(7), _lower_use(builder, "t_i32")),
                         ),
                     ),
                 ),
-                match_row(builder.use("u"), builder.sequence(builder.let("n", builder.field(builder.use("it"), "n")))),
+                match_row(
+                    builder.use("union_value"),
+                    builder.sequence(builder.let("number_read", builder.field(builder.use("it"), "number"))),
+                ),
             ),
             "uwmut_own": builder.sequence(
-                builder.let("u", call("u_row", row())),
+                builder.let("union_value", call("row_union_row", row())),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "u_mut"))),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "row_union_mut")),
+                    ),
                     match_row(
-                        builder.use("b"),
+                        builder.use("borrow"),
                         builder.sequence(
-                            builder.module_builder.set(builder.field(builder.use("it"), "a"), block()), check_inside(1)
+                            builder.module_builder.set(builder.field(builder.use("it"), "block"), block()),
+                            check_inside(1),
                         ),
                     ),
                 ),
-                match_row(builder.use("u"), builder.sequence()),
+                match_row(builder.use("union_value"), builder.sequence()),
             ),
             # the payload taken whole (`ubwmv`) or its owned field taken (`ubfmv`) through the borrow: refused
             "ubwmv": builder.sequence(
-                builder.let("u", call("u_row", row())),
-                builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "u_ref"))),
+                builder.let("union_value", call("row_union_row", row())),
+                builder.let(
+                    "borrow",
+                    builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "row_union_ref")),
+                ),
                 match_row(
-                    builder.use("b"),
+                    builder.use("borrow"),
                     builder.sequence(
-                        builder.let("x", builder.module_builder.as_(builder.use("it"), _lower_use(builder, "rec_t")))
+                        builder.let(
+                            "owner", builder.module_builder.as_(builder.use("it"), _lower_use(builder, "row_type"))
+                        )
                     ),
                 ),
             ),
             "ubfmv": builder.sequence(
-                builder.let("u", call("u_row", row())),
-                builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "u_ref"))),
+                builder.let("union_value", call("row_union_row", row())),
+                builder.let(
+                    "borrow",
+                    builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "row_union_ref")),
+                ),
                 match_row(
-                    builder.use("b"),
+                    builder.use("borrow"),
                     builder.sequence(
                         builder.let(
-                            "x",
+                            "owner",
                             builder.module_builder.as_(
-                                builder.field(builder.use("it"), "a"), _lower_use(builder, "blk_type")
+                                builder.field(builder.use("it"), "block"), _lower_use(builder, "block_type")
                             ),
                         )
                     ),
@@ -998,9 +1147,15 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 builder.let(
-                    "b", builder.module_builder.as_(first_element(builder.use("v")), _lower_use(builder, "u_ref"))
+                    "borrow",
+                    builder.module_builder.as_(
+                        first_element(builder.use("rows_value")), _lower_use(builder, "row_union_ref")
+                    ),
                 ),
-                match_row(builder.use("b"), builder.sequence(builder.let("n", builder.field(builder.use("it"), "n")))),
+                match_row(
+                    builder.use("borrow"),
+                    builder.sequence(builder.let("number_read", builder.field(builder.use("it"), "number"))),
+                ),
             ),
             # a union element matched in place (the element's place, not cast to a borrow first): the record payload
             # bound as a borrow of the element at the place's access, mutable through the owned vec (its plain field
@@ -1011,27 +1166,30 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
+                    first_element(builder.use("rows_value")),
                     builder.sequence(
-                        builder.module_builder.set(builder.field(builder.use("it"), "n"), i32(5)),
-                        builder.module_builder.set(builder.field(builder.use("it"), "a"), block()),
+                        builder.module_builder.set(builder.field(builder.use("it"), "number"), i32(5)),
+                        builder.module_builder.set(builder.field(builder.use("it"), "block"), block()),
                         check_inside(1),
                     ),
                 ),
-                row_number_is(first_element(builder.use("v")), 5, 200 + number),
+                row_number_is(first_element(builder.use("rows_value")), 5, 200 + number),
             ),
             "upref": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
-                builder.let("vr", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "urows_ref"))),
+                builder.let(
+                    "row_element",
+                    builder.module_builder.as_(builder.use("rows_value"), _lower_use(builder, "union_rows_ref")),
+                ),
                 match_row(
-                    first_element(builder.use("vr")),
+                    first_element(builder.use("row_element")),
                     builder.sequence(
-                        builder.let("n", builder.field(builder.use("it"), "n")),
+                        builder.let("number_read", builder.field(builder.use("it"), "number")),
                         builder.let(
-                            "ba",
+                            "borrowed_block",
                             builder.module_builder.as_(
-                                builder.field(builder.use("it"), "a"), _lower_use(builder, "blk_ref")
+                                builder.field(builder.use("it"), "block"), _lower_use(builder, "block_ref")
                             ),
                         ),
                     ),
@@ -1041,43 +1199,49 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 builder.sequence(
-                    builder.let("vm", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "urows_mut"))),
+                    builder.let(
+                        "moved_rows",
+                        builder.module_builder.as_(builder.use("rows_value"), _lower_use(builder, "union_rows_mut")),
+                    ),
                     match_row(
-                        first_element(builder.use("vm")),
-                        builder.module_builder.set(builder.field(builder.use("it"), "n"), i32(6)),
+                        first_element(builder.use("moved_rows")),
+                        builder.module_builder.set(builder.field(builder.use("it"), "number"), i32(6)),
                     ),
                 ),
-                row_number_is(first_element(builder.use("v")), 6, 200 + number),
+                row_number_is(first_element(builder.use("rows_value")), 6, 200 + number),
             ),
             "upafter": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
-                    builder.sequence(builder.let("n", builder.field(builder.use("it"), "n"))),
+                    first_element(builder.use("rows_value")),
+                    builder.sequence(builder.let("number_read", builder.field(builder.use("it"), "number"))),
                 ),
                 push_union_row(),
             ),
             # a record's union field matched in place through a borrow of the record, and through a vec element
             # holding the record: the payload's field assigned there, read back
             "uprf": builder.sequence(
-                builder.let("r", union_record()),
+                builder.let("row_value", union_record()),
                 builder.sequence(
-                    builder.let("rb", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "urec_ref"))),
+                    builder.let(
+                        "row_borrow",
+                        builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "union_record_ref")),
+                    ),
                     match_row(
-                        builder.field(builder.use("rb"), "u"),
-                        builder.sequence(builder.let("n", builder.field(builder.use("it"), "n"))),
+                        builder.field(builder.use("row_borrow"), "union"),
+                        builder.sequence(builder.let("number_read", builder.field(builder.use("it"), "number"))),
                     ),
                 ),
             ),
             "upvrf": builder.sequence(
-                builder.let("v", builder.call(_lower_use(builder, "urecs_new"), builder.tuple())),
-                builder.call(builder.field(builder.use("v"), "push"), union_record()),
+                builder.let("rows_value", builder.call(_lower_use(builder, "union_records_new"), builder.tuple())),
+                builder.call(builder.field(builder.use("rows_value"), "push"), union_record()),
                 match_row(
-                    builder.field(first_element(builder.use("v")), "u"),
-                    builder.module_builder.set(builder.field(builder.use("it"), "n"), i32(8)),
+                    builder.field(first_element(builder.use("rows_value")), "union"),
+                    builder.module_builder.set(builder.field(builder.use("it"), "number"), i32(8)),
                 ),
-                row_number_is(builder.field(first_element(builder.use("v")), "u"), 8, 200 + number),
+                row_number_is(builder.field(first_element(builder.use("rows_value")), "union"), 8, 200 + number),
             ),
             # refused while a case's payload borrow of a vec element lives: the payload taken whole (`upmv`) or its
             # owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec moved
@@ -1087,9 +1251,11 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
+                    first_element(builder.use("rows_value")),
                     builder.sequence(
-                        builder.let("x", builder.module_builder.as_(builder.use("it"), _lower_use(builder, "rec_t")))
+                        builder.let(
+                            "owner", builder.module_builder.as_(builder.use("it"), _lower_use(builder, "row_type"))
+                        )
                     ),
                 ),
             ),
@@ -1097,12 +1263,12 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
+                    first_element(builder.use("rows_value")),
                     builder.sequence(
                         builder.let(
-                            "x",
+                            "owner",
                             builder.module_builder.as_(
-                                builder.field(builder.use("it"), "a"), _lower_use(builder, "blk_type")
+                                builder.field(builder.use("it"), "block"), _lower_use(builder, "block_type")
                             ),
                         )
                     ),
@@ -1112,24 +1278,26 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
-                    builder.sequence(push_union_row(), builder.let("n", builder.field(builder.use("it"), "n"))),
+                    first_element(builder.use("rows_value")),
+                    builder.sequence(
+                        push_union_row(), builder.let("number_read", builder.field(builder.use("it"), "number"))
+                    ),
                 ),
             ),
             "uprm": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
+                    first_element(builder.use("rows_value")),
                     builder.sequence(
                         builder.let(
-                            "o",
+                            "option_value",
                             builder.call(
-                                builder.field(builder.use("v"), "remove"),
+                                builder.field(builder.use("rows_value"), "remove"),
                                 builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_usize")),
                             ),
                         ),
-                        builder.let("n", builder.field(builder.use("it"), "n")),
+                        builder.let("number_read", builder.field(builder.use("it"), "number")),
                     ),
                 ),
             ),
@@ -1137,223 +1305,288 @@ def module(builder, mode=APP):
                 let_union_rows(),
                 push_union_row(),
                 match_row(
-                    first_element(builder.use("v")),
+                    first_element(builder.use("rows_value")),
                     builder.sequence(
-                        call("uvsink", builder.use("v")), builder.let("n", builder.field(builder.use("it"), "n"))
+                        call("union_rows_sink", builder.use("rows_value")),
+                        builder.let("number_read", builder.field(builder.use("it"), "number")),
                     ),
                 ),
             ),
             "upshset": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
-                builder.let("vr", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "urows_ref"))),
+                builder.let(
+                    "row_element",
+                    builder.module_builder.as_(builder.use("rows_value"), _lower_use(builder, "union_rows_ref")),
+                ),
                 match_row(
-                    first_element(builder.use("vr")),
-                    builder.module_builder.set(builder.field(builder.use("it"), "n"), i32(5)),
+                    first_element(builder.use("row_element")),
+                    builder.module_builder.set(builder.field(builder.use("it"), "number"), i32(5)),
                 ),
             ),
             # a union holding an owned union borrowed whole, matched through the borrow and the payload (a reference
             # derived from it) matched again, as it is and cast to the inner union's borrow; the union read after
             "uuwref": builder.sequence(
-                builder.let("u", call("u_u", call("u_row", row()))),
+                builder.let("union_value", call("nested_union_union", call("row_union_row", row()))),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "uu_ref"))),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "nested_union_ref")),
+                    ),
                     builder.match_of(
-                        builder.use("b"),
-                        "ot",
+                        builder.use("borrow"),
+                        "option_payload",
                         None,
                         builder.entry(
-                            "u",
+                            "union",
                             match_row(
-                                builder.use("ot"),
-                                builder.sequence(builder.let("n", builder.field(builder.use("it"), "n"))),
+                                builder.use("option_payload"),
+                                builder.sequence(
+                                    builder.let("number_read", builder.field(builder.use("it"), "number"))
+                                ),
                             ),
                         ),
                         builder.entry("none", builder.sequence()),
                     ),
                 ),
                 builder.match_of(
-                    builder.use("u"),
-                    "ot",
+                    builder.use("union_value"),
+                    "option_payload",
                     None,
-                    builder.entry("u", builder.sequence()),
+                    builder.entry("union", builder.sequence()),
                     builder.entry("none", builder.sequence()),
                 ),
             ),
             "uuwref_as": builder.sequence(
-                builder.let("u", call("u_u", call("u_row", row()))),
+                builder.let("union_value", call("nested_union_union", call("row_union_row", row()))),
                 builder.sequence(
-                    builder.let("b", builder.module_builder.as_(builder.use("u"), _lower_use(builder, "uu_ref"))),
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("union_value"), _lower_use(builder, "nested_union_ref")),
+                    ),
                     builder.match_of(
-                        builder.use("b"),
-                        "ot",
+                        builder.use("borrow"),
+                        "option_payload",
                         None,
                         builder.entry(
-                            "u",
+                            "union",
                             match_row(
-                                builder.module_builder.as_(builder.use("ot"), _lower_use(builder, "u_ref")),
-                                builder.sequence(builder.let("n", builder.field(builder.use("it"), "n"))),
+                                builder.module_builder.as_(
+                                    builder.use("option_payload"), _lower_use(builder, "row_union_ref")
+                                ),
+                                builder.sequence(
+                                    builder.let("number_read", builder.field(builder.use("it"), "number"))
+                                ),
                             ),
                         ),
                         builder.entry("none", builder.sequence()),
                     ),
                 ),
                 builder.match_of(
-                    builder.use("u"),
-                    "ot",
+                    builder.use("union_value"),
+                    "option_payload",
                     None,
-                    builder.entry("u", builder.sequence()),
+                    builder.entry("union", builder.sequence()),
                     builder.entry("none", builder.sequence()),
                 ),
             ),
             "vuwref": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
-                builder.let("vr", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "urows_ref"))),
                 builder.let(
-                    "b", builder.module_builder.as_(first_element(builder.use("vr")), _lower_use(builder, "u_ref"))
+                    "row_element",
+                    builder.module_builder.as_(builder.use("rows_value"), _lower_use(builder, "union_rows_ref")),
                 ),
-                match_row(builder.use("b"), builder.sequence(builder.let("n", builder.field(builder.use("it"), "n")))),
+                builder.let(
+                    "borrow",
+                    builder.module_builder.as_(
+                        first_element(builder.use("row_element")), _lower_use(builder, "row_union_ref")
+                    ),
+                ),
+                match_row(
+                    builder.use("borrow"),
+                    builder.sequence(builder.let("number_read", builder.field(builder.use("it"), "number"))),
+                ),
             ),
-            "decl": builder.sequence(builder.let("r", row("decl_t"))),
-            "vec": builder.sequence(builder.let("v", call("rows_new")), push_row()),
-            "opt": builder.sequence(builder.let("o", call("orow_some", row()))),
-            "union": builder.sequence(builder.let("u", call("u_row", row()))),
+            "decl": builder.sequence(builder.let("row_value", row("declared_row_type"))),
+            "vec": builder.sequence(builder.let("rows_value", call("rows_new")), push_row()),
+            "opt": builder.sequence(builder.let("option_value", call("row_option_some", row()))),
+            "union": builder.sequence(builder.let("union_value", call("row_union_row", row()))),
             # a bound record with an owned field moved into a union, an option and a vec
-            "ubound": builder.sequence(builder.let("r", row()), builder.let("u", call("u_row", builder.use("r")))),
-            "obound": builder.sequence(builder.let("r", row()), builder.let("o", call("orow_some", builder.use("r")))),
+            "ubound": builder.sequence(
+                builder.let("row_value", row()),
+                builder.let("union_value", call("row_union_row", builder.use("row_value"))),
+            ),
+            "obound": builder.sequence(
+                builder.let("row_value", row()),
+                builder.let("option_value", call("row_option_some", builder.use("row_value"))),
+            ),
             "vbound": builder.sequence(
-                builder.let("r", row()),
+                builder.let("row_value", row()),
                 let_rows(),
-                builder.call(builder.field(builder.use("v"), "push"), builder.use("r")),
+                builder.call(builder.field(builder.use("rows_value"), "push"), builder.use("row_value")),
             ),
             # a record holding an option of an owned value: bound, moved, passed, put in a union
-            "ropt": builder.sequence(builder.let("r", option_row())),
-            "ropt_mv": builder.sequence(builder.let("r", option_row()), builder.let("r2", builder.use("r"))),
-            "ropt_pass": builder.sequence(builder.let("r", option_row()), call("rosink", builder.use("r"))),
-            "ropt_tu": builder.sequence(builder.let("u", call("u_ro", option_row()))),
+            "ropt": builder.sequence(builder.let("row_value", option_row())),
+            "ropt_mv": builder.sequence(
+                builder.let("row_value", option_row()), builder.let("second_row", builder.use("row_value"))
+            ),
+            "ropt_pass": builder.sequence(
+                builder.let("row_value", option_row()), call("option_row_sink", builder.use("row_value"))
+            ),
+            "ropt_tu": builder.sequence(builder.let("union_value", call("option_union_row", option_row()))),
             # a module-level borrow type of a plain record holding an owner (`lt.ref_type`): the whole record read
             # through it, a field of it a borrow of the owner part
             "ropt_wref": builder.sequence(
-                builder.let("r", option_row()),
-                builder.let("b", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "ropt_ref"))),
-                builder.let("bn", builder.field(builder.use("b"), "n")),
-                builder.let("bo", builder.field(builder.use("b"), "o")),
+                builder.let("row_value", option_row()),
+                builder.let(
+                    "borrow",
+                    builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "option_row_ref")),
+                ),
+                builder.let("bound_number", builder.field(builder.use("borrow"), "number")),
+                builder.let("bound_option", builder.field(builder.use("borrow"), "option")),
             ),
             "ropt_u": builder.sequence(
-                builder.let("r", option_row()), builder.let("u", call("u_ro", builder.use("r")))
+                builder.let("row_value", option_row()),
+                builder.let("union_value", call("option_union_row", builder.use("row_value"))),
             ),
             # the owned option field moved out (`move()` on the field's reference) and its payload moved into the case
             "ropt_fmv": builder.sequence(
-                builder.let("r", option_row()),
+                builder.let("row_value", option_row()),
                 builder.match_of(
                     move_option_field(),
-                    "fb",
+                    "field_block",
                     None,
-                    builder.entry("some", builder.sequence(builder.let("fb2", builder.use("fb")))),
+                    builder.entry(
+                        "some", builder.sequence(builder.let("second_field_block", builder.use("field_block")))
+                    ),
                     builder.entry("none", builder.sequence()),
                 ),
             ),
             # moved out in both branches
             "ropt_fmvb": builder.sequence(
-                builder.let("r", option_row()),
+                builder.let("row_value", option_row()),
                 builder.if_else(
                     builder.equal(cell(), builder.number(base)),
-                    builder.sequence(builder.let("x", move_option_field())),
-                    builder.sequence(builder.let("y", move_option_field())),
+                    builder.sequence(builder.let("owner", move_option_field())),
+                    builder.sequence(builder.let("other_owner", move_option_field())),
                 ),
             ),
             "fmv2": builder.sequence(
-                builder.let("r", option_row()),
-                builder.let("x", move_option_field()),
-                builder.let("y", move_option_field()),
+                builder.let("row_value", option_row()),
+                builder.let("owner", move_option_field()),
+                builder.let("other_owner", move_option_field()),
             ),
             "fmvbr1": builder.sequence(
-                builder.let("r", option_row()),
+                builder.let("row_value", option_row()),
                 builder.if_only(
-                    builder.equal(cell(), builder.number(base)), builder.sequence(builder.let("x", move_option_field()))
+                    builder.equal(cell(), builder.number(base)),
+                    builder.sequence(builder.let("owner", move_option_field())),
                 ),
             ),
             "fmvw": builder.sequence(
-                builder.let("r", option_row()), builder.let("x", move_option_field()), call("rosink", builder.use("r"))
+                builder.let("row_value", option_row()),
+                builder.let("owner", move_option_field()),
+                call("option_row_sink", builder.use("row_value")),
             ),
             "vown": builder.sequence(let_rows(), push_row()),
-            "vat": builder.sequence(let_rows(), push_row(), builder.let("k", builder.field(first_row(), "n"))),
+            "vat": builder.sequence(let_rows(), push_row(), builder.let("kept", builder.field(first_row(), "number"))),
             "vref": builder.sequence(
                 let_rows(),
                 push_row(),
                 builder.let(
-                    "b", builder.module_builder.as_(builder.field(first_row(), "a"), _lower_use(builder, "blk_ref"))
+                    "borrow",
+                    builder.module_builder.as_(builder.field(first_row(), "block"), _lower_use(builder, "block_ref")),
                 ),
             ),
             "vset": builder.sequence(
                 let_rows(), push_row(), builder.module_builder.set(first_row(), row()), check_inside(1)
             ),
-            "vbind": builder.sequence(let_rows(), push_row(), builder.let("r", first_row())),
-            "vmv": builder.sequence(let_rows(), push_row(), builder.let("b", builder.field(first_row(), "a"))),
+            "vbind": builder.sequence(let_rows(), push_row(), builder.let("row_value", first_row())),
+            "vmv": builder.sequence(let_rows(), push_row(), builder.let("borrow", builder.field(first_row(), "block"))),
             "vpop": builder.sequence(
                 let_rows(),
                 push_row(),
-                builder.let("o", builder.call(builder.field(builder.use("v"), "pop"), builder.tuple())),
+                builder.let(
+                    "option_value", builder.call(builder.field(builder.use("rows_value"), "pop"), builder.tuple())
+                ),
             ),
             "vrm": builder.sequence(
                 let_rows(),
                 push_row(),
                 push_row(),
-                builder.let("r", builder.call(builder.field(builder.use("v"), "remove"), builder.number(0))),
+                builder.let(
+                    "row_value", builder.call(builder.field(builder.use("rows_value"), "remove"), builder.number(0))
+                ),
                 check_inside(0),
             ),
-            "retb": builder.sequence(builder.let("r", call("mkb"))),
-            "retr": builder.sequence(builder.let("r", call("mkr"))),
+            "retb": builder.sequence(builder.let("row_value", call("make_block"))),
+            "retr": builder.sequence(builder.let("row_value", call("make_row"))),
             "lfok": builder.sequence(
-                builder.let("x", block()),
-                builder.let("r", call("idf", builder.use("x"))),
-                builder.let("p", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref"))),
+                builder.let("owner", block()),
+                builder.let("row_value", call("identity", builder.use("owner"))),
+                builder.let(
+                    "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
+                ),
             ),
             "lftwo": builder.sequence(
-                builder.let("x", block()),
-                builder.let("r", call("idf", builder.use("x"))),
-                builder.let("r2", call("idf", builder.use("x"))),
+                builder.let("owner", block()),
+                builder.let("row_value", call("identity", builder.use("owner"))),
+                builder.let("second_row", call("identity", builder.use("owner"))),
             ),
             "lfset": builder.sequence(
-                builder.let("x", block()),
-                builder.let("r", call("idf", builder.use("x"))),
-                builder.module_builder.set(builder.use("x"), block()),
-                builder.let("p", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref"))),
+                builder.let("owner", block()),
+                builder.let("row_value", call("identity", builder.use("owner"))),
+                builder.module_builder.set(builder.use("owner"), block()),
+                builder.let(
+                    "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
+                ),
             ),
             "lftmp": builder.sequence(
-                builder.let("x", block()), call("idf", builder.use("x")), call("idf", builder.use("x"))
+                builder.let("owner", block()),
+                call("identity", builder.use("owner")),
+                call("identity", builder.use("owner")),
             ),
             "lfnest": builder.sequence(
-                builder.let("x", block()),
-                builder.let("r", call("nestf", builder.use("x"))),
-                builder.let("p", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref"))),
+                builder.let("owner", block()),
+                builder.let("row_value", call("nested", builder.use("owner"))),
+                builder.let(
+                    "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
+                ),
             ),
             "lfnest2": builder.sequence(
-                builder.let("x", block()),
-                builder.let("r", call("nestf", builder.use("x"))),
-                builder.let("r2", call("idf", builder.use("x"))),
+                builder.let("owner", block()),
+                builder.let("row_value", call("nested", builder.use("owner"))),
+                builder.let("second_row", call("identity", builder.use("owner"))),
             ),
             "lfchain": builder.sequence(
-                builder.let("x", block()),
-                builder.let("r", call("idf", call("idf", builder.use("x")))),
-                builder.let("r2", call("idf", builder.use("x"))),
+                builder.let("owner", block()),
+                builder.let("row_value", call("identity", call("identity", builder.use("owner")))),
+                builder.let("second_row", call("identity", builder.use("owner"))),
             ),
             "lftwoin": builder.sequence(
-                builder.let("x", block()),
-                builder.let("y", block()),
-                builder.let("r", call("twof", builder.use("x"), builder.use("y"))),
-                builder.let("p", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref"))),
+                builder.let("owner", block()),
+                builder.let("other_owner", block()),
+                builder.let("row_value", call("either", builder.use("owner"), builder.use("other_owner"))),
+                builder.let(
+                    "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
+                ),
             ),
             "lftwoin2": builder.sequence(
-                builder.let("x", block()),
-                builder.let("y", block()),
-                builder.let("r", call("twof", builder.use("x"), builder.use("y"))),
-                builder.module_builder.set(builder.use("y"), block()),
-                builder.let("p", builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref"))),
+                builder.let("owner", block()),
+                builder.let("other_owner", block()),
+                builder.let("row_value", call("either", builder.use("owner"), builder.use("other_owner"))),
+                builder.module_builder.set(builder.use("other_owner"), block()),
+                builder.let(
+                    "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
+                ),
             ),
-            "lfrefmut": builder.sequence(builder.let("x", block()), builder.let("r", call("rmf", builder.use("x")))),
-            "lfbad": builder.sequence(builder.let("x", block()), builder.let("r", call("badf", builder.use("x")))),
+            "lfrefmut": builder.sequence(
+                builder.let("owner", block()), builder.let("row_value", call("shared_as_mut", builder.use("owner")))
+            ),
+            "lfbad": builder.sequence(
+                builder.let("owner", block()), builder.let("row_value", call("bad_local", builder.use("owner")))
+            ),
         }
 
     statements = [builder.let("fails", i32(0))]
