@@ -1569,10 +1569,17 @@ def module(e):
         let("hz", call("ex_text_z", v("host"))),
         k.if_(e.not_(call("ex_text_whole", v("hz"))), k.ret(k.num(kon("e_inval"), "t_i32"))),
         let("h", stream(raw(v("sr")), "handle")),
-        let("addr", k.cast(malloc(sizeof("t_p_sockaddr_in")), "t_p_sockaddr_in")),
+        # the address, a stack local (as `ex_tcp_port`'s): filled by `uv_ip4_addr`, read by the bind
+        let("sn", e.call(k.lof("values", "zero"), k.lo("t_sockname"))),
+        let(
+            "addr",
+            k.cast(
+                e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.fld(v("sn"), "sa")), p("to", k.lo("t_pv")))),
+                "t_p_sockaddr_in",
+            ),
+        ),
         let("r", uv("uv_ip4_addr", _buf_data(k, v("hz")), k.numc(v("port"), "t_i32"), v("addr"))),
         k.if_(k.eq(v("r"), e.n(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
-        free(k.cast(v("addr"), "t_pv")),
         k.if_(
             k.eq(v("r"), e.n(0)),
             k.set(v("r"), uv("uv_listen", v("h"), v("backlog"), k.fn_ptr("ex_on_connection"))),
