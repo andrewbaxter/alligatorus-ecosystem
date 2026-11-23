@@ -21,13 +21,27 @@ library of Linux and WASI) has a file per build, its name suffixed by the build 
 importing it gets the build its own build may import. An import of a module with no build the importer may import
 (a portable library importing a platform's module, a browser module importing libc-hosted.atz, a module of one
 architecture importing a library of the other only) fails the generation, naming both. A sys-only module
-(`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`)."""
+(`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`).
+
+An app of a triple (an entry whose builder ends it through root_mode.py) runs on its triple's test layer
+(`PLATFORMS_TEST`) unless its entry's fourth column is `PRODUCTION`: a production app runs on the triple's platform
+layer (`PLATFORMS`), with no check of the run (`platform_of`).
+
+This module imports data alone (the tables of the jiff, matrix, model and ormning projects import no builder): the
+builders import it (eco_mb.py), and a builder's import of it must not come back here."""
 
 from .jiff import table as jiff_table
+from .matrix import kits as matrix_kits
 from .matrix import table as matrix_table
 from .model import iby_llvm_cases
 from .ormning import sqlite_db_spec
-from .root_mode import APP, IR
+
+# How an llvm app module ends (root_mode.py `root_mode_finish`, the mode argument of the builders taking one): build an
+# app, or log the rendered IR (the `-ir` modules, checked by tests/tools/ir-lines.sh).
+APP = "app"
+IR = "ir"
+# The fourth column of a production app's entry (`platform_of`).
+PRODUCTION = "production"
 
 # The llvm target's architectures (llvm/llvm_arch.py).
 ARCH_X86_64 = "x86_64"
@@ -49,14 +63,12 @@ PLATFORMS = {
 }
 # The test platform layer of a triple, (project, name, builder module): its platform layer with a check of the run
 # (platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz, platform-browser-heapcheck.atz: a heap balance check),
-# the layer of every app of the triple but the production apps (`APPS_PRODUCTION`). Its builder takes the triple.
+# the layer of every app of the triple but the production apps (`PRODUCTION`). Its builder takes the triple.
 PLATFORMS_TEST = {
     TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heapcheck"),
     TRIPLE_WASI: ("platform", "platform-wasi-heapcheck.atz", "wasi_heapcheck"),
     TRIPLE_BROWSER: ("web", "platform-browser-heapcheck.atz", "platform_browser_heapcheck"),
 }
-# The apps that are not tests: they run on their triple's production layer (`PLATFORMS`).
-APPS_PRODUCTION = {"synth-midi-sine.atz", "http-static-uv.atz"}
 
 # The sys-only modules: the memory implementation whose records add, to the public surface (lifetimes.atz,
 # destructor.atz), making owned types over raw values, adopting, the `raw`/`forget` keys and the borrow internals.
@@ -134,7 +146,7 @@ SYS_IMPORTERS = (
 
 # The modules importing no llvm target, by project: (name, builder module, args).
 FREE = {
-    "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_table.KITS_FREE)],
+    "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_kits.KITS_FREE)],
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
         ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
@@ -351,10 +363,10 @@ HEAP_BALANCE_APPS = [
     ("heap-balance-test-exit-leak.atz", "heap_balance_test", ("exit_leak",)),
 ]
 
-# The modules of each triple, by project: (name, builder module, args).
+# The modules of each triple, by project: (name, builder module, args), a production app's with `PRODUCTION` fourth.
 LINUX = {
     "ormning": sqlite_db_spec.registry_entries(),
-    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
+    "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
     "numeric": [
         ("math-test-llvm.atz", "math_test_llvm", ()),
         ("text-test-llvm.atz", "text_test_llvm", ()),
@@ -427,13 +439,13 @@ LINUX = {
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
         ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
-        ("http-static-uv.atz", "http_static", ()),
+        ("http-static-uv.atz", "http_static", (), PRODUCTION),
     ],
     "pipewire": [
         ("pipewire-1.6.atz", "pipewire", ()),
     ],
     "synth": [
-        ("synth-midi-sine.atz", "synth", (APP,)),
+        ("synth-midi-sine.atz", "synth", (APP,), PRODUCTION),
         ("synth-midi-sine-ir.atz", "synth", (IR,)),
     ],
     "core": [
@@ -662,7 +674,7 @@ LINUX = {
 
 WASI = {
     "libc": [("libc-hosted.atz", "libc", ())],
-    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
+    "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
     "platform": HEAP_BALANCE_APPS,
     "wasi": [("wasi-0.1.atz", "wasi", ())],
     "wasm32": [
@@ -788,8 +800,9 @@ OF_TRIPLE = {TRIPLE_LINUX: LINUX, TRIPLE_WASI: WASI, TRIPLE_BROWSER: BROWSER}
 
 def _entries():
     """Every (project, name, builder module, args, builds) entry: the builds of a name registered under several
-    triples merged (its builder, args and project agree)."""
+    triples merged (its builder, args and project agree); and the names of the production apps."""
     out = {}
+    production = set()
 
     def add(project, name, builder, args, builds):
         if name in out:
@@ -810,12 +823,15 @@ def _entries():
             add(project, name, builder, (triple,), (triple,))
     for triple, projects in OF_TRIPLE.items():
         for project, items in projects.items():
-            for name, builder, args in items:
+            for name, builder, args, *layer in items:
+                assert layer in ([], [PRODUCTION]), (name, layer)
+                if layer:
+                    production.add(name)
                 add(project, name, builder, args, (triple,))
-    return out
+    return out, production
 
 
-_ENTRIES = _entries()
+_ENTRIES, _PRODUCTION = _entries()
 
 
 def builds_of(name):
@@ -845,8 +861,8 @@ assert len({f for _, f, _, _, _, _ in modules()}) == len(modules()), "two module
 
 def platform_of(name, triple):
     """The name of the platform layer the app `name` of the triple `triple` runs on: its triple's test layer
-    (`PLATFORMS_TEST`) unless it is a production app (`APPS_PRODUCTION`) or the triple has none, else its triple's."""
-    if triple in PLATFORMS_TEST and name not in APPS_PRODUCTION:
+    (`PLATFORMS_TEST`) unless it is a production app (`PRODUCTION`) or the triple has none, else its triple's."""
+    if triple in PLATFORMS_TEST and name not in _PRODUCTION:
         return PLATFORMS_TEST[triple][1]
     return PLATFORMS[triple][1]
 
