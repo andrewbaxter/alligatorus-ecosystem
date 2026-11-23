@@ -3432,12 +3432,14 @@ def _lborrow(e, x):
                                         e.mb.return_to("__lbr", e.v("r")),
                                     ),
                                 ),
+                                # the reservation stays until the binding has taken it over (`borrow_as` below
+                                # keeps the stake's own path: a landing's join over several paths of one root)
                                 *under_bind(
                                     e,
                                     "reference",
                                     ref_type(e, under(), in_(e, "kind")),
                                     br_t,
-                                    between=[e.let("__u", use_(bk(e, False), br_t, "borrow bind")), release()],
+                                    between=[e.let("__u", use_(bk(e, False), br_t, "borrow bind"))],
                                     value=unwrap_m(e, ref_materialize_er(e, under(), a(e, "cv"), in_(e, "kind")), br_t),
                                 ),
                                 e.mb.return_to("__lbr", e.v("r")),
@@ -3446,10 +3448,11 @@ def _lborrow(e, x):
                     ),
                     e.if_only(e.v("__lcp"), ret_m(e, e.eresult_ok(br_t, e.v("r")))),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
-                    # the binding borrows what the reference's reservation covered (its root at the reference's kind)
-                    # under its own id; the reservation ends
-                    e.if_only(
-                        has_origin(e, in_(e, "origin")),
+                    # the binding borrows what the reference's reservation covered (its root at the reference's kind,
+                    # at the stake's path: `borrow_as` reads it, so the reservation ends only after) under its own id
+                    e.if_else(
+                        e.not_(has_origin(e, in_(e, "origin"))),
+                        release(),
                         e.seq(
                             e.let(
                                 "__b",

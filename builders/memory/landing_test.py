@@ -241,10 +241,16 @@ def module(e, mode=APP):
             e.ret(read(is_block)),
         )
         checks = [check(e.eq(pcall("bad", i32(1)), e.n(1)))]
-    # the calls of the functions declaring an exception are guarded (none throws out)
+    # the calls of the functions declaring an exception are guarded (none throws out); a main calling none has no
+    # exception site, so no handler
+    called = bodies if err is None else [which]
     body = e.seq(
         e.let("fails", i32(0)),
-        e.mb.try_catch_finally(e.seq(*checks), ("err", lo("t_i32"), e.mb.set(e.v("fails"), i32(100))), None),
+        (
+            e.mb.try_catch_finally(e.seq(*checks), ("err", lo("t_i32"), e.mb.set(e.v("fails"), i32(100))), None)
+            if any(name in throwing for name in called)
+            else e.seq(*checks)
+        ),
         e.ret(e.v("fails")),
     )
     top.append(main_func(e, "ll", "main_fn_t", body))
