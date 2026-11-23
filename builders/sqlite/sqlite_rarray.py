@@ -40,6 +40,7 @@ shared block), where a failed allocation traps.
 """
 
 from ..llvm.app import func as func_fn
+from ..collections import vec
 from ..eco_mb import p
 from ..llvm.extern import bind_types, llvm_top
 from ..memory import box, destructor
@@ -387,7 +388,7 @@ def _methods(e):
         e.let("row", _at(e, cur, "row")),
         e.let("kind", item("kind")),
         e.let("blen", item("bytes", "len")),
-        e.let("bdata", _cast(e, d, item("bytes", "data"), "t_pu8")),
+        e.let("bdata", _cast(e, d, e.mb.field(item("bytes"), _lo(e, "vec_data_key", d)), "t_pu8")),
         e.if_only(e.eq(e.v("kind"), e.n(_KINDS["null"])), _x(e, d, "sqlite3_result_null", e.v("ctx"))),
         e.if_only(
             e.eq(e.v("kind"), e.n(_KINDS["integer"])),
@@ -665,6 +666,9 @@ def _module_fn(e, x, llvm):
 def module(e):
     x = []
     _TG.imports(e, x, heap=True, libs=("vec",))
+    # a text or blob item's bytes go to SQLite from the vec's storage: the sys-only key (registry.py SYS_IMPORTERS)
+    x.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    x.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     x.append(e.let("shared", e.import_local("shared", box.FILES[box.SHARED])))
     x.append(e.let("raw", e.import_local("sqlite", sqlite_raw.FILE)))
     x.append(e.let("sq", e.import_local("sqlite", sqlite.FILE)))
