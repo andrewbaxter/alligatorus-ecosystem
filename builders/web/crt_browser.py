@@ -53,7 +53,7 @@ MATH = (
     " __math_xflowf __math_invalidf __math_divzerof scalbn scalbnl fmodl copysignl fabsl __fpclassifyl"
 ).split()
 # musl's translation units: the libm functions, strtod and its scanner (over a string as a FILE)
-MUSL_SOURCES = [f"src/math/{f}.c" for f in MATH] + [
+MUSL_SOURCES = [f"src/math/{function_name}.c" for function_name in MATH] + [
     "src/stdlib/strtod.c",
     "src/internal/floatscan.c",
     "src/internal/shgetc.c",
@@ -65,20 +65,23 @@ MUSL_HEADERS = [
     "arch/generic/bits/errno.h",
     "arch/generic/bits/limits.h",
     "arch/generic/fp_arch.h",
-    *[f"include/{h}.h" for h in "alloca ctype endian errno features float limits math stdint stdio stdlib".split()],
-    *[f"include/{h}.h" for h in "stdbool string strings unistd sys/syscall sys/types sys/select".split()],
-    *[f"src/include/{h}.h" for h in "errno features stdio stdlib string unistd".split()],
-    *[f"src/internal/{h}.h" for h in "floatscan libm shgetc stdio_impl syscall".split()],
-    *[f"src/math/{h}.h" for h in "exp2f_data exp_data log_data logf_data pow_data powf_data".split()],
+    *[
+        f"include/{header}.h"
+        for header in "alloca ctype endian errno features float limits math stdint stdio stdlib".split()
+    ],
+    *[f"include/{header}.h" for header in "stdbool string strings unistd sys/syscall sys/types sys/select".split()],
+    *[f"src/include/{header}.h" for header in "errno features stdio stdlib string unistd".split()],
+    *[f"src/internal/{header}.h" for header in "floatscan libm shgetc stdio_impl syscall".split()],
+    *[f"src/math/{header}.h" for header in "exp2f_data exp_data log_data logf_data pow_data powf_data".split()],
     "tools/mkalltypes.sed",
     "include/alltypes.h.in",
 ]
 
-GEN = "crt/gen"
-RT = "crt/compiler-rt"
+GENERATED = "crt/gen"
+COMPILER_RT = "crt/compiler-rt"
 # musl's installed headers, in musl's include order: the architecture's, the generic ones, the generated and the
 # installed (compiler-rt's sources include them too)
-INCLUDES = [f"-I{GEN}/arch", "-Icrt/musl/arch/generic", f"-I{GEN}/obj/include", "-Icrt/musl/include"]
+INCLUDES = [f"-I{GENERATED}/arch", "-Icrt/musl/arch/generic", f"-I{GENERATED}/obj/include", "-Icrt/musl/include"]
 # musl's flags for clang (its configure's), its include order: the installed headers after the internal ones
 CFLAGS = [
     "-std=c99",
@@ -94,8 +97,8 @@ CFLAGS = [
     "-Qunused-arguments",
     "-Wno-pointer-to-int-cast",
     *[
-        "-Werror=" + w
-        for w in "implicit-function-declaration implicit-int pointer-sign pointer-arith int-conversion".split()
+        "-Werror=" + warning
+        for warning in "implicit-function-declaration implicit-int pointer-sign pointer-arith int-conversion".split()
         + ["incompatible-pointer-types"]
     ],
 ]
@@ -121,31 +124,35 @@ def _script(dlmalloc_flags):
     """crt/build.sh (the module's doc); `dlmalloc_flags` are the flags dlmalloc is compiled with besides its
     configuration (`DLMALLOC_FLAGS`)."""
 
-    def q(arg):
-        return "'" + arg + "'"
+    def quote(text):
+        return "'" + text + "'"
 
     lines = [
         "set -eu",
         'cc="$1"',
         'abi="$2"',
         "shift 2",
-        f"mkdir -p crt/obj {GEN}/obj/include/bits",
-        f"sed -f crt/musl/tools/mkalltypes.sed {GEN}/arch/bits/alltypes.h.in crt/musl/include/alltypes.h.in"
-        f" > {GEN}/obj/include/bits/alltypes.h",
+        f"mkdir -p crt/obj {GENERATED}/obj/include/bits",
+        f"sed -f crt/musl/tools/mkalltypes.sed {GENERATED}/arch/bits/alltypes.h.in crt/musl/include/alltypes.h.in"
+        f" > {GENERATED}/obj/include/bits/alltypes.h",
         "opt -O2 --strip-debug crt/crt.ll -o crt/obj/crt.bc",
         'llc -O2 -filetype=obj -target-abi="$abi" crt/obj/crt.bc -o crt/obj/crt.o',
     ]
     abi = '-Xclang -target-abi -Xclang "$abi"'
-    flags = abi + " " + " ".join(q(f) for f in CFLAGS)
-    for src in MUSL_SOURCES:
-        obj = "musl-" + src.removeprefix("src/").replace("/", "-").removesuffix(".c") + ".o"
-        lines.append(f'"$cc" "$@" {flags} -c {q("crt/musl/" + src)} -o {q("crt/obj/" + obj)}')
-    dl = DLMALLOC_FLAGS + dlmalloc_flags
-    lines.append(f'"$cc" "$@" {flags} {" ".join(q(f) for f in dl)} -c crt/dlmalloc/malloc.c -o crt/obj/dlmalloc.o')
-    rt_flags = abi + " " + " ".join(q(f) for f in compiler_rt.CFLAGS + INCLUDES)
-    for src in compiler_rt.SOURCES:
+    flags = abi + " " + " ".join(quote(flag) for flag in CFLAGS)
+    for source in MUSL_SOURCES:
+        object_name = "musl-" + source.removeprefix("src/").replace("/", "-").removesuffix(".c") + ".o"
+        lines.append(f'"$cc" "$@" {flags} -c {quote("crt/musl/" + source)} -o {quote("crt/obj/" + object_name)}')
+    dlmalloc_all_flags = DLMALLOC_FLAGS + dlmalloc_flags
+    lines.append(
+        f'"$cc" "$@" {flags} {" ".join(quote(flag) for flag in dlmalloc_all_flags)}'
+        " -c crt/dlmalloc/malloc.c -o crt/obj/dlmalloc.o"
+    )
+    compiler_rt_flags = abi + " " + " ".join(quote(flag) for flag in compiler_rt.CFLAGS + INCLUDES)
+    for source in compiler_rt.SOURCES:
         lines.append(
-            f'"$cc" "$@" {rt_flags} -c {q(RT + "/" + src)} -o {q("crt/obj/rt-" + src.removesuffix(".c") + ".o")}'
+            f'"$cc" "$@" {compiler_rt_flags} -c {quote(COMPILER_RT + "/" + source)}'
+            f' -o {quote("crt/obj/rt-" + source.removesuffix(".c") + ".o")}'
         )
     return "\n".join(lines) + "\n"
 
@@ -155,34 +162,40 @@ def _headers():
     # the address-sized integer is `long`, as clang's size_t
     alltypes = (
         "#define _Addr long\n#define _Int64 long long\n#define _Reg long\n\n#define __BYTE_ORDER 1234\n"
-        f"#define __LONG_MAX 0x{2 ** (BITS - 1) - 1:X}L\n\n#ifndef __cplusplus\nTYPEDEF __WCHAR_TYPE__ wchar_t;\n#endif\n\n"
+        f"#define __LONG_MAX 0x{2 ** (BITS - 1) - 1:X}L\n\n"
+        "#ifndef __cplusplus\nTYPEDEF __WCHAR_TYPE__ wchar_t;\n#endif\n\n"
         "TYPEDEF float float_t;\nTYPEDEF double double_t;\n\n"
         "TYPEDEF struct { long long __ll; long double __ld; } max_align_t;\n"
     )
-    float_h = "".join(
-        f"#define {m} __{c}__\n"
-        for m, c in [
+    float_header = "".join(
+        f"#define {macro} __{builtin_macro}__\n"
+        for macro, builtin_macro in [
             ("FLT_EVAL_METHOD", "FLT_EVAL_METHOD"),
             ("LDBL_TRUE_MIN", "LDBL_DENORM_MIN"),
-            *[(f"LDBL_{x}", f"LDBL_{x}") for x in "MIN MAX EPSILON MANT_DIG MIN_EXP MAX_EXP DIG MIN_10_EXP".split()],
+            *[
+                (f"LDBL_{suffix}", f"LDBL_{suffix}")
+                for suffix in "MIN MAX EPSILON MANT_DIG MIN_EXP MAX_EXP DIG MIN_10_EXP".split()
+            ],
             ("LDBL_MAX_10_EXP", "LDBL_MAX_10_EXP"),
             ("DECIMAL_DIG", "DECIMAL_DIG"),
         ]
     )
-    fast = "".join(f"typedef {s}int32_t {s}int_fast{n}_t;\n" for s in ["", "u"] for n in [16, 32]) + "".join(
-        f"#define {s}INT_FAST{n}_{lim} {s}INT32_{lim}\n"
-        for s, lim in [("", "MIN"), ("", "MAX"), ("U", "MAX")]
-        for n in [16, 32]
+    fast = "".join(
+        f"typedef {sign}int32_t {sign}int_fast{number}_t;\n" for sign in ["", "u"] for number in [16, 32]
+    ) + "".join(
+        f"#define {sign}INT_FAST{number}_{limit} {sign}INT32_{limit}\n"
+        for sign, limit in [("", "MIN"), ("", "MAX"), ("U", "MAX")]
+        for number in [16, 32]
     )
     limits = [("INTPTR_MIN", "INT", "MIN"), ("INTPTR_MAX", "INT", "MAX"), ("UINTPTR_MAX", "UINT", "MAX")]
     limits += [("PTRDIFF_MIN", "INT", "MIN"), ("PTRDIFF_MAX", "INT", "MAX"), ("SIZE_MAX", "UINT", "MAX")]
-    stdint = fast + "".join(f"#define {m} {t}{BITS}_{lim}\n" for m, t, lim in limits)
+    stdint = fast + "".join(f"#define {macro} {type_prefix}{BITS}_{limit}\n" for macro, type_prefix, limit in limits)
     # the programming environment: ILP32
     posix = "#define _POSIX_V6_ILP32_OFFBIG 1\n#define _POSIX_V7_ILP32_OFFBIG 1\n"
-    syscalls = "".join(f"long __syscall{n}(long{', long' * n});\n" for n in range(7))
+    syscalls = "".join(f"long __syscall{number}(long{', long' * number});\n" for number in range(7))
     return [
         ("arch/bits/alltypes.h.in", alltypes),
-        ("arch/bits/float.h", float_h),
+        ("arch/bits/float.h", float_header),
         ("arch/bits/stdint.h", stdint),
         ("arch/bits/posix.h", posix),
         ("arch/syscall_arch.h", syscalls),
@@ -190,7 +203,7 @@ def _headers():
     ]
 
 
-def _bytes_t(builder):
+def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
@@ -207,7 +220,7 @@ def _read(builder, file):
                         entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("f"), "len"))
                     ),
                 ),
-                _bytes_t(builder),
+                _bytes_type(builder),
             )
         ),
     )
@@ -220,18 +233,18 @@ class Crt:
 
     def __init__(self, builder):
         self.builder = builder
-        k = self.k = Kit(builder)
+        kit = self.kit = Kit(builder)
         top = self.top = []
-        k.bind(top)
+        kit.bind(top)
         top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
-        top.append(builder.let("t_pi32", k.ptr_t("t_i32")))
-        top.append(builder.let("m", builder.call(k.llvm("new"), builder.tuple())))
+        top.append(builder.let("t_pi32", kit.ptr_t("t_i32")))
+        top.append(builder.let("m", builder.call(kit.llvm("new"), builder.tuple())))
         self.externs = []
         self.globals = []
-        self.fns = []
-        self.host_fns = []
+        self.functions = []
+        self.host_functions = []
         self.dlmalloc_flags = []
-        self.types = {x.name: x for x in libc_core.EXTERNS}
+        self.types = {extern.name: extern for extern in libc_core.EXTERNS}
         self.types["sbrk"] = Extern("sbrk", ["isize"], "pv", False)
         self.types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
         self.extern("i_memcpy", f"llvm.memcpy.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
@@ -239,163 +252,181 @@ class Crt:
         self.extern("i_memset", f"llvm.memset.p0.i{BITS}", ["pv", "i8", "usize", "i1"], "void")
         self.extern("i_fmin", "llvm.minimumnum.f64", ["f64", "f64"], "f64")
         self.extern("i_fmax", "llvm.maximumnum.f64", ["f64", "f64"], "f64")
-        for op in ["sqrt", "floor", "ceil", "fabs"]:
-            for t in ["f64", "f32"]:
-                self.extern(f"i_{op}_{t}", f"llvm.{op}.{t}", [t], t)
+        for operation in ["sqrt", "floor", "ceil", "fabs"]:
+            for float_type in ["f64", "f32"]:
+                self.extern(f"i_{operation}_{float_type}", f"llvm.{operation}.{float_type}", [float_type], float_type)
         self.global_("errno", "t_i32")
-        self._own_fns()
+        self._own_functions()
 
-    def extern(self, name, sym, params, ret):
+    def extern(self, name, symbol, parameters, return_type):
         """The extern `sym` (an intrinsic, or a function of the C objects) bound under `name`."""
-        self.externs.append((name, sym, params, ret))
+        self.externs.append((name, symbol, parameters, return_type))
 
-    def global_(self, name, ty):
+    def global_(self, name, type_):
         """A zeroed global of the type binding `ty`, bound under `name` (`Kit.gptr` its address)."""
-        self.globals.append((name, ty))
+        self.globals.append((name, type_))
 
-    def fn(self, name, params, stmts):
+    def function(self, name, parameters, statements):
         """The exported function `name` of the libc-core.atz contract (`types`), its parameter names and its body's
         statements (`Kit.ret` returns)."""
-        self.fns.append((name, params, stmts))
+        self.functions.append((name, parameters, statements))
 
-    def host_fn(self, name, ty, stmts):
+    def host_function(self, name, type_, statements):
         """The function `name` exported to the host, of the function type `ty`, with the body `stmts`."""
-        self.host_fns.append((name, ty, stmts))
+        self.host_functions.append((name, type_, statements))
 
-    def _own_fns(self):
+    def _own_functions(self):
         builder = self.builder
-        k = self.k
-        v = builder.use
-        no = k.b(False)
-        i, n = v("i"), v("n")
+        kit = self.kit
+        use = builder.use
+        not_volatile = kit.b(False)
+        i, size = use("i"), use("n")
 
         def byte_loop(label, *body):
             """`i` (usize) from 0 while the loop runs: `body` per byte, then the next."""
             return [
-                builder.let("i", k.num(0, "t_usize")),
-                k.loop(label, *body, k.set(i, k.add(i, builder.number(1)))),
+                builder.let("i", kit.num(0, "t_usize")),
+                kit.loop(label, *body, kit.set(i, kit.add(i, builder.number(1)))),
             ]
 
         def minus_one():
-            return tm.convert(builder, k.lof("llvm", "int_to_ptr"), k.num(-1, "t_isize"), k.lo("t_pv"))
+            return tm.convert(builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pv"))
 
-        self.fn("memcpy", ["d", "s", "n"], [k.call("i_memcpy", v("d"), v("s"), n, no), k.ret(v("d"))])
-        self.fn("memmove", ["d", "s", "n"], [k.call("i_memmove", v("d"), v("s"), n, no), k.ret(v("d"))])
-        self.fn("memset", ["d", "c", "n"], [k.call("i_memset", v("d"), k.wrap(v("c"), "t_i8"), n, no), k.ret(v("d"))])
-        self.fn(
+        self.function(
+            "memcpy", ["d", "s", "n"], [kit.call("i_memcpy", use("d"), use("s"), size, not_volatile), kit.ret(use("d"))]
+        )
+        self.function(
+            "memmove",
+            ["d", "s", "n"],
+            [kit.call("i_memmove", use("d"), use("s"), size, not_volatile), kit.ret(use("d"))],
+        )
+        self.function(
+            "memset",
+            ["d", "c", "n"],
+            [kit.call("i_memset", use("d"), kit.wrap(use("c"), "t_i8"), size, not_volatile), kit.ret(use("d"))],
+        )
+        self.function(
             "memcmp",
             ["a", "b", "n"],
             [
-                builder.let("pa", k.cast(v("a"), "t_pu8")),
-                builder.let("pb", k.cast(v("b"), "t_pu8")),
+                builder.let("pa", kit.cast(use("a"), "t_pu8")),
+                builder.let("pb", kit.cast(use("b"), "t_pu8")),
                 *byte_loop(
                     "l",
-                    k.if_(k.ge(i, n), k.brk("l")),
-                    builder.let("x", k.numc(k.at(v("pa"), i), "t_i32")),
-                    builder.let("y", k.numc(k.at(v("pb"), i), "t_i32")),
-                    k.if_(k.ne(v("x"), v("y")), k.ret(k.sub(v("x"), v("y")))),
+                    kit.if_(kit.ge(i, size), kit.brk("l")),
+                    builder.let("x", kit.numc(kit.at(use("pa"), i), "t_i32")),
+                    builder.let("y", kit.numc(kit.at(use("pb"), i), "t_i32")),
+                    kit.if_(kit.ne(use("x"), use("y")), kit.ret(kit.sub(use("x"), use("y")))),
                 ),
-                k.ret(k.i32(0)),
+                kit.ret(kit.i32(0)),
             ],
         )
-        self.fn("strlen", ["s"], byte_loop("l", k.if_(k.eq(k.at(v("s"), i), builder.number(0)), k.ret(i))))
-        self.fn("fmin", ["x", "y"], [k.ret(k.call("i_fmin", v("x"), v("y")))])
-        self.fn("fmax", ["x", "y"], [k.ret(k.call("i_fmax", v("x"), v("y")))])
-        for op in ["sqrt", "floor", "ceil", "fabs"]:
-            for t, suffix in [("f64", ""), ("f32", "f")]:
-                if any(x.name == op + suffix for x in libc_core.EXTERNS):
-                    self.fn(op + suffix, ["x"], [k.ret(k.call(f"i_{op}_{t}", v("x")))])
-        self.fn(
+        self.function(
+            "strlen", ["s"], byte_loop("l", kit.if_(kit.eq(kit.at(use("s"), i), builder.number(0)), kit.ret(i)))
+        )
+        self.function("fmin", ["x", "y"], [kit.ret(kit.call("i_fmin", use("x"), use("y")))])
+        self.function("fmax", ["x", "y"], [kit.ret(kit.call("i_fmax", use("x"), use("y")))])
+        for operation in ["sqrt", "floor", "ceil", "fabs"]:
+            for float_type, suffix in [("f64", ""), ("f32", "f")]:
+                if any(extern.name == operation + suffix for extern in libc_core.EXTERNS):
+                    self.function(
+                        operation + suffix, ["x"], [kit.ret(kit.call(f"i_{operation}_{float_type}", use("x")))]
+                    )
+        self.function(
             "sbrk",
             ["n"],
             [
-                k.if_(k.lt(n, builder.number(0)), k.ret(minus_one())),
-                k.if_(k.ne(k.rem(n, builder.number(PAGE)), builder.number(0)), k.trap()),
+                kit.if_(kit.lt(size, builder.number(0)), kit.ret(minus_one())),
+                kit.if_(kit.ne(kit.rem(size, builder.number(PAGE)), builder.number(0)), kit.trap()),
                 builder.let(
                     "old",
                     builder.call(
-                        k.lof("wasm32", "memory_grow"), builder.tuple(k.i32(0), k.div(n, builder.number(PAGE)))
+                        kit.lof("wasm32", "memory_grow"), builder.tuple(kit.i32(0), kit.div(size, builder.number(PAGE)))
                     ),
                 ),
-                k.if_(
-                    k.eq(v("old"), k.num(-1, "t_isize")),
-                    k.set(k.at(k.gptr("errno")), k.i32(ENOMEM)),
-                    k.ret(minus_one()),
+                kit.if_(
+                    kit.eq(use("old"), kit.num(-1, "t_isize")),
+                    kit.set(kit.at(kit.gptr("errno")), kit.i32(ENOMEM)),
+                    kit.ret(minus_one()),
                 ),
-                k.ret(
+                kit.ret(
                     tm.convert(
-                        builder, k.lof("llvm", "int_to_ptr"), k.mul(v("old"), builder.number(PAGE)), k.lo("t_pv")
+                        builder,
+                        kit.lof("llvm", "int_to_ptr"),
+                        kit.mul(use("old"), builder.number(PAGE)),
+                        kit.lo("t_pv"),
                     )
                 ),
             ],
         )
-        self.fn("___errno_location", [], [k.ret(k.gptr("errno"))])
+        self.function("___errno_location", [], [kit.ret(kit.gptr("errno"))])
 
     def finish(self):
         """The module's expressions: the llvm code (`ir`) and the files its objects are built from (`files`)."""
         builder = self.builder
-        k = self.k
+        kit = self.kit
         top = self.top
-        v = builder.use
-        for name, sym, params, ret in self.externs:
+        use = builder.use
+        for name, symbol, parameters, return_type in self.externs:
             top.append(
                 builder.let(
                     name,
                     builder.call(
-                        k.llvm("extern_fn"),
+                        kit.llvm("extern_fn"),
                         builder.record(
-                            entry("name", builder.string(sym)),
-                            entry("ty", k.fn_t(["t_" + t for t in params], "t_" + ret)),
+                            entry("name", builder.string(symbol)),
+                            entry("ty", kit.fn_t(["t_" + type_name for type_name in parameters], "t_" + return_type)),
                             entry("libs", builder.tuple()),
                         ),
                     ),
                 )
             )
-        for name, ty in self.globals:
-            k.global_(top, name, ty)
-        for name, params, body in self.fns:
-            ex = self.types[name]
+        for name, type_ in self.globals:
+            kit.global_(top, name, type_)
+        for name, parameters, body in self.functions:
+            extern = self.types[name]
             top.append(
                 builder.let(
                     "d_" + name,
                     builder.call(
-                        k.llvm("export_attrs_fn"),
+                        kit.llvm("export_attrs_fn"),
                         builder.record(
-                            entry("mod", v("m")),
+                            entry("mod", use("m")),
                             entry("name", builder.string(name)),
                             entry(
                                 "params",
                                 builder.list_new(
-                                    builder.module_builder.types_string(), *[builder.string(pn) for pn in params]
+                                    builder.module_builder.types_string(),
+                                    *[builder.string(parameter_name) for parameter_name in parameters],
                                 ),
                             ),
-                            entry("ty", k.fn_t(["t_" + t for t in ex.params], "t_" + ex.ret)),
-                            entry("body", builder.stage(k.fn_body(body))),
+                            entry("ty", kit.fn_t(["t_" + type_name for type_name in extern.params], "t_" + extern.ret)),
+                            entry("body", builder.stage(kit.fn_body(body))),
                             entry("attrs", builder.string('"no-builtins"')),
                         ),
                     ),
                 )
             )
-        for name, ty, body in self.host_fns:
+        for name, type_, body in self.host_functions:
             top.append(
                 builder.let(
                     "d_" + name,
                     builder.call(
-                        builder.field(v("wasm32"), "export_host_fn"),
+                        builder.field(use("wasm32"), "export_host_fn"),
                         builder.record(
-                            entry("mod", v("m")),
+                            entry("mod", use("m")),
                             entry("name", builder.string(name)),
                             entry("params", builder.list_new(builder.module_builder.types_string())),
-                            entry("ty", ty),
-                            entry("body", builder.stage(k.fn_body(body))),
+                            entry("ty", type_),
+                            entry("body", builder.stage(kit.fn_body(body))),
                         ),
                     ),
                 )
             )
-        top.append(builder.let("render", tm.module_must(builder, builder.call_method_no_argument(v("m"), "render"))))
+        top.append(builder.let("render", tm.module_must(builder, builder.call_method_no_argument(use("m"), "render"))))
         utf8 = builder.module_builder.eval_str_utf8()
         entries = [entry("crt/build.sh", builder.call(utf8, builder.string(_script(self.dlmalloc_flags))))]
-        entries += [entry(f"{GEN}/{path}", builder.call(utf8, builder.string(text))) for path, text in _headers()]
+        entries += [entry(f"{GENERATED}/{path}", builder.call(utf8, builder.string(text))) for path, text in _headers()]
         musl = builder.import_git("musl", MUSL_REPO, MUSL_COMMIT)
         for path in MUSL_SOURCES + MUSL_HEADERS:
             entries.append(entry("crt/musl/" + path, _read(builder, builder.field(musl, *path.split("/")))))
@@ -406,13 +437,17 @@ class Crt:
         )
         for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
             entries.append(
-                entry(f"{RT}/{name}", _read(builder, builder.import_http(name, compiler_rt.URL + name, sha256)))
+                entry(
+                    f"{COMPILER_RT}/{name}", _read(builder, builder.import_http(name, compiler_rt.URL + name, sha256))
+                )
             )
         top.append(
             builder.return_(
                 builder.record(
-                    entry("ir", builder.field(v("render"), "ir")),
-                    entry("files", builder.map_new(builder.module_builder.types_string(), _bytes_t(builder), *entries)),
+                    entry("ir", builder.field(use("render"), "ir")),
+                    entry(
+                        "files", builder.map_new(builder.module_builder.types_string(), _bytes_type(builder), *entries)
+                    ),
                 )
             )
         )

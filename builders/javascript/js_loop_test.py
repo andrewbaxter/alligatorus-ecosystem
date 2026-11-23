@@ -7,7 +7,7 @@ from .. import target_mb as tm
 from .js_test_mb import log_num as _log
 
 
-def _bytes_t(builder):
+def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
@@ -15,22 +15,22 @@ def _utf8(builder, text):
     return builder.call(builder.module_builder.eval_str_utf8(), text)
 
 
-def _fn(builder, params, ret):
+def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret)),
+        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
     )
 
 
-def _incr(builder, var):
+def _increment(builder, variable):
     return builder.module_builder.set(
-        builder.lower(builder.use(var)),
-        builder.module_builder.operator_add(builder.lower(builder.use(var)), builder.number(1)),
+        builder.lower(builder.use(variable)),
+        builder.module_builder.operator_add(builder.lower(builder.use(variable)), builder.number(1)),
     )
 
 
-def _is(builder, var, n):
-    return builder.module_builder.operator_eq(builder.lower(builder.use(var)), builder.number(n))
+def _is(builder, variable, number):
+    return builder.module_builder.operator_eq(builder.lower(builder.use(variable)), builder.number(number))
 
 
 def module(builder):
@@ -39,28 +39,28 @@ def module(builder):
     top.append(builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
     number = builder.field(builder.use("js"), "number")
     string = builder.field(builder.use("js"), "string")
-    for name, js_name, ty_ in [
-        ("log", "console.log", _fn(builder, [string], builder.field(builder.use("js"), "void"))),
-        ("str", "String", _fn(builder, [number], string)),
+    for name, js_name, type_ in [
+        ("log", "console.log", _function_type(builder, [string], builder.field(builder.use("js"), "void"))),
+        ("str", "String", _function_type(builder, [number], string)),
     ]:
         top.append(
             builder.let(
                 name,
                 builder.call(
                     builder.field(builder.use("js"), "global_fn"),
-                    builder.record(builder.entry("name", builder.string(js_name)), builder.entry("ty", ty_)),
+                    builder.record(builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)),
                 ),
             )
         )
-    for var in ["cnt", "o"]:
+    for variable in ["cnt", "o"]:
         top.append(
             builder.let(
-                var,
+                variable,
                 builder.call(
                     builder.field(builder.use("js"), "var_fn"),
                     builder.record(
                         builder.entry("mod", builder.use("m")),
-                        builder.entry("name", builder.string(var)),
+                        builder.entry("name", builder.string(variable)),
                         builder.entry("ty", number),
                     ),
                 ),
@@ -76,7 +76,7 @@ def module(builder):
                     builder.entry("mod", builder.use("m")),
                     builder.entry("name", builder.string("drain")),
                     builder.entry("params", builder.tuple(builder.string("limit"))),
-                    builder.entry("ty", _fn(builder, [number], number)),
+                    builder.entry("ty", _function_type(builder, [number], number)),
                     builder.entry(
                         "body",
                         builder.stage(
@@ -92,7 +92,7 @@ def module(builder):
                                                 "drain", builder.lower(builder.use("cnt"))
                                             ),
                                         ),
-                                        _incr(builder, "cnt"),
+                                        _increment(builder, "cnt"),
                                     )
                                 ),
                             )
@@ -102,7 +102,7 @@ def module(builder):
             ),
         )
     )
-    string_s = builder.lower(string)
+    lowered_string = builder.lower(string)
     top.append(
         tm.module_must(
             builder,
@@ -116,7 +116,7 @@ def module(builder):
                             "count",
                             builder.module_builder.loop(
                                 builder.sequence(
-                                    _incr(builder, "cnt"),
+                                    _increment(builder, "cnt"),
                                     builder.if_only(
                                         _is(builder, "cnt", 3), builder.module_builder.return_label("count")
                                     ),
@@ -130,7 +130,7 @@ def module(builder):
                                 "found",
                                 builder.module_builder.loop(
                                     builder.sequence(
-                                        _incr(builder, "cnt"),
+                                        _increment(builder, "cnt"),
                                         builder.if_only(
                                             _is(builder, "cnt", 5),
                                             builder.module_builder.return_to(
@@ -150,11 +150,11 @@ def module(builder):
                                     builder.if_only(
                                         _is(builder, "cnt", 4),
                                         builder.module_builder.return_to(
-                                            "pick", builder.module_builder.as_(builder.string("four"), string_s)
+                                            "pick", builder.module_builder.as_(builder.string("four"), lowered_string)
                                         ),
                                     ),
                                     builder.module_builder.return_to(
-                                        "pick", builder.module_builder.as_(builder.string("five"), string_s)
+                                        "pick", builder.module_builder.as_(builder.string("five"), lowered_string)
                                     ),
                                 ),
                             ),
@@ -162,7 +162,7 @@ def module(builder):
                         builder.call(
                             builder.lower(builder.use("log")),
                             builder.module_builder.operator_add(
-                                builder.module_builder.as_(builder.string("pick "), string_s), builder.use("pick")
+                                builder.module_builder.as_(builder.string("pick "), lowered_string), builder.use("pick")
                             ),
                         ),
                         builder.module_builder.set(builder.lower(builder.use("o")), builder.number(0)),
@@ -170,12 +170,12 @@ def module(builder):
                             "outer",
                             builder.module_builder.loop(
                                 builder.sequence(
-                                    _incr(builder, "o"),
+                                    _increment(builder, "o"),
                                     builder.module_builder.labeled(
                                         "inner",
                                         builder.module_builder.loop(
                                             builder.sequence(
-                                                _incr(builder, "cnt"),
+                                                _increment(builder, "cnt"),
                                                 builder.if_only(
                                                     _is(builder, "cnt", 7),
                                                     builder.module_builder.return_label("inner"),
@@ -223,7 +223,7 @@ def module(builder):
                 builder.module_builder.builtin("dir"),
                 builder.map_new(
                     builder.module_builder.types_string(),
-                    _bytes_t(builder),
+                    _bytes_type(builder),
                     builder.entry(
                         "main.js",
                         _utf8(

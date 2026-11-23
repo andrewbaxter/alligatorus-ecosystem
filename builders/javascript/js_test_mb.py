@@ -1,7 +1,7 @@
 """Helpers shared by the js test apps (js-loop-test, js-reference-test)."""
 
 
-def log_num(builder, label, n):
+def log_num(builder, label, number):
     """Logs `label n` (`n` a number) through the level's `log` (console.log) and `str` (String) imports."""
     return builder.call(
         builder.lower(builder.use("log")),
@@ -9,6 +9,6 @@ def log_num(builder, label, n):
             builder.module_builder.as_(
                 builder.string(label + " "), builder.lower(builder.field(builder.use("js"), "string"))
             ),
-            builder.call(builder.lower(builder.use("str")), n),
+            builder.call(builder.lower(builder.use("str")), number),
         ),
     )

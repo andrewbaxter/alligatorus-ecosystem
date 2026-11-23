@@ -55,11 +55,11 @@ from ..target_mb import (
     variant_is,
     xx,
 )
-from ..javascript.js import fn_t
+from ..javascript.js import function_type
 from .webidl import INTRINSICS
 
 # The runtime's values (`js.func_fn`/`var_fn`/`global_fn` results: declared values) and types a hook refers to.
-RT_VALUES = [
+DYNAMIC_VALUES = [
     "h_new",
     "h_new_cb",
     "cb_obj",
@@ -79,36 +79,40 @@ RT_VALUES = [
     "reflect_construct",
     "global_this",
 ]
-RT_TYPES = ["instance_t", "exports_t", "anys_t", "numbers_t", "typeerror_t"]
+DYNAMIC_TYPES = ["instance_t", "exports_t", "anys_t", "numbers_t", "typeerror_t"]
 
 
-def jsc(builder, kind, *fields):
+def js_constant_call(builder, kind, *fields):
     """A call of the js definition const function `kind` (from a staged body; `js` the js target bound)."""
     return builder.call(builder.lower(builder.field(builder.use("js"), kind)), builder.record(*fields))
 
 
-def _jt(builder, name):
+def _js_field(builder, name):
     """A js type or value (`js.<name>`) in a staged body."""
     return builder.lower(builder.field(builder.use("js"), name))
 
 
-def _fn_t(builder, params, ret, throws=None):
-    return fn_t(builder, builder.lower(builder.use("js")), params, ret, throws)
+def _function_type(builder, parameters, return_type, throws=None):
+    return function_type(builder, builder.lower(builder.use("js")), parameters, return_type, throws)
 
 
-def _hfn_t(builder, params, ret, throws):
+def _host_function_type(builder, parameters, return_type, throws):
     """A function type from a host list of parameter types; `throws`: an option of a type."""
-    return jsc(
-        builder, "h_fn", builder.entry("params", params), builder.entry("ret", ret), builder.entry("throws", throws)
+    return js_constant_call(
+        builder,
+        "h_fn",
+        builder.entry("params", parameters),
+        builder.entry("ret", return_type),
+        builder.entry("throws", throws),
     )
 
 
-def _obj(builder, name):
+def _object_type(builder, name):
     """A nominal object type named `name` (a constant); object types are identified by their name."""
-    return jsc(builder, "object", builder.entry("name", builder.string(name)))
+    return js_constant_call(builder, "object", builder.entry("name", builder.string(name)))
 
 
-def member_t(builder):
+def member_type(builder):
     return builder.record(
         builder.entry("name", builder.module_builder.types_string()), builder.entry("ty", eval_type(builder))
     )
@@ -117,60 +121,67 @@ def member_t(builder):
 def members_of(builder, pairs):
     """A host list of `{name, ty}` from `(name, type)` pairs (names are host strings)."""
     return builder.list_new(
-        member_t(builder),
-        *[builder.record(builder.entry("name", builder.string(k)), builder.entry("ty", v)) for k, v in pairs],
+        member_type(builder),
+        *[
+            builder.record(builder.entry("name", builder.string(name)), builder.entry("ty", type_))
+            for name, type_ in pairs
+        ],
     )
 
 
-def h_members(builder, obj, fields, methods):
+def host_members(builder, object_type, fields, methods):
     """The members `fields`/`methods` (pairs) declared on the object type `obj` (`js.h_members`: the types may be
     computed)."""
-    return jsc(
+    return js_constant_call(
         builder,
         "h_members",
-        builder.entry("object", obj),
+        builder.entry("object", object_type),
         builder.entry("fields", members_of(builder, fields)),
         builder.entry("methods", members_of(builder, methods)),
     )
 
 
-def _members(builder, obj, fields, methods):
-    return h_members(builder, obj, fields, methods)
+def _members(builder, object_type, fields, methods):
+    return host_members(builder, object_type, fields, methods)
 
 
-def _global(builder, name, ty_):
-    return jsc(builder, "global_fn", builder.entry("name", builder.string(name)), builder.entry("ty", ty_))
+def _global(builder, name, type_):
+    return js_constant_call(
+        builder, "global_fn", builder.entry("name", builder.string(name)), builder.entry("ty", type_)
+    )
 
 
-def _var(builder, name, ty_):
-    return jsc(
+def _variable(builder, name, type_):
+    return js_constant_call(
         builder,
         "var_fn",
         builder.entry("mod", builder.use("m")),
         builder.entry("name", builder.string(name)),
-        builder.entry("ty", ty_),
+        builder.entry("ty", type_),
     )
 
 
-def _func(builder, name, params, ty_, body_):
+def _function(builder, name, parameters, type_, body_):
     """A function compiled into the module `m` from the staged body `body_` (a js expression over the parameters)."""
-    return jsc(builder, "func_fn", *tm.function_definition_fields(builder, builder.use("m"), name, params, ty_, body_))
+    return js_constant_call(
+        builder, "func_fn", *tm.function_definition_fields(builder, builder.use("m"), name, parameters, type_, body_)
+    )
 
 
-def _rt_t(builder):
+def _dynamic_type(builder):
     """What `runtime` yields: the runtime's declared values (lowering wrappers) and the nominal types other modules
     extend (`exports_t`: platform-browser.atz declares `_start` on it) or use."""
     return builder.record(
-        *[builder.entry(n, builder.module_builder.eval_value()) for n in RT_VALUES],
-        *[builder.entry(n, eval_type(builder)) for n in RT_TYPES],
+        *[builder.entry(name, builder.module_builder.eval_value()) for name in DYNAMIC_VALUES],
+        *[builder.entry(name, eval_type(builder)) for name in DYNAMIC_TYPES],
     )
 
 
-def _rt(builder, field):
+def _dynamic_field(builder, field):
     return builder.field(builder.field(builder.use("arg"), "rt"), field)
 
 
-def _sig(builder, field):
+def _signature(builder, field):
     return builder.call_method(builder.use("sig"), field, builder.tuple())
 
 
@@ -179,10 +190,10 @@ def _some_loc(builder):
     return builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))
 
 
-def _member_name(builder, sig):
+def _member_name(builder, signature):
     """The member a member hook names (`base`, the overload index split off); the other kinds never read one."""
     return builder.match_of(
-        builder.call_method(sig, "base", builder.tuple()),
+        builder.call_method(signature, "base", builder.tuple()),
         "__b",
         None,
         builder.entry("some", builder.use("__b")),
@@ -195,10 +206,10 @@ def _member_name(builder, sig):
 # ---- the runtime --------------------------------------------------------------------------------------------------
 
 
-def _runtime(builder):
+def _dynamic_statements(builder):
     """The host statements of `runtime({mod})`."""
-    rt = []
-    rt.append(builder.let("m", builder.field(builder.use("arg"), "mod")))
+    statements = []
+    statements.append(builder.let("m", builder.field(builder.use("arg"), "mod")))
     for name in [
         "any",
         "number",
@@ -209,9 +220,9 @@ def _runtime(builder):
         "null",
         "undefined",
     ]:
-        rt.append(builder.let(name + "_t", _jt(builder, name)))
-    rt.append(builder.let("throw_v", _jt(builder, "throw")))
-    rt.append(builder.let("panic_v", _jt(builder, "panic")))
+        statements.append(builder.let(name + "_t", _js_field(builder, name)))
+    statements.append(builder.let("throw_v", _js_field(builder, "throw")))
+    statements.append(builder.let("panic_v", _js_field(builder, "panic")))
     for name, js_name in [
         ("u8array_t", "Uint8Array"),
         ("buffer_t", "ArrayBuffer"),
@@ -223,40 +234,49 @@ def _runtime(builder):
         ("marker_t", "Object"),
         ("typeerror_t", "TypeError"),
     ]:
-        rt.append(builder.let(name, _obj(builder, js_name)))
-    rt.append(builder.let("anys_t", jsc(builder, "array", builder.entry("elem", builder.use("any_t")))))
-    rt.append(builder.let("numbers_t", jsc(builder, "array", builder.entry("elem", builder.use("number_t")))))
+        statements.append(builder.let(name, _object_type(builder, js_name)))
+    statements.append(
+        builder.let("anys_t", js_constant_call(builder, "array", builder.entry("elem", builder.use("any_t"))))
+    )
+    statements.append(
+        builder.let("numbers_t", js_constant_call(builder, "array", builder.entry("elem", builder.use("number_t"))))
+    )
     # a callback's cell: one number, the object pointer its trampoline is called with, -1 once the handle is released
-    rt.append(builder.let("cells_t", jsc(builder, "array", builder.entry("elem", builder.use("numbers_t")))))
+    statements.append(
+        builder.let("cells_t", js_constant_call(builder, "array", builder.entry("elem", builder.use("numbers_t"))))
+    )
     number, string, void = builder.use("number_t"), builder.use("string_t"), builder.use("void_t")
-    for obj, fields, methods in [
+    for object_name, fields, methods in [
         ("u8array_t", [("length", number)], []),
         ("memory_t", [("buffer", builder.use("buffer_t"))], []),
         ("exports_t", [("memory", builder.use("memory_t"))], []),
         ("instance_t", [("exports", builder.use("exports_t"))], []),
-        ("decoder_t", [], [("decode", _fn_t(builder, [builder.use("u8array_t")], string))]),
+        ("decoder_t", [], [("decode", _function_type(builder, [builder.use("u8array_t")], string))]),
         (
             "encoder_t",
             [],
             [
-                ("encode", _fn_t(builder, [string], builder.use("u8array_t"))),
-                ("encodeInto", _fn_t(builder, [string, builder.use("u8array_t")], builder.use("any_t"))),
+                ("encode", _function_type(builder, [string], builder.use("u8array_t"))),
+                ("encodeInto", _function_type(builder, [string, builder.use("u8array_t")], builder.use("any_t"))),
             ],
         ),
     ]:
-        rt.append(_members(builder, builder.use(obj), fields, methods))
+        statements.append(_members(builder, builder.use(object_name), fields, methods))
     # The function table viewed with `get` typed by a callback's destroy (`fn(object)`).
-    rt.append(builder.let("dtable_t", _obj(builder, "WebAssembly.Table/destroy")))
-    rt.append(
+    statements.append(builder.let("dtable_t", _object_type(builder, "WebAssembly.Table/destroy")))
+    statements.append(
         _members(
-            builder, builder.use("dtable_t"), [], [("get", _fn_t(builder, [number], _fn_t(builder, [number], void)))]
+            builder,
+            builder.use("dtable_t"),
+            [],
+            [("get", _function_type(builder, [number], _function_type(builder, [number], void)))],
         ),
     )
     # The module variables: the table of objects (handles index it), its free slots, per slot the table index of the
     # destroy its release calls (-1: none) and the callback's cell holding the object it is called on (a callback's
     # handle owns its closure: webidl-llvm.atz), the freed-slot marker, the wasm instance and its function table
     # (assigned by the loader once instantiated: the table's export name is the target's), the string coders.
-    for g, ty_ in [
+    for binding_name, type_ in [
         ("handles", "anys_t"),
         ("free_handles", "numbers_t"),
         ("drop_fns", "numbers_t"),
@@ -267,8 +287,8 @@ def _runtime(builder):
         ("decoder", "decoder_t"),
         ("encoder", "encoder_t"),
     ]:
-        rt.append(builder.let(g, _var(builder, g, builder.use(ty_))))
-    for g, js_name, params, ret in [
+        statements.append(builder.let(binding_name, _variable(builder, binding_name, builder.use(type_))))
+    for binding_name, js_name, parameters, return_type in [
         ("Anys", "Array", [], "anys_t"),
         ("Numbers", "Array", [], "numbers_t"),
         ("Cells", "Array", [], "cells_t"),
@@ -278,46 +298,48 @@ def _runtime(builder):
         ("Uint8Array", "Uint8Array", ["buffer_t", "number_t", "number_t"], "u8array_t"),
         ("TypeError", "TypeError", ["string_t"], "typeerror_t"),
     ]:
-        rt.append(
+        statements.append(
             builder.let(
-                g,
+                binding_name,
                 _global(
                     builder,
                     js_name,
-                    jsc(
+                    js_constant_call(
                         builder,
                         "ctor",
-                        builder.entry("params", builder.tuple(*[builder.use(pt) for pt in params])),
-                        builder.entry("ret", builder.use(ret)),
+                        builder.entry(
+                            "params", builder.tuple(*[builder.use(parameter_type) for parameter_type in parameters])
+                        ),
+                        builder.entry("ret", builder.use(return_type)),
                     ),
                 ),
             )
         )
     any_ = builder.use("any_t")
-    for g, js_name, ty_ in [
-        ("String", "String", _fn_t(builder, [number], string)),
-        ("reflect_get", "Reflect.get", _fn_t(builder, [any_, string], any_)),
-        ("reflect_set", "Reflect.set", _fn_t(builder, [any_, string, any_], builder.use("bool_t"))),
-        ("reflect_apply", "Reflect.apply", _fn_t(builder, [any_, any_, builder.use("anys_t")], any_)),
+    for binding_name, js_name, type_ in [
+        ("String", "String", _function_type(builder, [number], string)),
+        ("reflect_get", "Reflect.get", _function_type(builder, [any_, string], any_)),
+        ("reflect_set", "Reflect.set", _function_type(builder, [any_, string, any_], builder.use("bool_t"))),
+        ("reflect_apply", "Reflect.apply", _function_type(builder, [any_, any_, builder.use("anys_t")], any_)),
         (
             "reflect_construct",
             "Reflect.construct",
-            _fn_t(builder, [any_, builder.use("anys_t")], any_),
+            _function_type(builder, [any_, builder.use("anys_t")], any_),
         ),
         ("global_this", "globalThis", any_),
         # a trampoline bound to its wasm function and its cell (`h_new_cb`)
         (
             "bind_cb",
             "Function.prototype.bind.call",
-            _fn_t(builder, [any_, builder.use("null_t"), any_, builder.use("numbers_t")], any_),
+            _function_type(builder, [any_, builder.use("null_t"), any_, builder.use("numbers_t")], any_),
         ),
     ]:
-        rt.append(builder.let(g, _global(builder, js_name, ty_)))
+        statements.append(builder.let(binding_name, _global(builder, js_name, type_)))
 
-    def L(name):
+    def lowered(name):
         return builder.lower(builder.use(name))
 
-    rt.append(
+    statements.append(
         tm.module_must(
             builder,
             builder.call_method(
@@ -325,89 +347,105 @@ def _runtime(builder):
                 "run",
                 builder.stage(
                     builder.sequence(
-                        builder.module_builder.set(L("handles"), builder.call(L("Anys"), builder.tuple())),
-                        builder.module_builder.set(L("free_handles"), builder.call(L("Numbers"), builder.tuple())),
-                        builder.module_builder.set(L("drop_fns"), builder.call(L("Numbers"), builder.tuple())),
-                        builder.module_builder.set(L("drop_cells"), builder.call(L("Cells"), builder.tuple())),
+                        builder.module_builder.set(lowered("handles"), builder.call(lowered("Anys"), builder.tuple())),
+                        builder.module_builder.set(
+                            lowered("free_handles"), builder.call(lowered("Numbers"), builder.tuple())
+                        ),
+                        builder.module_builder.set(
+                            lowered("drop_fns"), builder.call(lowered("Numbers"), builder.tuple())
+                        ),
+                        builder.module_builder.set(
+                            lowered("drop_cells"), builder.call(lowered("Cells"), builder.tuple())
+                        ),
                         # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
                         # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
                         builder.module_builder.set(
-                            L("freed"),
-                            builder.module_builder.as_(builder.call(L("Marker"), builder.tuple()), L("any_t")),
+                            lowered("freed"),
+                            builder.module_builder.as_(
+                                builder.call(lowered("Marker"), builder.tuple()), lowered("any_t")
+                            ),
                         ),
-                        builder.module_builder.set(L("decoder"), builder.call(L("TextDecoder"), builder.tuple())),
-                        builder.module_builder.set(L("encoder"), builder.call(L("TextEncoder"), builder.tuple())),
+                        builder.module_builder.set(
+                            lowered("decoder"), builder.call(lowered("TextDecoder"), builder.tuple())
+                        ),
+                        builder.module_builder.set(
+                            lowered("encoder"), builder.call(lowered("TextEncoder"), builder.tuple())
+                        ),
                     )
                 ),
             ),
         )
     )
 
-    def lit(text):
-        return builder.module_builder.as_(builder.string(text), L("string_t"))
+    def string_literal(text):
+        return builder.module_builder.as_(builder.string(text), lowered("string_t"))
 
     def not_live(what):
         """`h` is out of the table or freed: throw."""
         return builder.if_only(
             or_bool(
                 builder,
-                builder.module_builder.operator_ge(builder.use("h"), builder.field(L("handles"), "length")),
+                builder.module_builder.operator_ge(builder.use("h"), builder.field(lowered("handles"), "length")),
                 builder.module_builder.operator_eq(
-                    builder.call(builder.field(L("handles"), "at"), builder.use("h")), L("freed")
+                    builder.call(builder.field(lowered("handles"), "at"), builder.use("h")), lowered("freed")
                 ),
             ),
             builder.call(
-                L("throw_v"),
+                lowered("throw_v"),
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_add(
-                        lit("webidl: handle "), builder.call(L("String"), builder.use("h"))
+                        string_literal("webidl: handle "), builder.call(lowered("String"), builder.use("h"))
                     ),
-                    lit(what),
+                    string_literal(what),
                 ),
             ),
         )
 
     throws = string
-    rt.append(
+    statements.append(
         builder.let(
             "h_new",
-            _func(
+            _function(
                 builder,
                 "h_new",
                 ["o"],
-                _fn_t(builder, [any_], number),
+                _function_type(builder, [any_], number),
                 builder.module_builder.labeled(
                     "f",
                     builder.sequence(
                         builder.if_only(
                             builder.module_builder.operator_gt(
-                                builder.field(L("free_handles"), "length"), builder.number(0)
+                                builder.field(lowered("free_handles"), "length"), builder.number(0)
                             ),
                             builder.sequence(
                                 builder.let(
                                     "i",
-                                    builder.call(builder.field(L("free_handles"), "pop"), builder.tuple()),
+                                    builder.call(builder.field(lowered("free_handles"), "pop"), builder.tuple()),
                                 ),
                                 builder.module_builder.set(
-                                    builder.call(builder.field(L("handles"), "at"), builder.use("i")), builder.use("o")
+                                    builder.call(builder.field(lowered("handles"), "at"), builder.use("i")),
+                                    builder.use("o"),
                                 ),
                                 builder.module_builder.set(
-                                    builder.call(builder.field(L("drop_fns"), "at"), builder.use("i")),
+                                    builder.call(builder.field(lowered("drop_fns"), "at"), builder.use("i")),
                                     builder.number(-1),
                                 ),
                                 builder.module_builder.return_to("f", builder.use("i")),
                             ),
                         ),
-                        builder.let("n", builder.field(L("handles"), "length")),
+                        builder.let("n", builder.field(lowered("handles"), "length")),
                         builder.sequence(
-                            builder.call(builder.field(L("handles"), "push"), builder.use("o")), builder.sequence()
+                            builder.call(builder.field(lowered("handles"), "push"), builder.use("o")),
+                            builder.sequence(),
                         ),
                         builder.sequence(
-                            builder.call(builder.field(L("drop_fns"), "push"), builder.number(-1)), builder.sequence()
+                            builder.call(builder.field(lowered("drop_fns"), "push"), builder.number(-1)),
+                            builder.sequence(),
                         ),
                         builder.sequence(
                             builder.call(
-                                builder.field(L("drop_cells"), "push"), builder.call(L("Numbers"), builder.tuple())
+                                builder.field(lowered("drop_cells"), "push"),
+                                builder.call(lowered("Numbers"), builder.tuple()),
                             ),
                             builder.sequence(),
                         ),
@@ -417,52 +455,55 @@ def _runtime(builder):
             ),
         )
     )
-    rt.append(
+    statements.append(
         builder.let(
             "h_get",
-            _func(
+            _function(
                 builder,
                 "h_get",
                 ["h"],
-                _fn_t(builder, [number], any_, throws),
+                _function_type(builder, [number], any_, throws),
                 builder.module_builder.labeled(
                     "f",
                     builder.sequence(
                         not_live(" is not live"),
                         builder.module_builder.return_to(
-                            "f", builder.call(builder.field(L("handles"), "at"), builder.use("h"))
+                            "f", builder.call(builder.field(lowered("handles"), "at"), builder.use("h"))
                         ),
                     ),
                 ),
             ),
         )
     )
-    rt.append(
+    statements.append(
         builder.let(
             "h_free",
-            _func(
+            _function(
                 builder,
                 "h_free",
                 ["h"],
-                _fn_t(builder, [number], void, throws),
+                _function_type(builder, [number], void, throws),
                 builder.sequence(
                     not_live(" freed twice"),
-                    builder.let("d", builder.call(builder.field(L("drop_fns"), "at"), builder.use("h"))),
+                    builder.let("d", builder.call(builder.field(lowered("drop_fns"), "at"), builder.use("h"))),
                     builder.module_builder.set(
-                        builder.call(builder.field(L("handles"), "at"), builder.use("h")), L("freed")
+                        builder.call(builder.field(lowered("handles"), "at"), builder.use("h")), lowered("freed")
                     ),
                     builder.module_builder.set(
-                        builder.call(builder.field(L("drop_fns"), "at"), builder.use("h")), builder.number(-1)
+                        builder.call(builder.field(lowered("drop_fns"), "at"), builder.use("h")), builder.number(-1)
                     ),
                     builder.sequence(
-                        builder.call(builder.field(L("free_handles"), "push"), builder.use("h")), builder.sequence()
+                        builder.call(builder.field(lowered("free_handles"), "push"), builder.use("h")),
+                        builder.sequence(),
                     ),
                     # a callback's handle: its cell is marked released (the JS function, wherever it is still held,
                     # panics when called from then on), then its closure is destroyed, after the slot is free
                     builder.if_only(
                         builder.module_builder.operator_ge(builder.use("d"), builder.number(0)),
                         builder.sequence(
-                            builder.let("c", builder.call(builder.field(L("drop_cells"), "at"), builder.use("h"))),
+                            builder.let(
+                                "c", builder.call(builder.field(lowered("drop_cells"), "at"), builder.use("h"))
+                            ),
                             builder.let("o", builder.call(builder.field(builder.use("c"), "at"), builder.number(0))),
                             builder.module_builder.set(
                                 builder.call(builder.field(builder.use("c"), "at"), builder.number(0)),
@@ -472,7 +513,9 @@ def _runtime(builder):
                                 builder.call(
                                     builder.field(
                                         _any_cast(
-                                            builder, builder.module_builder.as_(L("table"), L("any_t")), L("dtable_t")
+                                            builder,
+                                            builder.module_builder.as_(lowered("table"), lowered("any_t")),
+                                            lowered("dtable_t"),
                                         ),
                                         "get",
                                     ),
@@ -486,18 +529,18 @@ def _runtime(builder):
             ),
         )
     )
-    rt.append(
+    statements.append(
         builder.let(
             "h_new_cb",
-            _func(
+            _function(
                 builder,
                 "h_new_cb",
                 ["t", "w", "d", "obj"],
-                _fn_t(builder, [any_, any_, number, number], number),
+                _function_type(builder, [any_, any_, number, number], number),
                 builder.module_builder.labeled(
                     "fn",
                     builder.sequence(
-                        builder.let("c", builder.call(L("Numbers"), builder.tuple())),
+                        builder.let("c", builder.call(lowered("Numbers"), builder.tuple())),
                         builder.sequence(
                             builder.call(builder.field(builder.use("c"), "push"), builder.use("obj")),
                             builder.sequence(),
@@ -505,12 +548,12 @@ def _runtime(builder):
                         builder.let(
                             "h",
                             builder.call(
-                                L("h_new"),
+                                lowered("h_new"),
                                 builder.call(
-                                    L("bind_cb"),
+                                    lowered("bind_cb"),
                                     builder.tuple(
                                         builder.use("t"),
-                                        builder.module_builder.as_(builder.tuple(), L("null_t")),
+                                        builder.module_builder.as_(builder.tuple(), lowered("null_t")),
                                         builder.use("w"),
                                         builder.use("c"),
                                     ),
@@ -518,10 +561,10 @@ def _runtime(builder):
                             ),
                         ),
                         builder.module_builder.set(
-                            builder.call(builder.field(L("drop_fns"), "at"), builder.use("h")), builder.use("d")
+                            builder.call(builder.field(lowered("drop_fns"), "at"), builder.use("h")), builder.use("d")
                         ),
                         builder.module_builder.set(
-                            builder.call(builder.field(L("drop_cells"), "at"), builder.use("h")), builder.use("c")
+                            builder.call(builder.field(lowered("drop_cells"), "at"), builder.use("h")), builder.use("c")
                         ),
                         builder.module_builder.return_to("fn", builder.use("h")),
                     ),
@@ -529,14 +572,14 @@ def _runtime(builder):
             ),
         )
     )
-    rt.append(
+    statements.append(
         builder.let(
             "cb_obj",
-            _func(
+            _function(
                 builder,
                 "cb_obj",
                 ["c"],
-                _fn_t(builder, [builder.use("numbers_t")], number),
+                _function_type(builder, [builder.use("numbers_t")], number),
                 builder.module_builder.labeled(
                     "fn",
                     builder.sequence(
@@ -544,7 +587,10 @@ def _runtime(builder):
                         # released: the closure is gone, the call never reaches wasm (a JS Error, `Panic$`)
                         builder.if_only(
                             builder.module_builder.operator_lt(builder.use("o"), builder.number(0)),
-                            builder.call(L("panic_v"), lit("webidl: a callback called after its handle was released")),
+                            builder.call(
+                                lowered("panic_v"),
+                                string_literal("webidl: a callback called after its handle was released"),
+                            ),
                         ),
                         builder.module_builder.return_to("fn", builder.use("o")),
                     ),
@@ -552,18 +598,18 @@ def _runtime(builder):
             ),
         )
     )
-    rt.append(
+    statements.append(
         builder.let(
             "bytes",
-            _func(
+            _function(
                 builder,
                 "bytes",
                 ["ptr", "len"],
-                _fn_t(builder, [number, number], builder.use("u8array_t")),
+                _function_type(builder, [number, number], builder.use("u8array_t")),
                 builder.call(
-                    L("Uint8Array"),
+                    lowered("Uint8Array"),
                     builder.tuple(
-                        builder.field(L("instance"), "exports", "memory", "buffer"),
+                        builder.field(lowered("instance"), "exports", "memory", "buffer"),
                         builder.use("ptr"),
                         builder.use("len"),
                     ),
@@ -571,17 +617,17 @@ def _runtime(builder):
             ),
         )
     )
-    rt.append(
+    statements.append(
         builder.let(
             "str",
-            _func(
+            _function(
                 builder,
                 "str",
                 ["ptr", "len"],
-                _fn_t(builder, [number, number], string),
+                _function_type(builder, [number, number], string),
                 builder.call(
-                    builder.field(L("decoder"), "decode"),
-                    builder.call(L("bytes"), builder.tuple(builder.use("ptr"), builder.use("len"))),
+                    builder.field(lowered("decoder"), "decode"),
+                    builder.call(lowered("bytes"), builder.tuple(builder.use("ptr"), builder.use("len"))),
                 ),
             ),
         )
@@ -591,23 +637,24 @@ def _runtime(builder):
     # static interface), `cb_arg(o, iface)`: the JS value `o` when it is one (the interface's prototype on its
     # prototype chain, what `instanceof` tests), else a TypeError thrown before the call reaches wasm (a synthetic
     # event dispatched under a type whose spec interface it does not implement).
-    def proto(base, name):
+    def prototype_of(base, name):
         return builder.call(
-            L("reflect_get"), builder.tuple(builder.call(L("reflect_get"), builder.tuple(base, name)), lit("prototype"))
+            lowered("reflect_get"),
+            builder.tuple(builder.call(lowered("reflect_get"), builder.tuple(base, name)), string_literal("prototype")),
         )
 
-    rt.append(
+    statements.append(
         builder.let(
             "cb_arg",
-            _func(
+            _function(
                 builder,
                 "cb_arg",
                 ["o", "iface"],
-                _fn_t(builder, [any_, string], any_, builder.use("typeerror_t")),
+                _function_type(builder, [any_, string], any_, builder.use("typeerror_t")),
                 builder.module_builder.labeled(
                     "fn",
                     builder.sequence(
-                        builder.let("cargs", builder.call(L("Anys"), builder.tuple())),
+                        builder.let("cargs", builder.call(lowered("Anys"), builder.tuple())),
                         builder.sequence(
                             builder.call(builder.field(builder.use("cargs"), "push"), builder.use("o")),
                             builder.sequence(),
@@ -617,27 +664,28 @@ def _runtime(builder):
                                 _any_cast(
                                     builder,
                                     builder.call(
-                                        L("reflect_apply"),
+                                        lowered("reflect_apply"),
                                         builder.tuple(
                                             builder.call(
-                                                L("reflect_get"),
+                                                lowered("reflect_get"),
                                                 builder.tuple(
-                                                    proto(L("global_this"), lit("Object")), lit("isPrototypeOf")
+                                                    prototype_of(lowered("global_this"), string_literal("Object")),
+                                                    string_literal("isPrototypeOf"),
                                                 ),
                                             ),
-                                            proto(L("global_this"), builder.use("iface")),
+                                            prototype_of(lowered("global_this"), builder.use("iface")),
                                             builder.use("cargs"),
                                         ),
                                     ),
-                                    L("bool_t"),
+                                    lowered("bool_t"),
                                 )
                             ),
                             builder.call(
-                                L("throw_v"),
+                                lowered("throw_v"),
                                 builder.call(
-                                    L("TypeError"),
+                                    lowered("TypeError"),
                                     builder.module_builder.operator_add(
-                                        lit("webidl: a callback's argument is not a "), builder.use("iface")
+                                        string_literal("webidl: a callback's argument is not a "), builder.use("iface")
                                     ),
                                 ),
                             ),
@@ -648,8 +696,12 @@ def _runtime(builder):
             ),
         )
     )
-    rt.append(builder.return_(builder.record(*[builder.entry(n, builder.use(n)) for n in RT_VALUES + RT_TYPES])))
-    return rt
+    statements.append(
+        builder.return_(
+            builder.record(*[builder.entry(name, builder.use(name)) for name in DYNAMIC_VALUES + DYNAMIC_TYPES])
+        )
+    )
+    return statements
 
 
 # ---- `define`: release and the intrinsics (fixed shapes) ----------------------------------------------------------
@@ -663,40 +715,41 @@ def _any_cast(builder, value, to):
     )
 
 
-def _intrinsic_defs(builder):
+def _intrinsic_definitions(builder):
     """The intrinsics as fixed-shape functions: `(name, params, param types, ret, body)` over the runtime `rt`
     (lowered into the body as `R`) and the js types (`T`)."""
 
-    def R(name):
-        return builder.lower(_rt(builder, name))
+    def dynamic_value(name):
+        return builder.lower(_dynamic_field(builder, name))
 
-    def T(name):
+    def js_type(name):
         return builder.lower(builder.use(name + "_t"))
 
-    def h_get(h):
-        return builder.call(R("h_get"), h)
+    def handle_get(handle):
+        return builder.call(dynamic_value("h_get"), handle)
 
-    def h_new(v):
-        return builder.call(R("h_new"), v)
+    def handle_new(value):
+        return builder.call(dynamic_value("h_new"), value)
 
-    def string_of(h):
-        return _any_cast(builder, h_get(h), T("string"))
+    def string_of(handle):
+        return _any_cast(builder, handle_get(handle), js_type("string"))
 
-    def seq_of(h):
-        return _any_cast(builder, h_get(h), builder.lower(_rt(builder, "anys_t")))
+    def sequence_of(handle):
+        return _any_cast(builder, handle_get(handle), builder.lower(_dynamic_field(builder, "anys_t")))
 
     number = builder.use("number_t")
     void = builder.use("void_t")
-    h, i, ptr, len_, x, y = (builder.use(n) for n in ["h", "i", "ptr", "len", "x", "y"])
-    defs = [
-        ("handle_dup", ["h"], [number], number, h_new(h_get(h))),
+    handle, index, pointer, length, x, y = (builder.use(n) for n in ["h", "i", "ptr", "len", "x", "y"])
+    definitions = [
+        ("handle_dup", ["h"], [number], number, handle_new(handle_get(handle))),
         (
             "handle_count",
             [],
             [],
             number,
             builder.module_builder.operator_sub(
-                builder.field(R("handles"), "length"), builder.field(R("free_handles"), "length")
+                builder.field(dynamic_value("handles"), "length"),
+                builder.field(dynamic_value("free_handles"), "length"),
             ),
         ),
         (
@@ -704,7 +757,7 @@ def _intrinsic_defs(builder):
             ["h"],
             [number],
             number,
-            builder.field(builder.call(builder.field(R("encoder"), "encode"), string_of(h)), "length"),
+            builder.field(builder.call(builder.field(dynamic_value("encoder"), "encode"), string_of(handle)), "length"),
         ),
         (
             "string_copy",
@@ -713,22 +766,24 @@ def _intrinsic_defs(builder):
             void,
             builder.sequence(
                 builder.call(
-                    builder.field(R("encoder"), "encodeInto"),
-                    builder.tuple(string_of(h), builder.call(R("bytes"), builder.tuple(ptr, len_))),
+                    builder.field(dynamic_value("encoder"), "encodeInto"),
+                    builder.tuple(
+                        string_of(handle), builder.call(dynamic_value("bytes"), builder.tuple(pointer, length))
+                    ),
                 ),
                 builder.sequence(),
             ),
         ),
-        ("seq_len", ["h"], [number], number, builder.field(seq_of(h), "length")),
+        ("seq_len", ["h"], [number], number, builder.field(sequence_of(handle), "length")),
         (
             "seq_get",
             ["h", "i"],
             [number, number],
             number,
-            h_new(builder.call(builder.field(seq_of(h), "at"), i)),
+            handle_new(builder.call(builder.field(sequence_of(handle), "at"), index)),
         ),
     ]
-    for name, js_name, params in [
+    for name, js_name, parameters in [
         ("sin", "Math.sin", ["x"]),
         ("cos", "Math.cos", ["x"]),
         ("atan2", "Math.atan2", ["y", "x"]),
@@ -736,23 +791,27 @@ def _intrinsic_defs(builder):
         ("log", "Math.log", ["x"]),
         ("pow", "Math.pow", ["x", "y"]),
     ]:
-        args = [builder.use(pn) for pn in params]
-        defs.append(
+        arguments = [builder.use(parameter_name) for parameter_name in parameters]
+        definitions.append(
             (
                 name,
-                params,
-                [number] * len(params),
+                parameters,
+                [number] * len(parameters),
                 number,
                 builder.call(
-                    builder.lower(_global(builder, js_name, _fn_t(builder, [number] * len(params), number))),
-                    args[0] if len(args) == 1 else builder.tuple(*args),
+                    builder.lower(
+                        _global(builder, js_name, _function_type(builder, [number] * len(parameters), number))
+                    ),
+                    arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
                 ),
             )
         )
-    assert [d[0] for d in defs] == list(INTRINSICS), "webidl-js intrinsics differ from INTRINSICS"
-    for name, params, _, _, _ in defs:
-        assert len(params) == sum(2 if kind == "str" else 1 for kind in INTRINSICS[name][0]), name
-    return defs
+    assert [definition[0] for definition in definitions] == list(
+        INTRINSICS
+    ), "webidl-js intrinsics differ from INTRINSICS"
+    for name, parameters, _, _, _ in definitions:
+        assert len(parameters) == sum(2 if kind == "str" else 1 for kind in INTRINSICS[name][0]), name
+    return definitions
 
 
 # ---- the generators: a hook's body from its parameters ------------------------------------------------------------
@@ -761,21 +820,21 @@ def _intrinsic_defs(builder):
 _BLOCKS = [0]
 
 
-def _block(builder, stmts, value):
+def _block(builder, statements, value):
     """A valued block: `stmts` then `value` returned from it (a sequence yields no value by itself)."""
     _BLOCKS[0] += 1
     label = "b" + str(_BLOCKS[0])
     return builder.module_builder.labeled(
-        label, builder.sequence(*stmts, builder.module_builder.return_to(label, value))
+        label, builder.sequence(*statements, builder.module_builder.return_to(label, value))
     )
 
 
-def _take(builder, var, fail):
+def _take(builder, name, fail):
     """Host statements binding `var` to the next parameter code value (`els`, at `pi`); its errors leave by
     `fail`."""
     return [
         builder.let(
-            var,
+            name,
             tm.unwrap_or(
                 builder,
                 builder.call_method(
@@ -788,15 +847,15 @@ def _take(builder, var, fail):
     ]
 
 
-def _val(builder, cv):
+def _value_without_code(builder, code_value):
     """The value of `cv` without its code (a variable reference: spliced as many times as needed; the code is
     emitted once by whoever took the code value)."""
-    return code_value_of(builder, code_none(builder, loc(builder)), code_value_value(builder, cv))
+    return code_value_of(builder, code_none(builder, loc(builder)), code_value_value(builder, code_value))
 
 
-def _emit(builder, cv):
+def _emit(builder, code_value):
     """Host statement: the code of `cv` into the body's codes (`codes`)."""
-    return push(builder, builder.use("codes"), code_value_code(builder, cv))
+    return push(builder, builder.use("codes"), code_value_code(builder, code_value))
 
 
 def _codes(builder):
@@ -814,7 +873,7 @@ def _codes(builder):
     )
 
 
-def _tuple_cv(builder, items):
+def _tuple_code_value(builder, items):
     """The tuple code value of the list `items` (eresult(cve)s), the target's: its record keyed 0..n-1."""
     return builder.module_builder.labeled(
         "__tc",
@@ -854,7 +913,7 @@ def _tuple_cv(builder, items):
     )
 
 
-def _gen_lets(builder):
+def _generator_lets(builder):
     """Host statements opening a generator's body: the parameter code values (`els`, `pi`), the codes, the js
     types (`<name>_t`, host values lowered into the staged pieces)."""
     out = [
@@ -867,35 +926,35 @@ def _gen_lets(builder):
     return out
 
 
-def _R(builder, name):
+def _staged_dynamic(builder, name):
     """In a generator's staged piece: the runtime value `name`."""
-    return builder.lower(builder.field(in_rt(builder), name))
+    return builder.lower(builder.field(in_dynamic(builder), name))
 
 
-def in_rt(builder):
+def in_dynamic(builder):
     return tm.inner_field(builder, "rt")
 
 
-def _T(builder, name):
+def _staged_type(builder, name):
     """In a generator's staged piece: the js type `name` (a `_gen_lets` let)."""
     return builder.lower(builder.use(name + "_t"))
 
 
 def _as_any(builder, value):
-    return builder.module_builder.as_(value, _T(builder, "any"))
+    return builder.module_builder.as_(value, _staged_type(builder, "any"))
 
 
-def _lit(builder, host_str):
+def _string_literal(builder, host_string):
     """In a generator's staged piece: the host string `host_str` as a js string literal."""
-    return builder.module_builder.as_(builder.lower(host_str), _T(builder, "string"))
+    return builder.module_builder.as_(builder.lower(host_string), _staged_type(builder, "string"))
 
 
 def _nullish(builder, name):
     """In a staged piece: `null`/`undefined` as an `any`."""
-    return _as_any(builder, builder.module_builder.as_(builder.tuple(), _T(builder, name)))
+    return _as_any(builder, builder.module_builder.as_(builder.tuple(), _staged_type(builder, name)))
 
 
-def _arg_conversions(builder, args_list, items):
+def _argument_conversions(builder, argument_list, items):
     """Host statements converting the hook's argument parameters (the signature's `args_list`) to the JS argument
     values, each pushed to `items` (eresult(cve)s of `any`): a handle to its object, a string or buffer from its
     pointer and length, a bool from its flag, a bigint to a number; an optional or nullable one from its presence
@@ -903,8 +962,8 @@ def _arg_conversions(builder, args_list, items):
     the errors of all of them are the hook's: a failed one skips the rest of its parameters (`pi` past all of
     them)."""
 
-    def flag(cond):
-        return builder.if_else(cond, builder.int_of(1), builder.int_of(0))
+    def flag(condition):
+        return builder.if_else(condition, builder.int_of(1), builder.int_of(0))
 
     # the failed argument's parameters are skipped: the presence flags, then two for a string or buffer, else one
     fail = tm.fail_collect(
@@ -935,7 +994,7 @@ def _arg_conversions(builder, args_list, items):
     return [
         tm.gather_let(builder, "__acc"),
         builder.foreach(
-            args_list,
+            argument_list,
             "ap",
             builder.sequence(
                 builder.let("ak", builder.call_method(builder.use("ap"), "kind", builder.tuple())),
@@ -946,10 +1005,12 @@ def _arg_conversions(builder, args_list, items):
                     "__acl",
                     builder.sequence(
                         builder.let(
-                            "of", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))
+                            "of",
+                            builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value()))),
                         ),
                         builder.let(
-                            "nf", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))
+                            "nf",
+                            builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value()))),
                         ),
                         builder.if_only(
                             builder.use("optional"),
@@ -984,7 +1045,7 @@ def _arg_conversions(builder, args_list, items):
                                             _as_any(
                                                 builder,
                                                 builder.call(
-                                                    _R(builder, "str"),
+                                                    _staged_dynamic(builder, "str"),
                                                     builder.tuple(
                                                         graft(builder, builder.use("ap_")),
                                                         graft(builder, builder.use("al")),
@@ -996,7 +1057,7 @@ def _arg_conversions(builder, args_list, items):
                                             _as_any(
                                                 builder,
                                                 builder.call(
-                                                    _R(builder, "bytes"),
+                                                    _staged_dynamic(builder, "bytes"),
                                                     builder.tuple(
                                                         graft(builder, builder.use("ap_")),
                                                         graft(builder, builder.use("al")),
@@ -1011,7 +1072,11 @@ def _arg_conversions(builder, args_list, items):
                                     _take(builder, "av", fail),
                                     builder.if_else(
                                         variant_is(builder, builder.use("ak"), "handle"),
-                                        staged(builder.call(_R(builder, "h_get"), graft(builder, builder.use("av")))),
+                                        staged(
+                                            builder.call(
+                                                _staged_dynamic(builder, "h_get"), graft(builder, builder.use("av"))
+                                            )
+                                        ),
                                         builder.if_else(
                                             variant_is(builder, builder.use("ak"), "bool"),
                                             staged(
@@ -1031,7 +1096,7 @@ def _arg_conversions(builder, args_list, items):
                                                             builder.field(
                                                                 graft(builder, builder.use("av")), "to_float"
                                                             ),
-                                                            _T(builder, "number"),
+                                                            _staged_type(builder, "number"),
                                                         ),
                                                     ),
                                                 ),
@@ -1093,57 +1158,59 @@ def _arg_conversions(builder, args_list, items):
     ]
 
 
-def _args_items(builder, args_list):
+def _argument_items(builder, argument_list):
     """Host statements binding `items` to the converted argument values (eresult(cve)s of `any`, in order) and
     `targs` to their tuple code value."""
     return [
         builder.let(
             "items",
-            builder.list_new(builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())),
+            builder.list_new(
+                builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
+            ),
         ),
-        *_arg_conversions(builder, args_list, builder.use("items")),
-        builder.let("targs", _tuple_cv(builder, builder.use("items"))),
+        *_argument_conversions(builder, argument_list, builder.use("items")),
+        builder.let("targs", _tuple_code_value(builder, builder.use("items"))),
     ]
 
 
-def _result(builder, rk, r):
+def _result(builder, result_kind, result):
     """Host statements binding `rx` to the option of the converted result (`r`, an `any`): none for void; a handle
     or string as a new handle; a bool as 0/1; a bigint from the number; else the number.
     """
 
-    def conv(expr):
+    def convert(expr):
         return builder.option_some(builder.module_builder.types_code_value(), staged_in(builder, expr))
 
     return [
         builder.let(
             "rx",
             builder.if_else(
-                variant_is(builder, rk, "void"),
+                variant_is(builder, result_kind, "void"),
                 builder.option_none(builder.module_builder.types_code_value()),
                 builder.if_else(
-                    variant_is(builder, rk, "handle", "str"),
-                    conv(builder.call(_R(builder, "h_new"), graft(builder, r))),
+                    variant_is(builder, result_kind, "handle", "str"),
+                    convert(builder.call(_staged_dynamic(builder, "h_new"), graft(builder, result))),
                     builder.if_else(
-                        variant_is(builder, rk, "bool"),
-                        conv(
+                        variant_is(builder, result_kind, "bool"),
+                        convert(
                             builder.if_else(
-                                _any_cast(builder, graft(builder, r), _T(builder, "bool")),
-                                builder.module_builder.as_(builder.number(1), _T(builder, "number")),
-                                builder.module_builder.as_(builder.number(0), _T(builder, "number")),
+                                _any_cast(builder, graft(builder, result), _staged_type(builder, "bool")),
+                                builder.module_builder.as_(builder.number(1), _staged_type(builder, "number")),
+                                builder.module_builder.as_(builder.number(0), _staged_type(builder, "number")),
                             )
                         ),
                         builder.if_else(
-                            variant_is(builder, rk, "i64", "u64"),
-                            conv(
+                            variant_is(builder, result_kind, "i64", "u64"),
+                            convert(
                                 builder.call(
                                     builder.field(
-                                        _any_cast(builder, graft(builder, r), _T(builder, "number")),
+                                        _any_cast(builder, graft(builder, result), _staged_type(builder, "number")),
                                         "trunc",
                                     ),
-                                    _T(builder, "bigint"),
+                                    _staged_type(builder, "bigint"),
                                 )
                             ),
-                            conv(_any_cast(builder, graft(builder, r), _T(builder, "number"))),
+                            convert(_any_cast(builder, graft(builder, result), _staged_type(builder, "number"))),
                         ),
                     ),
                 ),
@@ -1152,21 +1219,21 @@ def _result(builder, rk, r):
     ]
 
 
-def _finish(builder, rk, ret_out, r):
+def _finish(builder, result_kind, return_out, result):
     """Host statements ending a hook body over the result `r` (an `any` code value, already emitted; none for a
     setter): the body's code value, valued with the converted result, or for a nullable result (`ret_out`) with
     the pair `[0, zero]`/`[1, value]` of the option's representation (a multi-value return).
     """
-    big = variant_is(builder, rk, "i64", "u64")
+    big = variant_is(builder, result_kind, "i64", "u64")
     return [
-        *_result(builder, rk, r),
+        *_result(builder, result_kind, result),
         builder.let("ret_arr_t", tm.inner_field(builder, "ret_t")),
         return_method(
             builder,
             ok_code_value(
                 builder,
                 builder.if_else(
-                    ret_out,
+                    return_out,
                     builder.match_of(
                         builder.use("rx"),
                         "rxv",
@@ -1185,25 +1252,25 @@ def _finish(builder, rk, ret_out, r):
                                                 or_bool(
                                                     builder,
                                                     builder.module_builder.operator_eq(
-                                                        graft(builder, r), _nullish(builder, "null")
+                                                        graft(builder, result), _nullish(builder, "null")
                                                     ),
                                                     builder.module_builder.operator_eq(
-                                                        graft(builder, r),
+                                                        graft(builder, result),
                                                         _nullish(builder, "undefined"),
                                                     ),
                                                 ),
                                                 builder.module_builder.as_(
                                                     builder.tuple(
                                                         builder.module_builder.as_(
-                                                            builder.number(0), _T(builder, "number")
+                                                            builder.number(0), _staged_type(builder, "number")
                                                         ),
                                                         builder.if_else(
                                                             builder.lower(big),
                                                             builder.module_builder.as_(
-                                                                builder.number(0), _T(builder, "bigint")
+                                                                builder.number(0), _staged_type(builder, "bigint")
                                                             ),
                                                             builder.module_builder.as_(
-                                                                builder.number(0), _T(builder, "number")
+                                                                builder.number(0), _staged_type(builder, "number")
                                                             ),
                                                         ),
                                                     ),
@@ -1212,7 +1279,7 @@ def _finish(builder, rk, ret_out, r):
                                                 builder.module_builder.as_(
                                                     builder.tuple(
                                                         builder.module_builder.as_(
-                                                            builder.number(1), _T(builder, "number")
+                                                            builder.number(1), _staged_type(builder, "number")
                                                         ),
                                                         graft(builder, builder.use("rxv")),
                                                     ),
@@ -1247,20 +1314,20 @@ def _finish(builder, rk, ret_out, r):
     ]
 
 
-def _hook_gen(builder, x):
+def _hook_generator(builder, out):
     """`wjhook`: the body of a member hook (an operation, a getter, a setter, a constructor, the global, a cast) from
     its parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the arguments
     converted into an `any` array, the member reached and called, set or constructed through `Reflect` (a cast or a
     borrow cast tests the interface's prototype against its argument's), the result converted."""
-    sig = tm.inner_field(builder, "sig")
+    signature = tm.inner_field(builder, "sig")
 
-    def S(field):
-        return builder.call_method(sig, field, builder.tuple())
+    def signature_call(field):
+        return builder.call_method(signature, field, builder.tuple())
 
-    def reflect(name, *args):
-        return builder.call(_R(builder, name), builder.tuple(*args))
+    def reflect(name, *arguments):
+        return builder.call(_staged_dynamic(builder, name), builder.tuple(*arguments))
 
-    def is_proto():
+    def is_prototype():
         """In the js body (a cast's: the receiver is `globalThis`): whether the interface's prototype is on the
         argument's prototype chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), an `any`."""
         return reflect(
@@ -1270,28 +1337,34 @@ def _hook_gen(builder, x):
                 reflect(
                     "reflect_get",
                     reflect(
-                        "reflect_get", graft(builder, builder.use("recv_v")), _lit(builder, builder.string("Object"))
+                        "reflect_get",
+                        graft(builder, builder.use("recv_v")),
+                        _string_literal(builder, builder.string("Object")),
                     ),
-                    _lit(builder, builder.string("prototype")),
+                    _string_literal(builder, builder.string("prototype")),
                 ),
-                _lit(builder, builder.string("isPrototypeOf")),
+                _string_literal(builder, builder.string("isPrototypeOf")),
             ),
             reflect(
                 "reflect_get",
-                reflect("reflect_get", graft(builder, builder.use("recv_v")), _lit(builder, S("iface"))),
-                _lit(builder, builder.string("prototype")),
+                reflect(
+                    "reflect_get",
+                    graft(builder, builder.use("recv_v")),
+                    _string_literal(builder, signature_call("iface")),
+                ),
+                _string_literal(builder, builder.string("prototype")),
             ),
             graft(builder, builder.use("args_v")),
         )
 
     callable_type(
         builder,
-        x,
+        out,
         "wjhook",
         builder.concatenate(builder.string("webidl-js hook "), tm.inner_field(builder, "name")),
         [
             entry("sig", builder.field(builder.use("webidl"), "isig_t")),
-            entry("rt", _rt_t(builder)),
+            entry("rt", _dynamic_type(builder)),
             entry("ret_t", eval_type(builder)),
             entry("name", tm.string_type(builder)),
         ],
@@ -1300,31 +1373,38 @@ def _hook_gen(builder, x):
         ),
         "wjebinding",
         [
-            *_gen_lets(builder),
-            builder.let("kind", S("kind")),
+            *_generator_lets(builder),
+            builder.let("kind", signature_call("kind")),
             # the receiver: the handle's object, or the interface's constructor
             builder.let(
                 "recv",
                 builder.if_else(
-                    S("self"),
+                    signature_call("self"),
                     _block(
                         builder,
                         _take(builder, "self_", tm.fail_return(builder)),
-                        staged_in(builder, builder.call(_R(builder, "h_get"), graft(builder, builder.use("self_")))),
+                        staged_in(
+                            builder,
+                            builder.call(_staged_dynamic(builder, "h_get"), graft(builder, builder.use("self_"))),
+                        ),
                     ),
                     builder.if_else(
                         variant_is(builder, builder.use("kind"), "ctor"),
                         staged_in(
                             builder,
-                            reflect("reflect_get", _R(builder, "global_this"), _lit(builder, S("iface"))),
+                            reflect(
+                                "reflect_get",
+                                _staged_dynamic(builder, "global_this"),
+                                _string_literal(builder, signature_call("iface")),
+                            ),
                         ),
-                        staged_in(builder, _R(builder, "global_this")),
+                        staged_in(builder, _staged_dynamic(builder, "global_this")),
                     ),
                 ),
             ),
             _emit(builder, builder.use("recv")),
-            builder.let("recv_v", _val(builder, builder.use("recv"))),
-            *_args_items(builder, S("args")),
+            builder.let("recv_v", _value_without_code(builder, builder.use("recv"))),
+            *_argument_items(builder, signature_call("args")),
             # the arguments: a setter's one value; else the `any` array a `Reflect` call takes
             builder.let(
                 "args",
@@ -1336,14 +1416,17 @@ def _hook_gen(builder, x):
                     staged_in(
                         builder,
                         builder.module_builder.as_(
-                            graft(builder, builder.use("targs")), builder.lower(builder.field(in_rt(builder), "anys_t"))
+                            graft(builder, builder.use("targs")),
+                            builder.lower(builder.field(in_dynamic(builder), "anys_t")),
                         ),
                     ),
                 ),
             ),
             _emit(builder, builder.use("args")),
-            builder.let("args_v", _val(builder, builder.use("args"))),
-            builder.let("r_opt", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))),
+            builder.let("args_v", _value_without_code(builder, builder.use("args"))),
+            builder.let(
+                "r_opt", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))
+            ),
             builder.if_only(
                 variant_is(builder, builder.use("kind"), "op"),
                 builder.module_builder.set(
@@ -1357,7 +1440,7 @@ def _hook_gen(builder, x):
                                 reflect(
                                     "reflect_get",
                                     graft(builder, builder.use("recv_v")),
-                                    _lit(builder, _member_name(builder, sig)),
+                                    _string_literal(builder, _member_name(builder, signature)),
                                 ),
                                 graft(builder, builder.use("recv_v")),
                                 graft(builder, builder.use("args_v")),
@@ -1377,7 +1460,7 @@ def _hook_gen(builder, x):
                             reflect(
                                 "reflect_get",
                                 graft(builder, builder.use("recv_v")),
-                                _lit(builder, _member_name(builder, sig)),
+                                _string_literal(builder, _member_name(builder, signature)),
                             ),
                         ),
                     ),
@@ -1394,7 +1477,7 @@ def _hook_gen(builder, x):
                                 reflect(
                                     "reflect_set",
                                     graft(builder, builder.use("recv_v")),
-                                    _lit(builder, _member_name(builder, sig)),
+                                    _string_literal(builder, _member_name(builder, signature)),
                                     graft(builder, builder.use("args_v")),
                                 ),
                                 builder.sequence(),
@@ -1439,10 +1522,10 @@ def _hook_gen(builder, x):
                         staged_in(
                             builder,
                             builder.if_else(
-                                _any_cast(builder, is_proto(), _T(builder, "bool")),
+                                _any_cast(builder, is_prototype(), _staged_type(builder, "bool")),
                                 builder.call(
                                     builder.field(graft(builder, builder.use("args_v")), "at"),
-                                    builder.module_builder.as_(builder.number(0), _T(builder, "number")),
+                                    builder.module_builder.as_(builder.number(0), _staged_type(builder, "number")),
                                 ),
                                 _nullish(builder, "null"),
                             ),
@@ -1454,7 +1537,7 @@ def _hook_gen(builder, x):
                 variant_is(builder, builder.use("kind"), "cast_ref"),
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
-                    builder.option_some(builder.module_builder.types_code_value(), staged_in(builder, is_proto())),
+                    builder.option_some(builder.module_builder.types_code_value(), staged_in(builder, is_prototype())),
                 ),
             ),
             builder.match_of(
@@ -1469,8 +1552,8 @@ def _hook_gen(builder, x):
                     "some",
                     builder.sequence(
                         _emit(builder, builder.use("r")),
-                        builder.let("r_v", _val(builder, builder.use("r"))),
-                        *_finish(builder, S("ret_kind"), S("ret_out"), builder.use("r_v")),
+                        builder.let("r_v", _value_without_code(builder, builder.use("r"))),
+                        *_finish(builder, signature_call("ret_kind"), signature_call("ret_out"), builder.use("r_v")),
                     ),
                 ),
             ),
@@ -1478,7 +1561,7 @@ def _hook_gen(builder, x):
     )
 
 
-def _cb_hook_gen(builder, x):
+def _callback_hook_generator(builder, out):
     """`wjcbhook`: the body of a callback hook from its three parameters, the owned callback's `(call, object,
     destroy)` triple: the trampoline (`tramp`, a generated function) and the wasm function at the call's table index
     to `h_new_cb`, which binds the trampoline to the function and a cell holding the object pointer and makes the
@@ -1486,11 +1569,11 @@ def _cb_hook_gen(builder, x):
     the object)."""
     callable_type(
         builder,
-        x,
+        out,
         "wjcbhook",
         builder.concatenate(builder.string("webidl-js callback hook "), tm.inner_field(builder, "name")),
         [
-            entry("rt", _rt_t(builder)),
+            entry("rt", _dynamic_type(builder)),
             entry("tramp", builder.module_builder.eval_value()),
             entry("table_t", eval_type(builder)),
             entry("name", tm.string_type(builder)),
@@ -1500,7 +1583,7 @@ def _cb_hook_gen(builder, x):
         ),
         "wjebinding",
         [
-            *_gen_lets(builder),
+            *_generator_lets(builder),
             # the parameters are all taken before any failure leaves: the errors of all of them are the hook's
             builder.let(
                 "a0_p",
@@ -1536,7 +1619,7 @@ def _cb_hook_gen(builder, x):
                 staged_in(
                     builder,
                     builder.call(
-                        _R(builder, "h_new_cb"),
+                        _staged_dynamic(builder, "h_new_cb"),
                         builder.tuple(
                             _as_any(builder, builder.lower(tm.inner_field(builder, "tramp"))),
                             _as_any(
@@ -1545,7 +1628,7 @@ def _cb_hook_gen(builder, x):
                                     builder.field(
                                         _any_cast(
                                             builder,
-                                            _as_any(builder, _R(builder, "table")),
+                                            _as_any(builder, _staged_dynamic(builder, "table")),
                                             builder.lower(tm.inner_field(builder, "table_t")),
                                         ),
                                         "get",
@@ -1570,70 +1653,70 @@ def _cb_hook_gen(builder, x):
     )
 
 
-def _tramp_gen(builder, x):
+def _trampoline_generator(builder, out):
     """`wjtramp`: the body of a callback trampoline from its parameters, the wasm function `f`, the callback's cell
     (`obj`: its object pointer, read by `cb_obj`, which throws a JS Error once the handle is released) and the
     callback's JS arguments: each argument converted to what the wasm function takes (a handle or a string
     as a new handle, a bool as 0/1, a number as a bigint; an optional or nullable one as its presence flag then the
     value or its zero), the function applied (`Reflect.apply`, its result an `any`), the result converted back
     (`cb_ret`: nothing, a bool, a number from the bigint, the number)."""
-    sig = tm.inner_field(builder, "sig")
+    signature = tm.inner_field(builder, "sig")
 
-    def S(field):
-        return builder.call_method(sig, field, builder.tuple())
+    def signature_call(field):
+        return builder.call_method(signature, field, builder.tuple())
 
-    def zero(ck):
+    def zero(kind):
         return builder.if_else(
-            builder.lower(variant_is(builder, ck, "i64", "u64")),
-            _as_any(builder, builder.module_builder.as_(builder.number(0), _T(builder, "bigint"))),
-            _as_any(builder, builder.module_builder.as_(builder.number(0), _T(builder, "number"))),
+            builder.lower(variant_is(builder, kind, "i64", "u64")),
+            _as_any(builder, builder.module_builder.as_(builder.number(0), _staged_type(builder, "bigint"))),
+            _as_any(builder, builder.module_builder.as_(builder.number(0), _staged_type(builder, "number"))),
         )
 
-    def conv(ck, v):
+    def convert(kind, value):
         """The JS value `v` (its own type) as what the wasm function takes, an `any` (a handle the signature types
         as an interface checked to be one first: `cb_arg`, `iface` the argument's interface or "")."""
         return builder.if_else(
-            builder.lower(variant_is(builder, ck, "handle", "str")),
+            builder.lower(variant_is(builder, kind, "handle", "str")),
             _as_any(
                 builder,
                 builder.call(
-                    _R(builder, "h_new"),
+                    _staged_dynamic(builder, "h_new"),
                     builder.if_else(
                         builder.lower(builder.not_(builder.equal(builder.use("iface"), builder.string("")))),
                         builder.call(
-                            _R(builder, "cb_arg"),
-                            builder.tuple(_as_any(builder, v), _lit(builder, builder.use("iface"))),
+                            _staged_dynamic(builder, "cb_arg"),
+                            builder.tuple(_as_any(builder, value), _string_literal(builder, builder.use("iface"))),
                         ),
-                        _as_any(builder, v),
+                        _as_any(builder, value),
                     ),
                 ),
             ),
             builder.if_else(
-                builder.lower(variant_is(builder, ck, "bool")),
+                builder.lower(variant_is(builder, kind, "bool")),
                 _as_any(
                     builder,
                     builder.if_else(
-                        v,
-                        builder.module_builder.as_(builder.number(1), _T(builder, "number")),
-                        builder.module_builder.as_(builder.number(0), _T(builder, "number")),
+                        value,
+                        builder.module_builder.as_(builder.number(1), _staged_type(builder, "number")),
+                        builder.module_builder.as_(builder.number(0), _staged_type(builder, "number")),
                     ),
                 ),
                 builder.if_else(
-                    builder.lower(variant_is(builder, ck, "i64", "u64")),
-                    _as_any(builder, builder.call(builder.field(v, "trunc"), _T(builder, "bigint"))),
-                    _as_any(builder, v),
+                    builder.lower(variant_is(builder, kind, "i64", "u64")),
+                    _as_any(builder, builder.call(builder.field(value, "trunc"), _staged_type(builder, "bigint"))),
+                    _as_any(builder, value),
                 ),
             ),
         )
 
     callable_type(
         builder,
-        x,
+        out,
         "wjtramp",
         builder.concatenate(builder.string("webidl-js callback trampoline "), tm.inner_field(builder, "name")),
         [
             entry("sig", builder.field(builder.use("webidl"), "isig_t")),
-            entry("rt", _rt_t(builder)),
+            entry("rt", _dynamic_type(builder)),
             entry("name", tm.string_type(builder)),
         ],
         lambda other: builder.equal(
@@ -1641,7 +1724,7 @@ def _tramp_gen(builder, x):
         ),
         "wjebinding",
         [
-            *_gen_lets(builder),
+            *_generator_lets(builder),
             *_take(builder, "f", tm.fail_return(builder)),
             *_take(builder, "obj", tm.fail_return(builder)),
             builder.let(
@@ -1658,12 +1741,15 @@ def _tramp_gen(builder, x):
                     builder,
                     staged_in(
                         builder,
-                        _as_any(builder, builder.call(_R(builder, "cb_obj"), graft(builder, builder.use("obj")))),
+                        _as_any(
+                            builder,
+                            builder.call(_staged_dynamic(builder, "cb_obj"), graft(builder, builder.use("obj"))),
+                        ),
                     ),
                 ),
             ),
             builder.foreach(
-                S("cb_args"),
+                signature_call("cb_args"),
                 "cp",
                 builder.sequence(
                     builder.let("ck", builder.call_method(builder.use("cp"), "kind", builder.tuple())),
@@ -1696,13 +1782,17 @@ def _tramp_gen(builder, x):
                                         "v",
                                         _as_any(
                                             builder,
-                                            builder.module_builder.as_(builder.number(1), _T(builder, "number")),
+                                            builder.module_builder.as_(
+                                                builder.number(1), _staged_type(builder, "number")
+                                            ),
                                         ),
                                         entry(
                                             "u",
                                             _as_any(
                                                 builder,
-                                                builder.module_builder.as_(builder.number(0), _T(builder, "number")),
+                                                builder.module_builder.as_(
+                                                    builder.number(0), _staged_type(builder, "number")
+                                                ),
                                             ),
                                         ),
                                     ),
@@ -1724,13 +1814,17 @@ def _tramp_gen(builder, x):
                                         "v",
                                         _as_any(
                                             builder,
-                                            builder.module_builder.as_(builder.number(1), _T(builder, "number")),
+                                            builder.module_builder.as_(
+                                                builder.number(1), _staged_type(builder, "number")
+                                            ),
                                         ),
                                         entry(
                                             "n",
                                             _as_any(
                                                 builder,
-                                                builder.module_builder.as_(builder.number(0), _T(builder, "number")),
+                                                builder.module_builder.as_(
+                                                    builder.number(0), _staged_type(builder, "number")
+                                                ),
                                             ),
                                         ),
                                     ),
@@ -1751,36 +1845,36 @@ def _tramp_gen(builder, x):
                                         graft(builder, builder.use("c")),
                                         "v",
                                         zero(builder.use("ck")),
-                                        entry("v", conv(builder.use("ck"), builder.use("v"))),
+                                        entry("v", convert(builder.use("ck"), builder.use("v"))),
                                     ),
                                 ),
-                                staged_in(builder, conv(builder.use("ck"), graft(builder, builder.use("c")))),
+                                staged_in(builder, convert(builder.use("ck"), graft(builder, builder.use("c")))),
                             ),
                         ),
                     ),
                 ),
             ),
-            builder.let("targs", _tuple_cv(builder, builder.use("items"))),
+            builder.let("targs", _tuple_code_value(builder, builder.use("items"))),
             builder.let(
                 "r",
                 staged_in(
                     builder,
                     builder.call(
-                        _R(builder, "reflect_apply"),
+                        _staged_dynamic(builder, "reflect_apply"),
                         builder.tuple(
                             _as_any(builder, graft(builder, builder.use("f"))),
                             _nullish(builder, "undefined"),
                             builder.module_builder.as_(
                                 graft(builder, builder.use("targs")),
-                                builder.lower(builder.field(in_rt(builder), "anys_t")),
+                                builder.lower(builder.field(in_dynamic(builder), "anys_t")),
                             ),
                         ),
                     ),
                 ),
             ),
             _emit(builder, builder.use("r")),
-            builder.let("r_v", _val(builder, builder.use("r"))),
-            builder.let("crk", S("cb_ret")),
+            builder.let("r_v", _value_without_code(builder, builder.use("r"))),
+            builder.let("crk", signature_call("cb_ret")),
             builder.let(
                 "rx",
                 builder.if_else(
@@ -1793,7 +1887,9 @@ def _tramp_gen(builder, x):
                             staged_in(
                                 builder,
                                 builder.module_builder.operator_ne(
-                                    _any_cast(builder, graft(builder, builder.use("r_v")), _T(builder, "number")),
+                                    _any_cast(
+                                        builder, graft(builder, builder.use("r_v")), _staged_type(builder, "number")
+                                    ),
                                     builder.number(0),
                                 ),
                             ),
@@ -1804,16 +1900,20 @@ def _tramp_gen(builder, x):
                                     builder.call(
                                         builder.field(
                                             _any_cast(
-                                                builder, graft(builder, builder.use("r_v")), _T(builder, "bigint")
+                                                builder,
+                                                graft(builder, builder.use("r_v")),
+                                                _staged_type(builder, "bigint"),
                                             ),
                                             "to_float",
                                         ),
-                                        _T(builder, "number"),
+                                        _staged_type(builder, "number"),
                                     ),
                                 ),
                                 staged_in(
                                     builder,
-                                    _any_cast(builder, graft(builder, builder.use("r_v")), _T(builder, "number")),
+                                    _any_cast(
+                                        builder, graft(builder, builder.use("r_v")), _staged_type(builder, "number")
+                                    ),
                                 ),
                             ),
                         ),
@@ -1854,37 +1954,37 @@ def _js_types(builder, kind, side):
     """
     big = variant_is(builder, kind, "i64", "u64")
 
-    def T(name):
+    def js_type(name):
         return builder.module_builder.as_(builder.use(name + "_t"), eval_type(builder))
 
     if side == "wasm":
         return builder.if_else(
             variant_is(builder, kind, "void"),
-            T("void"),
-            builder.if_else(big, T("bigint"), T("number")),
+            js_type("void"),
+            builder.if_else(big, js_type("bigint"), js_type("number")),
         )
     return builder.if_else(
         variant_is(builder, kind, "void"),
-        T("void"),
+        js_type("void"),
         builder.if_else(
             variant_is(builder, kind, "handle", "str"),
-            T("any"),
+            js_type("any"),
             builder.if_else(
                 variant_is(builder, kind, "bool"),
-                T("bool"),
-                builder.if_else(big, T("bigint"), T("number")),
+                js_type("bool"),
+                builder.if_else(big, js_type("bigint"), js_type("number")),
             ),
         ),
     )
 
 
-def _absent_able_t(builder, base, optional, nullable):
+def _absent_able_type(builder, base, optional, nullable):
     """The JS type of a callback argument that may be absent: a union of its type with `undefined` (optional) and
     `null` (nullable); the members are named `v`, `u`, `n` (the trampoline matches on them).
     """
 
     def union(*pairs):
-        return jsc(
+        return js_constant_call(
             builder,
             "h_union",
             builder.entry(
@@ -1898,24 +1998,28 @@ def _absent_able_t(builder, base, optional, nullable):
                         builder.record(
                             builder.entry(
                                 "key",
-                                builder.module_builder.as_(builder.string(k), builder.module_builder.types_constkey()),
+                                builder.module_builder.as_(
+                                    builder.string(key), builder.module_builder.types_constkey()
+                                ),
                             ),
-                            builder.entry("ty", v),
+                            builder.entry("ty", type_),
                         )
-                        for k, v in pairs
+                        for key, type_ in pairs
                     ],
                 ),
             ),
         )
 
-    u, n = ("u", builder.use("undefined_t")), ("n", builder.use("null_t"))
+    undefined_variant, null_variant = ("u", builder.use("undefined_t")), ("n", builder.use("null_t"))
     return builder.if_else(
         and_bool(builder, optional, nullable),
-        union(("v", base), u, n),
+        union(("v", base), undefined_variant, null_variant),
         builder.if_else(
             optional,
-            union(("v", base), u),
-            builder.if_else(nullable, union(("v", base), n), builder.module_builder.as_(base, eval_type(builder))),
+            union(("v", base), undefined_variant),
+            builder.if_else(
+                nullable, union(("v", base), null_variant), builder.module_builder.as_(base, eval_type(builder))
+            ),
         ),
     )
 
@@ -1928,7 +2032,7 @@ def _hook_params(builder):
         builder.let("params", builder.list_new(builder.module_builder.types_string())),
         builder.let("ptys", builder.list_new(eval_type(builder))),
         builder.if_only(
-            _sig(builder, "self"),
+            _signature(builder, "self"),
             builder.sequence(
                 builder.push(builder.use("params"), builder.string_constant("self")),
                 builder.push(builder.use("ptys"), builder.use("number_t")),
@@ -1936,7 +2040,7 @@ def _hook_params(builder):
         ),
         builder.let("i", builder.record(builder.entry("v", builder.int_of(0)))),
         builder.foreach(
-            _sig(builder, "args"),
+            _signature(builder, "args"),
             "ap",
             builder.sequence(
                 builder.let("n", tm.to_string(builder, builder.field(builder.use("i"), "v"))),
@@ -1978,25 +2082,25 @@ def _hook_params(builder):
     ]
 
 
-def _hook_ret_t(builder):
+def _hook_return_type(builder):
     """Host statements binding `ret_t`, the hook's return type: the wasm-side type of the result kind, in a pair
     array (the tag, then the value) for a nullable result."""
-    rk = _sig(builder, "ret_kind")
+    result_kind = _signature(builder, "ret_kind")
     return [
-        builder.let("rbase", _js_types(builder, rk, "wasm")),
+        builder.let("rbase", _js_types(builder, result_kind, "wasm")),
         builder.let(
             "ret_t",
             builder.if_else(
-                _sig(builder, "ret_out"),
+                _signature(builder, "ret_out"),
                 builder.if_else(
-                    variant_is(builder, rk, "i64", "u64"),
+                    variant_is(builder, result_kind, "i64", "u64"),
                     builder.module_builder.as_(
-                        jsc(
+                        js_constant_call(
                             builder,
                             "array",
                             builder.entry(
                                 "elem",
-                                jsc(
+                                js_constant_call(
                                     builder,
                                     "union",
                                     builder.entry("n", builder.use("number_t")),
@@ -2007,11 +2111,12 @@ def _hook_ret_t(builder):
                         eval_type(builder),
                     ),
                     builder.module_builder.as_(
-                        jsc(builder, "array", builder.entry("elem", builder.use("number_t"))), eval_type(builder)
+                        js_constant_call(builder, "array", builder.entry("elem", builder.use("number_t"))),
+                        eval_type(builder),
                     ),
                 ),
                 builder.if_else(
-                    variant_is(builder, rk, "handle", "str", "bool"),
+                    variant_is(builder, result_kind, "handle", "str", "bool"),
                     builder.module_builder.as_(builder.use("number_t"), eval_type(builder)),
                     builder.use("rbase"),
                 ),
@@ -2020,27 +2125,29 @@ def _hook_ret_t(builder):
     ]
 
 
-def _gen_fn(builder, name, params, ty_, gen_obj):
+def _generated_function(builder, name, parameters, type_, generator_object):
     """A generated function in the module `m`: `gen_obj` (a generator type object) called with the parameters."""
-    return jsc(
+    return js_constant_call(
         builder,
         "gen_fn",
         builder.entry("mod", builder.use("m")),
         builder.entry("name", name),
-        builder.entry("params", params),
-        builder.entry("ty", ty_),
+        builder.entry("params", parameters),
+        builder.entry("ty", type_),
         builder.entry("loc", _some_loc(builder)),
         builder.entry(
             "gen",
-            builder.call(builder.eval_builtin("value_empty"), builder.module_builder.as_(gen_obj, eval_type(builder))),
+            builder.call(
+                builder.eval_builtin("value_empty"), builder.module_builder.as_(generator_object, eval_type(builder))
+            ),
         ),
     )
 
 
-def _define(builder):
+def _define_statements(builder):
     """The host statements of `define({mod, name, rt})`."""
-    define = []
-    define.append(builder.let("m", builder.field(builder.use("arg"), "mod")))
+    statements = []
+    statements.append(builder.let("m", builder.field(builder.use("arg"), "mod")))
     for name in [
         "any",
         "number",
@@ -2051,37 +2158,43 @@ def _define(builder):
         "null",
         "undefined",
     ]:
-        define.append(builder.let(name + "_t", _jt(builder, name)))
+        statements.append(builder.let(name + "_t", _js_field(builder, name)))
     number, string = builder.use("number_t"), builder.use("string_t")
     throws = string
-    throws_o = builder.option_some(eval_type(builder), string)
+    throws_option = builder.option_some(eval_type(builder), string)
     # `release` is not a spec member: it frees the handle table slot.
-    define.append(
+    statements.append(
         builder.if_only(
             builder.equal(builder.field(builder.use("arg"), "name"), builder.string("release")),
             return_method(
                 builder,
-                _func(
+                _function(
                     builder,
                     "wi_release",
                     ["h"],
-                    _fn_t(builder, [number], builder.use("void_t"), throws),
-                    builder.call(builder.lower(_rt(builder, "h_free")), builder.use("h")),
+                    _function_type(builder, [number], builder.use("void_t"), throws),
+                    builder.call(builder.lower(_dynamic_field(builder, "h_free")), builder.use("h")),
                 ),
             ),
         )
     )
-    for name, params, ptys, ret, body_ in _intrinsic_defs(builder):
-        define.append(
+    for name, parameters, parameter_types, return_type, body_ in _intrinsic_definitions(builder):
+        statements.append(
             builder.if_only(
                 builder.equal(builder.field(builder.use("arg"), "name"), builder.string(name)),
                 return_method(
                     builder,
-                    _func(builder, "wi_" + name, params, _fn_t(builder, ptys, ret, throws), body_),
+                    _function(
+                        builder,
+                        "wi_" + name,
+                        parameters,
+                        _function_type(builder, parameter_types, return_type, throws),
+                        body_,
+                    ),
                 ),
             )
         )
-    define.append(
+    statements.append(
         builder.let(
             "sig",
             builder.call(
@@ -2093,32 +2206,34 @@ def _define(builder):
             ),
         )
     )
-    define.append(
+    statements.append(
         builder.if_only(
-            builder.not_(_sig(builder, "ok")),
-            builder.module_builder.panic(builder.concatenate(builder.string("webidl-js: "), _sig(builder, "err"))),
+            builder.not_(_signature(builder, "ok")),
+            builder.module_builder.panic(
+                builder.concatenate(builder.string("webidl-js: "), _signature(builder, "err"))
+            ),
         )
     )
-    define.append(builder.let("kind", _sig(builder, "kind")))
-    define.append(
+    statements.append(builder.let("kind", _signature(builder, "kind")))
+    statements.append(
         builder.let("fname", builder.concatenate(builder.string("wi_"), builder.field(builder.use("arg"), "name")))
     )
     # A callback hook: the trampoline over the callback's signature (the wasm function and the callback's cell
     # first), the table's `get` typed with the wasm function's type, then the hook over the triple.
-    cb = []
-    cb.append(
+    callback_statements = []
+    callback_statements.append(
         builder.let(
             "cparams",
             builder.list_new(builder.module_builder.types_string(), builder.string("f"), builder.string("obj")),
         )
     )
-    cb.append(builder.let("ctys", builder.list_new(eval_type(builder))))
-    cb.append(builder.let("wtys", builder.list_new(eval_type(builder), number)))
-    cb.append(builder.let("jtys", builder.list_new(eval_type(builder))))
-    cb.append(builder.let("ci", builder.record(builder.entry("v", builder.int_of(0)))))
-    cb.append(
+    callback_statements.append(builder.let("ctys", builder.list_new(eval_type(builder))))
+    callback_statements.append(builder.let("wtys", builder.list_new(eval_type(builder), number)))
+    callback_statements.append(builder.let("jtys", builder.list_new(eval_type(builder))))
+    callback_statements.append(builder.let("ci", builder.record(builder.entry("v", builder.int_of(0)))))
+    callback_statements.append(
         builder.foreach(
-            _sig(builder, "cb_args"),
+            _signature(builder, "cb_args"),
             "cp",
             builder.sequence(
                 builder.let("ck", builder.call_method(builder.use("cp"), "kind", builder.tuple())),
@@ -2148,13 +2263,13 @@ def _define(builder):
                 builder.let("jt", _js_types(builder, builder.use("ck"), "js")),
                 builder.push(
                     builder.use("jtys"),
-                    _absent_able_t(builder, builder.use("jt"), builder.use("optional"), builder.use("nullable")),
+                    _absent_able_type(builder, builder.use("jt"), builder.use("optional"), builder.use("nullable")),
                 ),
             ),
         )
     )
-    cb.append(builder.let("crk", _sig(builder, "cb_ret")))
-    cb.append(
+    callback_statements.append(builder.let("crk", _signature(builder, "cb_ret")))
+    callback_statements.append(
         builder.if_only(
             variant_is(builder, builder.use("crk"), "handle", "str", "buf"),
             builder.module_builder.panic(
@@ -2165,10 +2280,10 @@ def _define(builder):
             ),
         )
     )
-    cb.append(
+    callback_statements.append(
         builder.let(
             "cbfn_t",
-            _hfn_t(
+            _host_function_type(
                 builder,
                 builder.use("wtys"),
                 _js_types(builder, builder.use("crk"), "wasm"),
@@ -2176,7 +2291,7 @@ def _define(builder):
             ),
         )
     )
-    cb.append(
+    callback_statements.append(
         builder.let(
             "cb_ret_t",
             builder.if_else(
@@ -2186,13 +2301,15 @@ def _define(builder):
             ),
         )
     )
-    cb.append(
+    callback_statements.append(
         builder.let(
             "cb_t",
-            _hfn_t(builder, builder.use("jtys"), builder.use("cb_ret_t"), builder.option_none(eval_type(builder))),
+            _host_function_type(
+                builder, builder.use("jtys"), builder.use("cb_ret_t"), builder.option_none(eval_type(builder))
+            ),
         )
     )
-    cb.append(
+    callback_statements.append(
         builder.let(
             "ttys",
             builder.list_new(
@@ -2202,12 +2319,14 @@ def _define(builder):
             ),
         )
     )
-    cb.append(builder.foreach(builder.use("jtys"), "jt", builder.push(builder.use("ttys"), builder.use("jt"))))
+    callback_statements.append(
+        builder.foreach(builder.use("jtys"), "jt", builder.push(builder.use("ttys"), builder.use("jt")))
+    )
     # the trampoline throws a TypeError for an argument that is not its interface (`cb_arg`)
-    cb.append(
+    callback_statements.append(
         builder.let(
             "tramp_t",
-            _hfn_t(
+            _host_function_type(
                 builder,
                 builder.use("ttys"),
                 builder.use("cb_ret_t"),
@@ -2217,10 +2336,10 @@ def _define(builder):
             ),
         )
     )
-    cb.append(
+    callback_statements.append(
         builder.let(
             "tramp",
-            _gen_fn(
+            _generated_function(
                 builder,
                 builder.concatenate(builder.string("cb_"), builder.field(builder.use("arg"), "name")),
                 builder.use("cparams"),
@@ -2237,10 +2356,10 @@ def _define(builder):
     )
     # the table viewed with `get` typed by this hook's function type: an object type of its own (object types are
     # identified by their name: one per hook)
-    cb.append(
+    callback_statements.append(
         builder.let(
             "table_t",
-            jsc(
+            js_constant_call(
                 builder,
                 "h_object",
                 builder.entry(
@@ -2252,7 +2371,7 @@ def _define(builder):
             ),
         )
     )
-    cb.append(
+    callback_statements.append(
         _members(
             builder,
             builder.use("table_t"),
@@ -2260,7 +2379,7 @@ def _define(builder):
             [
                 (
                     "get",
-                    _hfn_t(
+                    _host_function_type(
                         builder,
                         builder.list_new(eval_type(builder), number),
                         builder.use("cbfn_t"),
@@ -2270,10 +2389,10 @@ def _define(builder):
             ],
         )
     )
-    cb.append(
+    callback_statements.append(
         return_method(
             builder,
-            _gen_fn(
+            _generated_function(
                 builder,
                 builder.use("fname"),
                 builder.list_new(
@@ -2282,7 +2401,7 @@ def _define(builder):
                     builder.string("a1"),
                     builder.string("a2"),
                 ),
-                _fn_t(builder, [number, number, number], number, throws),
+                _function_type(builder, [number, number, number], number, throws),
                 tm.construct(
                     builder,
                     "wjcbhook",
@@ -2294,17 +2413,19 @@ def _define(builder):
             ),
         )
     )
-    define.append(builder.if_only(variant_is(builder, builder.use("kind"), "callback"), builder.sequence(*cb)))
+    statements.append(
+        builder.if_only(variant_is(builder, builder.use("kind"), "callback"), builder.sequence(*callback_statements))
+    )
     # A member hook.
-    define += _hook_params(builder)
-    define += _hook_ret_t(builder)
-    define.append(
+    statements += _hook_params(builder)
+    statements += _hook_return_type(builder)
+    statements.append(
         builder.return_(
-            _gen_fn(
+            _generated_function(
                 builder,
                 builder.use("fname"),
                 builder.use("params"),
-                _hfn_t(builder, builder.use("ptys"), builder.use("ret_t"), throws_o),
+                _host_function_type(builder, builder.use("ptys"), builder.use("ret_t"), throws_option),
                 tm.construct(
                     builder,
                     "wjhook",
@@ -2316,7 +2437,7 @@ def _define(builder):
             )
         )
     )
-    return define
+    return statements
 
 
 def module(builder):
@@ -2328,19 +2449,19 @@ def module(builder):
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     define_empty_binding(builder, top, "wjebinding", "webidl-js generator binding")
-    _hook_gen(builder, top)
-    _cb_hook_gen(builder, top)
-    _tramp_gen(builder, top)
+    _hook_generator(builder, top)
+    _callback_hook_generator(builder, top)
+    _trampoline_generator(builder, top)
 
     top.append(builder.let("runtime_b", builder.define_function(builder.use("d"), "runtime")))
     top.append(
         builder.function_implementation(
             builder.use("runtime_b"),
             builder.record(builder.entry("mod", builder.field(builder.use("js"), "mod_t"))),
-            builder.option_type_some(_rt_t(builder)),
+            builder.option_type_some(_dynamic_type(builder)),
             # a definition function: its statements' compile errors are thrown to the module's top level
             builder.module_builder.option_some_type(tm.errors_type(builder)),
-            builder.stage(builder.module_builder.sequence(_runtime(builder))),
+            builder.stage(builder.module_builder.sequence(_dynamic_statements(builder))),
         )
     )
     top.append(builder.let("define_b", builder.define_function(builder.use("d"), "define")))
@@ -2350,12 +2471,12 @@ def module(builder):
             builder.record(
                 builder.entry("mod", builder.field(builder.use("js"), "mod_t")),
                 builder.entry("name", builder.module_builder.types_string()),
-                builder.entry("rt", _rt_t(builder)),
+                builder.entry("rt", _dynamic_type(builder)),
             ),
             builder.option_type_some(builder.module_builder.eval_value()),
             # a definition function: the member functions it compiles throw their compile errors to module code
             builder.module_builder.option_some_type(tm.errors_type(builder)),
-            builder.stage(body(builder, *_define(builder))),
+            builder.stage(body(builder, *_define_statements(builder))),
         )
     )
     top.append(builder.finish(builder.use("d")))
@@ -2364,7 +2485,7 @@ def module(builder):
             builder.record(
                 builder.entry("runtime", builder.field(builder.use("runtime_b"), "func")),
                 builder.entry("define", builder.field(builder.use("define_b"), "func")),
-                builder.entry("rt_t", _rt_t(builder)),
+                builder.entry("rt_t", _dynamic_type(builder)),
             )
         )
     )

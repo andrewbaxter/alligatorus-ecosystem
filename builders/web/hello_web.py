@@ -10,33 +10,35 @@ TAG = "h1"
 MESSAGE = "Hello world"
 
 
-def _len(builder, s):
-    return builder.number(len(s.encode()))
+def _length(builder, text):
+    return builder.number(len(text.encode()))
 
 
-def _some(builder, opt, value):
-    return builder.call(builder.lower(builder.field(builder.use(opt), "some")), value)
+def _some(builder, option_name, value):
+    return builder.call(builder.lower(builder.field(builder.use(option_name), "some")), value)
 
 
-def _none(builder, opt):
-    return builder.call(builder.lower(builder.field(builder.use(opt), "none")), builder.tuple())
+def _none(builder, option_name):
+    return builder.call(builder.lower(builder.field(builder.use(option_name), "none")), builder.tuple())
 
 
-def _hook(builder, kind, iface, member):
+def _hook(builder, kind, interface, member):
     return builder.call(
         builder.field(builder.use("webidl"), kind),
-        builder.record(builder.entry("iface", builder.string(iface)), builder.entry("member", builder.string(member))),
+        builder.record(
+            builder.entry("iface", builder.string(interface)), builder.entry("member", builder.string(member))
+        ),
     )
 
 
 def module(builder):
     top = []
-    k = Kit(builder)
-    k.bind(top)
+    kit = Kit(builder)
+    kit.bind(top)
     top.append(builder.let("target", builder.use("llvm")))
-    top.append(builder.let("m", builder.call(k.llvm("new"), builder.tuple())))
+    top.append(builder.let("m", builder.call(kit.llvm("new"), builder.tuple())))
     for name, text in [("tag", TAG), ("text", MESSAGE)]:
-        k.text(top, name, text)
+        kit.text(top, name, text)
     top.append(
         builder.let(
             "start_fn_t",
@@ -89,8 +91,8 @@ def module(builder):
                                         builder.lower(builder.use("create")),
                                         builder.tuple(
                                             builder.use("doc"),
-                                            k.cstr("tag"),
-                                            _len(builder, TAG),
+                                            kit.cstr("tag"),
+                                            _length(builder, TAG),
                                             _none(builder, "opt_bytes"),
                                         ),
                                     ),
@@ -102,7 +104,7 @@ def module(builder):
                                         _some(
                                             builder,
                                             "opt_bytes",
-                                            builder.tuple(k.cstr("text"), _len(builder, MESSAGE)),
+                                            builder.tuple(kit.cstr("text"), _length(builder, MESSAGE)),
                                         ),
                                     ),
                                 ),

@@ -5,43 +5,46 @@ node), so a cyclic declaration crosses a module boundary."""
 from .. import target_mb as tm
 
 
-def _jsf(builder, name):
+def _js_field(builder, name):
     return builder.field(builder.use("js"), name)
 
 
-def _def(builder, kind, *fields):
-    return builder.call(_jsf(builder, kind), builder.record(*fields))
+def _js_define(builder, kind, *fields):
+    return builder.call(_js_field(builder, kind), builder.record(*fields))
 
 
-def _fn(builder, params, ret):
-    return _def(builder, "fn", builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret))
+def _function_type(builder, parameters, return_type):
+    return _js_define(
+        builder, "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)
+    )
 
 
 def module(builder, part):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
     if part == "decls":
-        top.append(builder.let("node", _def(builder, "object", builder.entry("name", builder.string("Node")))))
+        top.append(builder.let("node", _js_define(builder, "object", builder.entry("name", builder.string("Node")))))
         top.append(
             builder.let(
                 "parent_t",
-                _def(
+                _js_define(
                     builder,
                     "union",
                     builder.entry("node", builder.use("node")),
-                    builder.entry("none", _jsf(builder, "null")),
+                    builder.entry("none", _js_field(builder, "null")),
                 ),
             )
         )
         top.append(
-            _def(
+            _js_define(
                 builder,
                 "members",
                 builder.entry("object", builder.use("node")),
                 builder.entry(
                     "fields",
                     builder.record(
-                        builder.entry("name", _jsf(builder, "string")), builder.entry("parent", builder.use("parent_t"))
+                        builder.entry("name", _js_field(builder, "string")),
+                        builder.entry("parent", builder.use("parent_t")),
                     ),
                 ),
                 builder.entry("methods", builder.record()),
@@ -50,24 +53,24 @@ def module(builder, part):
         top.append(builder.return_(builder.record(builder.entry("node", builder.use("node")))))
         return top
     top.append(builder.let("decls", builder.import_local("decls", "js-decls-test.atz")))
-    top.append(builder.let("m", builder.call(_jsf(builder, "new"), builder.tuple())))
-    string = _jsf(builder, "string")
+    top.append(builder.let("m", builder.call(_js_field(builder, "new"), builder.tuple())))
+    string = _js_field(builder, "string")
     top.append(
         builder.let(
             "log",
-            _def(
+            _js_define(
                 builder,
                 "global_fn",
                 builder.entry("name", builder.string("console.log")),
-                builder.entry("ty", _fn(builder, [string], _jsf(builder, "void"))),
+                builder.entry("ty", _function_type(builder, [string], _js_field(builder, "void"))),
             ),
         )
     )
     node = builder.lower(builder.field(builder.use("decls"), "node"))
 
-    def parent_of(n):
+    def parent_of(child):
         return builder.match_of(
-            builder.field(n, "parent"),
+            builder.field(child, "parent"),
             "p",
             None,
             (
