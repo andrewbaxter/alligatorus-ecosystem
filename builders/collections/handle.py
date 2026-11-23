@@ -182,7 +182,7 @@ def _fn(builder, x):
                                 code_value_code(builder, argument(builder, "function")),
                                 code_value_code(builder, builder.use("r")),
                             ),
-                            builder.module_builder.types_cve(),
+                            builder.module_builder.types_code_value(),
                         ),
                         code_value_value(builder, builder.use("r")),
                     ),
@@ -406,7 +406,7 @@ def module(builder):
         *[builder.let(k_ + "_w", lower_wrapper(builder, builder.use(k_ + "_i"))) for k_ in KINDS],
         builder.return_(
             builder.eresult_ok(
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
                 unwrap_code_value_method(
                     builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
                 ),

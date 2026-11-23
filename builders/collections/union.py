@@ -156,7 +156,7 @@ def _staged(builder, expr, fail):
 
 def _codes(builder, *codes):
     """The target's sequence of the host code values `codes`; errors return an eresult(cve)."""
-    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_cve())
+    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_code_value())
 
 
 def _u(builder, field):

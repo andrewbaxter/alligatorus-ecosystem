@@ -714,7 +714,7 @@ def fn_eval(builder, top):
     the body's and the bindings' drops (a lent value's borrow is released) in order, its value the body's (none for a
     statement body)."""
     ck = builder.module_builder.types_constkey()
-    cve_t = builder.module_builder.types_cve()
+    cve_t = builder.module_builder.types_code_value()
     function_definition(
         builder,
         top,
@@ -1580,7 +1580,7 @@ def _enum_read(builder):
     return builder.sequence(
         _port(builder, "p_tag", "tag"),
         _port(builder, "p_out", "output"),
-        builder.let("rest", builder.list_new(builder.module_builder.types_cve())),
+        builder.let("rest", builder.list_new(builder.module_builder.types_code_value())),
         builder.if_else(
             builder.module_builder.operator_gt(
                 builder.field(builder.field(builder.use("node"), "default"), "len"), builder.int_of(0)
@@ -1617,7 +1617,7 @@ def _enum_read(builder):
             builder.module_builder.operator_ge(builder.use("vi"), builder.int_of(0)),
             builder.let("vr", builder.call_method(builder.use("vars"), "get", builder.use("vi"))),
             builder.let("vh", builder.field(builder.use("vr"), "variant")),
-            builder.let("condl", builder.list_new(builder.module_builder.types_cve())),
+            builder.let("condl", builder.list_new(builder.module_builder.types_code_value())),
             by_constv(
                 builder,
                 builder.field(builder.use("vr"), "tag"),
@@ -2901,7 +2901,7 @@ def fn_args(builder, top):
             builder.use("rf"),
             "put",
             builder.tuple(
-                key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_cve(), cv)
+                key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_code_value(), cv)
             ),
         )
 
@@ -2914,7 +2914,7 @@ def fn_args(builder, top):
                     builder.eval_builtin("constkey_int"),
                     builder.call_method(i_expr, "wrap", builder.module_builder.types_long()),
                 ),
-                builder.eresult_ok(builder.module_builder.types_cve(), cv),
+                builder.eresult_ok(builder.module_builder.types_code_value(), cv),
             ),
         )
 
@@ -3008,7 +3008,7 @@ def fn_args(builder, top):
                 builder.let(
                     "__parts",
                     builder.map_new(
-                        ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                        ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                     ),
                 ),
                 builder.let("__i", builder.int_of(0)),
@@ -3026,7 +3026,7 @@ def fn_args(builder, top):
                                         builder.use("__i"), "wrap", builder.module_builder.types_long()
                                     ),
                                 ),
-                                builder.eresult_ok(builder.module_builder.types_cve(), val("__pi")),
+                                builder.eresult_ok(builder.module_builder.types_code_value(), val("__pi")),
                             ),
                         ),
                         builder.increment(builder.use("__i")),
@@ -3045,7 +3045,7 @@ def fn_args(builder, top):
         constructors of each union's variants, by union name then variant name (a function over the payload, as
         `bytes_new` is one over `()`); `lists` the constructors of the node's list-typed ports' vecs by port name
         (`output` the value's)."""
-        cve_res = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+        cve_res = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
         true_ = builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
         false_ = builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool())
 
@@ -3053,7 +3053,7 @@ def fn_args(builder, top):
             return builder.call_method(
                 builder.use(map_name),
                 "put",
-                builder.tuple(key(builder, key_expr), builder.eresult_ok(builder.module_builder.types_cve(), cv)),
+                builder.tuple(key(builder, key_expr), builder.eresult_ok(builder.module_builder.types_code_value(), cv)),
             )
 
         return [
@@ -3226,7 +3226,7 @@ def fn_args(builder, top):
             builder.let(
                 "rf",
                 builder.map_new(
-                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                 ),
             ),
             # a function (not a procedure's call) can make byte vecs: the codec's constructor and adopting type

@@ -986,7 +986,7 @@ def module(builder):
                     ),
                 ),
             ),
-            builder.return_(builder.eresult_ok(builder.module_builder.types_cve(), argument(builder, "cv"))),
+            builder.return_(builder.eresult_ok(builder.module_builder.types_code_value(), argument(builder, "cv"))),
         ),
     )
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
@@ -1073,7 +1073,7 @@ def module(builder):
                 return_method(
                     builder,
                     builder.call(
-                        builder.module_builder.eval_codevalue(),
+                        builder.module_builder.eval_code_value(),
                         builder.record(
                             entry("code", builder.field(argument(builder, "cv"), "code")),
                             entry(
@@ -1093,7 +1093,7 @@ def module(builder):
             ),
             builder.return_(
                 builder.call(
-                    builder.module_builder.eval_codevalue(),
+                    builder.module_builder.eval_code_value(),
                     builder.record(
                         entry("code", builder.field(argument(builder, "cv"), "code")),
                         entry(

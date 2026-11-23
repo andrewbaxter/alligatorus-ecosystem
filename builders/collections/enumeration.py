@@ -150,7 +150,7 @@ def _call_result(builder, cv):
                     code_sequence(
                         builder, code_value_code(builder, argument(builder, "function")), code_value_code(builder, cv)
                     ),
-                    builder.module_builder.types_cve(),
+                    builder.module_builder.types_code_value(),
                 ),
                 code_value_value(builder, cv),
             ),

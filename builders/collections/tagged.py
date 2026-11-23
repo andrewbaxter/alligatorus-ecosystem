@@ -204,7 +204,7 @@ def payload_of(builder, sh, ut, pair_cv, vix, ret_t):
 
 def _codes(builder, *codes):
     """The target's sequence of the host code values `codes`; errors return an eresult(cve)."""
-    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_cve())
+    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_code_value())
 
 
 def _bt(builder):
@@ -1087,7 +1087,7 @@ def elem_impl(builder, sh, x):
                         unwrap_method(
                             builder,
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "cv")),
-                            builder.module_builder.types_cve(),
+                            builder.module_builder.types_code_value(),
                         ),
                     ),
                     builder.return_(

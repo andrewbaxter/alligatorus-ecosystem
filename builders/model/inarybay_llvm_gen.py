@@ -465,7 +465,7 @@ def tml(builder, name, *fields):
     return unwrap_method(
         builder,
         builder.call(builder.lower(builder.field(builder.use("tml"), name)), builder.record(*fields)),
-        builder.module_builder.types_cve(),
+        builder.module_builder.types_code_value(),
     )
 
 
@@ -1063,7 +1063,7 @@ def scopes(builder, top):
     `gen_scope((codec, scope, pass))`: the scope's block: its state bound, its nodes' code, and its value (reading:
     the root, taken out of its slot; writing: the scope's output buffer, both phases run into it)."""
     ck = builder.module_builder.types_constkey()
-    er = lambda cv: builder.eresult_ok(builder.module_builder.types_cve(), cv)  # noqa: E731
+    er = lambda cv: builder.eresult_ok(builder.module_builder.types_code_value(), cv)  # noqa: E731
     put = lambda k, cv: builder.call_method(builder.use("fields"), "put", builder.tuple(k, er(cv)))  # noqa: E731
     cf_impl(
         builder,
@@ -1075,7 +1075,7 @@ def scopes(builder, top):
             builder.let(
                 "fields",
                 builder.map_new(
-                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                 ),
             ),
             builder.let("sl", builder.call(builder.lower(builder.use("slots_of")), builder.use("scope"))),

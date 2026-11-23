@@ -727,7 +727,7 @@ def _read_enum(builder, L, nn, k):
         _port(builder, "p_tag", "tag"),
         _port(builder, "p_out", "output"),
         builder.let("pst", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
-        builder.let("rest", L.new_list(builder.module_builder.types_cve())),
+        builder.let("rest", L.new_list(builder.module_builder.types_code_value())),
         builder.if_else(
             L.nonempty(builder.field(builder.use("node"), "default")),
             builder.sequence(
@@ -1689,7 +1689,7 @@ def _write_enum(builder, L, nn, k):
         builder.let(
             "rest",
             L.new_list(
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
                 S(
                     builder,
                     builder.module_builder.panic(builder.string("inarybay-dynamic: an enum value of no variant")),
@@ -2066,7 +2066,7 @@ def fn_args(builder, L, top):
             builder.use("rf"),
             "put",
             builder.tuple(
-                key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_cve(), cv)
+                key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_code_value(), cv)
             ),
         )
 
@@ -2104,7 +2104,7 @@ def fn_args(builder, L, top):
                     builder.tuple(
                         key(builder, builder.field(builder.use("pp"), "name")),
                         builder.eresult_ok(
-                            builder.module_builder.types_cve(),
+                            builder.module_builder.types_code_value(),
                             S(
                                 builder,
                                 G(
@@ -2155,7 +2155,7 @@ def fn_args(builder, L, top):
             builder.let(
                 "rf",
                 builder.map_new(
-                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                 ),
             ),
             # a procedure's argument record is cast to its function's argument type

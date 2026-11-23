@@ -80,7 +80,7 @@ def scopes(builder, L, top):
     fixups empty; `gen_scope((codec, scope, io, st, write))`: the scope's nodes' code in the pass's order (writing:
     the fixed ranges' buffers, the values, then the stream)."""
     ck = builder.module_builder.types_constkey()
-    er = lambda cv: builder.eresult_ok(builder.module_builder.types_cve(), cv)  # noqa: E731
+    er = lambda cv: builder.eresult_ok(builder.module_builder.types_code_value(), cv)  # noqa: E731
     put = lambda k, cv: builder.call_method(builder.use("fields"), "put", builder.tuple(k, er(cv)))  # noqa: E731
     cf_impl(
         builder,
@@ -92,7 +92,7 @@ def scopes(builder, L, top):
             builder.let(
                 "fields",
                 builder.map_new(
-                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                 ),
             ),
             put(key(builder, builder.string("offset")), S(builder, builder.int_of(0))),
@@ -379,7 +379,7 @@ def tuple_cv(builder, L, ports_expr, st_cv):
             builder.let(
                 "__parts",
                 builder.map_new(
-                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                    ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                 ),
             ),
             builder.let("__i", builder.int_of(0)),
@@ -409,7 +409,7 @@ def tuple_cv(builder, L, ports_expr, st_cv):
                                 builder.eval_builtin("constkey_int"),
                                 builder.call_method(builder.use("__i"), "wrap", builder.module_builder.types_long()),
                             ),
-                            builder.eresult_ok(builder.module_builder.types_cve(), builder.use("__cv")),
+                            builder.eresult_ok(builder.module_builder.types_code_value(), builder.use("__cv")),
                         ),
                     ),
                     builder.increment(builder.use("__i")),
@@ -427,7 +427,7 @@ def record_cv(builder, L, pairs):
         builder.let(
             "__rf",
             builder.map_new(
-                ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
             ),
         )
     ]
@@ -437,7 +437,7 @@ def record_cv(builder, L, pairs):
                 builder.use("__rf"),
                 "put",
                 builder.tuple(
-                    key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_cve(), cv)
+                    key(builder, builder.string(name)), builder.eresult_ok(builder.module_builder.types_code_value(), cv)
                 ),
             )
         )

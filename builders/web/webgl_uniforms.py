@@ -282,7 +282,7 @@ def module(builder):
         "h_elements",
         body(
             builder,
-            builder.let("els", builder.list_new(builder.module_builder.types_cve())),
+            builder.let("els", builder.list_new(builder.module_builder.types_code_value())),
             builder.if_only(
                 builder.not_(code_value_has_value(builder, argument(builder, "cv"))),
                 fail_error(builder, loc(builder), "argument has no value"),

@@ -261,7 +261,7 @@ def ops_module(builder, qual, entries, extra=None):
                                 builder.entry("loc", loc(builder)), builder.entry("entries", builder.use("__opc"))
                             ),
                         ),
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                     ),
                 ),
                 return_method(

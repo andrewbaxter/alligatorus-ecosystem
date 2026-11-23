@@ -25,7 +25,7 @@ def bool_type(builder):
 
 
 def code_value_type(builder):
-    return builder.module_builder.types_cve()
+    return builder.module_builder.types_code_value()
 
 
 def code_type(builder):
@@ -604,23 +604,23 @@ def code_none(builder, loc_):
 
 def code_value_of(builder, code, value):
     return builder.call(
-        builder.module_builder.eval_codevalue(), builder.record(entry("code", code), entry("value", value))
+        builder.module_builder.eval_code_value(), builder.record(entry("code", code), entry("value", value))
     )
 
 
 def code_value_no_value(builder, code):
-    return builder.call(builder.eval_builtin("codevalue_no_value"), code)
+    return builder.call(builder.eval_builtin("code_value_no_value"), code)
 
 
 def ok_code_value(builder, v):
-    return builder.eresult_ok(builder.module_builder.types_cve(), v)
+    return builder.eresult_ok(builder.module_builder.types_code_value(), v)
 
 
 def error_code_value(builder, loc_, message):
     """`msg`: expr or plain string."""
     if isinstance(message, str):
         message = builder.string(message)
-    return builder.eresult_error(builder.module_builder.types_cve(), loc_, message)
+    return builder.eresult_error(builder.module_builder.types_code_value(), loc_, message)
 
 
 def errors_type(builder):
@@ -1922,7 +1922,7 @@ def call_result(builder, result_expr):
                     code_value_code(builder, argument(builder, "function")),
                     code_value_code(builder, builder.use("__r")),
                 ),
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
             ),
         ),
         return_method(
@@ -2220,7 +2220,7 @@ def unwrap_method(builder, result, return_inner):
 
 
 def unwrap_code_value_method(builder, result):
-    return unwrap_method(builder, result, builder.module_builder.types_cve())
+    return unwrap_method(builder, result, builder.module_builder.types_code_value())
 
 
 def unwrap_or(builder, result, fail):
@@ -2385,7 +2385,7 @@ def view_result(builder, code_value, type_):
                             code_value_code(builder, argument(builder, "function")),
                             code_value_code(builder, builder.use("__o")),
                         ),
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                     ),
                     code_value_value(builder, builder.use("__o")),
                 ),
@@ -3902,7 +3902,7 @@ def staged_in(builder, expr):
 
 
 def codes(builder, *codes):
-    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_cve())
+    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_code_value())
 
 
 def zero_of(builder, store_type):
@@ -4732,7 +4732,7 @@ def fail_return(builder):
     """The `fail` of a const function's host body: its error result."""
     return Fail(
         lambda message: return_method(builder, error_code_value(builder, loc(builder), message)),
-        lambda errs: return_method(builder, builder.eresult_errors(builder.module_builder.types_cve(), errs)),
+        lambda errs: return_method(builder, builder.eresult_errors(builder.module_builder.types_code_value(), errs)),
         True,
     )
 
@@ -4899,7 +4899,7 @@ def call_arguments(builder, parameters, varargs, receiver):
                 builder.increment(builder.field(builder.use("pn"), "v")),
             ),
         ),
-        builder.let("elems", builder.list_new(builder.module_builder.types_cve())),
+        builder.let("elems", builder.list_new(builder.module_builder.types_code_value())),
         builder.let("argv", argument(builder, "argument")),
         builder.let(
             "single",
@@ -5250,7 +5250,7 @@ def arms_finish(builder, code, what):
         builder.if_only(
             builder.field(builder.use("st"), "ended"),
             return_method(
-                builder, ok_code_value(builder, builder.call(builder.eval_builtin("codevalue_control_ended"), code))
+                builder, ok_code_value(builder, builder.call(builder.eval_builtin("code_value_control_ended"), code))
             ),
         ),
         builder.if_only(
@@ -5276,7 +5276,7 @@ def tuple_elements_any(builder, label, code_value, bind, fail=None):
     return [
         builder.let(bind + "_tp", tuple_parts(builder, xx(builder), loc(builder), code_value)),
         builder.if_only(builder.not_(builder.field(builder.use(bind + "_tp"), "is_some")), fail(label)),
-        builder.let(bind, builder.list_new(builder.module_builder.types_cve())),
+        builder.let(bind, builder.list_new(builder.module_builder.types_code_value())),
         *parts_each(
             builder,
             fail,
@@ -5818,7 +5818,7 @@ def current_module_of(builder, target_obj, return_inner=None):
     """The current module of the target `target_obj` from `arg.xx`, in a host body whose result is an eresult (of
     `ret_inner`, a code value by default): another target is that error."""
     if return_inner is None:
-        return_inner = builder.module_builder.types_cve()
+        return_inner = builder.module_builder.types_code_value()
     return builder.call_method(
         unwrap_method(
             builder,
@@ -6412,7 +6412,7 @@ def match_hook(builder, arms_body):
         ),
         append_code(builder, builder.use("out"), code_value_code(builder, base)),
         # The else arm's body: the fallback's, or the last case's.
-        builder.let("elseb", builder.map_new(string_type(builder), builder.module_builder.types_cve())),
+        builder.let("elseb", builder.map_new(string_type(builder), builder.module_builder.types_code_value())),
         count_let(builder, "nn"),
         count_loop(builder, "nn", argument(builder, "cases")),
         builder.let("ai", builder.record(builder.entry("v", builder.int_of(0)))),
@@ -8049,7 +8049,7 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
     `leave(value)` leaves the method with the result (a return by default; `ret_m` inside a statement); the method
     returns an eresult of `ret_inner` (cve by default), which its errors leave it as."""
     leave = leave or builder.return_
-    return_inner = return_inner or builder.module_builder.types_cve()
+    return_inner = return_inner or builder.module_builder.types_code_value()
     return [
         builder.let("__rpl", target),
         builder.let(
@@ -8305,7 +8305,7 @@ def composite_element(builder, out, object_name):
                                             entry("loc", loc(builder)), entry("entries", builder.use("pcodes"))
                                         ),
                                     ),
-                                    builder.module_builder.types_cve(),
+                                    builder.module_builder.types_code_value(),
                                 ),
                             ),
                         )

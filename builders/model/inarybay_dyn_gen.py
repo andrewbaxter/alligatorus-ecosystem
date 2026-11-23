@@ -234,7 +234,7 @@ def host(builder, L, top):
     )
     # chain({xx, loc, from, to, st}): the cve of the state of `to` (an ancestor of `from`, or `from`), reached from
     # `from`'s state `st` through `parent`
-    cve_t = builder.module_builder.types_cve()
+    cve_t = builder.module_builder.types_code_value()
     arg = L.arg
     L.func(
         top,

@@ -66,7 +66,7 @@ def seq_codes(builder, list_expr):
                 builder.field(builder.module_builder.eval_target(), "seq"),
                 builder.record(entry("loc", loc(builder)), entry("entries", list_expr)),
             ),
-            builder.module_builder.types_cve(),
+            builder.module_builder.types_code_value(),
         ),
     )
 

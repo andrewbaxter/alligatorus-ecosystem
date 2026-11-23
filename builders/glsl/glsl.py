@@ -368,7 +368,7 @@ def _elements(builder, argv):
 def _elements_m(builder, argv):
     return unwrap_method(
         builder,
-        as_eresult(builder, _elements(builder, argv), builder.list_type(builder.module_builder.types_cve())),
+        as_eresult(builder, _elements(builder, argv), builder.list_type(builder.module_builder.types_code_value())),
         code_value_type(builder),
     )
 
@@ -2418,13 +2418,13 @@ def _def_refs(builder, x):
                                 "elems",
                                 builder.if_else(
                                     builder.equal(builder.field(builder.use("np"), "v"), number(builder, 1)),
-                                    builder.list_new(builder.module_builder.types_cve(), argument(builder, "argument")),
+                                    builder.list_new(builder.module_builder.types_code_value(), argument(builder, "argument")),
                                     tm.unwrap_or(
                                         builder,
                                         as_eresult(
                                             builder,
                                             _elements(builder, argument(builder, "argument")),
-                                            builder.list_type(builder.module_builder.types_cve()),
+                                            builder.list_type(builder.module_builder.types_code_value()),
                                         ),
                                         tm.fail_collect(builder, "__gc", builder.module_builder.return_label("__gas")),
                                     ),
@@ -3866,7 +3866,7 @@ def _def_target(builder, x):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 _code_of(builder, builder.use("out")),
                             ),
                         )
@@ -3996,7 +3996,7 @@ def _def_hooks(builder, x):
                                 as_eresult(
                                     builder,
                                     _elements(builder, builder.use("pc")),
-                                    builder.list_type(builder.module_builder.types_cve()),
+                                    builder.list_type(builder.module_builder.types_code_value()),
                                 ),
                                 _field_fail(builder, "__hfl"),
                             ),
@@ -5753,7 +5753,7 @@ def _def_helpers(builder, x):
             builder.entry("loc", loc_type(builder)),
             builder.entry("cv", code_value_type(builder)),
         ),
-        builder.list_type(builder.module_builder.types_cve()),
+        builder.list_type(builder.module_builder.types_code_value()),
     )
     function_fails(builder, "h_elements")
     function_implementation(
@@ -5762,7 +5762,7 @@ def _def_helpers(builder, x):
         "h_elements",
         body(
             builder,
-            builder.let("els", builder.list_new(builder.module_builder.types_cve())),
+            builder.let("els", builder.list_new(builder.module_builder.types_code_value())),
             builder.if_only(
                 builder.not_(code_value_has_value(builder, argument(builder, "cv"))),
                 fail_error(builder, loc(builder), "argument has no value"),

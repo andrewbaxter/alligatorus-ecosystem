@@ -505,7 +505,7 @@ def type_defs(builder, x):
             # are both taken before any failure leaves
             *target_mb.deferred_method(
                 builder,
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
                 (
                     "v",
                     builder.match_of(
@@ -557,7 +557,7 @@ def type_defs(builder, x):
                 ok_code_value(
                     builder,
                     builder.call(
-                        builder.eval_builtin("codevalue_control_ended"), li._code_of(builder, builder.use("out"))
+                        builder.eval_builtin("code_value_control_ended"), li._code_of(builder, builder.use("out"))
                     ),
                 )
             ),
@@ -815,7 +815,7 @@ def target_hooks(builder):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 li._code_of(builder, builder.use("out")),
                             ),
                         ),

@@ -161,7 +161,7 @@ def _lib(builder):
             tm.unwrap_method(
                 builder,
                 _ref(builder, "write", builder.entry("cv", builder.use("r")), builder.entry("value", builder.use("v"))),
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
             ),
         ),
         builder.let("after", _unwrap(builder, _ref(builder, "read", builder.entry("cv", builder.use("r"))))),

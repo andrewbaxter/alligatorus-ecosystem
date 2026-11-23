@@ -956,7 +956,7 @@ def _mod(builder):
 
 
 def _xmod(builder):
-    return _xmod_in(builder, builder.module_builder.types_cve())
+    return _xmod_in(builder, builder.module_builder.types_code_value())
 
 
 def _xmod_must(builder):
@@ -2012,7 +2012,7 @@ def _arms_body(builder, pre, branches, skip_last, prelude, else_is_some, else_pr
                 ok_code_value(
                     builder,
                     builder.call(
-                        builder.eval_builtin("codevalue_control_ended"),
+                        builder.eval_builtin("code_value_control_ended"),
                         _code_of(builder, builder.use("out")),
                     ),
                 ),
@@ -4239,7 +4239,7 @@ def _reference_impl(builder, x, obj):
                 "read",
                 body(
                     builder,
-                    builder.return_(ok_code_value(builder, _ref_place(builder, builder.module_builder.types_cve()))),
+                    builder.return_(ok_code_value(builder, _ref_place(builder, builder.module_builder.types_code_value()))),
                 ),
             ),
             builder.entry(
@@ -13027,7 +13027,7 @@ def module(builder):
                         # the pointee check, the pointer and the key are all taken before any failure leaves
                         *tm.deferred_method(
                             builder,
-                            builder.module_builder.types_cve(),
+                            builder.module_builder.types_code_value(),
                             (
                                 "s",
                                 builder.if_else(
@@ -13157,7 +13157,7 @@ def module(builder):
                     # the base and the offset (with its integer check) are both taken before any failure leaves
                     *tm.deferred_method(
                         builder,
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         (
                             "p",
                             as_eresult(
@@ -13182,7 +13182,7 @@ def module(builder):
                                             builder.module_builder.return_to(
                                                 "__pai",
                                                 builder.eresult_errors(
-                                                    builder.module_builder.types_cve(), builder.use("__irr")
+                                                    builder.module_builder.types_code_value(), builder.use("__irr")
                                                 ),
                                             ),
                                         ),
@@ -13216,7 +13216,7 @@ def module(builder):
                                             builder.module_builder.return_to(
                                                 "__pai",
                                                 builder.eresult_errors(
-                                                    builder.module_builder.types_cve(), builder.use("__ir")
+                                                    builder.module_builder.types_code_value(), builder.use("__ir")
                                                 ),
                                             ),
                                         ),
@@ -13529,7 +13529,7 @@ def module(builder):
                     # the array's addressability and the index are both checked before any failure leaves
                     *tm.deferred_method(
                         builder,
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         (
                             "addr",
                             builder.if_else(
@@ -14532,7 +14532,7 @@ def module(builder):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 _code_of(builder, builder.use("out")),
                             ),
                         )
@@ -14943,7 +14943,7 @@ def module(builder):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 _code_of(builder, builder.use("out")),
                             ),
                         )

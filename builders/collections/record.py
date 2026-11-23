@@ -291,7 +291,7 @@ def codes_seq(builder, codes):
             builder.field(xx(builder), "target"),
             builder.record(entry("loc", loc(builder)), entry("entries", codes)),
         ),
-        builder.module_builder.types_cve(),
+        builder.module_builder.types_code_value(),
     )
 
 
@@ -1296,7 +1296,7 @@ def _owning(builder, x):
     struct_fail = tm.fail_collect(
         builder,
         "ow_ec",
-        return_method(builder, builder.eresult_errors(builder.module_builder.types_cve(), builder.use("ow_ec"))),
+        return_method(builder, builder.eresult_errors(builder.module_builder.types_code_value(), builder.use("ow_ec"))),
     )
     parts += const_type_argument(
         builder,

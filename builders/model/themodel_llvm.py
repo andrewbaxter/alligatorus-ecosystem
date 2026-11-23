@@ -1014,7 +1014,7 @@ def _build(builder, top):
                         entry("loc", loc(builder)),
                         entry("model", builder.use("__m")),
                     ),
-                    builder.module_builder.types_cve(),
+                    builder.module_builder.types_code_value(),
                 ),
             ),
             builder.return_(

@@ -129,7 +129,7 @@ def object_lets(builder, graph, type_handle, field_value, empty):
         builder.let(
             "fields",
             builder.map_new(
-                ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
             ),
         ),
         builder.foreach(
@@ -144,7 +144,7 @@ def object_lets(builder, graph, type_handle, field_value, empty):
                         builder.module_builder.as_(
                             builder.call_method_no_argument(builder.field(builder.use("f"), "field"), "name"), ck
                         ),
-                        builder.eresult_ok(builder.module_builder.types_cve(), field_value()),
+                        builder.eresult_ok(builder.module_builder.types_code_value(), field_value()),
                     ),
                 ),
             ),

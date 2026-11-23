@@ -356,7 +356,7 @@ def _seq_codes(builder, list_expr):
                 builder.field(xx(builder), "target"),
                 builder.record(entry("loc", loc(builder)), entry("entries", list_expr)),
             ),
-            builder.module_builder.types_cve(),
+            builder.module_builder.types_code_value(),
         ),
     )
 
@@ -500,7 +500,7 @@ def _write_union(builder):
     arm = _gen(builder, "gen_write_variant", _lo(builder, "vr"), graft(builder, builder.use("w")), builder.use("__pl"))
     return [
         builder.let(
-            "rest", builder.list_new(builder.module_builder.types_cve(), staged_in(builder, builder.sequence()))
+            "rest", builder.list_new(builder.module_builder.types_code_value(), staged_in(builder, builder.sequence()))
         ),
         builder.foreach(
             builder.call_method_no_argument(builder.use("h"), "variants"),
@@ -804,7 +804,7 @@ def _read_struct(builder):
             "nones",
             builder.map_new(
                 builder.module_builder.types_constkey(),
-                builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve()),
+                builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value()),
             ),
         ),
         builder.foreach(
@@ -821,7 +821,7 @@ def _read_struct(builder):
                             builder.module_builder.types_constkey(),
                         ),
                         builder.eresult_ok(
-                            builder.module_builder.types_cve(),
+                            builder.module_builder.types_code_value(),
                             staged_in(builder, _op(builder, "none", _lo(builder, "fref"))),
                         ),
                     ),
@@ -974,7 +974,7 @@ def _gen_read_key(builder, top):
             builder.let(
                 "rest",
                 builder.list_new(
-                    builder.module_builder.types_cve(),
+                    builder.module_builder.types_code_value(),
                     builder.if_else(
                         builder.use("reject"), staged_in(builder, unknown_reject), staged_in(builder, unknown_ignore)
                     ),
@@ -1041,7 +1041,7 @@ def _gen_assemble(builder, top):
                 "fields",
                 builder.map_new(
                     builder.module_builder.types_constkey(),
-                    builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve()),
+                    builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value()),
                 ),
             ),
             builder.foreach(
@@ -1074,7 +1074,7 @@ def _gen_assemble(builder, top):
                         "put",
                         builder.tuple(
                             builder.module_builder.as_(builder.use("fname"), builder.module_builder.types_constkey()),
-                            builder.eresult_ok(builder.module_builder.types_cve(), builder.use("fv")),
+                            builder.eresult_ok(builder.module_builder.types_code_value(), builder.use("fv")),
                         ),
                     ),
                 ),
@@ -1268,7 +1268,7 @@ def _variant_chain(builder, top, name, with_payload):
             *_args(builder, name, specs),
             # the chain from its end: the last variant's level ends in the error itself (a grafted code value that
             # ends control has no value for the `if` to merge), the others fall through to the level made before
-            builder.let("rest", builder.list_new(builder.module_builder.types_cve())),
+            builder.let("rest", builder.list_new(builder.module_builder.types_code_value())),
             builder.foreach(
                 builder.call_method_no_argument(builder.use("h"), "variants"),
                 "vr",

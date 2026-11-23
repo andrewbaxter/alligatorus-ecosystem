@@ -61,7 +61,7 @@ def module(builder):
         ),
         builder.return_(
             builder.eresult_ok(
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
                 unwrap_code_value_method(
                     builder,
                     const_eval_in(

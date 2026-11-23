@@ -227,7 +227,7 @@ def _tag_cell(builder, n):
 
 def _codes(builder, *codes):
     """The target's sequence of the host code values `codes`; errors return an eresult(cve)."""
-    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_cve())
+    return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_code_value())
 
 
 def _as_pair(builder, cv):
@@ -872,7 +872,7 @@ def module(builder):
         *[builder.let(kind + "_w", lower_wrapper(builder, builder.use(kind + "_i"))) for kind in KINDS],
         builder.return_(
             builder.eresult_ok(
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
                 unwrap_code_value_method(
                     builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
                 ),

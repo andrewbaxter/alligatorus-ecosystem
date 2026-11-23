@@ -810,7 +810,7 @@ def _codes(builder):
             builder.field(xx(builder), "target"),
             builder.record(entry("loc", loc(builder)), entry("entries", builder.use("codes"))),
         ),
-        builder.module_builder.types_cve(),
+        builder.module_builder.types_code_value(),
     )
 
 
@@ -946,10 +946,10 @@ def _arg_conversions(builder, args_list, items):
                     "__acl",
                     builder.sequence(
                         builder.let(
-                            "of", builder.record(entry("v", builder.option_none(builder.module_builder.types_cve())))
+                            "of", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))
                         ),
                         builder.let(
-                            "nf", builder.record(entry("v", builder.option_none(builder.module_builder.types_cve())))
+                            "nf", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))
                         ),
                         builder.if_only(
                             builder.use("optional"),
@@ -957,7 +957,7 @@ def _arg_conversions(builder, args_list, items):
                                 *_take(builder, "o", fail),
                                 builder.module_builder.set(
                                     builder.field(builder.use("of"), "v"),
-                                    builder.option_some(builder.module_builder.types_cve(), builder.use("o")),
+                                    builder.option_some(builder.module_builder.types_code_value(), builder.use("o")),
                                 ),
                             ),
                         ),
@@ -967,7 +967,7 @@ def _arg_conversions(builder, args_list, items):
                                 *_take(builder, "n", fail),
                                 builder.module_builder.set(
                                     builder.field(builder.use("nf"), "v"),
-                                    builder.option_some(builder.module_builder.types_cve(), builder.use("n")),
+                                    builder.option_some(builder.module_builder.types_code_value(), builder.use("n")),
                                 ),
                             ),
                         ),
@@ -1099,7 +1099,7 @@ def _args_items(builder, args_list):
     return [
         builder.let(
             "items",
-            builder.list_new(builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())),
+            builder.list_new(builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())),
         ),
         *_arg_conversions(builder, args_list, builder.use("items")),
         builder.let("targs", _tuple_cv(builder, builder.use("items"))),
@@ -1112,14 +1112,14 @@ def _result(builder, rk, r):
     """
 
     def conv(expr):
-        return builder.option_some(builder.module_builder.types_cve(), staged_in(builder, expr))
+        return builder.option_some(builder.module_builder.types_code_value(), staged_in(builder, expr))
 
     return [
         builder.let(
             "rx",
             builder.if_else(
                 variant_is(builder, rk, "void"),
-                builder.option_none(builder.module_builder.types_cve()),
+                builder.option_none(builder.module_builder.types_code_value()),
                 builder.if_else(
                     variant_is(builder, rk, "handle", "str"),
                     conv(builder.call(_R(builder, "h_new"), graft(builder, r))),
@@ -1343,13 +1343,13 @@ def _hook_gen(builder, x):
             ),
             _emit(builder, builder.use("args")),
             builder.let("args_v", _val(builder, builder.use("args"))),
-            builder.let("r_opt", builder.record(entry("v", builder.option_none(builder.module_builder.types_cve())))),
+            builder.let("r_opt", builder.record(entry("v", builder.option_none(builder.module_builder.types_code_value())))),
             builder.if_only(
                 variant_is(builder, builder.use("kind"), "op"),
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
                     builder.option_some(
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         staged_in(
                             builder,
                             reflect(
@@ -1371,7 +1371,7 @@ def _hook_gen(builder, x):
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
                     builder.option_some(
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         staged_in(
                             builder,
                             reflect(
@@ -1409,7 +1409,7 @@ def _hook_gen(builder, x):
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
                     builder.option_some(
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         staged_in(
                             builder,
                             reflect(
@@ -1425,7 +1425,7 @@ def _hook_gen(builder, x):
                 variant_is(builder, builder.use("kind"), "global"),
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
-                    builder.option_some(builder.module_builder.types_cve(), builder.use("recv_v")),
+                    builder.option_some(builder.module_builder.types_code_value(), builder.use("recv_v")),
                 ),
             ),
             # a cast (the receiver is `globalThis`): the argument when the interface's prototype is on its prototype
@@ -1435,7 +1435,7 @@ def _hook_gen(builder, x):
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
                     builder.option_some(
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         staged_in(
                             builder,
                             builder.if_else(
@@ -1454,7 +1454,7 @@ def _hook_gen(builder, x):
                 variant_is(builder, builder.use("kind"), "cast_ref"),
                 builder.module_builder.set(
                     builder.field(builder.use("r_opt"), "v"),
-                    builder.option_some(builder.module_builder.types_cve(), staged_in(builder, is_proto())),
+                    builder.option_some(builder.module_builder.types_code_value(), staged_in(builder, is_proto())),
                 ),
             ),
             builder.match_of(
@@ -1647,7 +1647,7 @@ def _tramp_gen(builder, x):
             builder.let(
                 "items",
                 builder.list_new(
-                    builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_cve())
+                    builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
                 ),
             ),
             # the object pointer out of the callback's cell (`cb_obj` panics once the handle is released)
@@ -1785,9 +1785,9 @@ def _tramp_gen(builder, x):
                 "rx",
                 builder.if_else(
                     variant_is(builder, builder.use("crk"), "void"),
-                    builder.option_none(builder.module_builder.types_cve()),
+                    builder.option_none(builder.module_builder.types_code_value()),
                     builder.option_some(
-                        builder.module_builder.types_cve(),
+                        builder.module_builder.types_code_value(),
                         builder.if_else(
                             variant_is(builder, builder.use("crk"), "bool"),
                             staged_in(

@@ -317,8 +317,8 @@ class ModuleBuilder:
     def types_initial_bind_result(self):
         return self.builtin("types", "initial_bind_result")
 
-    def eval_codevalue(self):
-        return self.builtin("eval", "codevalue")
+    def eval_code_value(self):
+        return self.builtin("eval", "code_value")
 
     def eval_const_eval(self):
         return self.builtin("eval", "const_eval")
@@ -341,8 +341,8 @@ class ModuleBuilder:
     def types_constkey(self):
         return self.builtin("types", "constkey")
 
-    def types_cve(self):
-        return self.builtin("types", "cve")
+    def types_code_value(self):
+        return self.builtin("types", "code_value")
 
     def types_eresult(self):
         return self.builtin("types", "eresult")

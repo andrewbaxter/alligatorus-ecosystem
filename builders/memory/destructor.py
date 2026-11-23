@@ -3169,7 +3169,7 @@ def _owning(builder, x):
                                         code_value_code(builder, argument(builder, "function")),
                                         code_value_code(builder, builder.use("o")),
                                     ),
-                                    builder.module_builder.types_cve(),
+                                    builder.module_builder.types_code_value(),
                                 ),
                                 code_value_value(builder, builder.use("o")),
                             ),

@@ -345,7 +345,7 @@ def _fresh(builder, mod):
 
 
 def _xmod(builder):
-    return _xmod_ret(builder, builder.module_builder.types_cve())
+    return _xmod_ret(builder, builder.module_builder.types_code_value())
 
 
 def _xmod_ret(builder, ret_inner):
@@ -6064,7 +6064,7 @@ def _raise_types(builder, x):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 _code_of(builder, builder.use("out")),
                             ),
                         )
@@ -6098,7 +6098,7 @@ def _raise_types(builder, x):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 _code_of(builder, builder.use("out")),
                             ),
                         )
@@ -9398,7 +9398,7 @@ def module(builder):
                         ok_code_value(
                             builder,
                             builder.call(
-                                builder.eval_builtin("codevalue_control_ended"),
+                                builder.eval_builtin("code_value_control_ended"),
                                 _code_of(builder, builder.use("out")),
                             ),
                         )

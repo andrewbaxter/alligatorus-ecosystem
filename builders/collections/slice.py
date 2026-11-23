@@ -403,7 +403,7 @@ def module(builder):
     parts.append(
         builder.return_(
             builder.eresult_ok(
-                builder.module_builder.types_cve(),
+                builder.module_builder.types_code_value(),
                 unwrap_code_value_method(
                     builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
                 ),
