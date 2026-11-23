@@ -1,0 +1,5 @@
+{
+  "module": "../../code/model/inarybay-llvm-formats-sized-scan-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

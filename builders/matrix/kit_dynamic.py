@@ -3,40 +3,6 @@ block evaluated when the module compiles, and a failed check panics, failing the
 
 from . import keys
 
-TARGET = "dynamic"
-
-# `at build` runs the checks (they run as the module compiles).
-RUN = "build"
-
-TYPES = {
-    "int": ["byte", "short", "int", "long"],
-    "uint": ["ubyte", "ushort", "uint", "ulong"],
-    "float": ["float", "double"],
-}
-
-BITS = {
-    "byte": 8,
-    "short": 16,
-    "int": 32,
-    "long": 64,
-    "ubyte": 8,
-    "ushort": 16,
-    "uint": 32,
-    "ulong": 64,
-    "float": 32,
-    "double": 64,
-}
-
-# Resources the test's processes hold alone (`at test`).
-EXCLUSIVE = []
-
-EXCLUSIONS = {}
-
-CHECK_EXCLUSIONS = {}
-
-GAPS = {}
-
-
 # Where code is: the module's top (the checks; the definitions are the fields of `defs`), the block defining the
 # declared types and functions (its own bindings), or a function or method body one stage below that block.
 TOP = "top"

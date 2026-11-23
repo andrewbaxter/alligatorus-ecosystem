@@ -1,0 +1,5 @@
+{
+  "module": "../../code/model/inarybay-llvm-formats-dns-name-standalone-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

@@ -238,12 +238,14 @@ META_EXPORTS = ["meta_t", "meta_other", "meta_new"]
 FNKEY_EXPORTS = ["fn_key", "dep_key", "key_fn", "fnptr_dep_keys", "fnkey_t"]
 
 
-def render_t(e, meta_t):
+def render_t(e, meta_t, *extra):
+    """A render's type (`ir`, `libs`, `meta` of `meta_t`, `frames`), with the fields `extra` after them."""
     return e.rec(
         e.p("ir", str_(e)),
         e.p("libs", e.list_type(str_(e))),
         e.p("meta", e.list_type(meta_t)),
         e.p("frames", str_(e)),
+        *extra,
     )
 
 

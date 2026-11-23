@@ -1,6 +1,0 @@
-{
-  "module": "../../code/json/json-echo-libc-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": "json error 2\n",
-  "status": 1
-}

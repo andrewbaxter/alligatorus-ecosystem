@@ -1,10 +1,10 @@
-"""jiff-<target>-test-<area>-<part>.atz: a part of an area's cases (table.py, cases.py) on one target, checked
-against the oracle (checks.py).
+"""jiff-<kit>-test-<area>-<part>.atz: a part of an area's cases (table.py, cases.py) on one kit, checked against the
+oracle (checks.py).
 
 - dynamic: the checks run as the module compiles; a failed case panics with its index (`at build` fails).
-- llvm: a native app whose `main` returns the failed case's index (0 when every case passes).
-- wasm32: the llvm app built for wasm32 (registry.py: it imports the kit's build for it) on WASI, a
-  command run by wasmtime.
+- llvm: an app whose `main` returns the failed case's index (0 when every case passes), built for Linux and for
+  WASI (registry.py: a file per triple, each importing the kit's build for it; the WASI one a command run by
+  wasmtime).
 - js: a node app (kit_js)."""
 
 import functools
@@ -422,10 +422,10 @@ def js(e, area):
     return x
 
 
-def module(e, target, area, part):
+def module(e, kit, area, part):
     root = (area, part)
-    if target == "dynamic":
+    if kit == "dynamic":
         return dynamic(e, root)
-    if target == "js":
+    if kit == "js":
         return js(e, root)
     return native(e, root)

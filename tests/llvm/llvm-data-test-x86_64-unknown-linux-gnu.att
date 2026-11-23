@@ -1,0 +1,5 @@
+{
+  "module": "../../code/llvm/llvm-data-test-x86_64-unknown-linux-gnu.atz",
+  "mode": "run",
+  "stdout": ""
+}

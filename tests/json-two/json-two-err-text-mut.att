@@ -1,0 +1,4 @@
+{
+  "module": "../../code/json/json-two-err-text-mut.atz",
+  "mode": "build_fail"
+}

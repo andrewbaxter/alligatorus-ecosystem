@@ -112,7 +112,7 @@ def module(e, mode):
     def malloc(n):
         return e.call(
             e.lower(e.fld(e.v("c"), "malloc")),
-            e.mb.as_(e.n(n), e.lower(e.fld(e.v("llvm"), "u64"))),
+            e.mb.as_(e.n(n), e.lower(e.fld(e.v("llvm"), "usize"))),
         )
 
     def owners():

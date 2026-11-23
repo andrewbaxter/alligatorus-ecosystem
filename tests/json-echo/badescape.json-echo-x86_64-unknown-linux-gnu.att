@@ -1,0 +1,7 @@
+{
+  "module": "../../code/json/json-echo-x86_64-unknown-linux-gnu.atz",
+  "mode": "run",
+  "stdin": "\"\\x\"",
+  "stdout": "json error 5\n",
+  "status": 1
+}

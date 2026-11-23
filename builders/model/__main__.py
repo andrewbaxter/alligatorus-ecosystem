@@ -1,11 +1,12 @@
 """Writes tests/model's test files for the per-case llvm suites (iby_llvm_cases.SUITES: one app per case, exiting 0
-and printing nothing when it passes), removing stale ones of theirs: `python3 -m builders.model [--check]`
-(att_files)."""
+and printing nothing when it passes), one per build of each app (registry.py: a file per triple), removing stale
+ones of theirs: `python3 -m builders.model [--check]` (att_files)."""
 
 import json
 import pathlib
 
 from ..att_files import main
+from ..registry import builds_of, file_of
 from .iby_llvm_cases import SUITES
 
 DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "model"
@@ -16,9 +17,11 @@ def test_files():
     out = {}
     for suite in SUITES:
         for label in suite.labels:
-            file = suite.case_file(label)
-            text = json.dumps({"module": "../../code/model/" + file, "mode": "run", "stdout": ""}, indent=2) + "\n"
-            out[file.removesuffix(".atz") + ".att"] = text
+            name = suite.case_file(label)
+            for build in builds_of(name) or (None,):
+                file = file_of(name, build)
+                text = json.dumps({"module": "../../code/model/" + file, "mode": "run", "stdout": ""}, indent=2)
+                out[file.removesuffix(".atz") + ".att"] = text + "\n"
     return out
 
 

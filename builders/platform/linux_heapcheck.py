@@ -1,7 +1,7 @@
 """platform-linux-heapcheck.atz: the test platform layer of a Linux command (registry.py `PLATFORMS_TEST`, the
 platform of the x86_64-unknown-linux-gnu test apps): platform-linux.atz's entry point, triple and data layout
 (driver.py, glibc's C runtime calls `main`, a native executable that runs itself, with libm) with a heap balance
-check (heapcheck.py). Production apps (registry.py `APPS_PRODUCTION`) run on platform-linux.atz, which has none.
+check (heapcheck.py). Production apps (registry.py `PRODUCTION`) run on platform-linux.atz, which has none.
 
 The check counts the whole process's heap: the executable defines `malloc`, `calloc`, `realloc` and `free` (the
 layer's counting `heapcheck_<name>`, linked under the C names with `--defsym`), so the app's own references and

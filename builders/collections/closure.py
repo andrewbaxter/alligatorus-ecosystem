@@ -1,4 +1,4 @@
-"""closure-llvm.atz: closures, as sugar over an object and a method (docs/wat-closures.md §3): a heap record of
+"""closure-llvm.atz: closures, as sugar over an object and a method: a heap record of
 explicit captures (record-llvm.atz's machinery) behind a one-method interface (iface-llvm.atz).
 
 `closure.callable({arg, ret})` declares the interface of callables taking `arg` and returning `ret` (one method,

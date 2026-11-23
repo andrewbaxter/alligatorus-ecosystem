@@ -21,13 +21,27 @@ library of Linux and WASI) has a file per build, its name suffixed by the build 
 importing it gets the build its own build may import. An import of a module with no build the importer may import
 (a portable library importing a platform's module, a browser module importing libc-hosted.atz, a module of one
 architecture importing a library of the other only) fails the generation, naming both. A sys-only module
-(`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`)."""
+(`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`).
+
+An app of a triple (an entry whose builder ends it through root_mode.py) runs on its triple's test layer
+(`PLATFORMS_TEST`) unless its entry's fourth column is `PRODUCTION`: a production app runs on the triple's platform
+layer (`PLATFORMS`), with no check of the run (`platform_of`).
+
+This module imports data alone (the tables of the jiff, matrix, model and ormning projects import no builder): the
+builders import it (eco_mb.py), and a builder's import of it must not come back here."""
 
 from .jiff import table as jiff_table
+from .matrix import kits as matrix_kits
 from .matrix import table as matrix_table
 from .model import iby_llvm_cases
 from .ormning import sqlite_db_spec
-from .root_mode import APP, IR
+
+# How an llvm app module ends (root_mode.py `root_mode_finish`, the mode argument of the builders taking one): build an
+# app, or log the rendered IR (the `-ir` modules, checked by tests/tools/ir-lines.sh).
+APP = "app"
+IR = "ir"
+# The fourth column of a production app's entry (`platform_of`).
+PRODUCTION = "production"
 
 # The llvm target's architectures (llvm/llvm_arch.py).
 ARCH_X86_64 = "x86_64"
@@ -49,14 +63,12 @@ PLATFORMS = {
 }
 # The test platform layer of a triple, (project, name, builder module): its platform layer with a check of the run
 # (platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz, platform-browser-heapcheck.atz: a heap balance check),
-# the layer of every app of the triple but the production apps (`APPS_PRODUCTION`). Its builder takes the triple.
+# the layer of every app of the triple but the production apps (`PRODUCTION`). Its builder takes the triple.
 PLATFORMS_TEST = {
     TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heapcheck"),
     TRIPLE_WASI: ("platform", "platform-wasi-heapcheck.atz", "wasi_heapcheck"),
     TRIPLE_BROWSER: ("web", "platform-browser-heapcheck.atz", "platform_browser_heapcheck"),
 }
-# The apps that are not tests: they run on their triple's production layer (`PLATFORMS`).
-APPS_PRODUCTION = {"synth-midi-sine.atz", "http-static-uv.atz"}
 
 # The sys-only modules: the memory implementation whose records add, to the public surface (lifetimes.atz,
 # destructor.atz), making owned types over raw values, adopting, the `raw`/`forget` keys and the borrow internals.
@@ -135,7 +147,7 @@ SYS_IMPORTERS = (
 
 # The modules importing no llvm target, by project: (name, builder module, args).
 FREE = {
-    "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_table.KITS_FREE)],
+    "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_kits.KITS_FREE)],
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
         ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
@@ -272,8 +284,8 @@ FREE = {
         ("jiff-dynamic-bench-tzdb-1.atz", "bench_tzdb", (1,)),
         ("jiff-dynamic-bench-tzdb-2001.atz", "bench_tzdb", (2001,)),
         ("jiff-dynamic-bench-tzdb-20001.atz", "bench_tzdb", (20001,)),
-        *jiff_table.entries(jiff_table.TARGETS_FREE),
-        ("jiff-js-test-now.atz", "now_roots", ("js", "jiff-js.atz")),
+        *jiff_table.entries(jiff_table.KITS_FREE),
+        (jiff_table.NOW_ROOTS["js"], "now_roots", ("js",)),
     ],
     "json": [
         ("json.atz", "json", ()),
@@ -351,36 +363,69 @@ HEAP_BALANCE_APPS = [
     ("heap-balance-test-exit-leak.atz", "heap_balance_test", ("exit_leak",)),
 ]
 
-# The modules of each triple, by project: (name, builder module, args).
+# The test apps of both hosted triples (Linux and WASI; a file per triple), by project: the llvm target's own
+# features, the numeric libraries', the memory run tests and lints, the container coverage, json's, the model's and
+# jiff's llvm kit's.
+LLVM_TESTS = [
+    ("struct-test.atz", "struct_test", ()),
+    ("struct-decl-test.atz", "struct_decl_test", ()),
+    ("llvm-record-test.atz", "llvm_record_test", ()),
+    ("llvm-coro-test.atz", "llvm_coro_test", ()),
+    ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
+    ("llvm-coro-dep-lib.atz", "llvm_coro_dep_test", ("lib",)),
+    ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", (APP,)),
+    ("llvm-exc-test.atz", "llvm_exc_test", ()),
+    ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
+    ("llvm-data-test.atz", "llvm_data_test", ()),
+    ("llvm-strict-ref-test.atz", "llvm_strict_ref_test", ()),
+    ("llvm-strict-ref-test-ir.atz", "llvm_strict_ref_test", (IR,)),
+    ("llvm-i128-test.atz", "llvm_i128_test", ()),
+]
+NUMERIC_TESTS = [
+    ("math-test.atz", "math_test_llvm", ()),
+    ("text-test.atz", "text_test_llvm", ()),
+    ("float-test.atz", "float_test_llvm", ()),
+    ("random-test.atz", "random_test", ()),
+]
+COLLECTIONS_COVERAGE = [
+    ("coverage-" + lib + ".atz", "coverage_test", (lib,))
+    for lib in ["vec", "slice", "option", "idmap", "map", "set", "record", "box", "shared", "cell"]
+]
+JSON_TESTS = [
+    ("json-echo.atz", "json_echo", ()),
+    ("json-echo-ir.atz", "json_echo", (IR,)),
+    ("json-two.atz", "json_two", ()),
+    ("json-two-ir.atz", "json_two", (IR,)),
+    ("coverage-json.atz", "coverage_test", ()),
+]
+MODEL_TESTS = [
+    ("themodel-llvm.atz", "themodel_llvm", ()),
+    ("themodel-llvm-test.atz", "themodel_llvm_test", ()),
+    ("inarybay-llvm.atz", "inarybay_llvm", ()),
+    ("inarybay-llvm-test-setup.atz", "inarybay_llvm_test", ("setup",)),
+    ("inarybay-llvm-test.atz", "inarybay_llvm_test", ("test",)),
+    ("record-target-test.atz", "record_target_test", ()),
+    *iby_llvm_cases.FORMATS.entries(),
+    *iby_llvm_cases.NETWORK.entries(),
+]
+JIFF_LLVM_TESTS = [
+    *jiff_table.entries([jiff_table.KIT_LLVM]),
+    (jiff_table.NOW_ROOTS[jiff_table.KIT_LLVM], "now_roots", (jiff_table.KIT_LLVM,)),
+]
+
+# The modules of each triple, by project: (name, builder module, args), a production app's with `PRODUCTION` fourth.
 LINUX = {
     "ormning": sqlite_db_spec.registry_entries(),
-    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
-    "numeric": [
-        ("math-test-llvm.atz", "math_test_llvm", ()),
-        ("text-test-llvm.atz", "text_test_llvm", ()),
-        ("float-test-llvm.atz", "float_test_llvm", ()),
-        ("random-test-llvm.atz", "random_test", ()),
-    ],
+    "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
+    "numeric": NUMERIC_TESTS,
     "llvm": [
-        ("struct-test.atz", "struct_test", ()),
-        ("struct-decl-test.atz", "struct_decl_test", ()),
+        *LLVM_TESTS,
         ("struct-decl-err.atz", "struct_decl_test", ("err",)),
-        ("llvm-record-test.atz", "llvm_record_test", ()),
-        ("llvm-coro-test.atz", "llvm_coro_test", ()),
-        ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
-        ("llvm-coro-dep-lib.atz", "llvm_coro_dep_test", ("lib",)),
-        ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", (APP,)),
-        ("llvm-exc-test.atz", "llvm_exc_test", ()),
-        ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
         ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("err_thrown_use",)),
-        ("llvm-data-test.atz", "llvm_data_test", ()),
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
         ("f80-test-err-core.atz", "f80_test", ("err_core",)),
-        ("llvm-strict-ref-test.atz", "llvm_strict_ref_test", ()),
-        ("llvm-strict-ref-test-ir.atz", "llvm_strict_ref_test", (IR,)),
-        ("llvm-i128-test.atz", "llvm_i128_test", ()),
     ],
     "net": [
         ("socket-raw.atz", "socket_raw", ()),
@@ -427,13 +472,13 @@ LINUX = {
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
         ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
-        ("http-static-uv.atz", "http_static", ()),
+        ("http-static-uv.atz", "http_static", (), PRODUCTION),
     ],
     "pipewire": [
         ("pipewire-1.6.atz", "pipewire", ()),
     ],
     "synth": [
-        ("synth-midi-sine.atz", "synth", (APP,)),
+        ("synth-midi-sine.atz", "synth", (APP,), PRODUCTION),
         ("synth-midi-sine-ir.atz", "synth", (IR,)),
     ],
     "core": [
@@ -467,10 +512,10 @@ LINUX = {
         ("leveled-test-ro.atz", "leveled_test", ("ro",)),
         ("leveled-test-err-ro-drop.atz", "leveled_test", ("err_ro_drop",)),
         ("leveled-test-err-part-drop.atz", "leveled_test", ("err_part_drop",)),
-        ("leveled-loop-test-llvm.atz", "leveled_loop_llvm", ("inline",)),
-        ("leveled-struct-test-err-floor-llvm.atz", "leveled_loop_llvm", ("err_struct_floor",)),
-        ("leveled-arr-test-err-floor-llvm.atz", "leveled_loop_llvm", ("err_arr_floor",)),
-        ("leveled-test-err-set-llvm.atz", "leveled_loop_llvm", ("err_set",)),
+        ("leveled-loop-test.atz", "leveled_loop_llvm", ("inline",)),
+        ("leveled-struct-test-err-floor.atz", "leveled_loop_llvm", ("err_struct_floor",)),
+        ("leveled-arr-test-err-floor.atz", "leveled_loop_llvm", ("err_arr_floor",)),
+        ("leveled-test-err-set.atz", "leveled_loop_llvm", ("err_set",)),
         ("loans-test.atz", "loans_test", ()),
         ("recv-test.atz", "recv_test", (APP,)),
         ("recv-test-err.atz", "recv_test", ("err",)),
@@ -495,9 +540,9 @@ LINUX = {
         ("public-test-err-type.atz", "public_test", ("err_type",)),
         ("public-test-err-raw.atz", "public_test", ("err_raw",)),
         ("public-test-err-forget.atz", "public_test", ("err_forget",)),
-        ("tracker-body-test-llvm.atz", "tracker_body_llvm", ("loop",)),
-        ("tracker-body-test-err-llvm.atz", "tracker_body_llvm", ("err_borrow",)),
-        ("owned-returns-test-llvm.atz", "owned_returns", ()),
+        ("tracker-body-test.atz", "tracker_body_llvm", ("loop",)),
+        ("tracker-body-test-err.atz", "tracker_body_llvm", ("err_borrow",)),
+        ("owned-returns-test.atz", "owned_returns", ()),
         ("borrow-ref-test.atz", "borrow_ref_test", ()),
         ("reborrow-test.atz", "reborrow_test", ()),
         ("reborrow-test-err-new.atz", "reborrow_test", ("err_new",)),
@@ -558,38 +603,21 @@ LINUX = {
         ("raw-place-test-err-record.atz", "raw_place_test", ("record",)),
         ("raw-place-test-err-field.atz", "raw_place_test", ("field",)),
     ],
-    "model": [
-        ("themodel-llvm.atz", "themodel_llvm", ()),
-        ("themodel-llvm-test.atz", "themodel_llvm_test", ()),
-        ("inarybay-llvm.atz", "inarybay_llvm", ()),
-        ("inarybay-llvm-test-setup.atz", "inarybay_llvm_test", ("setup",)),
-        ("inarybay-llvm-test.atz", "inarybay_llvm_test", ("test",)),
-        ("record-target-test.atz", "record_target_test", ()),
-        *iby_llvm_cases.FORMATS.entries(),
-        *iby_llvm_cases.NETWORK.entries(),
-    ],
+    "model": MODEL_TESTS,
     "jiff": [
-        *jiff_table.entries([jiff_table.TARGET_LLVM]),
+        *JIFF_LLVM_TESTS,
         ("jiff-now-linux.atz", "now_linux", ()),
-        ("jiff-llvm-test-now.atz", "now_roots", ("llvm", "jiff-now-linux.atz")),
     ],
     "json": [
-        ("json-echo-libc.atz", "json_echo", ()),
-        ("json-echo-libc-ir.atz", "json_echo", (IR,)),
+        *JSON_TESTS,
         ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
-        ("json-two-libc.atz", "json_two", ()),
-        ("json-two-libc-ir.atz", "json_two", (IR,)),
-        ("json-two-libc-err-parser-escape.atz", "json_two", ("err_parser_escape",)),
-        ("json-two-libc-err-text-mut.atz", "json_two", ("err_text_mut",)),
-        ("json-two-libc-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
-        ("json-two-libc-err-writer-into.atz", "json_two", ("err_writer_into",)),
-        ("coverage-json.atz", "coverage_test", ()),
+        ("json-two-err-parser-escape.atz", "json_two", ("err_parser_escape",)),
+        ("json-two-err-text-mut.atz", "json_two", ("err_text_mut",)),
+        ("json-two-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
+        ("json-two-err-writer-into.atz", "json_two", ("err_writer_into",)),
     ],
     "collections": [
-        *[
-            ("coverage-" + lib + ".atz", "coverage_test", (lib,))
-            for lib in ["vec", "slice", "option", "idmap", "map", "set", "record", "box", "shared", "cell"]
-        ],
+        *COLLECTIONS_COVERAGE,
         ("orec-test.atz", "orec_test", ()),
         ("orec-test-err-ouse.atz", "orec_test", ("err_ouse",)),
         ("orec-test-err-pm2.atz", "orec_test", ("err_pm2",)),
@@ -645,7 +673,7 @@ LINUX = {
         ("handle-test.atz", "handle_test", ()),
         ("handle-test-err.atz", "handle_test", ("err",)),
         ("bool-test.atz", "bool_test", ()),
-        ("idmap-test-llvm.atz", "idmap_test", ()),
+        ("idmap-test.atz", "idmap_test", ()),
         ("hashmap-test.atz", "hashmap_test", ()),
         ("owned-test.atz", "owned_test", ()),
         ("owned-tree-test.atz", "owned_tree_test", ()),
@@ -664,18 +692,19 @@ LINUX = {
 
 WASI = {
     "libc": [("libc-hosted.atz", "libc", ())],
-    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
+    "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
     "platform": HEAP_BALANCE_APPS,
     "wasi": [("wasi-0.1.atz", "wasi", ())],
     "wasm32": [
         ("hello-wasm32.atz", "hello", ()),
     ],
     "llvm": [
-        ("struct-test.atz", "struct_test", ()),
-        ("struct-decl-test.atz", "struct_decl_test", ()),
+        *LLVM_TESTS,
+        ("llvm-wasm32-test.atz", "llvm_wasm32_test", ()),
     ],
     "core": [
         ("values-test.atz", "values_test", ()),
+        ("values-test-ir.atz", "values_test", (IR,)),
         ("reference-test.atz", "reference_test", (APP,)),
         ("recursion-test.atz", "recursion_test", ()),
     ],
@@ -687,15 +716,30 @@ WASI = {
         ("borrow-ref-test.atz", "borrow_ref_test", ()),
         ("loans-test.atz", "loans_test", ()),
         ("leveled-test.atz", "leveled_test", (APP,)),
+        ("leveled-test-land.atz", "leveled_test", ("land",)),
+        ("leveled-loop-test.atz", "leveled_loop_llvm", ("inline",)),
         ("destructor-test.atz", "destructor_test", (APP,)),
         ("destructor-test-err.atz", "destructor_test", ("err",)),
         ("destructor-test-err-loan.atz", "destructor_test", ("err_loan",)),
         ("destructor-test-err-borrow.atz", "destructor_test", ("err_borrow",)),
         ("destructor-test-err-move.atz", "destructor_test", ("err_move",)),
         ("destructor-test-err-plain.atz", "destructor_test", ("err_plain",)),
-        ("owned-returns-test-llvm.atz", "owned_returns", ()),
+        ("owned-returns-test.atz", "owned_returns", ()),
+        ("lifetimes-test.atz", "lifetimes_test", (APP,)),
+        ("readonly-test.atz", "readonly_test", (APP,)),
+        ("recv-test.atz", "recv_test", (APP,)),
+        ("reborrow-test.atz", "reborrow_test", ()),
+        ("local-test.atz", "local_test", ()),
+        ("escape-test.atz", "escape_test", ()),
+        ("landing-test.atz", "landing_test", ()),
+        ("raw-place-test.atz", "raw_place_test", ()),
+        ("public-test.atz", "public_test", (APP,)),
+        ("tracker-body-test.atz", "tracker_body_llvm", ("loop",)),
     ],
     "collections": [
+        *COLLECTIONS_COVERAGE,
+        ("owned-tree-test.atz", "owned_tree_test", ()),
+        ("owned-test-ir.atz", "owned_test", (IR,)),
         ("tuple-test.atz", "tuple_test", ()),
         ("bool-test.atz", "bool_test", ()),
         ("vec-test.atz", "vec_test", (APP,)),
@@ -719,18 +763,11 @@ WASI = {
         ("owned-test.atz", "owned_test", ()),
         ("record-test.atz", "record_test", ()),
         ("union-test.atz", "union_test", ()),
-        ("idmap-test-llvm.atz", "idmap_test", ()),
+        ("idmap-test.atz", "idmap_test", ()),
     ],
-    "numeric": [
-        ("text-test-llvm.atz", "text_test_llvm", ()),
-        ("float-test-llvm.atz", "float_test_llvm", ()),
-        ("math-test-llvm.atz", "math_test_llvm", ()),
-        ("random-test-llvm.atz", "random_test", ()),
-    ],
-    "json": [
-        ("json-echo-libc.atz", "json_echo", ()),
-        ("json-two-libc.atz", "json_two", ()),
-    ],
+    "numeric": NUMERIC_TESTS,
+    "json": JSON_TESTS,
+    "model": MODEL_TESTS,
     "editor": [
         ("editor-math-test.atz", "editor_math_test", ()),
         ("editor-json-test.atz", "editor_json_test", ()),
@@ -740,8 +777,7 @@ WASI = {
         ("raster-test.atz", "raster_test", ()),
     ],
     "jiff": [
-        *jiff_table.entries([jiff_table.TARGET_WASM32]),
-        ("jiff-wasm32-test-now.atz", "now_roots", ("wasm32", "jiff-now-wasi.atz")),
+        *JIFF_LLVM_TESTS,
         ("jiff-now-wasi.atz", "now_wasi", ()),
     ],
 }
@@ -766,8 +802,8 @@ BROWSER = {
         ("stylus-recorder.atz", "stylus_recorder", ()),
     ],
     "web": [
-        ("crt-browser.atz", "crt_browser", (False,)),
-        ("crt-browser-heapcheck.atz", "crt_browser", (True,)),
+        ("crt-browser.atz", "crt_browser", ()),
+        ("crt-browser-heapcheck.atz", "crt_browser_heapcheck", ()),
         ("webidl-llvm.atz", "webidl_hooks", ()),
         ("webgl-uniforms.atz", "webgl_uniforms", ()),
         ("hello-web.atz", "hello_web", ()),
@@ -789,8 +825,9 @@ OF_TRIPLE = {TRIPLE_LINUX: LINUX, TRIPLE_WASI: WASI, TRIPLE_BROWSER: BROWSER}
 
 def _entries():
     """Every (project, name, builder module, args, builds) entry: the builds of a name registered under several
-    triples merged (its builder, args and project agree)."""
+    triples merged (its builder, args and project agree); and the names of the production apps."""
     out = {}
+    production = set()
 
     def add(project, name, builder, args, builds):
         if name in out:
@@ -811,12 +848,15 @@ def _entries():
             add(project, name, builder, (triple,), (triple,))
     for triple, projects in OF_TRIPLE.items():
         for project, items in projects.items():
-            for name, builder, args in items:
+            for name, builder, args, *layer in items:
+                assert layer in ([], [PRODUCTION]), (name, layer)
+                if layer:
+                    production.add(name)
                 add(project, name, builder, args, (triple,))
-    return out
+    return out, production
 
 
-_ENTRIES = _entries()
+_ENTRIES, _PRODUCTION = _entries()
 
 
 def builds_of(name):
@@ -846,8 +886,8 @@ assert len({f for _, f, _, _, _, _ in modules()}) == len(modules()), "two module
 
 def platform_of(name, triple):
     """The name of the platform layer the app `name` of the triple `triple` runs on: its triple's test layer
-    (`PLATFORMS_TEST`) unless it is a production app (`APPS_PRODUCTION`) or the triple has none, else its triple's."""
-    if triple in PLATFORMS_TEST and name not in APPS_PRODUCTION:
+    (`PLATFORMS_TEST`) unless it is a production app (`PRODUCTION`) or the triple has none, else its triple's."""
+    if triple in PLATFORMS_TEST and name not in _PRODUCTION:
         return PLATFORMS_TEST[triple][1]
     return PLATFORMS[triple][1]
 

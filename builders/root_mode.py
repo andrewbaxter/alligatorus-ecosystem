@@ -1,8 +1,9 @@
-"""How an llvm app module ends: build an app (APP) or log the rendered IR (IR). An app binds its platform's layer
-(`platform_let`): the layer defines the app's C entry point (`main_fn`) and builds the rendered module (`build`)."""
+"""How an llvm app module ends (registry.py `APP`, `IR`: the mode argument of the builders taking one): build an app
+(APP) or log the rendered IR (IR). An app binds its platform's layer (`platform_let`): the layer defines the app's C
+entry point (`main_fn`) and builds the rendered module (`build`)."""
 
-APP = "app"
-IR = "ir"
+from . import target_mb as tm
+from .registry import APP, IR
 
 
 def platform_let(e):
@@ -12,8 +13,6 @@ def platform_let(e):
 
 
 def root_mode_finish(mode, e, platform, ll):
-    from . import target_mb as tm  # the registry imports the kits: target_mb (through eco_mb) imports the registry
-
     if mode == APP:
         return e.ret(e.call(e.fld(platform, "build"), tm.module_must(e, e.call_m0(ll, "render"))))
     if mode == IR:

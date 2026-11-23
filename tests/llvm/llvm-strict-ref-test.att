@@ -1,5 +1,0 @@
-{
-  "module": "../../code/llvm/llvm-strict-ref-test.atz",
-  "mode": "run",
-  "stdout": ""
-}

@@ -1,5 +1,5 @@
 """iface-llvm.atz: interface values: a value whose concrete type is unknown where it is used, dispatching its methods
-at runtime (docs/wat-closures.md §2).
+at runtime.
 
 `iface.declare({methods: {name: {arg, ret}, ...}})` yields `{type, ref, mut}`: `type` the owned interface value type
 (destructor.atz) and its borrow types; interface values are made by `upcast` only. An interface value is the pair
