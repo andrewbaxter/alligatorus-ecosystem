@@ -3,58 +3,59 @@ borrows (writes through a mutable borrow reach that place, whoever holds the bor
 number of the first check that failed:
 1. an owned local i32 (`destructor.local`: borrows come only from owned values) assigned through a local mutable
    borrow of it;
-2. an owned local record's field assigned in a function taking a mutable borrow of the record (`setn`);
-3. an owned local i32 assigned in a function taking a mutable borrow of it (`seti`);
-4. a function reading through a shared borrow sees the caller's current value (`getn` after 2);
+2. an owned local record's field assigned in a function taking a mutable borrow of the record (`set_value`);
+3. an owned local i32 assigned in a function taking a mutable borrow of it (`set_i32`);
+4. a function reading through a shared borrow sees the caller's current value (`get_value` after 2);
 5-7. an owned block (destructor.atz, counting its destroys) replaced in a function taking a mutable borrow of it
    (`swap`, marking the new block 42): the old block destroyed there, once (count 1); the caller's binding holds the
    new block (its mark read back), which drops once at the end of its scope (count 2: no block destroyed twice);
-8. a record owned through a lifetime set (`lifetimes.own`), a field assigned, read through a level reference `L0` to it
+8. a record owned through a lifetime set (`lifetimes.own`), a field assigned, read through a level reference
+`record_level_0` to it
    (a level reference is the address of the owner's place; it is a shared borrow: nothing is assigned through it,
    memory/leveled-test-err-set).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..llvm.app import typed_func_dep
 from ..root_mode import APP, platform_let, root_mode_finish
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
 def module(builder):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("heap", builder.import_local("libc", "libc-hosted.atz")))
-    lib = builder.use("llvm")
-    for t in ["i32", "void"]:
-        top.append(builder.let("t_" + t, builder.field(lib, t)))
-    top.append(builder.let("t_pv", builder.call(builder.field(lib, "ptr"), builder.use("t_void"))))
-    top.append(builder.let("t_pi32", builder.call(builder.field(lib, "ptr"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(lib, "ptr_cast")))
+    library = builder.use("llvm")
+    for type_name in ["i32", "void"]:
+        top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
+    top.append(builder.let("type_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("type_void"))))
+    top.append(builder.let("type_pointer_i32", builder.call(builder.field(library, "ptr"), builder.use("type_i32"))))
+    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
             "count",
             builder.call(
-                builder.field(lib, "alloc_dep"),
+                builder.field(library, "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("t_i32"))
+                    builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("type_i32"))
                 ),
             ),
         )
     )
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder,
-                _lo(builder, "ptr_cast"),
-                builder.call(_lo(builder, "count"), builder.tuple()),
-                _lo(builder, "t_pi32"),
+                _lower_use(builder, "ptr_cast"),
+                builder.call(_lower_use(builder, "count"), builder.tuple()),
+                _lower_use(builder, "type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -62,25 +63,25 @@ def module(builder):
     top.append(
         typed_func_dep(
             builder,
-            lib,
+            library,
             "destroy",
-            ["p"],
-            ["t_pv"],
-            "t_void",
+            ["pointer"],
+            ["type_pointer_void"],
+            "type_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(_lo(builder, "heap"), "free"), builder.use("p")),
+                builder.call(builder.field(_lower_use(builder, "heap"), "free"), builder.use("pointer")),
             ),
         )
     )
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
@@ -89,184 +90,206 @@ def module(builder):
             ),
         )
     )
-    for f in ["type", "own", "mut"]:
-        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    for name, field in [("block_type", "type"), ("block_owned", "own"), ("block_mutable", "mut")]:
+        top.append(builder.let(name, builder.field(builder.use("block"), field)))
     top.append(
         builder.let(
-            "rec_t",
+            "record_type",
             builder.call(
-                builder.field(lib, "record"),
-                builder.record(builder.entry("n", builder.use("t_i32")), builder.entry("k", builder.use("t_i32"))),
+                builder.field(library, "record"),
+                builder.record(
+                    builder.entry("value", builder.use("type_i32")), builder.entry("mark", builder.use("type_i32"))
+                ),
             ),
         )
     )
-    top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
-    for name, of in [("i32_l", "t_i32"), ("rec_l", "rec_t")]:
+    for name, of in [("i32_owned_local", "type_i32"), ("record_owned_local", "record_type")]:
         top.append(
             builder.let(
-                name + "_own",
+                name,
                 builder.field(builder.call(builder.field(builder.use("destructor"), "local"), builder.use(of)), "own"),
             )
         )
     for name, of in [
-        ("rec_ref", ("ref_type", "rec_t")),
-        ("rec_mut", ("mut_type", "rec_t")),
-        ("i32_mut", ("mut_type", "t_i32")),
+        ("record_reference", ("ref_type", "record_type")),
+        ("record_mutable", ("mut_type", "record_type")),
+        ("i32_mutable", ("mut_type", "type_i32")),
     ]:
-        top.append(builder.let(name, builder.call(builder.field(builder.use("lt"), of[0]), builder.use(of[1]))))
+        top.append(builder.let(name, builder.call(builder.field(builder.use("lifetimes"), of[0]), builder.use(of[1]))))
     top.append(
         builder.let(
-            "lset",
+            "lifetime_set",
             builder.call(
-                builder.field(builder.use("lt"), "set"),
+                builder.field(builder.use("lifetimes"), "set"),
                 builder.record(builder.entry("name", builder.string("b")), builder.entry("count", builder.number(1))),
             ),
         )
     )
     top.append(
         builder.let(
-            "rec_own",
+            "record_owned",
             builder.call(
-                builder.field(builder.use("lt"), "own"),
-                builder.record(builder.entry("set", builder.use("lset")), builder.entry("under", builder.use("rec_t"))),
+                builder.field(builder.use("lifetimes"), "own"),
+                builder.record(
+                    builder.entry("set", builder.use("lifetime_set")),
+                    builder.entry("under", builder.use("record_type")),
+                ),
             ),
         )
     )
     top.append(
         builder.let(
-            "rec_L0",
+            "record_level_0",
             builder.call(
-                builder.field(builder.use("lt"), "at"),
+                builder.field(builder.use("lifetimes"), "at"),
                 builder.record(
-                    builder.entry("set", builder.use("lset")),
+                    builder.entry("set", builder.use("lifetime_set")),
                     builder.entry("index", builder.number(0)),
-                    builder.entry("under", builder.use("rec_t")),
+                    builder.entry("under", builder.use("record_type")),
                 ),
             ),
         )
     )
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_i32"))
 
     def block():
         # the test's counted resource: a block adopted by the destructor type under test
         return builder.module_builder.as_(
-            builder.call(builder.field(_lo(builder, "heap"), "malloc"), builder.number(16)), _lo(builder, "blk_own")
+            builder.call(builder.field(_lower_use(builder, "heap"), "malloc"), builder.number(16)),
+            _lower_use(builder, "block_owned"),
         )
 
-    def dep(name, params, types, ret, body_):
-        top.append(typed_func_dep(builder, lib, name, params, types, ret, body_))
+    def function_dependency(name, parameters, types, result_type, body_):
+        top.append(typed_func_dep(builder, library, name, parameters, types, result_type, body_))
 
-    dep(
-        "setn",
-        ["m", "n"],
-        ["rec_mut", "t_i32"],
-        "t_void",
-        builder.module_builder.set(builder.field(builder.use("m"), "n"), builder.use("n")),
+    function_dependency(
+        "set_value",
+        ["borrow", "value"],
+        ["record_mutable", "type_i32"],
+        "type_void",
+        builder.module_builder.set(builder.field(builder.use("borrow"), "value"), builder.use("value")),
     )
-    dep(
-        "seti",
-        ["m", "n"],
-        ["i32_mut", "t_i32"],
-        "t_void",
-        builder.module_builder.set(builder.use("m"), builder.use("n")),
+    function_dependency(
+        "set_i32",
+        ["borrow", "value"],
+        ["i32_mutable", "type_i32"],
+        "type_void",
+        builder.module_builder.set(builder.use("borrow"), builder.use("value")),
     )
-    dep("getn", ["m"], ["rec_ref"], "t_i32", builder.sequence(builder.return_(builder.field(builder.use("m"), "n"))))
+    function_dependency(
+        "get_value",
+        ["borrow"],
+        ["record_reference"],
+        "type_i32",
+        builder.sequence(builder.return_(builder.field(builder.use("borrow"), "value"))),
+    )
 
-    def marker(b):
-        """The first i32 of the block `b` (a load of an owned binding)."""
-        return tm.pointer_at(
+    def marker(block):
+        """The first i32 of the block `block` (a load of an owned binding)."""
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder,
-                _lo(builder, "ptr_cast"),
-                tm.sys_raw(builder, b, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
-                _lo(builder, "t_pi32"),
+                _lower_use(builder, "ptr_cast"),
+                target_mb.sys_raw(builder, block, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
+                _lower_use(builder, "type_pointer_i32"),
             ),
             builder.number(0),
         )
 
-    dep(
+    function_dependency(
         "swap",
-        ["b"],
-        ["blk_mut"],
-        "t_void",
+        ["slot"],
+        ["block_mutable"],
+        "type_void",
         builder.sequence(
-            builder.let("nb", block()),
-            builder.module_builder.set(marker(builder.use("nb")), i32(42)),
+            builder.let("new_block", block()),
+            builder.module_builder.set(marker(builder.use("new_block")), i32(42)),
             builder.module_builder.set(
-                builder.use("b"), builder.call(builder.field(builder.use("nb"), "move"), builder.tuple())
+                builder.use("slot"), builder.call(builder.field(builder.use("new_block"), "move"), builder.tuple())
             ),
         ),
     )
 
     numbers = iter(range(1, 100))
 
-    def check(cond):
+    def check(condition):
         """The first failed check's number is the status."""
         number = next(numbers)
         return builder.if_only(
             builder.module_builder.operator_and(
-                builder.not_(cond), builder.equal(builder.use("fails"), builder.number(0))
+                builder.not_(condition), builder.equal(builder.use("fails"), builder.number(0))
             ),
             builder.module_builder.set(builder.use("fails"), i32(number)),
         )
 
-    stmts = [
+    statements = [
         builder.let("fails", i32(0)),
         builder.sequence(
-            builder.let("q", builder.module_builder.as_(i32(1), _lo(builder, "i32_l_own"))),
+            builder.let("number", builder.module_builder.as_(i32(1), _lower_use(builder, "i32_owned_local"))),
             builder.sequence(
-                builder.let("qm", builder.module_builder.as_(builder.use("q"), _lo(builder, "i32_mut"))),
-                builder.module_builder.set(builder.use("qm"), i32(2)),
+                builder.let(
+                    "number_borrow",
+                    builder.module_builder.as_(builder.use("number"), _lower_use(builder, "i32_mutable")),
+                ),
+                builder.module_builder.set(builder.use("number_borrow"), i32(2)),
             ),
-            check(builder.equal(builder.use("q"), builder.number(2))),
+            check(builder.equal(builder.use("number"), builder.number(2))),
         ),
         builder.sequence(
             builder.let(
-                "r",
+                "record",
                 builder.module_builder.as_(
                     builder.module_builder.as_(
-                        builder.record(builder.entry("n", i32(1)), builder.entry("k", i32(9))), _lo(builder, "rec_t")
+                        builder.record(builder.entry("value", i32(1)), builder.entry("mark", i32(9))),
+                        _lower_use(builder, "record_type"),
                     ),
-                    _lo(builder, "rec_l_own"),
+                    _lower_use(builder, "record_owned_local"),
                 ),
             ),
-            builder.call(_lo(builder, "setn"), builder.tuple(builder.use("r"), i32(5))),
-            builder.let("i", builder.module_builder.as_(i32(1), _lo(builder, "i32_l_own"))),
-            builder.call(_lo(builder, "seti"), builder.tuple(builder.use("i"), i32(7))),
-            check(builder.equal(builder.field(builder.use("r"), "n"), builder.number(5))),
-            check(builder.equal(builder.use("i"), builder.number(7))),
-            check(builder.equal(builder.call(_lo(builder, "getn"), builder.use("r")), builder.number(5))),
+            builder.call(_lower_use(builder, "set_value"), builder.tuple(builder.use("record"), i32(5))),
+            builder.let("integer", builder.module_builder.as_(i32(1), _lower_use(builder, "i32_owned_local"))),
+            builder.call(_lower_use(builder, "set_i32"), builder.tuple(builder.use("integer"), i32(7))),
+            check(builder.equal(builder.field(builder.use("record"), "value"), builder.number(5))),
+            check(builder.equal(builder.use("integer"), builder.number(7))),
+            check(
+                builder.equal(builder.call(_lower_use(builder, "get_value"), builder.use("record")), builder.number(5))
+            ),
         ),
         builder.sequence(
-            builder.let("b", block()),
-            builder.module_builder.set(marker(builder.use("b")), i32(1)),
-            builder.call(_lo(builder, "swap"), builder.use("b")),
+            builder.let("owned", block()),
+            builder.module_builder.set(marker(builder.use("owned")), i32(1)),
+            builder.call(_lower_use(builder, "swap"), builder.use("owned")),
             check(builder.equal(cell(), builder.number(1))),
-            check(builder.equal(marker(builder.use("b")), builder.number(42))),
+            check(builder.equal(marker(builder.use("owned")), builder.number(42))),
         ),
         check(builder.equal(cell(), builder.number(2))),
         builder.sequence(
             builder.let(
-                "o",
+                "record_owner",
                 builder.module_builder.as_(
-                    builder.record(builder.entry("n", i32(1)), builder.entry("k", i32(9))), _lo(builder, "rec_own")
+                    builder.record(builder.entry("value", i32(1)), builder.entry("mark", i32(9))),
+                    _lower_use(builder, "record_owned"),
                 ),
             ),
-            builder.module_builder.set(builder.field(builder.use("o"), "n"), i32(6)),
-            builder.let("ol", builder.module_builder.as_(builder.use("o"), _lo(builder, "rec_L0"))),
-            check(builder.equal(builder.field(builder.use("ol"), "n"), builder.number(6))),
+            builder.module_builder.set(builder.field(builder.use("record_owner"), "value"), i32(6)),
+            builder.let(
+                "level_reference",
+                builder.module_builder.as_(builder.use("record_owner"), _lower_use(builder, "record_level_0")),
+            ),
+            check(builder.equal(builder.field(builder.use("level_reference"), "value"), builder.number(6))),
         ),
     ]
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(lib, "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.field(library, "fn"),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("type_i32"))),
             ),
         )
     )
@@ -277,15 +300,15 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("ty", builder.use("main_function_type")),
                     builder.entry(
-                        "body", builder.stage(builder.sequence(*stmts, builder.return_(builder.use("fails"))))
+                        "body", builder.stage(builder.sequence(*statements, builder.return_(builder.use("fails"))))
                     ),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

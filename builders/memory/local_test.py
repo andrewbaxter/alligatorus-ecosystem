@@ -2,17 +2,18 @@
 plain value lent by reference is made owned first (`destructor.local(T)`, an owned type whose destroy does nothing)
 and gets the owned binding's tracking. The exit status is the number of failed checks:
 - an owned local i32 assigned through a local mutable borrow of it, then in a function taking a mutable borrow of it
-  (`seti`), read through a shared borrow in a function (`geti`), and assigned a plain value computed from its own
+  (`set_i32`), read through a shared borrow in a function (`get_i32`), and assigned a plain value computed from its own
   (an owned local reads as a copy of its value and takes a plain value of its under);
-- an owned local record {n, k}: a field assigned in a function taking a mutable borrow of the record (`setn`), the
-  field itself lent to `seti` (a borrow reached from the owned root), and read in a function taking a shared borrow
-  (`getn`).
+- an owned local record {value, mark}: a field assigned in a function taking a mutable borrow of the record
+(`set_value`), the
+  field itself lent to `set_i32` (a borrow reached from the owned root), and read in a function taking a shared borrow
+  (`get_value`).
 
 ERR_MODES each build one use that must fail to compile. Over an owned local: `twice` lends it to both mutable parameters
 of one call (`pair`), `outlive` moves it out (its binding ends) while a mutable borrow of it is still used. Over plain
 values (no owned type: a plain value never converts to a borrow type): `plain_mut` and `plain_ref` borrow a plain local
-mutably and shared, `plain_record` lends a plain record to `setn`, `plain_field` a plain record's field to `seti`, and
-`plain_param` a plain parameter to `seti`. Its builder is not one of registry.py's `SYS_IMPORTERS`.
+mutably and shared, `plain_record` lends a plain record to `set_value`, `plain_field` a plain record's field to
+`set_i32`, and `plain_param` a plain parameter to `set_i32`. Its builder is not one of registry.py's `SYS_IMPORTERS`.
 """
 
 from ..llvm.app import fails_check, func, llvm_setup, main_func
@@ -22,160 +23,196 @@ from ..root_mode import APP, root_mode_finish
 ERR_MODES = ["twice", "outlive", "plain_mut", "plain_ref", "plain_record", "plain_field", "plain_param"]
 
 
-def _fn_t(builder, params, ret):
+def _function_type(builder, parameters, result):
     return builder.call(
         builder.field(builder.use("llvm"), "fn"),
-        builder.record(entry("params", builder.tuple(*params)), entry("ret", ret)),
+        builder.record(entry("params", builder.tuple(*parameters)), entry("ret", result)),
     )
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+    error = mode[4:] if mode.startswith("err_") else None
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor.atz")))
-    top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
+    top.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
     top.append(
         builder.let(
-            "rec_t",
+            "record_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(entry("n", builder.use("t_i32")), entry("k", builder.use("t_i32"))),
+                builder.record(entry("value", builder.use("t_i32")), entry("mark", builder.use("t_i32"))),
             ),
         )
     )
-    for name, of in [("i32_l", "t_i32"), ("rec_l", "rec_t")]:
-        top.append(builder.let(name, builder.call(builder.field(builder.use("destructor"), "local"), builder.use(of))))
-        top.append(builder.let(name + "_own", builder.field(builder.use(name), "own")))
-    for name, of in [
-        ("i32_mut", ("mut_type", "t_i32")),
-        ("i32_ref", ("ref_type", "t_i32")),
-        ("rec_mut", ("mut_type", "rec_t")),
-        ("rec_ref", ("ref_type", "rec_t")),
+    for name, owned, of in [
+        ("i32_local", "i32_owned_local", "t_i32"),
+        ("record_local", "record_owned_local", "record_type"),
     ]:
-        top.append(builder.let(name, builder.call(builder.field(builder.use("lt"), of[0]), builder.use(of[1]))))
-    top.append(
-        builder.let("seti_fn_t", _fn_t(builder, [builder.use("i32_mut"), builder.use("t_i32")], builder.use("t_void")))
-    )
-    top.append(builder.let("geti_fn_t", _fn_t(builder, [builder.use("i32_ref")], builder.use("t_i32"))))
-    top.append(
-        builder.let("setn_fn_t", _fn_t(builder, [builder.use("rec_mut"), builder.use("t_i32")], builder.use("t_void")))
-    )
-    top.append(builder.let("getn_fn_t", _fn_t(builder, [builder.use("rec_ref")], builder.use("t_i32"))))
+        top.append(builder.let(name, builder.call(builder.field(builder.use("destructor"), "local"), builder.use(of))))
+        top.append(builder.let(owned, builder.field(builder.use(name), "own")))
+    for name, of in [
+        ("i32_mutable", ("mut_type", "t_i32")),
+        ("i32_reference", ("ref_type", "t_i32")),
+        ("record_mutable", ("mut_type", "record_type")),
+        ("record_reference", ("ref_type", "record_type")),
+    ]:
+        top.append(builder.let(name, builder.call(builder.field(builder.use("lifetimes"), of[0]), builder.use(of[1]))))
     top.append(
         builder.let(
-            "pair_fn_t", _fn_t(builder, [builder.use("i32_mut"), builder.use("i32_mut")], builder.use("t_void"))
+            "set_i32_function_type",
+            _function_type(builder, [builder.use("i32_mutable"), builder.use("t_i32")], builder.use("type_void")),
         )
     )
-    top.append(builder.let("i32_fn_t", _fn_t(builder, [builder.use("t_i32")], builder.use("t_i32"))))
-    top.append(builder.let("main_fn_t", _fn_t(builder, [], builder.use("t_i32"))))
+    top.append(
+        builder.let(
+            "get_i32_function_type", _function_type(builder, [builder.use("i32_reference")], builder.use("t_i32"))
+        )
+    )
+    top.append(
+        builder.let(
+            "set_value_function_type",
+            _function_type(builder, [builder.use("record_mutable"), builder.use("t_i32")], builder.use("type_void")),
+        )
+    )
+    top.append(
+        builder.let(
+            "get_value_function_type", _function_type(builder, [builder.use("record_reference")], builder.use("t_i32"))
+        )
+    )
+    top.append(
+        builder.let(
+            "pair_function_type",
+            _function_type(builder, [builder.use("i32_mutable"), builder.use("i32_mutable")], builder.use("type_void")),
+        )
+    )
+    top.append(builder.let("i32_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("t_i32"))))
+    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("t_i32"))))
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
-    def rec(n, k):
-        return builder.record(entry("n", i32(n)), entry("k", i32(k)))
+    def record_value(first, second):
+        return builder.record(entry("value", i32(first)), entry("mark", i32(second)))
 
-    def plain(name, params, fn_t, *stmts):
-        top.append(func(builder, "llvm", "ll", name, params, fn_t, builder.sequence(*stmts)))
+    def plain(name, parameters, function_type, *statements):
+        top.append(func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements)))
 
-    def pcall(name, *args):
-        return builder.call(lo(name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def plain_call(name, *arguments):
+        return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
-    plain("seti", ["m", "n"], "seti_fn_t", builder.module_builder.set(builder.use("m"), builder.use("n")))
     plain(
-        "geti",
-        ["m"],
-        "geti_fn_t",
-        builder.return_(builder.module_builder.operator_add(builder.use("m"), builder.number(0))),
+        "set_i32",
+        ["borrow", "value"],
+        "set_i32_function_type",
+        builder.module_builder.set(builder.use("borrow"), builder.use("value")),
     )
     plain(
-        "setn",
-        ["m", "n"],
-        "setn_fn_t",
-        builder.module_builder.set(builder.field(builder.use("m"), "n"), builder.use("n")),
+        "get_i32",
+        ["borrow"],
+        "get_i32_function_type",
+        builder.return_(builder.module_builder.operator_add(builder.use("borrow"), builder.number(0))),
     )
-    plain("getn", ["m"], "getn_fn_t", builder.return_(builder.field(builder.use("m"), "n")))
+    plain(
+        "set_value",
+        ["borrow", "value"],
+        "set_value_function_type",
+        builder.module_builder.set(builder.field(builder.use("borrow"), "value"), builder.use("value")),
+    )
+    plain(
+        "get_value",
+        ["borrow"],
+        "get_value_function_type",
+        builder.return_(builder.field(builder.use("borrow"), "value")),
+    )
     plain(
         "pair",
-        ["a", "b"],
-        "pair_fn_t",
+        ["first", "second"],
+        "pair_function_type",
         builder.module_builder.set(
-            builder.use("a"), builder.module_builder.operator_add(builder.use("a"), builder.number(1))
+            builder.use("first"), builder.module_builder.operator_add(builder.use("first"), builder.number(1))
         ),
         builder.module_builder.set(
-            builder.use("b"), builder.module_builder.operator_add(builder.use("b"), builder.number(1))
+            builder.use("second"), builder.module_builder.operator_add(builder.use("second"), builder.number(1))
         ),
     )
-    if err is None:
+    if error is None:
         check = fails_check(builder)
         checks = [
             builder.let("fails", i32(0)),
             builder.sequence(
-                builder.let("x", builder.module_builder.as_(i32(1), lo("i32_l_own"))),
+                builder.let("number", builder.module_builder.as_(i32(1), lower_use("i32_owned_local"))),
                 builder.sequence(
-                    builder.let("xm", builder.module_builder.as_(builder.use("x"), lo("i32_mut"))),
-                    builder.module_builder.set(builder.use("xm"), i32(2)),
+                    builder.let(
+                        "number_borrow", builder.module_builder.as_(builder.use("number"), lower_use("i32_mutable"))
+                    ),
+                    builder.module_builder.set(builder.use("number_borrow"), i32(2)),
                 ),
-                check(builder.equal(builder.use("x"), builder.number(2))),
-                pcall("seti", builder.use("x"), i32(7)),
-                check(builder.equal(builder.use("x"), builder.number(7))),
-                check(builder.equal(pcall("geti", builder.use("x")), builder.number(7))),
+                check(builder.equal(builder.use("number"), builder.number(2))),
+                plain_call("set_i32", builder.use("number"), i32(7)),
+                check(builder.equal(builder.use("number"), builder.number(7))),
+                check(builder.equal(plain_call("get_i32", builder.use("number")), builder.number(7))),
                 builder.module_builder.set(
-                    builder.use("x"), builder.module_builder.operator_add(builder.use("x"), builder.number(2))
+                    builder.use("number"), builder.module_builder.operator_add(builder.use("number"), builder.number(2))
                 ),
-                check(builder.equal(builder.use("x"), builder.number(9))),
+                check(builder.equal(builder.use("number"), builder.number(9))),
             ),
             builder.sequence(
                 builder.let(
-                    "r", builder.module_builder.as_(builder.module_builder.as_(rec(1, 9), lo("rec_t")), lo("rec_l_own"))
+                    "record",
+                    builder.module_builder.as_(
+                        builder.module_builder.as_(record_value(1, 9), lower_use("record_type")),
+                        lower_use("record_owned_local"),
+                    ),
                 ),
-                pcall("setn", builder.use("r"), i32(5)),
-                check(builder.equal(builder.field(builder.use("r"), "n"), builder.number(5))),
-                pcall("seti", builder.field(builder.use("r"), "k"), i32(3)),
-                check(builder.equal(builder.field(builder.use("r"), "k"), builder.number(3))),
-                check(builder.equal(pcall("getn", builder.use("r")), builder.number(5))),
+                plain_call("set_value", builder.use("record"), i32(5)),
+                check(builder.equal(builder.field(builder.use("record"), "value"), builder.number(5))),
+                plain_call("set_i32", builder.field(builder.use("record"), "mark"), i32(3)),
+                check(builder.equal(builder.field(builder.use("record"), "mark"), builder.number(3))),
+                check(builder.equal(plain_call("get_value", builder.use("record")), builder.number(5))),
             ),
             builder.return_(builder.use("fails")),
         ]
     else:
         bodies = {
             "twice": [
-                builder.let("x", builder.module_builder.as_(builder.use("n"), lo("i32_l_own"))),
-                pcall("pair", builder.use("x"), builder.use("x")),
+                builder.let("number", builder.module_builder.as_(builder.use("value"), lower_use("i32_owned_local"))),
+                plain_call("pair", builder.use("number"), builder.use("number")),
             ],
             "outlive": [
-                builder.let("x", builder.module_builder.as_(builder.use("n"), lo("i32_l_own"))),
-                builder.let("m", builder.module_builder.as_(builder.use("x"), lo("i32_mut"))),
-                builder.let("z", builder.call(builder.field(builder.use("x"), "move"), builder.tuple())),
-                pcall("seti", builder.use("m"), i32(2)),
+                builder.let("number", builder.module_builder.as_(builder.use("value"), lower_use("i32_owned_local"))),
+                builder.let("borrow", builder.module_builder.as_(builder.use("number"), lower_use("i32_mutable"))),
+                builder.let("moved", builder.call(builder.field(builder.use("number"), "move"), builder.tuple())),
+                plain_call("set_i32", builder.use("borrow"), i32(2)),
             ],
             "plain_mut": [
-                builder.let("q", builder.module_builder.operator_add(builder.use("n"), builder.number(0))),
-                builder.let("qm", builder.module_builder.as_(builder.use("q"), lo("i32_mut"))),
-                builder.module_builder.set(builder.use("qm"), i32(2)),
+                builder.let("plain", builder.module_builder.operator_add(builder.use("value"), builder.number(0))),
+                builder.let("plain_borrow", builder.module_builder.as_(builder.use("plain"), lower_use("i32_mutable"))),
+                builder.module_builder.set(builder.use("plain_borrow"), i32(2)),
             ],
             "plain_ref": [
-                builder.let("q", builder.module_builder.operator_add(builder.use("n"), builder.number(0))),
-                builder.let("qr", builder.module_builder.as_(builder.use("q"), lo("i32_ref"))),
-                builder.module_builder.set(builder.use("n"), builder.use("qr")),
+                builder.let("plain", builder.module_builder.operator_add(builder.use("value"), builder.number(0))),
+                builder.let(
+                    "plain_reference", builder.module_builder.as_(builder.use("plain"), lower_use("i32_reference"))
+                ),
+                builder.module_builder.set(builder.use("value"), builder.use("plain_reference")),
             ],
             "plain_record": [
-                builder.let("s", builder.module_builder.as_(rec(1, 2), lo("rec_t"))),
-                pcall("setn", builder.use("s"), i32(5)),
+                builder.let("plain_record", builder.module_builder.as_(record_value(1, 2), lower_use("record_type"))),
+                plain_call("set_value", builder.use("plain_record"), i32(5)),
             ],
             "plain_field": [
-                builder.let("s", builder.module_builder.as_(rec(1, 2), lo("rec_t"))),
-                pcall("seti", builder.field(builder.use("s"), "n"), i32(5)),
+                builder.let("plain_record", builder.module_builder.as_(record_value(1, 2), lower_use("record_type"))),
+                plain_call("set_i32", builder.field(builder.use("plain_record"), "value"), i32(5)),
             ],
-            "plain_param": [pcall("seti", builder.use("n"), i32(5))],
+            "plain_param": [plain_call("set_i32", builder.use("value"), i32(5))],
         }
-        plain("bad", ["n"], "i32_fn_t", *bodies[err], builder.return_(builder.use("n")))
-        checks = [builder.return_(pcall("bad", i32(1)))]
-    top.append(main_func(builder, "ll", "main_fn_t", builder.sequence(*checks)))
+        plain("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
+        checks = [builder.return_(plain_call("bad", i32(1)))]
+    top.append(main_func(builder, "ll", "main_function_type", builder.sequence(*checks)))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

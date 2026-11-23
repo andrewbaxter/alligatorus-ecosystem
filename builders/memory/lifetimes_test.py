@@ -9,14 +9,14 @@ must fail to compile (the ERR modes log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, typed_func_dep
-from .. import target_mb as tm
+from .. import target_mb
 
 ERR = "err"
 ERR_REASSIGN = "err_reassign"
 ERR_RETURN = "err_return"
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -26,12 +26,13 @@ def module(builder, mode):
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
         builder.let(
-            "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
+            "type_pointer_void",
+            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
         )
     )
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
@@ -40,7 +41,7 @@ def module(builder, mode):
     )
     top.append(
         builder.let(
-            "void_fn_t",
+            "void_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
                 builder.record(
@@ -52,10 +53,12 @@ def module(builder, mode):
     )
     top.append(
         builder.let(
-            "lt",
+            "lifetime_set",
             builder.call(
                 builder.field(builder.use("lifetimes"), "set"),
-                builder.record(builder.entry("name", builder.string("t")), builder.entry("count", builder.number(2))),
+                builder.record(
+                    builder.entry("name", builder.string("lifetime_set")), builder.entry("count", builder.number(2))
+                ),
             ),
         )
     )
@@ -64,41 +67,44 @@ def module(builder, mode):
             "own",
             builder.call(
                 builder.field(builder.use("lifetimes"), "own"),
-                builder.record(builder.entry("set", builder.use("lt")), builder.entry("under", builder.use("t_pv"))),
+                builder.record(
+                    builder.entry("set", builder.use("lifetime_set")),
+                    builder.entry("under", builder.use("type_pointer_void")),
+                ),
             ),
         )
     )
     for i in range(2):
         top.append(
             builder.let(
-                "L%d" % i,
+                "level_%d" % i,
                 builder.call(
                     builder.field(builder.use("lifetimes"), "at"),
                     builder.record(
-                        builder.entry("set", builder.use("lt")),
+                        builder.entry("set", builder.use("lifetime_set")),
                         builder.entry("index", builder.number(i)),
-                        builder.entry("under", builder.use("t_pv")),
+                        builder.entry("under", builder.use("type_pointer_void")),
                     ),
                 ),
             )
         )
 
-    top.append(builder.let("s_ok", builder.call_method(builder.use("ll"), "cstr", builder.string("ok"))))
-    # A function taking an L1 reference: the parameter is live at level 1 inside it and released when it returns.
+    top.append(builder.let("text_ok", builder.call_method(builder.use("ll"), "cstr", builder.string("ok"))))
+    # A function taking a `level_1` reference: the parameter is live at level 1 inside it and released when it returns.
     top.append(
         builder.let(
-            "use_ref",
+            "use_reference",
             builder.call(
                 builder.field(builder.use("llvm"), "func_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("use_ref")),
-                    builder.entry("params", builder.tuple(builder.string("r"))),
+                    builder.entry("name", builder.string("use_reference")),
+                    builder.entry("params", builder.tuple(builder.string("reference"))),
                     builder.entry(
                         "ty",
                         builder.call(
                             builder.field(builder.use("llvm"), "fn"),
                             builder.record(
-                                builder.entry("params", builder.tuple(builder.use("L1"))),
+                                builder.entry("params", builder.tuple(builder.use("level_1"))),
                                 builder.entry("ret", builder.field(builder.use("llvm"), "void")),
                             ),
                         ),
@@ -107,7 +113,12 @@ def module(builder, mode):
                         "body",
                         builder.stage(
                             builder.sequence(
-                                builder.let("p", builder.module_builder.as_(builder.use("r"), _lo(builder, "t_pv")))
+                                builder.let(
+                                    "pointer",
+                                    builder.module_builder.as_(
+                                        builder.use("reference"), _lower_use(builder, "type_pointer_void")
+                                    ),
+                                )
                             )
                         ),
                     ),
@@ -116,91 +127,117 @@ def module(builder, mode):
         )
     )
 
-    # A plain function returning its L1 parameter: the parameter reads as the declared level type (what it references
-    # lives in the caller), so it may leave.
+    # A plain function returning its `level_1` parameter: the parameter reads as the declared level type (what it
+    # references lives in the caller), so it may leave.
     top.append(
         typed_func_dep(
             builder,
             builder.use("llvm"),
-            "pass_ref",
-            ["r"],
-            ["L1"],
-            "L1",
-            builder.sequence(builder.return_(builder.use("r"))),
+            "pass_reference",
+            ["reference"],
+            ["level_1"],
+            "level_1",
+            builder.sequence(builder.return_(builder.use("reference"))),
         )
     )
 
-    def malloc(n):
+    def malloc(size):
         return builder.call(
             builder.lower(builder.field(builder.use("c"), "malloc")),
-            builder.module_builder.as_(builder.number(n), builder.lower(builder.field(builder.use("llvm"), "usize"))),
+            builder.module_builder.as_(
+                builder.number(size), builder.lower(builder.field(builder.use("llvm"), "usize"))
+            ),
         )
 
     def owners():
         return [
-            builder.let("a", builder.module_builder.as_(malloc(16), _lo(builder, "own"))),
-            builder.let("b", builder.module_builder.as_(malloc(16), _lo(builder, "own"))),
+            builder.let("earlier", builder.module_builder.as_(malloc(16), _lower_use(builder, "own"))),
+            builder.let("later", builder.module_builder.as_(malloc(16), _lower_use(builder, "own"))),
         ]
 
     def free(ref):
         return builder.call(
             builder.lower(builder.field(builder.use("c"), "free")),
-            builder.module_builder.as_(ref, _lo(builder, "t_pv")),
+            builder.module_builder.as_(ref, _lower_use(builder, "type_pointer_void")),
         )
 
     if mode == APP:
-        # a (declared first, dropped last) is the longer-lived level 0; b is level 1.
+        # `earlier` (declared first, dropped last) is the longer-lived level 0; `later` is level 1.
         flag = builder.use("flag")
         body = builder.sequence(
-            builder.let("flag", builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+            builder.let("flag", builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
             *owners(),
-            # a level reference to a in a block, used there (the block freed through it): it drops at the block's
-            # end, so a can be reassigned after
+            # a level reference to `earlier` in a block, used there (the block freed through it): it drops at the
+            # block's end, so `earlier` can be reassigned after
             builder.module_builder.labeled(
                 "scoped",
                 builder.sequence(
-                    builder.let("s0", builder.module_builder.as_(builder.use("a"), _lo(builder, "L0"))),
-                    free(builder.use("s0")),
+                    builder.let(
+                        "scoped_reference",
+                        builder.module_builder.as_(builder.use("earlier"), _lower_use(builder, "level_0")),
+                    ),
+                    free(builder.use("scoped_reference")),
                 ),
             ),
-            builder.module_builder.set(builder.use("a"), builder.module_builder.as_(malloc(16), _lo(builder, "own"))),
-            builder.let("r0", builder.module_builder.as_(builder.use("a"), _lo(builder, "L0"))),
-            builder.let("r1", builder.module_builder.as_(builder.use("b"), _lo(builder, "L1"))),
+            builder.module_builder.set(
+                builder.use("earlier"), builder.module_builder.as_(malloc(16), _lower_use(builder, "own"))
+            ),
+            builder.let(
+                "level_0_reference", builder.module_builder.as_(builder.use("earlier"), _lower_use(builder, "level_0"))
+            ),
+            builder.let(
+                "level_1_reference", builder.module_builder.as_(builder.use("later"), _lower_use(builder, "level_1"))
+            ),
             # an early exit: its cleanup chain drops forked bindings speculatively, which must not disturb the check
             builder.if_only(
                 builder.not_(builder.equal(flag, builder.number(0))),
-                builder.return_(builder.module_builder.as_(builder.number(2), _lo(builder, "t_i32"))),
+                builder.return_(builder.module_builder.as_(builder.number(2), _lower_use(builder, "t_i32"))),
             ),
-            # a branch binding another reference to b, dropped at the branch's end
+            # a branch binding another reference to `later`, dropped at the branch's end
             builder.if_else(
                 builder.equal(flag, builder.number(0)),
                 builder.sequence(
-                    builder.let("r1b", builder.module_builder.as_(builder.use("b"), _lo(builder, "L1"))),
-                    builder.let("p1b", builder.module_builder.as_(builder.use("r1b"), _lo(builder, "t_pv"))),
+                    builder.let(
+                        "branch_reference",
+                        builder.module_builder.as_(builder.use("later"), _lower_use(builder, "level_1")),
+                    ),
+                    builder.let(
+                        "branch_pointer",
+                        builder.module_builder.as_(
+                            builder.use("branch_reference"), _lower_use(builder, "type_pointer_void")
+                        ),
+                    ),
                     builder.module_builder.set(
-                        flag, builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))
+                        flag, builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))
                     ),
                 ),
                 builder.sequence(
                     builder.module_builder.set(
-                        flag, builder.module_builder.as_(builder.number(3), _lo(builder, "t_i32"))
+                        flag, builder.module_builder.as_(builder.number(3), _lower_use(builder, "t_i32"))
                     )
                 ),
             ),
-            builder.call(_lo(builder, "use_ref"), builder.module_builder.as_(builder.use("b"), _lo(builder, "L1"))),
-            # the returned parameter is the caller's level reference to b, used here
+            builder.call(
+                _lower_use(builder, "use_reference"),
+                builder.module_builder.as_(builder.use("later"), _lower_use(builder, "level_1")),
+            ),
+            # the returned parameter is the caller's level reference to `later`, used here
             builder.let(
-                "r1p",
+                "passed_reference",
                 builder.call(
-                    _lo(builder, "pass_ref"), builder.module_builder.as_(builder.use("b"), _lo(builder, "L1"))
+                    _lower_use(builder, "pass_reference"),
+                    builder.module_builder.as_(builder.use("later"), _lower_use(builder, "level_1")),
                 ),
             ),
-            builder.let("p1p", builder.module_builder.as_(builder.use("r1p"), _lo(builder, "t_pv"))),
+            builder.let(
+                "passed_pointer",
+                builder.module_builder.as_(builder.use("passed_reference"), _lower_use(builder, "type_pointer_void")),
+            ),
             # references act as their underlying type; the owners have no destroy, so the app frees both blocks
-            free(builder.use("r1")),
-            free(builder.use("r0")),
-            builder.call(builder.lower(builder.field(builder.use("c"), "puts")), _lo(builder, "s_ok")),
-            builder.return_(builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+            free(builder.use("level_1_reference")),
+            free(builder.use("level_0_reference")),
+            builder.call(builder.lower(builder.field(builder.use("c"), "puts")), _lower_use(builder, "text_ok")),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
         )
         top.append(
             builder.let(
@@ -210,7 +247,7 @@ def module(builder, mode):
                     builder.record(
                         builder.entry("mod", builder.use("ll")),
                         builder.entry("params", builder.tuple()),
-                        builder.entry("ty", builder.use("main_fn_t")),
+                        builder.entry("ty", builder.use("main_function_type")),
                         builder.entry("body", builder.stage(body)),
                     ),
                 ),
@@ -218,33 +255,44 @@ def module(builder, mode):
         )
         top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     elif mode in (ERR, ERR_REASSIGN, ERR_RETURN):
-        ty = builder.use("void_fn_t")
+        function_type = builder.use("void_function_type")
         if mode == ERR:
-            # b (dropped first) is given the longer level 0 while a keeps level 1: dropping b violates the order.
+            # `later` (dropped first) is given the longer level 0 while `earlier` keeps level 1: dropping `later`
+            # violates the order.
             body = builder.sequence(
                 *owners(),
-                builder.let("r0", builder.module_builder.as_(builder.use("b"), _lo(builder, "L0"))),
-                builder.let("r1", builder.module_builder.as_(builder.use("a"), _lo(builder, "L1"))),
+                builder.let(
+                    "level_0_reference",
+                    builder.module_builder.as_(builder.use("later"), _lower_use(builder, "level_0")),
+                ),
+                builder.let(
+                    "level_1_reference",
+                    builder.module_builder.as_(builder.use("earlier"), _lower_use(builder, "level_1")),
+                ),
             )
         elif mode == ERR_REASSIGN:
-            # a is reassigned while r0, a level reference derived from it, is bound (and used after)
+            # `earlier` is reassigned while `level_0_reference`, a level reference derived from it, is bound (and used
+            # after)
             body = builder.sequence(
                 *owners(),
-                builder.let("r0", builder.module_builder.as_(builder.use("a"), _lo(builder, "L0"))),
-                builder.module_builder.set(
-                    builder.use("a"), builder.module_builder.as_(malloc(16), _lo(builder, "own"))
+                builder.let(
+                    "level_0_reference",
+                    builder.module_builder.as_(builder.use("earlier"), _lower_use(builder, "level_0")),
                 ),
-                free(builder.use("r0")),
+                builder.module_builder.set(
+                    builder.use("earlier"), builder.module_builder.as_(malloc(16), _lower_use(builder, "own"))
+                ),
+                free(builder.use("level_0_reference")),
             )
         else:
-            # the level reference to o, an owner of the function's own, is the function's result
-            ty = builder.call(
+            # the level reference to `owner`, an owner of the function's own, is the function's result
+            function_type = builder.call(
                 builder.field(builder.use("llvm"), "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("L0"))),
+                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("level_0"))),
             )
             body = builder.sequence(
-                builder.let("o", builder.module_builder.as_(malloc(16), _lo(builder, "own"))),
-                builder.return_(builder.module_builder.as_(builder.use("o"), _lo(builder, "L0"))),
+                builder.let("owner", builder.module_builder.as_(malloc(16), _lower_use(builder, "own"))),
+                builder.return_(builder.module_builder.as_(builder.use("owner"), _lower_use(builder, "level_0"))),
             )
         top.append(
             builder.let(
@@ -255,7 +303,7 @@ def module(builder, mode):
                         builder.entry("mod", builder.use("ll")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("params", builder.tuple()),
-                        builder.entry("ty", ty),
+                        builder.entry("ty", function_type),
                         builder.entry("body", builder.stage(body)),
                     ),
                 ),
@@ -265,7 +313,7 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
                 ),
             )
         )
