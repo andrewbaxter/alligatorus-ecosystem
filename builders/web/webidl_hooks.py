@@ -62,6 +62,7 @@ from ..target_mb import (
     const_eval_in,
     const_fn,
     const_result,
+    fn_type_of,
     count_let,
     count_loop,
     cv_of,
@@ -148,6 +149,8 @@ def _target_imports(e):
 
 
 MODULE = "webidl"
+# the import of the JS global object (a Window handle): a set of its own, not a hook kind
+GLOBAL = "global"
 
 
 def _target_of(e):
@@ -421,8 +424,8 @@ def _handle_fn(e, x):
     """`webidl.handle(name)`: a const function yielding the handle types of the interface `name`, `{raw, type, ref,
     mut, opt, some, none}`: the raw handle type (one per name: any two are the same type), destructor.atz's owned type
     over it (destroyed by the release import), its borrow types, and the raw handle's option with its constructors.
-    The adopting type stays here: a handle is made only by a hook (`wi_adopt`), which `adopt_of(name)` (this module's
-    own, not exported) yields for a hook made outside one (the global's)."""
+    The adopting type stays here: a handle is made only by a hook (`wi_adopt`, `_handle_adopter`), the global's by
+    `_global_hook`."""
     const_fn(
         e,
         x,
@@ -434,18 +437,6 @@ def _handle_fn(e, x):
             e.let("raw", _raw_of(e, e.opt_some(str_(e), e.v("name")))),
             e.let("hr", _handle_types(e, e.opt_some(str_(e), e.v("name")))),
             *_handle_result(e),
-        ),
-        d="d_ops",
-    )
-    const_fn(
-        e,
-        x,
-        "adopt_of_b",
-        "webidl.adopt_of",
-        body(
-            e,
-            *_name_arg(e, "webidl.adopt_of"),
-            const_result(e, ("adopt", _handle_adopter(e, e.opt_some(str_(e), e.v("name"))))),
         ),
         d="d_ops",
     )
@@ -461,6 +452,44 @@ def _handle_fn(e, x):
             e.let("raw", _raw_of(e, e.opt_none(str_(e)))),
             e.let("hr", _handle_types(e, e.opt_none(str_(e)))),
             *_handle_result(e),
+        ),
+        d="d_ops",
+    )
+
+
+def _global_hook(e, x):
+    """`webidl.global_hook(())`: a const function of this module only yielding `{hook}`, the owning hook (`wret`) of
+    the `global` import (`() -> i32`, the JS global object's handle: a Window, adopted by `_handle_adopter` here, in
+    this module's own host code; no adopter leaves the module)."""
+    const_fn(
+        e,
+        x,
+        "global_hook_b",
+        "webidl.global_hook",
+        body(
+            e,
+            e.let("gty", fn_type_of(e, e.lower(e.v("target")), [], e.mb.as_(e.lower_v("t_i32"), ty(e)))),
+            e.let(
+                "gity",
+                e.call(
+                    e.lower(e.fld(e.v("wasm32"), "h_import_t")),
+                    e.rec(p("module", e.s(MODULE)), p("name", e.s(GLOBAL)), p("ty", e.v("gty"))),
+                ),
+            ),
+            const_result(
+                e,
+                (
+                    "hook",
+                    mk(
+                        e,
+                        "wret",
+                        p("ity", e.v("gity")),
+                        p("name", e.s(GLOBAL)),
+                        p("take", e.b(False)),
+                        p("adopt", _handle_adopter(e, e.opt_some(str_(e), e.s("Window")))),
+                    ),
+                ),
+            ),
         ),
         d="d_ops",
     )
@@ -975,6 +1004,7 @@ def module(e):
     x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
     borrows.bind_exports(e, x, e.v("lifetimes"))
     _handle_fn(e, x)
+    _global_hook(e, x)
     _cast_ref_types(e, x)
     self_type(
         e,
@@ -1798,22 +1828,12 @@ def module(e):
     x.append(e.finish(e.v("d_ops")))
     defs = []
     defs.append(p("wop_t_new", e.fld(e.v("wop_t"), "new")))
-    defs.append(p("wret_new", e.fld(e.v("wret"), "new")))
     defs.append(p("handle", e.fld(e.v("handle_b"), "func")))
     defs.append(p("handle_any", e.fld(e.v("handle_any_b"), "func")))
-    defs.append(p("adopt_of", e.fld(e.v("adopt_of_b"), "func")))
+    defs.append(p("global_hook", e.fld(e.v("global_hook_b"), "func")))
     defs.append(p("t_i32", e.v("t_i32")))
     defs.append(p("bytes_t", e.v("t_bytes")))
     defs.append(p("release_t", e.v("release_t")))
-    defs.append(
-        p(
-            "global_t",
-            e.call(
-                e.fld(e.v("target"), "fn"),
-                e.rec(p("params", e.tup()), p("ret", e.v("t_i32"))),
-            ),
-        )
-    )
     x.append(e.ret(e.rec(*defs)))
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
@@ -1869,30 +1889,8 @@ def module(e):
     # `global` is a set of its own: code that calls it (in a function body) reaches only it, not the hook kinds
     # (whose definitions reach the spec table).
     top.append(e.let("gfn_global", e.define()))
-    for special in ["global"]:
-        assert special == "global"
-        ity = e.call(
-            e.fld(e.v("wasm32"), "import_t"),
-            e.rec(
-                p("module", e.s(MODULE)),
-                p("name", e.s(special)),
-                p("ty", e.fld(e.v("k"), special + "_t")),
-            ),
-        )
-        top.append(
-            e.let(
-                special + "_o",
-                e.call(
-                    e.fld(e.v("k"), "wret_new"),
-                    e.rec(
-                        p("ity", ity),
-                        p("name", e.s(special)),
-                        p("take", e.b(False)),
-                        p("adopt", e.fld(e.call(e.fld(e.v("k"), "adopt_of"), e.s("Window")), "adopt")),
-                    ),
-                ),
-            )
-        )
+    for special in [GLOBAL]:
+        top.append(e.let(special + "_o", e.fld(e.call(e.fld(e.v("k"), "global_hook"), e.tup()), "hook")))
         const_fn(
             e,
             top,
