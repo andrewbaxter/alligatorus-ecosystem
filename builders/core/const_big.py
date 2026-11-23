@@ -12,7 +12,7 @@ from ..eco_mb import entry
 
 BYTES = 600000
 ROWS = 1000
-COLS = 600
+COLUMNS = 600
 
 LIB = "const-big-lib.atz"
 
@@ -25,14 +25,16 @@ def _byte_of(builder, value):
 
 def _count(builder, label, name, limit, body):
     """`name` from 0 while below `limit`, running `body` for each."""
-    mb = builder.module_builder
+    module_builder = builder.module_builder
     return [
-        builder.let(name, mb.as_(builder.int_of(0), mb.types_int())),
-        mb.labeled(
+        builder.let(name, module_builder.as_(builder.int_of(0), module_builder.types_int())),
+        module_builder.labeled(
             label,
-            mb.loop(
+            module_builder.loop(
                 builder.sequence(
-                    builder.if_only(mb.operator_ge(builder.use(name), limit), mb.return_label(label)),
+                    builder.if_only(
+                        module_builder.operator_ge(builder.use(name), limit), module_builder.return_label(label)
+                    ),
                     *body,
                     builder.increment(builder.use(name)),
                 )
@@ -42,9 +44,9 @@ def _count(builder, label, name, limit, body):
 
 
 def _lib(builder):
-    mb = builder.module_builder
-    byte_t = mb.types_byte()
-    top = [builder.let("bytes", builder.list_new(byte_t))]
+    module_builder = builder.module_builder
+    byte_type = module_builder.types_byte()
+    top = [builder.let("bytes", builder.list_new(byte_type))]
     top += _count(
         builder,
         "fill",
@@ -52,14 +54,18 @@ def _lib(builder):
         builder.int_of(BYTES),
         [builder.push(builder.use("bytes"), _byte_of(builder, builder.use("i")))],
     )
-    top.append(builder.let("rows", builder.list_new(builder.list_type(byte_t))))
-    row = [builder.let("row", builder.list_new(byte_t))]
+    top.append(builder.let("rows", builder.list_new(builder.list_type(byte_type))))
+    row = [builder.let("row", builder.list_new(byte_type))]
     row += _count(
         builder,
         "cols",
         "c",
-        builder.int_of(COLS),
-        [builder.push(builder.use("row"), _byte_of(builder, mb.operator_add(builder.use("r"), builder.use("c"))))],
+        builder.int_of(COLUMNS),
+        [
+            builder.push(
+                builder.use("row"), _byte_of(builder, module_builder.operator_add(builder.use("r"), builder.use("c")))
+            )
+        ],
     )
     row.append(builder.push(builder.use("rows"), builder.use("row")))
     top += _count(builder, "rows", "r", builder.int_of(ROWS), row)
@@ -82,66 +88,80 @@ def _sum_into(builder, total, list_):
     )
 
 
-def _check(builder, cond, message):
-    return builder.if_only(cond, builder.module_builder.panic(builder.string(message)))
+def _check(builder, condition, message):
+    return builder.if_only(condition, builder.module_builder.panic(builder.string(message)))
 
 
 def _test(builder):
-    mb = builder.module_builder
-    byte_t = mb.types_byte()
-    bytes_t = builder.list_type(byte_t)
+    module_builder = builder.module_builder
+    byte_type = module_builder.types_byte()
+    bytes_type = builder.list_type(byte_type)
     lib = builder.import_local("lib", LIB)
     bytes_sum = sum(i % 100 for i in range(BYTES))
-    rows_sum = sum((r + c) % 100 for r in range(ROWS) for c in range(COLS))
+    rows_sum = sum((row + column) % 100 for row in range(ROWS) for column in range(COLUMNS))
     lib_bytes = lambda: builder.field(builder.use("lib"), "bytes")  # noqa: E731
     round_ = [
         _check(
-            builder, mb.operator_ne(builder.field(lib_bytes(), "len"), builder.int_of(BYTES)), "const bytes: length"
+            builder,
+            module_builder.operator_ne(builder.field(lib_bytes(), "len"), builder.int_of(BYTES)),
+            "const bytes: length",
         ),
         _check(
             builder,
-            mb.operator_ne(
+            module_builder.operator_ne(
                 builder.call_method(
-                    builder.call_method(lib_bytes(), "get", builder.int_of(BYTES - 1)), "wrap", mb.types_int()
+                    builder.call_method(lib_bytes(), "get", builder.int_of(BYTES - 1)),
+                    "wrap",
+                    module_builder.types_int(),
                 ),
                 builder.int_of((BYTES - 1) % 100),
             ),
             "const bytes: last",
         ),
-        builder.let("const_total", mb.as_(builder.int_of(0), mb.types_int())),
+        builder.let("const_total", module_builder.as_(builder.int_of(0), module_builder.types_int())),
         _sum_into(builder, "const_total", lib_bytes()),
-        _check(builder, mb.operator_ne(builder.use("const_total"), builder.int_of(bytes_sum)), "const bytes: sum"),
-        builder.let("bytes", mb.as_(lib_bytes(), bytes_t)),
         _check(
-            builder, mb.operator_ne(builder.field(builder.use("bytes"), "len"), builder.int_of(BYTES)), "bytes: length"
+            builder,
+            module_builder.operator_ne(builder.use("const_total"), builder.int_of(bytes_sum)),
+            "const bytes: sum",
         ),
-        builder.let("total", mb.as_(builder.int_of(0), mb.types_int())),
+        builder.let("bytes", module_builder.as_(lib_bytes(), bytes_type)),
+        _check(
+            builder,
+            module_builder.operator_ne(builder.field(builder.use("bytes"), "len"), builder.int_of(BYTES)),
+            "bytes: length",
+        ),
+        builder.let("total", module_builder.as_(builder.int_of(0), module_builder.types_int())),
         _sum_into(builder, "total", builder.use("bytes")),
-        _check(builder, mb.operator_ne(builder.use("total"), builder.int_of(bytes_sum)), "bytes: sum"),
-        builder.push(builder.use("bytes"), builder.call_method(builder.int_of(7), "wrap", byte_t)),
-        builder.let("rows", mb.as_(builder.field(builder.use("lib"), "rows"), builder.list_type(bytes_t))),
-        _check(
-            builder, mb.operator_ne(builder.field(builder.use("rows"), "len"), builder.int_of(ROWS)), "rows: length"
+        _check(builder, module_builder.operator_ne(builder.use("total"), builder.int_of(bytes_sum)), "bytes: sum"),
+        builder.push(builder.use("bytes"), builder.call_method(builder.int_of(7), "wrap", byte_type)),
+        builder.let(
+            "rows", module_builder.as_(builder.field(builder.use("lib"), "rows"), builder.list_type(bytes_type))
         ),
-        builder.let("rows_total", mb.as_(builder.int_of(0), mb.types_int())),
+        _check(
+            builder,
+            module_builder.operator_ne(builder.field(builder.use("rows"), "len"), builder.int_of(ROWS)),
+            "rows: length",
+        ),
+        builder.let("rows_total", module_builder.as_(builder.int_of(0), module_builder.types_int())),
         builder.foreach(
             builder.use("rows"),
             "__row",
             builder.sequence(
                 _check(
                     builder,
-                    mb.operator_ne(builder.field(builder.use("__row"), "len"), builder.int_of(COLS)),
+                    module_builder.operator_ne(builder.field(builder.use("__row"), "len"), builder.int_of(COLUMNS)),
                     "rows: row length",
                 ),
                 _sum_into(builder, "rows_total", builder.use("__row")),
             ),
         ),
-        _check(builder, mb.operator_ne(builder.use("rows_total"), builder.int_of(rows_sum)), "rows: sum"),
+        _check(builder, module_builder.operator_ne(builder.use("rows_total"), builder.int_of(rows_sum)), "rows: sum"),
         builder.push(
             builder.call_method(builder.use("rows"), "get", builder.int_of(0)),
-            builder.call_method(builder.int_of(7), "wrap", byte_t),
+            builder.call_method(builder.int_of(7), "wrap", byte_type),
         ),
-        builder.push(builder.use("rows"), builder.list_new(byte_t)),
+        builder.push(builder.use("rows"), builder.list_new(byte_type)),
     ]
     top = [builder.let("lib", lib)]
     top += _count(builder, "rounds", "round", builder.int_of(2), round_)
@@ -149,26 +169,27 @@ def _test(builder):
 
 
 KINDS_LIB = "const-kinds-lib.atz"
-KIND_LEN = 3000
+KIND_LENGTH = 3000
 
 
 def _bytes_of(builder, name, offset):
     """Statements binding `name` to a `list(byte)` of `KIND_LEN` bytes, `(i + offset) % 100` at index `i`."""
-    mb = builder.module_builder
-    return [builder.let(name, builder.list_new(mb.types_byte()))] + _count(
+    module_builder = builder.module_builder
+    return [builder.let(name, builder.list_new(module_builder.types_byte()))] + _count(
         builder,
         name + "_fill",
         name + "_i",
-        builder.int_of(KIND_LEN),
+        builder.int_of(KIND_LENGTH),
         [
             builder.push(
-                builder.use(name), _byte_of(builder, mb.operator_add(builder.use(name + "_i"), builder.int_of(offset)))
+                builder.use(name),
+                _byte_of(builder, module_builder.operator_add(builder.use(name + "_i"), builder.int_of(offset))),
             )
         ],
     )
 
 
-def _rec_t(builder):
+def _record_type(builder):
     return builder.call(
         builder.module_builder.builtin("types", "record"),
         builder.record(
@@ -179,38 +200,38 @@ def _rec_t(builder):
 
 
 def _kinds_lib(builder):
-    mb = builder.module_builder
-    bytes_t = builder.list_type(mb.types_byte())
+    module_builder = builder.module_builder
+    bytes_type = builder.list_type(module_builder.types_byte())
     top = _bytes_of(builder, "a", 1) + _bytes_of(builder, "b", 2) + _bytes_of(builder, "c", 3)
-    top.append(builder.let("m", builder.map_new(mb.types_string(), bytes_t)))
+    top.append(builder.let("m", builder.map_new(module_builder.types_string(), bytes_type)))
     for key in ["a", "b"]:
         top.append(builder.call_method(builder.use("m"), "put", builder.tuple(builder.string(key), builder.use(key))))
-    box_t = mb.types_int_box()
-    top.append(builder.let("pm", builder.map_new(box_t, box_t)))
+    box_type = module_builder.types_int_box()
+    top.append(builder.let("pm", builder.map_new(box_type, box_type)))
     top += _count(
         builder,
         "pm_fill",
         "pm_i",
-        builder.int_of(KIND_LEN),
+        builder.int_of(KIND_LENGTH),
         [
             builder.call_method(
                 builder.use("pm"),
                 "put",
                 builder.tuple(
-                    mb.as_(builder.use("pm_i"), box_t),
-                    mb.as_(mb.operator_mul(builder.use("pm_i"), builder.int_of(3)), box_t),
+                    module_builder.as_(builder.use("pm_i"), box_type),
+                    module_builder.as_(module_builder.operator_mul(builder.use("pm_i"), builder.int_of(3)), box_type),
                 ),
             )
         ],
     )
-    top.append(builder.let("recs", builder.list_new(builder.lower(_rec_t(builder)))))
+    top.append(builder.let("recs", builder.list_new(builder.lower(_record_type(builder)))))
     for key in ["a", "b", "c"]:
         top.append(
             builder.push(
                 builder.use("recs"),
-                mb.as_(
+                module_builder.as_(
                     builder.record(entry("name", builder.string(key)), entry("data", builder.use(key))),
-                    builder.lower(_rec_t(builder)),
+                    builder.lower(_record_type(builder)),
                 ),
             )
         )
@@ -218,9 +239,9 @@ def _kinds_lib(builder):
         builder.return_(
             builder.record(
                 entry("m", builder.use("m")),
-                entry("o", builder.option_some(bytes_t, builder.use("a"))),
+                entry("o", builder.option_some(bytes_type, builder.use("a"))),
                 entry("pm", builder.use("pm")),
-                entry("r", builder.eresult_ok(bytes_t, builder.use("b"))),
+                entry("r", builder.eresult_ok(bytes_type, builder.use("b"))),
                 entry("recs", builder.use("recs")),
                 entry("tup", builder.tuple(builder.use("c"), builder.string("tail"))),
             )
@@ -229,38 +250,43 @@ def _kinds_lib(builder):
     return top
 
 
-def _len_check(builder, list_, offset, what):
+def _length_check(builder, list_, offset, what):
     """Checks that `list_` is a `list(byte)` as `_bytes_of` made it with `offset`."""
-    mb = builder.module_builder
-    want = sum((i + offset) % 100 for i in range(KIND_LEN))
+    module_builder = builder.module_builder
+    want = sum((i + offset) % 100 for i in range(KIND_LENGTH))
     return builder.sequence(
-        _check(builder, mb.operator_ne(builder.field(list_, "len"), builder.int_of(KIND_LEN)), what + ": length"),
-        builder.let("__sum", mb.as_(builder.int_of(0), mb.types_int())),
+        _check(
+            builder,
+            module_builder.operator_ne(builder.field(list_, "len"), builder.int_of(KIND_LENGTH)),
+            what + ": length",
+        ),
+        builder.let("__sum", module_builder.as_(builder.int_of(0), module_builder.types_int())),
         _sum_into(builder, "__sum", list_),
-        _check(builder, mb.operator_ne(builder.use("__sum"), builder.int_of(want)), what + ": sum"),
-        builder.push(list_, builder.call_method(builder.int_of(7), "wrap", mb.types_byte())),
+        _check(builder, module_builder.operator_ne(builder.use("__sum"), builder.int_of(want)), what + ": sum"),
+        builder.push(list_, builder.call_method(builder.int_of(7), "wrap", module_builder.types_byte())),
     )
 
 
 def _kinds_test(builder):
-    mb = builder.module_builder
-    bytes_t = builder.list_type(mb.types_byte())
-    box_t = mb.types_int_box()
+    module_builder = builder.module_builder
+    bytes_type = builder.list_type(module_builder.types_byte())
+    box_type = module_builder.types_int_box()
     lib = lambda name: builder.field(builder.use("lib"), name)  # noqa: E731
     round_ = [
-        builder.let("m", mb.as_(lib("m"), builder.map_type(mb.types_string(), bytes_t))),
-        _len_check(builder, builder.call_method(builder.use("m"), "get", builder.string("a")), 1, "map a"),
-        _len_check(builder, builder.call_method(builder.use("m"), "get", builder.string("b")), 2, "map b"),
+        builder.let("m", module_builder.as_(lib("m"), builder.map_type(module_builder.types_string(), bytes_type))),
+        _length_check(builder, builder.call_method(builder.use("m"), "get", builder.string("a")), 1, "map a"),
+        _length_check(builder, builder.call_method(builder.use("m"), "get", builder.string("b")), 2, "map b"),
         _check(builder, builder.call_method(builder.use("m"), "has", builder.string("z")), "map: an earlier put shows"),
         builder.call_method(
-            builder.use("m"), "put", builder.tuple(builder.string("z"), builder.list_new(mb.types_byte()))
+            builder.use("m"), "put", builder.tuple(builder.string("z"), builder.list_new(module_builder.types_byte()))
         ),
-        builder.let("pm", mb.as_(lib("pm"), builder.map_type(box_t, box_t))),
+        builder.let("pm", module_builder.as_(lib("pm"), builder.map_type(box_type, box_type))),
         _check(
             builder,
-            mb.operator_ne(
-                mb.as_(
-                    builder.call_method(builder.use("pm"), "get", mb.as_(builder.int_of(17), box_t)), mb.types_int()
+            module_builder.operator_ne(
+                module_builder.as_(
+                    builder.call_method(builder.use("pm"), "get", module_builder.as_(builder.int_of(17), box_type)),
+                    module_builder.types_int(),
                 ),
                 builder.int_of(51),
             ),
@@ -268,29 +294,39 @@ def _kinds_test(builder):
         ),
         _check(
             builder,
-            builder.call_method(builder.use("pm"), "has", mb.as_(builder.int_of(KIND_LEN), box_t)),
+            builder.call_method(builder.use("pm"), "has", module_builder.as_(builder.int_of(KIND_LENGTH), box_type)),
             "primitive map: an earlier put shows",
         ),
         builder.call_method(
             builder.use("pm"),
             "put",
-            builder.tuple(mb.as_(builder.int_of(KIND_LEN), box_t), mb.as_(builder.int_of(1), box_t)),
+            builder.tuple(
+                module_builder.as_(builder.int_of(KIND_LENGTH), box_type),
+                module_builder.as_(builder.int_of(1), box_type),
+            ),
         ),
-        builder.let("o", mb.as_(lib("o"), mb.call(mb.types_option(), bytes_t))),
+        builder.let("o", module_builder.as_(lib("o"), module_builder.call(module_builder.types_option(), bytes_type))),
         builder.match_of(
             builder.use("o"),
             "x",
             None,
-            ("some", _len_check(builder, builder.use("x"), 1, "option")),
-            ("none", mb.panic(builder.string("none"))),
+            ("some", _length_check(builder, builder.use("x"), 1, "option")),
+            ("none", module_builder.panic(builder.string("none"))),
         ),
-        builder.let("r", mb.as_(lib("r"), mb.call(mb.types_eresult(), bytes_t))),
+        builder.let("r", module_builder.as_(lib("r"), module_builder.call(module_builder.types_eresult(), bytes_type))),
         builder.match_eresult(
-            builder.use("r"), "x", _len_check(builder, builder.use("x"), 2, "eresult"), mb.panic(builder.string("errs"))
+            builder.use("r"),
+            "x",
+            _length_check(builder, builder.use("x"), 2, "eresult"),
+            module_builder.panic(builder.string("errs")),
         ),
-        builder.let("recs", mb.as_(lib("recs"), builder.list_type(builder.lower(_rec_t(builder))))),
-        _check(builder, mb.operator_ne(builder.field(builder.use("recs"), "len"), builder.int_of(3)), "recs: length"),
-        _len_check(
+        builder.let("recs", module_builder.as_(lib("recs"), builder.list_type(builder.lower(_record_type(builder))))),
+        _check(
+            builder,
+            module_builder.operator_ne(builder.field(builder.use("recs"), "len"), builder.int_of(3)),
+            "recs: length",
+        ),
+        _length_check(
             builder,
             builder.field(builder.call_method(builder.use("recs"), "get", builder.int_of(2)), "data"),
             3,
@@ -298,12 +334,17 @@ def _kinds_test(builder):
         ),
         builder.let(
             "tup",
-            mb.as_(
+            module_builder.as_(
                 lib("tup"),
-                builder.lower(mb.call(mb.builtin("types", "tuple"), builder.tuple(bytes_t, mb.types_string()))),
+                builder.lower(
+                    module_builder.call(
+                        module_builder.builtin("types", "tuple"),
+                        builder.tuple(bytes_type, module_builder.types_string()),
+                    )
+                ),
             ),
         ),
-        _len_check(builder, mb.field(builder.use("tup"), builder.number(0)), 3, "tuple"),
+        _length_check(builder, module_builder.field(builder.use("tup"), builder.number(0)), 3, "tuple"),
     ]
     top = [builder.let("lib", builder.import_local("lib", KINDS_LIB))]
     top += _count(builder, "rounds", "round", builder.int_of(2), round_)

@@ -10,11 +10,11 @@ from ..llvm.app import coverage_app
 from ..eco_mb import entry
 
 
-def _of(builder, *elems):
-    return [builder.use(n) for n in elems]
+def _of(builder, *names):
+    return [builder.use(name) for name in names]
 
 
-LIBS = {
+LIBRARIES = {
     "vec": ("vec", None, lambda builder: _of(builder, "t_i32", "owned_t")),
     "slice": ("slice", "slice-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
     "option": ("option", "option-llvm.atz", lambda builder: _of(builder, "t_i32", "owned_t")),
@@ -44,13 +44,13 @@ LIBS = {
 }
 
 
-def module(builder, lib):
-    name, file, args = LIBS[lib]
+def module(builder, library):
+    name, file, arguments = LIBRARIES[library]
     return coverage_app(
         builder,
         [] if file is None else [(name, file)],
         [
-            ("inst_" + str(i), builder.call(builder.field(builder.use(name), "type"), arg))
-            for i, arg in enumerate(args(builder))
+            ("inst_" + str(i), builder.call(builder.field(builder.use(name), "type"), argument))
+            for i, argument in enumerate(arguments(builder))
         ],
     )

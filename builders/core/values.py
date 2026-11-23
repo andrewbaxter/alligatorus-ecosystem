@@ -123,11 +123,11 @@ from ..target_mb import (
 FILE = "values.atz"
 
 
-def _eres_cve_t(builder):
+def _eresult_code_value_type(builder):
     return builder.call(builder.module_builder.types_eresult(), code_value_type(builder))
 
 
-def _arg_cve(builder, label):
+def _argument_code_value(builder, label):
     return [
         builder.let("argv", argument(builder, "argument")),
         builder.if_only(
@@ -137,12 +137,13 @@ def _arg_cve(builder, label):
     ]
 
 
-def _need(builder, label, typ, iface, what):
+def _need(builder, label, type_, aspect_name, what):
     """Checks `typ` implements the aspect `iface` (the lookup is left in `ik`), else errors out of the const
     function."""
     return [
         builder.let(
-            "ik", aspect_lookup(builder, xx(builder), typ, builder.lower(builder.field(builder.use(iface), "type")))
+            "ik",
+            aspect_lookup(builder, xx(builder), type_, builder.lower(builder.field(builder.use(aspect_name), "type"))),
         ),
         builder.if_only(
             builder.not_(builder.field(builder.use("ik"), "is_some")),
@@ -153,7 +154,7 @@ def _need(builder, label, typ, iface, what):
                     loc(builder),
                     builder.concatenate(
                         builder.string(label + ": type "),
-                        type_description(builder, typ),
+                        type_description(builder, type_),
                         builder.string(" has no " + what),
                     ),
                 ),
@@ -162,7 +163,7 @@ def _need(builder, label, typ, iface, what):
     ]
 
 
-def _impl(builder):
+def _implementation(builder):
     """The implementation `_need` found (an interface value cannot be bound, so it is read where it is used)."""
     return builder.field(builder.use("ik"), "value")
 
@@ -172,11 +173,12 @@ def _plain(builder, var, out):
     element aspect is used in place first (`elem_i`: an owned element's use is a borrow of it), then a value whose
     type answers `plain_i` (a borrow of an owned thing, a reference to an owned binding) is read as its plain under:
     a hash or a comparison reads the value and keeps nothing, as a host import's argument does."""
-    pi = builder.lower(builder.field(builder.use("plain_i"), "type"))
-    ei = builder.lower(builder.field(builder.use("elem_i"), "type"))
+    plain_aspect = builder.lower(builder.field(builder.use("plain_i"), "type"))
+    element_aspect = builder.lower(builder.field(builder.use("elem_i"), "type"))
     return [
         builder.let(
-            out + "_ek", aspect_lookup(builder, xx(builder), code_value_value_type(builder, builder.use(var)), ei)
+            out + "_ek",
+            aspect_lookup(builder, xx(builder), code_value_value_type(builder, builder.use(var)), element_aspect),
         ),
         builder.let(
             out + "_u",
@@ -186,7 +188,7 @@ def _plain(builder, var, out):
                     builder,
                     interface_call(
                         builder,
-                        ei,
+                        element_aspect,
                         "use",
                         builder.field(builder.use(out + "_ek"), "value"),
                         builder.record(
@@ -199,7 +201,7 @@ def _plain(builder, var, out):
         ),
         builder.let(
             out + "_pl",
-            aspect_lookup(builder, xx(builder), code_value_value_type(builder, builder.use(out + "_u")), pi),
+            aspect_lookup(builder, xx(builder), code_value_value_type(builder, builder.use(out + "_u")), plain_aspect),
         ),
         builder.let(
             out,
@@ -209,7 +211,7 @@ def _plain(builder, var, out):
                     builder,
                     interface_call(
                         builder,
-                        pi,
+                        plain_aspect,
                         "plain",
                         builder.field(builder.use(out + "_pl"), "value"),
                         builder.record(
@@ -223,23 +225,26 @@ def _plain(builder, var, out):
     ]
 
 
-def _elem_ops(builder, top):
+def _element_operations(builder, top):
     """The element aspect's host functions (`elem_use_fn`, `elem_put_fn`, `elem_take_fn`) and their const function
     twins for target code (`elem_use`, `elem_put`, `elem_take`)."""
-    iface = builder.lower(builder.field(builder.use("elem_i"), "type"))
+    element_aspect = builder.lower(builder.field(builder.use("elem_i"), "type"))
 
-    def dispatch(label, method, arg_rec, plain):
+    def dispatch(label, method, argument_record, plain):
         """The host body: the method `method` of the element aspect of the place's type (`a.place` for `put`, `a.cv`
         otherwise) on `arg_rec`; a type without it is a plain place (`plain`), unless its values drop."""
         place = argument(builder, "place") if method == "put" else argument(builder, "cv")
         return body(
             builder,
             builder.let("pt", code_value_value_type(builder, place)),
-            builder.let("ek", aspect_lookup(builder, xx(builder), builder.use("pt"), iface)),
+            builder.let("ek", aspect_lookup(builder, xx(builder), builder.use("pt"), element_aspect)),
             builder.if_only(
                 builder.field(builder.use("ek"), "is_some"),
                 return_method(
-                    builder, interface_call(builder, iface, method, builder.field(builder.use("ek"), "value"), arg_rec)
+                    builder,
+                    interface_call(
+                        builder, element_aspect, method, builder.field(builder.use("ek"), "value"), argument_record
+                    ),
                 ),
             ),
             builder.if_only(
@@ -277,21 +282,23 @@ def _elem_ops(builder, top):
         entry("place", code_value_type(builder)),
         entry("cv", code_value_type(builder)),
     )
-    for name, arg_t in [("elem_use_fn", one), ("elem_put_fn", pair), ("elem_take_fn", one)]:
-        function_definition(builder, top, "values", name, arg_t, _eres_cve_t(builder))
-    one_rec = builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv")))
+    for name, argument_type in [("elem_use_fn", one), ("elem_put_fn", pair), ("elem_take_fn", one)]:
+        function_definition(builder, top, "values", name, argument_type, _eresult_code_value_type(builder))
+    one_record = builder.record(
+        entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv"))
+    )
     # A plain place is used and taken as it is (reading it is the use's business), and put by assignment.
     function_implementation(
         builder,
         top,
         "elem_use_fn",
-        dispatch("values.elem_use", "use", one_rec, ok_code_value(builder, argument(builder, "cv"))),
+        dispatch("values.elem_use", "use", one_record, ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
         top,
         "elem_take_fn",
-        dispatch("values.elem_take", "take", one_rec, ok_code_value(builder, argument(builder, "cv"))),
+        dispatch("values.elem_take", "take", one_record, ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
@@ -319,7 +326,7 @@ def _elem_ops(builder, top):
             ),
         ),
     )
-    for name, fn in [("elem_use", "elem_use_fn"), ("elem_take", "elem_take_fn")]:
+    for name, function_name in [("elem_use", "elem_use_fn"), ("elem_take", "elem_take_fn")]:
         const_function(
             builder,
             top,
@@ -327,10 +334,10 @@ def _elem_ops(builder, top):
             "values." + name,
             body(
                 builder,
-                *_arg_cve(builder, "values." + name),
+                *_argument_code_value(builder, "values." + name),
                 builder.return_(
                     builder.call(
-                        builder.lower(builder.use(fn)),
+                        builder.lower(builder.use(function_name)),
                         builder.record(
                             entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", builder.use("argv"))
                         ),
@@ -345,7 +352,7 @@ def _elem_ops(builder, top):
         "values.elem_put",
         body(
             builder,
-            *_arg_cve(builder, "values.elem_put"),
+            *_argument_code_value(builder, "values.elem_put"),
             builder.let("tk", tuple_parts(builder, xx(builder), loc(builder), builder.use("argv"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tk"), "is_some")),
@@ -478,7 +485,7 @@ def module(builder):
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         (
             "put",
@@ -488,14 +495,14 @@ def module(builder):
                 entry("place", code_value_type(builder)),
                 entry("cv", code_value_type(builder)),
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         (
             "take",
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         id_name="elem_id",
     )
@@ -510,7 +517,7 @@ def module(builder):
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         id_name="hash_id",
     )
@@ -526,7 +533,7 @@ def module(builder):
                 entry("a", code_value_type(builder)),
                 entry("b", code_value_type(builder)),
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         id_name="eq_id",
     )
@@ -534,7 +541,11 @@ def module(builder):
         builder,
         top,
         "zero_i",
-        ("zero", builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))), _eres_cve_t(builder)),
+        (
+            "zero",
+            builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+            _eresult_code_value_type(builder),
+        ),
         id_name="zero_id",
     )
     define_interface(builder, top, "ident_i", ("ident", builder.tuple(), unique_type(builder)), id_name="ident_id")
@@ -587,7 +598,7 @@ def module(builder):
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         id_name="carry_id",
     )
@@ -600,7 +611,7 @@ def module(builder):
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         id_name="plain_id",
     )
@@ -618,7 +629,7 @@ def module(builder):
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
             ),
-            _eres_cve_t(builder),
+            _eresult_code_value_type(builder),
         ),
         id_name="view_id",
     )
@@ -631,12 +642,12 @@ def module(builder):
     # `parts_i`: a composite type's parts (a target's record, tuple, array or struct): `part_types(())`, the type of
     # every part by key (a constant held in the type by the constant's type). A library reading a composite's parts
     # (destructor.atz's level floors) needs no code of the target's.
-    types_t = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+    part_types_type = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
     define_interface(
         builder,
         top,
         "parts_i",
-        ("part_types", builder.tuple(), types_t),
+        ("part_types", builder.tuple(), part_types_type),
         id_name="parts_id",
     )
     # `loans_i`: a value holding loans on bindings (lifetimes.atz: a lifetime function's result) passed to a call:
@@ -674,7 +685,7 @@ def module(builder):
         "values.hash",
         body(
             builder,
-            *_arg_cve(builder, "values.hash"),
+            *_argument_code_value(builder, "values.hash"),
             *_plain(builder, "argv", "argp"),
             *_need(builder, "values.hash", code_value_value_type(builder, builder.use("argp")), "hash_i", "hash"),
             builder.return_(
@@ -682,7 +693,7 @@ def module(builder):
                     builder,
                     builder.lower(builder.field(builder.use("hash_i"), "type")),
                     "hash",
-                    _impl(builder),
+                    _implementation(builder),
                     builder.record(
                         entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", builder.use("argp"))
                     ),
@@ -697,7 +708,7 @@ def module(builder):
         "values.eq",
         body(
             builder,
-            *_arg_cve(builder, "values.eq"),
+            *_argument_code_value(builder, "values.eq"),
             builder.let("tk", tuple_parts(builder, xx(builder), loc(builder), builder.use("argv"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tk"), "is_some")),
@@ -745,7 +756,7 @@ def module(builder):
                     builder,
                     builder.lower(builder.field(builder.use("eq_i"), "type")),
                     "eq",
-                    _impl(builder),
+                    _implementation(builder),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -763,7 +774,7 @@ def module(builder):
         "values.size",
         body(
             builder,
-            *_arg_cve(builder, "values.size"),
+            *_argument_code_value(builder, "values.size"),
             *const_type_argument(builder, "values.size", builder.use("argv"), "st"),
             *_need(builder, "values.size", builder.use("st"), "size_i", "size"),
             builder.let(
@@ -772,7 +783,7 @@ def module(builder):
                     builder,
                     builder.lower(builder.field(builder.use("size_i"), "type")),
                     "size",
-                    _impl(builder),
+                    _implementation(builder),
                     xx(builder),
                 ),
             ),
@@ -788,7 +799,7 @@ def module(builder):
         "values.align",
         body(
             builder,
-            *_arg_cve(builder, "values.align"),
+            *_argument_code_value(builder, "values.align"),
             *const_type_argument(builder, "values.align", builder.use("argv"), "st"),
             *_need(builder, "values.align", builder.use("st"), "align_i", "alignment"),
             builder.let(
@@ -797,7 +808,7 @@ def module(builder):
                     builder,
                     builder.lower(builder.field(builder.use("align_i"), "type")),
                     "align",
-                    _impl(builder),
+                    _implementation(builder),
                     xx(builder),
                 ),
             ),
@@ -806,7 +817,7 @@ def module(builder):
             ),
         ),
     )
-    _elem_ops(builder, top)
+    _element_operations(builder, top)
     # `loans_end({xx, loc, type})`: the loans a value of `type` holds end (`loans_i`), those of its parts too (a
     # composite's, `parts_i`): a call has the value as an argument; yields how many ended.
     function_definition(
@@ -821,8 +832,8 @@ def module(builder):
         ),
         int_type(builder),
     )
-    loans_i = builder.lower(builder.field(builder.use("loans_i"), "type"))
-    parts_i = builder.lower(builder.field(builder.use("parts_i"), "type"))
+    loans_aspect = builder.lower(builder.field(builder.use("loans_i"), "type"))
+    parts_aspect = builder.lower(builder.field(builder.use("parts_i"), "type"))
     function_implementation(
         builder,
         top,
@@ -830,27 +841,31 @@ def module(builder):
         body(
             builder,
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), loans_i), "is_some"),
+                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), loans_aspect), "is_some"),
                 return_method(
                     builder,
                     interface_call(
                         builder,
-                        loans_i,
+                        loans_aspect,
                         "loans_end",
-                        builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), loans_i), "value"),
+                        builder.field(
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), loans_aspect), "value"
+                        ),
                         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                     ),
                 ),
             ),
             builder.let("__ln", builder.record(entry("v", builder.int_of(0)))),
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_i), "is_some"),
+                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "is_some"),
                 builder.foreach(
                     interface_call(
                         builder,
-                        parts_i,
+                        parts_aspect,
                         "part_types",
-                        builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_i), "value"),
+                        builder.field(
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "value"
+                        ),
                         builder.tuple(),
                     ),
                     "__lp",
@@ -875,7 +890,7 @@ def module(builder):
     )
     # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
     # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, loc, type, id})` ends it.
-    eres_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
+    eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     function_definition(
         builder,
         top,
@@ -886,9 +901,9 @@ def module(builder):
             entry("loc", loc_type(builder)),
             entry("type", builder.module_builder.eval_type()),
         ),
-        eres_int,
+        eresult_int,
     )
-    arg_i = builder.lower(builder.field(builder.use("arg_i"), "type"))
+    argument_aspect = builder.lower(builder.field(builder.use("arg_i"), "type"))
     function_implementation(
         builder,
         top,
@@ -896,14 +911,18 @@ def module(builder):
         body(
             builder,
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), arg_i), "is_some"),
+                builder.field(
+                    aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "is_some"
+                ),
                 return_method(
                     builder,
                     interface_call(
                         builder,
-                        arg_i,
+                        argument_aspect,
                         "arg_hold",
-                        builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), arg_i), "value"),
+                        builder.field(
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "value"
+                        ),
                         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                     ),
                 ),
@@ -936,9 +955,11 @@ def module(builder):
                     builder,
                     interface_call(
                         builder,
-                        arg_i,
+                        argument_aspect,
                         "arg_release",
-                        builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), arg_i), "value"),
+                        builder.field(
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "value"
+                        ),
                         builder.record(
                             entry("xx", xx(builder)), entry("loc", loc(builder)), entry("id", argument(builder, "id"))
                         ),
@@ -958,9 +979,9 @@ def module(builder):
         builder.record(
             entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
         ),
-        _eres_cve_t(builder),
+        _eresult_code_value_type(builder),
     )
-    carry_i = builder.lower(builder.field(builder.use("carry_i"), "type"))
+    carry_aspect = builder.lower(builder.field(builder.use("carry_i"), "type"))
     function_implementation(
         builder,
         top,
@@ -969,7 +990,9 @@ def module(builder):
             builder,
             builder.let(
                 "__ct",
-                aspect_lookup(builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), carry_i),
+                aspect_lookup(
+                    builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), carry_aspect
+                ),
             ),
             builder.if_only(
                 builder.field(builder.use("__ct"), "is_some"),
@@ -977,7 +1000,7 @@ def module(builder):
                     builder,
                     interface_call(
                         builder,
-                        carry_i,
+                        carry_aspect,
                         "carry",
                         builder.field(builder.use("__ct"), "value"),
                         builder.record(
@@ -1124,7 +1147,7 @@ def module(builder):
         "values.zero",
         body(
             builder,
-            *_arg_cve(builder, "values.zero"),
+            *_argument_code_value(builder, "values.zero"),
             *const_type_argument(builder, "values.zero", builder.use("argv"), "st"),
             *_need(builder, "values.zero", builder.use("st"), "zero_i", "zero"),
             builder.return_(
@@ -1132,7 +1155,7 @@ def module(builder):
                     builder,
                     builder.lower(builder.field(builder.use("zero_i"), "type")),
                     "zero",
-                    _impl(builder),
+                    _implementation(builder),
                     builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                 )
             ),

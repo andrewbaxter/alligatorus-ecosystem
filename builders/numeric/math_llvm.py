@@ -34,27 +34,27 @@ LIBM = {
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
-    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    for name, libm in LIBM.items():
-        x.append(builder.let(name, builder.field(builder.use("libc"), libm)))
-    v = builder.use
-    k.dep(
-        x,
+    kit = Kit(builder)
+    top = []
+    kit.bind(top)
+    top.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    for name, libm_name in LIBM.items():
+        top.append(builder.let(name, builder.field(builder.use("libc"), libm_name)))
+    use = builder.use
+    kit.dep(
+        top,
         "m_clamp",
         ["x", "lo", "hi"],
         ["t_f64", "t_f64", "t_f64"],
         "t_f64",
-        k.ret(k.lib("libc", "fmin", k.lib("libc", "fmax", v("x"), v("lo")), v("hi"))),
+        kit.ret(kit.lib("libc", "fmin", kit.lib("libc", "fmax", use("x"), use("lo")), use("hi"))),
     )
-    k.dep(
-        x,
+    kit.dep(
+        top,
         "m_lerp",
         ["a", "b", "t"],
         ["t_f64", "t_f64", "t_f64"],
         "t_f64",
-        k.ret(k.add(v("a"), k.mul(k.sub(v("b"), v("a")), v("t")))),
+        kit.ret(kit.add(use("a"), kit.mul(kit.sub(use("b"), use("a")), use("t")))),
     )
-    return x + [builder.return_(builder.record(*[entry(n, v(n)) for n in EXPORTS]))]
+    return top + [builder.return_(builder.record(*[entry(name, use(name)) for name in EXPORTS]))]

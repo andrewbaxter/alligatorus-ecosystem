@@ -66,12 +66,12 @@ from ..target_mb import (
     xx,
 )
 from . import iface, record
-from .record import BODY_MOD, alloc
+from .record import BODY_MODULE, allocate
 
 FILE = "closure-llvm.atz"
 
 
-def _cctor(builder, x, tg):
+def _closure_constructors(builder, statements, target):
     """The callable constructor types: `cctor_make` (the record, then the pair of its pointer and the vtable's
     address, as the callable type `raw`) and `cctor_of` (the pair over a null pointer).
     """
@@ -91,7 +91,7 @@ def _cctor(builder, x, tg):
             builder.lower(inner_field(builder, "raw")),
         )
 
-    make = [
+    make_statements = [
         *call_result(
             builder,
             staged_in(
@@ -99,7 +99,7 @@ def _cctor(builder, x, tg):
                 builder.module_builder.labeled(
                     "m",
                     builder.sequence(
-                        builder.let("__p", alloc(builder, tg, builder.lower(inner_field(builder, "size")))),
+                        builder.let("__p", allocate(builder, target, builder.lower(inner_field(builder, "size")))),
                         builder.call(
                             builder.lower(inner_field(builder, "store")),
                             builder.tuple(builder.use("__p"), graft(builder, argument(builder, "argument"))),
@@ -110,7 +110,7 @@ def _cctor(builder, x, tg):
             ),
         )
     ]
-    of = [
+    of_statements = [
         *call_result(
             builder,
             staged_in(
@@ -118,22 +118,25 @@ def _cctor(builder, x, tg):
                 builder.module_builder.labeled(
                     "m",
                     builder.sequence(
-                        builder.let("__p", tg.null(builder, BODY_MOD)), builder.module_builder.return_to("m", pair())
+                        builder.let("__p", target.null(builder, BODY_MODULE)),
+                        builder.module_builder.return_to("m", pair()),
                     ),
                 ),
             ),
         )
     ]
     # `vt` (the vtable segment dependency) and `store` (the layout's constructor) are lowering wrappers.
-    extra = [
+    extra_fields = [
         ("raw", eval_type(builder)),
         ("vt", builder.module_builder.eval_value()),
         ("pvt", eval_type(builder)),
         ("pt", eval_type(builder)),
         ("store", builder.module_builder.eval_value()),
     ]
-    record.ctor_type(builder, x, "cctor_make", "closure constructor make", make, extra)
-    record.ctor_type(builder, x, "cctor_of", "closure constructor of", of, extra)
+    record.constructor_type(
+        builder, statements, "cctor_make", "closure constructor make", make_statements, extra_fields
+    )
+    record.constructor_type(builder, statements, "cctor_of", "closure constructor of", of_statements, extra_fields)
 
 
 CALLABLE_TYPES = ["ct0", "raw", "margt", "mret", "pt"]
@@ -150,12 +153,12 @@ def _callable_lets(builder):
     ]
 
 
-def _callable_part(builder, label, c):
+def _callable_part(builder, label, collector):
     """The statement binding `cl_o` to an option (none when it failed, its errors added to the expr_err list `c`) of
     the record of `CALLABLE_TYPES`: `ct0` (the argument's `callable`, the owned callable type), `raw` (its callable
     interface type), the method's `margt` and `mret`, and `pt`."""
 
-    def stmts(fail):
+    def statements(fail):
         return [
             *const_type_argument(
                 builder,
@@ -238,7 +241,11 @@ def _callable_part(builder, label, c):
         ]
 
     return tm.part_option(
-        builder, c, "cl", builder.record(*[entry(n, eval_type(builder)) for n in CALLABLE_TYPES]), stmts
+        builder,
+        collector,
+        "cl",
+        builder.record(*[entry(name, eval_type(builder)) for name in CALLABLE_TYPES]),
+        statements,
     )
 
 
@@ -246,7 +253,10 @@ def _callable_bind(builder):
     """Host statements after `_callable_part` passed: `CALLABLE_TYPES` bound, `cown` (the callable's adopting type)
     and `noarg`."""
     return [
-        *[builder.let(n, builder.field(builder.field(builder.use("cl_o"), "value"), n)) for n in CALLABLE_TYPES],
+        *[
+            builder.let(name, builder.field(builder.field(builder.use("cl_o"), "value"), name))
+            for name in CALLABLE_TYPES
+        ],
         builder.let(
             "cown", builder.call(builder.lower(builder.field(builder.use("destructor"), "adopt")), builder.use("ct0"))
         ),
@@ -254,15 +264,17 @@ def _callable_bind(builder):
     ]
 
 
-def _ctor_out(builder, ctor, call_dep, destroy_dep):
+def _owning_constructor(builder, constructor, call_dependency, destroy_dependency):
     """Host expression: the owning constructor type (destructor.owning_of over the callable's adopting type) of the
     constructor `ctor` (`make` or `of`) over the vtable of the two dependency types (the call first, the destroy last)
     and the host's record and callable types."""
     keys = [
-        builder.call(builder.lower(builder.field(builder.use("lib"), "dep_key")), builder.record(entry("dep", d)))
-        for d in [call_dep, destroy_dep]
+        builder.call(
+            builder.lower(builder.field(builder.use("lib"), "dep_key")), builder.record(entry("dep", dependency))
+        )
+        for dependency in [call_dependency, destroy_dependency]
     ]
-    vt = iface.vtable(
+    vtable = iface.vtable(
         builder,
         "closure_vtable",
         builder.use("pv"),
@@ -272,12 +284,12 @@ def _ctor_out(builder, ctor, call_dep, destroy_dep):
     inner = tm.lower_wrapper(
         builder,
         builder.call(
-            builder.lower(builder.field(builder.use("cctor_" + ctor), "new")),
+            builder.lower(builder.field(builder.use("cctor_" + constructor), "new")),
             builder.record(
                 entry("size", builder.use("size")),
                 entry("rt", builder.use("rtt")),
-                *[entry(f, builder.use(f)) for f in ["pv", "pvt", "raw", "pt", "store"]],
-                entry("vt", vt),
+                *[entry(field_name, builder.use(field_name)) for field_name in ["pv", "pvt", "raw", "pt", "store"]],
+                entry("vt", vtable),
             ),
         ),
     )
@@ -287,7 +299,7 @@ def _ctor_out(builder, ctor, call_dep, destroy_dep):
     )
 
 
-def _destroy_dep(builder, name, body_expr):
+def _destroy_dependency(builder, name, body_expression):
     """Host expression: the destroy dependency over the record handle type `rtt` running the staged body
     `body_expr` (a `types.expr` host value)."""
     return function_dependency(
@@ -298,11 +310,11 @@ def _destroy_dep(builder, name, body_expr):
         function_type_of(
             builder, builder.lower(builder.use("lib")), [builder.use("rtt")], builder.lower(builder.use("void"))
         ),
-        body_expr,
+        body_expression,
     )
 
 
-def _layout_macro(builder, label, fields_expr, fail):
+def _layout_macro(builder, label, fields_expression, fail):
     """Host statements laying out the captures' record `fields_expr` (a staged record of types) as the struct
     `llvm.record(fields)` through `record.over` (record-llvm.atz), its errors leaving by `fail`: bind `lay_raw` (the
     handle type), `lay_store` (the store constructor) and `lay_destroy` (the record's staged destroy body)."""
@@ -315,7 +327,8 @@ def _layout_macro(builder, label, fields_expr, fail):
                     builder,
                     builder.field(builder.use("record"), "over"),
                     builder.call(
-                        lower_times(builder, builder.field(builder.use("lib"), "record"), BODY_MOD), fields_expr
+                        lower_times(builder, builder.field(builder.use("lib"), "record"), BODY_MODULE),
+                        fields_expression,
                     ),
                 ),
                 fail,
@@ -345,7 +358,7 @@ def _layout_rest(builder):
     ]
 
 
-def _callable(builder, x):
+def _callable(builder, statements):
     """`closure.callable`: `iface.declare` of the one method `call`."""
     parts = []
     parts += argument_fields(builder, "closure.callable", "fields")
@@ -379,7 +392,7 @@ def _callable(builder, x):
                 loc(builder),
                 builder.stage(
                     builder.call(
-                        lower_times(builder, builder.field(builder.use("iface"), "declare"), BODY_MOD),
+                        lower_times(builder, builder.field(builder.use("iface"), "declare"), BODY_MODULE),
                         builder.record(
                             entry(
                                 "methods",
@@ -402,7 +415,7 @@ def _callable(builder, x):
     )
     const_function(
         builder,
-        x,
+        statements,
         "callable_b",
         "closure.callable",
         body(builder, *parts),
@@ -411,7 +424,7 @@ def _callable(builder, x):
     )
 
 
-def _new(builder, x):
+def _new(builder, statements):
     """`closure.new`: the captures' record, the destroy dependency, and (in the staged result, where the body's
     stage is a value) the call dependency over the body, the vtable and the `make` constructor.
     """
@@ -421,7 +434,7 @@ def _new(builder, x):
     # the callable, the captures' layout and the body: the errors of all of them together
     parts.append(tm.gather_let(builder, "__nc"))
     parts.append(_callable_part(builder, "closure.new", "__nc"))
-    lay_t = builder.record(
+    layout_type = builder.record(
         entry("raw", eval_type(builder)),
         entry("store", builder.module_builder.eval_value()),
         entry("destroy", builder.module_builder.eval_value()),
@@ -431,7 +444,7 @@ def _new(builder, x):
             builder,
             "__nc",
             "lay",
-            lay_t,
+            layout_type,
             lambda fail: [
                 builder.let(
                     "capcv",
@@ -441,7 +454,13 @@ def _new(builder, x):
                 ),
                 *_layout_macro(builder, "closure.new", graft(builder, builder.use("capcv")), fail),
                 builder.let(
-                    "lay", builder.record(*[entry(f, builder.use("lay_" + f)) for f in ["raw", "store", "destroy"]])
+                    "lay",
+                    builder.record(
+                        *[
+                            entry(field_name, builder.use("lay_" + field_name))
+                            for field_name in ["raw", "store", "destroy"]
+                        ]
+                    ),
                 ),
             ],
         )
@@ -477,8 +496,8 @@ def _new(builder, x):
     parts.append(tm.fail_gathered(builder, "__nc", tm.fail_return(builder)))
     parts += _callable_bind(builder)
     parts += [
-        builder.let("lay_" + f, builder.field(builder.field(builder.use("lay_o"), "value"), f))
-        for f in ["raw", "store", "destroy"]
+        builder.let("lay_" + field_name, builder.field(builder.field(builder.use("lay_o"), "value"), field_name))
+        for field_name in ["raw", "store", "destroy"]
     ]
     parts += _layout_rest(builder)
     parts.append(tm.part_value(builder, "bodycv"))
@@ -497,7 +516,7 @@ def _new(builder, x):
             ),
         )
     )
-    parts.append(builder.let("destroy", _destroy_dep(builder, "closure_destroy", builder.use("destroy_body"))))
+    parts.append(builder.let("destroy", _destroy_dependency(builder, "closure_destroy", builder.use("destroy_body"))))
     parts.append(
         builder.let(
             "__cd",
@@ -527,11 +546,13 @@ def _new(builder, x):
         )
     )
     parts.append(
-        tm.const_result(builder, ("make", _ctor_out(builder, "make", builder.use("__cd"), builder.use("destroy"))))
+        tm.const_result(
+            builder, ("make", _owning_constructor(builder, "make", builder.use("__cd"), builder.use("destroy")))
+        )
     )
     const_function(
         builder,
-        x,
+        statements,
         "new_b",
         "closure.new",
         body(builder, *parts),
@@ -543,7 +564,7 @@ def _new(builder, x):
     )
 
 
-def _of(builder, x):
+def _of(builder, statements):
     """`closure.of`: a vtable over the plain function (checked against the callable's signature) and a no-op
     destroy; `make(())` yields the value."""
     parts = []
@@ -648,10 +669,12 @@ def _of(builder, x):
             ),
         )
     )
-    parts.append(tm.const_result(builder, ("make", _ctor_out(builder, "of", builder.use("fnt"), builder.use("__dd")))))
+    parts.append(
+        tm.const_result(builder, ("make", _owning_constructor(builder, "of", builder.use("fnt"), builder.use("__dd"))))
+    )
     const_function(
         builder,
-        x,
+        statements,
         "of_b",
         "closure.of",
         body(builder, *parts),
@@ -660,7 +683,7 @@ def _of(builder, x):
     )
 
 
-def _callback_of(builder, x):
+def _callback_of(builder, statements):
     """`closure.callback_of`: the owned callable temporary taken by move (its pair), as the owned
     callback over the triple of the reference to its `call` function (its vtable's first entry, a retag of the
     function pointer to the pointer to the call's function type), its object pointer and the reference to its destroy
@@ -776,7 +799,7 @@ def _callback_of(builder, x):
     )
 
     def cast(name, value, to):
-        return convert(builder, lower_times(builder, builder.field(builder.use("lib"), name), BODY_MOD), value, to)
+        return convert(builder, lower_times(builder, builder.field(builder.use("lib"), name), BODY_MODULE), value, to)
 
     # the owned callback: its destroy calls the closure's destroy on the object
     parts.append(
@@ -829,7 +852,7 @@ def _callback_of(builder, x):
                                         builder,
                                         builder.use("__o"),
                                         lower_times(
-                                            builder, builder.field(builder.use("destructor"), "forget_key"), BODY_MOD
+                                            builder, builder.field(builder.use("destructor"), "forget_key"), BODY_MODULE
                                         ),
                                     ),
                                     builder.lower(builder.use("pt")),
@@ -871,18 +894,18 @@ def _callback_of(builder, x):
             )
         )
     )
-    const_function(builder, x, "callback_of_b", "closure.callback_of", body(builder, *parts))
+    const_function(builder, statements, "callback_of_b", "closure.callback_of", body(builder, *parts))
 
 
 def module(builder):
-    tg = tm.TargetLlvm()
-    x = []
-    record.module_lets(builder, x, tg)
-    x.append(builder.let("iface", builder.import_local("iface", iface.FILE)))
-    x.append(builder.let("record", builder.import_local("record", record.FILE)))
-    x.append(builder.let("handle_m", builder.field(builder.use("record"), "handle_m")))
-    x.append(builder.let("pvt", iface.vtable_ptr_t(builder)))
-    x.append(
+    target = tm.TargetLlvm()
+    statements = []
+    record.module_lets(builder, statements, target)
+    statements.append(builder.let("iface", builder.import_local("iface", iface.FILE)))
+    statements.append(builder.let("record", builder.import_local("record", record.FILE)))
+    statements.append(builder.let("handle_m", builder.field(builder.use("record"), "handle_m")))
+    statements.append(builder.let("pvt", iface.vtable_pointer_type(builder)))
+    statements.append(
         builder.let(
             "pt",
             builder.call(
@@ -890,13 +913,17 @@ def module(builder):
             ),
         )
     )
-    _cctor(builder, x, tg)
-    _callable(builder, x)
-    _new(builder, x)
-    _of(builder, x)
-    _callback_of(builder, x)
-    x.append(builder.finish(builder.use("d")))
+    _closure_constructors(builder, statements, target)
+    _callable(builder, statements)
+    _new(builder, statements)
+    _of(builder, statements)
+    _callback_of(builder, statements)
+    statements.append(builder.finish(builder.use("d")))
     names = ["callable", "new", "of", "callback_of"]
-    x.append(builder.return_(builder.record(*[entry(n, builder.field(builder.use(n + "_b"), "func")) for n in names])))
+    statements.append(
+        builder.return_(
+            builder.record(*[entry(name, builder.field(builder.use(name + "_b"), "func")) for name in names])
+        )
+    )
 
-    return x
+    return statements

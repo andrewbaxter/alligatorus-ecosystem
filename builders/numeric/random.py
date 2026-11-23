@@ -14,24 +14,28 @@ INCREMENT = 1013904223
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
-    v = builder.use
-    k.dep(
-        x,
+    kit = Kit(builder)
+    top = []
+    kit.bind(top)
+    use = builder.use
+    kit.dep(
+        top,
         "r_next",
         ["state"],
         ["t_i32"],
         "t_i32",
-        k.ret(k.add(k.mul(v("state"), builder.number(MULTIPLIER)), builder.number(INCREMENT))),
+        kit.ret(kit.add(kit.mul(use("state"), builder.number(MULTIPLIER)), builder.number(INCREMENT))),
     )
-    k.dep(
-        x,
+    kit.dep(
+        top,
         "r_unit",
         ["state"],
         ["t_i32"],
         "t_f64",
-        k.ret(k.div(k.m(k.ushr(v("state"), builder.number(8)), "to_float", k.lo("t_f64")), builder.number(16777216))),
+        kit.ret(
+            kit.div(
+                kit.m(kit.ushr(use("state"), builder.number(8)), "to_float", kit.lo("t_f64")), builder.number(16777216)
+            )
+        ),
     )
-    return x + [builder.return_(builder.record(*[entry(n, v(n)) for n in EXPORTS]))]
+    return top + [builder.return_(builder.record(*[entry(name, use(name)) for name in EXPORTS]))]

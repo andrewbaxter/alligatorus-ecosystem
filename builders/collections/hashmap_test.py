@@ -22,8 +22,8 @@ def module(builder):
     app.sibling("map")
     app.sibling("set")
     top = app.top
-    lo = app.lo
-    lib = builder.use(app.lib)
+    lower_use = app.lo
+    library = builder.use(app.lib)
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
@@ -34,14 +34,16 @@ def module(builder):
         )
     )
     top.append(builder.let("iset", builder.call(builder.field(builder.use("set"), "type"), builder.use("t_i32"))))
-    for tname in ["imap", "iset"]:
-        for f in ["type", "new"]:
-            top.append(builder.let(tname + "_" + f, builder.field(builder.use(tname), f)))
+    for type_name in ["imap", "iset"]:
+        for member in ["type", "new"]:
+            top.append(builder.let(type_name + "_" + member, builder.field(builder.use(type_name), member)))
 
     def cell():
         return tm.pointer_at(
             builder,
-            tm.convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+            tm.convert(
+                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+            ),
             builder.number(0),
         )
 
@@ -50,7 +52,7 @@ def module(builder):
     top.append(
         typed_func_dep(
             builder,
-            lib,
+            library,
             "destroy",
             ["p"],
             ["t_pv"],
@@ -65,13 +67,13 @@ def module(builder):
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
                     builder.entry("under", builder.use("t_pv")),
-                    builder.entry("destroy", builder.stage(builder.call(lo("destroy"), builder.use("self")))),
+                    builder.entry("destroy", builder.stage(builder.call(lower_use("destroy"), builder.use("self")))),
                 ),
             ),
         )
     )
-    for f in ["type", "ref", "own"]:
-        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    for member in ["type", "ref", "own"]:
+        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
     # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
     top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(builder.let("blk_ref_raw", tm.sys_unchecked(builder, builder.use("lt"), builder.use("blk_ref"))))
@@ -84,26 +86,29 @@ def module(builder):
             ),
         )
     )
-    for tname in ["oset", "omap"]:
-        top.append(builder.let(tname + "_new", builder.field(builder.use(tname), "new")))
+    for type_name in ["oset", "omap"]:
+        top.append(builder.let(type_name + "_new", builder.field(builder.use(type_name), "new")))
 
-    def method(v, name, *args):
-        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(binding, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(binding), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
-    def own(ptr):
-        return adopt_block(builder, lo, builder.use(ptr))
+    def own(pointer):
+        return adopt_block(builder, lower_use, builder.use(pointer))
 
-    def ref(ptr):
-        return builder.module_builder.as_(builder.use(ptr), lo("blk_ref_raw"))
+    def ref(pointer):
+        return builder.module_builder.as_(builder.use(pointer), lower_use("blk_ref_raw"))
 
-    def got(m, key):
-        return opt_ptr_value(builder, lo, method(m, "get", key))
+    def got(map_binding, key):
+        return opt_ptr_value(builder, lower_use, method(map_binding, "get", key))
 
     owned = [
         builder.module_builder.set(cell(), builder.number(0)),
-        builder.let("p1", malloc_block(builder, lo)),
-        builder.let("p2", malloc_block(builder, lo)),
-        builder.let("os", builder.call(lo("oset_new"), builder.tuple())),
+        builder.let("p1", malloc_block(builder, lower_use)),
+        builder.let("p2", malloc_block(builder, lower_use)),
+        builder.let("os", builder.call(lower_use("oset_new"), builder.tuple())),
         # the set: two blocks moved in, looked up by address, one removed (destroyed), the rest cleared (destroyed)
         builder.sequence(
             builder.let("b1", own("p1")),
@@ -126,7 +131,7 @@ def module(builder):
         check(builder.equal(cell(), builder.number(3))),
         check(builder.equal(builder.field(builder.use("os"), "len"), builder.number(0))),
         # the map: a key put twice keeps the stored key, drops the one passed and takes the new value
-        builder.let("om", builder.call(lo("omap_new"), builder.tuple())),
+        builder.let("om", builder.call(lower_use("omap_new"), builder.tuple())),
         builder.sequence(
             builder.let("b3", own("p1")),
             builder.let("b3b", own("p1")),
@@ -145,14 +150,14 @@ def module(builder):
         check(builder.equal(got("om", ref("p2")), builder.number(-1))),
         method("om", "clear", builder.tuple()),
         check(builder.equal(cell(), builder.number(6))),
-        builder.call(builder.field(lo("c"), "free"), builder.use("p1")),
-        builder.call(builder.field(lo("c"), "free"), builder.use("p2")),
+        builder.call(builder.field(lower_use("c"), "free"), builder.use("p1")),
+        builder.call(builder.field(lower_use("c"), "free"), builder.use("p2")),
     ]
 
     return app.finish(
         [
             builder.sequence(
-                builder.let("mp", builder.call(lo("imap_new"), builder.tuple())),
+                builder.let("mp", builder.call(lower_use("imap_new"), builder.tuple())),
                 app.counted_loop(
                     "fill",
                     COUNT,
@@ -193,7 +198,7 @@ def module(builder):
                 method("mp", "clear", builder.tuple()),
                 check(builder.equal(builder.field(builder.use("mp"), "len"), builder.number(0))),
                 check(builder.not_(method("mp", "has", builder.number(7)))),
-                builder.let("st", builder.call(lo("iset_new"), builder.tuple())),
+                builder.let("st", builder.call(lower_use("iset_new"), builder.tuple())),
                 app.counted_loop("fills", 50, method("st", "add", builder.use("i"))),
                 check(builder.equal(builder.field(builder.use("st"), "len"), builder.number(50))),
                 check(method("st", "has", builder.number(25))),

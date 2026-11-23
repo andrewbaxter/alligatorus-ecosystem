@@ -20,16 +20,16 @@ FILE = "elem-view.atz"
 
 
 def module(builder):
-    x = []
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    bind_value_aspects(builder, x)
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    tm.element_view(builder, x)
-    function_definition(builder, x, "elem_view", "of", eval_type(builder), eval_type(builder))
+    statements = []
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, statements)
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    tm.element_view(builder, statements)
+    function_definition(builder, statements, "elem_view", "of", eval_type(builder), eval_type(builder))
     function_implementation(
         builder,
-        x,
+        statements,
         "of",
         body(
             builder,
@@ -40,8 +40,8 @@ def module(builder):
             ),
         ),
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(
         builder.return_(
             builder.record(
                 entry("of", builder.use("of")),
@@ -50,4 +50,4 @@ def module(builder):
             )
         )
     )
-    return x
+    return statements

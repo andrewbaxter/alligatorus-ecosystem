@@ -10,40 +10,42 @@ STEPS = 3
 
 
 def module(builder):
-    k = Kit(builder)
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    k.text(top, "nl", "\n")
-    k.text(top, "ok_s", "ok")
-    k.text(top, "bad_s", "bad")
-    v = builder.use
+    kit.bind(top)
+    kit.text(top, "nl", "\n")
+    kit.text(top, "ok_s", "ok")
+    kit.text(top, "bad_s", "bad")
+    use = builder.use
 
-    def line(s):
-        return text_test_llvm.line(builder, k, s)
+    def line(text):
+        return text_test_llvm.line(builder, kit, text)
 
-    def sconst(name):
-        return text_test_llvm.sconst(builder, k, name)
+    def string_constant(name):
+        return text_test_llvm.string_constant(builder, kit, name)
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(number):
+        return kit.num(number, "t_i32")
 
     body = [
-        builder.let("out", k.call("bytes_new", builder.tuple())),
+        builder.let("out", kit.call("bytes_new", builder.tuple())),
         builder.let("state", i32(SEED)),
         builder.let("good", i32(1)),
     ]
     for _ in range(STEPS):
-        body.append(builder.module_builder.set(v("state"), k.lib("random", "r_next", v("state"))))
+        body.append(builder.module_builder.set(use("state"), kit.lib("random", "r_next", use("state"))))
         body.append(
-            line(k.lib("text", "int_text", builder.module_builder.as_(v("out"), k.lo("bytes_mut")), v("state")))
+            line(kit.lib("text", "int_text", builder.module_builder.as_(use("out"), kit.lo("bytes_mut")), use("state")))
         )
-        body.append(builder.let("u", k.lib("random", "r_unit", v("state"))))
+        body.append(builder.let("u", kit.lib("random", "r_unit", use("state"))))
         body.append(
-            k.if_(
-                k.or_(k.lt(v("u"), builder.number(0.0)), k.ge(v("u"), builder.number(1.0))),
-                builder.module_builder.set(v("good"), i32(0)),
+            kit.if_(
+                kit.or_(kit.lt(use("u"), builder.number(0.0)), kit.ge(use("u"), builder.number(1.0))),
+                builder.module_builder.set(use("good"), i32(0)),
             )
         )
-    body.append(line(k.if_else(k.ne(v("good"), builder.number(0)), sconst("ok_s"), sconst("bad_s"))))
+    body.append(
+        line(kit.if_else(kit.ne(use("good"), builder.number(0)), string_constant("ok_s"), string_constant("bad_s")))
+    )
     imports = [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("random", random.FILE, [])]
-    return text_test_llvm.app_main(builder, k, top, imports, body)
+    return text_test_llvm.app_main(builder, kit, top, imports, body)

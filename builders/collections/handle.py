@@ -76,7 +76,7 @@ KINDS = list(CONVERSIONS)
 # What a handle type carries: its identity and its representation.
 FIELDS = [("id", unique_type), ("under", eval_type)]
 # A conversion function carries its name and the types it converts from and to.
-FN_FIELDS = [("name", string_type), ("from", eval_type), ("to", eval_type)]
+FUNCTION_FIELDS = [("name", string_type), ("from", eval_type), ("to", eval_type)]
 
 
 def _delegated(builder, key):
@@ -85,31 +85,33 @@ def _delegated(builder, key):
     literal convert and what `wrap`/`trunc` read)."""
     ids = [builder.lower(builder.field(builder.use("lib"), "type_id"))]
     ids += [
-        builder.lower(builder.field(builder.use("values"), n))
-        for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
+        builder.lower(builder.field(builder.use("values"), aspect_name))
+        for aspect_name in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
     ]
-    ids += [aspect_id(builder, n) for n in ["initial_bind", "bind", "reference"]]
+    ids += [aspect_id(builder, aspect_name) for aspect_name in ["initial_bind", "bind", "reference"]]
     test = builder.equal(key, ids[0])
-    for i in ids[1:]:
-        test = or_bool(builder, test, builder.equal(key, i))
+    for identifier in ids[1:]:
+        test = or_bool(builder, test, builder.equal(key, identifier))
     return test
 
 
-def _fn(builder, x):
+def _conversion_function(builder, statements):
     """`hf{name, from, to}`: `of` and `raw`, the callables converting a value of `from` to one of `to` (the under
     value to the handle, or back)."""
-    fields = [entry(f, ft(builder)) for f, ft in FN_FIELDS]
-    define_empty_binding(builder, x, "hebinding", "handle conversion binding")
-    define_interface(builder, x, "hf_m", *fields)
-    define_object(builder, x, "hf", "handle conversion", builder.record(*fields))
-    x.append(
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in FUNCTION_FIELDS]
+    define_empty_binding(builder, statements, "hebinding", "handle conversion binding")
+    define_interface(builder, statements, "hf_m", *fields)
+    define_object(builder, statements, "hf", "handle conversion", builder.record(*fields))
+    statements.append(
         builder.implement_interface(
-            builder.use("hf"), object_type(builder, "hf_m"), *[entry(f, inner_field(builder, f)) for f, _ in FN_FIELDS]
+            builder.use("hf"),
+            object_type(builder, "hf_m"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in FUNCTION_FIELDS]
         )
     )
     self_type(
         builder,
-        x,
+        statements,
         "hf",
         builder.concatenate(
             builder.string("handle."),
@@ -148,7 +150,7 @@ def _fn(builder, x):
             ),
         ),
     )
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("hf"),
             builder.module_builder.eval_aspect_bind(),
@@ -190,7 +192,7 @@ def _fn(builder, x):
             ),
         ]
 
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("hf"),
             builder.eval_builtin("aspect_function"),
@@ -200,20 +202,22 @@ def _fn(builder, x):
     )
 
 
-def _objs(builder, x):
-    _fn(builder, x)
-    fields = [entry(f, ft(builder)) for f, ft in FIELDS]
-    define_interface(builder, x, "ht_m", *fields)
-    define_object(builder, x, "ht", "handle type", builder.record(*fields))
-    x.append(
+def _objects(builder, statements):
+    _conversion_function(builder, statements)
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in FIELDS]
+    define_interface(builder, statements, "ht_m", *fields)
+    define_object(builder, statements, "ht", "handle type", builder.record(*fields))
+    statements.append(
         builder.implement_interface(
-            builder.use("ht"), object_type(builder, "ht_m"), *[entry(f, inner_field(builder, f)) for f, _ in FIELDS]
+            builder.use("ht"),
+            object_type(builder, "ht_m"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in FIELDS]
         )
     )
     # ---- the type: the under type's storage aspects; only itself converts into it, it converts to nothing ----
     self_type(
         builder,
-        x,
+        statements,
         "ht",
         builder.concatenate(
             builder.string("handle("), type_description(builder, inner_field(builder, "under")), builder.string(")")
@@ -265,7 +269,7 @@ def _objs(builder, x):
     )
     # Assignment: the under's store of the value (only a handle of the type), viewed as the under. A delegated `set`
     # would convert the value to the under type itself, which a handle refuses.
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("ht"),
             builder.module_builder.eval_aspect_set(),
@@ -304,12 +308,12 @@ def _objs(builder, x):
         )
     )
     # `==` and `!=`: only another handle of the type compares (the under's comparison of the two under values).
-    for op_ in ["eq", "ne"]:
+    for operator_name in ["eq", "ne"]:
         operator(
             builder,
-            x,
+            statements,
             "ht",
-            op_,
+            operator_name,
             as_eresult(
                 builder,
                 builder.sequence(
@@ -327,13 +331,13 @@ def _objs(builder, x):
                             builder,
                             interface_call(
                                 builder,
-                                operator_interface(builder, op_),
-                                op_,
+                                operator_interface(builder, operator_name),
+                                operator_name,
                                 aspect_of_type(
                                     builder,
                                     xx(builder),
                                     inner_field(builder, "under"),
-                                    operator_interface(builder, op_),
+                                    operator_interface(builder, operator_name),
                                 ),
                                 builder.record(
                                     entry("xx", xx(builder)),
@@ -371,13 +375,13 @@ def _setup(builder):
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x)
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    _objs(builder, x)
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements)
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    _objects(builder, statements)
     parts = [
         builder.let("argv", argument(builder, "argument")),
         builder.if_only(
@@ -391,19 +395,19 @@ def module(builder):
         builder.let("ht_t", builder.module_builder.as_(builder.use("ht_i"), builder.module_builder.eval_type())),
         *[
             builder.let(
-                k_ + "_i",
+                kind + "_i",
                 construct(
                     builder,
                     "hf",
-                    entry("name", builder.string(k_)),
+                    entry("name", builder.string(kind)),
                     entry("from", builder.use(from_)),
                     entry("to", builder.use(to)),
                 ),
             )
-            for k_, (from_, to) in CONVERSIONS.items()
+            for kind, (from_, to) in CONVERSIONS.items()
         ],
         # The conversions' lowering wrappers, made here (host code) and lowered into the result.
-        *[builder.let(k_ + "_w", lower_wrapper(builder, builder.use(k_ + "_i"))) for k_ in KINDS],
+        *[builder.let(kind + "_w", lower_wrapper(builder, builder.use(kind + "_i"))) for kind in KINDS],
         builder.return_(
             builder.eresult_ok(
                 builder.module_builder.types_code_value(),
@@ -415,14 +419,14 @@ def module(builder):
     ]
     const_function(
         builder,
-        x,
+        statements,
         "handle_b",
         "handle.type",
         body(builder, *parts),
-        result=("rec", [("type", "type")] + [(k, "wrapper") for k in KINDS]),
+        result=("rec", [("type", "type")] + [(kind, "wrapper") for kind in KINDS]),
         arg="type",
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("type", builder.field(builder.use("handle_b"), "func")))))
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.return_(builder.record(entry("type", builder.field(builder.use("handle_b"), "func")))))
 
-    return x
+    return statements

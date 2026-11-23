@@ -117,11 +117,11 @@ BASE = BASE_TYPES + ["drops", "floor", "slots", "spool"]
 SOME = 0
 
 
-def _spool_t(builder):
+def _spool_type(builder):
     return builder.call(builder.module_builder.types_option(), builder.list_type(tm.int_type(builder)))
 
 
-def _split(builder, cv):
+def _split(builder, code_value):
     """The parts of the element value `cv` and the code reading them (`{code, leaves}`): the storage holding it whole
     (the target's `union_store`; a constructor errors out with its errors); a unit element has none, its code
     `cv`'s."""
@@ -132,14 +132,15 @@ def _split(builder, cv):
         entry(
             "none",
             builder.record(
-                entry("code", code_value_code(builder, cv)), entry("leaves", builder.list_new(code_value_type(builder)))
+                entry("code", code_value_code(builder, code_value)),
+                entry("leaves", builder.list_new(code_value_type(builder))),
             ),
         ),
-        entry("some", _stored(builder, cv)),
+        entry("some", _stored(builder, code_value)),
     )
 
 
-def _stored(builder, cv):
+def _stored(builder, code_value):
     return builder.module_builder.labeled(
         "__ss",
         builder.sequence(
@@ -150,7 +151,7 @@ def _stored(builder, cv):
                     tagged.storage_store(
                         builder,
                         builder.call_method(inner_field(builder, "slots"), "get", builder.int_of(0)),
-                        builder.option_some(code_value_type(builder), cv),
+                        builder.option_some(code_value_type(builder), code_value),
                     ),
                 ),
             ),
@@ -221,8 +222,8 @@ def _pair_value(builder, tag_cell, leaves, code):
     ]
 
 
-def _tag_cell(builder, n):
-    return builder.stage(builder.module_builder.as_(builder.number(n), builder.lower(inner_field(builder, "i32"))))
+def _tag_cell(builder, tag):
+    return builder.stage(builder.module_builder.as_(builder.number(tag), builder.lower(inner_field(builder, "i32"))))
 
 
 def _codes(builder, *codes):
@@ -230,9 +231,9 @@ def _codes(builder, *codes):
     return unwrap_method(builder, code_sequence(builder, *codes), builder.module_builder.types_code_value())
 
 
-def _as_pair(builder, cv):
+def _as_pair(builder, code_value):
     """The option value `cv` viewed as its tuple."""
-    return retag_values(builder, cv, inner_field(builder, "pt"))
+    return retag_values(builder, code_value, inner_field(builder, "pt"))
 
 
 def _variant(builder, key, type_):
@@ -267,28 +268,30 @@ def _setup(builder):
                 entry("type", builder.use("type")),
                 entry("ref", builder.use("ref")),
                 entry("mut", builder.use("mut")),
-                *[entry(k, builder.use(k)) for k in KINDS],
-                *[entry(k + "_t", builder.use(k + "_t")) for k in KINDS],
+                *[entry(constructor_kind, builder.use(constructor_kind)) for constructor_kind in KINDS],
+                *[entry(constructor_kind + "_t", builder.use(constructor_kind + "_t")) for constructor_kind in KINDS],
             )
         )
     )
     return builder.module_builder.sequence(out)
 
 
-def _tag_test(builder, tag_cv, ot, index, ret_t):
+def _tag_test(builder, tag_code_value, option_type, index, return_type):
     """The staged test of the tag code value `tag_cv` against the variant `index` (a host int: `some` is 0, `none`
     1): `some` holds when the tag is not zero."""
 
     def staged(expr):
-        return unwrap_method(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), ret_t)
+        return unwrap_method(
+            builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), return_type
+        )
 
     zero = builder.module_builder.as_(
-        builder.number(0), builder.lower(aspect_call(builder, xx(builder), ot, "ot_m", "i32"))
+        builder.number(0), builder.lower(aspect_call(builder, xx(builder), option_type, "ot_m", "i32"))
     )
     return builder.if_else(
         builder.equal(index, builder.int_of(SOME)),
-        staged(builder.not_(builder.equal(graft(builder, tag_cv), zero))),
-        staged(builder.equal(graft(builder, tag_cv), zero)),
+        staged(builder.not_(builder.equal(graft(builder, tag_code_value), zero))),
+        staged(builder.equal(graft(builder, tag_code_value), zero)),
     )
 
 
@@ -302,7 +305,7 @@ def _field(builder, read, field):
             builder.module_builder.as_(builder.string("none"), builder.module_builder.types_constkey()),
         ),
         "pooled": lambda: builder.list_new(
-            _spool_t(builder), read("spool"), builder.option_none(builder.list_type(tm.int_type(builder)))
+            _spool_type(builder), read("spool"), builder.option_none(builder.list_type(tm.int_type(builder)))
         ),
         "drops": lambda: builder.list_new(
             bool_type(builder), read("drops"), builder.module_builder.as_(builder.boolean(False), bool_type(builder))
@@ -319,16 +322,18 @@ def _shape():
     storage."""
     return tagged.Shape(
         "ot",
-        lambda builder, ot, field: _field(builder, lambda f: aspect_call(builder, xx(builder), ot, "ot_m", f), field),
-        lambda builder, ot, field: _field(
+        lambda builder, option_type, field: _field(
+            builder, lambda field_name: aspect_call(builder, xx(builder), option_type, "ot_m", field_name), field
+        ),
+        lambda builder, option_type, field: _field(
             builder,
-            lambda f: tm.lowered_interface_call_no_argument(
+            lambda field_name: tm.lowered_interface_call_no_argument(
                 builder,
                 "ot_m",
-                f,
+                field_name,
                 builder.call(
                     builder.module_builder.must_reinterpret(),
-                    builder.tuple(ot, builder.lower(object_type(builder, "ot"))),
+                    builder.tuple(option_type, builder.lower(object_type(builder, "ot"))),
                 ),
             ),
             field,
@@ -338,30 +343,30 @@ def _shape():
     )
 
 
-def _objs(builder, x):
-    sh = _shape()
-    base_fields = [entry(f, eval_type(builder)) for f in BASE_TYPES] + [
+def _objects(builder, statements):
+    shape = _shape()
+    base_fields = [entry(field_name, eval_type(builder)) for field_name in BASE_TYPES] + [
         entry("drops", bool_type(builder)),
         entry("floor", builder.field(builder.use("destructor"), "floor_t")),
         entry("slots", builder.list_type(eval_type(builder))),
-        entry("spool", _spool_t(builder)),
+        entry("spool", _spool_type(builder)),
     ]
-    define_interface(builder, x, "ot_m", *base_fields)
-    define_object(builder, x, "ot", "option type", builder.record(*base_fields))
-    tagged.bound(builder, sh, x)
+    define_interface(builder, statements, "ot_m", *base_fields)
+    define_object(builder, statements, "ot", "option type", builder.record(*base_fields))
+    tagged.bound(builder, shape, statements)
     no = no_cast_to(builder)
 
     # ---- the constructors `some(v)`, `none(())`, `of((tag, v))`: constant callables that modules bind and export,
     # one object type each (`oc_some`, `oc_none`, `oc_of`) over the option's types and its result type `rt` ----
-    define_empty_binding(builder, x, "oebinding", "option constructor binding")
+    define_empty_binding(builder, statements, "oebinding", "option constructor binding")
 
-    def ctor(kind, stmts):
+    def constructor(kind, call_statements):
         """The constructor `kind`'s object type: the option's types and `rt`; its call runs `stmts`."""
-        obj = "oc_" + kind
+        object_name = "oc_" + kind
         callable_type(
             builder,
-            x,
-            obj,
+            statements,
+            object_name,
             builder.concatenate(
                 builder.string("option." + kind + "("),
                 type_description(builder, inner_field(builder, "elem")),
@@ -372,14 +377,14 @@ def _objs(builder, x):
                 builder,
                 xx(builder),
                 inner_field(builder, "elem"),
-                aspect_call(builder, xx(builder), other, obj + "_m", "elem"),
+                aspect_call(builder, xx(builder), other, object_name + "_m", "elem"),
             ),
             "oebinding",
-            stmts,
+            call_statements,
         )
 
     # some(v): the tag 1 and the element's leaves
-    ctor(
+    constructor(
         "some",
         [
             builder.let(
@@ -395,7 +400,7 @@ def _objs(builder, x):
             *tm.taken_whole(
                 builder,
                 builder.use("c"),
-                lambda errs: tm.return_method(builder, builder.eresult_errors(tm.code_value_type(builder), errs)),
+                lambda errors: tm.return_method(builder, builder.eresult_errors(tm.code_value_type(builder), errors)),
             ),
             builder.let("spl", _split(builder, builder.use("c"))),
             *_pair_value(
@@ -407,7 +412,7 @@ def _objs(builder, x):
         ],
     )
     # none(()): the tag 0 and every slot's zero
-    ctor(
+    constructor(
         "none",
         [
             builder.let("zs", builder.list_new(code_value_type(builder))),
@@ -449,7 +454,7 @@ def _objs(builder, x):
         ],
     )
     # of((tag, v)): the tag as given (its code first) and the element's leaves
-    ctor(
+    constructor(
         "of",
         [
             *tuple_elements_any(
@@ -492,7 +497,7 @@ def _objs(builder, x):
             *tm.taken_whole(
                 builder,
                 builder.use("ov"),
-                lambda errs: tm.return_method(builder, builder.eresult_errors(tm.code_value_type(builder), errs)),
+                lambda errors: tm.return_method(builder, builder.eresult_errors(tm.code_value_type(builder), errors)),
             ),
             builder.let("spl", _split(builder, builder.use("ov"))),
             *_pair_value(
@@ -514,25 +519,27 @@ def _objs(builder, x):
     )
 
     # ---- the option type: the pair tuple's aspects, except that it has no components and matches as a union ----
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("ot"), object_type(builder, "ot_m"), *[entry(f, inner_field(builder, f)) for f in BASE]
+            builder.use("ot"),
+            object_type(builder, "ot_m"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name in BASE],
         )
     )
-    levels_impl(builder, x, "ot")
-    x.append(
+    levels_impl(builder, statements, "ot")
+    statements.append(
         builder.implement_interface(
             builder.use("ot"),
             builder.field(builder.use("destructor"), "owner_m"),
             entry("under", inner_field(builder, "pt")),
         )
     )
-    tagged.bound_type(builder, sh, x)
-    tagged.elem_impl(builder, sh, x)
-    tagged.raw_set_impl(builder, sh, x)
+    tagged.bound_type(builder, shape, statements)
+    tagged.element_implementation(builder, shape, statements)
+    tagged.raw_set_implementation(builder, shape, statements)
     self_type(
         builder,
-        x,
+        statements,
         "ot",
         builder.concatenate(
             builder.string("option("), type_description(builder, inner_field(builder, "elem")), builder.string(")")
@@ -588,14 +595,14 @@ def _objs(builder, x):
                 ),
                 *[
                     (
-                        builder.equal(argument(builder, "key"), aspect_id(builder, k)),
+                        builder.equal(argument(builder, "key"), aspect_id(builder, constructor_kind)),
                         builder.if_else(
                             inner_field(builder, "drops"),
                             builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                             type_aspect(builder, xx(builder), inner_field(builder, "pt"), argument(builder, "key")),
                         ),
                     )
-                    for k in ["bind", "initial_bind", "set"]
+                    for constructor_kind in ["bind", "initial_bind", "set"]
                 ],
             ],
             type_aspect(builder, xx(builder), inner_field(builder, "pt"), argument(builder, "key")),
@@ -655,7 +662,7 @@ def _objs(builder, x):
         ),
     )
     # `match` reads the pair: variant `some` holds when the tag is not zero; the `none` payload is the unit.
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("ot"),
             builder.eval_builtin("aspect_union"),
@@ -706,7 +713,7 @@ def _objs(builder, x):
                             code_value_type(builder),
                             tagged.payload_of(
                                 builder,
-                                sh,
+                                shape,
                                 outer(builder),
                                 builder.use("pair"),
                                 argument(builder, "variant_index"),
@@ -720,7 +727,7 @@ def _objs(builder, x):
     )
 
 
-def _type_parts(builder, fail, ret_inner):
+def _type_parts(builder, fail, inner_return_type):
     """Host statements over `elem` (a constant element type) binding the option's types and constructors: `rt`
     (`type`), `oref`, `omut` (the borrow types), `view_t` (the view) and `<kind>_i`; `fail` (a `Fail`) leaves with the
     errors.
@@ -729,7 +736,7 @@ def _type_parts(builder, fail, ret_inner):
     each = fail_collect(builder, "__tc", builder.sequence())
     return [
         refuse_borrow_part(builder, "option.type", builder.string("the element type"), builder.use("elem"), fail),
-        builder.let("floor", floor_join(builder, floor_none(builder), builder.use("elem"), ret_inner)),
+        builder.let("floor", floor_join(builder, floor_none(builder), builder.use("elem"), inner_return_type)),
         # An element that drops makes the option drop (when some): the option's binding tracks it (`tagged.py`).
         builder.let("drops", has_aspect_type(builder, xx(builder), builder.use("elem"), drop_aspect(builder))),
         gather_let(builder, "__tc"),
@@ -769,7 +776,9 @@ def _type_parts(builder, fail, ret_inner):
         builder.let(
             "pt", builder.call(builder.lower(builder.field(builder.use("lib"), "h_tuple")), builder.use("ptypes"))
         ),
-        builder.let("ot_i", construct(builder, "ot", *[entry(f, builder.use(f)) for f in BASE])),
+        builder.let(
+            "ot_i", construct(builder, "ot", *[entry(field_name, builder.use(field_name)) for field_name in BASE])
+        ),
         builder.let("view_t", builder.module_builder.as_(builder.use("ot_i"), builder.module_builder.eval_type())),
         # The option is its own type: what it holds is owned through its binding (`tagged.py`).
         builder.let(
@@ -778,9 +787,9 @@ def _type_parts(builder, fail, ret_inner):
                 entry("type", builder.use("view_t")),
                 *[
                     entry(
-                        kname,
+                        borrow_kind,
                         builder.call(
-                            builder.lower(builder.field(builder.use("destructor"), kname)),
+                            builder.lower(builder.field(builder.use("destructor"), borrow_kind)),
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
@@ -788,7 +797,7 @@ def _type_parts(builder, fail, ret_inner):
                             ),
                         ),
                     )
-                    for kname in ["ref", "mut"]
+                    for borrow_kind in ["ref", "mut"]
                 ],
             ),
         ),
@@ -799,7 +808,10 @@ def _type_parts(builder, fail, ret_inner):
             builder.let(
                 kind + "_i",
                 construct(
-                    builder, "oc_" + kind, *[entry(f, builder.use(f)) for f in BASE], entry("rt", builder.use("rt"))
+                    builder,
+                    "oc_" + kind,
+                    *[entry(field_name, builder.use(field_name)) for field_name in BASE],
+                    entry("rt", builder.use("rt")),
                 ),
             )
             for kind in KINDS
@@ -827,7 +839,7 @@ def _storage_spool(builder):
     )
 
 
-def _types_t(builder):
+def _types_record_type(builder):
     """The record of types `option.types` yields."""
     return builder.record(
         entry("type", eval_type(builder)),
@@ -839,27 +851,29 @@ def _types_t(builder):
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x)
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
-    bind_value_aspects(builder, x)
-    x.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
-    x.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements)
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(builder, statements)
+    statements.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
+    statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     # The borrow machinery (lifetimes.atz) under the names the shared builders use (borrows.py): a bound union whose
     # payloads drop is a root in its tracker and borrows as a borrow type over its tuple (tagged.py).
-    x.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
-    bind_exports(builder, x, builder.use("lifetimes"))
-    for n in ["ref", "mut"]:
-        x.append(builder.let("c_" + n, builder.field(builder.use("lifetimes"), n)))
-    x.append(builder.let("oref_m", builder.record(entry("type", builder.field(builder.use("destructor"), "oref_m")))))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    x.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
-    x.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
-    x.append(builder.let("void", builder.field(builder.use("lib"), "void")))
-    _objs(builder, x)
+    statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
+    bind_exports(builder, statements, builder.use("lifetimes"))
+    for borrow_kind in ["ref", "mut"]:
+        statements.append(builder.let("c_" + borrow_kind, builder.field(builder.use("lifetimes"), borrow_kind)))
+    statements.append(
+        builder.let("oref_m", builder.record(entry("type", builder.field(builder.use("destructor"), "oref_m"))))
+    )
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
+    statements.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
+    statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
+    _objects(builder, statements)
     parts = [
         builder.let("argv", argument(builder, "argument")),
         builder.if_only(
@@ -881,13 +895,13 @@ def module(builder):
     ]
     const_function(
         builder,
-        x,
+        statements,
         "option_b",
         "option.type",
         body(builder, *parts),
         result=owner_result(
-            *[(k, "wrapper") for k in KINDS],
-            *[(k + "_t", "type") for k in KINDS],
+            *[(constructor_kind, "wrapper") for constructor_kind in KINDS],
+            *[(constructor_kind + "_t", "type") for constructor_kind in KINDS],
         ),
         arg="type",
     )
@@ -895,25 +909,29 @@ def module(builder):
     # destructor.owned_of) yielding the same types as plain types: `{type, ref, mut, some_t, none_t, of_t}`.
     function_definition(
         builder,
-        x,
+        statements,
         "option",
         "c_types",
         builder.record(
             entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("elem", eval_type(builder))
         ),
-        _types_t(builder),
+        _types_record_type(builder),
     )
     function_fails(builder, "c_types")
     function_implementation(
         builder,
-        x,
+        statements,
         "c_types",
         body(
             builder,
             builder.let("elem", argument(builder, "elem")),
             *_type_parts(
                 builder,
-                Fail(lambda msg: fail_error(builder, loc(builder), msg), lambda errs: fail_errors(builder, errs), True),
+                Fail(
+                    lambda message: fail_error(builder, loc(builder), message),
+                    lambda errors: fail_errors(builder, errors),
+                    True,
+                ),
                 None,
             ),
             builder.return_(
@@ -934,15 +952,15 @@ def module(builder):
             ),
         ),
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(
         builder.return_(
             builder.record(
                 entry("type", builder.field(builder.use("option_b"), "func")),
                 entry("types", builder.use("c_types")),
-                entry("types_t", _types_t(builder)),
+                entry("types_t", _types_record_type(builder)),
             )
         )
     )
 
-    return x
+    return statements

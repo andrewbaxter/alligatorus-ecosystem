@@ -8,18 +8,18 @@ handle-test-err.atz (mode `err`) must fail to build: an integer literal cast to 
 from ..llvm.app import AppTest
 from ..root_mode import APP
 
-ERR = "err"
+ERROR = "err"
 
 
-def _checks(builder, lo, check, bump):
+def _checks(builder, lower_use, check, bump):
     """The checks over the handle type `sec` (lowered as `sec_t`, with `sec_of` and `sec_raw`) and `bump`, the
     function yielding the handle of the next integer."""
 
-    def of(n):
-        return builder.call(lo("sec_of"), builder.module_builder.as_(builder.number(n), lo("t_i32")))
+    def of(number):
+        return builder.call(lower_use("sec_of"), builder.module_builder.as_(builder.number(number), lower_use("t_i32")))
 
-    def raw(h):
-        return builder.call(lo("sec_raw"), h)
+    def raw(handle):
+        return builder.call(lower_use("sec_raw"), handle)
 
     return [
         builder.let("h", of(5)),
@@ -30,7 +30,7 @@ def _checks(builder, lo, check, bump):
         builder.module_builder.set(builder.use("h"), of(7)),
         check(builder.equal(raw(builder.use("h")), builder.number(7))),
         check(builder.equal(raw(builder.call(bump, builder.use("h"))), builder.number(8))),
-        builder.let("v", builder.call(lo("secs_new"), builder.tuple())),
+        builder.let("v", builder.call(lower_use("secs_new"), builder.tuple())),
         builder.call(builder.field(builder.use("v"), "push"), builder.use("h")),
         check(
             builder.equal(
@@ -40,17 +40,17 @@ def _checks(builder, lo, check, bump):
     ]
 
 
-def _bump_body(builder, lo):
+def _bump_body(builder, lower_use):
     """bump(h): the handle of the next integer."""
     return builder.call(
-        lo("sec_of"),
-        builder.module_builder.operator_add(builder.call(lo("sec_raw"), builder.use("h")), builder.number(1)),
+        lower_use("sec_of"),
+        builder.module_builder.operator_add(builder.call(lower_use("sec_raw"), builder.use("h")), builder.number(1)),
     )
 
 
-def _err_body(builder, lo):
+def _error_body(builder, lower_use):
     """An integer literal cast to the handle: a compile error."""
-    return builder.sequence(builder.let("h", builder.module_builder.as_(builder.number(5), lo("sec_t"))))
+    return builder.sequence(builder.let("h", builder.module_builder.as_(builder.number(5), lower_use("sec_t"))))
 
 
 def module(builder, mode=APP):
@@ -60,18 +60,18 @@ def module(builder, mode=APP):
         builder.let("sec", builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_i32")))
     )
     app.let("sec_t", builder.field(builder.use("sec"), "type"))
-    for n in ["of", "raw"]:
-        app.let("sec_" + n, builder.field(builder.use("sec"), n))
+    for name in ["of", "raw"]:
+        app.let("sec_" + name, builder.field(builder.use("sec"), name))
     app.fn_type("bump_fn_t", ["sec_t"], "sec_t")
     app.sibling("vec")
     check = app.lower()
     app.top.append(builder.let("secs", builder.call(builder.field(builder.use("vec"), "type"), builder.use("sec_t"))))
     app.top.append(builder.let("secs_new", builder.field(builder.use("secs"), "new")))
-    lo = app.lo
-    app.func("bump", ["h"], "bump_fn_t", _bump_body(builder, lo))
-    if mode == ERR:
+    lower_use = app.lo
+    app.func("bump", ["h"], "bump_fn_t", _bump_body(builder, lower_use))
+    if mode == ERROR:
         # an integer literal cast to the handle (a build error), then 0
-        return app.entry(builder.sequence(_err_body(builder, lo), builder.return_(builder.number(0))))
+        return app.entry(builder.sequence(_error_body(builder, lower_use), builder.return_(builder.number(0))))
     if mode == APP:
-        return app.finish(_checks(builder, lo, check, lo("bump")))
+        return app.finish(_checks(builder, lower_use, check, lower_use("bump")))
     raise AssertionError(mode)

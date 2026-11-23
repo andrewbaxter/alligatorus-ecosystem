@@ -20,34 +20,36 @@ def module(builder):
     app.block("count", "t_i32")
     check = app.lower()
     top = app.top
-    lo = app.lo
-    lib = builder.use(app.lib)
+    lower_use = app.lo
+    library = builder.use(app.lib)
     top.append(builder.let("iface", builder.import_local("iface", "iface-tagged-llvm.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
 
-    def fn_dep(name, params, param_types, ret, body_):
-        return typed_func_dep(builder, lib, name, params, param_types, ret, body_)
+    def function_dependency(name, parameters, parameter_types, result, body):
+        return typed_func_dep(builder, library, name, parameters, parameter_types, result, body)
 
     def cell():
         return tm.pointer_at(
             builder,
-            tm.convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+            tm.convert(
+                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+            ),
             builder.number(0),
         )
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(number):
+        return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
 
     # the owned block: its destroy counts into the cell
     top.append(
-        fn_dep(
+        function_dependency(
             "destroy",
             ["p"],
             ["t_pv"],
             "t_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(lo("c"), "free"), builder.use("p")),
+                builder.call(builder.field(lower_use("c"), "free"), builder.use("p")),
             ),
         )
     )
@@ -58,30 +60,30 @@ def module(builder):
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
                     builder.entry("under", builder.use("t_pv")),
-                    builder.entry("destroy", builder.stage(builder.call(lo("destroy"), builder.use("self")))),
+                    builder.entry("destroy", builder.stage(builder.call(lower_use("destroy"), builder.use("self")))),
                 ),
             ),
         )
     )
-    for f in ["type", "ref", "own"]:
-        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    for member in ["type", "ref", "own"]:
+        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
     top.append(
         builder.let(
             "sq_t",
-            builder.call(builder.field(lib, "record"), builder.record(builder.entry("side", builder.use("t_i32")))),
+            builder.call(builder.field(library, "record"), builder.record(builder.entry("side", builder.use("t_i32")))),
         )
     )
     top.append(
         builder.let(
             "rt_t",
             builder.call(
-                builder.field(lib, "record"),
+                builder.field(library, "record"),
                 builder.record(builder.entry("w", builder.use("t_i32")), builder.entry("h", builder.use("t_i32"))),
             ),
         )
     )
     top.append(
-        fn_dep(
+        function_dependency(
             "sq_area",
             ["q"],
             ["sq_t"],
@@ -96,7 +98,7 @@ def module(builder):
         )
     )
     top.append(
-        fn_dep(
+        function_dependency(
             "rt_area",
             ["q"],
             ["rt_t"],
@@ -111,12 +113,12 @@ def module(builder):
         )
     )
     # the block's method takes a shared borrow of it (an owned self never moves out of the interface value)
-    top.append(fn_dep("blk_area", ["q"], ["blk_ref"], "t_i32", builder.sequence(builder.return_(i32(7)))))
+    top.append(function_dependency("blk_area", ["q"], ["blk_ref"], "t_i32", builder.sequence(builder.return_(i32(7)))))
 
-    def impl(self_, area):
+    def implementation(self_type, area_function):
         return builder.record(
-            builder.entry("self", builder.use(self_)),
-            builder.entry("methods", builder.record(builder.entry("area", builder.use(area)))),
+            builder.entry("self", builder.use(self_type)),
+            builder.entry("methods", builder.record(builder.entry("area", builder.use(area_function)))),
         )
 
     top.append(
@@ -129,9 +131,9 @@ def module(builder):
                     builder.entry(
                         "impls",
                         builder.record(
-                            builder.entry("sq", impl("sq_t", "sq_area")),
-                            builder.entry("rt", impl("rt_t", "rt_area")),
-                            builder.entry("blk", impl("blk_type", "blk_area")),
+                            builder.entry("sq", implementation("sq_t", "sq_area")),
+                            builder.entry("rt", implementation("rt_t", "rt_area")),
+                            builder.entry("blk", implementation("blk_type", "blk_area")),
                         ),
                     ),
                 ),
@@ -145,12 +147,12 @@ def module(builder):
         )
     )
 
-    def area(recv):
-        return builder.call(lo("area"), builder.tuple(recv))
+    def area(receiver):
+        return builder.call(lower_use("area"), builder.tuple(receiver))
 
     def block():
         return builder.module_builder.as_(
-            builder.call(builder.field(lo("c"), "malloc"), builder.number(16)), lo("blk_own")
+            builder.call(builder.field(lower_use("c"), "malloc"), builder.number(16)), lower_use("blk_own")
         )
 
     return app.finish(
@@ -158,7 +160,9 @@ def module(builder):
             builder.sequence(
                 check(
                     builder.equal(
-                        area(builder.module_builder.as_(builder.record(builder.entry("side", i32(3))), lo("sq_t"))),
+                        area(
+                            builder.module_builder.as_(builder.record(builder.entry("side", i32(3))), lower_use("sq_t"))
+                        ),
                         builder.number(9),
                     )
                 ),
@@ -166,7 +170,8 @@ def module(builder):
                     builder.equal(
                         area(
                             builder.module_builder.as_(
-                                builder.record(builder.entry("w", i32(2)), builder.entry("h", i32(5))), lo("rt_t")
+                                builder.record(builder.entry("w", i32(2)), builder.entry("h", i32(5))),
+                                lower_use("rt_t"),
                             )
                         ),
                         builder.number(10),
@@ -184,7 +189,7 @@ def module(builder):
                 # with its scope
                 builder.sequence(
                     builder.let("b2", block()),
-                    builder.let("s", builder.module_builder.as_(builder.use("b2"), lo("shape_t"))),
+                    builder.let("s", builder.module_builder.as_(builder.use("b2"), lower_use("shape_t"))),
                     check(builder.equal(area(builder.use("s")), builder.number(7))),
                     check(builder.equal(area(builder.use("s")), builder.number(7))),
                     check(builder.equal(cell(), builder.number(1))),

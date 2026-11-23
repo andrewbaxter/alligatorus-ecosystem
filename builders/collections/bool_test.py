@@ -7,13 +7,15 @@ from .. import target_mb as tm
 from ..llvm.app import AppTest
 
 
-def _checks(builder, lo, check, bump):
+def _checks(builder, lower_use, check, bump):
     """The checks: `bump()` adds one to the cell and yields 1 (so `bump() == 1` is a true boolean with an effect)."""
 
     def cell():
         return tm.pointer_at(
             builder,
-            tm.convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+            tm.convert(
+                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+            ),
             builder.number(0),
         )
 
@@ -22,7 +24,7 @@ def _checks(builder, lo, check, bump):
 
     return [
         builder.module_builder.set(cell(), builder.number(0)),
-        builder.let("one", builder.module_builder.as_(builder.number(1), lo("t_i32"))),
+        builder.let("one", builder.module_builder.as_(builder.number(1), lower_use("t_i32"))),
         builder.let("t", builder.equal(builder.use("one"), builder.number(1))),
         builder.let("f", builder.equal(builder.use("one"), builder.number(2))),
         # the left operand decides: the right one does not run
@@ -55,11 +57,13 @@ def module(builder):
     app.block("count", "t_i32")
     app.fn_type("bump_fn_t", [], "t_i32")
     check = app.lower()
-    lo = app.lo
+    lower_use = app.lo
     cell = tm.pointer_at(
         builder,
-        tm.convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+        tm.convert(
+            builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+        ),
         builder.number(0),
     )
     app.func("bump", [], "bump_fn_t", _bump_body(builder, cell))
-    return app.finish(_checks(builder, lo, check, lo("bump")))
+    return app.finish(_checks(builder, lower_use, check, lower_use("bump")))

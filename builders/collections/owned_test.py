@@ -15,12 +15,12 @@ from .. import target_mb as tm
 from ..root_mode import APP, platform_let, root_mode_finish
 
 EXPECTED_DESTROYS = 14
-ERR_ALIAS = "err_alias"
-ERR_TEMP = "err_temp"
-ERR_RECV = "err_recv"
+ERROR_ALIAS = "err_alias"
+ERROR_TEMPORARY = "err_temp"
+ERROR_RECEIVER = "err_recv"
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -29,27 +29,27 @@ def module(builder, mode=APP):
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    lib = builder.use("llvm")
-    for t in ["i32", "void"]:
-        top.append(builder.let("t_" + t, builder.field(lib, t)))
-    top.append(builder.let("t_pv", builder.call(builder.field(lib, "ptr"), builder.use("t_void"))))
+    library = builder.use("llvm")
+    for type_name in ["i32", "void"]:
+        top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
+    top.append(builder.let("t_pv", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
     top.append(
         builder.let(
             "main_fn_t",
             builder.call(
-                builder.field(lib, "fn"),
+                builder.field(library, "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
             ),
         )
     )
-    count_arg = builder.entry("ty", builder.use("t_i32"))
-    top.append(builder.let("t_pi32", builder.call(builder.field(lib, "ptr"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(lib, "ptr_cast")))
+    count_argument = builder.entry("ty", builder.use("t_i32"))
+    top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
             "destroy_fn_t",
             builder.call(
-                builder.field(lib, "fn"),
+                builder.field(library, "fn"),
                 builder.record(
                     builder.entry("params", builder.tuple(builder.use("t_pv"))),
                     builder.entry("ret", builder.use("t_void")),
@@ -61,8 +61,8 @@ def module(builder, mode=APP):
         builder.let(
             "count",
             builder.call(
-                builder.field(lib, "alloc_dep"),
-                builder.record(builder.entry("name", builder.string("destroy_count")), count_arg),
+                builder.field(library, "alloc_dep"),
+                builder.record(builder.entry("name", builder.string("destroy_count")), count_argument),
             ),
         )
     )
@@ -72,9 +72,9 @@ def module(builder, mode=APP):
             builder,
             tm.convert(
                 builder,
-                _lo(builder, "ptr_cast"),
-                builder.call(_lo(builder, "count"), builder.tuple()),
-                _lo(builder, "t_pi32"),
+                _lower_use(builder, "ptr_cast"),
+                builder.call(_lower_use(builder, "count"), builder.tuple()),
+                _lower_use(builder, "t_pi32"),
             ),
             builder.number(0),
         )
@@ -84,7 +84,7 @@ def module(builder, mode=APP):
         builder.let(
             "destroy",
             builder.call(
-                builder.field(lib, "func_dep"),
+                builder.field(library, "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("destroy")),
                     builder.entry("params", builder.tuple(builder.string("p"))),
@@ -96,7 +96,7 @@ def module(builder, mode=APP):
                                 builder.module_builder.set(
                                     cell(), builder.module_builder.operator_add(cell(), builder.number(1))
                                 ),
-                                builder.call(builder.field(_lo(builder, "c"), "free"), builder.use("p")),
+                                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("p")),
                             )
                         ),
                     ),
@@ -124,15 +124,15 @@ def module(builder, mode=APP):
             ),
         )
     )
-    for f in ["type", "own", "ref"]:
-        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    for member in ["type", "own", "ref"]:
+        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
 
     # A function taking a block owned (destroyed when it returns) and yielding a fresh one, owned by the caller.
     top.append(
         builder.let(
             "renew_fn_t",
             builder.call(
-                builder.field(lib, "fn"),
+                builder.field(library, "fn"),
                 builder.record(
                     builder.entry("params", builder.tuple(builder.use("blk_type"))),
                     builder.entry("ret", builder.use("blk_type")),
@@ -154,18 +154,18 @@ def module(builder, mode=APP):
     )
     top.append(builder.let("bmap_new", builder.field(builder.use("bmap"), "new")))
 
-    def malloc():
-        return builder.call(builder.field(_lo(builder, "c"), "malloc"), builder.number(16))
+    def allocation():
+        return builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16))
 
     def block():
         """A fresh owned block (an owned temporary)."""
-        return builder.module_builder.as_(malloc(), _lo(builder, "blk_own"))
+        return builder.module_builder.as_(allocation(), _lower_use(builder, "blk_own"))
 
     top.append(
         builder.let(
             "renew",
             builder.call(
-                builder.field(lib, "func_dep"),
+                builder.field(library, "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("renew")),
                     builder.entry("params", builder.tuple(builder.string("old"))),
@@ -176,12 +176,15 @@ def module(builder, mode=APP):
         )
     )
 
-    def method(v, name, *args):
-        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(binding, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(binding), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
     body = builder.sequence(
         builder.sequence(
-            builder.let("v", builder.call(_lo(builder, "blks_new"), builder.tuple())),
+            builder.let("v", builder.call(_lower_use(builder, "blks_new"), builder.tuple())),
             method("v", "push", block()),
             method("v", "push", block()),
             method("v", "push", block()),
@@ -190,14 +193,15 @@ def module(builder, mode=APP):
             # a shared borrow of an element, used (reborrowed), dropped with its block before the vec changes
             builder.sequence(
                 builder.let(
-                    "r", builder.module_builder.as_(method("v", "at", builder.number(1)), _lo(builder, "blk_ref"))
+                    "r",
+                    builder.module_builder.as_(method("v", "at", builder.number(1)), _lower_use(builder, "blk_ref")),
                 ),
-                builder.module_builder.as_(builder.use("r"), _lo(builder, "blk_ref")),
+                builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref")),
             ),
             method("v", "clear", builder.tuple()),
             method("v", "push", block()),
             method("v", "push", block()),
-            builder.let("m", builder.call(_lo(builder, "bmap_new"), builder.tuple())),
+            builder.let("m", builder.call(_lower_use(builder, "bmap_new"), builder.tuple())),
             method("m", "put", builder.number(1), block()),
             method("m", "put", builder.number(1), block()),
             builder.let("removed", method("m", "remove", builder.number(1))),
@@ -219,22 +223,23 @@ def module(builder, mode=APP):
             # took it (1), nothing drops at the assignment, the new value drops with the binding (1)
             builder.let("x", block()),
             builder.module_builder.set(
-                builder.use("x"), builder.call(_lo(builder, "renew"), method("x", "move", builder.tuple()))
+                builder.use("x"), builder.call(_lower_use(builder, "renew"), method("x", "move", builder.tuple()))
             ),
         ),
     )
-    if mode in (ERR_ALIAS, ERR_TEMP, ERR_RECV):
+    if mode in (ERROR_ALIAS, ERROR_TEMPORARY, ERROR_RECEIVER):
         # A borrow of an element held while the vec grows (its buffer may move) must not compile: a bound one, or a
         # reference still pending as an operand (the tuple's first element) while its sibling pushes.
         held = (
             builder.sequence(
                 builder.let(
-                    "r", builder.module_builder.as_(method("v", "at", builder.number(0)), _lo(builder, "blk_ref"))
+                    "r",
+                    builder.module_builder.as_(method("v", "at", builder.number(0)), _lower_use(builder, "blk_ref")),
                 ),
                 method("v", "push", block()),
-                builder.module_builder.as_(builder.use("r"), _lo(builder, "blk_ref")),
+                builder.module_builder.as_(builder.use("r"), _lower_use(builder, "blk_ref")),
             )
-            if mode == ERR_ALIAS
+            if mode == ERROR_ALIAS
             else builder.tuple(
                 method("v", "at", builder.number(0)),
                 builder.module_builder.labeled(
@@ -246,12 +251,14 @@ def module(builder, mode=APP):
             )
         )
         bad = builder.sequence(
-            builder.let("v", builder.call(_lo(builder, "blks_new"), builder.tuple())),
+            builder.let("v", builder.call(_lower_use(builder, "blks_new"), builder.tuple())),
             method("v", "push", block()),
             held,
         )
-        if mode == ERR_RECV:
-            bad = builder.call(builder.field(builder.call(_lo(builder, "blks_new"), builder.tuple()), "push"), block())
+        if mode == ERROR_RECEIVER:
+            bad = builder.call(
+                builder.field(builder.call(_lower_use(builder, "blks_new"), builder.tuple()), "push"), block()
+            )
         top.append(
             builder.let(
                 "bad",

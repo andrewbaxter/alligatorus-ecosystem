@@ -126,18 +126,18 @@ DECLARE_SPEC = (
 )
 
 
-def _objs(builder, x):
-    fields = [entry(f, ft(builder)) for f, ft in TYPE_FIELDS]
-    define_interface(builder, x, "itt_m", *fields)
-    define_object(builder, x, "itt", "interface type", builder.record(*fields))
-    define_empty_binding(builder, x, "iebinding", "interface method binding")
+def _objects(builder, statements):
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in TYPE_FIELDS]
+    define_interface(builder, statements, "itt_m", *fields)
+    define_object(builder, statements, "itt", "interface type", builder.record(*fields))
+    define_empty_binding(builder, statements, "iebinding", "interface method binding")
 
     # ---- the method reference `im` (the interface type, the method's name, its dispatch function): a call
     # converts the receiver to the interface (an implementation's value) and then to what the dispatch takes; where
     # that is a borrow (an implementation drops), an interface value is bound for the call and borrowed ----
     callable_type(
         builder,
-        x,
+        statements,
         "im",
         builder.concatenate(
             builder.string("interface method "),
@@ -322,26 +322,26 @@ def _objs(builder, x):
 
     # ---- the interface type: the union's aspects (bind, drop, the element aspect), except that it has no
     # components and no `match` ----
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("itt"),
             object_type(builder, "itt_m"),
-            *[entry(f, inner_field(builder, f)) for f, _ in TYPE_FIELDS],
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in TYPE_FIELDS],
         )
     )
 
-    def to_union(dest):
+    def to_union(destination_type):
         """Whether `dest` is the union itself (its type or view); not the borrow a dispatch takes when an
         implementation drops: a borrow comes from a binding of the value (`im`), never from the value itself."""
         return or_bool(
             builder,
-            is_equal(builder, xx(builder), dest, inner_field(builder, "ut")),
-            is_equal(builder, xx(builder), dest, inner_field(builder, "raw")),
+            is_equal(builder, xx(builder), destination_type, inner_field(builder, "ut")),
+            is_equal(builder, xx(builder), destination_type, inner_field(builder, "raw")),
         )
 
     self_type(
         builder,
-        x,
+        statements,
         "itt",
         builder.concatenate(
             builder.string("iface("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
@@ -554,10 +554,10 @@ def _declare_parts(builder):
     together."""
     fail = fail_return(builder)
     label = "iface.declare"
-    expr_t = builder.module_builder.types_expr()
+    expr_type = builder.module_builder.types_expr()
 
-    def lowered_stage(v):
-        return builder.stage(builder.lower(v))
+    def lowered_stage(value):
+        return builder.stage(builder.lower(value))
 
     def key_stage(key):
         """A name (a string key, checked as the implementations are read) as a staged constant string."""
@@ -568,7 +568,7 @@ def _declare_parts(builder):
     # an independent check: its error is gathered and the checks go on
     check_fail = tm.fail_collect(builder, "id_ec", builder.sequence())
     # the duplicate check: one error for the implementation, leaving the scan of the earlier ones
-    dup_fail = tm.fail_collect(builder, "id_ec", builder.module_builder.return_label("id_dl"))
+    duplicate_fail = tm.fail_collect(builder, "id_ec", builder.module_builder.return_label("id_dl"))
     return [
         builder.let("mets", builder.field(builder.use("__a"), "methods")),
         builder.let("ims", builder.field(builder.use("__a"), "impls")),
@@ -577,7 +577,7 @@ def _declare_parts(builder):
         builder.let(
             "dr", builder.record(entry("v", builder.module_builder.as_(builder.boolean(False), bool_type(builder))))
         ),
-        builder.let("name_cells", builder.list_new(expr_t)),
+        builder.let("name_cells", builder.list_new(expr_type)),
         builder.let("payload_entries", builder.list_new(builder.module_builder.builtin("types", "expr_record_entry"))),
         count_let(builder, "nm"),
         count_loop(builder, "nm", builder.use("mets")),
@@ -623,7 +623,7 @@ def _declare_parts(builder):
                         "__o",
                         builder.if_only(
                             is_equal(builder, xx(builder), builder.use("__o"), builder.use("sel")),
-                            dup_fail(
+                            duplicate_fail(
                                 builder.concatenate(
                                     builder.string("iface.declare: two implementations are of the type "),
                                     type_description(builder, builder.use("sel")),
@@ -843,7 +843,7 @@ def _declare_parts(builder):
                                         entry(
                                             "exprs",
                                             builder.list_new(
-                                                expr_t,
+                                                expr_type,
                                                 builder.call(
                                                     builder.eval_builtin("expr_match"),
                                                     builder.record(
@@ -851,7 +851,7 @@ def _declare_parts(builder):
                                                         entry("base", builder.stage(builder.use("s"))),
                                                         entry("element_key", builder.stage(builder.string("x"))),
                                                         entry("cases", builder.use("cases")),
-                                                        entry("fallback", builder.option_none(expr_t)),
+                                                        entry("fallback", builder.option_none(expr_type)),
                                                     ),
                                                 ),
                                             ),
@@ -890,21 +890,21 @@ def _declare_parts(builder):
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x, libs=("union",))
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    bind_value_aspects(builder, x)
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements, libs=("union",))
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, statements)
     # the borrow machinery's cell-held bindings (lifetimes.atz, under borrows.py's names): a method call binds an
     # interface value for a borrowed dispatch
-    x.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
-    bind_exports(builder, x, builder.use("lifetimes"))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    _objs(builder, x)
+    statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
+    bind_exports(builder, statements, builder.use("lifetimes"))
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    _objects(builder, statements)
     const_function(
         builder,
-        x,
+        statements,
         "declare_b",
         "iface.declare",
         body(
@@ -915,6 +915,8 @@ def module(builder):
         result=("rec", [("type", "type"), ("methods", ("keyed", "wrapper"))]),
         arg=DECLARE_SPEC,
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("declare", builder.field(builder.use("declare_b"), "func")))))
-    return x
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(
+        builder.return_(builder.record(entry("declare", builder.field(builder.use("declare_b"), "func"))))
+    )
+    return statements

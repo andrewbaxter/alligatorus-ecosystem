@@ -7,7 +7,7 @@ keeps each within what the JVM root method holds."""
 from ..eco_mb import entry
 from ..llvm.kit import Kit
 from . import text_llvm
-from .text_test_llvm import app_main, line, sconst
+from .text_test_llvm import app_main, line, string_constant
 
 # The doubles printed (shortest round-trip text, ECMAScript layout), each parsed back and printed again.
 FLOATS = [
@@ -33,7 +33,7 @@ FLOATS = [
     2.2250738585072011e-308,
 ]
 # Texts parsed as doubles (`none` for a refused one): refusals, the hard cases, a halfway value and its neighbours.
-FPARSES = [
+FLOAT_PARSES = [
     ("fnan", "NaN"),
     ("finf", "Infinity"),
     ("fbig", "1e999"),
@@ -56,46 +56,46 @@ FPARSES = [
 
 def module(builder):
     top = []
-    k = Kit(builder)
-    k.bind(top)
-    v = builder.use
-    for name, text in FPARSES:
-        k.text(top, name, text)
-    k.text(top, "nl", "\n")
-    k.text(top, "none_s", "none")
+    kit = Kit(builder)
+    kit.bind(top)
+    use = builder.use
+    for name, text in FLOAT_PARSES:
+        kit.text(top, name, text)
+    kit.text(top, "nl", "\n")
+    kit.text(top, "none_s", "none")
 
-    def f64_text(x, out="out"):
-        return k.lib("text", "f64_text", builder.module_builder.as_(v(out), k.lo("bytes_mut")), x)
+    def f64_text(value, out="out"):
+        return kit.lib("text", "f64_text", builder.module_builder.as_(use(out), kit.lo("bytes_mut")), value)
 
     def fresh(name="out"):
-        return builder.let(name, k.call("bytes_new", builder.tuple()))
+        return builder.let(name, kit.call("bytes_new", builder.tuple()))
 
-    def parsed_line(s):
+    def parsed_line(text):
         return builder.match_of(
-            k.lib("text", "f64_parse", s),
+            kit.lib("text", "f64_parse", text),
             "fv",
             None,
-            entry("some", line(builder, k, f64_text(v("fv")))),
-            entry("none", line(builder, k, sconst(builder, k, "none_s"))),
+            entry("some", line(builder, kit, f64_text(use("fv")))),
+            entry("none", line(builder, kit, string_constant(builder, kit, "none_s"))),
         )
 
     # `show(x)` prints the double's text and the text parsed back; `show_parse(s)` prints what the text parses to;
     # `show_fields(x)` prints a str made of the projections of two unbound call results (each into a buffer of its
     # own: the second's growth would move the first's text)
     extra = []
-    k.dep(
+    kit.dep(
         extra,
         "show",
         ["x"],
         ["t_f64"],
         "t_void",
         fresh(),
-        builder.let("ft", f64_text(v("x"))),
-        line(builder, k, v("ft")),
-        parsed_line(v("ft")),
+        builder.let("ft", f64_text(use("x"))),
+        line(builder, kit, use("ft")),
+        parsed_line(use("ft")),
     )
-    k.dep(extra, "show_parse", ["s"], ["str_t"], "t_void", fresh(), parsed_line(v("s")))
-    k.dep(
+    kit.dep(extra, "show_parse", ["s"], ["str_t"], "t_void", fresh(), parsed_line(use("s")))
+    kit.dep(
         extra,
         "show_fields",
         ["x"],
@@ -105,14 +105,16 @@ def module(builder):
         fresh("out2"),
         line(
             builder,
-            k,
+            kit,
             builder.module_builder.as_(
-                builder.tuple(builder.field(f64_text(v("x")), "data"), builder.field(f64_text(v("x"), "out2"), "len")),
-                k.lo("str_of"),
+                builder.tuple(
+                    builder.field(f64_text(use("x")), "data"), builder.field(f64_text(use("x"), "out2"), "len")
+                ),
+                kit.lo("str_of"),
             ),
         ),
     )
-    body = [k.call("show_fields", k.num(4.35, "t_f64"))]
-    body += [k.call("show", k.num(x, "t_f64")) for x in FLOATS]
-    body += [k.call("show_parse", sconst(builder, k, name)) for name, _ in FPARSES]
-    return app_main(builder, k, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)
+    body = [kit.call("show_fields", kit.num(4.35, "t_f64"))]
+    body += [kit.call("show", kit.num(value, "t_f64")) for value in FLOATS]
+    body += [kit.call("show_parse", string_constant(builder, kit, name)) for name, _ in FLOAT_PARSES]
+    return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)

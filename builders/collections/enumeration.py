@@ -93,12 +93,12 @@ def _staged(builder, expr):
     return unwrap_code_value_method(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)))
 
 
-def _as_i32(builder, cv):
+def _as_i32(builder, code_value):
     """The enumeration value `cv` viewed as its i32."""
-    return retag_values(builder, cv, inner_field(builder, "i32"))
+    return retag_values(builder, code_value, inner_field(builder, "i32"))
 
 
-def _index_const(builder, index_expr):
+def _index_constant(builder, index_expr):
     """The i32 constant `index_expr` (a host int) in target code."""
     return _staged(
         builder, builder.module_builder.as_(builder.lower(index_expr), builder.lower(inner_field(builder, "i32")))
@@ -113,15 +113,15 @@ def _unit_value(builder):
     )
 
 
-def _callable(builder, x, obj, desc, fields, same, stmts):
+def _callable(builder, statements, object_name, description, fields, same, call_statements):
     """An enumeration's callable object type `obj` over `fields`: described by `desc` after the enumeration's, equal
     to another over the same `et` when `same(other)` holds; its call runs `stmts`, which end in `_call_result`.
     """
     callable_type(
         builder,
-        x,
-        obj,
-        builder.concatenate(type_description(builder, inner_field(builder, "et")), builder.string("." + desc)),
+        statements,
+        object_name,
+        builder.concatenate(type_description(builder, inner_field(builder, "et")), builder.string("." + description)),
         fields,
         lambda other: and_bool(
             builder,
@@ -129,16 +129,16 @@ def _callable(builder, x, obj, desc, fields, same, stmts):
                 builder,
                 xx(builder),
                 inner_field(builder, "et"),
-                aspect_call(builder, xx(builder), other, obj + "_m", "et"),
+                aspect_call(builder, xx(builder), other, object_name + "_m", "et"),
             ),
             same(other),
         ),
         "eebinding",
-        stmts,
+        call_statements,
     )
 
 
-def _call_result(builder, cv):
+def _call_result(builder, code_value):
     """Ends a callable's call: the code value `cv` after the callee's own code."""
     return builder.return_(
         ok_code_value(
@@ -148,26 +148,28 @@ def _call_result(builder, cv):
                 unwrap_method(
                     builder,
                     code_sequence(
-                        builder, code_value_code(builder, argument(builder, "function")), code_value_code(builder, cv)
+                        builder,
+                        code_value_code(builder, argument(builder, "function")),
+                        code_value_code(builder, code_value),
                     ),
                     builder.module_builder.types_code_value(),
                 ),
-                code_value_value(builder, cv),
+                code_value_value(builder, code_value),
             ),
         )
     )
 
 
-def _ctor(builder, x):
+def _constructors(builder, statements):
     """`ec{index, et}`: a variant's constructor, the callable whose call `red(())` yields the variant's constant;
     `eo{et, i32}`: the adopter, whose call views a runtime i32 as the enumeration (the library's own: nothing else
     converts a runtime integer into it); `eof{et, i32, count, some, none, adopt}`: `of_index`, whose call yields the
     option of the variant at a runtime index (`adopt` the adopter, `some`/`none` the option's constructors).
     """
-    define_empty_binding(builder, x, "eebinding", "enumeration constant binding")
+    define_empty_binding(builder, statements, "eebinding", "enumeration constant binding")
     _callable(
         builder,
-        x,
+        statements,
         "ec",
         "constant",
         [entry("index", builder.module_builder.types_int()), entry("et", eval_type(builder))],
@@ -193,7 +195,7 @@ def _ctor(builder, x):
     )
     _callable(
         builder,
-        x,
+        statements,
         "eo",
         "adopt",
         [entry("et", eval_type(builder)), entry("i32", eval_type(builder))],
@@ -214,7 +216,7 @@ def _ctor(builder, x):
     )
     _callable(
         builder,
-        x,
+        statements,
         "eof",
         "of_index",
         [
@@ -272,10 +274,10 @@ def _ctor(builder, x):
     )
 
 
-def _host_int(builder, n):
+def _host_int(builder, value):
     """The host integer `n` as a code value (a constant: it casts to the enumeration in the caller's context)."""
     return unwrap_code_value_method(
-        builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(n)))
+        builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(value)))
     )
 
 
@@ -286,34 +288,36 @@ def _delegated(builder, key):
         builder.lower(builder.field(builder.use("lib"), "int_id")),
     ]
     ids += [
-        builder.lower(builder.field(builder.use("values"), n))
-        for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
+        builder.lower(builder.field(builder.use("values"), name))
+        for name in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
     ]
-    ids += [aspect_id(builder, n) for n in ["initial_bind", "bind", "reference"]] + [
+    ids += [aspect_id(builder, name) for name in ["initial_bind", "bind", "reference"]] + [
         operator_id(builder, "eq"),
         operator_id(builder, "ne"),
     ]
     test = builder.equal(key, ids[0])
-    for i in ids[1:]:
-        test = or_bool(builder, test, builder.equal(key, i))
+    for aspect_key in ids[1:]:
+        test = or_bool(builder, test, builder.equal(key, aspect_key))
     return test
 
 
-def _objs(builder, x):
-    _ctor(builder, x)
-    fields = [entry(f, ft(builder)) for f, ft in FIELDS]
-    define_interface(builder, x, "et_m", *fields)
-    define_object(builder, x, "et", "enumeration type", builder.record(*fields))
-    x.append(
+def _objects(builder, statements):
+    _constructors(builder, statements)
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in FIELDS]
+    define_interface(builder, statements, "et_m", *fields)
+    define_object(builder, statements, "et", "enumeration type", builder.record(*fields))
+    statements.append(
         builder.implement_interface(
-            builder.use("et"), object_type(builder, "et_m"), *[entry(f, inner_field(builder, f)) for f, _ in FIELDS]
+            builder.use("et"),
+            object_type(builder, "et_m"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in FIELDS]
         )
     )
     # ---- the type: an i32's aspects, except that it is read with `match`, its constants are its fields and
     # nothing but itself converts into it ----
     self_type(
         builder,
-        x,
+        statements,
         "et",
         builder.concatenate(
             builder.string("enum("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
@@ -424,7 +428,7 @@ def _objs(builder, x):
     )
     # Assignment: the value converted to the enumeration (a variant, or a constant index; never a runtime integer),
     # then the i32's store of it. A delegated `set` would let the i32's conversion take any integer.
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("et"),
             builder.module_builder.eval_aspect_set(),
@@ -463,7 +467,7 @@ def _objs(builder, x):
         )
     )
     # `match`: variant `i` holds when the index is `i`; every payload is the unit.
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("et"),
             builder.eval_builtin("aspect_union"),
@@ -519,7 +523,7 @@ def _objs(builder, x):
         )
     )
     # The constants: `color.red` is the index of `red` as the enumeration.
-    x.append(
+    statements.append(
         builder.implement_interface(
             builder.use("et"),
             aspect_interface(builder, "field"),
@@ -535,7 +539,8 @@ def _objs(builder, x):
                         return_method(
                             builder,
                             ok_code_value(
-                                builder, retag_values(builder, _index_const(builder, builder.use("vi")), outer(builder))
+                                builder,
+                                retag_values(builder, _index_constant(builder, builder.use("vi")), outer(builder)),
                             ),
                         ),
                     ),
@@ -555,19 +560,19 @@ def _objs(builder, x):
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x)
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("option", builder.import_local("option", option_lib.FILE)))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    x.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
-    x.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
-    _objs(builder, x)
-    names_spec = ("tuple", "key", builder.module_builder.types_constkey())
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements)
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("option", builder.import_local("option", option_lib.FILE)))
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
+    statements.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
+    _objects(builder, statements)
+    names_specification = ("tuple", "key", builder.module_builder.types_constkey())
     parts = [
-        *const_argument(builder, "enum.type", argument(builder, "argument"), names_spec, "names"),
+        *const_argument(builder, "enum.type", argument(builder, "argument"), names_specification, "names"),
         builder.let(
             "et_i",
             construct(
@@ -658,7 +663,7 @@ def module(builder):
     ]
     const_function(
         builder,
-        x,
+        statements,
         "enum_b",
         "enum.type",
         body(builder, *parts),
@@ -666,9 +671,9 @@ def module(builder):
             "rec",
             [("type", "type"), ("of_index", "wrapper"), ("make", ("keyed", "wrapper"))],
         ),
-        arg=names_spec,
+        arg=names_specification,
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("type", builder.field(builder.use("enum_b"), "func")))))
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.return_(builder.record(entry("type", builder.field(builder.use("enum_b"), "func")))))
 
-    return x
+    return statements

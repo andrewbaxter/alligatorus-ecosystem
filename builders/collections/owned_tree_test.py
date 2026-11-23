@@ -15,7 +15,7 @@ from . import record
 
 def module(builder):
     app = AppTest(builder)
-    lib = app.lib_v()
+    library = app.lib_v()
     app.setup.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     app.setup.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.prim("void")
@@ -23,17 +23,17 @@ def module(builder):
     app.let(
         "null_pv",
         builder.call(
-            builder.field(lib, "ref_fn"),
+            builder.field(library, "ref_fn"),
             builder.record(builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("t_pv"))),
         ),
     )
     app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
+    app.let("ptr_cast", builder.field(library, "ptr_cast"))
     app.block("count", "t_i32")
     app.let(
         "node_s",
         builder.call(
-            builder.field(lib, "record"),
+            builder.field(library, "record"),
             builder.record(builder.entry("v", builder.use("t_i32")), builder.entry("next", builder.use("t_pv"))),
         ),
     )
@@ -48,7 +48,7 @@ def module(builder):
         builder.let(
             "node_drop",
             builder.call(
-                builder.field(lib, "func_declare"),
+                builder.field(library, "func_declare"),
                 builder.record(
                     builder.entry("name", builder.string("node_drop")),
                     builder.entry("params", builder.tuple(builder.string("self"))),
@@ -81,26 +81,26 @@ def module(builder):
             ),
         )
     )
-    lo = app.lo
+    lower_use = app.lo
     counter = tm.pointer_at(
         builder,
-        convert(builder, lo("ptr_cast"), builder.call(lo("count"), builder.tuple()), lo("t_pi32")),
+        convert(builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")),
         builder.number(0),
     )
-    null = lo("null_pv")
+    null = lower_use("null_pv")
 
-    def as_raw(pv):
-        return convert(builder, lo("ptr_cast"), pv, lo("node_raw"))
+    def as_raw(pointer):
+        return convert(builder, lower_use("ptr_cast"), pointer, lower_use("node_raw"))
 
-    def as_node(pv):
-        return builder.module_builder.as_(as_raw(pv), lo("node_own"))
+    def as_node(pointer):
+        return builder.module_builder.as_(as_raw(pointer), lower_use("node_own"))
 
     # The drop: counts, then adopts the next node (when there is one) so its drop runs too.
     app.top.append(
         builder.let(
             "node_drop",
             builder.call(
-                builder.field(lib, "func_impl"),
+                builder.field(library, "func_impl"),
                 builder.record(
                     builder.entry("dep", builder.use("node_drop")),
                     builder.entry(
@@ -123,19 +123,20 @@ def module(builder):
         )
     )
 
-    def node(v, next_):
+    def node(value, next_):
         return builder.call(
-            lo("node_new"), builder.record(builder.entry("v", builder.number(v)), builder.entry("next", next_))
+            lower_use("node_new"),
+            builder.record(builder.entry("v", builder.number(value)), builder.entry("next", next_)),
         )
 
     def forgotten(name):
         return convert(
             builder,
-            lo("ptr_cast"),
+            lower_use("ptr_cast"),
             tm.sys_forget(
                 builder, builder.use(name), builder.lower(builder.field(builder.use("destructor"), "forget_key"))
             ),
-            lo("t_pv"),
+            lower_use("t_pv"),
         )
 
     return app.finish(

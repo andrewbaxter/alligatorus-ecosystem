@@ -10,14 +10,14 @@ def module(builder):
     app = AppTest(builder)
     app.fn_type("i32_fn_t", ["t_i32"], "t_i32")
     app.lower()
-    lib = app.lib_v()
-    lo = app.lo
+    llvm = app.lib_v()
+    lower_use = app.lo
     for name in ["fact", "even", "odd"]:
         app.top.append(
             builder.let(
                 name,
                 builder.call(
-                    builder.field(lib, "func_declare"),
+                    builder.field(llvm, "func_declare"),
                     builder.record(
                         builder.entry("name", builder.string(name)),
                         builder.entry("params", builder.tuple(builder.string("n"))),
@@ -27,44 +27,45 @@ def module(builder):
             )
         )
 
-    def dcall(name, arg):
-        return builder.call(lo(name), arg)
+    def call_dependency(name, argument):
+        return builder.call(lower_use(name), argument)
 
-    def impl(name, body):
-        library_function_implementation(builder, app.top, lib, name, body)
+    def implement(name, body):
+        library_function_implementation(builder, app.top, llvm, name, body)
 
-    n = builder.use("n")
-    impl(
+    parameter = builder.use("n")
+    implement(
         "fact",
         builder.if_else(
-            builder.module_builder.operator_le(n, builder.number(1)),
-            builder.module_builder.as_(builder.number(1), lo("t_i32")),
+            builder.module_builder.operator_le(parameter, builder.number(1)),
+            builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
             builder.module_builder.operator_mul(
-                n, dcall("fact", builder.module_builder.operator_sub(n, builder.number(1)))
+                parameter, call_dependency("fact", builder.module_builder.operator_sub(parameter, builder.number(1)))
             ),
         ),
     )
-    impl(
+    implement(
         "even",
         builder.if_else(
-            builder.equal(n, builder.number(0)),
-            builder.module_builder.as_(builder.number(1), lo("t_i32")),
-            dcall("odd", builder.module_builder.operator_sub(n, builder.number(1))),
+            builder.equal(parameter, builder.number(0)),
+            builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
+            call_dependency("odd", builder.module_builder.operator_sub(parameter, builder.number(1))),
         ),
     )
-    impl(
+    implement(
         "odd",
         builder.if_else(
-            builder.equal(n, builder.number(0)),
-            builder.module_builder.as_(builder.number(0), lo("t_i32")),
-            dcall("even", builder.module_builder.operator_sub(n, builder.number(1))),
+            builder.equal(parameter, builder.number(0)),
+            builder.module_builder.as_(builder.number(0), lower_use("t_i32")),
+            call_dependency("even", builder.module_builder.operator_sub(parameter, builder.number(1))),
         ),
     )
     return app.exit(
         builder.module_builder.operator_add(
-            dcall("fact", builder.module_builder.as_(builder.number(4), lo("t_i32"))),
+            call_dependency("fact", builder.module_builder.as_(builder.number(4), lower_use("t_i32"))),
             builder.module_builder.operator_mul(
-                builder.number(100), dcall("even", builder.module_builder.as_(builder.number(10), lo("t_i32")))
+                builder.number(100),
+                call_dependency("even", builder.module_builder.as_(builder.number(10), lower_use("t_i32"))),
             ),
         )
     )

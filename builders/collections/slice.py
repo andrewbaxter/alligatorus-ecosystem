@@ -67,50 +67,56 @@ BASE = ["elem", "pelem", "usize", "pt", "idx", "range", "elem_size"]
 
 # Stage depths, as in vec.py: dependency bodies are staged in the const function's host body, two below the module;
 # the setup staged in the caller's context also sits two below the module.
-BODY_MOD = 2
+BODY_MODULE = 2
 
 
-def _arg(builder, i):
+def _tuple_argument(builder, i):
     return builder.call_method(builder.use("args"), "get", builder.int_of(i))
 
 
-def _idx_body(builder, tg):
+def _index_body(builder, target):
     """slice_idx(i, len) -> usize: `i` when i < len, else a trap."""
-    d = BODY_MOD
+    module_depth = BODY_MODULE
     return builder.sequence(
-        builder.if_only(builder.module_builder.operator_ge(builder.use("i"), builder.use("len")), tg.trap(builder, d)),
+        builder.if_only(
+            builder.module_builder.operator_ge(builder.use("i"), builder.use("len")), target.trap(builder, module_depth)
+        ),
         builder.return_(builder.use("i")),
     )
 
 
-def _range_body(builder, tg):
+def _range_body(builder, target):
     """slice_range(from, to, len) -> usize: `to - from` when from <= to <= len, else a trap."""
-    d = BODY_MOD
+    module_depth = BODY_MODULE
     return builder.sequence(
         builder.if_only(
-            builder.module_builder.operator_lt(builder.use("to"), builder.use("from")), tg.trap(builder, d)
+            builder.module_builder.operator_lt(builder.use("to"), builder.use("from")),
+            target.trap(builder, module_depth),
         ),
-        builder.if_only(builder.module_builder.operator_gt(builder.use("to"), builder.use("len")), tg.trap(builder, d)),
+        builder.if_only(
+            builder.module_builder.operator_gt(builder.use("to"), builder.use("len")),
+            target.trap(builder, module_depth),
+        ),
         builder.return_(builder.module_builder.operator_sub(builder.use("to"), builder.use("from"))),
     )
 
 
-def _deps(builder, tg, out):
+def _dependencies(builder, target, out):
     """In the const function's host body: the checking dependencies (constants from here on)."""
-    for fn, fn_t, params, fbody in [
-        ("idx", "idx_t", ("i", "len"), _idx_body(builder, tg)),
-        ("range", "range_t", ("from", "to", "len"), _range_body(builder, tg)),
+    for local_name, function_type_name, parameters, dependency_body in [
+        ("idx", "idx_t", ("i", "len"), _index_body(builder, target)),
+        ("range", "range_t", ("from", "to", "len"), _range_body(builder, target)),
     ]:
         out.append(
             builder.let(
-                fn,
+                local_name,
                 tm.function_dependency(
                     builder,
                     builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
-                    builder.string("slice_" + fn),
-                    params,
-                    builder.lower(builder.use(fn_t)),
-                    builder.stage(fbody),
+                    builder.string("slice_" + local_name),
+                    parameters,
+                    builder.lower(builder.use(function_type_name)),
+                    builder.stage(dependency_body),
                 ),
             )
         )
@@ -133,18 +139,18 @@ def _setup(builder):
     return builder.module_builder.sequence(out)
 
 
-def _objs(builder, x, tg):
+def _objects(builder, statements, target):
     # `idx` and `range` are dependencies: their lowering wrappers.
     fields = [
         entry(
-            f,
+            field_name,
             (
                 int_type(builder)
-                if f == "elem_size"
-                else builder.module_builder.eval_value() if f in ("idx", "range") else eval_type(builder)
+                if field_name == "elem_size"
+                else builder.module_builder.eval_value() if field_name in ("idx", "range") else eval_type(builder)
             ),
         )
-        for f in BASE
+        for field_name in BASE
     ]
 
     # The parts: places over the receiver cast to the tuple (a handle casts to its representation).
@@ -154,7 +160,7 @@ def _objs(builder, x, tg):
     }
     handle_type(
         builder,
-        x,
+        statements,
         "sl",
         "sl_m",
         "slice",
@@ -170,16 +176,16 @@ def _objs(builder, x, tg):
     )
     # `of`: the constructing type, the one way to make a slice from a (pointer, length) pair: casting the pair to it
     # yields the slice (the cast's result has the slice type, not `of`).
-    define_interface(builder, x, "slof_m", entry("sl", eval_type(builder)))
-    define_object(builder, x, "slof", "slice constructor", builder.record(entry("sl", eval_type(builder))))
-    x.append(
+    define_interface(builder, statements, "slof_m", entry("sl", eval_type(builder)))
+    define_object(builder, statements, "slof", "slice constructor", builder.record(entry("sl", eval_type(builder))))
+    statements.append(
         builder.implement_interface(
             builder.use("slof"), object_type(builder, "slof_m"), entry("sl", inner_field(builder, "sl"))
         )
     )
     self_type(
         builder,
-        x,
+        statements,
         "slof",
         builder.concatenate(builder.string("constructor of "), type_description(builder, inner_field(builder, "sl"))),
         builder.module_builder.if_of([], builder.option_none(builder.module_builder.types_aspect())),
@@ -231,16 +237,16 @@ def _objs(builder, x, tg):
         ),
     )
 
-    def tv():
+    def tuple_value():
         return graft(builder, builder.use("tv"))
 
     def data():
         return builder.module_builder.as_(
-            builder.module_builder.field(tv(), builder.number(0)), builder.lower(builder.use("pelem"))
+            builder.module_builder.field(tuple_value(), builder.number(0)), builder.lower(builder.use("pelem"))
         )
 
     def length():
-        return builder.module_builder.field(tv(), builder.number(1))
+        return builder.module_builder.field(tuple_value(), builder.number(1))
 
     def method_body(kind):
         if kind == "at":
@@ -274,8 +280,8 @@ def _objs(builder, x, tg):
             return builder.module_builder.labeled(
                 "sub",
                 builder.sequence(
-                    builder.let("from", graft(builder, _arg(builder, 0))),
-                    builder.let("to", graft(builder, _arg(builder, 1))),
+                    builder.let("from", graft(builder, _tuple_argument(builder, 0))),
+                    builder.let("to", graft(builder, _tuple_argument(builder, 1))),
                     builder.let(
                         "n",
                         builder.call(
@@ -287,7 +293,9 @@ def _objs(builder, x, tg):
                         "sub",
                         builder.module_builder.as_(
                             builder.tuple(
-                                tg.elem_ptr(builder, data(), builder.use("from"), builder.lower(builder.use("pelem"))),
+                                target.elem_ptr(
+                                    builder, data(), builder.use("from"), builder.lower(builder.use("pelem"))
+                                ),
                                 builder.use("n"),
                             ),
                             builder.lower(builder.use("slof_t")),
@@ -299,7 +307,7 @@ def _objs(builder, x, tg):
 
     handle_methods(
         builder,
-        x,
+        statements,
         "sl",
         "sl_m",
         fields,
@@ -329,15 +337,15 @@ def _objs(builder, x, tg):
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x)
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    x.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements)
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
     for name, count in [("idx_t", 2), ("range_t", 3)]:
-        x.append(
+        statements.append(
             builder.let(
                 name,
                 builder.call(
@@ -349,7 +357,7 @@ def module(builder):
                 ),
             )
         )
-    _objs(builder, x, tg)
+    _objects(builder, statements, target)
     parts = [
         builder.let("argv", argument(builder, "argument")),
         builder.if_only(
@@ -359,7 +367,7 @@ def module(builder):
         *const_type_argument(builder, "slice.type", builder.use("argv"), "elem"),
         *size_of(builder, "slice.type", builder.use("elem"), "elem_size"),
     ]
-    _deps(builder, tg, parts)
+    _dependencies(builder, target, parts)
     parts.append(builder.let("usize", builder.lower(builder.use("usize"))))
     parts.append(
         builder.let(
@@ -382,7 +390,7 @@ def module(builder):
             builder.module_builder.as_(
                 builder.call(
                     builder.lower(builder.field(builder.use("sl"), "new")),
-                    builder.record(*[entry(f, builder.use(f)) for f in BASE]),
+                    builder.record(*[entry(field_name, builder.use(field_name)) for field_name in BASE]),
                 ),
                 builder.module_builder.eval_type(),
             ),
@@ -412,14 +420,14 @@ def module(builder):
     )
     const_function(
         builder,
-        x,
+        statements,
         "slice_b",
         "slice.type",
         body(builder, *parts),
         result=("rec", [("type", "type"), ("idx", "wrapper"), ("of", "type")]),
         arg="type",
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("type", builder.field(builder.use("slice_b"), "func")))))
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.return_(builder.record(entry("type", builder.field(builder.use("slice_b"), "func")))))
 
-    return x
+    return statements

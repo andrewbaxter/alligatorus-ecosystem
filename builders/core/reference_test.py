@@ -30,15 +30,15 @@ from ..target_mb import (
     body,
 )
 
-LIB = "lib"
-FUNCS = ["shared_read", "keep_mut", "assign_through"]
+LIBRARY = "lib"
+FUNCTIONS = ["shared_read", "keep_mut", "assign_through"]
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
-def _ref(builder, method, *fields):
+def _reference(builder, method, *fields):
     """The reference aspect `asp`'s `method` on `{xx, loc, fields...}`."""
     return interface_call(
         builder,
@@ -49,11 +49,11 @@ def _ref(builder, method, *fields):
     )
 
 
-def _unwrap(builder, res):
-    return tm.unwrap_code_value_method(builder, res)
+def _unwrap(builder, result):
+    return tm.unwrap_code_value_method(builder, result)
 
 
-def _const_7(builder):
+def _constant_seven(builder):
     """The constant int 7 as a code value (the write converts it to the place's type)."""
     return _unwrap(
         builder,
@@ -68,7 +68,7 @@ def _const_7(builder):
     )
 
 
-def _fn(builder, top, name, *stmts):
+def _reference_function(builder, top, name, *statements):
     """A const function `name` over `arg.argument` with the aspect of its type bound as `asp`, running `stmts`."""
     const_function(
         builder,
@@ -110,7 +110,7 @@ def _fn(builder, top, name, *stmts):
                 ),
             ),
             builder.let("asp", builder.field(builder.use("ak"), "value")),
-            *stmts,
+            *statements,
         ),
     )
 
@@ -121,25 +121,30 @@ def _read_kept(builder, kind):
         builder.let(
             "r",
             _unwrap(
-                builder, _ref(builder, "make", builder.entry("cv", builder.use("argv")), builder.entry("kind", kind))
+                builder,
+                _reference(builder, "make", builder.entry("cv", builder.use("argv")), builder.entry("kind", kind)),
             ),
         ),
         builder.let(
             "m",
             _unwrap(
                 builder,
-                _ref(builder, "materialize", builder.entry("cv", builder.use("r")), builder.entry("kind", kind)),
+                _reference(builder, "materialize", builder.entry("cv", builder.use("r")), builder.entry("kind", kind)),
             ),
         ),
-        builder.return_(_ref(builder, "read", builder.entry("cv", builder.use("m")))),
+        builder.return_(_reference(builder, "read", builder.entry("cv", builder.use("m")))),
     ]
 
 
-def _lib(builder):
+def _library(builder):
     top = [builder.let("d", builder.define())]
-    _fn(builder, top, "shared_read", *_read_kept(builder, builder.module_builder.eval_reference_kind_ref()))
-    _fn(builder, top, "keep_mut", *_read_kept(builder, builder.module_builder.eval_reference_kind_mut()))
-    _fn(
+    _reference_function(
+        builder, top, "shared_read", *_read_kept(builder, builder.module_builder.eval_reference_kind_ref())
+    )
+    _reference_function(
+        builder, top, "keep_mut", *_read_kept(builder, builder.module_builder.eval_reference_kind_mut())
+    )
+    _reference_function(
         builder,
         top,
         "assign_through",
@@ -147,7 +152,7 @@ def _lib(builder):
             "r",
             _unwrap(
                 builder,
-                _ref(
+                _reference(
                     builder,
                     "make",
                     builder.entry("cv", builder.use("argv")),
@@ -155,16 +160,18 @@ def _lib(builder):
                 ),
             ),
         ),
-        builder.let("v", _const_7(builder)),
+        builder.let("v", _constant_seven(builder)),
         builder.let(
             "code",
             tm.unwrap_method(
                 builder,
-                _ref(builder, "write", builder.entry("cv", builder.use("r")), builder.entry("value", builder.use("v"))),
+                _reference(
+                    builder, "write", builder.entry("cv", builder.use("r")), builder.entry("value", builder.use("v"))
+                ),
                 builder.module_builder.types_code_value(),
             ),
         ),
-        builder.let("after", _unwrap(builder, _ref(builder, "read", builder.entry("cv", builder.use("r"))))),
+        builder.let("after", _unwrap(builder, _reference(builder, "read", builder.entry("cv", builder.use("r"))))),
         builder.return_(
             ok_code_value(
                 builder, code_value_of(builder, builder.use("code"), code_value_value(builder, builder.use("after")))
@@ -174,7 +181,9 @@ def _lib(builder):
     top.append(builder.finish(builder.use("d")))
     top.append(
         builder.return_(
-            builder.record(*[builder.entry(f, builder.field(builder.use(f + "_b"), "func")) for f in FUNCS])
+            builder.record(
+                *[builder.entry(name, builder.field(builder.use(name + "_b"), "func")) for name in FUNCTIONS]
+            )
         )
     )
     return top
@@ -182,11 +191,11 @@ def _lib(builder):
 
 def _checks(builder, check):
     """The program's statements over `check` (llvm.app.AppTest: a failed check counted)."""
-    lib = builder.use("lib")
-    shared_read, keep_mut, assign_through = [builder.lower(builder.field(lib, f)) for f in FUNCS]
-    lo = lambda n: builder.lower(builder.use(n))  # noqa: E731
+    library = builder.use("lib")
+    shared_read, keep_mut, assign_through = [builder.lower(builder.field(library, name)) for name in FUNCTIONS]
+    lower_use = lambda name: builder.lower(builder.use(name))  # noqa: E731
     out = [
-        builder.let("x", builder.module_builder.as_(builder.number(5), lo("t_i32"))),
+        builder.let("x", builder.module_builder.as_(builder.number(5), lower_use("t_i32"))),
         check(builder.equal(builder.call(shared_read, builder.use("x")), builder.number(5))),
         builder.let("a1", builder.call(assign_through, builder.use("x"))),
         check(builder.equal(builder.use("x"), builder.number(7))),
@@ -195,7 +204,12 @@ def _checks(builder, check):
         builder.module_builder.set(builder.call(keep_mut, builder.use("x")), builder.number(9)),
         check(builder.equal(builder.use("x"), builder.number(9))),
         # a kept mutable reference to a pointer reaches the pointee
-        builder.let("p", tm.convert(builder, lo("ptr_cast"), builder.call(lo("key"), builder.tuple()), lo("t_pi32"))),
+        builder.let(
+            "p",
+            tm.convert(
+                builder, lower_use("ptr_cast"), builder.call(lower_use("key"), builder.tuple()), lower_use("t_pi32")
+            ),
+        ),
         builder.module_builder.set(tm.pointer_at(builder, builder.use("p"), builder.number(0)), builder.number(3)),
         builder.module_builder.set(
             tm.pointer_at(builder, builder.call(keep_mut, builder.use("p")), builder.number(0)), builder.number(11)
@@ -206,8 +220,8 @@ def _checks(builder, check):
 
 
 def module(builder, kind):
-    if kind == LIB:
-        return _lib(builder)
+    if kind == LIBRARY:
+        return _library(builder)
     assert kind == APP, kind
     app = AppTest(builder)
     app.let("lib", builder.import_local("lib", "reference-test-lib.atz"))

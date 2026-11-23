@@ -41,10 +41,10 @@ FILE = "errs.atz"
 TARGET = "errs"
 
 
-def _ok_type(builder, name, rt):
+def _ok_type(builder, name, result_type):
     """The `ok` variant's type of the eresult type `rt` (statements binding it to `okt`, leaving the const function
     with an error when `rt` is no eresult)."""
-    union_t = aspect_interface(builder, "union")
+    union_aspect = aspect_interface(builder, "union")
     variant_key = builder.module_builder.types_constkey()
 
     def key_is(i, name):
@@ -54,7 +54,7 @@ def _ok_type(builder, name, rt):
         )
 
     return [
-        builder.let("uk", aspect_lookup(builder, xx(builder), rt, union_t)),
+        builder.let("uk", aspect_lookup(builder, xx(builder), result_type, union_aspect)),
         builder.if_only(
             builder.not_(builder.field(builder.use("uk"), "is_some")),
             return_method(builder, error_code_value(builder, loc(builder), name + ": the result is not an eresult")),
@@ -62,7 +62,7 @@ def _ok_type(builder, name, rt):
         builder.let(
             "vs",
             builder.pipe(
-                builder.field(builder.use("uk"), "value"), builder.field(union_t, "variants"), builder.tuple()
+                builder.field(builder.use("uk"), "value"), builder.field(union_aspect, "variants"), builder.tuple()
             ),
         ),
         builder.if_only(
@@ -79,7 +79,7 @@ def _ok_type(builder, name, rt):
     ]
 
 
-def _pair_arg(builder, name):
+def _pair_argument(builder, name):
     """Statements reading the const function `name`'s argument `(collector, result)`: `ccv` the collector, `rcv` the
     result, `rt` its eresult type and `okt` the `ok` type, leaving with the parts' errors together."""
     return [
@@ -142,16 +142,16 @@ def _pair_arg(builder, name):
     ]
 
 
-def _add(builder, x):
+def _add(builder, statements):
     """`add((c, res))`: the failure `res`'s errors go into the collector `c`, staged in the caller; no value."""
     const_function(
         builder,
-        x,
+        statements,
         "add_b",
         "errs.add",
         body(
             builder,
-            *_pair_arg(builder, "errs.add"),
+            *_pair_argument(builder, "errs.add"),
             builder.return_(
                 const_eval_in(
                     builder,
@@ -177,20 +177,20 @@ def _add(builder, x):
 
 
 def module(builder):
-    x = []
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    function_definition(builder, x, TARGET, "collector", builder.tuple(), errors_type(builder))
+    statements = []
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    function_definition(builder, statements, TARGET, "collector", builder.tuple(), errors_type(builder))
     function_implementation(
         builder,
-        x,
+        statements,
         "collector",
         body(builder, builder.return_(builder.list_new(builder.module_builder.builtin("types", "expr_err")))),
     )
-    _add(builder, x)
-    x.append(builder.finish(builder.use("d")))
-    x.append(
+    _add(builder, statements)
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(
         builder.return_(
             builder.record(
                 entry("collector", builder.use("collector")),
@@ -198,4 +198,4 @@ def module(builder):
             )
         )
     )
-    return x
+    return statements
