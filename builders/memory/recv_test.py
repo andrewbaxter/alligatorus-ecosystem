@@ -13,7 +13,7 @@ ERR = "err"
 ERR_BORROW = "errb"
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -33,18 +33,21 @@ def module(builder, mode):
     printf = llvm_top(builder, top, setup)
     top.append(builder.let("recv", builder.import_local("recv", "recv-test-lib-llvm.atz")))
     top.append(builder.let("ct", builder.call(builder.field(builder.use("recv"), "cell"), builder.tuple())))
-    for f in ["new", "ref"]:
-        top.append(builder.let("ct_" + f, builder.field(builder.use("ct"), f)))
-    check = llvm_check(builder, printf, lambda name: _lo(builder, name))
+    for field in ["new", "ref"]:
+        top.append(builder.let("ct_" + field, builder.field(builder.use("ct"), field)))
+    check = llvm_check(builder, printf, lambda name: _lower_use(builder, name))
 
     def new():
-        return builder.call(_lo(builder, "ct_new"), builder.tuple())
+        return builder.call(_lower_use(builder, "ct_new"), builder.tuple())
 
     def as_ref(name):
-        return builder.module_builder.as_(builder.use(name), _lo(builder, "ct_ref"))
+        return builder.module_builder.as_(builder.use(name), _lower_use(builder, "ct_ref"))
 
-    def method(v, name, *args):
-        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(receiver, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(receiver), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
     if mode == APP:
         body = llvm_fails_body(
@@ -55,23 +58,23 @@ def module(builder, mode):
                 method("x", "add", as_ref("y")),
                 check(
                     builder.equal(
-                        method("x", "get"), builder.module_builder.as_(builder.number(2), _lo(builder, "t_i32"))
+                        method("x", "get"), builder.module_builder.as_(builder.number(2), _lower_use(builder, "t_i32"))
                     )
                 ),
             ],
-            lambda name: _lo(builder, name),
+            lambda name: _lower_use(builder, name),
         )
     elif mode == ERR:
         body = builder.sequence(
             builder.let("x", new()),
             method("x", "add", as_ref("x")),
-            builder.return_(builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
         )
     elif mode == ERR_BORROW:
         body = builder.sequence(
             builder.let("x", new()),
             builder.let("y", method("x", "mk")),
-            builder.return_(builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
         )
     else:
         raise AssertionError(mode)

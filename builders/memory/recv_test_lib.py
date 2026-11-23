@@ -1,8 +1,9 @@
 """recv-test-lib-llvm.atz: a test library (recv-test's): a kinded owned handle whose `mut`-self method takes a tracked
 borrow of its own type. `recv.cell(())` (a const function, as every library's type factory) yields `{new, ref}`:
 `new()` an owned cell (destructor-sys's `h_owning`: a heap i32 holding 1) of the handle type `ct` (target_mb's
-`handle_type` over `ptr(void)`, the cell read as an i32), `ref` the owned type's shared borrow type. On a cell: `get()` (`shared` self) is its
-value, `add(o)` (`mut` self; `o` a `ref`) adds the referenced cell's value into it. `x.add(y as ref)` over two cells
+`handle_type` over `ptr(void)`, the cell read as an i32), `ref` the owned type's shared borrow type. On a cell: `get()`
+(`shared` self) is its value, `add(o)` (`mut` self; `o` a `ref`) adds the referenced cell's value into it. `x.add(y as
+ref)` over two cells
 is fine; `x.add(x as ref)` must be refused by the tracker (lifetimes.atz `activation_check`: an argument holding a
 borrow of the receiver's root while the receiver is promoted to mutable for the call), not by a type error. `mk()`
 (`shared` self, a `borrow` result: values.atz's `mr_borrow`) yields a NEW owned cell by value: a borrow-result
@@ -42,51 +43,53 @@ METHODS = ["add", "get", "mk"]
 KINDS = {"add": ("mut", "value"), "get": ("shared", "value"), "mk": ("shared", "borrow")}
 # A dependency body is staged in the const function's host body: a host local is one stage up, a module binding two.
 BODY_HOST = 1
-BODY_MOD = 2
+BODY_MODULE = 2
 
 
-def _cell(builder, ptr):
+def _cell(builder, pointer):
     """The cell of the block `ptr` (a `pv`, the representation: the void pointer every handle keeps), as an i32."""
     return pointer_at(
         builder,
         convert(
             builder,
             lower_times(builder, builder.use("ptr_cast"), BODY_HOST),
-            ptr,
+            pointer,
             lower_times(builder, builder.use("pi32"), BODY_HOST),
         ),
         builder.number(0),
     )
 
 
-def _dep(builder, name, params, param_types, ret, *body_):
+def _dependency(builder, name, parameters, parameter_types, result_type, *body_):
     """Host statement: the dependency `name` over the host-local types `param_types`/`ret`, bound as `name`."""
-    lib = builder.lower(builder.use("lib"))
+    library = builder.lower(builder.use("lib"))
     return builder.let(
         name,
         function_dependency(
             builder,
-            builder.field(lib, "h_func_dep"),
+            builder.field(library, "h_func_dep"),
             builder.string(name),
-            params,
-            function_type_of(builder, lib, [builder.use(t_) for t_ in param_types], builder.use(ret)),
+            parameters,
+            function_type_of(
+                builder, library, [builder.use(type_name) for type_name in parameter_types], builder.use(result_type)
+            ),
             builder.stage(builder.sequence(*body_)),
         ),
     )
 
 
-def _setup(builder, out, tg):
+def _setup(builder, out, target):
     """In the const function's host body: the dependencies, the handle value, the owned type and the result."""
     for name in ["i32", "void", "ptr_cast", "pv", "pi32"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     out.append(
-        _dep(
+        _dependency(
             builder,
             "m_new",
             [],
             [],
             "pv",
-            builder.let("__p", tg.malloc(builder, builder.number(4), BODY_MOD)),
+            builder.let("__p", target.malloc(builder, builder.number(4), BODY_MODULE)),
             builder.module_builder.set(
                 _cell(builder, builder.use("__p")),
                 builder.module_builder.as_(builder.number(1), lower_times(builder, builder.use("i32"), BODY_HOST)),
@@ -94,8 +97,12 @@ def _setup(builder, out, tg):
             builder.return_(builder.use("__p")),
         )
     )
-    out.append(_dep(builder, "m_free", ["self"], ["pv"], "void", tg.free(builder, builder.use("self"), BODY_MOD)))
-    out.append(_dep(builder, "m_get", ["self"], ["pv"], "i32", builder.return_(_cell(builder, builder.use("self")))))
+    out.append(
+        _dependency(builder, "m_free", ["self"], ["pv"], "void", target.free(builder, builder.use("self"), BODY_MODULE))
+    )
+    out.append(
+        _dependency(builder, "m_get", ["self"], ["pv"], "i32", builder.return_(_cell(builder, builder.use("self"))))
+    )
     out.append(builder.let("m_late", builder.map_new(string_type(builder), builder.module_builder.eval_value())))
     out.append(
         builder.let(
@@ -137,7 +144,7 @@ def _setup(builder, out, tg):
     out.append(builder.let("ref_t", builder.field(builder.use("owned_r"), "ref")))
     # the referenced cell's value through its own `get` (a `shared`-self method on the borrow)
     out.append(
-        _dep(
+        _dependency(
             builder,
             "m_add",
             ["self", "other"],
@@ -168,18 +175,18 @@ def _setup(builder, out, tg):
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x, heap=True)
-    x.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    bind_value_aspects(builder, x)
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
+    target = TargetLlvm()
+    out = []
+    target.imports(builder, out, heap=True)
+    out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    out.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, out)
+    out.append(builder.let("d", builder.define()))
+    out.append(builder.option_type_let())
     for name in ["i32", "void", "ptr_cast", "ptr_to_int"]:
-        x.append(builder.let(name, builder.field(builder.use("lib"), name)))
-    x.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
-    x.append(builder.let("pi32", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("i32"))))
+        out.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    out.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    out.append(builder.let("pi32", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("i32"))))
     fields = [
         entry("floor", builder.field(builder.use("destructor"), "floor_t")),
         entry("pv", eval_type(builder)),
@@ -188,7 +195,7 @@ def module(builder):
     ]
     handle_type(
         builder,
-        x,
+        out,
         "ct",
         "ct_m",
         "recv cell",
@@ -199,7 +206,7 @@ def module(builder):
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, x, "ct")
+    levels_impl(builder, out, "ct")
 
     def method_body(name):
         if name == "add":
@@ -215,10 +222,10 @@ def module(builder):
             )
         raise AssertionError(name)
 
-    handle_methods(builder, x, "ct", "ct_m", fields, METHODS, method_body)
+    handle_methods(builder, out, "ct", "ct_m", fields, METHODS, method_body)
     parts = []
-    _setup(builder, parts, tg)
-    const_function(builder, x, "cell_b", "recv.cell", body(builder, *parts))
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("cell", builder.field(builder.use("cell_b"), "func")))))
-    return x
+    _setup(builder, parts, target)
+    const_function(builder, out, "cell_b", "recv.cell", body(builder, *parts))
+    out.append(builder.finish(builder.use("d")))
+    out.append(builder.return_(builder.record(entry("cell", builder.field(builder.use("cell_b"), "func")))))
+    return out

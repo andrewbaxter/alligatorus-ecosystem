@@ -29,15 +29,15 @@ FILE = "view-test-lib-llvm.atz"
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x)
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
+    target = TargetLlvm()
+    out = []
+    target.imports(builder, out)
+    out.append(builder.let("values", builder.import_local("values", values.FILE)))
+    out.append(builder.let("d", builder.define()))
+    out.append(builder.option_type_let())
     handle_type(
         builder,
-        x,
+        out,
         "vw",
         "vw_m",
         "record view",
@@ -71,7 +71,7 @@ def module(builder):
             )
         ),
     ]
-    const_function(builder, x, "of_b", "view.of", body(builder, *parts), result="type", arg="type")
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("of", builder.field(builder.use("of_b"), "func")))))
-    return x
+    const_function(builder, out, "of_b", "view.of", body(builder, *parts), result="type", arg="type")
+    out.append(builder.finish(builder.use("d")))
+    out.append(builder.return_(builder.record(entry("of", builder.field(builder.use("of_b"), "func")))))
+    return out

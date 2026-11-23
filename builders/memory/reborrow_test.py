@@ -44,7 +44,7 @@ from ..llvm.app import fails_check, frame_dep, func, llvm_setup, main_func
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
-PLAIN_ERRS = [
+PLAIN_ERRORS = [
     "twice_held_plain",
     "ref_mut",
     "field_twice",
@@ -55,19 +55,19 @@ PLAIN_ERRS = [
     "bcast_mut_ref",
     "land_mut_use",
 ]
-ERR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRS]
-# PLAIN_ERRS: the modes whose failing call is in a plain function (`bad`, called from `main`).
+ERR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRORS]
+# PLAIN_ERRORS: the modes whose failing call is in a plain function (`bad`, called from `main`).
 
 
-def _fn_t(builder, params, ret):
+def _function_type(builder, parameters, result):
     return builder.call(
         builder.field(builder.use("llvm"), "fn"),
-        builder.record(entry("params", builder.tuple(*params)), entry("ret", ret)),
+        builder.record(entry("params", builder.tuple(*parameters)), entry("ret", result)),
     )
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+    error = mode[4:] if mode.startswith("err_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes-sys.atz")))
@@ -97,8 +97,8 @@ def module(builder, mode=APP):
             ),
         )
     )
-    for f in ["type", "own", "ref", "mut"]:
-        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    for field in ["type", "own", "ref", "mut"]:
+        top.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
     top.append(
         builder.let(
             "rec_t",
@@ -117,98 +117,113 @@ def module(builder, mode=APP):
                 builder.field(builder.call(builder.field(builder.use("destructor"), "local"), builder.use(of)), "own"),
             )
         )
-    top.append(builder.let("rec_fn_t", _fn_t(builder, [builder.use("rec_mut")], builder.use("t_i32"))))
+    top.append(builder.let("rec_fn_t", _function_type(builder, [builder.use("rec_mut")], builder.use("t_i32"))))
     top.append(
         builder.let(
-            "bmixed_fn_t", _fn_t(builder, [builder.use("blk_mut"), builder.use("blk_ref")], builder.use("t_i32"))
+            "bmixed_fn_t",
+            _function_type(builder, [builder.use("blk_mut"), builder.use("blk_ref")], builder.use("t_i32")),
         )
     )
     top.append(
         builder.let(
-            "bmove_fn_t", _fn_t(builder, [builder.use("blk_mut"), builder.use("blk_type")], builder.use("t_i32"))
+            "bmove_fn_t",
+            _function_type(builder, [builder.use("blk_mut"), builder.use("blk_type")], builder.use("t_i32")),
         )
-    )
-    top.append(
-        builder.let("bmuse_fn_t", _fn_t(builder, [builder.use("blk_mut"), builder.use("t_i32")], builder.use("t_i32")))
     )
     top.append(
         builder.let(
-            "bshare_fn_t", _fn_t(builder, [builder.use("blk_ref"), builder.use("blk_ref")], builder.use("t_i32"))
+            "bmuse_fn_t", _function_type(builder, [builder.use("blk_mut"), builder.use("t_i32")], builder.use("t_i32"))
         )
     )
-    top.append(builder.let("mut_fn_t", _fn_t(builder, [builder.use("i32_mut")], builder.use("t_i32"))))
-    top.append(
-        builder.let("pair_fn_t", _fn_t(builder, [builder.use("i32_mut"), builder.use("i32_mut")], builder.use("t_i32")))
-    )
-    top.append(builder.let("blk_fn_t", _fn_t(builder, [builder.use("blk_mut")], builder.use("t_i32"))))
     top.append(
         builder.let(
-            "bpair_fn_t", _fn_t(builder, [builder.use("blk_mut"), builder.use("blk_mut")], builder.use("t_i32"))
+            "bshare_fn_t",
+            _function_type(builder, [builder.use("blk_ref"), builder.use("blk_ref")], builder.use("t_i32")),
         )
     )
-    top.append(builder.let("i32_fn_t", _fn_t(builder, [builder.use("t_i32")], builder.use("t_i32"))))
+    top.append(builder.let("mut_fn_t", _function_type(builder, [builder.use("i32_mut")], builder.use("t_i32"))))
+    top.append(
+        builder.let(
+            "pair_fn_t", _function_type(builder, [builder.use("i32_mut"), builder.use("i32_mut")], builder.use("t_i32"))
+        )
+    )
+    top.append(builder.let("blk_fn_t", _function_type(builder, [builder.use("blk_mut")], builder.use("t_i32"))))
+    top.append(
+        builder.let(
+            "bpair_fn_t",
+            _function_type(builder, [builder.use("blk_mut"), builder.use("blk_mut")], builder.use("t_i32")),
+        )
+    )
+    top.append(builder.let("i32_fn_t", _function_type(builder, [builder.use("t_i32")], builder.use("t_i32"))))
     top.append(
         builder.let(
             "padd_fn_t",
-            _fn_t(builder, [builder.use("rec_mut"), builder.use("t_i32")], builder.field(builder.use("llvm"), "void")),
+            _function_type(
+                builder, [builder.use("rec_mut"), builder.use("t_i32")], builder.field(builder.use("llvm"), "void")
+            ),
         )
     )
-    top.append(builder.let("main_fn_t", _fn_t(builder, [], builder.use("t_i32"))))
+    top.append(builder.let("main_fn_t", _function_type(builder, [], builder.use("t_i32"))))
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    def lof(base, name):
+    def lower_field(base, name):
         return builder.lower(builder.field(builder.use(base), name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
-    def add(place, n):
-        return builder.module_builder.set(place, builder.module_builder.operator_add(place, builder.number(n)))
+    def add(place, amount):
+        return builder.module_builder.set(place, builder.module_builder.operator_add(place, builder.number(amount)))
 
-    def coro(name, params, fn_t, *stmts):
-        top.append(func(builder, "llvm", "ll", name, params, fn_t, builder.sequence(*stmts), kind="coro_fn"))
+    def coroutine(name, parameters, function_type, *statements):
+        top.append(
+            func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements), kind="coro_fn")
+        )
 
-    def plain(name, params, fn_t, *stmts):
-        top.append(func(builder, "llvm", "ll", name, params, fn_t, builder.sequence(*stmts)))
+    def plain(name, parameters, function_type, *statements):
+        top.append(func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements)))
 
-    def pcall(name, *args):
-        return builder.call(lo(name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def plain_call(name, *arguments):
+        return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
-    def call(name, *args):
-        return builder.call(lof(name, "call"), args[0] if len(args) == 1 else builder.tuple(*args))
+    def call(name, *arguments):
+        return builder.call(
+            lower_field(name, "call"), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     def suspend():
-        return builder.call(lof("llvm", "suspend"), builder.tuple())
+        return builder.call(lower_field("llvm", "suspend"), builder.tuple())
 
     def local(name):
         """An owned local i32 `name` (`destructor.local`) holding `n`."""
         return builder.let(
             name,
             builder.module_builder.as_(
-                builder.module_builder.operator_add(builder.use("n"), builder.number(0)), lo("i32_l_own")
+                builder.module_builder.operator_add(builder.use("n"), builder.number(0)), lower_use("i32_l_own")
             ),
         )
 
-    def rec_local(n, k):
+    def record_local(first, second):
         """An owned local record {n, k}."""
         return builder.module_builder.as_(
-            builder.module_builder.as_(builder.record(entry("n", n), entry("k", k)), lo("rec_t")), lo("rec_l_own")
+            builder.module_builder.as_(builder.record(entry("n", first), entry("k", second)), lower_use("rec_t")),
+            lower_use("rec_l_own"),
         )
 
-    def marker(b):
-        return block_marker(builder, lo, b)
+    def marker(block):
+        return block_marker(builder, lower_use, block)
 
-    def land(v):
+    def land(value):
         """A labeled block whose result is `v` (the value lands at the block's landing)."""
-        return builder.module_builder.labeled("__land", builder.module_builder.return_to("__land", v))
+        return builder.module_builder.labeled("__land", builder.module_builder.return_to("__land", value))
 
     def block():
         """Statements: a block `bb` owned by the coroutine, marked `n`."""
-        return marked_block(builder, lo, "bb", builder.use("n"))
+        return marked_block(builder, lower_use, "bb", builder.use("n"))
 
-    coro(
+    coroutine(
         "bump",
         ["m"],
         "mut_fn_t",
@@ -216,7 +231,7 @@ def module(builder, mode=APP):
         add(builder.use("m"), 1),
         builder.return_(builder.module_builder.operator_add(builder.use("m"), builder.number(0))),
     )
-    coro(
+    coroutine(
         "twice",
         ["m"],
         "mut_fn_t",
@@ -225,7 +240,7 @@ def module(builder, mode=APP):
         add(builder.use("m"), 10),
         builder.return_(builder.module_builder.operator_add(builder.use("m"), builder.number(0))),
     )
-    coro(
+    coroutine(
         "pair",
         ["a", "b"],
         "pair_fn_t",
@@ -243,14 +258,14 @@ def module(builder, mode=APP):
         builder.return_(builder.module_builder.operator_add(builder.use("a"), builder.use("b"))),
     )
 
-    def nk_sum():
+    def field_sum():
         return builder.return_(
             builder.module_builder.operator_add(
                 builder.field(builder.use("m"), "n"), builder.field(builder.use("m"), "k")
             )
         )
 
-    coro(
+    coroutine(
         "mark",
         ["b"],
         "blk_fn_t",
@@ -258,7 +273,7 @@ def module(builder, mode=APP):
         add(marker(builder.use("b")), 1),
         builder.return_(marker(builder.use("b"))),
     )
-    coro(
+    coroutine(
         "mark2",
         ["b"],
         "blk_fn_t",
@@ -267,24 +282,24 @@ def module(builder, mode=APP):
         add(marker(builder.use("b")), 10),
         builder.return_(marker(builder.use("b"))),
     )
-    if err == "twice_held":
-        coro("bpair", ["a", "b"], "bpair_fn_t", suspend(), builder.return_(marker(builder.use("a"))))
-    if err is None:
-        coro(
+    if error == "twice_held":
+        coroutine("bpair", ["a", "b"], "bpair_fn_t", suspend(), builder.return_(marker(builder.use("a"))))
+    if error is None:
+        coroutine(
             "cfields",
             ["m"],
             "rec_fn_t",
             builder.let("c", call("pair", builder.field(builder.use("m"), "n"), builder.field(builder.use("m"), "k"))),
-            nk_sum(),
+            field_sum(),
         )
         plain(
             "fsum",
             ["m"],
             "rec_fn_t",
             builder.let(
-                "c", pcall("ppair", builder.field(builder.use("m"), "n"), builder.field(builder.use("m"), "k"))
+                "c", plain_call("ppair", builder.field(builder.use("m"), "n"), builder.field(builder.use("m"), "k"))
             ),
-            nk_sum(),
+            field_sum(),
         )
         plain(
             "padd",
@@ -309,7 +324,7 @@ def module(builder, mode=APP):
                             builder.module_builder.return_label("work"),
                         ),
                         builder.let("d", builder.field(builder.use("m"), "k")),
-                        pcall("padd", builder.use("m"), builder.use("d")),
+                        plain_call("padd", builder.use("m"), builder.use("d")),
                         add(builder.field(builder.use("m"), "k"), 1),
                         builder.module_builder.set(
                             builder.use("left"),
@@ -322,7 +337,7 @@ def module(builder, mode=APP):
                 builder.module_builder.operator_add(builder.field(builder.use("m"), "n"), builder.number(0))
             ),
         )
-        coro(
+        coroutine(
             "outer",
             ["n"],
             "i32_fn_t",
@@ -332,7 +347,7 @@ def module(builder, mode=APP):
             local("r"),
             builder.let("c", call("pair", builder.use("q"), builder.use("r"))),
             add(builder.use("q"), 100),
-            builder.let("s", rec_local(i32(1), i32(2))),
+            builder.let("s", record_local(i32(1), i32(2))),
             builder.let("d", call("cfields", builder.use("s"))),
             builder.return_(
                 builder.module_builder.operator_add(
@@ -340,7 +355,7 @@ def module(builder, mode=APP):
                 )
             ),
         )
-        coro(
+        coroutine(
             "bouter",
             ["n"],
             "i32_fn_t",
@@ -361,10 +376,10 @@ def module(builder, mode=APP):
             "i32_fn_t",
             *block(),
             builder.return_(
-                pcall(
+                plain_call(
                     "bshare",
-                    builder.module_builder.as_(builder.use("bb"), lo("blk_ref")),
-                    builder.module_builder.as_(builder.use("bb"), lo("blk_ref")),
+                    builder.module_builder.as_(builder.use("bb"), lower_use("blk_ref")),
+                    builder.module_builder.as_(builder.use("bb"), lower_use("blk_ref")),
                 )
             ),
         )
@@ -373,24 +388,24 @@ def module(builder, mode=APP):
             ["m"],
             "blk_fn_t",
             builder.return_(
-                pcall(
+                plain_call(
                     "bshare",
-                    builder.module_builder.as_(builder.use("m"), lo("blk_ref")),
-                    builder.module_builder.as_(builder.use("m"), lo("blk_ref")),
+                    builder.module_builder.as_(builder.use("m"), lower_use("blk_ref")),
+                    builder.module_builder.as_(builder.use("m"), lower_use("blk_ref")),
                 )
             ),
         )
-        plain("bbboth", ["n"], "i32_fn_t", *block(), builder.return_(pcall("bbshare", builder.use("bb"))))
+        plain("bbboth", ["n"], "i32_fn_t", *block(), builder.return_(plain_call("bbshare", builder.use("bb"))))
         plain(
             "lboth",
             ["n"],
             "i32_fn_t",
             *block(),
             builder.return_(
-                pcall(
+                plain_call(
                     "bshare",
-                    land(builder.module_builder.as_(builder.use("bb"), lo("blk_ref"))),
-                    builder.module_builder.as_(builder.use("bb"), lo("blk_ref")),
+                    land(builder.module_builder.as_(builder.use("bb"), lower_use("blk_ref"))),
+                    builder.module_builder.as_(builder.use("bb"), lower_use("blk_ref")),
                 )
             ),
         )
@@ -398,51 +413,58 @@ def module(builder, mode=APP):
         top.append(frame_dep(builder, "bouter"))
         check = fails_check(builder)
 
-        def run(co, frame, n, want):
-            label = "drive_" + co
+        def run(coroutine, frame, argument, want):
+            label = "drive_" + coroutine
             return [
-                builder.let(frame, builder.call(lo(co + "_frame"), builder.tuple())),
-                builder.call(lof(co, "init"), builder.tuple(builder.use(frame), i32(n))),
+                builder.let(frame, builder.call(lower_use(coroutine + "_frame"), builder.tuple())),
+                builder.call(lower_field(coroutine, "init"), builder.tuple(builder.use(frame), i32(argument))),
                 builder.module_builder.labeled(
                     label,
                     builder.module_builder.loop(
                         builder.if_only(
-                            builder.call(lof(co, "resume"), builder.use(frame)),
+                            builder.call(lower_field(coroutine, "resume"), builder.use(frame)),
                             builder.module_builder.return_label(label),
                         )
                     ),
                 ),
-                check(builder.equal(builder.call(lof(co, "result"), builder.use(frame)), builder.number(want))),
+                check(
+                    builder.equal(
+                        builder.call(lower_field(coroutine, "result"), builder.use(frame)), builder.number(want)
+                    )
+                ),
             ]
 
         checks = [
             builder.let("fails", i32(0)),
             *run("outer", "of", 1, 122),
             *run("bouter", "bf", 1, 14),
-            builder.let("s", rec_local(i32(1), i32(2))),
-            check(builder.equal(pcall("fsum", builder.use("s")), builder.number(5))),
-            builder.let("s2", rec_local(i32(1), i32(2))),
-            check(builder.equal(pcall("fstep", builder.use("s2")), builder.number(10))),
-            check(builder.equal(pcall("bboth", i32(1)), builder.number(2))),
-            check(builder.equal(pcall("bbboth", i32(1)), builder.number(2))),
-            check(builder.equal(pcall("lboth", i32(1)), builder.number(2))),
+            builder.let("s", record_local(i32(1), i32(2))),
+            check(builder.equal(plain_call("fsum", builder.use("s")), builder.number(5))),
+            builder.let("s2", record_local(i32(1), i32(2))),
+            check(builder.equal(plain_call("fstep", builder.use("s2")), builder.number(10))),
+            check(builder.equal(plain_call("bboth", i32(1)), builder.number(2))),
+            check(builder.equal(plain_call("bbboth", i32(1)), builder.number(2))),
+            check(builder.equal(plain_call("lboth", i32(1)), builder.number(2))),
             builder.return_(builder.use("fails")),
         ]
-    elif err in PLAIN_ERRS:
+    elif error in PLAIN_ERRORS:
         plain("bpairp", ["a", "b"], "bpair_fn_t", builder.return_(marker(builder.use("a"))))
         plain("bmixed", ["a", "b"], "bmixed_fn_t", builder.return_(marker(builder.use("a"))))
         plain("bmove", ["a", "b"], "bmove_fn_t", builder.return_(marker(builder.use("a"))))
         plain("bmuse", ["a", "b"], "bmuse_fn_t", builder.return_(marker(builder.use("a"))))
         bodies = {
-            "twice_held_plain": [*block(), builder.let("c", pcall("bpairp", builder.use("bb"), builder.use("bb")))],
-            "ref_mut": [*block(), builder.let("c", pcall("bmixed", builder.use("bb"), builder.use("bb")))],
+            "twice_held_plain": [
+                *block(),
+                builder.let("c", plain_call("bpairp", builder.use("bb"), builder.use("bb"))),
+            ],
+            "ref_mut": [*block(), builder.let("c", plain_call("bmixed", builder.use("bb"), builder.use("bb")))],
             "cast_move": [
                 *block(),
                 builder.let(
                     "c",
-                    pcall(
+                    plain_call(
                         "bmove",
-                        builder.module_builder.as_(builder.use("bb"), lo("blk_mut")),
+                        builder.module_builder.as_(builder.use("bb"), lower_use("blk_mut")),
                         builder.call(builder.field(builder.use("bb"), "move"), builder.tuple()),
                     ),
                 ),
@@ -451,8 +473,10 @@ def module(builder, mode=APP):
                 *block(),
                 builder.let(
                     "c",
-                    pcall(
-                        "bmuse", builder.module_builder.as_(builder.use("bb"), lo("blk_mut")), marker(builder.use("bb"))
+                    plain_call(
+                        "bmuse",
+                        builder.module_builder.as_(builder.use("bb"), lower_use("blk_mut")),
+                        marker(builder.use("bb")),
                     ),
                 ),
             ],
@@ -460,85 +484,87 @@ def module(builder, mode=APP):
                 *block(),
                 builder.let(
                     "c",
-                    pcall(
+                    plain_call(
                         "bmixed",
-                        builder.module_builder.as_(builder.use("bb"), lo("blk_mut")),
-                        builder.module_builder.as_(builder.use("bb"), lo("blk_ref")),
+                        builder.module_builder.as_(builder.use("bb"), lower_use("blk_mut")),
+                        builder.module_builder.as_(builder.use("bb"), lower_use("blk_ref")),
                     ),
                 ),
             ],
-            "bcast_mut_use": [*block(), builder.let("c", pcall("bbad", builder.use("bb")))],
-            "bcast_mut_ref": [*block(), builder.let("c", pcall("bbad", builder.use("bb")))],
+            "bcast_mut_use": [*block(), builder.let("c", plain_call("bbad", builder.use("bb")))],
+            "bcast_mut_ref": [*block(), builder.let("c", plain_call("bbad", builder.use("bb")))],
             "land_mut_use": [
                 *block(),
                 builder.let(
                     "c",
-                    pcall(
+                    plain_call(
                         "bmuse",
-                        land(builder.module_builder.as_(builder.use("bb"), lo("blk_mut"))),
+                        land(builder.module_builder.as_(builder.use("bb"), lower_use("blk_mut"))),
                         marker(builder.use("bb")),
                     ),
                 ),
             ],
             "field_twice": [
-                builder.let("s", rec_local(builder.use("n"), builder.use("n"))),
-                builder.let("c", pcall("fsame", builder.use("s"))),
+                builder.let("s", record_local(builder.use("n"), builder.use("n"))),
+                builder.let("c", plain_call("fsame", builder.use("s"))),
             ],
         }
-        if err == "field_twice":
+        if error == "field_twice":
             plain(
                 "fsame",
                 ["m"],
                 "rec_fn_t",
                 builder.return_(
-                    pcall("ppair", builder.field(builder.use("m"), "n"), builder.field(builder.use("m"), "n"))
+                    plain_call("ppair", builder.field(builder.use("m"), "n"), builder.field(builder.use("m"), "n"))
                 ),
             )
-        if err == "bcast_mut_use":
+        if error == "bcast_mut_use":
             plain(
                 "bbad",
                 ["m"],
                 "blk_fn_t",
                 builder.return_(
-                    pcall(
-                        "bmuse", builder.module_builder.as_(builder.use("m"), lo("blk_mut")), marker(builder.use("m"))
+                    plain_call(
+                        "bmuse",
+                        builder.module_builder.as_(builder.use("m"), lower_use("blk_mut")),
+                        marker(builder.use("m")),
                     )
                 ),
             )
-        if err == "bcast_mut_ref":
+        if error == "bcast_mut_ref":
             plain(
                 "bbad",
                 ["m"],
                 "blk_fn_t",
                 builder.return_(
-                    pcall(
+                    plain_call(
                         "bmixed",
-                        builder.module_builder.as_(builder.use("m"), lo("blk_mut")),
-                        builder.module_builder.as_(builder.use("m"), lo("blk_ref")),
+                        builder.module_builder.as_(builder.use("m"), lower_use("blk_mut")),
+                        builder.module_builder.as_(builder.use("m"), lower_use("blk_ref")),
                     )
                 ),
             )
-        plain("bad", ["n"], "i32_fn_t", *bodies[err], builder.return_(builder.use("n")))
-        checks = [builder.return_(pcall("bad", i32(1)))]
+        plain("bad", ["n"], "i32_fn_t", *bodies[error], builder.return_(builder.use("n")))
+        checks = [builder.return_(plain_call("bad", i32(1)))]
     else:
         top.append(frame_dep(builder, "bump"))
         bodies = {
-            "new": [local("q"), builder.let("f", builder.call(lof("bump", "new"), builder.use("q")))],
+            "new": [local("q"), builder.let("f", builder.call(lower_field("bump", "new"), builder.use("q")))],
             "init": [
                 local("q"),
                 builder.call(
-                    lof("bump", "init"),
-                    builder.tuple(builder.call(lo("bump_frame"), builder.tuple()), builder.use("q")),
+                    lower_field("bump", "init"),
+                    builder.tuple(builder.call(lower_use("bump_frame"), builder.tuple()), builder.use("q")),
                 ),
             ],
-            "owned_new": [*block(), builder.let("f", builder.call(lof("mark", "new"), builder.use("bb")))],
+            "owned_new": [*block(), builder.let("f", builder.call(lower_field("mark", "new"), builder.use("bb")))],
             "twice_held": [*block(), builder.let("c", call("bpair", builder.use("bb"), builder.use("bb")))],
         }
-        coro("bad", ["n"], "i32_fn_t", *bodies[err], builder.return_(builder.use("n")))
+        coroutine("bad", ["n"], "i32_fn_t", *bodies[error], builder.return_(builder.use("n")))
         top.append(frame_dep(builder, "bad"))
         checks = [
-            builder.let("f", builder.call(lo("bad_frame"), builder.tuple())),
-            builder.call(lof("bad", "init"), builder.tuple(builder.use("f"), i32(1))),
+            builder.let("f", builder.call(lower_use("bad_frame"), builder.tuple())),
+            builder.call(lower_field("bad", "init"), builder.tuple(builder.use("f"), i32(1))),
             builder.return_(i32(0)),
         ]
     top.append(main_func(builder, "ll", "main_fn_t", builder.sequence(*checks)))

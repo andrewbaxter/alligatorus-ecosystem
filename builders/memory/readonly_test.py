@@ -4,13 +4,13 @@ read-only value, and a sealed value after sealing, which must fail to compile.""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, llvm_top
-from .. import target_mb as tm
+from .. import target_mb
 
-ERR_RO = "err_ro"
+ERR_READONLY = "err_ro"
 ERR_SEALED = "err_sealed"
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -40,12 +40,12 @@ def module(builder, mode):
     for name, text in [("s_ok", "ok"), ("s_bad", "bad")]:
         top.append(builder.let(name, builder.call_method(builder.use("ll"), "cstr", builder.string(text))))
 
-    def i32(v):
-        return builder.module_builder.as_(builder.number(v), _lo(builder, "t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "t_i32"))
 
     common = [
-        builder.let("r", builder.module_builder.as_(i32(5), _lo(builder, "ro_i32"))),
-        builder.let("s", builder.module_builder.as_(i32(1), _lo(builder, "sealed_i32"))),
+        builder.let("r", builder.module_builder.as_(i32(5), _lower_use(builder, "ro_i32"))),
+        builder.let("s", builder.module_builder.as_(i32(1), _lower_use(builder, "sealed_i32"))),
         builder.module_builder.set(builder.use("s"), i32(7)),
         builder.call(builder.field(builder.use("s"), "seal"), builder.tuple()),
     ]
@@ -56,17 +56,17 @@ def module(builder, mode):
             builder.if_else(
                 builder.equal(
                     builder.module_builder.operator_add(
-                        builder.module_builder.as_(builder.use("r"), _lo(builder, "t_i32")),
-                        builder.module_builder.as_(builder.use("s"), _lo(builder, "t_i32")),
+                        builder.module_builder.as_(builder.use("r"), _lower_use(builder, "t_i32")),
+                        builder.module_builder.as_(builder.use("s"), _lower_use(builder, "t_i32")),
                     ),
                     builder.number(12),
                 ),
-                builder.call(puts, _lo(builder, "s_ok")),
-                builder.call(puts, _lo(builder, "s_bad")),
+                builder.call(puts, _lower_use(builder, "s_ok")),
+                builder.call(puts, _lower_use(builder, "s_bad")),
             ),
             builder.return_(i32(0)),
         )
-    elif mode == ERR_RO:
+    elif mode == ERR_READONLY:
         body = builder.sequence(*common, builder.module_builder.set(builder.use("r"), i32(6)), builder.return_(i32(0)))
     elif mode == ERR_SEALED:
         body = builder.sequence(*common, builder.module_builder.set(builder.use("s"), i32(8)), builder.return_(i32(0)))
@@ -93,7 +93,7 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
                 ),
             )
         )

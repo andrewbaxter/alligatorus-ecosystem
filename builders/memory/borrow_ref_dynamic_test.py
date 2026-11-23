@@ -21,7 +21,7 @@ TEST = "test"
 FIELD = "field"
 ERR_BIND = "err_bind"
 ERR_PASS = "err_pass"
-ERR_RET = "err_ret"
+ERR_RETURN = "err_ret"
 ERR_SWAP = "err_swap"
 ERR_PART = "err_part"
 ERR_SET = "err_set"
@@ -29,7 +29,7 @@ _PREFIX = "borrow_ref_dynamic_test."
 
 
 def module(builder, kind):
-    blk = [
+    kit_statements = [
         builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")),
         builder.option_type_let(),
@@ -48,7 +48,7 @@ def module(builder, kind):
     ]
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
     for name in ["int", "rec", "list"]:
-        blk.append(
+        kit_statements.append(
             builder.let(
                 name + "_own",
                 builder.field(
@@ -63,25 +63,36 @@ def module(builder, kind):
         ("int_mut", ("mut_type", "int_t")),
         ("int_ref", ("ref_type", "int_t")),
     ]:
-        blk.append(builder.let(name, builder.call(builder.field(builder.use("lt"), of[0]), builder.use(of[1]))))
-    funcs = []
+        kit_statements.append(
+            builder.let(name, builder.call(builder.field(builder.use("lt"), of[0]), builder.use(of[1])))
+        )
+    functions = []
 
-    def func(name, params, ret, body):
+    def function(name, parameters, result_type, body):
         """A dynamic function `name` over the parameters `params` (name, type variable) returning `ret` (a type
         variable or None), its body staged over `arg`."""
-        funcs.append(name)
-        blk.append(builder.let(name + "_b", builder.define_function(builder.use("d"), _PREFIX + name)))
-        blk.append(
+        functions.append(name)
+        kit_statements.append(builder.let(name + "_b", builder.define_function(builder.use("d"), _PREFIX + name)))
+        kit_statements.append(
             builder.function_implementation(
                 builder.use(name + "_b"),
-                builder.record(*[entry(pn, builder.use(pt)) for pn, pt in params]),
-                builder.option_type_some(builder.use(ret)) if ret is not None else builder.option_type_none(),
+                builder.record(
+                    *[
+                        entry(parameter_name, builder.use(parameter_type))
+                        for parameter_name, parameter_type in parameters
+                    ]
+                ),
+                (
+                    builder.option_type_some(builder.use(result_type))
+                    if result_type is not None
+                    else builder.option_type_none()
+                ),
                 builder.module_builder.option_none_type(),
                 builder.stage(builder.sequence(body)),
             )
         )
 
-    func(
+    function(
         "destroyed",
         [("k", "int_t")],
         None,
@@ -91,7 +102,7 @@ def module(builder, kind):
         ),
     )
     # the counted resource of the swap check: an owned handle over a record, logging its mark when destroyed
-    blk.append(
+    kit_statements.append(
         builder.let(
             "blk",
             builder.call(
@@ -111,9 +122,9 @@ def module(builder, kind):
             ),
         )
     )
-    for f in ["own", "mut"]:
-        blk.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
-    blk.append(
+    for field in ["own", "mut"]:
+        kit_statements.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
+    kit_statements.append(
         builder.let(
             "lset",
             builder.call(
@@ -122,7 +133,7 @@ def module(builder, kind):
             ),
         )
     )
-    blk.append(
+    kit_statements.append(
         builder.let(
             "lown",
             builder.call(
@@ -131,7 +142,7 @@ def module(builder, kind):
             ),
         )
     )
-    blk.append(
+    kit_statements.append(
         builder.let(
             "l0",
             builder.call(
@@ -145,30 +156,30 @@ def module(builder, kind):
         )
     )
     if kind == FIELD:
-        func(
+        function(
             "setn",
             [("m", "rec_mut"), ("n", "int_t")],
             None,
             builder.module_builder.set(builder.field(argument(builder, "m"), "n"), argument(builder, "n")),
         )
-    func(
+    function(
         "push", [("m", "list_mut"), ("n", "int_t")], None, builder.push(argument(builder, "m"), argument(builder, "n"))
     )
-    func("geti", [("r", "int_ref")], "int_t", builder.return_(argument(builder, "r")))
+    function("geti", [("r", "int_ref")], "int_t", builder.return_(argument(builder, "r")))
     if kind == ERR_PASS:
         # a mutable borrow of an int passed: the callee's slot would be a copy
-        func(
+        function(
             "seti",
             [("m", "int_mut"), ("n", "int_t")],
             None,
             builder.module_builder.set(argument(builder, "m"), argument(builder, "n")),
         )
-    if kind == ERR_RET:
+    if kind == ERR_RETURN:
         # a mutable borrow of an int returned: the result would be a copy
-        func("keep", [("m", "int_mut")], "int_mut", builder.return_(argument(builder, "m")))
+        function("keep", [("m", "int_mut")], "int_mut", builder.return_(argument(builder, "m")))
     if kind == ERR_SET:
         # the record replaced through a mutable borrow of it: the caller's binding would keep the old record
-        func(
+        function(
             "setr",
             [("m", "rec_mut"), ("v", "rec_t")],
             None,
@@ -176,7 +187,7 @@ def module(builder, kind):
         )
     if kind == ERR_SWAP:
         # the handle replaced through a mutable borrow of it: the caller's binding would keep the old handle
-        func(
+        function(
             "swap",
             [("b", "blk_mut")],
             None,
@@ -196,21 +207,21 @@ def module(builder, kind):
                 ),
             ),
         )
-    blk.append(builder.finish(builder.use("d")))
-    blk.append(
+    kit_statements.append(builder.finish(builder.use("d")))
+    kit_statements.append(
         builder.return_(
             builder.record(
-                *[entry(n, builder.field(builder.use(n + "_b"), "func")) for n in funcs],
+                *[entry(name, builder.field(builder.use(name + "_b"), "func")) for name in functions],
                 *[
-                    entry(n, builder.use(n))
-                    for n in ["rec_t", "int_own", "rec_own", "list_own", "int_mut", "blk_own", "lown", "l0"]
+                    entry(name, builder.use(name))
+                    for name in ["rec_t", "int_own", "rec_own", "list_own", "int_mut", "blk_own", "lown", "l0"]
                 ],
             )
         )
     )
-    top = [builder.let("k", builder.lower(builder.sequence(*blk)))]
+    top = [builder.let("k", builder.lower(builder.sequence(*kit_statements)))]
 
-    def k(name):
+    def kit(name):
         return builder.field(builder.use("k"), name)
 
     def log(label, value):
@@ -218,18 +229,18 @@ def module(builder, kind):
             builder.module_builder.log(), builder.concatenate(builder.string(label + " "), builder.to_string(value))
         )
 
-    def rec(n, kk, owned):
+    def owned_record(value, mark, owned):
         return builder.module_builder.as_(
             builder.module_builder.as_(
-                builder.record(entry("n", builder.int_of(n)), entry("k", builder.int_of(kk))), k("rec_t")
+                builder.record(entry("n", builder.int_of(value)), entry("k", builder.int_of(mark))), kit("rec_t")
             ),
-            k(owned),
+            kit(owned),
         )
 
-    top.append(builder.let("r", rec(1, 9, "rec_own")))
+    top.append(builder.let("r", owned_record(1, 9, "rec_own")))
     if kind == FIELD:
         top += [
-            builder.call(k("setn"), builder.record(entry("m", builder.use("r")), entry("n", builder.int_of(5)))),
+            builder.call(kit("setn"), builder.record(entry("m", builder.use("r")), entry("n", builder.int_of(5)))),
             log("field", builder.field(builder.use("r"), "n")),
         ]
         return top
@@ -237,38 +248,40 @@ def module(builder, kind):
         builder.let(
             "l",
             builder.module_builder.as_(
-                builder.list_new(builder.module_builder.types_int(), builder.int_of(1)), k("list_own")
+                builder.list_new(builder.module_builder.types_int(), builder.int_of(1)), kit("list_own")
             ),
         ),
-        builder.call(k("push"), builder.record(entry("m", builder.use("l")), entry("n", builder.int_of(7)))),
+        builder.call(kit("push"), builder.record(entry("m", builder.use("l")), entry("n", builder.int_of(7)))),
         log("pushed", builder.field(builder.use("l"), "len")),
-        builder.let("i", builder.module_builder.as_(builder.int_of(3), k("int_own"))),
-        log("shared", builder.call(k("geti"), builder.record(entry("r", builder.use("i"))))),
+        builder.let("i", builder.module_builder.as_(builder.int_of(3), kit("int_own"))),
+        log("shared", builder.call(kit("geti"), builder.record(entry("r", builder.use("i"))))),
     ]
     if kind == ERR_BIND:
         top += [
-            builder.let("im", builder.module_builder.as_(builder.use("i"), k("int_mut"))),
+            builder.let("im", builder.module_builder.as_(builder.use("i"), kit("int_mut"))),
             builder.module_builder.set(builder.use("im"), builder.int_of(2)),
         ]
     if kind == ERR_PASS:
-        top.append(builder.call(k("seti"), builder.record(entry("m", builder.use("i")), entry("n", builder.int_of(7)))))
-    if kind == ERR_RET:
-        top.append(builder.call(k("keep"), builder.record(entry("m", builder.use("i")))))
+        top.append(
+            builder.call(kit("seti"), builder.record(entry("m", builder.use("i")), entry("n", builder.int_of(7))))
+        )
+    if kind == ERR_RETURN:
+        top.append(builder.call(kit("keep"), builder.record(entry("m", builder.use("i")))))
     if kind == ERR_PART:
         top += [
-            builder.let("rm", builder.module_builder.as_(builder.field(builder.use("r"), "n"), k("int_mut"))),
+            builder.let("rm", builder.module_builder.as_(builder.field(builder.use("r"), "n"), kit("int_mut"))),
             builder.module_builder.set(builder.use("rm"), builder.int_of(2)),
         ]
     if kind == ERR_SET:
         top += [
             builder.call(
-                k("setr"),
+                kit("setr"),
                 builder.record(
                     entry("m", builder.use("r")),
                     entry(
                         "v",
                         builder.module_builder.as_(
-                            builder.record(entry("n", builder.int_of(8)), entry("k", builder.int_of(8))), k("rec_t")
+                            builder.record(entry("n", builder.int_of(8)), entry("k", builder.int_of(8))), kit("rec_t")
                         ),
                     ),
                 ),
@@ -277,19 +290,19 @@ def module(builder, kind):
         ]
     if kind == ERR_SWAP:
         top += [
-            builder.let("b", rec(0, 1, "blk_own")),
-            builder.call(k("swap"), builder.record(entry("b", builder.use("b")))),
+            builder.let("b", owned_record(0, 1, "blk_own")),
+            builder.call(kit("swap"), builder.record(entry("b", builder.use("b")))),
             log("swapped", builder.field(builder.use("b"), "k")),
         ]
     top += [
         builder.let(
             "o",
             builder.module_builder.as_(
-                builder.list_new(builder.module_builder.types_int(), builder.int_of(1)), k("lown")
+                builder.list_new(builder.module_builder.types_int(), builder.int_of(1)), kit("lown")
             ),
         ),
         builder.push(builder.use("o"), builder.int_of(6)),
-        builder.let("ol", builder.module_builder.as_(builder.use("o"), k("l0"))),
+        builder.let("ol", builder.module_builder.as_(builder.use("o"), kit("l0"))),
         log("level", builder.call_method(builder.use("ol"), "get", builder.int_of(1))),
     ]
     return top

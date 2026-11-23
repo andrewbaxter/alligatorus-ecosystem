@@ -11,15 +11,15 @@ ownership (`forget`: `v.forget()`), the fields only the sys surface's keys name.
 from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, main_func
 from ..root_mode import APP, root_mode_finish
 
-ERR_STEPS = ["adopt", "type", "raw", "forget"]
+ERROR_STEPS = ["adopt", "type", "raw", "forget"]
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+    error = mode[4:] if mode.startswith("err_") else None
     setup = []
     llvm_setup(builder, setup)
     setup.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
@@ -37,15 +37,15 @@ def module(builder, mode=APP):
     setup.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
     setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
-    for f in ["type", "new", "ref", "mut"]:
-        setup.append(builder.let("ints_" + f, builder.field(builder.use("ints"), f)))
-    if err == "adopt":
+    for field in ["type", "new", "ref", "mut"]:
+        setup.append(builder.let("ints_" + field, builder.field(builder.use("ints"), field)))
+    if error == "adopt":
         setup.append(
             builder.let(
                 "ints_own", builder.call(builder.field(builder.use("destructor"), "adopt"), builder.use("ints_type"))
             )
         )
-    elif err == "type":
+    elif error == "type":
         setup.append(
             builder.let(
                 "blk",
@@ -60,29 +60,36 @@ def module(builder, mode=APP):
         )
     top = []
     printf = llvm_top(builder, top, setup)
-    check = llvm_check(builder, printf, lambda name: _lo(builder, name))
+    check = llvm_check(builder, printf, lambda name: _lower_use(builder, name))
 
-    def method(v, name, *args):
-        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(receiver, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(receiver), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
-    stmts = [
-        builder.let("v", builder.call(_lo(builder, "ints_new"), builder.tuple())),
+    statements = [
+        builder.let("v", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
         method("v", "push", builder.number(3)),
         method("v", "push", builder.number(4)),
         builder.sequence(
-            builder.let("w", builder.module_builder.as_(builder.use("v"), _lo(builder, "ints_mut"))),
+            builder.let("w", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "ints_mut"))),
             method("w", "push", builder.number(5)),
         ),
         builder.sequence(
-            builder.let("r", builder.module_builder.as_(builder.use("v"), _lo(builder, "ints_ref"))),
+            builder.let("r", builder.module_builder.as_(builder.use("v"), _lower_use(builder, "ints_ref"))),
             check(builder.equal(builder.field(builder.use("r"), "len"), builder.number(3))),
             check(builder.equal(method("r", "at", builder.number(2)), builder.number(5))),
         ),
     ]
-    if err == "raw":
-        stmts.append(builder.let("p", method("v", "raw", builder.tuple())))
-    elif err == "forget":
-        stmts.append(builder.let("p", method("v", "forget", builder.tuple())))
-    top.append(main_func(builder, "ll", "main_fn_t", llvm_fails_body(builder, stmts, lambda name: _lo(builder, name))))
+    if error == "raw":
+        statements.append(builder.let("p", method("v", "raw", builder.tuple())))
+    elif error == "forget":
+        statements.append(builder.let("p", method("v", "forget", builder.tuple())))
+    top.append(
+        main_func(
+            builder, "ll", "main_fn_t", llvm_fails_body(builder, statements, lambda name: _lower_use(builder, name))
+        )
+    )
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
     return top

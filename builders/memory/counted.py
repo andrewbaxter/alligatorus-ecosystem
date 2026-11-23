@@ -6,7 +6,7 @@ do it, and they are registry.py `SYS_IMPORTERS` for it. Every helper is a staged
 module binding `c` (libc), `destructor` (destructor-sys.atz), `blk_own` (the test's adopting type over `ptr(void)`),
 `ptr_cast` and `t_pi32`; `lo(name)` lowers a module binding."""
 
-from .. import target_mb as tm
+from .. import target_mb
 
 # The block's size: room for the mark and whatever a test adds.
 SIZE = 16
@@ -30,12 +30,12 @@ def owned_block(builder, lo):
 def block_marker(builder, lo, b):
     """The first i32 of the owned block `b` (an owner or a borrow of it), read through its raw pointer
     (destructor-sys's `raw` key): a place, read and assigned."""
-    return tm.pointer_at(
+    return target_mb.pointer_at(
         builder,
-        tm.convert(
+        target_mb.convert(
             builder,
             lo("ptr_cast"),
-            tm.sys_raw(builder, b, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
+            target_mb.sys_raw(builder, b, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
             lo("t_pi32"),
         ),
         builder.number(0),

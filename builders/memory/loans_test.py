@@ -26,7 +26,7 @@ argument borrows coexist (each is held for the call, as every target's call hold
 is refused, while two blocks passed to `pair` build and run (`pair2`).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
@@ -69,27 +69,27 @@ RUN_STEPS = [
 ]
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+    error = mode[4:] if mode.startswith("err_") else None
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    lib = builder.use("llvm")
-    for t in ["i32", "void"]:
-        top.append(builder.let("t_" + t, builder.field(lib, t)))
-    top.append(builder.let("t_pv", builder.call(builder.field(lib, "ptr"), builder.use("t_void"))))
-    top.append(builder.let("t_pi32", builder.call(builder.field(lib, "ptr"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(lib, "ptr_cast")))
+    library = builder.use("llvm")
+    for type_name in ["i32", "void"]:
+        top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
+    top.append(builder.let("t_pv", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
             "main_fn_t",
             builder.call(
-                builder.field(lib, "fn"),
+                builder.field(library, "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
             ),
         )
@@ -98,7 +98,7 @@ def module(builder, mode=APP):
         builder.let(
             "count",
             builder.call(
-                builder.field(lib, "alloc_dep"),
+                builder.field(library, "alloc_dep"),
                 builder.record(
                     builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("t_i32"))
                 ),
@@ -107,29 +107,29 @@ def module(builder, mode=APP):
     )
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder,
-                _lo(builder, "ptr_cast"),
-                builder.call(_lo(builder, "count"), builder.tuple()),
-                _lo(builder, "t_pi32"),
+                _lower_use(builder, "ptr_cast"),
+                builder.call(_lower_use(builder, "count"), builder.tuple()),
+                _lower_use(builder, "t_pi32"),
             ),
             builder.number(0),
         )
 
-    def fn_dep(name, params, param_types, ret, body_):
-        return typed_func_dep(builder, lib, name, params, param_types, ret, body_)
+    def function_dependency(name, parameters, parameter_types, result_type, body_):
+        return typed_func_dep(builder, library, name, parameters, parameter_types, result_type, body_)
 
     top.append(
-        fn_dep(
+        function_dependency(
             "destroy",
             ["p"],
             ["t_pv"],
             "t_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(_lo(builder, "c"), "free"), builder.use("p")),
+                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("p")),
             ),
         )
     )
@@ -149,19 +149,19 @@ def module(builder, mode=APP):
             ),
         )
     )
-    for f in ["type", "own", "ref", "mut"]:
-        top.append(builder.let("blk_" + f, builder.field(builder.use("blk"), f)))
+    for field in ["type", "own", "ref", "mut"]:
+        top.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
     # the result: an owned record holding the block's plain pointer (the loan keeps the block alive)
     top.append(
         builder.let(
             "rec_t",
             builder.call(
-                builder.field(lib, "record"),
+                builder.field(library, "record"),
                 builder.record(builder.entry("b", builder.use("t_pv")), builder.entry("x", builder.use("t_i32"))),
             ),
         )
     )
-    top.append(fn_dep("rsink", ["q"], ["rec_t"], "t_void", builder.sequence()))
+    top.append(function_dependency("rsink", ["q"], ["rec_t"], "t_void", builder.sequence()))
     top.append(
         builder.let(
             "prec",
@@ -176,42 +176,46 @@ def module(builder, mode=APP):
             ),
         )
     )
-    for f in ["type", "own"]:
-        top.append(builder.let("prec_" + f, builder.field(builder.use("prec"), f)))
-    top.append(fn_dep("bsink", ["q"], ["blk_type"], "t_void", builder.sequence()))
-    top.append(fn_dep("keep", ["q"], ["prec_type"], "t_void", builder.sequence()))
+    for field in ["type", "own"]:
+        top.append(builder.let("prec_" + field, builder.field(builder.use("prec"), field)))
+    top.append(function_dependency("bsink", ["q"], ["blk_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("keep", ["q"], ["prec_type"], "t_void", builder.sequence()))
     top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes-sys.atz")))
 
-    def result(b):
+    def result(block_borrow):
         return builder.sequence(
             builder.return_(
                 builder.module_builder.as_(
                     builder.record(
                         builder.entry(
                             "b",
-                            tm.sys_raw(builder, b, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
+                            target_mb.sys_raw(
+                                builder,
+                                block_borrow,
+                                builder.lower(builder.field(builder.use("destructor"), "raw_key")),
+                            ),
                         ),
-                        builder.entry("x", builder.module_builder.as_(builder.number(1), _lo(builder, "t_i32"))),
+                        builder.entry("x", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
                     ),
-                    _lo(builder, "prec_own"),
+                    _lower_use(builder, "prec_own"),
                 )
             )
         )
 
     top.extend(
         lifetime_func_deps(
-            builder, lib, builder.use("lt"), "pend", ["b"], ["blk_ref"], "prec_type", result(builder.use("b"))
+            builder, library, builder.use("lt"), "pend", ["b"], ["blk_ref"], "prec_type", result(builder.use("b"))
         )
     )
     top.extend(
         lifetime_func_deps(
-            builder, lib, builder.use("lt"), "pendm", ["b"], ["blk_mut"], "prec_type", result(builder.use("b"))
+            builder, library, builder.use("lt"), "pendm", ["b"], ["blk_mut"], "prec_type", result(builder.use("b"))
         )
     )
     top.extend(
         lifetime_func_deps(
             builder,
-            lib,
+            library,
             builder.use("lt"),
             "idf",
             ["b"],
@@ -225,7 +229,7 @@ def module(builder, mode=APP):
     top.extend(
         lifetime_func_deps(
             builder,
-            lib,
+            library,
             builder.use("lt"),
             "pair",
             ["a", "b"],
@@ -237,7 +241,7 @@ def module(builder, mode=APP):
     top.extend(
         lifetime_func_deps(
             builder,
-            lib,
+            library,
             builder.use("lt"),
             "pairm",
             ["a", "b"],
@@ -246,7 +250,7 @@ def module(builder, mode=APP):
             result(builder.use("a")),
         )
     )
-    top.append(fn_dep("msink", ["q"], ["blk_mut"], "t_void", builder.sequence()))
+    top.append(function_dependency("msink", ["q"], ["blk_mut"], "t_void", builder.sequence()))
     # a record of a plain field and an owned one, and lifetime functions returning their borrow of it (references
     # without a root: what is reached through them is wrapped at the borrow's kind)
     top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
@@ -266,8 +270,8 @@ def module(builder, mode=APP):
             ),
         )
     )
-    for f in ["new", "ref", "mut"]:
-        top.append(builder.let("hrec_" + f, builder.field(builder.use("hrec"), f)))
+    for field in ["new", "ref", "mut"]:
+        top.append(builder.let("hrec_" + field, builder.field(builder.use("hrec"), field)))
     # a library's handle type over the record's mutable borrow (view-test-lib-llvm.atz)
     top.append(builder.let("view", builder.import_local("view", "view-test-lib-llvm.atz")))
     top.append(
@@ -276,7 +280,7 @@ def module(builder, mode=APP):
     top.extend(
         lifetime_func_deps(
             builder,
-            lib,
+            library,
             builder.use("lt"),
             "idr",
             ["h"],
@@ -288,7 +292,7 @@ def module(builder, mode=APP):
     top.extend(
         lifetime_func_deps(
             builder,
-            lib,
+            library,
             builder.use("lt"),
             "idm",
             ["h"],
@@ -302,12 +306,12 @@ def module(builder, mode=APP):
     # the result reaches the payload through it)
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     top.append(builder.let("ob", builder.call(builder.field(builder.use("option"), "type"), builder.use("blk_type"))))
-    for f in ["some", "none", "mut"]:
-        top.append(builder.let("ob_" + f, builder.field(builder.use("ob"), f)))
+    for field in ["some", "none", "mut"]:
+        top.append(builder.let("ob_" + field, builder.field(builder.use("ob"), field)))
     top.extend(
         lifetime_func_deps(
             builder,
-            lib,
+            library,
             builder.use("lt"),
             "ido",
             ["o"],
@@ -319,19 +323,22 @@ def module(builder, mode=APP):
 
     def block():
         return builder.module_builder.as_(
-            builder.call(builder.field(_lo(builder, "c"), "malloc"), builder.number(16)), _lo(builder, "blk_own")
+            builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16)),
+            _lower_use(builder, "blk_own"),
         )
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "t_i32"))
 
     def fail(code):
         return builder.if_only(
             builder.equal(builder.use("fails"), i32(0)), builder.module_builder.set(builder.use("fails"), i32(code))
         )
 
-    def call(name, *args):
-        return builder.call(_lo(builder, name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def call(name, *arguments):
+        return builder.call(
+            _lower_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     def move(name):
         return builder.call(builder.field(builder.use(name), "move"), builder.tuple())
@@ -394,12 +401,12 @@ def module(builder, mode=APP):
         "mut": builder.sequence(
             builder.let("x", block()),
             builder.let("r", call("pend", builder.use("x"))),
-            builder.let("w", builder.module_builder.as_(builder.use("x"), _lo(builder, "blk_mut"))),
+            builder.let("w", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "blk_mut"))),
         ),
         "read": builder.sequence(
             builder.let("x", block()),
             builder.let("r", call("pendm", builder.use("x"))),
-            builder.let("w", builder.module_builder.as_(builder.use("x"), _lo(builder, "blk_ref"))),
+            builder.let("w", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "blk_ref"))),
         ),
         "pass": builder.sequence(
             builder.let("x", block()), builder.let("r", call("pend", builder.use("x"))), call("keep", move("r"))
@@ -407,7 +414,7 @@ def module(builder, mode=APP):
         "typed": builder.sequence(
             builder.let("x", block()),
             builder.let("r", call("pend", builder.use("x"))),
-            builder.let("q", builder.module_builder.as_(move("r"), _lo(builder, "prec_type"))),
+            builder.let("q", builder.module_builder.as_(move("r"), _lower_use(builder, "prec_type"))),
         ),
         "moved": builder.sequence(
             builder.let("x", block()),
@@ -452,53 +459,56 @@ def module(builder, mode=APP):
         ),
     )
 
-    def hrec():
+    def owning_record():
         return builder.call(
-            _lo(builder, "hrec_new"), builder.record(builder.entry("n", i32(1)), builder.entry("b", block()))
+            _lower_use(builder, "hrec_new"), builder.record(builder.entry("n", i32(1)), builder.entry("b", block()))
         )
 
     # the plain field assigned through the shared result (its place is a shared borrow)
     steps["wrap_set"] = builder.sequence(
-        builder.let("x", hrec()), builder.module_builder.set(builder.field(call("idr", builder.use("x")), "n"), i32(5))
+        builder.let("x", owning_record()),
+        builder.module_builder.set(builder.field(call("idr", builder.use("x")), "n"), i32(5)),
     )
     # the owned field passed where an owned block is taken through the mutable result (a borrow of the record's
     # field: nothing moves out of the record through a reference)
     steps["wrap_take"] = builder.sequence(
-        builder.let("x", hrec()), call("bsink", builder.field(call("idm", builder.use("x")), "b"))
+        builder.let("x", owning_record()), call("bsink", builder.field(call("idm", builder.use("x")), "b"))
     )
     # the controls: a borrow a lifetime function returns, accessed as a temporary, holds its loans as long as what
     # is reached through it lives (to the end of the statement here): the record is used again after the
     # assignment through it, after a read through it in a condition, and dropped at the end
     steps["wrap_mut"] = builder.sequence(
-        builder.let("x", hrec()),
+        builder.let("x", owning_record()),
         builder.module_builder.set(builder.field(call("idm", builder.use("x")), "n"), i32(5)),
-        builder.sequence(builder.let("w", builder.module_builder.as_(builder.use("x"), _lo(builder, "hrec_ref")))),
+        builder.sequence(
+            builder.let("w", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "hrec_ref")))
+        ),
         builder.module_builder.set(builder.field(call("idm", builder.use("x")), "n"), i32(6)),
     )
     steps["wrap_read"] = builder.sequence(
-        builder.let("x", hrec()),
+        builder.let("x", owning_record()),
         builder.if_only(
             builder.equal(builder.field(call("idr", builder.use("x")), "n"), i32(1)),
             builder.module_builder.set(builder.field(call("idm", builder.use("x")), "n"), i32(2)),
         ),
-        builder.let("w", builder.module_builder.as_(builder.use("x"), _lo(builder, "hrec_mut"))),
+        builder.let("w", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "hrec_mut"))),
     )
     # a borrow binding loaded and converted to a handle over its type (a library's view of the record): the load's
     # reservation ends at the conversion, so the binding drops at its block's end and the record is used after
     steps["view"] = builder.sequence(
-        builder.let("x", hrec()),
+        builder.let("x", owning_record()),
         builder.sequence(
-            builder.let("m", builder.module_builder.as_(builder.use("x"), _lo(builder, "hrec_mut"))),
-            builder.let("v", builder.module_builder.as_(builder.use("m"), _lo(builder, "hrec_view"))),
+            builder.let("m", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "hrec_mut"))),
+            builder.let("v", builder.module_builder.as_(builder.use("m"), _lower_use(builder, "hrec_view"))),
             builder.module_builder.set(builder.field(builder.use("v"), "n"), i32(3)),
         ),
         builder.module_builder.set(builder.field(call("idm", builder.use("x")), "n"), i32(4)),
     )
     # a match on the result: every arm ends the result's loans, the arm binding no payload (a unit variant's) and
     # the arm whose payload binding drops alike, so the option moves out after the match
-    for name, ctor, arg in [("match_unit", "ob_none", builder.tuple()), ("match_some", "ob_some", block())]:
+    for name, constructor, argument in [("match_unit", "ob_none", builder.tuple()), ("match_some", "ob_some", block())]:
         steps[name] = builder.sequence(
-            builder.let("x", call(ctor, arg)),
+            builder.let("x", call(constructor, argument)),
             builder.match_of(
                 call("ido", builder.use("x")),
                 "v",
@@ -518,9 +528,12 @@ def module(builder, mode=APP):
                 ),
             ),
         )
-    for name, ctor, arg in [("match_else", "ob_none", builder.tuple()), ("match_else_some", "ob_some", block())]:
+    for name, constructor, argument in [
+        ("match_else", "ob_none", builder.tuple()),
+        ("match_else_some", "ob_some", block()),
+    ]:
         steps[name] = builder.sequence(
-            builder.let("x", call(ctor, arg)),
+            builder.let("x", call(constructor, argument)),
             builder.match_of(
                 call("ido", builder.use("x")), "v", builder.sequence(), builder.entry("some", builder.sequence())
             ),
@@ -546,7 +559,7 @@ def module(builder, mode=APP):
             builder.entry(
                 "none",
                 builder.sequence(
-                    builder.let("w", builder.module_builder.as_(builder.use("x"), _lo(builder, "ob_mut"))),
+                    builder.let("w", builder.module_builder.as_(builder.use("x"), _lower_use(builder, "ob_mut"))),
                     builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
                 ),
             ),
@@ -567,21 +580,24 @@ def module(builder, mode=APP):
     )
     # a reference reached through the result and bound holds the loans: the record cannot move while it lives
     steps["wrap_bound"] = builder.sequence(
-        builder.let("x", hrec()),
+        builder.let("x", owning_record()),
         builder.let(
-            "r", builder.module_builder.as_(builder.field(call("idm", builder.use("x")), "b"), _lo(builder, "blk_mut"))
+            "r",
+            builder.module_builder.as_(
+                builder.field(call("idm", builder.use("x")), "b"), _lower_use(builder, "blk_mut")
+            ),
         ),
         builder.let("y", move("x")),
     )
-    stmts = [builder.let("fails", i32(0))]
-    if err is not None:
-        stmts.append(steps[err])
+    statements = [builder.let("fails", i32(0))]
+    if error is not None:
+        statements.append(steps[error])
     else:
         total = 0
         for number, (name, delta) in enumerate(RUN_STEPS, 1):
-            stmts.append(steps[name])
+            statements.append(steps[name])
             total += delta
-            stmts.append(builder.if_only(builder.not_(builder.equal(cell(), builder.number(total))), fail(number)))
+            statements.append(builder.if_only(builder.not_(builder.equal(cell(), builder.number(total))), fail(number)))
     top.append(platform_let(builder))
     top.append(
         builder.let(
@@ -593,11 +609,11 @@ def module(builder, mode=APP):
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry(
-                        "body", builder.stage(builder.sequence(*stmts, builder.return_(builder.use("fails"))))
+                        "body", builder.stage(builder.sequence(*statements, builder.return_(builder.use("fails"))))
                     ),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(IR if err is not None else mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(IR if error is not None else mode, builder, builder.use("platform"), builder.use("ll")))
     return top
