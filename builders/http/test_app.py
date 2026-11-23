@@ -181,12 +181,13 @@ def module(e, mode=APP, instrumented=False):
     top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
     top.append(e.let("t_span", e.fld(e.v("ex"), "span")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    top.append(e.let("serve_fn_t", k.fn_t(["conn", "t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_i32", "t_u64"], "t_void")))
-    top.append(e.let("client_fn_t", k.fn_t(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+    top.append(e.let("serve_fn_t", k.fn_t(["t_loop", "conn", "t_u64"], "t_void")))
+    top.append(e.let("acceptor_fn_t", k.fn_t(["t_loop", "t_stream", "t_i32", "t_u64"], "t_void")))
+    top.append(e.let("client_fn_t", k.fn_t(["t_loop", "t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
+    top.append(e.let("stopper_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
     top.append(e.let("event_t", e.fld(e.v("ex"), "event")))
-    top.append(e.let("sink_signal_fn_t", k.fn_t(["event_t", "t_pu8"], "t_void")))
+    top.append(e.let("sink_signal_fn_t", k.fn_t(["t_loop", "event_t", "t_pu8"], "t_void")))
     for name, text in TEXTS:
         k.text(top, name, text)
     k.global_(top, "fails", "t_i32")
@@ -224,7 +225,7 @@ def module(e, mode=APP, instrumented=False):
     response = hg.response
 
     def now():
-        return io.ex("now", e.tup())
+        return io.ex("now", v("l"))
 
     def fails():
         return k.at(k.gptr("fails"))
@@ -438,7 +439,7 @@ def module(e, mode=APP, instrumented=False):
             None,
         ),
     )
-    tasks.coro(e, k, top, "serve", ["conn", "tmo"], "serve_fn_t", serve)
+    tasks.coro(e, k, top, "serve", ["l", "conn", "tmo"], "serve_fn_t", serve, local=True)
 
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
     acceptor = e.seq(
@@ -448,20 +449,26 @@ def module(e, mode=APP, instrumented=False):
         hg.print_("line"),
         k.loop(
             "conns",
-            let("tcp", io.ex("tcp_new", e.tup())),
+            let("tcp", io.ex("tcp_new", v("l"))),
             let("status", io.accept(v("listener"), v("tcp"))),
-            k.if_(k.lt(v("status"), e.n(0)), io.await_op(io.ex("sleep", u64(100))), k.cont("conns")),
+            k.if_(k.lt(v("status"), e.n(0)), io.await_op(io.ex("sleep", v("l"), u64(100))), k.cont("conns")),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
             e.mb.try_catch_finally(
                 tasks.spawn(
-                    e, k, "serve", lib("conn_new", e.call(e.fld(v("tcp"), "move"), e.tup()), usize(CAP)), v("tmo")
+                    e,
+                    k,
+                    "serve",
+                    v("l"),
+                    io.ex("loop_clone", v("l")),
+                    lib("conn_new", e.call(e.fld(v("tcp"), "move"), e.tup()), usize(CAP)),
+                    v("tmo"),
                 ),
                 ("__e4", k.lo("error"), k.trap()),
                 None,
             ),
         ),
     )
-    tasks.coro(e, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
+    tasks.coro(e, k, top, "acceptor", ["l", "listener", "port", "tmo"], "acceptor_fn_t", acceptor, local=True)
 
     # client(port, peer, tmo): the checks over one connection to the server, then one to the peer.
     def header_is(resp, name, value, n):
@@ -538,7 +545,7 @@ def module(e, mode=APP, instrumented=False):
 
     def connected(host):
         """A new connection to the peer at `b_<host>`."""
-        return let("remote", awaited("connect", b(host), port16("peer"), usize(CAP), v("dl")))
+        return let("remote", awaited("connect", v("l"), b(host), port16("peer"), usize(CAP), v("dl")))
 
     def kind_of():
         """The number of the error `err`'s kind (`ERROR_KINDS`)."""
@@ -553,7 +560,7 @@ def module(e, mode=APP, instrumented=False):
         )
 
     client_checks = [
-        let("remote", awaited("connect", b("localhost"), port16("port"), usize(CAP), v("dl"))),
+        let("remote", awaited("connect", v("l"), b("localhost"), port16("port"), usize(CAP), v("dl"))),
         # GET /hello
         exchange(
             request("s_get", "s_hello_path", headers(("s_host", "s_localhost"))),
@@ -768,30 +775,34 @@ def module(e, mode=APP, instrumented=False):
         let("sink_buf", io.ex("buf_new", usize(SINK_LEN))),
         let("sink_bufp", raw_data(v("sink_buf"))),
         let("sev", io.ex("event_new", e.tup())),
-        tasks.spawn(e, k, "sink_signal", io.ex("event_clone", v("sev")), v("sink_bufp")),
+        tasks.spawn(
+            e, k, "sink_signal", v("l"), io.ex("loop_clone", v("l")), io.ex("event_clone", v("sev")), v("sink_bufp")
+        ),
         sink(34),
         sink(35, ("s_content_length", "s_sink_len")),
     ]
 
     error_checks = [
         # nobody listens at the dead port
-        expect_error("io", 41, let("remote", awaited("connect", b("loopback"), port16("dead"), usize(CAP), v("dl")))),
+        expect_error(
+            "io", 41, let("remote", awaited("connect", v("l"), b("loopback"), port16("dead"), usize(CAP), v("dl")))
+        ),
         # a name that never resolves (RFC 6761 `.invalid`)
         expect_error(
-            "io", 42, let("remote", awaited("connect", b("invalid_host"), port16("port"), usize(CAP), v("dl")))
+            "io", 42, let("remote", awaited("connect", v("l"), b("invalid_host"), port16("port"), usize(CAP), v("dl")))
         ),
         # a name holding a NUL is refused by the executor (`uv.e_inval`), not cut short
         e.seq(
             let("host_nul", text("s_localhost")),
             e.call(e.fld(v("host_nul"), "push"), k.num(0, "t_u8")),
             expect_error(
-                "io", 51, let("remote", awaited("connect", v("host_nul"), port16("port"), usize(CAP), v("dl")))
+                "io", 51, let("remote", awaited("connect", v("l"), v("host_nul"), port16("port"), usize(CAP), v("dl")))
             ),
         ),
         # a connection of no buffer could hold no head
-        expect_error("invalid", 52, let("__c0", lib("conn_new", io.ex("tcp_new", e.tup()), usize(0)))),
+        expect_error("invalid", 52, let("__c0", lib("conn_new", io.ex("tcp_new", v("l")), usize(0)))),
         e.seq(
-            let("remote", awaited("connect", b("loopback"), port16("port"), usize(CAP), v("dl"))),
+            let("remote", awaited("connect", v("l"), b("loopback"), port16("port"), usize(CAP), v("dl"))),
             # a header value holding CRLF is never written
             expect_error(
                 "invalid",
@@ -860,7 +871,7 @@ def module(e, mode=APP, instrumented=False):
             k.set(v("sink_n"), k.add(v("sink_n"), e.n(1))),
         ),
     )
-    tasks.coro(e, k, top, "sink_signal", ["ev", "sink_bufp"], "sink_signal_fn_t", sink_signal)
+    tasks.coro(e, k, top, "sink_signal", ["l", "ev", "sink_bufp"], "sink_signal_fn_t", sink_signal, local=True)
 
     client = e.seq(
         let("rbuf", io.ex("buf_new", usize(BODY_MAX))),
@@ -880,10 +891,13 @@ def module(e, mode=APP, instrumented=False):
         k.if_(k.gt(v("peer"), e.n(0)), guarded(peer_checks, "s_peer_done", 20)),
         guarded(error_checks, "s_errors_done", 40),
     )
-    tasks.coro(e, k, top, "client", ["port", "peer", "dead", "tmo"], "client_fn_t", client)
+    tasks.coro(e, k, top, "client", ["l", "port", "peer", "dead", "tmo"], "client_fn_t", client, local=True)
 
-    stopper = e.seq(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", e.tup()))
-    tasks.coro(e, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
+    stopper = e.seq(io.await_op(io.ex("signal", v("l"), v("signum"))), io.ex("stop", v("l")))
+    tasks.coro(e, k, top, "stopper", ["l", "signum"], "stopper_fn_t", stopper, local=True)
+
+    def l0():
+        return io.ex("loop_clone", v("l0"))
 
     body = tasks.main_body(
         e,
@@ -893,7 +907,9 @@ def module(e, mode=APP, instrumented=False):
         *hg.env_u64("peer", 0, 0, PORT_MAX, "s_peer_bad"),
         *hg.env_u64("dead", 0, 0, PORT_MAX, "s_dead_bad"),
         *hg.env_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
-        let("listener", io.ex("tcp_new", e.tup())),
+        let("g", io.ex("group", i32(1))),
+        let("l0", io.ex("loop_at", v("g"), i32(0))),
+        let("listener", io.ex("tcp_new", v("l0"))),
         let("loopback", text("s_loopback")),
         let("r", io.ex("tcp_listen", v("listener"), v("loopback"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
         k.if_(
@@ -902,11 +918,17 @@ def module(e, mode=APP, instrumented=False):
             e.mb.return_to("main", i32(1)),
         ),
         let("bound", io.ex("tcp_port", v("listener"))),
-        tasks.spawn(e, k, "acceptor", e.call(e.fld(v("listener"), "move"), e.tup()), v("bound"), v("tmo")),
-        *([] if instrumented else [tasks.spawn(e, k, "client", v("bound"), v("peer"), v("dead"), v("tmo"))]),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
-        e.mb.return_to("main", io.ex("run", e.tup())),
+        tasks.spawn(
+            e, k, "acceptor", v("l0"), l0(), e.call(e.fld(v("listener"), "move"), e.tup()), v("bound"), v("tmo")
+        ),
+        *(
+            []
+            if instrumented
+            else [tasks.spawn(e, k, "client", v("l0"), l0(), v("bound"), v("peer"), v("dead"), v("tmo"))]
+        ),
+        tasks.spawn(e, k, "stopper", v("l0"), l0(), k.lof("uv", "sig_term")),
+        tasks.spawn(e, k, "stopper", v("l0"), l0(), k.lof("uv", "sig_int")),
+        e.mb.return_to("main", io.ex("run", v("g"))),
     )
     top.append(platform_let(e))
     top.append(

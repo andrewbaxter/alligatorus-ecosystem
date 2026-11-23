@@ -32,16 +32,17 @@ def module(e, mode=APP):
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     tasks.bind_libs(e, k, top)
     top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
     top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
     top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     # the pipes' descriptors: an owned i32 vec (`pipe` fills two at a time through its `data`), dropped at the end
     top.append(e.let("ints_new", e.fld(e.call(e.fld(e.v("vec"), "type"), e.v("t_i32")), "new")))
-    top.append(e.let("holder_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
-    top.append(e.let("reader_fn_t", k.fn_t(["t_event", "t_i32", "t_i32", "t_i32"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
-    top.append(e.let("fd_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(e.let("holder_fn_t", k.fn_t(["t_loop", "t_event", "t_i32"], "t_void")))
+    top.append(e.let("reader_fn_t", k.fn_t(["t_loop", "t_event", "t_i32", "t_i32", "t_i32"], "t_void")))
+    top.append(e.let("stopper_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
+    top.append(e.let("fd_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     for name, text in [
         ("s_x", "x"),
@@ -80,7 +81,7 @@ def module(e, mode=APP):
         return k.num(n, "t_i32")
 
     def pipe_stream(name, fd):
-        return [let(name, io.ex("pipe_new", e.tup())), io.ex("pipe_open", v(name), fd)]
+        return [let(name, io.ex("pipe_new", v("l"))), io.ex("pipe_open", v(name), fd)]
 
     def write(stream, text):
         """Writes the first byte of the text dependency `text` to `stream` (awaited)."""
@@ -95,7 +96,7 @@ def module(e, mode=APP):
         io.print_("s_holding"),
         io.event_wait(v("ev")),
     )
-    tasks.coro(e, k, top, "holder", ["ev", "wfd"], "holder_fn_t", holder)
+    tasks.coro(e, k, top, "holder", ["l", "ev", "wfd"], "holder_fn_t", holder, local=True)
 
     usr1 = k.lof("uv", "sig_usr1")
     reader = e.seq(
@@ -104,9 +105,9 @@ def module(e, mode=APP):
         check(k.eq(io.read(v("r"), v("buf"), usize(0), usize(16)), e.n(1))),
         check(k.eq(io.read(v("r"), v("buf"), usize(0), usize(16)), k.lof("uv", "e_eof"))),
         # Dropped while pending: their handles close, so nothing waits for them.
-        e.seq(let("s1", io.ex("sleep", u64(60000))), let("s2", io.ex("signal", usr1))),
+        e.seq(let("s1", io.ex("sleep", v("l"), u64(60000))), let("s2", io.ex("signal", v("l"), usr1))),
         e.seq(
-            let("w1", io.ex("event_wait", v("ev"))),
+            let("w1", io.ex("event_wait", v("l"), v("ev"))),
             check(k.eq(io.event_wait(v("ev")), k.lof("uv", "e_busy"))),
         ),
         io.ex("event_set", v("ev")),
@@ -127,12 +128,14 @@ def module(e, mode=APP):
         write(v("w2"), "s_y"),
         check(k.eq(io.read(v("r2"), v("buf"), usize(0), usize(16)), e.n(1))),
         check(k.eq(k.m(v("buf"), "at", usize(0)), e.n(ord("y")))),
-        check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", u64(5000)), u64(50))), k.lof("uv", "e_timedout"))),
-        check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", u64(10)), u64(1000))), e.n(0))),
+        check(
+            k.eq(io.await_op(io.ex("timeout", io.ex("sleep", v("l"), u64(5000)), u64(50))), k.lof("uv", "e_timedout"))
+        ),
+        check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", v("l"), u64(10)), u64(1000))), e.n(0))),
         # a later deadline replaces the earlier one
         check(
             k.eq(
-                io.await_op(io.ex("timeout", io.ex("timeout", io.ex("sleep", u64(5000)), u64(2000)), u64(50))),
+                io.await_op(io.ex("timeout", io.ex("timeout", io.ex("sleep", v("l"), u64(5000)), u64(2000)), u64(50))),
                 k.lof("uv", "e_timedout"),
             )
         ),
@@ -160,20 +163,20 @@ def module(e, mode=APP):
                 # mutably)
                 let("pbuf", io.ex("buf_new", usize(4096))),
                 let("pr", io.ex("fs_read", v("df"), v("buf"), usize(0), usize(16), k.num(0, "t_i64"))),
-                let("pp", io.ex("fs_realpath", v("dot"), v("pbuf"))),
+                let("pp", io.ex("fs_realpath", v("l"), v("dot"), v("pbuf"))),
             ),
         ),
         # an open never taken closes with its operation
         e.seq(
             let("dot2", io.text_buf("s_dot")),
-            let("un", io.ex("fs_open", v("dot2"), k.lof("uv", "o_rdonly"), i32(0))),
+            let("un", io.ex("fs_open", v("l"), v("dot2"), k.lof("uv", "o_rdonly"), i32(0))),
         ),
         # a stdout write never awaited still goes out
         e.seq(
             let("swb", io.text_buf("s_unawaited")),
-            let("sw0", io.ex("stdout_write", v("swb"), usize(0), k.num(k.clen("s_unawaited"), "t_usize"))),
+            let("sw0", io.ex("stdout_write", v("l"), v("swb"), usize(0), k.num(k.clen("s_unawaited"), "t_usize"))),
         ),
-        let("sw", io.ex("signal_watch_new", usr1)),
+        let("sw", io.ex("signal_watch_new", v("l"), usr1)),
         k.lib("c_linux", "raise", usr1),
         k.lib("c_linux", "raise", usr1),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
@@ -185,27 +188,30 @@ def module(e, mode=APP):
         check(k.eq(k.m(v("buf"), "at", usize(0)), e.n(ord("z")))),
         io.print_("s_reader"),
     )
-    tasks.coro(e, k, top, "reader", ["ev", "rfd", "r2fd", "w2fd"], "reader_fn_t", reader)
+    tasks.coro(e, k, top, "reader", ["l", "ev", "rfd", "r2fd", "w2fd"], "reader_fn_t", reader, local=True)
 
     stopper = e.seq(
-        io.await_op(io.ex("sleep", u64(50))),
+        io.await_op(io.ex("sleep", v("l"), u64(50))),
         io.print_("s_stopping"),
-        io.ex("stop", e.tup()),
+        io.ex("stop", v("l")),
     )
-    tasks.coro(e, k, top, "stopper", ["n"], "stopper_fn_t", stopper)
+    tasks.coro(e, k, top, "stopper", ["l", "n"], "stopper_fn_t", stopper, local=True)
     forever = e.seq(
         *pipe_stream("w", v("fd")),
         let("i", i32(0)),
-        k.loop("ticks", io.await_op(io.ex("sleep", u64(20))), k.set(v("i"), k.add(v("i"), e.n(1)))),
+        k.loop("ticks", io.await_op(io.ex("sleep", v("l"), u64(20))), k.set(v("i"), k.add(v("i"), e.n(1)))),
     )
-    tasks.coro(e, k, top, "forever", ["fd"], "fd_fn_t", forever)
+    tasks.coro(e, k, top, "forever", ["l", "fd"], "fd_fn_t", forever, local=True)
     eof = e.seq(
         *pipe_stream("r", v("fd")),
         let("buf", io.ex("buf_new", usize(4))),
         check(k.eq(io.read(v("r"), v("buf"), usize(0), usize(4)), k.lof("uv", "e_eof"))),
         io.print_("s_done"),
     )
-    tasks.coro(e, k, top, "eof", ["fd"], "fd_fn_t", eof)
+    tasks.coro(e, k, top, "eof", ["l", "fd"], "fd_fn_t", eof, local=True)
+
+    def l0():
+        return io.ex("loop_clone", v("l0"))
 
     def fd(i):
         return k.m(v("fds"), "at", usize(i))
@@ -223,16 +229,18 @@ def module(e, mode=APP):
         k.lib("c_linux", "pipe", fds_at(0)),
         k.lib("c_linux", "pipe", fds_at(2)),
         k.lib("c_linux", "pipe", fds_at(4)),
+        let("g", io.ex("group", i32(1))),
+        let("l0", io.ex("loop_at", v("g"), i32(0))),
         let("ev", io.ex("event_new", e.tup())),
-        tasks.spawn(e, k, "holder", io.ex("event_clone", v("ev")), fd(1)),
-        count(k.eq(io.ex("run", e.tup()), e.n(1))),
-        tasks.spawn(e, k, "reader", io.ex("event_clone", v("ev")), fd(0), fd(2), fd(3)),
-        count(k.eq(io.ex("run", e.tup()), e.n(0))),
-        tasks.spawn(e, k, "stopper", i32(0)),
-        tasks.spawn(e, k, "forever", fd(5)),
-        count(k.eq(io.ex("run", e.tup()), e.n(0))),
-        tasks.spawn(e, k, "eof", fd(4)),
-        count(k.eq(io.ex("run", e.tup()), e.n(0))),
+        tasks.spawn(e, k, "holder", v("l0"), l0(), io.ex("event_clone", v("ev")), fd(1)),
+        count(k.eq(io.ex("run", v("g")), e.n(1))),
+        tasks.spawn(e, k, "reader", v("l0"), l0(), io.ex("event_clone", v("ev")), fd(0), fd(2), fd(3)),
+        count(k.eq(io.ex("run", v("g")), e.n(0))),
+        tasks.spawn(e, k, "stopper", v("l0"), l0(), i32(0)),
+        tasks.spawn(e, k, "forever", v("l0"), l0(), fd(5)),
+        count(k.eq(io.ex("run", v("g")), e.n(0))),
+        tasks.spawn(e, k, "eof", v("l0"), l0(), fd(4)),
+        count(k.eq(io.ex("run", v("g")), e.n(0))),
         e.mb.return_to("main", fails()),
     )
     top.append(platform_let(e))

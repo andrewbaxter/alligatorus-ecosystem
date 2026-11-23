@@ -291,7 +291,7 @@ def lib_body(e, instrumented):
         for part in ["type", "ref", "mut", "new"]:
             x.append(let(f"{name}_{part}", e.call_m0(v(name + "_r"), part)))
         x.append(let(name, v(name + "_type")))
-    for name in ["stream", "stream_ref", "buf", "buf_mut", "addrs", "addrs_ref"]:
+    for name in ["stream", "stream_ref", "buf", "buf_mut", "addrs", "addrs_ref", "loop_ref"]:
         x.append(let(name, e.fld(v("ex"), name)))
     for name, text in TEXTS:
         k.text(x, name, text)
@@ -489,10 +489,11 @@ def lib_body(e, instrumented):
     def unread():
         return k.sub(st("end"), st("start"))
 
-    def remaining():
-        """What is left until the deadline `deadline` (an absolute executor time, `ex.now()`'s u64 milliseconds): 0
-        past it, so a wait given it times out at once."""
-        now = io.ex("now", e.tup())
+    def remaining(loop=None):
+        """What is left until the deadline `deadline` (an absolute executor time, `ex.now`'s u64 milliseconds: the
+        connection's stream's loop's, or the loop handle `loop` where there is no connection yet): 0 past it, so a
+        wait given it times out at once."""
+        now = io.ex("stream_now", stream()) if loop is None else io.ex("now", v(loop))
         return e.if_else(k.ge(now, v("deadline")), u64(0), k.sub(v("deadline"), now))
 
     def timed(op):
@@ -1667,15 +1668,15 @@ def lib_body(e, instrumented):
     )
     coro(
         "connect",
-        ["host", "port", "cap", "deadline"],
-        ["bytes_ref", "t_u16", "t_usize", "t_u64"],
+        ["l", "host", "port", "cap", "deadline"],
+        ["loop_ref", "bytes_ref", "t_u16", "t_usize", "t_u64"],
         "conn",
         # a buffer of no bytes could hold no head: refused before any resolving
         k.if_(k.eq(v("cap"), e.n(0)), misuse()),
         let(
             "addrs",
             e.match_of(
-                io.resolve(v("host"), v("port"), remaining()),
+                io.resolve(v("host"), v("port"), remaining("l")),
                 "resolved",
                 None,
                 p("addrs", e.call(e.fld(v("resolved"), "move"), e.tup())),
@@ -1687,8 +1688,8 @@ def lib_body(e, instrumented):
         loop_i(
             "addresses",
             v("count"),
-            let("tcp", io.ex("tcp_new", e.tup())),
-            let("status", io.tcp_connect(v("tcp"), v("addrs"), v("i"), remaining())),
+            let("tcp", io.ex("tcp_new", v("l"))),
+            let("status", io.tcp_connect(v("tcp"), v("addrs"), v("i"), remaining("l"))),
             k.if_(
                 k.eq(v("status"), e.n(0)),
                 k.ret(k.call("conn_new", e.call(e.fld(v("tcp"), "move"), e.tup()), v("cap"))),
