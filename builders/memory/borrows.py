@@ -3312,6 +3312,34 @@ def _lborrow(e, x):
                         e.not_(cve_has(e, a(e, "value"))),
                         ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
                     ),
+                    # a dropping place is replaced in the place itself (the old value taken out of it, the new one
+                    # put in): the place read through the reference must still be one the target reaches (the
+                    # aspect's `is_place`, what its `write` refuses on: a kept reference of the value model is a copy)
+                    e.if_only(
+                        and_b(
+                            e,
+                            or_b(e, has_owned(e, in_(e, "owned")), has_b(e, xx(e), under(), drop_i(e))),
+                            e.not_(
+                                ref_is_place(
+                                    e, under(), ref_read_m(e, under(), a(e, "target"), in_(e, "kind"), cve_t(e))
+                                )
+                            ),
+                        ),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                e.cat(
+                                    e.s("borrow: a "),
+                                    ty_desc(e, under()),
+                                    e.s(" place cannot be replaced through a kept reference on this target: the"),
+                                    e.s(" old value is taken out of the place and the new one put in it, and the"),
+                                    e.s(" reference no longer reaches the place"),
+                                ),
+                            ),
+                        ),
+                    ),
                     e.if_only(
                         has_owned(e, in_(e, "owned")),
                         e.seq(

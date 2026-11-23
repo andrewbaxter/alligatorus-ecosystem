@@ -11,8 +11,9 @@ assigned through the generated function's mutable borrow parameter, `genpass 4` 
 borrow of a number field (bound), which the value model refuses as `-err-part` does for a staged body.
 The `-err` variants are build failures (tests/memory/js-borrow-ref-test-err-*.att): a mutable borrow of a slot value (a
 number, an object's number field) cannot be kept (bound, passed, returned) on this target, and a mutable borrow of an
-object (a plain object, an owned handle) passed to a function cannot replace the object in the caller (`write` through
-a kept reference).
+object passed to a function cannot replace the object in the caller: a plain object through the target's `write` of a
+kept reference, an owned handle through the borrow layer's replacement in place (the old value taken out of the place
+and the new one put in: refused where the kept reference no longer reaches the place, the aspect's `is_place`).
 """
 
 from .. import target_mb as tm
