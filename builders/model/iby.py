@@ -1,8 +1,9 @@
 """Shorthands shared by the inarybay builders (inarybay.py, inarybay_plan.py, inarybay_dynamic.py): bodies of the
 definition set's functions reach module bindings lowered, and these helpers lower them.
 
-`Lib(e, qual)` wraps a builder for a module whose set is bound as `d` and whose records are bound as `<name>_r`,
-unions as `<name>_u` with variant constructors `<name>v_<tag>`, functions as `<name>_b` (declared) / `<name>`.
+`Library(builder, qualifier, panic_prefix)` wraps a builder for a module whose set is bound as `d` and whose records
+are bound as `<name>_r`, unions as `<name>_u` with variant constructors `<name>v_<tag>`, functions as `<name>_b`
+(declared) / `<name>`.
 """
 
 from ..eco_mb import entry
@@ -10,12 +11,12 @@ from ..target_mb import _body_statements, set_function
 
 
 class Library:
-    def __init__(self, builder, qual, panic_prefix):
+    def __init__(self, builder, qualifier, panic_prefix):
         self.builder = builder
-        self.qualifier = qual
+        self.qualifier = qualifier
         self.panic_prefix = panic_prefix
-        # declared record type expressions made by `T`, by identity: a function taking one is given its argument
-        # cast to it (an argument of a record type is an argument record, which cannot be bound or stored)
+        # declared record type expressions made by `record_type`, by identity: a function taking one is given its
+        # argument cast to it (an argument of a record type is an argument record, which cannot be bound or stored)
         self._record_types = {}
 
     # --- module level ---
@@ -60,16 +61,16 @@ class Library:
         top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), self.qualifier + "." + name)))
         top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
 
-    def func(self, top, name, arg_type, ret, body_, exc=None):
+    def define_function(self, top, name, argument_type, result_type, body_, exception=None):
         """A function of the set, declared ahead with `declare`."""
         builder = self.builder
-        rec = self._record_types.get(id(arg_type))
-        if rec is not None:
+        record_name = self._record_types.get(id(argument_type))
+        if record_name is not None:
             body_ = builder.sequence(
-                builder.let("arg", builder.module_builder.as_(builder.use("arg"), self.body_record_type(rec))),
+                builder.let("arg", builder.module_builder.as_(builder.use("arg"), self.body_record_type(record_name))),
                 *_body_statements(builder, body_)
             )
-        set_function(builder, top, self.qualifier, name, arg_type, ret, body_, exc, False)
+        set_function(builder, top, self.qualifier, name, argument_type, result_type, body_, exception, False)
 
     def record_type(self, name):
         """A declared record type, at the module level (signatures)."""
@@ -120,8 +121,8 @@ class Library:
     def list_type(self, type_):
         return self.builder.list_type(type_)
 
-    def new_list(self, type_, *elems):
-        return self.builder.call_method(self.builder.list_type(type_), "new", self.builder.tuple(*elems))
+    def new_list(self, type_, *elements):
+        return self.builder.call_method(self.builder.list_type(type_), "new", self.builder.tuple(*elements))
 
     def get(self, list_, i):
         return self.builder.call_method(list_, "get", i)
@@ -141,8 +142,8 @@ class Library:
     def nonempty(self, list_):
         return self.builder.module_builder.operator_gt(self.length(list_), self.builder.int_of(0))
 
-    def tuple_element(self, tup, i):
-        return self.builder.module_builder.field(tup, self.builder.number(i))
+    def tuple_element(self, tuple_, i):
+        return self.builder.module_builder.field(tuple_, self.builder.number(i))
 
     def argument(self, *fields):
         return self.builder.field(self.builder.use("arg"), *fields)
@@ -154,9 +155,11 @@ class Library:
         builder = self.builder
         return builder.module_builder.panic(builder.concatenate(builder.string(self.panic_prefix + ": "), *parts))
 
-    def unwrap(self, opt, *what):
+    def unwrap(self, option, *what):
         builder = self.builder
-        return builder.match_of(opt, "__uw", None, entry("some", builder.use("__uw")), entry("none", self.panic(*what)))
+        return builder.match_of(
+            option, "__uw", None, entry("some", builder.use("__uw")), entry("none", self.panic(*what))
+        )
 
     def true(self):
         return self.builder.module_builder.as_(self.builder.boolean(True), self.builder.module_builder.types_bool())
@@ -164,64 +167,66 @@ class Library:
     def false(self):
         return self.builder.module_builder.as_(self.builder.boolean(False), self.builder.module_builder.types_bool())
 
-    def and_(self, a, b):
+    def and_(self, left, right):
         builder = self.builder
-        return builder.if_else(a, b, self.false())
+        return builder.if_else(left, right, self.false())
 
-    def or_(self, a, b):
+    def or_(self, left, right):
         builder = self.builder
-        return builder.if_else(a, self.true(), b)
+        return builder.if_else(left, self.true(), right)
 
-    def same(self, a, b):
+    def same(self, left, right):
         """Two graph values (records with a `uid`) are the same one."""
-        return self.builder.equal(self.builder.field(a, "uid"), self.builder.field(b, "uid"))
+        return self.builder.equal(self.builder.field(left, "uid"), self.builder.field(right, "uid"))
 
     def fresh_unique(self):
         return self.builder.call(self.builder.eval_builtin("fresh_unique"), self.builder.tuple())
 
-    def block(self, label, *stmts):
+    def block(self, label, *statements):
         """A block yielding a value: `stmts` then the value (the last element); for an `if` or `match` arm, where a
         sequence ending in a value yields nothing."""
         builder = self.builder
         return builder.module_builder.labeled(
-            label, builder.sequence(*stmts[:-1], builder.module_builder.return_to(label, stmts[-1]))
+            label, builder.sequence(*statements[:-1], builder.module_builder.return_to(label, statements[-1]))
         )
 
-    def while_(self, label, cond, *stmts):
+    def while_(self, label, condition, *statements):
         """A loop running `stmts` while `cond` holds (`label` its block, unique in the body)."""
         builder = self.builder
         return builder.module_builder.labeled(
             label,
             builder.module_builder.loop(
                 builder.sequence(
-                    builder.if_only(builder.not_(cond), builder.module_builder.return_label(label)), *stmts
+                    builder.if_only(builder.not_(condition), builder.module_builder.return_label(label)), *statements
                 )
             ),
         )
 
-    def for_range(self, label, var, n, *stmts):
+    def for_range(self, label, variable, count, *statements):
         """`var` from 0 below `n` (an int)."""
         builder = self.builder
         return builder.sequence(
-            builder.let(var, builder.int_of(0)),
+            builder.let(variable, builder.int_of(0)),
             self.while_(
                 label,
-                builder.module_builder.operator_lt(builder.use(var), n),
-                *stmts,
-                builder.increment(builder.use(var))
+                builder.module_builder.operator_lt(builder.use(variable), count),
+                *statements,
+                builder.increment(builder.use(variable))
             ),
         )
 
-    def any_(self, label, list_, bind, cond):
+    def any_(self, label, list_, bind, condition):
         """Statements (to splice: a binding is local to its sequence) binding `label` (a bool cell record `{v}`) to
-        whether some element satisfies `cond`; read the result as `fld(v(label), "v")`."""
+        whether some element satisfies `cond`; read the result as `builder.field(builder.use(label), "v")`."""
         builder = self.builder
         return [
             builder.let(label, builder.record(entry("v", self.false()))),
             builder.foreach(
                 list_,
                 bind,
-                builder.if_only(cond, builder.module_builder.set(builder.field(builder.use(label), "v"), self.true())),
+                builder.if_only(
+                    condition, builder.module_builder.set(builder.field(builder.use(label), "v"), self.true())
+                ),
             ),
         ]
 

@@ -52,24 +52,28 @@ def cf_impl(builder, out, name, body_):
     )
 
 
-def parts_object(builder, top, obj, desc, parts):
-    """An object `obj` (described `desc`) of the definition set `d` holding `parts` ((name, `e.mb` type builder name)
-    pairs), each read by an accessor method taking `()`: an object, so it lifts into the code a generator makes."""
-    top.append(builder.let(obj, builder.define_object(builder.use("d"), desc)))
+def parts_object(builder, top, object_name, description, parts):
+    """An object `object_name` (described `description`) of the definition set `d` holding `parts` ((name,
+    `builder.module_builder` type builder method name) pairs), each read by an accessor method taking `()`: an object,
+    so it lifts into the code a generator makes."""
+    top.append(builder.let(object_name, builder.define_object(builder.use("d"), description)))
     top.append(
         builder.object_implementation(
-            builder.use(obj), builder.record(*[entry(n, getattr(builder.module_builder, t_)()) for n, t_ in parts])
+            builder.use(object_name),
+            builder.record(
+                *[entry(part, getattr(builder.module_builder, type_builder)()) for part, type_builder in parts]
+            ),
         )
     )
-    for n, t_ in parts:
+    for part, type_builder in parts:
         top.append(
             builder.method_implementation(
-                builder.use(obj),
-                n,
+                builder.use(object_name),
+                part,
                 builder.tuple(),
-                builder.option_type_some(getattr(builder.module_builder, t_)()),
+                builder.option_type_some(getattr(builder.module_builder, type_builder)()),
                 builder.module_builder.option_none_type(),
-                builder.stage(builder.sequence(builder.return_(builder.field(builder.use("inner"), n)))),
+                builder.stage(builder.sequence(builder.return_(builder.field(builder.use("inner"), part)))),
             )
         )
 
@@ -77,9 +81,10 @@ def parts_object(builder, top, obj, desc, parts):
 CONSTANT_VALUE_KINDS = ["int", "bool", "str", "bytes"]
 
 
-def by_constant_value(builder, tv, build, block=None):
-    """Host: `build(kind)` for the kind of the inarybay constv `tv`, its value bound as `tvv`; with `block(label,
-    *stmts)` (a valued block: an arm's sequence ending in a value yields nothing) the match yields `build`'s value."""
+def by_constant_value(builder, constant_value, build, block=None):
+    """Host: `build(kind)` for the kind of the inarybay constv `constant_value`, its value bound as `tvv`; with
+    `block(label, *statements)` (a valued block: an arm's sequence ending in a value yields nothing) the match yields
+    `build`'s value."""
 
     def arm(kind):
         bind = builder.let("tvv", builder.field(builder.use("__tv"), "v"))
@@ -87,7 +92,7 @@ def by_constant_value(builder, tv, build, block=None):
             return builder.sequence(bind, build(kind))
         return block("__cb", bind, build(kind))
 
-    return builder.match_of(tv, "__tv", None, *[entry(kind, arm(kind)) for kind in CONSTANT_VALUE_KINDS])
+    return builder.match_of(constant_value, "__tv", None, *[entry(kind, arm(kind)) for kind in CONSTANT_VALUE_KINDS])
 
 
 def codec_lookup(builder, map_, key_expr, missing):
@@ -102,10 +107,10 @@ def codec_lookup(builder, map_, key_expr, missing):
 
 def object_lets(builder, graph, type_handle, field_value, empty):
     """Host lets of an inarybay object node's reading (`node` bound): `rec`, the code value of its struct, made from
-    each field's value (`field_value()`: the cve of the field port bound as `fp`) and cast to the graph's type of
-    `type_handle`; a struct without fields is `empty()`'s cve when the target gives one (llvm: a record literal with
-    no fields has no value there, the type's zero is the value), else the cast of the empty record."""
-    ck = builder.module_builder.types_constkey()
+    each field's value (`field_value()`: the code value of the field port bound as `fp`) and cast to the graph's type
+    of `type_handle`; a struct without fields is `empty()`'s code value when the target gives one (llvm: a record
+    literal with no fields has no value there, the type's zero is the value), else the cast of the empty record."""
+    constkey_type = builder.module_builder.types_constkey()
     cast = unwrap_code_value_method(
         builder,
         cast_value(
@@ -129,7 +134,8 @@ def object_lets(builder, graph, type_handle, field_value, empty):
         builder.let(
             "fields",
             builder.map_new(
-                ck, builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value())
+                constkey_type,
+                builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value()),
             ),
         ),
         builder.foreach(
@@ -142,7 +148,8 @@ def object_lets(builder, graph, type_handle, field_value, empty):
                     "put",
                     builder.tuple(
                         builder.module_builder.as_(
-                            builder.call_method_no_argument(builder.field(builder.use("f"), "field"), "name"), ck
+                            builder.call_method_no_argument(builder.field(builder.use("f"), "field"), "name"),
+                            constkey_type,
                         ),
                         builder.eresult_ok(builder.module_builder.types_code_value(), field_value()),
                     ),
@@ -153,16 +160,16 @@ def object_lets(builder, graph, type_handle, field_value, empty):
     ]
 
 
-def typeof_function(builder, top, qual):
-    """`typeof(x)` of the module `qual` (`<qual>.typeof`, bound as `typeof_b`): the type of the value `x` as a constant,
-    for naming the type of a value where no type expression names it. In a set of its own (`dt`), finished first: a
-    constant function is callable only once its set is finished."""
+def typeof_function(builder, top, qualifier):
+    """`typeof(x)` of the module `qualifier` (`<qualifier>.typeof`, bound as `typeof_b`): the type of the value `x` as
+    a constant, for naming the type of a value where no type expression names it. In a set of its own (`dt`), finished
+    first: a constant function is callable only once its set is finished."""
     top.append(builder.let("dt", builder.define()))
     const_function(
         builder,
         top,
         "typeof_b",
-        qual + ".typeof",
+        qualifier + ".typeof",
         body(
             builder,
             return_method(

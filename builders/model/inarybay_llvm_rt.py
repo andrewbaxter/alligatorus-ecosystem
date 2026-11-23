@@ -39,12 +39,12 @@ ERROR_KINDS = {
 }
 
 # The bytes of a fixup record's header (`end`, `pos`, the region's length: iby_fixups_len).
-FIXUP_HEAD = 17
+FIXUP_HEADER_SIZE = 17
 
-PRIMS = ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "f32", "f64", "void"]
+PRIMITIVES = ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "f32", "f64", "void"]
 
 # The runtime functions: name -> (parameter names and type bindings, result type binding).
-SIGS = {
+SIGNATURES = {
     "iby_get_uint": ([("p", "t_pu8"), ("n", "t_usize"), ("big", "t_i1")], "t_u64"),
     "iby_put_uint": ([("p", "t_pu8"), ("n", "t_usize"), ("big", "t_i1"), ("v", "t_u64")], "t_void"),
     "iby_bits_get": ([("p", "t_pu8"), ("start", "t_usize"), ("n", "t_usize"), ("msb", "t_i1")], "t_u64"),
@@ -77,74 +77,78 @@ SIGS = {
 }
 
 
-def lo(builder, name):
+def lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
-def _c(builder, n, ty):
-    """The constant `n` of the type bound as `ty`, in a dependency body."""
-    return builder.module_builder.as_(builder.number(n), lo(builder, ty))
+def _constant(builder, number, type_name):
+    """The constant `number` of the type bound as `type_name`, in a dependency body."""
+    return builder.module_builder.as_(builder.number(number), lower_use(builder, type_name))
 
 
-def _while(builder, label, cond, *stmts):
+def _while(builder, label, condition, *statements):
     """In a dependency body: `stmts` while `cond` holds, in a block labeled `label` (a `return_label` leaves it)."""
     return builder.module_builder.labeled(
         label,
         builder.foreach(
             builder.lower(builder.field(builder.use("lib"), "loop")),
             "_",
-            builder.sequence(builder.if_only(builder.not_(cond), builder.module_builder.return_label(label)), *stmts),
+            builder.sequence(
+                builder.if_only(builder.not_(condition), builder.module_builder.return_label(label)), *statements
+            ),
         ),
     )
 
 
-def _inc(builder, var):
+def _increment(builder, var):
     return builder.module_builder.set(
         builder.use(var), builder.module_builder.operator_add(builder.use(var), builder.number(1))
     )
 
 
-def _some(builder, x):
-    """In a dependency body: `some` of the usize `x` (`t_ousize`)."""
-    return builder.call(lo(builder, "ou_some"), x)
+def _some(builder, value):
+    """In a dependency body: `some` of the usize `value` (`t_ousize`)."""
+    return builder.call(lower_use(builder, "ou_some"), value)
 
 
 def _none(builder):
-    return builder.call(lo(builder, "ou_none"), builder.tuple())
+    return builder.call(lower_use(builder, "ou_none"), builder.tuple())
 
 
-def _wrap(builder, x, ty):
-    return builder.call(builder.field(x, "wrap"), lo(builder, ty))
+def _wrap(builder, value, type_name):
+    return builder.call(builder.field(value, "wrap"), lower_use(builder, type_name))
 
 
-def _at(builder, ptr, i):
-    return pointer_at(builder, builder.use(ptr), i)
+def _element_at(builder, pointer, index):
+    return pointer_at(builder, builder.use(pointer), index)
 
 
-def types(builder, x):
+def types(builder, top):
     """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`, `t_pv`;
     `usize_bits`, the bit width of the triple's `usize` (a host number); the conversions `ptr_cast` and `ptr_to_int`;
     `t_scratch`, the stack block a float's bytes go through (a struct of one i64: 8 bytes, 8-byte aligned); `src_t`,
     the input a reader reads (slice-llvm.atz's slice of u8: a borrowed view, never copied); `t_ousize`, an option of
     a usize (option-llvm.atz: a position that may be absent), `ou_some`/`ou_none` its constructors."""
-    for name in PRIMS:
-        x.append(builder.let("t_" + name, builder.field(builder.use("lib"), name)))
-    x.append(
+    for name in PRIMITIVES:
+        top.append(builder.let("t_" + name, builder.field(builder.use("lib"), name)))
+    top.append(
         builder.let(
             "src_t",
             builder.field(builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")), "type"),
         )
     )
-    x.append(builder.let("ousize", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_usize"))))
-    x.append(builder.let("t_ousize", builder.field(builder.use("ousize"), "type")))
-    x.append(builder.let("ou_some", builder.field(builder.use("ousize"), "some")))
-    x.append(builder.let("ou_none", builder.field(builder.use("ousize"), "none")))
-    x.append(builder.let("usize_bits", builder.field(builder.use("lib"), "arch", "usize", "bits")))
-    for name, elem in [("t_pu8", "t_u8"), ("t_pf32", "t_f32"), ("t_pf64", "t_f64"), ("t_pv", "t_void")]:
-        x.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(elem))))
-    x.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
-    x.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
-    x.append(
+    top.append(
+        builder.let("ousize", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_usize")))
+    )
+    top.append(builder.let("t_ousize", builder.field(builder.use("ousize"), "type")))
+    top.append(builder.let("ou_some", builder.field(builder.use("ousize"), "some")))
+    top.append(builder.let("ou_none", builder.field(builder.use("ousize"), "none")))
+    top.append(builder.let("usize_bits", builder.field(builder.use("lib"), "arch", "usize", "bits")))
+    for name, element in [("t_pu8", "t_u8"), ("t_pf32", "t_f32"), ("t_pf64", "t_f64"), ("t_pv", "t_void")]:
+        top.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(element))))
+    top.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
+    top.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
+    top.append(
         builder.let(
             "t_scratch",
             builder.call(
@@ -166,36 +170,37 @@ def types(builder, x):
     )
 
 
-def errors(builder, x):
+def errors(builder, top):
     """The error: `ekind` (a union of the failure kinds, each a record of what it knows) and `err_t`, the record
     `{kind, node, offset}` (`node` the failing node's id, a C string; `offset` (`t_ousize`) `some` of the byte offset
     in the input where the node started reading, `none` for a write error: a writer has no input position);
     `ek_<kind>` each kind's constructor; `ctx_t`, the record a node's function is given as its `ctx`: `{node,
     offset}` (`offset` `some` input position reading, `none` writing)."""
-    x.append(
+    top.append(
         builder.let(
             "ek_d",
             builder.call(
-                builder.field(builder.use("union"), "declare"), builder.tuple(*[builder.string(k) for k in ERROR_KINDS])
+                builder.field(builder.use("union"), "declare"),
+                builder.tuple(*[builder.string(kind) for kind in ERROR_KINDS]),
             ),
         )
     )
     payloads = []
     for kind, fields in ERROR_KINDS.items():
         if fields:
-            x.append(
+            top.append(
                 builder.let(
                     "ekp_" + kind,
                     builder.call(
                         builder.field(builder.use("lib"), "record"),
-                        builder.record(*[entry(n, builder.use(t_)) for n, t_ in fields]),
+                        builder.record(*[entry(name, builder.use(type_name)) for name, type_name in fields]),
                     ),
                 )
             )
             payloads.append(entry(kind, builder.use("ekp_" + kind)))
         else:
             payloads.append(entry(kind, builder.field(builder.use("lib"), "unit")))
-    x.append(
+    top.append(
         builder.let(
             "ek_i",
             builder.call(
@@ -207,15 +212,15 @@ def errors(builder, x):
             ),
         )
     )
-    x.append(builder.let("ekind_t", builder.field(builder.use("ek_i"), "type")))
+    top.append(builder.let("ekind_t", builder.field(builder.use("ek_i"), "type")))
     for kind in ERROR_KINDS:
-        x.append(
+        top.append(
             builder.let(
                 "ek_" + kind,
                 builder.call(builder.field(builder.field(builder.use("ek_i"), "make"), "get"), builder.string(kind)),
             )
         )
-    x.append(
+    top.append(
         builder.let(
             "err_t",
             builder.call(
@@ -229,7 +234,7 @@ def errors(builder, x):
         )
     )
     # what a node's function is told: the node's id and where it reads (none writing)
-    x.append(
+    top.append(
         builder.let(
             "ctx_t",
             builder.call(
@@ -240,43 +245,48 @@ def errors(builder, x):
     )
 
 
-def runtime(builder, x):
-    """The runtime dependencies (`SIGS`), each bound by its name."""
+def dynamic_functions(builder, top):
+    """The runtime dependencies (`SIGNATURES`), each bound by its name."""
     bodies = _bodies(builder)
-    for name, (params, ret) in SIGS.items():
+    for name, (parameters, result_type) in SIGNATURES.items():
         library_function_dependency(
             builder,
-            x,
+            top,
             "lib",
             name,
-            [n for n, _ in params],
-            library_function_type(builder, "lib", [t_ for _, t_ in params], ret),
+            [name for name, _ in parameters],
+            library_function_type(builder, "lib", [type_name for _, type_name in parameters], result_type),
             bodies[name],
         )
 
 
 def _bodies(builder):
-    mb = builder.module_builder
-    add, sub, mul = mb.operator_add, mb.operator_sub, mb.operator_mul
-    shl, ushr, or_, and_ = mb.operator_shl, mb.operator_ushr, mb.operator_or, mb.operator_and
-    lt = mb.operator_lt
-    v, i = builder.use("v"), builder.use("i")
-    u64 = lambda x: builder.module_builder.as_(x, lo(builder, "t_u64"))  # noqa: E731
-    i0 = lambda name: builder.let(name, _c(builder, 0, "t_usize"))  # noqa: E731
+    module_builder = builder.module_builder
+    add, subtract, multiply = module_builder.operator_add, module_builder.operator_sub, module_builder.operator_mul
+    shift_left, shift_right_unsigned, or_, and_ = (
+        module_builder.operator_shl,
+        module_builder.operator_ushr,
+        module_builder.operator_or,
+        module_builder.operator_and,
+    )
+    less_than = module_builder.operator_lt
+    value, index = builder.use("v"), builder.use("i")
+    as_u64 = lambda operand: builder.module_builder.as_(operand, lower_use(builder, "t_u64"))  # noqa: E731
+    let_zero = lambda name: builder.let(name, _constant(builder, 0, "t_usize"))  # noqa: E731
 
-    def byte_at(ptr, idx):
-        return mb.as_(_at(builder, ptr, idx), lo(builder, "t_u64"))
+    def byte_at(pointer, offset):
+        return module_builder.as_(_element_at(builder, pointer, offset), lower_use(builder, "t_u64"))
 
-    def sig_index(n, k):
-        """The memory index of the k-th byte in significance order (most significant first big-endian)."""
-        return builder.if_else(builder.use("big"), k, sub(sub(n, k), builder.number(1)))
+    def significance_index(count, rank):
+        """The memory index of the `rank`-th byte in significance order (most significant first big-endian)."""
+        return builder.if_else(builder.use("big"), rank, subtract(subtract(count, rank), builder.number(1)))
 
-    def bit_shift(pos):
-        """The shift of bit `pos` within its byte: from the top (msb-first) or the bottom."""
+    def bit_shift(position):
+        """The shift of bit `position` within its byte: from the top (msb-first) or the bottom."""
         return builder.if_else(
             builder.use("msb"),
-            sub(builder.number(7), mb.operator_mod(pos, builder.number(8))),
-            mb.operator_mod(pos, builder.number(8)),
+            subtract(builder.number(7), module_builder.operator_mod(position, builder.number(8))),
+            module_builder.operator_mod(position, builder.number(8)),
         )
 
     def scratch():
@@ -285,68 +295,82 @@ def _bodies(builder):
         return [
             builder.let(
                 "tm",
-                builder.call(builder.lower(builder.field(builder.use("values"), "zero")), lo(builder, "t_scratch")),
+                builder.call(
+                    builder.lower(builder.field(builder.use("values"), "zero")), lower_use(builder, "t_scratch")
+                ),
             ),
             builder.let(
                 "t",
                 builder.call(
                     builder.lower(builder.field(builder.use("lib"), "addr_of")),
-                    builder.record(entry("value", builder.use("tm")), entry("to", lo(builder, "t_pu8"))),
+                    builder.record(entry("value", builder.use("tm")), entry("to", lower_use(builder, "t_pu8"))),
                 ),
             ),
         ]
 
-    def f_get(fty, pty, size):
+    def float_get(float_type, pointer_type, size):
         """A float of `size` bytes read through an aligned scratch block (reversed when big-endian)."""
         return body(
             builder,
             *scratch(),
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "cp",
-                lt(i, builder.number(size)),
-                mb.set(
-                    _at(builder, "t", builder.if_else(builder.use("big"), sub(builder.number(size - 1), i), i)),
-                    _at(builder, "p", i),
+                less_than(index, builder.number(size)),
+                module_builder.set(
+                    _element_at(
+                        builder,
+                        "t",
+                        builder.if_else(builder.use("big"), subtract(builder.number(size - 1), index), index),
+                    ),
+                    _element_at(builder, "p", index),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
             builder.let(
                 "r",
                 pointer_at(
                     builder,
-                    convert(builder, lo(builder, "ptr_cast"), builder.use("t"), lo(builder, pty)),
+                    convert(
+                        builder, lower_use(builder, "ptr_cast"), builder.use("t"), lower_use(builder, pointer_type)
+                    ),
                     builder.number(0),
                 ),
             ),
-            builder.let("rv", mb.as_(builder.use("r"), lo(builder, fty))),
+            builder.let("rv", module_builder.as_(builder.use("r"), lower_use(builder, float_type))),
             return_method(builder, builder.use("rv")),
         )
 
-    def f_put(fty, pty, size):
+    def float_put(float_type, pointer_type, size):
         """A float of `size` bytes written through a scratch block (reversed when big-endian)."""
         return body(
             builder,
             *scratch(),
-            mb.set(
+            module_builder.set(
                 pointer_at(
                     builder,
-                    convert(builder, lo(builder, "ptr_cast"), builder.use("t"), lo(builder, pty)),
+                    convert(
+                        builder, lower_use(builder, "ptr_cast"), builder.use("t"), lower_use(builder, pointer_type)
+                    ),
                     builder.number(0),
                 ),
                 builder.use("v"),
             ),
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "cp",
-                lt(i, builder.number(size)),
-                mb.set(
-                    _at(builder, "p", i),
-                    _at(builder, "t", builder.if_else(builder.use("big"), sub(builder.number(size - 1), i), i)),
+                less_than(index, builder.number(size)),
+                module_builder.set(
+                    _element_at(builder, "p", index),
+                    _element_at(
+                        builder,
+                        "t",
+                        builder.if_else(builder.use("big"), subtract(builder.number(size - 1), index), index),
+                    ),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
         )
 
@@ -354,32 +378,43 @@ def _bodies(builder):
         # the n bytes at p as an unsigned value, by endianness
         "iby_get_uint": body(
             builder,
-            builder.let("v", _c(builder, 0, "t_u64")),
-            i0("i"),
+            builder.let("v", _constant(builder, 0, "t_u64")),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
-                mb.set(v, or_(shl(v, builder.number(8)), byte_at("p", sig_index(builder.use("n"), i)))),
-                _inc(builder, "i"),
+                less_than(index, builder.use("n")),
+                module_builder.set(
+                    value,
+                    or_(
+                        shift_left(value, builder.number(8)), byte_at("p", significance_index(builder.use("n"), index))
+                    ),
+                ),
+                _increment(builder, "i"),
             ),
-            return_method(builder, v),
+            return_method(builder, value),
         ),
         # the low n bytes of v into p, by endianness
         "iby_put_uint": body(
             builder,
             builder.let("w", builder.use("v")),
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
-                mb.set(
-                    _at(builder, "p", sig_index(builder.use("n"), sub(sub(builder.use("n"), i), builder.number(1)))),
+                less_than(index, builder.use("n")),
+                module_builder.set(
+                    _element_at(
+                        builder,
+                        "p",
+                        significance_index(
+                            builder.use("n"), subtract(subtract(builder.use("n"), index), builder.number(1))
+                        ),
+                    ),
                     _wrap(builder, and_(builder.use("w"), builder.number(255)), "t_u8"),
                 ),
-                mb.set(builder.use("w"), ushr(builder.use("w"), builder.number(8))),
-                _inc(builder, "i"),
+                module_builder.set(builder.use("w"), shift_right_unsigned(builder.use("w"), builder.number(8))),
+                _increment(builder, "i"),
             ),
         ),
         # n bits from bit `start`: msb-first, bit 0 is the most significant bit of byte 0 and the value is
@@ -387,52 +422,54 @@ def _bodies(builder):
         # byte 0 and bit i of the value is bit start + i
         "iby_bits_get": body(
             builder,
-            builder.let("v", _c(builder, 0, "t_u64")),
-            i0("i"),
+            builder.let("v", _constant(builder, 0, "t_u64")),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
-                builder.let("pos", add(builder.use("start"), i)),
+                less_than(index, builder.use("n")),
+                builder.let("pos", add(builder.use("start"), index)),
                 builder.let(
                     "bit",
                     and_(
-                        ushr(
-                            byte_at("p", mb.operator_div(builder.use("pos"), builder.number(8))),
+                        shift_right_unsigned(
+                            byte_at("p", module_builder.operator_div(builder.use("pos"), builder.number(8))),
                             _wrap(builder, bit_shift(builder.use("pos")), "t_u64"),
                         ),
                         builder.number(1),
                     ),
                 ),
-                mb.set(
-                    v,
+                module_builder.set(
+                    value,
                     builder.if_else(
                         builder.use("msb"),
-                        or_(shl(v, builder.number(1)), builder.use("bit")),
-                        or_(v, shl(builder.use("bit"), _wrap(builder, i, "t_u64"))),
+                        or_(shift_left(value, builder.number(1)), builder.use("bit")),
+                        or_(value, shift_left(builder.use("bit"), _wrap(builder, index, "t_u64"))),
                     ),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
-            return_method(builder, v),
+            return_method(builder, value),
         ),
         # the low n bits of v into the field (bits outside it kept)
         "iby_bits_set": body(
             builder,
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
+                less_than(index, builder.use("n")),
                 builder.let(
                     "bit",
                     and_(
-                        ushr(
-                            v,
+                        shift_right_unsigned(
+                            value,
                             _wrap(
                                 builder,
                                 builder.if_else(
-                                    builder.use("msb"), sub(sub(builder.use("n"), builder.number(1)), i), i
+                                    builder.use("msb"),
+                                    subtract(subtract(builder.use("n"), builder.number(1)), index),
+                                    index,
                                 ),
                                 "t_u64",
                             ),
@@ -440,40 +477,48 @@ def _bodies(builder):
                         builder.number(1),
                     ),
                 ),
-                builder.let("pos", add(builder.use("start"), i)),
+                builder.let("pos", add(builder.use("start"), index)),
                 builder.let("sh", _wrap(builder, bit_shift(builder.use("pos")), "t_u64")),
-                builder.let("at", mb.operator_div(builder.use("pos"), builder.number(8))),
+                builder.let("at", module_builder.operator_div(builder.use("pos"), builder.number(8))),
                 builder.let("old", byte_at("p", builder.use("at"))),
                 builder.let(
                     "new",
                     or_(
-                        and_(builder.use("old"), mb.operator_bit_not(shl(u64(builder.number(1)), builder.use("sh")))),
-                        shl(builder.use("bit"), builder.use("sh")),
+                        and_(
+                            builder.use("old"),
+                            module_builder.operator_bit_not(shift_left(as_u64(builder.number(1)), builder.use("sh"))),
+                        ),
+                        shift_left(builder.use("bit"), builder.use("sh")),
                     ),
                 ),
-                mb.set(
-                    _at(builder, "p", builder.use("at")),
+                module_builder.set(
+                    _element_at(builder, "p", builder.use("at")),
                     _wrap(builder, and_(builder.use("new"), builder.number(255)), "t_u8"),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
         ),
         # the low `bits` bits of v as a signed value
         "iby_sign_extend": body(
             builder,
             builder.if_only(
-                mb.operator_ge(builder.use("bits"), builder.number(64)),
-                return_method(builder, _wrap(builder, v, "t_i64")),
+                module_builder.operator_ge(builder.use("bits"), builder.number(64)),
+                return_method(builder, _wrap(builder, value, "t_i64")),
             ),
             builder.let(
                 "sign",
-                shl(u64(builder.number(1)), _wrap(builder, sub(builder.use("bits"), builder.number(1)), "t_u64")),
+                shift_left(
+                    as_u64(builder.number(1)), _wrap(builder, subtract(builder.use("bits"), builder.number(1)), "t_u64")
+                ),
             ),
             builder.let(
                 "mask",
-                sub(shl(u64(builder.number(1)), _wrap(builder, builder.use("bits"), "t_u64")), builder.number(1)),
+                subtract(
+                    shift_left(as_u64(builder.number(1)), _wrap(builder, builder.use("bits"), "t_u64")),
+                    builder.number(1),
+                ),
             ),
-            builder.let("w", and_(v, builder.use("mask"))),
+            builder.let("w", and_(value, builder.use("mask"))),
             return_method(
                 builder,
                 _wrap(
@@ -481,7 +526,7 @@ def _bodies(builder):
                     builder.if_else(
                         builder.equal(and_(builder.use("w"), builder.use("sign")), builder.number(0)),
                         builder.use("w"),
-                        or_(builder.use("w"), mb.operator_bit_not(builder.use("mask"))),
+                        or_(builder.use("w"), module_builder.operator_bit_not(builder.use("mask"))),
                     ),
                     "t_i64",
                 ),
@@ -491,25 +536,25 @@ def _bodies(builder):
         "iby_fits": body(
             builder,
             builder.if_only(
-                mb.operator_ge(builder.use("bits"), builder.number(64)),
-                return_method(builder, mb.as_(builder.boolean(True), lo(builder, "t_i1"))),
+                module_builder.operator_ge(builder.use("bits"), builder.number(64)),
+                return_method(builder, module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1"))),
             ),
             builder.if_only(
                 builder.use("signed"),
                 builder.sequence(
                     builder.let(
                         "lim",
-                        shl(
-                            mb.as_(builder.number(1), lo(builder, "t_i64")),
-                            _wrap(builder, sub(builder.use("bits"), builder.number(1)), "t_i64"),
+                        shift_left(
+                            module_builder.as_(builder.number(1), lower_use(builder, "t_i64")),
+                            _wrap(builder, subtract(builder.use("bits"), builder.number(1)), "t_i64"),
                         ),
                     ),
                     return_method(
                         builder,
                         builder.if_else(
-                            mb.operator_ge(v, mb.operator_neg(builder.use("lim"))),
-                            lt(v, builder.use("lim")),
-                            mb.as_(builder.boolean(False), lo(builder, "t_i1")),
+                            module_builder.operator_ge(value, module_builder.operator_neg(builder.use("lim"))),
+                            less_than(value, builder.use("lim")),
+                            module_builder.as_(builder.boolean(False), lower_use(builder, "t_i1")),
                         ),
                     ),
                 ),
@@ -517,7 +562,8 @@ def _bodies(builder):
             return_method(
                 builder,
                 builder.equal(
-                    ushr(_wrap(builder, v, "t_u64"), _wrap(builder, builder.use("bits"), "t_u64")), builder.number(0)
+                    shift_right_unsigned(_wrap(builder, value, "t_u64"), _wrap(builder, builder.use("bits"), "t_u64")),
+                    builder.number(0),
                 ),
             ),
         ),
@@ -525,51 +571,57 @@ def _bodies(builder):
         "iby_fits_u": body(
             builder,
             builder.if_only(
-                mb.operator_ge(builder.use("bits"), builder.number(64)),
-                return_method(builder, mb.as_(builder.boolean(True), lo(builder, "t_i1"))),
+                module_builder.operator_ge(builder.use("bits"), builder.number(64)),
+                return_method(builder, module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1"))),
             ),
             return_method(
-                builder, builder.equal(ushr(v, _wrap(builder, builder.use("bits"), "t_u64")), builder.number(0))
+                builder,
+                builder.equal(
+                    shift_right_unsigned(value, _wrap(builder, builder.use("bits"), "t_u64")), builder.number(0)
+                ),
             ),
         ),
         "iby_bytes_eq": body(
             builder,
             builder.if_only(
                 builder.not_(builder.equal(builder.use("an"), builder.use("bn"))),
-                return_method(builder, mb.as_(builder.boolean(False), lo(builder, "t_i1"))),
+                return_method(builder, module_builder.as_(builder.boolean(False), lower_use(builder, "t_i1"))),
             ),
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("an")),
+                less_than(index, builder.use("an")),
                 builder.if_only(
-                    builder.not_(builder.equal(_at(builder, "a", i), _at(builder, "b", i))),
-                    return_method(builder, mb.as_(builder.boolean(False), lo(builder, "t_i1"))),
+                    builder.not_(builder.equal(_element_at(builder, "a", index), _element_at(builder, "b", index))),
+                    return_method(builder, module_builder.as_(builder.boolean(False), lower_use(builder, "t_i1"))),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
-            return_method(builder, mb.as_(builder.boolean(True), lo(builder, "t_i1"))),
+            return_method(builder, module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1"))),
         ),
         # `some` index of the first occurrence of the dn (1 or more) bytes at d in the n bytes at p, `none` when there
         # is none (an occurrence starts before n - dn + 1)
         "iby_find": body(
             builder,
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                mb.operator_le(add(i, builder.use("dn")), builder.use("n")),
+                module_builder.operator_le(add(index, builder.use("dn")), builder.use("n")),
                 builder.if_only(
                     builder.call(
-                        lo(builder, "iby_bytes_eq"),
+                        lower_use(builder, "iby_bytes_eq"),
                         builder.tuple(
-                            mb.operator_add(builder.use("p"), i), builder.use("dn"), builder.use("d"), builder.use("dn")
+                            module_builder.operator_add(builder.use("p"), index),
+                            builder.use("dn"),
+                            builder.use("d"),
+                            builder.use("dn"),
                         ),
                     ),
-                    return_method(builder, _some(builder, i)),
+                    return_method(builder, _some(builder, index)),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
             return_method(builder, _none(builder)),
         ),
@@ -577,13 +629,13 @@ def _bodies(builder):
         "iby_utf8_ok": _utf8_body(builder),
         "iby_copy": body(
             builder,
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
-                mb.set(_at(builder, "dst", i), _at(builder, "src", i)),
-                _inc(builder, "i"),
+                less_than(index, builder.use("n")),
+                module_builder.set(_element_at(builder, "dst", index), _element_at(builder, "src", index)),
+                _increment(builder, "i"),
             ),
         ),
         # LEB128: the byte count of v, its bytes into p, and reading: the count of bytes of the varint at p within
@@ -592,139 +644,145 @@ def _bodies(builder):
         # holds bit 63 alone: 0 or 1), its value
         "iby_varint_len": body(
             builder,
-            builder.let("w", ushr(v, builder.number(7))),
-            builder.let("k", _c(builder, 1, "t_usize")),
+            builder.let("w", shift_right_unsigned(value, builder.number(7))),
+            builder.let("k", _constant(builder, 1, "t_usize")),
             _while(
                 builder,
                 "l",
                 builder.not_(builder.equal(builder.use("w"), builder.number(0))),
-                mb.set(builder.use("w"), ushr(builder.use("w"), builder.number(7))),
-                _inc(builder, "k"),
+                module_builder.set(builder.use("w"), shift_right_unsigned(builder.use("w"), builder.number(7))),
+                _increment(builder, "k"),
             ),
             return_method(builder, builder.use("k")),
         ),
         "iby_varint_put": body(
             builder,
-            builder.let("w", v),
-            i0("i"),
+            builder.let("w", value),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                mb.as_(builder.boolean(True), lo(builder, "t_i1")),
+                module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1")),
                 builder.let("b", and_(builder.use("w"), builder.number(127))),
-                mb.set(builder.use("w"), ushr(builder.use("w"), builder.number(7))),
+                module_builder.set(builder.use("w"), shift_right_unsigned(builder.use("w"), builder.number(7))),
                 builder.if_only(
                     builder.equal(builder.use("w"), builder.number(0)),
                     builder.sequence(
-                        mb.set(_at(builder, "p", i), _wrap(builder, builder.use("b"), "t_u8")),
+                        module_builder.set(_element_at(builder, "p", index), _wrap(builder, builder.use("b"), "t_u8")),
                         builder.module_builder.return_label("l"),
                     ),
                 ),
-                mb.set(_at(builder, "p", i), _wrap(builder, or_(builder.use("b"), builder.number(128)), "t_u8")),
-                _inc(builder, "i"),
+                module_builder.set(
+                    _element_at(builder, "p", index), _wrap(builder, or_(builder.use("b"), builder.number(128)), "t_u8")
+                ),
+                _increment(builder, "i"),
             ),
         ),
         "iby_varint_size": body(
             builder,
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
-                builder.let("b", mb.as_(_at(builder, "p", i), lo(builder, "t_u64"))),
+                less_than(index, builder.use("n")),
+                builder.let("b", module_builder.as_(_element_at(builder, "p", index), lower_use(builder, "t_u64"))),
                 builder.if_only(
                     builder.if_else(
-                        builder.equal(i, builder.number(9)),
-                        mb.as_(builder.boolean(True), lo(builder, "t_i1")),
+                        builder.equal(index, builder.number(9)),
+                        module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1")),
                         builder.equal(and_(builder.use("b"), builder.number(128)), builder.number(0)),
                     ),
-                    return_method(builder, add(i, builder.number(1))),
+                    return_method(builder, add(index, builder.number(1))),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
-            return_method(builder, _c(builder, 0, "t_usize")),
+            return_method(builder, _constant(builder, 0, "t_usize")),
         ),
         "iby_varint_fits": body(
             builder,
             builder.if_only(
-                lt(builder.use("k"), builder.number(10)),
-                return_method(builder, mb.as_(builder.boolean(True), lo(builder, "t_i1"))),
+                less_than(builder.use("k"), builder.number(10)),
+                return_method(builder, module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1"))),
             ),
-            return_method(builder, mb.operator_le(_at(builder, "p", builder.number(9)), builder.number(1))),
+            return_method(
+                builder, module_builder.operator_le(_element_at(builder, "p", builder.number(9)), builder.number(1))
+            ),
         ),
         "iby_varint_get": body(
             builder,
-            builder.let("v", _c(builder, 0, "t_u64")),
-            i0("i"),
+            builder.let("v", _constant(builder, 0, "t_u64")),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("n")),
-                builder.let("b", mb.as_(_at(builder, "p", i), lo(builder, "t_u64"))),
-                mb.set(
-                    v,
+                less_than(index, builder.use("n")),
+                builder.let("b", module_builder.as_(_element_at(builder, "p", index), lower_use(builder, "t_u64"))),
+                module_builder.set(
+                    value,
                     or_(
-                        v,
-                        shl(
+                        value,
+                        shift_left(
                             and_(builder.use("b"), builder.number(127)),
-                            _wrap(builder, mul(i, builder.number(7)), "t_u64"),
+                            _wrap(builder, multiply(index, builder.number(7)), "t_u64"),
                         ),
                     ),
                 ),
-                _inc(builder, "i"),
+                _increment(builder, "i"),
             ),
-            return_method(builder, v),
+            return_method(builder, value),
         ),
         # `some` last index below `before` where the dn (1 or more) bytes at d start within the n bytes at p, `none`
         # when there is none (an occurrence starts before n - dn + 1)
         "iby_find_back": body(
             builder,
             builder.if_only(
-                mb.operator_gt(builder.use("dn"), builder.use("n")), return_method(builder, _none(builder))
+                module_builder.operator_gt(builder.use("dn"), builder.use("n")), return_method(builder, _none(builder))
             ),
-            builder.let("i", add(sub(builder.use("n"), builder.use("dn")), builder.number(1))),
-            builder.if_only(lt(builder.use("before"), i), mb.set(i, builder.use("before"))),
+            builder.let("i", add(subtract(builder.use("n"), builder.use("dn")), builder.number(1))),
+            builder.if_only(less_than(builder.use("before"), index), module_builder.set(index, builder.use("before"))),
             _while(
                 builder,
                 "l",
-                mb.operator_gt(i, builder.number(0)),
-                mb.set(i, sub(i, builder.number(1))),
+                module_builder.operator_gt(index, builder.number(0)),
+                module_builder.set(index, subtract(index, builder.number(1))),
                 builder.if_only(
                     builder.call(
-                        lo(builder, "iby_bytes_eq"),
-                        builder.tuple(add(builder.use("p"), i), builder.use("dn"), builder.use("d"), builder.use("dn")),
+                        lower_use(builder, "iby_bytes_eq"),
+                        builder.tuple(
+                            add(builder.use("p"), index), builder.use("dn"), builder.use("d"), builder.use("dn")
+                        ),
                     ),
-                    return_method(builder, _some(builder, i)),
+                    return_method(builder, _some(builder, index)),
                 ),
             ),
             return_method(builder, _none(builder)),
         ),
         # Fixups (regions a stream root places after the rest of it is written) are records in a byte buffer:
-        # `end` (1 byte), `pos` and the region's length (usizes, as 8 bytes each, little-endian: FIXUP_HEAD bytes
+        # `end` (1 byte), `pos` and the region's length (usizes, as 8 bytes each, little-endian: FIXUP_HEADER_SIZE bytes
         # of header), then the region's bytes. The length of the stream once they are placed: start-relative ones
         # extend it to their end, then it grows by the largest end distance.
         "iby_fixups_len": body(
             builder,
             builder.let("out", builder.use("len")),
-            builder.let("tail", _c(builder, 0, "t_usize")),
-            i0("i"),
+            builder.let("tail", _constant(builder, 0, "t_usize")),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("fn")),
+                less_than(index, builder.use("fn")),
                 *_fixup_fields(builder),
                 builder.if_else(
                     builder.equal(builder.use("fe"), builder.number(0)),
                     builder.if_only(
-                        mb.operator_gt(add(builder.use("fp"), builder.use("fl")), builder.use("out")),
-                        mb.set(builder.use("out"), add(builder.use("fp"), builder.use("fl"))),
+                        module_builder.operator_gt(add(builder.use("fp"), builder.use("fl")), builder.use("out")),
+                        module_builder.set(builder.use("out"), add(builder.use("fp"), builder.use("fl"))),
                     ),
                     builder.if_only(
-                        mb.operator_gt(builder.use("fp"), builder.use("tail")),
-                        mb.set(builder.use("tail"), builder.use("fp")),
+                        module_builder.operator_gt(builder.use("fp"), builder.use("tail")),
+                        module_builder.set(builder.use("tail"), builder.use("fp")),
                     ),
                 ),
-                mb.set(i, add(add(i, builder.number(FIXUP_HEAD)), builder.use("fl"))),
+                module_builder.set(index, add(add(index, builder.number(FIXUP_HEADER_SIZE)), builder.use("fl"))),
             ),
             return_method(builder, add(builder.use("out"), builder.use("tail"))),
         ),
@@ -732,35 +790,35 @@ def _bodies(builder):
         # a start-relative one at `pos`, an end-relative one `pos` before the end
         "iby_fixups_apply": body(
             builder,
-            i0("i"),
+            let_zero("i"),
             _while(
                 builder,
                 "l",
-                lt(i, builder.use("fn")),
+                less_than(index, builder.use("fn")),
                 *_fixup_fields(builder),
                 builder.let(
                     "at",
                     builder.if_else(
                         builder.equal(builder.use("fe"), builder.number(0)),
                         builder.use("fp"),
-                        sub(builder.use("len"), builder.use("fp")),
+                        subtract(builder.use("len"), builder.use("fp")),
                     ),
                 ),
                 builder.call(
-                    lo(builder, "iby_copy"),
+                    lower_use(builder, "iby_copy"),
                     builder.tuple(
                         add(builder.use("out"), builder.use("at")),
-                        add(add(builder.use("fx"), i), builder.number(FIXUP_HEAD)),
+                        add(add(builder.use("fx"), index), builder.number(FIXUP_HEADER_SIZE)),
                         builder.use("fl"),
                     ),
                 ),
-                mb.set(i, add(add(i, builder.number(FIXUP_HEAD)), builder.use("fl"))),
+                module_builder.set(index, add(add(index, builder.number(FIXUP_HEADER_SIZE)), builder.use("fl"))),
             ),
         ),
-        "iby_get_f64": f_get("t_f64", "t_pf64", 8),
-        "iby_put_f64": f_put("t_f64", "t_pf64", 8),
-        "iby_get_f32": f_get("t_f32", "t_pf32", 4),
-        "iby_put_f32": f_put("t_f32", "t_pf32", 4),
+        "iby_get_f64": float_get("t_f64", "t_pf64", 8),
+        "iby_put_f64": float_put("t_f64", "t_pf64", 8),
+        "iby_get_f32": float_get("t_f32", "t_pf32", 4),
+        "iby_put_f32": float_put("t_f32", "t_pf32", 4),
     }
 
 
@@ -769,13 +827,13 @@ def _fixup_fields(builder):
     its region's length (usizes: the u64 fields hold what a usize was, so the wrap is exact)."""
     add = builder.module_builder.operator_add
 
-    def get(off, n):
+    def get(offset, count):
         return builder.call(
-            lo(builder, "iby_get_uint"),
+            lower_use(builder, "iby_get_uint"),
             builder.tuple(
-                add(add(builder.use("fx"), builder.use("i")), builder.number(off)),
-                builder.number(n),
-                builder.module_builder.as_(builder.boolean(False), lo(builder, "t_i1")),
+                add(add(builder.use("fx"), builder.use("i")), builder.number(offset)),
+                builder.number(count),
+                builder.module_builder.as_(builder.boolean(False), lower_use(builder, "t_i1")),
             ),
         )
 
@@ -789,76 +847,82 @@ def _fixup_fields(builder):
 def _utf8_body(builder):
     """`iby_utf8_ok(p, n)`: each sequence a lead byte and its continuation bytes, the code point in range for its
     length (no overlong forms), not a surrogate, at most U+10FFFF."""
-    mb = builder.module_builder
-    add, lt = mb.operator_add, mb.operator_lt
-    and_, or_, shl = mb.operator_and, mb.operator_or, mb.operator_shl
-    no = return_method(builder, mb.as_(builder.boolean(False), lo(builder, "t_i1")))
+    module_builder = builder.module_builder
+    add, less_than = module_builder.operator_add, module_builder.operator_lt
+    and_, or_, shift_left = module_builder.operator_and, module_builder.operator_or, module_builder.operator_shl
+    reject = return_method(builder, module_builder.as_(builder.boolean(False), lower_use(builder, "t_i1")))
 
-    def b(k):
-        return mb.as_(_at(builder, "p", add(builder.use("i"), builder.number(k))), lo(builder, "t_i32"))
+    def byte(offset):
+        return module_builder.as_(
+            _element_at(builder, "p", add(builder.use("i"), builder.number(offset))), lower_use(builder, "t_i32")
+        )
 
-    def cont(k):
-        return builder.if_only(builder.not_(builder.equal(and_(b(k), builder.number(192)), builder.number(128))), no)
+    def continuation(offset):
+        return builder.if_only(
+            builder.not_(builder.equal(and_(byte(offset), builder.number(192)), builder.number(128))), reject
+        )
 
     return body(
         builder,
-        builder.let("i", _c(builder, 0, "t_usize")),
+        builder.let("i", _constant(builder, 0, "t_usize")),
         _while(
             builder,
             "l",
-            lt(builder.use("i"), builder.use("n")),
-            builder.let("c", b(0)),
+            less_than(builder.use("i"), builder.use("n")),
+            builder.let("c", byte(0)),
             builder.if_else(
-                lt(builder.use("c"), builder.number(128)),
-                mb.set(builder.use("i"), add(builder.use("i"), builder.number(1))),
+                less_than(builder.use("c"), builder.number(128)),
+                module_builder.set(builder.use("i"), add(builder.use("i"), builder.number(1))),
                 builder.sequence(
                     builder.let(
                         "len",
                         builder.if_else(
                             builder.equal(and_(builder.use("c"), builder.number(224)), builder.number(192)),
-                            _c(builder, 2, "t_usize"),
+                            _constant(builder, 2, "t_usize"),
                             builder.if_else(
                                 builder.equal(and_(builder.use("c"), builder.number(240)), builder.number(224)),
-                                _c(builder, 3, "t_usize"),
+                                _constant(builder, 3, "t_usize"),
                                 builder.if_else(
                                     builder.equal(and_(builder.use("c"), builder.number(248)), builder.number(240)),
-                                    _c(builder, 4, "t_usize"),
-                                    _c(builder, 0, "t_usize"),
+                                    _constant(builder, 4, "t_usize"),
+                                    _constant(builder, 0, "t_usize"),
                                 ),
                             ),
                         ),
                     ),
-                    builder.if_only(builder.equal(builder.use("len"), builder.number(0)), no),
-                    builder.if_only(mb.operator_gt(add(builder.use("i"), builder.use("len")), builder.use("n")), no),
-                    cont(1),
-                    builder.if_only(mb.operator_ge(builder.use("len"), builder.number(3)), cont(2)),
-                    builder.if_only(builder.equal(builder.use("len"), builder.number(4)), cont(3)),
+                    builder.if_only(builder.equal(builder.use("len"), builder.number(0)), reject),
+                    builder.if_only(
+                        module_builder.operator_gt(add(builder.use("i"), builder.use("len")), builder.use("n")), reject
+                    ),
+                    continuation(1),
+                    builder.if_only(module_builder.operator_ge(builder.use("len"), builder.number(3)), continuation(2)),
+                    builder.if_only(builder.equal(builder.use("len"), builder.number(4)), continuation(3)),
                     builder.let(
                         "cp",
                         builder.if_else(
                             builder.equal(builder.use("len"), builder.number(2)),
                             or_(
-                                shl(and_(builder.use("c"), builder.number(31)), builder.number(6)),
-                                and_(b(1), builder.number(63)),
+                                shift_left(and_(builder.use("c"), builder.number(31)), builder.number(6)),
+                                and_(byte(1), builder.number(63)),
                             ),
                             builder.if_else(
                                 builder.equal(builder.use("len"), builder.number(3)),
                                 or_(
                                     or_(
-                                        shl(and_(builder.use("c"), builder.number(15)), builder.number(12)),
-                                        shl(and_(b(1), builder.number(63)), builder.number(6)),
+                                        shift_left(and_(builder.use("c"), builder.number(15)), builder.number(12)),
+                                        shift_left(and_(byte(1), builder.number(63)), builder.number(6)),
                                     ),
-                                    and_(b(2), builder.number(63)),
+                                    and_(byte(2), builder.number(63)),
                                 ),
                                 or_(
                                     or_(
                                         or_(
-                                            shl(and_(builder.use("c"), builder.number(7)), builder.number(18)),
-                                            shl(and_(b(1), builder.number(63)), builder.number(12)),
+                                            shift_left(and_(builder.use("c"), builder.number(7)), builder.number(18)),
+                                            shift_left(and_(byte(1), builder.number(63)), builder.number(12)),
                                         ),
-                                        shl(and_(b(2), builder.number(63)), builder.number(6)),
+                                        shift_left(and_(byte(2), builder.number(63)), builder.number(6)),
                                     ),
-                                    and_(b(3), builder.number(63)),
+                                    and_(byte(3), builder.number(63)),
                                 ),
                             ),
                         ),
@@ -867,27 +931,27 @@ def _utf8_body(builder):
                         "min",
                         builder.if_else(
                             builder.equal(builder.use("len"), builder.number(2)),
-                            _c(builder, 128, "t_i32"),
+                            _constant(builder, 128, "t_i32"),
                             builder.if_else(
                                 builder.equal(builder.use("len"), builder.number(3)),
-                                _c(builder, 2048, "t_i32"),
-                                _c(builder, 65536, "t_i32"),
+                                _constant(builder, 2048, "t_i32"),
+                                _constant(builder, 65536, "t_i32"),
                             ),
                         ),
                     ),
-                    builder.if_only(lt(builder.use("cp"), builder.use("min")), no),
-                    builder.if_only(mb.operator_gt(builder.use("cp"), builder.number(0x10FFFF)), no),
+                    builder.if_only(less_than(builder.use("cp"), builder.use("min")), reject),
+                    builder.if_only(module_builder.operator_gt(builder.use("cp"), builder.number(0x10FFFF)), reject),
                     builder.if_only(
                         builder.if_else(
-                            mb.operator_ge(builder.use("cp"), builder.number(0xD800)),
-                            mb.operator_le(builder.use("cp"), builder.number(0xDFFF)),
-                            mb.as_(builder.boolean(False), lo(builder, "t_i1")),
+                            module_builder.operator_ge(builder.use("cp"), builder.number(0xD800)),
+                            module_builder.operator_le(builder.use("cp"), builder.number(0xDFFF)),
+                            module_builder.as_(builder.boolean(False), lower_use(builder, "t_i1")),
                         ),
-                        no,
+                        reject,
                     ),
-                    mb.set(builder.use("i"), add(builder.use("i"), builder.use("len"))),
+                    module_builder.set(builder.use("i"), add(builder.use("i"), builder.use("len"))),
                 ),
             ),
         ),
-        return_method(builder, mb.as_(builder.boolean(True), lo(builder, "t_i1"))),
+        return_method(builder, module_builder.as_(builder.boolean(True), lower_use(builder, "t_i1"))),
     )

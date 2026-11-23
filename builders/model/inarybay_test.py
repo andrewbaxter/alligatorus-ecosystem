@@ -10,8 +10,8 @@ def module(builder):
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
     ]
     for name, build in inarybay_cases.CASES.items():
-        m = iby_mirror.Mirror(builder, name)
-        top += m.run(build)
+        mirror = iby_mirror.Mirror(builder, name)
+        top += mirror.run(build)
         top.append(builder.call(builder.field(builder.use("ib"), "validate_schema"), builder.use(name + "_s")))
         top.append(
             builder.call(

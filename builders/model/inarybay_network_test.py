@@ -29,17 +29,17 @@ from . import (
     themodel_dynamic,
 )
 from .iby_check import Case, _path_text, text_of
-from .iby_fns import Fns
-from .iby_mirror import Rec, Var
+from .iby_fns import Functions
+from .iby_mirror import Record, Variant
 
-QUAL = "inarybay_network_test"
+QUALIFIER = "inarybay_network_test"
 
 CAPTURES = os.path.join(os.path.dirname(__file__), "inarybay_captures")
 
 
 def _capture(name):
-    with open(os.path.join(CAPTURES, name), "rb") as f:
-        return f.read()
+    with open(os.path.join(CAPTURES, name), "rb") as file:
+        return file.read()
 
 
 # crate_tests/src/vectors.rs
@@ -106,8 +106,8 @@ def first_record(stream):
 
 # char::is_whitespace (Rust's `str::trim`): the code points' UTF-8 encodings
 WHITESPACE = [
-    chr(c).encode("utf-8")
-    for c in [
+    chr(code_point).encode("utf-8")
+    for code_point in [
         *range(0x09, 0x0E),
         0x20,
         0x85,
@@ -123,25 +123,25 @@ WHITESPACE = [
 ]
 
 
-def _ub(builder, n):
-    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ubyte"))
+def _ubyte_of(builder, number):
+    return builder.module_builder.as_(builder.number(number), builder.module_builder.builtin("types", "ubyte"))
 
 
-def _us(builder, n):
-    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ushort"))
+def _ushort_of(builder, number):
+    return builder.module_builder.as_(builder.number(number), builder.module_builder.builtin("types", "ushort"))
 
 
-def _ul(builder, n):
-    return builder.module_builder.as_(builder.number(n), builder.module_builder.builtin("types", "ulong"))
+def _ulong_of(builder, number):
+    return builder.module_builder.as_(builder.number(number), builder.module_builder.builtin("types", "ulong"))
 
 
-def tuple_t(builder, *types):
+def tuple_type(builder, *types):
     return builder.call(
         builder.module_builder.builtin("types", "tuple"), builder.list_new(builder.module_builder.eval_type(), *types)
     )
 
 
-def model_t(builder, case, name):
+def model_type(builder, case, name):
     """At the setup block's level: the target type of the declared type `name` of the case's model."""
     return builder.call_method(builder.use("g_" + case), "type", builder.use(f"{case}_h_{name}"))
 
@@ -156,37 +156,37 @@ def _make(builder, case, union, variant, payload):
     )
 
 
-def helpers(f):
+def helpers(functions):
     """Byte and text helpers of the HTTP functions."""
-    builder, library = f.builder, f.library
-    ub = library.ubyte_type()
-    bt = library.ubytes_type()
-    a = builder.use("arg")
-    nth = library.tuple_element
-    it = library.int_type()
-    ul = builder.module_builder.builtin("types", "ulong")
-    f.plain(
+    builder, library = functions.builder, functions.library
+    ubyte = library.ubyte_type()
+    bytes_type = library.ubytes_type()
+    argument = builder.use("arg")
+    tuple_element = library.tuple_element
+    int_type = library.int_type()
+    ulong = builder.module_builder.builtin("types", "ulong")
+    functions.plain(
         "utf8",
         library.string_type(),
-        bt,
+        bytes_type,
         builder.sequence(
-            builder.let("__out", library.new_list(ub)),
+            builder.let("__out", library.new_list(ubyte)),
             builder.foreach(
-                builder.call(builder.module_builder.eval_str_utf8(), a),
+                builder.call(builder.module_builder.eval_str_utf8(), argument),
                 "__sb",
-                builder.push(builder.use("__out"), builder.call_method(builder.use("__sb"), "wrap", ub)),
+                builder.push(builder.use("__out"), builder.call_method(builder.use("__sb"), "wrap", ubyte)),
             ),
             builder.return_(builder.use("__out")),
         ),
     )
-    f.plain(
+    functions.plain(
         "text",
-        bt,
+        bytes_type,
         library.option_type(library.string_type()),
         builder.sequence(
             builder.let("__signed", library.new_list(builder.module_builder.types_byte())),
             builder.foreach(
-                a,
+                argument,
                 "__b",
                 builder.push(
                     builder.use("__signed"),
@@ -197,17 +197,17 @@ def helpers(f):
         ),
     )
     # slice((bytes, start, end))
-    f.plain(
+    functions.plain(
         "slice",
-        tuple_t(builder, bt, it, it),
-        bt,
+        tuple_type(builder, bytes_type, int_type, int_type),
+        bytes_type,
         builder.sequence(
-            builder.let("__out", library.new_list(ub)),
-            builder.let("__i", nth(a, 1)),
+            builder.let("__out", library.new_list(ubyte)),
+            builder.let("__i", tuple_element(argument, 1)),
             library.while_(
                 "__l",
-                builder.module_builder.operator_lt(builder.use("__i"), nth(a, 2)),
-                builder.push(builder.use("__out"), library.get(nth(a, 0), builder.use("__i"))),
+                builder.module_builder.operator_lt(builder.use("__i"), tuple_element(argument, 2)),
+                builder.push(builder.use("__out"), library.get(tuple_element(argument, 0), builder.use("__i"))),
                 builder.increment(builder.use("__i")),
             ),
             builder.return_(builder.use("__out")),
@@ -215,35 +215,39 @@ def helpers(f):
     )
 
     # ieq((a, b)): ASCII case-insensitive equality (`eq_ignore_ascii_case`)
-    def low(x):
+    def low(byte):
         return builder.if_else(
             library.and_(
-                builder.module_builder.operator_ge(x, _ub(builder, 65)),
-                builder.module_builder.operator_le(x, _ub(builder, 90)),
+                builder.module_builder.operator_ge(byte, _ubyte_of(builder, 65)),
+                builder.module_builder.operator_le(byte, _ubyte_of(builder, 90)),
             ),
-            builder.module_builder.operator_add(x, _ub(builder, 32)),
-            x,
+            builder.module_builder.operator_add(byte, _ubyte_of(builder, 32)),
+            byte,
         )
 
-    f.plain(
+    functions.plain(
         "ieq",
-        tuple_t(builder, bt, bt),
+        tuple_type(builder, bytes_type, bytes_type),
         library.bool_type(),
         body(
             builder,
             builder.if_only(
-                builder.not_(builder.equal(library.length(nth(a, 0)), library.length(nth(a, 1)))),
+                builder.not_(
+                    builder.equal(
+                        library.length(tuple_element(argument, 0)), library.length(tuple_element(argument, 1))
+                    )
+                ),
                 return_method(builder, library.false()),
             ),
             library.for_range(
                 "__l",
                 "__i",
-                library.length(nth(a, 0)),
+                library.length(tuple_element(argument, 0)),
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            low(library.get(nth(a, 0), builder.use("__i"))),
-                            low(library.get(nth(a, 1), builder.use("__i"))),
+                            low(library.get(tuple_element(argument, 0), builder.use("__i"))),
+                            low(library.get(tuple_element(argument, 1), builder.use("__i"))),
                         )
                     ),
                     return_method(builder, library.false()),
@@ -253,75 +257,87 @@ def helpers(f):
         ),
     )
 
-    def matches(bytes_, at, pat):
-        cond = library.true()
-        for i in reversed(range(len(pat))):
-            cond = library.and_(
+    def matches(bytes_, at, pattern):
+        condition = library.true()
+        for i in reversed(range(len(pattern))):
+            condition = library.and_(
                 builder.equal(
                     library.get(bytes_, builder.module_builder.operator_add(at, builder.int_of(i))),
-                    _ub(builder, pat[i]),
+                    _ubyte_of(builder, pattern[i]),
                 ),
-                cond,
+                condition,
             )
-        return cond
+        return condition
 
     # ws_at((bytes, i, end)): the length of the whitespace code point at i (before end), 0 for none
-    f.plain(
+    functions.plain(
         "ws_at",
-        tuple_t(builder, bt, it, it),
-        it,
+        tuple_type(builder, bytes_type, int_type, int_type),
+        int_type,
         body(
             builder,
             *[
                 builder.if_only(
                     library.and_(
                         builder.module_builder.operator_le(
-                            builder.module_builder.operator_add(nth(a, 1), builder.int_of(len(w))), nth(a, 2)
+                            builder.module_builder.operator_add(
+                                tuple_element(argument, 1), builder.int_of(len(whitespace))
+                            ),
+                            tuple_element(argument, 2),
                         ),
-                        matches(nth(a, 0), nth(a, 1), w),
+                        matches(tuple_element(argument, 0), tuple_element(argument, 1), whitespace),
                     ),
-                    return_method(builder, builder.int_of(len(w))),
+                    return_method(builder, builder.int_of(len(whitespace))),
                 )
-                for w in WHITESPACE
+                for whitespace in WHITESPACE
             ],
             return_method(builder, builder.int_of(0)),
         ),
     )
     # ws_before((bytes, start, j)): the length of the whitespace code point ending at j (after start), 0 for none
-    f.plain(
+    functions.plain(
         "ws_before",
-        tuple_t(builder, bt, it, it),
-        it,
+        tuple_type(builder, bytes_type, int_type, int_type),
+        int_type,
         body(
             builder,
             *[
                 builder.if_only(
                     library.and_(
                         builder.module_builder.operator_ge(
-                            builder.module_builder.operator_sub(nth(a, 2), builder.int_of(len(w))), nth(a, 1)
+                            builder.module_builder.operator_sub(
+                                tuple_element(argument, 2), builder.int_of(len(whitespace))
+                            ),
+                            tuple_element(argument, 1),
                         ),
-                        matches(nth(a, 0), builder.module_builder.operator_sub(nth(a, 2), builder.int_of(len(w))), w),
+                        matches(
+                            tuple_element(argument, 0),
+                            builder.module_builder.operator_sub(
+                                tuple_element(argument, 2), builder.int_of(len(whitespace))
+                            ),
+                            whitespace,
+                        ),
                     ),
-                    return_method(builder, builder.int_of(len(w))),
+                    return_method(builder, builder.int_of(len(whitespace))),
                 )
-                for w in WHITESPACE
+                for whitespace in WHITESPACE
             ],
             return_method(builder, builder.int_of(0)),
         ),
     )
     # trim(bytes): without leading and trailing whitespace (`str::trim` over UTF-8 text)
-    f.plain(
+    functions.plain(
         "trim",
-        bt,
-        bt,
+        bytes_type,
+        bytes_type,
         builder.sequence(
             builder.let("__s", builder.int_of(0)),
-            builder.let("__t", library.length(a)),
+            builder.let("__t", library.length(argument)),
             builder.module_builder.labeled(
                 "__ls",
                 builder.module_builder.loop(
                     builder.sequence(
-                        builder.let("__n", f.call("ws_at", a, builder.use("__s"), builder.use("__t"))),
+                        builder.let("__n", functions.call("ws_at", argument, builder.use("__s"), builder.use("__t"))),
                         builder.if_only(
                             builder.equal(builder.use("__n"), builder.int_of(0)),
                             builder.module_builder.return_label("__ls"),
@@ -337,7 +353,9 @@ def helpers(f):
                 "__lt",
                 builder.module_builder.loop(
                     builder.sequence(
-                        builder.let("__n", f.call("ws_before", a, builder.use("__s"), builder.use("__t"))),
+                        builder.let(
+                            "__n", functions.call("ws_before", argument, builder.use("__s"), builder.use("__t"))
+                        ),
                         builder.if_only(
                             builder.equal(builder.use("__n"), builder.int_of(0)),
                             builder.module_builder.return_label("__lt"),
@@ -349,64 +367,66 @@ def helpers(f):
                     )
                 ),
             ),
-            builder.return_(f.call("slice", a, builder.use("__s"), builder.use("__t"))),
+            builder.return_(functions.call("slice", argument, builder.use("__s"), builder.use("__t"))),
         ),
     )
     # parse((bytes, radix)): an unsigned 64-bit integer (Rust's `u64::from_str_radix`: an optional `+`, then at
     # least one digit of the radix, without overflow), none when it is not one
-    c = builder.use("__c")
+    byte = builder.use("__c")
     digit = builder.if_else(
         library.and_(
-            builder.module_builder.operator_ge(c, _ub(builder, 48)),
-            builder.module_builder.operator_le(c, _ub(builder, 57)),
+            builder.module_builder.operator_ge(byte, _ubyte_of(builder, 48)),
+            builder.module_builder.operator_le(byte, _ubyte_of(builder, 57)),
         ),
-        builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 48)),
+        builder.module_builder.operator_sub(builder.call_method(byte, "wrap", ulong), _ulong_of(builder, 48)),
         builder.if_else(
             library.and_(
-                builder.module_builder.operator_ge(c, _ub(builder, 97)),
-                builder.module_builder.operator_le(c, _ub(builder, 122)),
+                builder.module_builder.operator_ge(byte, _ubyte_of(builder, 97)),
+                builder.module_builder.operator_le(byte, _ubyte_of(builder, 122)),
             ),
-            builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 87)),
+            builder.module_builder.operator_sub(builder.call_method(byte, "wrap", ulong), _ulong_of(builder, 87)),
             builder.if_else(
                 library.and_(
-                    builder.module_builder.operator_ge(c, _ub(builder, 65)),
-                    builder.module_builder.operator_le(c, _ub(builder, 90)),
+                    builder.module_builder.operator_ge(byte, _ubyte_of(builder, 65)),
+                    builder.module_builder.operator_le(byte, _ubyte_of(builder, 90)),
                 ),
-                builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 55)),
-                _ul(builder, 99),
+                builder.module_builder.operator_sub(builder.call_method(byte, "wrap", ulong), _ulong_of(builder, 55)),
+                _ulong_of(builder, 99),
             ),
         ),
     )
-    b, radix = nth(a, 0), nth(a, 1)
-    f.plain(
+    parsed, radix = tuple_element(argument, 0), tuple_element(argument, 1)
+    functions.plain(
         "parse",
-        tuple_t(builder, bt, ul),
-        library.option_type(ul),
+        tuple_type(builder, bytes_type, ulong),
+        library.option_type(ulong),
         body(
             builder,
             builder.let("__i", builder.int_of(0)),
             builder.if_only(
-                library.and_(library.nonempty(b), builder.equal(library.first(b), _ub(builder, ord("+")))),
+                library.and_(
+                    library.nonempty(parsed), builder.equal(library.first(parsed), _ubyte_of(builder, ord("+")))
+                ),
                 builder.module_builder.set(builder.use("__i"), builder.int_of(1)),
             ),
             builder.if_only(
-                builder.equal(builder.use("__i"), library.length(b)), return_method(builder, library.none(ul))
+                builder.equal(builder.use("__i"), library.length(parsed)), return_method(builder, library.none(ulong))
             ),
-            builder.let("__v", _ul(builder, 0)),
+            builder.let("__v", _ulong_of(builder, 0)),
             builder.let(
                 "__max",
                 builder.call_method(
-                    builder.module_builder.as_(builder.number(-1), builder.module_builder.types_long()), "wrap", ul
+                    builder.module_builder.as_(builder.number(-1), builder.module_builder.types_long()), "wrap", ulong
                 ),
             ),
             library.while_(
                 "__l",
-                builder.module_builder.operator_lt(builder.use("__i"), library.length(b)),
-                builder.let("__c", library.get(b, builder.use("__i"))),
+                builder.module_builder.operator_lt(builder.use("__i"), library.length(parsed)),
+                builder.let("__c", library.get(parsed, builder.use("__i"))),
                 builder.let("__d", digit),
                 builder.if_only(
                     builder.module_builder.operator_ge(builder.use("__d"), radix),
-                    return_method(builder, library.none(ul)),
+                    return_method(builder, library.none(ulong)),
                 ),
                 builder.if_only(
                     builder.module_builder.operator_gt(
@@ -415,7 +435,7 @@ def helpers(f):
                             builder.module_builder.operator_sub(builder.use("__max"), builder.use("__d")), radix
                         ),
                     ),
-                    return_method(builder, library.none(ul)),
+                    return_method(builder, library.none(ulong)),
                 ),
                 builder.module_builder.set(
                     builder.use("__v"),
@@ -425,26 +445,26 @@ def helpers(f):
                 ),
                 builder.increment(builder.use("__i")),
             ),
-            return_method(builder, library.some(ul, builder.use("__v"))),
+            return_method(builder, library.some(ulong, builder.use("__v"))),
         ),
     )
 
     # unhex(text): the bytes of lowercase hex digits (the tests' inputs: a string constant is far smaller code than
     # a list of byte literals)
-    def hexval(x):
+    def hex_digit_value(digit):
         return builder.if_else(
-            builder.module_builder.operator_le(x, _ub(builder, 57)),
-            builder.module_builder.operator_sub(x, _ub(builder, 48)),
-            builder.module_builder.operator_sub(x, _ub(builder, 87)),
+            builder.module_builder.operator_le(digit, _ubyte_of(builder, 57)),
+            builder.module_builder.operator_sub(digit, _ubyte_of(builder, 48)),
+            builder.module_builder.operator_sub(digit, _ubyte_of(builder, 87)),
         )
 
-    f.plain(
+    functions.plain(
         "unhex",
         library.string_type(),
-        bt,
+        bytes_type,
         builder.sequence(
-            builder.let("__b", f.call("utf8", a)),
-            builder.let("__out", library.new_list(ub)),
+            builder.let("__b", functions.call("utf8", argument)),
+            builder.let("__out", library.new_list(ubyte)),
             library.for_range(
                 "__l",
                 "__i",
@@ -453,15 +473,15 @@ def helpers(f):
                     builder.use("__out"),
                     builder.module_builder.operator_add(
                         builder.module_builder.operator_mul(
-                            hexval(
+                            hex_digit_value(
                                 library.get(
                                     builder.use("__b"),
                                     builder.module_builder.operator_mul(builder.use("__i"), builder.int_of(2)),
                                 )
                             ),
-                            _ub(builder, 16),
+                            _ubyte_of(builder, 16),
                         ),
-                        hexval(
+                        hex_digit_value(
                             library.get(
                                 builder.use("__b"),
                                 builder.module_builder.operator_add(
@@ -477,35 +497,38 @@ def helpers(f):
         ),
     )
     # hex(value): lowercase hex digits (`format!("{:x}")`)
-    nib = builder.call_method(builder.module_builder.operator_mod(builder.use("__v"), _ul(builder, 16)), "wrap", ub)
-    f.plain(
+    nibble = builder.call_method(
+        builder.module_builder.operator_mod(builder.use("__v"), _ulong_of(builder, 16)), "wrap", ubyte
+    )
+    functions.plain(
         "hex",
-        ul,
-        bt,
+        ulong,
+        bytes_type,
         body(
             builder,
             builder.if_only(
-                builder.equal(a, _ul(builder, 0)), return_method(builder, library.new_list(ub, _ub(builder, ord("0"))))
+                builder.equal(argument, _ulong_of(builder, 0)),
+                return_method(builder, library.new_list(ubyte, _ubyte_of(builder, ord("0")))),
             ),
-            builder.let("__rev", library.new_list(ub)),
-            builder.let("__v", a),
+            builder.let("__rev", library.new_list(ubyte)),
+            builder.let("__v", argument),
             library.while_(
                 "__l",
-                builder.module_builder.operator_gt(builder.use("__v"), _ul(builder, 0)),
-                builder.let("__n", nib),
+                builder.module_builder.operator_gt(builder.use("__v"), _ulong_of(builder, 0)),
+                builder.let("__n", nibble),
                 builder.push(
                     builder.use("__rev"),
                     builder.if_else(
-                        builder.module_builder.operator_lt(builder.use("__n"), _ub(builder, 10)),
-                        builder.module_builder.operator_add(builder.use("__n"), _ub(builder, 48)),
-                        builder.module_builder.operator_add(builder.use("__n"), _ub(builder, 87)),
+                        builder.module_builder.operator_lt(builder.use("__n"), _ubyte_of(builder, 10)),
+                        builder.module_builder.operator_add(builder.use("__n"), _ubyte_of(builder, 48)),
+                        builder.module_builder.operator_add(builder.use("__n"), _ubyte_of(builder, 87)),
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.use("__v"), builder.module_builder.operator_div(builder.use("__v"), _ul(builder, 16))
+                    builder.use("__v"), builder.module_builder.operator_div(builder.use("__v"), _ulong_of(builder, 16))
                 ),
             ),
-            builder.let("__out", library.new_list(ub)),
+            builder.let("__out", library.new_list(ubyte)),
             builder.let("__i", library.length(builder.use("__rev"))),
             library.while_(
                 "__l2",
@@ -521,290 +544,310 @@ def helpers(f):
 
 
 def functions(builder):
-    f = Fns(builder, QUAL)
-    library = f.library
-    ub = library.ubyte_type()
-    us = builder.module_builder.builtin("types", "ushort")
-    ul = builder.module_builder.builtin("types", "ulong")
-    bt = library.ubytes_type()
-    it = library.int_type()
-    s = builder.field(builder.use("arg"), "inputs")
-    v = builder.field(builder.use("arg"), "value")
-    cx = builder.field(builder.use("arg"), "context")
-    none_ctx = entry("context", builder.tuple())
-    helpers(f)
+    functions = Functions(builder, QUALIFIER)
+    library = functions.library
+    ubyte = library.ubyte_type()
+    ushort = builder.module_builder.builtin("types", "ushort")
+    ulong = builder.module_builder.builtin("types", "ulong")
+    bytes_type = library.ubytes_type()
+    int_type = library.int_type()
+    inputs = builder.field(builder.use("arg"), "inputs")
+    argument_value = builder.field(builder.use("arg"), "value")
+    context = builder.field(builder.use("arg"), "context")
+    no_context = entry("context", builder.tuple())
+    helpers(functions)
     # ethernet: the UDP payload length (the UDP length less its 8 byte header), and back
-    f.func(
+    functions.function(
         "minus8_read",
-        [entry("inputs", us), none_ctx],
-        us,
+        [entry("inputs", ushort), no_context],
+        ushort,
         body(
             builder,
             builder.if_only(
-                builder.module_builder.operator_lt(s, _us(builder, 8)), f.throw("length below header size")
+                builder.module_builder.operator_lt(inputs, _ushort_of(builder, 8)),
+                functions.throw("length below header size"),
             ),
-            return_method(builder, builder.module_builder.operator_sub(s, _us(builder, 8))),
+            return_method(builder, builder.module_builder.operator_sub(inputs, _ushort_of(builder, 8))),
         ),
     )
-    f.func(
+    functions.function(
         "minus8_write",
-        [entry("value", us), none_ctx],
-        us,
+        [entry("value", ushort), no_context],
+        ushort,
         body(
             builder,
             builder.if_only(
-                builder.module_builder.operator_gt(v, _us(builder, 0xFFFF - 8)), f.throw("length too large")
+                builder.module_builder.operator_gt(argument_value, _ushort_of(builder, 0xFFFF - 8)),
+                functions.throw("length too large"),
             ),
-            return_method(builder, builder.module_builder.operator_add(v, _us(builder, 8))),
+            return_method(builder, builder.module_builder.operator_add(argument_value, _ushort_of(builder, 8))),
         ),
     )
     # ethernet: a header length in 32-bit words to the options' length after the 20 byte fixed header, and back
-    f.func(
+    functions.function(
         "words_read",
-        [entry("inputs", ub), none_ctx],
-        ub,
+        [entry("inputs", ubyte), no_context],
+        ubyte,
         body(
             builder,
             builder.if_only(
-                builder.module_builder.operator_lt(s, _ub(builder, 5)),
-                f.throw("header length below the minimum header size"),
+                builder.module_builder.operator_lt(inputs, _ubyte_of(builder, 5)),
+                functions.throw("header length below the minimum header size"),
             ),
             return_method(
                 builder,
                 builder.module_builder.operator_sub(
-                    builder.module_builder.operator_mul(s, _ub(builder, 4)), _ub(builder, 20)
+                    builder.module_builder.operator_mul(inputs, _ubyte_of(builder, 4)), _ubyte_of(builder, 20)
                 ),
             ),
         ),
     )
-    f.func(
+    functions.function(
         "words_write",
-        [entry("value", ub), none_ctx],
-        ub,
+        [entry("value", ubyte), no_context],
+        ubyte,
         body(
             builder,
             builder.if_only(
                 library.or_(
                     builder.not_(
-                        builder.equal(builder.module_builder.operator_mod(v, _ub(builder, 4)), _ub(builder, 0))
+                        builder.equal(
+                            builder.module_builder.operator_mod(argument_value, _ubyte_of(builder, 4)),
+                            _ubyte_of(builder, 0),
+                        )
                     ),
-                    builder.module_builder.operator_gt(v, _ub(builder, 40)),
+                    builder.module_builder.operator_gt(argument_value, _ubyte_of(builder, 40)),
                 ),
-                f.throw("options must be a multiple of 4 bytes, at most 40"),
+                functions.throw("options must be a multiple of 4 bytes, at most 40"),
             ),
             return_method(
                 builder,
                 builder.module_builder.operator_div(
-                    builder.module_builder.operator_add(v, _ub(builder, 20)), _ub(builder, 4)
+                    builder.module_builder.operator_add(argument_value, _ubyte_of(builder, 20)), _ubyte_of(builder, 4)
                 ),
             ),
         ),
     )
     # ethernet: the IPv4 payload length (the total length less the header length, the IHL in context), and back
-    header = builder.module_builder.operator_mul(builder.call_method(cx, "wrap", us), _us(builder, 4))
-    f.func(
+    header = builder.module_builder.operator_mul(builder.call_method(context, "wrap", ushort), _ushort_of(builder, 4))
+    functions.function(
         "ip4_payload_len_read",
-        [entry("inputs", us), entry("context", ub)],
-        us,
+        [entry("inputs", ushort), entry("context", ubyte)],
+        ushort,
         body(
             builder,
             builder.let("__h", header),
             builder.if_only(
-                builder.module_builder.operator_lt(s, builder.use("__h")), f.throw("total length below header length")
+                builder.module_builder.operator_lt(inputs, builder.use("__h")),
+                functions.throw("total length below header length"),
             ),
-            return_method(builder, builder.module_builder.operator_sub(s, builder.use("__h"))),
+            return_method(builder, builder.module_builder.operator_sub(inputs, builder.use("__h"))),
         ),
     )
-    f.func(
+    functions.function(
         "ip4_payload_len_write",
-        [entry("value", us), entry("context", ub)],
-        us,
+        [entry("value", ushort), entry("context", ubyte)],
+        ushort,
         body(
             builder,
             builder.let(
                 "__t",
                 builder.module_builder.operator_add(
-                    builder.call_method(v, "wrap", it),
-                    builder.module_builder.operator_mul(builder.call_method(cx, "wrap", it), builder.int_of(4)),
+                    builder.call_method(argument_value, "wrap", int_type),
+                    builder.module_builder.operator_mul(
+                        builder.call_method(context, "wrap", int_type), builder.int_of(4)
+                    ),
                 ),
             ),
             builder.if_only(
                 builder.module_builder.operator_gt(builder.use("__t"), builder.int_of(0xFFFF)),
-                f.throw("packet too long"),
+                functions.throw("packet too long"),
             ),
-            return_method(builder, builder.call_method(builder.use("__t"), "wrap", us)),
+            return_method(builder, builder.call_method(builder.use("__t"), "wrap", ushort)),
         ),
     )
     # dns: a compression pointer's 14-bit offset from its two parts, and back
-    f.func(
+    functions.function(
         "dns_pointer_read",
-        [entry("inputs", tuple_t(builder, ub, ub)), none_ctx],
-        us,
+        [entry("inputs", tuple_type(builder, ubyte, ubyte)), no_context],
+        ushort,
         builder.sequence(
             builder.return_(
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_mul(
-                        builder.call_method(library.tuple_element(s, 0), "wrap", us), _us(builder, 256)
+                        builder.call_method(library.tuple_element(inputs, 0), "wrap", ushort), _ushort_of(builder, 256)
                     ),
-                    builder.call_method(library.tuple_element(s, 1), "wrap", us),
+                    builder.call_method(library.tuple_element(inputs, 1), "wrap", ushort),
                 )
             )
         ),
     )
-    f.func(
+    functions.function(
         "dns_pointer_write",
-        [entry("value", us), none_ctx],
-        tuple_t(builder, ub, ub),
+        [entry("value", ushort), no_context],
+        tuple_type(builder, ubyte, ubyte),
         body(
             builder,
             builder.if_only(
-                builder.module_builder.operator_ge(v, _us(builder, 0x4000)),
-                f.throw("compression pointer offset must be below 0x4000"),
+                builder.module_builder.operator_ge(argument_value, _ushort_of(builder, 0x4000)),
+                functions.throw("compression pointer offset must be below 0x4000"),
             ),
             return_method(
                 builder,
                 builder.module_builder.as_(
                     builder.tuple(
-                        builder.call_method(builder.module_builder.operator_div(v, _us(builder, 256)), "wrap", ub),
-                        builder.call_method(builder.module_builder.operator_mod(v, _us(builder, 256)), "wrap", ub),
+                        builder.call_method(
+                            builder.module_builder.operator_div(argument_value, _ushort_of(builder, 256)), "wrap", ubyte
+                        ),
+                        builder.call_method(
+                            builder.module_builder.operator_mod(argument_value, _ushort_of(builder, 256)), "wrap", ubyte
+                        ),
                     ),
-                    builder.lower(tuple_t(builder, ub, ub)),
+                    builder.lower(tuple_type(builder, ubyte, ubyte)),
                 ),
             ),
         ),
     )
     # dhcp: the option list ends with the End option
     if "dhcp" in inarybay_network.CASES:
-        f.func(
+        functions.function(
             "dhcp_is_end",
-            [entry("context", model_t(builder, "dhcp", "DhcpOption"))],
+            [entry("context", model_type(builder, "dhcp", "DhcpOption"))],
             library.bool_type(),
             builder.sequence(
-                builder.return_(builder.match_of(cx, "__o", library.false(), entry("End", library.true())))
+                builder.return_(builder.match_of(context, "__o", library.false(), entry("End", library.true())))
             ),
         )
     # http: a header name, its first byte read as the line's tag
-    f.func(
+    functions.function(
         "header_name_read",
-        [entry("inputs", tuple_t(builder, ub, bt)), none_ctx],
+        [entry("inputs", tuple_type(builder, ubyte, bytes_type)), no_context],
         library.string_type(),
         builder.sequence(
-            builder.let("__b", library.new_list(ub, library.tuple_element(s, 0))),
-            builder.foreach(library.tuple_element(s, 1), "__c", builder.push(builder.use("__b"), builder.use("__c"))),
+            builder.let("__b", library.new_list(ubyte, library.tuple_element(inputs, 0))),
+            builder.foreach(
+                library.tuple_element(inputs, 1), "__c", builder.push(builder.use("__b"), builder.use("__c"))
+            ),
             builder.return_(
                 builder.match_of(
-                    f.call("text", builder.use("__b")),
+                    functions.call("text", builder.use("__b")),
                     "__t",
                     None,
                     entry("some", builder.use("__t")),
-                    entry("none", f.throw("header name isn't utf8")),
+                    entry("none", functions.throw("header name isn't utf8")),
                 )
             ),
         ),
     )
-    bad_name = [ord(x) for x in ":\r\n \t"]
+    bad_name = [ord(character) for character in ":\r\n \t"]
 
-    def any_of(x, cs):
-        """`x` is one of the bytes `cs`."""
+    def any_of(byte, candidates):
+        """`byte` is one of the bytes `candidates`."""
         return (
-            library.or_(builder.equal(x, _ub(builder, cs[0])), any_of(x, cs[1:]))
-            if len(cs) > 1
-            else builder.equal(x, _ub(builder, cs[0]))
+            library.or_(builder.equal(byte, _ubyte_of(builder, candidates[0])), any_of(byte, candidates[1:]))
+            if len(candidates) > 1
+            else builder.equal(byte, _ubyte_of(builder, candidates[0]))
         )
 
-    f.func(
+    functions.function(
         "header_name_write",
-        [entry("value", library.string_type()), none_ctx],
-        tuple_t(builder, ub, bt),
+        [entry("value", library.string_type()), no_context],
+        tuple_type(builder, ubyte, bytes_type),
         builder.sequence(
-            builder.let("__b", f.call("utf8", v)),
+            builder.let("__b", functions.call("utf8", argument_value)),
             builder.if_only(
                 library.empty(builder.use("__b")),
-                f.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
+                functions.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
             ),
             builder.foreach(
                 builder.use("__b"),
                 "__c",
                 builder.if_only(
                     any_of(builder.use("__c"), bad_name),
-                    f.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
+                    functions.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
                 ),
             ),
             builder.return_(
                 builder.module_builder.as_(
                     builder.tuple(
                         library.first(builder.use("__b")),
-                        f.call("slice", builder.use("__b"), builder.int_of(1), library.length(builder.use("__b"))),
+                        functions.call(
+                            "slice", builder.use("__b"), builder.int_of(1), library.length(builder.use("__b"))
+                        ),
                     ),
-                    builder.lower(tuple_t(builder, ub, bt)),
+                    builder.lower(tuple_type(builder, ubyte, bytes_type)),
                 )
             ),
         ),
     )
-    f.func(
+    functions.function(
         "header_value_read",
-        [entry("inputs", bt), none_ctx],
+        [entry("inputs", bytes_type), no_context],
         library.string_type(),
         builder.sequence(
             builder.let("__i", builder.int_of(0)),
             library.while_(
                 "__l",
                 library.and_(
-                    builder.module_builder.operator_lt(builder.use("__i"), library.length(s)),
-                    any_of(library.get(s, builder.use("__i")), [ord(" "), ord("\t")]),
+                    builder.module_builder.operator_lt(builder.use("__i"), library.length(inputs)),
+                    any_of(library.get(inputs, builder.use("__i")), [ord(" "), ord("\t")]),
                 ),
                 builder.increment(builder.use("__i")),
             ),
             builder.return_(
                 builder.match_of(
-                    f.call("text", f.call("slice", s, builder.use("__i"), library.length(s))),
+                    functions.call("text", functions.call("slice", inputs, builder.use("__i"), library.length(inputs))),
                     "__t",
                     None,
                     entry("some", builder.use("__t")),
-                    entry("none", f.throw("header value isn't utf8")),
+                    entry("none", functions.throw("header value isn't utf8")),
                 )
             ),
         ),
     )
-    f.func(
+    functions.function(
         "header_value_write",
-        [entry("value", library.string_type()), none_ctx],
-        bt,
+        [entry("value", library.string_type()), no_context],
+        bytes_type,
         builder.sequence(
-            builder.let("__b", f.call("utf8", v)),
+            builder.let("__b", functions.call("utf8", argument_value)),
             builder.foreach(
                 builder.use("__b"),
                 "__c",
-                builder.if_only(any_of(builder.use("__c"), [13, 10]), f.throw("header values can't contain CR or LF")),
+                builder.if_only(
+                    any_of(builder.use("__c"), [13, 10]), functions.throw("header values can't contain CR or LF")
+                ),
             ),
-            builder.let("__out", library.new_list(ub, _ub(builder, ord(" ")))),
+            builder.let("__out", library.new_list(ubyte, _ubyte_of(builder, ord(" ")))),
             builder.foreach(builder.use("__b"), "__c", builder.push(builder.use("__out"), builder.use("__c"))),
             builder.return_(builder.use("__out")),
         ),
     )
 
-    def is_name(h, name):
-        return f.call("ieq", f.call("utf8", builder.field(h, "name")), f.call("utf8", builder.string(name)))
+    def is_name(header, name):
+        return functions.call(
+            "ieq", functions.call("utf8", builder.field(header, "name")), functions.call("utf8", builder.string(name))
+        )
 
-    for case in [c_ for c_ in ["http_request", "http_response"] if c_ in inarybay_network.CASES]:
-        hl = model_t(builder, case, "HeaderLine")
-        hd = model_t(builder, case, "Header")
-        f.func(
+    for case in [case_name for case_name in ["http_request", "http_response"] if case_name in inarybay_network.CASES]:
+        header_list = model_type(builder, case, "HeaderLine")
+        header_type = model_type(builder, case, "Header")
+        functions.function(
             f"{case}_line_is_end",
-            [entry("context", hl)],
+            [entry("context", header_list)],
             library.bool_type(),
             builder.sequence(
-                builder.return_(builder.match_of(cx, "__l", library.false(), entry("End", library.true())))
+                builder.return_(builder.match_of(context, "__l", library.false(), entry("End", library.true())))
             ),
         )
-        f.func(
+        functions.function(
             f"{case}_headers_read",
-            [entry("inputs", builder.list_type(hl)), none_ctx],
-            builder.list_type(hd),
+            [entry("inputs", builder.list_type(header_list)), no_context],
+            builder.list_type(header_type),
             builder.sequence(
-                builder.let("__out", library.new_list(builder.lower(hd))),
+                builder.let("__out", library.new_list(builder.lower(header_type))),
                 builder.foreach(
-                    s,
+                    inputs,
                     "__l",
                     builder.match_of(
                         builder.use("__l"),
@@ -817,14 +860,14 @@ def functions(builder):
                 builder.return_(builder.use("__out")),
             ),
         )
-        f.func(
+        functions.function(
             f"{case}_headers_write",
-            [entry("value", builder.list_type(hd)), none_ctx],
-            builder.list_type(hl),
+            [entry("value", builder.list_type(header_type)), no_context],
+            builder.list_type(header_list),
             builder.sequence(
-                builder.let("__out", library.new_list(builder.lower(hl))),
+                builder.let("__out", library.new_list(builder.lower(header_list))),
                 builder.foreach(
-                    v,
+                    argument_value,
                     "__h",
                     builder.push(builder.use("__out"), _make(builder, case, "HeaderLine", "Field", builder.use("__h"))),
                 ),
@@ -836,38 +879,40 @@ def functions(builder):
                         "HeaderLine",
                         "End",
                         builder.module_builder.as_(
-                            builder.record(), builder.lower(model_t(builder, case, "EndOfHeaders"))
+                            builder.record(), builder.lower(model_type(builder, case, "EndOfHeaders"))
                         ),
                     ),
                 ),
                 builder.return_(builder.use("__out")),
             ),
         )
-        f.func(
+        functions.function(
             f"{case}_body_mode",
-            [entry("context", builder.list_type(hd))],
-            ub,
+            [entry("context", builder.list_type(header_type))],
+            ubyte,
             builder.sequence(
-                builder.let("__mode", _ub(builder, 0)),
+                builder.let("__mode", _ubyte_of(builder, 0)),
                 builder.foreach(
-                    cx,
+                    context,
                     "__h",
                     builder.if_else(
                         library.and_(
                             is_name(builder.use("__h"), "transfer-encoding"),
-                            f.call(
+                            functions.call(
                                 "ieq",
-                                f.call("trim", f.call("utf8", builder.field(builder.use("__h"), "value"))),
-                                f.call("utf8", builder.string("chunked")),
+                                functions.call(
+                                    "trim", functions.call("utf8", builder.field(builder.use("__h"), "value"))
+                                ),
+                                functions.call("utf8", builder.string("chunked")),
                             ),
                         ),
-                        builder.module_builder.set(builder.use("__mode"), _ub(builder, 2)),
+                        builder.module_builder.set(builder.use("__mode"), _ubyte_of(builder, 2)),
                         builder.if_only(
                             library.and_(
                                 is_name(builder.use("__h"), "content-length"),
-                                builder.equal(builder.use("__mode"), _ub(builder, 0)),
+                                builder.equal(builder.use("__mode"), _ubyte_of(builder, 0)),
                             ),
-                            builder.module_builder.set(builder.use("__mode"), _ub(builder, 1)),
+                            builder.module_builder.set(builder.use("__mode"), _ubyte_of(builder, 1)),
                         ),
                     ),
                 ),
@@ -875,113 +920,122 @@ def functions(builder):
             ),
         )
         # the first Content-Length header's value
-        f.func(
+        functions.function(
             f"{case}_content_length",
-            [entry("context", builder.list_type(hd))],
-            ul,
+            [entry("context", builder.list_type(header_type))],
+            ulong,
             body(
                 builder,
                 builder.foreach(
-                    cx,
+                    context,
                     "__h",
                     builder.if_only(
                         is_name(builder.use("__h"), "content-length"),
                         builder.match_of(
-                            f.call(
+                            functions.call(
                                 "parse",
-                                f.call("trim", f.call("utf8", builder.field(builder.use("__h"), "value"))),
-                                _ul(builder, 10),
+                                functions.call(
+                                    "trim", functions.call("utf8", builder.field(builder.use("__h"), "value"))
+                                ),
+                                _ulong_of(builder, 10),
                             ),
                             "__v",
                             None,
                             entry("some", return_method(builder, builder.use("__v"))),
-                            entry("none", f.throw("invalid content-length")),
+                            entry("none", functions.throw("invalid content-length")),
                         ),
                     ),
                 ),
-                f.throw("invalid content-length"),
+                functions.throw("invalid content-length"),
             ),
         )
     # http: a chunk's size line (hex digits, extensions after a `;`), and back
-    f.func(
+    functions.function(
         "chunk_size_read",
-        [entry("inputs", bt), none_ctx],
-        ul,
+        [entry("inputs", bytes_type), no_context],
+        ulong,
         builder.sequence(
             builder.let("__e", builder.int_of(0)),
             library.while_(
                 "__l",
                 library.and_(
-                    builder.module_builder.operator_lt(builder.use("__e"), library.length(s)),
-                    builder.not_(builder.equal(library.get(s, builder.use("__e")), _ub(builder, ord(";")))),
+                    builder.module_builder.operator_lt(builder.use("__e"), library.length(inputs)),
+                    builder.not_(builder.equal(library.get(inputs, builder.use("__e")), _ubyte_of(builder, ord(";")))),
                 ),
                 builder.increment(builder.use("__e")),
             ),
-            builder.let("__hex", f.call("slice", s, builder.int_of(0), builder.use("__e"))),
+            builder.let("__hex", functions.call("slice", inputs, builder.int_of(0), builder.use("__e"))),
             builder.return_(
                 builder.match_of(
-                    f.call("text", builder.use("__hex")),
+                    functions.call("text", builder.use("__hex")),
                     "__t",
                     None,
                     entry(
                         "some",
                         builder.match_of(
-                            f.call("parse", f.call("trim", builder.use("__hex")), _ul(builder, 16)),
+                            functions.call(
+                                "parse", functions.call("trim", builder.use("__hex")), _ulong_of(builder, 16)
+                            ),
                             "__v",
                             None,
                             entry("some", builder.use("__v")),
-                            entry("none", f.throw("invalid chunk size")),
+                            entry("none", functions.throw("invalid chunk size")),
                         ),
                     ),
-                    entry("none", f.throw("invalid chunk size")),
+                    entry("none", functions.throw("invalid chunk size")),
                 )
             ),
         ),
     )
-    f.func("chunk_size_write", [entry("value", ul), none_ctx], bt, builder.sequence(builder.return_(f.call("hex", v))))
-    f.func(
-        "chunk_has_data",
-        [entry("context", ul)],
-        library.bool_type(),
-        builder.sequence(builder.return_(builder.not_(builder.equal(cx, _ul(builder, 0))))),
+    functions.function(
+        "chunk_size_write",
+        [entry("value", ulong), no_context],
+        bytes_type,
+        builder.sequence(builder.return_(functions.call("hex", argument_value))),
     )
-    f.func(
-        "chunk_last",
-        [entry("context", ul)],
+    functions.function(
+        "chunk_has_data",
+        [entry("context", ulong)],
         library.bool_type(),
-        builder.sequence(builder.return_(builder.equal(cx, _ul(builder, 0)))),
+        builder.sequence(builder.return_(builder.not_(builder.equal(context, _ulong_of(builder, 0))))),
+    )
+    functions.function(
+        "chunk_last",
+        [entry("context", ulong)],
+        library.bool_type(),
+        builder.sequence(builder.return_(builder.equal(context, _ulong_of(builder, 0)))),
     )
     # the crate's check is empty: the size read is the size the data takes, nothing more to check
-    f.func(
+    functions.function(
         "chunk_size_of_check",
-        [entry("inputs", ul), entry("context", library.option_type(bt))],
+        [entry("inputs", ulong), entry("context", library.option_type(bytes_type))],
         None,
         builder.module_builder.labeled("m", builder.module_builder.return_label("m")),
     )
-    f.func(
+    functions.function(
         "chunk_size_of_compute",
-        [entry("context", library.option_type(bt))],
-        ul,
+        [entry("context", library.option_type(bytes_type))],
+        ulong,
         builder.sequence(
             builder.return_(
                 builder.match_of(
-                    cx,
+                    context,
                     "__c",
                     None,
-                    entry("some", builder.call_method(library.length(builder.use("__c")), "wrap", ul)),
-                    entry("none", _ul(builder, 0)),
+                    entry("some", builder.call_method(library.length(builder.use("__c")), "wrap", ulong)),
+                    entry("none", _ulong_of(builder, 0)),
                 )
             )
         ),
     )
-    f.func(
+    functions.function(
         "data_chunks_read",
-        [entry("inputs", builder.list_type(library.option_type(bt))), none_ctx],
-        builder.list_type(bt),
+        [entry("inputs", builder.list_type(library.option_type(bytes_type))), no_context],
+        builder.list_type(bytes_type),
         builder.sequence(
-            builder.let("__out", library.new_list(bt)),
+            builder.let("__out", library.new_list(bytes_type)),
             builder.foreach(
-                s,
+                inputs,
                 "__c",
                 builder.match_of(
                     builder.use("__c"),
@@ -994,77 +1048,84 @@ def functions(builder):
             builder.return_(builder.use("__out")),
         ),
     )
-    f.func(
+    functions.function(
         "data_chunks_write",
-        [entry("value", builder.list_type(bt)), none_ctx],
-        builder.list_type(library.option_type(bt)),
+        [entry("value", builder.list_type(bytes_type)), no_context],
+        builder.list_type(library.option_type(bytes_type)),
         builder.sequence(
-            builder.let("__out", library.new_list(library.option_type(bt))),
-            builder.foreach(v, "__c", builder.push(builder.use("__out"), library.some(bt, builder.use("__c")))),
-            builder.push(builder.use("__out"), library.none(bt)),
+            builder.let("__out", library.new_list(library.option_type(bytes_type))),
+            builder.foreach(
+                argument_value, "__c", builder.push(builder.use("__out"), library.some(bytes_type, builder.use("__c")))
+            ),
+            builder.push(builder.use("__out"), library.none(bytes_type)),
             builder.return_(builder.use("__out")),
         ),
     )
     # http: a status code (three digits), and back
-    f.func(
+    functions.function(
         "status_read",
-        [entry("inputs", bt), none_ctx],
-        us,
+        [entry("inputs", bytes_type), no_context],
+        ushort,
         body(
             builder,
             builder.if_only(
-                builder.not_(builder.equal(library.length(s), builder.int_of(3))), f.throw("invalid status code")
+                builder.not_(builder.equal(library.length(inputs), builder.int_of(3))),
+                functions.throw("invalid status code"),
             ),
             builder.if_only(
                 builder.equal(
                     builder.match_of(
-                        f.call("text", s), "__t", None, entry("some", library.true()), entry("none", library.false())
+                        functions.call("text", inputs),
+                        "__t",
+                        None,
+                        entry("some", library.true()),
+                        entry("none", library.false()),
                     ),
                     library.false(),
                 ),
-                f.throw("invalid status code"),
+                functions.throw("invalid status code"),
             ),
             builder.match_of(
-                f.call("parse", s, _ul(builder, 10)),
+                functions.call("parse", inputs, _ulong_of(builder, 10)),
                 "__v",
                 None,
                 entry(
                     "some",
                     builder.if_only(
-                        builder.module_builder.operator_le(builder.use("__v"), _ul(builder, 0xFFFF)),
-                        return_method(builder, builder.call_method(builder.use("__v"), "wrap", us)),
+                        builder.module_builder.operator_le(builder.use("__v"), _ulong_of(builder, 0xFFFF)),
+                        return_method(builder, builder.call_method(builder.use("__v"), "wrap", ushort)),
                     ),
                 ),
                 entry("none", builder.sequence()),
             ),
-            f.throw("invalid status code"),
+            functions.throw("invalid status code"),
         ),
     )
-    f.func(
+    functions.function(
         "status_write",
-        [entry("value", us), none_ctx],
-        bt,
+        [entry("value", ushort), no_context],
+        bytes_type,
         body(
             builder,
             builder.if_only(
                 library.or_(
-                    builder.module_builder.operator_lt(v, _us(builder, 100)),
-                    builder.module_builder.operator_gt(v, _us(builder, 999)),
+                    builder.module_builder.operator_lt(argument_value, _ushort_of(builder, 100)),
+                    builder.module_builder.operator_gt(argument_value, _ushort_of(builder, 999)),
                 ),
-                f.throw("status codes have three digits"),
+                functions.throw("status codes have three digits"),
             ),
-            return_method(builder, f.call("utf8", builder.to_string(v))),
+            return_method(builder, functions.call("utf8", builder.to_string(argument_value))),
         ),
     )
-    return f
+    return functions
 
 
-def setup(builder, fns):
+def setup(builder, functions):
     """The staged setup statements: each case's model and its graph, the test's target functions (their own
     definition set: they take the graphs' types), each case's schema and codec; the record of what the tests use
     (`c_<case>`, `g_<case>`, the types and variant handles, the helpers `fn_ieq`/`fn_utf8`/`fn_unhex`) is returned.
     Yields (statements, mirrors)."""
-    blk = [
+    block = [
         builder.let("tm", builder.import_local("tm", themodel.FILE)),
         builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
@@ -1073,23 +1134,28 @@ def setup(builder, fns):
     mirrors = {}
     tails = []
     for name, build in inarybay_network.CASES.items():
-        m = iby_mirror.Mirror(builder, name, fns.names)
-        head, tail = iby_mirror.run_parts(m, build)
-        blk += head
-        blk.append(
+        mirror = iby_mirror.Mirror(builder, name, functions.names)
+        head, tail = iby_mirror.run_parts(mirror, build)
+        block += head
+        block.append(
             builder.let("g_" + name, builder.call(builder.field(builder.use("tmd"), "build"), builder.use(name + "_m")))
         )
         tails.append((name, tail))
-        mirrors[name] = m
-    blk += [builder.let("d", builder.define()), builder.option_type_let(), *fns.stmts, builder.finish(builder.use("d"))]
+        mirrors[name] = mirror
+    block += [
+        builder.let("d", builder.define()),
+        builder.option_type_let(),
+        *functions.statements,
+        builder.finish(builder.use("d")),
+    ]
     exports = [
         entry("fn_ieq", builder.use("fn_ieq")),
         entry("fn_utf8", builder.use("fn_utf8")),
         entry("fn_unhex", builder.use("fn_unhex")),
     ]
     for name, tail in tails:
-        blk += tail
-        blk.append(
+        block += tail
+        block.append(
             builder.let(
                 "c_" + name,
                 builder.call(
@@ -1102,422 +1168,460 @@ def setup(builder, fns):
             entry("c_" + name, builder.use("c_" + name)),
             entry("g_" + name, builder.use("g_" + name)),
         ] + iby_mirror.exports(mirrors[name])
-    blk.append(builder.return_(builder.record(*exports)))
-    return blk, mirrors
+    block.append(builder.return_(builder.record(*exports)))
+    return block, mirrors
 
 
 class Checks:
     """Checks beyond iby_check.Case's, over a case's statements: variants, whole lists, values found in lists, whole
     values compared by their bytes, values updated deep inside, a byte list built from a value."""
 
-    def __init__(self, builder, k):
+    def __init__(self, builder, setup):
         self.builder = builder
-        self.k = k
+        self.setup = setup
         self.ids = itertools.count()
 
     def fresh(self, base):
         return f"__{base}{next(self.ids)}"
 
-    def at(self, c, var, path):
-        return c._at(self.builder.use(var), c.types[var], path)
+    def at(self, test_case, var, path):
+        return test_case._at(self.builder.use(var), test_case.types[var], path)
 
-    def variant(self, c, var, path, expected):
+    def variant(self, test_case, var, path, expected):
         """The variant of the union value at `path` is `expected`."""
         builder = self.builder
-        expr, t_ = self.at(c, var, path)
-        names = [vn for vn, _ in c.m.unions[t_[1]]]
-        c._log(
+        expr, type_ = self.at(test_case, var, path)
+        names = [variant_name for variant_name, _ in test_case.mirror.unions[type_[1]]]
+        test_case._log(
             builder.concatenate(
                 builder.string(_path_text(path) + " is "),
                 builder.match_of(
-                    expr, self.fresh("vn"), None, *[entry(vn, builder.string_constant(vn)) for vn in names]
+                    expr,
+                    self.fresh("vn"),
+                    None,
+                    *[entry(variant_name, builder.string_constant(variant_name)) for variant_name in names],
                 ),
             )
         )
-        c.expected.append(f"{c.label}: {_path_text(path)} is {expected}")
+        test_case.expected.append(f"{test_case.label}: {_path_text(path)} is {expected}")
 
-    def list_(self, c, var, path, values):
+    def list_(self, test_case, var, path, values):
         """The list at `path` is `values` (its length, then each element)."""
-        c.check(var, path + ["len"], len(values))
-        for i, x in enumerate(values):
-            c.check(var, path + [i], x)
+        test_case.check(var, path + ["len"], len(values))
+        for i, value in enumerate(values):
+            test_case.check(var, path + [i], value)
 
-    def same(self, c, a, b):
-        """The byte lists bound as `a` and `b` are equal."""
+    def same(self, test_case, first, second):
+        """The byte lists bound as `first` and `second` are equal."""
         builder = self.builder
-        c._log(
+        test_case._log(
             builder.concatenate(
-                builder.string(f"{a} == {b}: "),
+                builder.string(f"{first} == {second}: "),
                 builder.if_else(
-                    builder.equal(c._hex(builder.use(a)), c._hex(builder.use(b))),
+                    builder.equal(test_case._hex(builder.use(first)), test_case._hex(builder.use(second))),
                     builder.string_constant("true"),
                     builder.string_constant("false"),
                 ),
             )
         )
-        c.expected.append(f"{c.label}: {a} == {b}: true")
+        test_case.expected.append(f"{test_case.label}: {first} == {second}: true")
 
-    def part(self, c, new, var, path):
+    def part(self, test_case, new, var, path):
         """Binds `new` to the value at `path` of `var` (a layer's payload bytes, for the next layer's parser)."""
-        expr, t_ = self.at(c, var, path)
-        c.stmts.append(self.builder.let(new, expr))
-        c.types[new] = t_
+        expr, type_ = self.at(test_case, var, path)
+        test_case.statements.append(self.builder.let(new, expr))
+        test_case.types[new] = type_
 
-    def layer(self, c, var, data_var, prefix):
+    def layer(self, test_case, var, data_var, prefix):
         """`var` read by the layer `prefix` from the bytes bound as `data_var`, which it writes again."""
         builder = self.builder
-        c.read_var(var, data_var, prefix)
-        c.write_var(var + "__rt", var, prefix)
-        c._log(
+        test_case.read_binding(var, data_var, prefix)
+        test_case.write_binding(var + "__rt", var, prefix)
+        test_case._log(
             builder.concatenate(
                 builder.string(prefix + " "),
                 builder.if_else(
-                    builder.equal(c._hex(builder.use(var + "__rt")), c._hex(builder.use(data_var))),
+                    builder.equal(test_case._hex(builder.use(var + "__rt")), test_case._hex(builder.use(data_var))),
                     builder.string_constant("rt same"),
                     builder.string_constant("rt differs"),
                 ),
             )
         )
-        c.expected.append(f"{c.label}: {prefix} rt same")
+        test_case.expected.append(f"{test_case.label}: {prefix} rt same")
 
-    def wrap(self, c, new, var, path, inner):
+    def wrap(self, test_case, new, var, path, inner):
         """Binds `new` to `var` with the bytes at `path` (its payload) replaced by the bytes bound as `inner`."""
-        self.update(c, new, var, path, lambda expr, t_: self.builder.use(inner))
+        self.update(test_case, new, var, path, lambda expr, type_: self.builder.use(inner))
 
-    def same_after_read(self, c, out, var, prefix=""):
+    def same_after_read(self, test_case, out, var, prefix=""):
         """The value read back from the bytes `out` (written from `var`) is `var`'s value: it writes `out` again."""
         back = var + "_back"
-        c.read_var(back, out, prefix)
-        c.write_var(back + "_out", back, prefix)
-        self.same(c, back + "_out", out)
+        test_case.read_binding(back, out, prefix)
+        test_case.write_binding(back + "_out", back, prefix)
+        self.same(test_case, back + "_out", out)
 
-    def find(self, c, var, path, variant, sub, label, expected):
+    def find(self, test_case, var, path, variant, sub, label, expected):
         """Logs `label` = the value at `sub` in the payload of the first element of the list at `path` that is the
         variant `variant`, or `none` (`expected` the value, as `Case.check` takes it)."""
         builder = self.builder
-        lst, lt = self.at(c, var, path)
-        et = iby_mirror.data_of(lt[1])
-        pt = dict(c.m.unions[et[1]])[variant]
-        lbl, x, pv = self.fresh("fl"), self.fresh("fx"), self.fresh("fp")
-        expr, t_ = c._at(builder.use(pv), pt, sub)
-        c._log(
+        list_value, list_type = self.at(test_case, var, path)
+        element_type = iby_mirror.data_of(list_type[1])
+        payload_type = dict(test_case.mirror.unions[element_type[1]])[variant]
+        exit_label, element, payload = self.fresh("fl"), self.fresh("fx"), self.fresh("fp")
+        expr, type_ = test_case._at(builder.use(payload), payload_type, sub)
+        test_case._log(
             builder.concatenate(
                 builder.string(label + " = "),
                 builder.module_builder.labeled(
-                    lbl,
+                    exit_label,
                     builder.sequence(
                         builder.foreach(
-                            lst,
-                            x,
+                            list_value,
+                            element,
                             builder.match_of(
-                                builder.use(x),
-                                pv,
+                                builder.use(element),
+                                payload,
                                 builder.sequence(),
-                                entry(variant, builder.module_builder.return_to(lbl, c._text(expr, t_))),
+                                entry(
+                                    variant, builder.module_builder.return_to(exit_label, test_case._text(expr, type_))
+                                ),
                             ),
                         ),
-                        builder.module_builder.return_to(lbl, builder.string_constant("none")),
+                        builder.module_builder.return_to(exit_label, builder.string_constant("none")),
                     ),
                 ),
             )
         )
-        c.expected.append(f"{c.label}: {label} = {text_of(expected)}")
+        test_case.expected.append(f"{test_case.label}: {label} = {text_of(expected)}")
 
-    def contains(self, c, var, path, variant, value, label, expected):
+    def contains(self, test_case, var, path, variant, value, label, expected):
         """Logs `label` = whether the list payload of the first `variant` element of the list at `path` contains the
         int `value` (`expected` True or False), `none` without one (`expected` None)."""
         builder = self.builder
-        lst, lt = self.at(c, var, path)
-        et = iby_mirror.data_of(iby_mirror.data_of(lt)[1])
-        pt = iby_mirror.data_of(dict(c.m.unions[et[1]])[variant])
-        lbl, el, pv, y = self.fresh("cl"), self.fresh("ce"), self.fresh("cp"), self.fresh("cy")
-        vt = iby_mirror.type_expr(c.m, self.k, pt[1])
-        c._log(
+        list_value, list_type = self.at(test_case, var, path)
+        element_type = iby_mirror.data_of(iby_mirror.data_of(list_type)[1])
+        payload_type = iby_mirror.data_of(dict(test_case.mirror.unions[element_type[1]])[variant])
+        exit_label, element, payload, payload_element = (
+            self.fresh("cl"),
+            self.fresh("ce"),
+            self.fresh("cp"),
+            self.fresh("cy"),
+        )
+        value_type = iby_mirror.type_expr(test_case.mirror, self.setup, payload_type[1])
+        test_case._log(
             builder.concatenate(
                 builder.string(label + " = "),
                 builder.module_builder.labeled(
-                    lbl,
+                    exit_label,
                     builder.sequence(
                         builder.foreach(
-                            lst,
-                            el,
+                            list_value,
+                            element,
                             builder.match_of(
-                                builder.use(el),
-                                pv,
+                                builder.use(element),
+                                payload,
                                 builder.sequence(),
                                 entry(
                                     variant,
                                     builder.sequence(
                                         builder.foreach(
-                                            builder.use(pv),
-                                            y,
+                                            builder.use(payload),
+                                            payload_element,
                                             builder.if_only(
                                                 builder.equal(
-                                                    builder.use(y),
-                                                    builder.module_builder.as_(builder.number(value), vt),
+                                                    builder.use(payload_element),
+                                                    builder.module_builder.as_(builder.number(value), value_type),
                                                 ),
-                                                builder.module_builder.return_to(lbl, builder.string_constant("true")),
+                                                builder.module_builder.return_to(
+                                                    exit_label, builder.string_constant("true")
+                                                ),
                                             ),
                                         ),
-                                        builder.module_builder.return_to(lbl, builder.string_constant("false")),
+                                        builder.module_builder.return_to(exit_label, builder.string_constant("false")),
                                     ),
                                 ),
                             ),
                         ),
-                        builder.module_builder.return_to(lbl, builder.string_constant("none")),
+                        builder.module_builder.return_to(exit_label, builder.string_constant("none")),
                     ),
                 ),
             )
         )
-        c.expected.append(f"{c.label}: {label} = {text_of(expected)}")
+        test_case.expected.append(f"{test_case.label}: {label} = {text_of(expected)}")
 
-    def selected(self, c, var, path, value):
+    def selected(self, test_case, var, path, value):
         """Logs whether the list at `path` contains the ServerExtension `SelectedVersion(value)`."""
         builder = self.builder
-        lst, lt = self.at(c, var, path)
-        et = iby_mirror.data_of(lt[1])
-        pt = iby_mirror.data_of(dict(c.m.unions[et[1]])["SelectedVersion"])
-        lbl, el, pv = self.fresh("sl"), self.fresh("se"), self.fresh("sp")
-        vt = iby_mirror.type_expr(c.m, self.k, pt)
-        c._log(
+        list_value, list_type = self.at(test_case, var, path)
+        element_type = iby_mirror.data_of(list_type[1])
+        payload_type = iby_mirror.data_of(dict(test_case.mirror.unions[element_type[1]])["SelectedVersion"])
+        exit_label, element, payload = self.fresh("sl"), self.fresh("se"), self.fresh("sp")
+        value_type = iby_mirror.type_expr(test_case.mirror, self.setup, payload_type)
+        test_case._log(
             builder.concatenate(
                 builder.string(f"selected version {value:04x} = "),
                 builder.module_builder.labeled(
-                    lbl,
+                    exit_label,
                     builder.sequence(
                         builder.foreach(
-                            lst,
-                            el,
+                            list_value,
+                            element,
                             builder.match_of(
-                                builder.use(el),
-                                pv,
+                                builder.use(element),
+                                payload,
                                 builder.sequence(),
                                 entry(
                                     "SelectedVersion",
                                     builder.if_only(
                                         builder.equal(
-                                            builder.use(pv), builder.module_builder.as_(builder.number(value), vt)
+                                            builder.use(payload),
+                                            builder.module_builder.as_(builder.number(value), value_type),
                                         ),
-                                        builder.module_builder.return_to(lbl, builder.string_constant("true")),
+                                        builder.module_builder.return_to(exit_label, builder.string_constant("true")),
                                     ),
                                 ),
                             ),
                         ),
-                        builder.module_builder.return_to(lbl, builder.string_constant("false")),
+                        builder.module_builder.return_to(exit_label, builder.string_constant("false")),
                     ),
                 ),
             )
         )
-        c.expected.append(f"{c.label}: selected version {value:04x} = true")
+        test_case.expected.append(f"{test_case.label}: selected version {value:04x} = true")
 
-    def shared(self, c, m, label):
-        """A case over the mirror `m` sharing `c`'s statements, bindings and expected lines."""
-        return shared(c, m, label)
+    def shared(self, test_case, mirror, label):
+        """A case over the mirror `mirror` sharing `test_case`'s statements, bindings and expected lines."""
+        return shared(test_case, mirror, label)
 
-    def update(self, c, new, var, path, leaf):
+    def update(self, test_case, new, var, path, leaf):
         """Binds `new` to the value of `var` with the value at `path` replaced by `leaf(expr, type)` (an expression
         over the old value); records, union payloads and list elements on the way are copies."""
-        c.stmts.append(self.builder.let(new, self._upd(c, self.builder.use(var), c.types[var], path, leaf)))
-        c.types[new] = c.types[var]
+        test_case.statements.append(
+            self.builder.let(new, self._updated(test_case, self.builder.use(var), test_case.types[var], path, leaf))
+        )
+        test_case.types[new] = test_case.types[var]
 
-    def _upd(self, c, expr, t_, path, leaf):
-        builder, m, k = self.builder, c.m, self.k
-        t_ = iby_mirror.data_of(t_)
+    def _updated(self, test_case, expr, type_, path, leaf):
+        builder, mirror, setup = self.builder, test_case.mirror, self.setup
+        type_ = iby_mirror.data_of(type_)
         if not path:
-            return leaf(expr, t_)
+            return leaf(expr, type_)
         step, rest = path[0], path[1:]
-        lbl, tmp = self.fresh("ul"), self.fresh("ut")
+        exit_label, temporary = self.fresh("ul"), self.fresh("ut")
         if isinstance(step, tuple) and step[0] == "var":
-            pt = dict(m.unions[t_[1]])[step[1]]
-            payload = self._upd(c, builder.use(tmp), pt, rest, leaf)
+            payload_type = dict(mirror.unions[type_[1]])[step[1]]
+            payload = self._updated(test_case, builder.use(temporary), payload_type, rest, leaf)
             made = builder.call(
                 builder.field(builder.use("tmd"), "make"),
                 builder.tuple(
-                    builder.field(k, "g_" + m.name), builder.field(k, f"{m.name}_v_{t_[1]}_{step[1]}"), payload
+                    builder.field(setup, "g_" + mirror.name),
+                    builder.field(setup, f"{mirror.name}_v_{type_[1]}_{step[1]}"),
+                    payload,
                 ),
             )
             return builder.match_of(
                 expr,
-                tmp,
+                temporary,
                 builder.module_builder.panic(builder.string("update: another variant than " + step[1])),
                 entry(step[1], made),
             )
         if isinstance(step, int):
-            out, i, x = self.fresh("uo"), self.fresh("ui"), self.fresh("ux")
-            et = _elem(t_)
+            out, i, element = self.fresh("uo"), self.fresh("ui"), self.fresh("ux")
+            element_type = _element_type(type_)
             return builder.module_builder.labeled(
-                lbl,
+                exit_label,
                 builder.sequence(
-                    builder.let(out, builder.list_new(iby_mirror.type_expr(m, k, et))),
+                    builder.let(out, builder.list_new(iby_mirror.type_expr(mirror, setup, element_type))),
                     builder.let(i, builder.int_of(0)),
                     builder.foreach(
                         expr,
-                        x,
+                        element,
                         builder.sequence(
                             builder.push(
                                 builder.use(out),
                                 builder.if_else(
                                     builder.equal(builder.use(i), builder.int_of(step)),
-                                    self._upd(c, builder.use(x), et, rest, leaf),
-                                    builder.use(x),
+                                    self._updated(test_case, builder.use(element), element_type, rest, leaf),
+                                    builder.use(element),
                                 ),
                             ),
                             builder.increment(builder.use(i)),
                         ),
                     ),
-                    builder.module_builder.return_to(lbl, builder.use(out)),
+                    builder.module_builder.return_to(exit_label, builder.use(out)),
                 ),
             )
-        ft = dict(m.records[t_[1]])[step]
+        field_type = dict(mirror.records[type_[1]])[step]
         return builder.module_builder.labeled(
-            lbl,
+            exit_label,
             builder.sequence(
-                builder.let(tmp, expr),
+                builder.let(temporary, expr),
                 builder.module_builder.set(
-                    builder.field(builder.use(tmp), step),
-                    self._upd(c, builder.field(builder.use(tmp), step), ft, rest, leaf),
+                    builder.field(builder.use(temporary), step),
+                    self._updated(test_case, builder.field(builder.use(temporary), step), field_type, rest, leaf),
                 ),
-                builder.module_builder.return_to(lbl, builder.use(tmp)),
+                builder.module_builder.return_to(exit_label, builder.use(temporary)),
             ),
         )
 
     # --- leaves of `update` ---
 
-    def to(self, c, value):
+    def to(self, test_case, value):
         """The mirror value `value`."""
-        return lambda expr, t_: iby_mirror.value(c.m, self.k, t_, value)
+        return lambda expr, type_: iby_mirror.value(test_case.mirror, self.setup, type_, value)
 
-    def rebuild(self, c, keep, extra_before=None, extra_after=()):
-        """A list rebuilt: the elements `keep(x)` (an expression) holds for (all for None), the mirror values
+    def rebuild(self, test_case, keep, extra_before=None, extra_after=()):
+        """A list rebuilt: the elements `keep(element)` (an expression) holds for (all for None), the mirror values
         `extra_after` appended, and `extra_before = (index, value)` inserted before the element at the index."""
         builder = self.builder
 
-        def leaf(expr, t_):
-            et = _elem(t_)
-            lbl, out, i, x = self.fresh("rl"), self.fresh("ro"), self.fresh("ri"), self.fresh("rx")
-            push = builder.push(builder.use(out), builder.use(x))
-            stmts = []
+        def leaf(expr, type_):
+            element_type = _element_type(type_)
+            exit_label, out, i, element = self.fresh("rl"), self.fresh("ro"), self.fresh("ri"), self.fresh("rx")
+            push = builder.push(builder.use(out), builder.use(element))
+            statements = []
             if extra_before is not None:
-                stmts.append(
+                statements.append(
                     builder.if_only(
                         builder.equal(builder.use(i), builder.int_of(extra_before[0])),
-                        builder.push(builder.use(out), iby_mirror.value(c.m, self.k, et, extra_before[1])),
+                        builder.push(
+                            builder.use(out),
+                            iby_mirror.value(test_case.mirror, self.setup, element_type, extra_before[1]),
+                        ),
                     )
                 )
-            stmts.append(push if keep is None else builder.if_only(keep(builder.use(x)), push))
-            stmts.append(builder.increment(builder.use(i)))
+            statements.append(push if keep is None else builder.if_only(keep(builder.use(element)), push))
+            statements.append(builder.increment(builder.use(i)))
             return builder.module_builder.labeled(
-                lbl,
+                exit_label,
                 builder.sequence(
-                    builder.let(out, builder.list_new(iby_mirror.type_expr(c.m, self.k, et))),
+                    builder.let(
+                        out, builder.list_new(iby_mirror.type_expr(test_case.mirror, self.setup, element_type))
+                    ),
                     builder.let(i, builder.int_of(0)),
-                    builder.foreach(expr, x, builder.sequence(*stmts)),
-                    *[builder.push(builder.use(out), iby_mirror.value(c.m, self.k, et, v)) for v in extra_after],
-                    builder.module_builder.return_to(lbl, builder.use(out)),
+                    builder.foreach(expr, element, builder.sequence(*statements)),
+                    *[
+                        builder.push(
+                            builder.use(out),
+                            iby_mirror.value(test_case.mirror, self.setup, element_type, value),
+                        )
+                        for value in extra_after
+                    ],
+                    builder.module_builder.return_to(exit_label, builder.use(out)),
                 ),
             )
 
         return leaf
 
-    def append(self, c, values):
+    def append(self, test_case, values):
         """A list with the mirror values `values` appended."""
-        return self.rebuild(c, None, extra_after=values)
+        return self.rebuild(test_case, None, extra_after=values)
 
-    def map_(self, c, cond, path, leaf):
-        """A list whose elements `cond(x)` holds for are updated at `path` by `leaf`."""
+    def map_(self, test_case, condition, path, leaf):
+        """A list whose elements `condition(element)` holds for are updated at `path` by `leaf`."""
         builder = self.builder
 
-        def outer(expr, t_):
-            et = _elem(t_)
-            lbl, out, x = self.fresh("ml"), self.fresh("mo"), self.fresh("mx")
+        def outer(expr, type_):
+            element_type = _element_type(type_)
+            exit_label, out, element = self.fresh("ml"), self.fresh("mo"), self.fresh("mx")
             return builder.module_builder.labeled(
-                lbl,
+                exit_label,
                 builder.sequence(
-                    builder.let(out, builder.list_new(iby_mirror.type_expr(c.m, self.k, et))),
+                    builder.let(
+                        out, builder.list_new(iby_mirror.type_expr(test_case.mirror, self.setup, element_type))
+                    ),
                     builder.foreach(
                         expr,
-                        x,
+                        element,
                         builder.push(
                             builder.use(out),
                             builder.if_else(
-                                cond(builder.use(x)), self._upd(c, builder.use(x), et, path, leaf), builder.use(x)
+                                condition(builder.use(element)),
+                                self._updated(test_case, builder.use(element), element_type, path, leaf),
+                                builder.use(element),
                             ),
                         ),
                     ),
-                    builder.module_builder.return_to(lbl, builder.use(out)),
+                    builder.module_builder.return_to(exit_label, builder.use(out)),
                 ),
             )
 
         return outer
 
-    def ieq(self, a, b):
-        """At the test's level: ASCII case-insensitive equality of the text `a` and the Python text `b`."""
-        builder, k = self.builder, self.k
+    def equal_ignoring_case(self, text, python_text):
+        """At the test's level: ASCII case-insensitive equality of the text `text` and the Python text `python_text`."""
+        builder, setup = self.builder, self.setup
 
-        def u(x):
-            return builder.call(builder.field(k, "fn_utf8"), x)
+        def utf8_bytes(text):
+            return builder.call(builder.field(setup, "fn_utf8"), text)
 
-        return builder.call(builder.field(k, "fn_ieq"), builder.tuple(u(a), u(builder.string(b))))
+        return builder.call(
+            builder.field(setup, "fn_ieq"), builder.tuple(utf8_bytes(text), utf8_bytes(builder.string(python_text)))
+        )
 
-    def header(self, c, var, path, name, expected):
+    def header(self, test_case, var, path, name, expected):
         """Logs the value of the first header named `name` (ASCII case-insensitively) in the list at `path`."""
         builder = self.builder
-        lst, _ = self.at(c, var, path)
-        lbl, x = self.fresh("hl"), self.fresh("hx")
-        c._log(
+        list_value, _ = self.at(test_case, var, path)
+        exit_label, header = self.fresh("hl"), self.fresh("hx")
+        test_case._log(
             builder.concatenate(
                 builder.string(f"header {name} = "),
                 builder.module_builder.labeled(
-                    lbl,
+                    exit_label,
                     builder.sequence(
                         builder.foreach(
-                            lst,
-                            x,
+                            list_value,
+                            header,
                             builder.if_only(
-                                self.ieq(builder.field(builder.use(x), "name"), name),
-                                builder.module_builder.return_to(lbl, builder.field(builder.use(x), "value")),
+                                self.equal_ignoring_case(builder.field(builder.use(header), "name"), name),
+                                builder.module_builder.return_to(
+                                    exit_label, builder.field(builder.use(header), "value")
+                                ),
                             ),
                         ),
-                        builder.module_builder.return_to(lbl, builder.string_constant("none")),
+                        builder.module_builder.return_to(exit_label, builder.string_constant("none")),
                     ),
                 ),
             )
         )
-        c.expected.append(f"{c.label}: header {name} = {expected}")
+        test_case.expected.append(f"{test_case.label}: header {name} = {expected}")
 
-    def dns_name(self, c, cn, msg, var, path, expected):
+    def dns_name(self, test_case, name_case, message, var, path, expected):
         """Logs the name at `path` (dns_full's `Name`) followed through compression pointers against the message bytes
-        bound as `msg` (the crate's `dns_name_string`): a pointer's name is read by the name procedure's own reader
-        (the `dns_name` case `cn`, sharing `c`'s statements) from the message at the pointer's offset."""
-        builder, k = self.builder, self.k
-        expr, _ = self.at(c, var, path)
-        parts, ptr = self.fresh("dp"), self.fresh("dq")
-        ub = builder.module_builder.builtin("types", "ubyte")
+        bound as `message` (the crate's `dns_name_string`): a pointer's name is read by the name procedure's own reader
+        (the `dns_name` case `name_case`, sharing `test_case`'s statements) from the message at the pointer's offset."""
+        builder, setup = self.builder, self.setup
+        expr, _ = self.at(test_case, var, path)
+        parts, pointer = self.fresh("dp"), self.fresh("dq")
+        ubyte = builder.module_builder.builtin("types", "ubyte")
 
         def walk(start):
-            at, lbl, a, lb = self.fresh("da"), self.fresh("dl"), self.fresh("dv"), self.fresh("dw")
+            at, exit_label, payload, labels = self.fresh("da"), self.fresh("dl"), self.fresh("dv"), self.fresh("dw")
             return builder.sequence(
                 builder.let(at, start),
                 builder.module_builder.labeled(
-                    lbl,
+                    exit_label,
                     builder.module_builder.loop(
                         builder.match_of(
                             builder.use(at),
-                            a,
+                            payload,
                             None,
                             entry(
                                 "Labels",
                                 builder.match_of(
-                                    builder.use(a),
-                                    lb,
+                                    builder.use(payload),
+                                    labels,
                                     None,
-                                    entry("End", builder.module_builder.return_label(lbl)),
+                                    entry("End", builder.module_builder.return_label(exit_label)),
                                     entry(
                                         "Part",
                                         builder.sequence(
-                                            builder.push(builder.use(parts), builder.field(builder.use(lb), "text")),
+                                            builder.push(
+                                                builder.use(parts), builder.field(builder.use(labels), "text")
+                                            ),
                                             builder.module_builder.set(
-                                                builder.use(at), builder.field(builder.use(lb), "next")
+                                                builder.use(at), builder.field(builder.use(labels), "next")
                                             ),
                                         ),
                                     ),
@@ -1527,10 +1631,12 @@ class Checks:
                                 "Pointer",
                                 builder.sequence(
                                     builder.module_builder.set(
-                                        builder.use(ptr),
-                                        builder.call_method(builder.use(a), "wrap", builder.module_builder.types_int()),
+                                        builder.use(pointer),
+                                        builder.call_method(
+                                            builder.use(payload), "wrap", builder.module_builder.types_int()
+                                        ),
                                     ),
-                                    builder.module_builder.return_label(lbl),
+                                    builder.module_builder.return_label(exit_label),
                                 ),
                             ),
                         )
@@ -1538,145 +1644,156 @@ class Checks:
                 ),
             )
 
-        tail, i, lp, lc = self.fresh("dt"), self.fresh("di"), self.fresh("dz"), self.fresh("dc")
+        tail, i, pointer_loop, copy_loop = self.fresh("dt"), self.fresh("di"), self.fresh("dz"), self.fresh("dc")
         read = builder.call(
             builder.field(builder.use("ibd"), "read"),
-            builder.tuple(builder.field(k, "c_" + cn.m.name), builder.string(""), builder.use(tail)),
+            builder.tuple(builder.field(setup, "c_" + name_case.mirror.name), builder.string(""), builder.use(tail)),
         )
-        c.stmts += [
+        test_case.statements += [
             builder.let(parts, builder.list_new(builder.module_builder.types_string())),
-            builder.let(ptr, builder.int_of(-1)),
+            builder.let(pointer, builder.int_of(-1)),
             walk(expr),
             builder.module_builder.labeled(
-                lp,
+                pointer_loop,
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
-                            builder.module_builder.operator_lt(builder.use(ptr), builder.int_of(0)),
-                            builder.module_builder.return_label(lp),
+                            builder.module_builder.operator_lt(builder.use(pointer), builder.int_of(0)),
+                            builder.module_builder.return_label(pointer_loop),
                         ),
-                        builder.let(tail, builder.list_new(ub)),
-                        builder.let(i, builder.use(ptr)),
+                        builder.let(tail, builder.list_new(ubyte)),
+                        builder.let(i, builder.use(pointer)),
                         builder.module_builder.labeled(
-                            lc,
+                            copy_loop,
                             builder.module_builder.loop(
                                 builder.sequence(
                                     builder.if_only(
                                         builder.module_builder.operator_ge(
-                                            builder.use(i), builder.field(builder.use(msg), "len")
+                                            builder.use(i), builder.field(builder.use(message), "len")
                                         ),
-                                        builder.module_builder.return_label(lc),
+                                        builder.module_builder.return_label(copy_loop),
                                     ),
                                     builder.push(
-                                        builder.use(tail), builder.call_method(builder.use(msg), "get", builder.use(i))
+                                        builder.use(tail),
+                                        builder.call_method(builder.use(message), "get", builder.use(i)),
                                     ),
                                     builder.increment(builder.use(i)),
                                 )
                             ),
                         ),
-                        builder.module_builder.set(builder.use(ptr), builder.int_of(-1)),
+                        builder.module_builder.set(builder.use(pointer), builder.int_of(-1)),
                         walk(read),
                     )
                 ),
             ),
         ]
-        c._log(
+        test_case._log(
             builder.concatenate(builder.string(_path_text(path) + " name = "), builder.join(builder.use(parts), "."))
         )
-        c.expected.append(f"{c.label}: {_path_text(path)} name = {expected}")
+        test_case.expected.append(f"{test_case.label}: {_path_text(path)} name = {expected}")
 
     def data(self, data):
         """The bytes `data` (a Python byte string) at the test's level."""
-        return self.builder.call(self.builder.field(self.k, "fn_unhex"), self.builder.string(bytes(data).hex()))
+        return self.builder.call(self.builder.field(self.setup, "fn_unhex"), self.builder.string(bytes(data).hex()))
 
-    def bytes_of(self, c, var, data):
+    def bytes_of(self, test_case, var, data):
         """Binds `var` to the bytes `data` (a Python byte string)."""
-        c.stmts.append(self.builder.let(var, self.data(data)))
-        c.types[var] = ("vec",)
+        test_case.statements.append(self.builder.let(var, self.data(data)))
+        test_case.types[var] = ("vec",)
 
-    def rt(self, c, var, data):
+    def round_trip(self, test_case, var, data):
         """`Case.round_trip` over `data` given as hex text: `var` read from it writes it again."""
         builder = self.builder
-        src = self.fresh("src")
-        self.bytes_of(c, src, data)
-        c.read_var(var, src)
-        c.write_var(var + "__rt", var)
-        c._log(
+        input_bytes = self.fresh("src")
+        self.bytes_of(test_case, input_bytes, data)
+        test_case.read_binding(var, input_bytes)
+        test_case.write_binding(var + "__rt", var)
+        test_case._log(
             builder.if_else(
-                builder.equal(c._hex(builder.use(var + "__rt")), builder.string(bytes(data).hex())),
+                builder.equal(test_case._hex(builder.use(var + "__rt")), builder.string(bytes(data).hex())),
                 builder.string_constant("rt same"),
-                builder.concatenate(builder.string("rt differs "), c._hex(builder.use(var + "__rt"))),
+                builder.concatenate(builder.string("rt differs "), test_case._hex(builder.use(var + "__rt"))),
             )
         )
-        c.expected.append(f"{c.label}: rt same")
+        test_case.expected.append(f"{test_case.label}: rt same")
 
-    def read_err(self, c, data, code, node, offset):
+    def read_error(self, test_case, data, code, node, offset):
         """`Case.read_err` over `data` given as hex text."""
-        c._fails("read", "", self.data(data), code, node, offset)
+        test_case._fails("read", "", self.data(data), code, node, offset)
 
-    def plaintext_handshake(self, c, out, var):
+    def plaintext_handshake(self, test_case, out, var):
         """Binds `out` to the plaintext handshake layer of the record stream `var` (the crate's
         `captures::plaintext_handshake`): handshake fragments up to the first ChangeCipherSpec."""
         builder = self.builder
-        ub = builder.module_builder.builtin("types", "ubyte")
-        lbl, r, b = self.fresh("pl"), self.fresh("pr"), self.fresh("pb")
-        ct = builder.field(builder.use(r), "content_type")
-        c.stmts += [
-            builder.let(out, builder.list_new(ub)),
+        ubyte = builder.module_builder.builtin("types", "ubyte")
+        exit_label, tls_record, byte = self.fresh("pl"), self.fresh("pr"), self.fresh("pb")
+        content_type = builder.field(builder.use(tls_record), "content_type")
+        test_case.statements += [
+            builder.let(out, builder.list_new(ubyte)),
             builder.module_builder.labeled(
-                lbl,
+                exit_label,
                 builder.foreach(
                     builder.field(builder.use(var), "records"),
-                    r,
+                    tls_record,
                     builder.sequence(
-                        builder.if_only(builder.equal(ct, _ub(builder, 20)), builder.module_builder.return_label(lbl)),
                         builder.if_only(
-                            builder.equal(ct, _ub(builder, 22)),
+                            builder.equal(content_type, _ubyte_of(builder, 20)),
+                            builder.module_builder.return_label(exit_label),
+                        ),
+                        builder.if_only(
+                            builder.equal(content_type, _ubyte_of(builder, 22)),
                             builder.foreach(
-                                builder.field(builder.use(r), "fragment"),
-                                b,
-                                builder.push(builder.use(out), builder.use(b)),
+                                builder.field(builder.use(tls_record), "fragment"),
+                                byte,
+                                builder.push(builder.use(out), builder.use(byte)),
                             ),
                         ),
                     ),
                 ),
             ),
         ]
-        c.types[out] = ("vec",)
+        test_case.types[out] = ("vec",)
 
-    def ints(self, c, var, path, field, expected):
+    def ints(self, test_case, var, path, field, expected):
         """Logs the int field `field` of each element of the list at `path`, comma separated."""
         builder = self.builder
-        lst, _ = self.at(c, var, path)
-        parts, x = self.fresh("ip"), self.fresh("ix")
-        c.stmts.append(builder.let(parts, builder.list_new(builder.module_builder.types_string())))
-        c.stmts.append(
+        list_value, _ = self.at(test_case, var, path)
+        parts, element = self.fresh("ip"), self.fresh("ix")
+        test_case.statements.append(builder.let(parts, builder.list_new(builder.module_builder.types_string())))
+        test_case.statements.append(
             builder.foreach(
-                lst, x, builder.push(builder.use(parts), builder.to_string(builder.field(builder.use(x), field)))
+                list_value,
+                element,
+                builder.push(builder.use(parts), builder.to_string(builder.field(builder.use(element), field))),
             )
         )
-        c._log(
+        test_case._log(
             builder.concatenate(
                 builder.string(f"{_path_text(path)} {field}s = "), builder.join(builder.use(parts), ",")
             )
         )
-        c.expected.append(f"{c.label}: {_path_text(path)} {field}s = {','.join(str(v) for v in expected)}")
+        listed = ",".join(str(value) for value in expected)
+        test_case.expected.append(f"{test_case.label}: {_path_text(path)} {field}s = {listed}")
 
 
-def _elem(t_):
+def _element_type(type_):
     """The element type of a list type (a byte list's elements are u8)."""
-    return ("int", False, 8) if t_[0] == "vec" else t_[1]
+    return ("int", False, 8) if type_[0] == "vec" else type_[1]
 
 
-def shared(c, m, label):
-    """A case over the mirror `m` sharing `c`'s statements, bindings and expected lines."""
-    o = Case(c.builder, c.k, m, label)
-    o.stmts, o.expected, o.types = c.stmts, c.expected, c.types
-    return o
+def shared(test_case, mirror, label):
+    """A case over the mirror `mirror` sharing `test_case`'s statements, bindings and expected lines."""
+    shared_case = Case(test_case.builder, test_case.setup, mirror, label)
+    shared_case.statements, shared_case.expected, shared_case.types = (
+        test_case.statements,
+        test_case.expected,
+        test_case.types,
+    )
+    return shared_case
 
 
-def network_cases(mirrors, x, case):
-    """The crate's network.rs assertions as case scripts over `case(schema, label)` and the checks `x` (either
+def network_cases(mirrors, checks, case):
+    """The crate's network.rs assertions as case scripts over `case(schema, label)` and the checks `checks` (either
     target's: `Checks` here, iby_llvm_check.Checks)."""
 
     if "ethernet" in mirrors:
@@ -1684,378 +1801,419 @@ def network_cases(mirrors, x, case):
         # bytes read by the next layer's reader, as the protocol number in its header names).
 
         # ethernet_ipv4_udp
-        c = case("ethernet", "ethernet_ipv4_udp")
-        x.bytes_of(c, "raw", ETH_IPV4_UDP)
-        x.layer(c, "f", "raw", "ethernet")
-        c.check("f", ["dst"], bytes([0xFF] * 6))
-        c.check("f", ["ethertype"], 0x0800)
-        x.part(c, "f_p", "f", ["payload"])
-        x.layer(c, "ip", "f_p", "ipv4")
-        c.check("ip", ["ttl"], 64)
-        c.check("ip", ["dont_fragment"], True)
-        c.check("ip", ["src"], bytes([192, 168, 1, 10]))
-        c.check("ip", ["protocol"], 17)
-        c.check("ip", ["trailer", "len"], 0)
-        x.part(c, "ip_p", "ip", ["payload"])
-        x.layer(c, "udp", "ip_p", "udp")
-        c.check("udp", ["src_port"], 53000)
-        c.check("udp", ["dst_port"], 53)
-        c.check("udp", ["payload", "len"], 33)
+        test_case = case("ethernet", "ethernet_ipv4_udp")
+        checks.bytes_of(test_case, "raw", ETH_IPV4_UDP)
+        checks.layer(test_case, "f", "raw", "ethernet")
+        test_case.check("f", ["dst"], bytes([0xFF] * 6))
+        test_case.check("f", ["ethertype"], 0x0800)
+        checks.part(test_case, "f_p", "f", ["payload"])
+        checks.layer(test_case, "ip", "f_p", "ipv4")
+        test_case.check("ip", ["ttl"], 64)
+        test_case.check("ip", ["dont_fragment"], True)
+        test_case.check("ip", ["src"], bytes([192, 168, 1, 10]))
+        test_case.check("ip", ["protocol"], 17)
+        test_case.check("ip", ["trailer", "len"], 0)
+        checks.part(test_case, "ip_p", "ip", ["payload"])
+        checks.layer(test_case, "udp", "ip_p", "udp")
+        test_case.check("udp", ["src_port"], 53000)
+        test_case.check("udp", ["dst_port"], 53)
+        test_case.check("udp", ["payload", "len"], 33)
         # lengths are derived when writing: grow the UDP payload, write the layers back from the inside out, and both
         # the UDP and IPv4 lengths follow
-        x.update(c, "udp2", "udp", ["payload"], x.append(c, [0] * 100))
-        c.write_var("udp2_out", "udp2", "udp")
-        x.wrap(c, "ip2", "ip", ["payload"], "udp2_out")
-        c.write_var("ip2_out", "ip2", "ipv4")
-        x.wrap(c, "f2", "f", ["payload"], "ip2_out")
-        c.write_var("out", "f2", "ethernet")
-        for i, b in [(16, 0), (17, 20 + 8 + 133), (38, 0), (39, 8 + 133)]:
-            c.check_bytes("out", i, b)
-        x.same_after_read(c, "out", "f2", "ethernet")
+        checks.update(test_case, "udp2", "udp", ["payload"], checks.append(test_case, [0] * 100))
+        test_case.write_binding("udp2_out", "udp2", "udp")
+        checks.wrap(test_case, "ip2", "ip", ["payload"], "udp2_out")
+        test_case.write_binding("ip2_out", "ip2", "ipv4")
+        checks.wrap(test_case, "f2", "f", ["payload"], "ip2_out")
+        test_case.write_binding("out", "f2", "ethernet")
+        for i, byte in [(16, 0), (17, 20 + 8 + 133), (38, 0), (39, 8 + 133)]:
+            test_case.check_bytes("out", i, byte)
+        checks.same_after_read(test_case, "out", "f2", "ethernet")
 
         # ethernet_vlan_ipv6_tcp
-        c = case("ethernet", "ethernet_vlan_ipv6_tcp")
-        x.bytes_of(c, "raw", ETH_VLAN_IPV6_TCP)
-        x.layer(c, "f", "raw", "ethernet")
-        c.check("f", ["ethertype"], 0x8100)
-        x.part(c, "f_p", "f", ["payload"])
-        x.layer(c, "vl", "f_p", "vlan")
-        c.check("vl", ["pcp"], 5)
-        c.check("vl", ["dei"], True)
-        c.check("vl", ["vid"], 100)
-        c.check("vl", ["ethertype"], 0x86DD)
-        x.part(c, "vl_p", "vl", ["payload"])
-        x.layer(c, "ip6", "vl_p", "ipv6")
-        c.check("ip6", ["traffic_class"], 0x2E)
-        c.check("ip6", ["flow_label"], 0x12345)
-        c.check("ip6", ["hop_limit"], 64)
-        c.check("ip6", ["next_header"], 6)
+        test_case = case("ethernet", "ethernet_vlan_ipv6_tcp")
+        checks.bytes_of(test_case, "raw", ETH_VLAN_IPV6_TCP)
+        checks.layer(test_case, "f", "raw", "ethernet")
+        test_case.check("f", ["ethertype"], 0x8100)
+        checks.part(test_case, "f_p", "f", ["payload"])
+        checks.layer(test_case, "vl", "f_p", "vlan")
+        test_case.check("vl", ["pcp"], 5)
+        test_case.check("vl", ["dei"], True)
+        test_case.check("vl", ["vid"], 100)
+        test_case.check("vl", ["ethertype"], 0x86DD)
+        checks.part(test_case, "vl_p", "vl", ["payload"])
+        checks.layer(test_case, "ip6", "vl_p", "ipv6")
+        test_case.check("ip6", ["traffic_class"], 0x2E)
+        test_case.check("ip6", ["flow_label"], 0x12345)
+        test_case.check("ip6", ["hop_limit"], 64)
+        test_case.check("ip6", ["next_header"], 6)
         # an 82 byte frame: no minimum-size padding
-        c.check("ip6", ["trailer", "len"], 0)
-        x.part(c, "ip6_p", "ip6", ["payload"])
-        x.layer(c, "tcp", "ip6_p", "tcp")
-        c.check("tcp", ["src_port"], 443)
-        c.check("tcp", ["dst_port"], 51000)
-        c.check("tcp", ["flags"], 0x02)
-        c.check("tcp", ["options"], bytes([2, 4, 5, 0xB4]))
+        test_case.check("ip6", ["trailer", "len"], 0)
+        checks.part(test_case, "ip6_p", "ip6", ["payload"])
+        checks.layer(test_case, "tcp", "ip6_p", "tcp")
+        test_case.check("tcp", ["src_port"], 443)
+        test_case.check("tcp", ["dst_port"], 51000)
+        test_case.check("tcp", ["flags"], 0x02)
+        test_case.check("tcp", ["options"], bytes([2, 4, 5, 0xB4]))
         # a 20 bit flow label doesn't take 21 bits (the crate asserts `is_err`)
-        x.update(c, "bad", "ip6", ["flow_label"], x.to(c, 1 << 20))
-        c.write_var_err("bad", "range", "ip6_flow", "ipv6")
+        checks.update(test_case, "bad", "ip6", ["flow_label"], checks.to(test_case, 1 << 20))
+        test_case.write_binding_error("bad", "range", "ip6_flow", "ipv6")
 
         # ethernet_qinq_ipv4_icmp
-        c = case("ethernet", "ethernet_qinq_ipv4_icmp")
-        x.bytes_of(c, "raw", ETH_QINQ_IPV4_ICMP)
-        x.layer(c, "f", "raw", "ethernet")
-        c.check("f", ["ethertype"], 0x88A8)
-        x.part(c, "f_p", "f", ["payload"])
-        x.layer(c, "outer", "f_p", "vlan")
-        c.check("outer", ["pcp"], 3)
-        c.check("outer", ["vid"], 10)
-        c.check("outer", ["ethertype"], 0x8100)
-        x.part(c, "outer_p", "outer", ["payload"])
-        x.layer(c, "inner", "outer_p", "vlan")
-        c.check("inner", ["vid"], 200)
-        c.check("inner", ["ethertype"], 0x0800)
-        x.part(c, "inner_p", "inner", ["payload"])
-        x.layer(c, "ip", "inner_p", "ipv4")
-        c.check("ip", ["dont_fragment"], False)
-        c.check("ip", ["protocol"], 1)
-        x.part(c, "ip_p", "ip", ["payload"])
-        x.layer(c, "icmp", "ip_p", "icmp")
-        c.check("icmp", ["icmp_type"], 8)
-        c.check("icmp", ["code"], 0)
-        c.check("icmp", ["rest_of_header"], bytes([0, 1, 0, 7]))
-        c.check("icmp", ["data"], b"abcdefghijklmnop")
+        test_case = case("ethernet", "ethernet_qinq_ipv4_icmp")
+        checks.bytes_of(test_case, "raw", ETH_QINQ_IPV4_ICMP)
+        checks.layer(test_case, "f", "raw", "ethernet")
+        test_case.check("f", ["ethertype"], 0x88A8)
+        checks.part(test_case, "f_p", "f", ["payload"])
+        checks.layer(test_case, "outer", "f_p", "vlan")
+        test_case.check("outer", ["pcp"], 3)
+        test_case.check("outer", ["vid"], 10)
+        test_case.check("outer", ["ethertype"], 0x8100)
+        checks.part(test_case, "outer_p", "outer", ["payload"])
+        checks.layer(test_case, "inner", "outer_p", "vlan")
+        test_case.check("inner", ["vid"], 200)
+        test_case.check("inner", ["ethertype"], 0x0800)
+        checks.part(test_case, "inner_p", "inner", ["payload"])
+        checks.layer(test_case, "ip", "inner_p", "ipv4")
+        test_case.check("ip", ["dont_fragment"], False)
+        test_case.check("ip", ["protocol"], 1)
+        checks.part(test_case, "ip_p", "ip", ["payload"])
+        checks.layer(test_case, "icmp", "ip_p", "icmp")
+        test_case.check("icmp", ["icmp_type"], 8)
+        test_case.check("icmp", ["code"], 0)
+        test_case.check("icmp", ["rest_of_header"], bytes([0, 1, 0, 7]))
+        test_case.check("icmp", ["data"], b"abcdefghijklmnop")
 
         # ethernet_arp
-        c = case("ethernet", "ethernet_arp")
-        x.bytes_of(c, "raw", ETH_ARP)
-        x.layer(c, "f", "raw", "ethernet")
-        c.check("f", ["ethertype"], 0x0806)
-        x.part(c, "f_p", "f", ["payload"])
-        x.layer(c, "arp", "f_p", "arp")
-        c.check("arp", ["htype"], 1)
-        c.check("arp", ["ptype"], 0x0800)
-        c.check("arp", ["oper"], 1)
-        c.check("arp", ["sender_proto"], bytes([192, 168, 1, 10]))
-        c.check("arp", ["target_proto"], bytes([192, 168, 1, 1]))
-        c.check("arp", ["trailer", "len"], 18)
+        test_case = case("ethernet", "ethernet_arp")
+        checks.bytes_of(test_case, "raw", ETH_ARP)
+        checks.layer(test_case, "f", "raw", "ethernet")
+        test_case.check("f", ["ethertype"], 0x0806)
+        checks.part(test_case, "f_p", "f", ["payload"])
+        checks.layer(test_case, "arp", "f_p", "arp")
+        test_case.check("arp", ["htype"], 1)
+        test_case.check("arp", ["ptype"], 0x0800)
+        test_case.check("arp", ["oper"], 1)
+        test_case.check("arp", ["sender_proto"], bytes([192, 168, 1, 10]))
+        test_case.check("arp", ["target_proto"], bytes([192, 168, 1, 1]))
+        test_case.check("arp", ["trailer", "len"], 18)
         # one length field drives both hardware addresses; inconsistent lengths can't be written
-        x.update(c, "bad", "arp", ["target_hw"], x.to(c, bytes(8)))
-        c.write_var_err("bad", "inconsistent", "arp_target_hw", "arp")
+        checks.update(test_case, "bad", "arp", ["target_hw"], checks.to(test_case, bytes(8)))
+        test_case.write_binding_error("bad", "inconsistent", "arp_target_hw", "arp")
 
     if "dns_full" in mirrors and "dns_name" in mirrors:
         # dns_response
-        c = case("dns_full", "dns_response")
-        cn = x.shared(c, mirrors["dns_name"], c.label)
-        x.rt(c, "m", DNS_RESPONSE)
-        x.bytes_of(c, "msg", DNS_RESPONSE)
-        c.check("m", ["id"], 0xBEEF)
-        for f_ in ["qr", "rd", "ra"]:
-            c.check("m", [f_], True)
-        c.check("m", ["questions", "len"], 1)
-        x.dns_name(c, cn, "msg", "m", ["questions", 0, "name"], "www.example.com")
-        c.check("m", ["answers", "len"], 3)
-        c.check("m", ["answers", 0, "name", ("var", "Pointer")], 12)
-        x.variant(c, "m", ["answers", 0, "data"], "Cname")
-        x.dns_name(c, cn, "msg", "m", ["answers", 0, "data", ("var", "Cname")], "example.com")
-        x.variant(c, "m", ["answers", 1, "data"], "A")
-        c.check("m", ["answers", 1, "data", ("var", "A")], bytes([93, 184, 216, 34]))
-        x.variant(c, "m", ["answers", 2, "data"], "Aaaa")
-        c.check("m", ["additional", 0, "ttl"], 60)
-        x.variant(c, "m", ["additional", 0, "data"], "Txt")
-        x.list_(c, "m", ["additional", 0, "data", ("var", "Txt")], ["v=spf1 -all", "hello"])
+        test_case = case("dns_full", "dns_response")
+        name_case = checks.shared(test_case, mirrors["dns_name"], test_case.label)
+        checks.round_trip(test_case, "m", DNS_RESPONSE)
+        checks.bytes_of(test_case, "msg", DNS_RESPONSE)
+        test_case.check("m", ["id"], 0xBEEF)
+        for field_name in ["qr", "rd", "ra"]:
+            test_case.check("m", [field_name], True)
+        test_case.check("m", ["questions", "len"], 1)
+        checks.dns_name(test_case, name_case, "msg", "m", ["questions", 0, "name"], "www.example.com")
+        test_case.check("m", ["answers", "len"], 3)
+        test_case.check("m", ["answers", 0, "name", ("var", "Pointer")], 12)
+        checks.variant(test_case, "m", ["answers", 0, "data"], "Cname")
+        checks.dns_name(test_case, name_case, "msg", "m", ["answers", 0, "data", ("var", "Cname")], "example.com")
+        checks.variant(test_case, "m", ["answers", 1, "data"], "A")
+        test_case.check("m", ["answers", 1, "data", ("var", "A")], bytes([93, 184, 216, 34]))
+        checks.variant(test_case, "m", ["answers", 2, "data"], "Aaaa")
+        test_case.check("m", ["additional", 0, "ttl"], 60)
+        checks.variant(test_case, "m", ["additional", 0, "data"], "Txt")
+        checks.list_(test_case, "m", ["additional", 0, "data", ("var", "Txt")], ["v=spf1 -all", "hello"])
         # pointer offsets have 14 bits (the crate asserts `is_err`)
-        x.update(c, "bad", "m", ["answers", 0, "name"], x.to(c, Var("Name", "Pointer", 0x4000)))
-        c.write_var_err("bad", "custom", "offset")
+        checks.update(
+            test_case, "bad", "m", ["answers", 0, "name"], checks.to(test_case, Variant("Name", "Pointer", 0x4000))
+        )
+        test_case.write_binding_error("bad", "custom", "offset")
 
     # ntp
-    c = case("ntp", "ntp")
-    x.rt(c, "p", NTP_RESPONSE)
-    for f_, v in [("leap", 0), ("version", 4), ("mode", 4), ("stratum", 2), ("poll", 6), ("precision", -23)]:
-        c.check("p", [f_], v)
-    c.check("p", ["ref_id"], b"GPS\0")
-    c.check("p", ["xmit_ts"], 0xE7C0A8C340000000)
-    c.check("p", ["extensions", "len"], 0)
+    test_case = case("ntp", "ntp")
+    checks.round_trip(test_case, "p", NTP_RESPONSE)
+    for field_name, value in [
+        ("leap", 0),
+        ("version", 4),
+        ("mode", 4),
+        ("stratum", 2),
+        ("poll", 6),
+        ("precision", -23),
+    ]:
+        test_case.check("p", [field_name], value)
+    test_case.check("p", ["ref_id"], b"GPS\0")
+    test_case.check("p", ["xmit_ts"], 0xE7C0A8C340000000)
+    test_case.check("p", ["extensions", "len"], 0)
 
     # dhcp
-    c = case("dhcp", "dhcp")
-    x.rt(c, "m", DHCP_DISCOVER)
-    c.check("m", ["xid"], 0x3903F326)
-    c.check("m", ["broadcast"], True)
-    c.check("m", ["flags_reserved"], 0)
-    c.check("m", ["chaddr"], bytes([0x00, 0x05, 0x3C, 0x04, 0x8D, 0x59] + [0] * 10))
-    opts = ["options"]
-    x.variant(c, "m", opts + [0], "MessageType")
-    c.check("m", opts + [0, ("var", "MessageType")], 1)
-    x.variant(c, "m", opts + [1], "Other")
-    c.check("m", opts + [1, ("var", "Other"), "code"], 61)
-    c.check("m", opts + [1, ("var", "Other"), "data", "len"], 7)
-    x.variant(c, "m", opts + [2], "RequestedIp")
-    c.check("m", opts + [2, ("var", "RequestedIp")], bytes([192, 168, 1, 100]))
-    x.variant(c, "m", opts + [3], "Hostname")
-    c.check("m", opts + [3, ("var", "Hostname")], "host1")
-    x.variant(c, "m", opts + [4], "ParameterRequestList")
-    c.check("m", opts + [4, ("var", "ParameterRequestList")], bytes([1, 3, 6, 15]))
-    c.check("m", opts + ["len"], 8)
-    for i, vn in [(5, "Pad"), (6, "Pad"), (7, "End")]:
-        x.variant(c, "m", opts + [i], vn)
+    test_case = case("dhcp", "dhcp")
+    checks.round_trip(test_case, "m", DHCP_DISCOVER)
+    test_case.check("m", ["xid"], 0x3903F326)
+    test_case.check("m", ["broadcast"], True)
+    test_case.check("m", ["flags_reserved"], 0)
+    test_case.check("m", ["chaddr"], bytes([0x00, 0x05, 0x3C, 0x04, 0x8D, 0x59] + [0] * 10))
+    options_path = ["options"]
+    checks.variant(test_case, "m", options_path + [0], "MessageType")
+    test_case.check("m", options_path + [0, ("var", "MessageType")], 1)
+    checks.variant(test_case, "m", options_path + [1], "Other")
+    test_case.check("m", options_path + [1, ("var", "Other"), "code"], 61)
+    test_case.check("m", options_path + [1, ("var", "Other"), "data", "len"], 7)
+    checks.variant(test_case, "m", options_path + [2], "RequestedIp")
+    test_case.check("m", options_path + [2, ("var", "RequestedIp")], bytes([192, 168, 1, 100]))
+    checks.variant(test_case, "m", options_path + [3], "Hostname")
+    test_case.check("m", options_path + [3, ("var", "Hostname")], "host1")
+    checks.variant(test_case, "m", options_path + [4], "ParameterRequestList")
+    test_case.check("m", options_path + [4, ("var", "ParameterRequestList")], bytes([1, 3, 6, 15]))
+    test_case.check("m", options_path + ["len"], 8)
+    for i, variant_name in [(5, "Pad"), (6, "Pad"), (7, "End")]:
+        checks.variant(test_case, "m", options_path + [i], variant_name)
     # options: 3 + 9 + 6 + 7 + 6 + 2 pad + 1 end
-    c.check("m", ["padding", "len"], 300 - 240 - 34)
+    test_case.check("m", ["padding", "len"], 300 - 240 - 34)
     # missing End option (the crate asserts `is_err`): the cut is in the parameter list option's body (4 bytes
     # announced at 266, 2 left)
-    x.read_err(c, DHCP_DISCOVER[: 240 + 29], "eof", "var_params_body", 267)
+    checks.read_error(test_case, DHCP_DISCOVER[: 240 + 29], "eof", "var_params_body", 267)
 
     # tls_client_hello
-    c = case("tls", "tls_client_hello")
-    x.rt(c, "r", TLS_CLIENT_HELLO)
-    c.check("r", ["version"], 0x0301)
-    ch = ["content", ("var", "Handshake"), ("var", "ClientHello")]
-    c.check("r", ch + ["version"], 0x0303)
-    c.check("r", ch + ["session_id", "len"], 32)
-    x.list_(c, "r", ch + ["cipher_suites"], [0x1301, 0x1302, 0xC02B, 0xC02F])
-    c.check("r", ch + ["compression_methods"], bytes([0]))
-    c.check("r", ch + ["extensions", "len"], 3)
-    ext = ch + ["extensions"]
-    x.variant(c, "r", ext + [0], "ServerName")
-    c.check("r", ext + [0, ("var", "ServerName"), 0, "name"], "example.com")
-    x.variant(c, "r", ext + [1], "SupportedVersions")
-    x.list_(c, "r", ext + [1, ("var", "SupportedVersions")], [0x0304, 0x0303])
-    x.variant(c, "r", ext + [2], "SupportedGroups")
-    x.list_(c, "r", ext + [2, ("var", "SupportedGroups")], [0x001D, 0x0017])
+    test_case = case("tls", "tls_client_hello")
+    checks.round_trip(test_case, "r", TLS_CLIENT_HELLO)
+    test_case.check("r", ["version"], 0x0301)
+    client_hello_path = ["content", ("var", "Handshake"), ("var", "ClientHello")]
+    test_case.check("r", client_hello_path + ["version"], 0x0303)
+    test_case.check("r", client_hello_path + ["session_id", "len"], 32)
+    checks.list_(test_case, "r", client_hello_path + ["cipher_suites"], [0x1301, 0x1302, 0xC02B, 0xC02F])
+    test_case.check("r", client_hello_path + ["compression_methods"], bytes([0]))
+    test_case.check("r", client_hello_path + ["extensions", "len"], 3)
+    extensions_path = client_hello_path + ["extensions"]
+    checks.variant(test_case, "r", extensions_path + [0], "ServerName")
+    test_case.check("r", extensions_path + [0, ("var", "ServerName"), 0, "name"], "example.com")
+    checks.variant(test_case, "r", extensions_path + [1], "SupportedVersions")
+    checks.list_(test_case, "r", extensions_path + [1, ("var", "SupportedVersions")], [0x0304, 0x0303])
+    checks.variant(test_case, "r", extensions_path + [2], "SupportedGroups")
+    checks.list_(test_case, "r", extensions_path + [2, ("var", "SupportedGroups")], [0x001D, 0x0017])
     # adding an extension: four nested lengths (record, handshake u24, extensions, extension) are all derived
-    x.update(
-        c,
+    checks.update(
+        test_case,
         "more",
         "r",
-        ext,
-        x.append(c, [Var("Extension", "Other", Rec("OtherExtension", ext_type=0xFF01, data=bytes([0])))]),
+        extensions_path,
+        checks.append(
+            test_case, [Variant("Extension", "Other", Record("OtherExtension", ext_type=0xFF01, data=bytes([0])))]
+        ),
     )
-    c.write_var("out", "more")
-    c.check("out", ["len"], len(TLS_CLIENT_HELLO) + 5)
-    x.same_after_read(c, "out", "more")
+    test_case.write_binding("out", "more")
+    test_case.check("out", ["len"], len(TLS_CLIENT_HELLO) + 5)
+    checks.same_after_read(test_case, "out", "more")
 
     # http2
-    c = case("http2", "http2")
-    x.rt(c, "s", H2_CLIENT_START)
-    fr = ["frames"]
-    c.check("s", fr + ["len"], 4)
-    x.variant(c, "s", fr + [0, "body"], "Settings")
-    st = fr + [0, "body", ("var", "Settings")]
-    c.check("s", st + ["len"], 3)
-    for i, (id_, v) in enumerate([(1, 65536), (3, 1000), (4, 6291456)]):
-        c.check("s", st + [i, "id"], id_)
-        c.check("s", st + [i, "value"], v)
-    x.variant(c, "s", fr + [1, "body"], "WindowUpdate")
-    c.check("s", fr + [1, "body", ("var", "WindowUpdate"), "reserved"], False)
-    c.check("s", fr + [1, "body", ("var", "WindowUpdate"), "increment"], 15663105)
-    x.variant(c, "s", fr + [2, "body"], "Ping")
-    c.check("s", fr + [2, "body", ("var", "Ping")], b"pingpong")
-    c.check("s", fr + [3, "stream_id"], 1)
-    c.check("s", fr + [3, "flags"], 0x05)
-    x.variant(c, "s", fr + [3, "body"], "Other")
-    c.check("s", fr + [3, "body", ("var", "Other"), "frame_type"], 1)
+    test_case = case("http2", "http2")
+    checks.round_trip(test_case, "s", H2_CLIENT_START)
+    frames_path = ["frames"]
+    test_case.check("s", frames_path + ["len"], 4)
+    checks.variant(test_case, "s", frames_path + [0, "body"], "Settings")
+    settings_path = frames_path + [0, "body", ("var", "Settings")]
+    test_case.check("s", settings_path + ["len"], 3)
+    for i, (setting_id, value) in enumerate([(1, 65536), (3, 1000), (4, 6291456)]):
+        test_case.check("s", settings_path + [i, "id"], setting_id)
+        test_case.check("s", settings_path + [i, "value"], value)
+    checks.variant(test_case, "s", frames_path + [1, "body"], "WindowUpdate")
+    test_case.check("s", frames_path + [1, "body", ("var", "WindowUpdate"), "reserved"], False)
+    test_case.check("s", frames_path + [1, "body", ("var", "WindowUpdate"), "increment"], 15663105)
+    checks.variant(test_case, "s", frames_path + [2, "body"], "Ping")
+    test_case.check("s", frames_path + [2, "body", ("var", "Ping")], b"pingpong")
+    test_case.check("s", frames_path + [3, "stream_id"], 1)
+    test_case.check("s", frames_path + [3, "flags"], 0x05)
+    checks.variant(test_case, "s", frames_path + [3, "body"], "Other")
+    test_case.check("s", frames_path + [3, "body", ("var", "Other"), "frame_type"], 1)
     # bad preface (the crate asserts the node; the offset is after the preface's bytes)
     bad = bytearray(H2_CLIENT_START)
     bad[0] = ord("X")
-    x.read_err(c, bytes(bad), "magic", "preface", 24)
+    checks.read_error(test_case, bytes(bad), "magic", "preface", 24)
 
 
-def real_cases(mirrors, x, case):
+def real_cases(mirrors, checks, case):
     """The crate's real.rs assertions as case scripts (as `network_cases`)."""
 
     def is_header(name):
-        return lambda h: x.ieq(x.builder.field(h, "name"), name)
+        return lambda header: checks.equal_ignoring_case(checks.builder.field(header, "name"), name)
 
     def not_header(name):
-        return lambda h: x.builder.not_(x.ieq(x.builder.field(h, "name"), name))
+        return lambda header: checks.builder.not_(
+            checks.equal_ignoring_case(checks.builder.field(header, "name"), name)
+        )
 
     if "http_request" in mirrors:
         # http_request_curl
-        c = case("http_request", "http_request_curl")
-        x.rt(c, "r", HTTP_REQUEST_CURL)
-        c.check("r", ["method"], "GET")
-        c.check("r", ["target"], "/hello.txt")
-        c.check("r", ["version"], "HTTP/1.1")
-        c.check("r", ["headers", "len"], 3)
-        for i, n in enumerate(["Host", "User-Agent", "Accept"]):
-            c.check("r", ["headers", i, "name"], n)
-        c.check("r", ["headers", 2, "value"], "*/*")
-        x.variant(c, "r", ["body"], "None")
+        test_case = case("http_request", "http_request_curl")
+        checks.round_trip(test_case, "r", HTTP_REQUEST_CURL)
+        test_case.check("r", ["method"], "GET")
+        test_case.check("r", ["target"], "/hello.txt")
+        test_case.check("r", ["version"], "HTTP/1.1")
+        test_case.check("r", ["headers", "len"], 3)
+        for i, header_name in enumerate(["Host", "User-Agent", "Accept"]):
+            test_case.check("r", ["headers", i, "name"], header_name)
+        test_case.check("r", ["headers", 2, "value"], "*/*")
+        checks.variant(test_case, "r", ["body"], "None")
         # header injection is a write error (the crate asserts `is_err`)
-        x.update(c, "bad", "r", ["headers", 0, "value"], x.to(c, "x\r\nEvil: 1"))
-        c.write_var_err("bad", "custom", "headers_value")
-        x.update(c, "bad2", "r", ["headers", 0, "name"], x.to(c, "Bad Name"))
-        c.write_var_err("bad2", "custom", "headers_name")
+        checks.update(test_case, "bad", "r", ["headers", 0, "value"], checks.to(test_case, "x\r\nEvil: 1"))
+        test_case.write_binding_error("bad", "custom", "headers_value")
+        checks.update(test_case, "bad2", "r", ["headers", 0, "name"], checks.to(test_case, "Bad Name"))
+        test_case.write_binding_error("bad2", "custom", "headers_name")
 
         # http_request_with_body
-        c = case("http_request", "http_request_with_body")
-        x.rt(c, "r", b"POST /submit HTTP/1.1\r\nHost: x\r\ncontent-length: 5\r\n\r\nhello")
-        x.variant(c, "r", ["body"], "Length")
-        c.check("r", ["body", ("var", "Length")], b"hello")
+        test_case = case("http_request", "http_request_with_body")
+        checks.round_trip(test_case, "r", b"POST /submit HTTP/1.1\r\nHost: x\r\ncontent-length: 5\r\n\r\nhello")
+        checks.variant(test_case, "r", ["body"], "Length")
+        test_case.check("r", ["body", ("var", "Length")], b"hello")
 
     if "http_response" in mirrors:
         # http_response_python
-        c = case("http_response", "http_response_python")
-        x.rt(c, "r", HTTP_RESPONSE_PYTHON)
-        c.check("r", ["version"], "HTTP/1.0")
-        c.check("r", ["status"], 200)
-        c.check("r", ["reason"], "OK")
-        c.check("r", ["headers", "len"], 5)
-        x.header(c, "r", ["headers"], "content-type", "text/plain")
-        x.variant(c, "r", ["body"], "Length")
-        c.check("r", ["body", ("var", "Length")], b"Hello from a real server.\n")
+        test_case = case("http_response", "http_response_python")
+        checks.round_trip(test_case, "r", HTTP_RESPONSE_PYTHON)
+        test_case.check("r", ["version"], "HTTP/1.0")
+        test_case.check("r", ["status"], 200)
+        test_case.check("r", ["reason"], "OK")
+        test_case.check("r", ["headers", "len"], 5)
+        checks.header(test_case, "r", ["headers"], "content-type", "text/plain")
+        checks.variant(test_case, "r", ["body"], "Length")
+        test_case.check("r", ["body", ("var", "Length")], b"Hello from a real server.\n")
         # the Content-Length header is user data, so it's checked against the body rather than silently rewritten
-        x.update(c, "bad", "r", ["body"], x.to(c, Var("Body", "Length", b"longer body")))
+        checks.update(test_case, "bad", "r", ["body"], checks.to(test_case, Variant("Body", "Length", b"longer body")))
         # the header's derived length wins (created first): the body's own length loses and reports the mismatch
-        c.write_var_err("bad", "inconsistent", "length_body")
-        x.update(c, "fixed", "bad", ["headers"], x.map_(c, is_header("content-length"), ["value"], x.to(c, "11")))
-        c.write_var("out", "fixed")
-        x.same_after_read(c, "out", "fixed")
+        test_case.write_binding_error("bad", "inconsistent", "length_body")
+        checks.update(
+            test_case,
+            "fixed",
+            "bad",
+            ["headers"],
+            checks.map_(test_case, is_header("content-length"), ["value"], checks.to(test_case, "11")),
+        )
+        test_case.write_binding("out", "fixed")
+        checks.same_after_read(test_case, "out", "fixed")
         # without Content-Length or chunking, a response body runs to the end
-        x.update(c, "close0", "r", ["headers"], x.rebuild(c, not_header("content-length")))
-        x.update(c, "close", "close0", ["body"], x.to(c, Var("Body", "UntilClose", b"streamed")))
-        c.write_var("out2", "close")
-        x.same_after_read(c, "out2", "close")
-        c.read_var("close_back", "out2")
-        x.variant(c, "close_back", ["body"], "UntilClose")
-        c.check("close_back", ["body", ("var", "UntilClose")], b"streamed")
+        checks.update(test_case, "close0", "r", ["headers"], checks.rebuild(test_case, not_header("content-length")))
+        checks.update(
+            test_case, "close", "close0", ["body"], checks.to(test_case, Variant("Body", "UntilClose", b"streamed"))
+        )
+        test_case.write_binding("out2", "close")
+        checks.same_after_read(test_case, "out2", "close")
+        test_case.read_binding("close_back", "out2")
+        checks.variant(test_case, "close_back", ["body"], "UntilClose")
+        test_case.check("close_back", ["body", ("var", "UntilClose")], b"streamed")
 
         # http_response_chunked
-        c = case("http_response", "http_response_chunked")
-        x.rt(c, "r", HTTP_RESPONSE_CHUNKED)
-        x.variant(c, "r", ["body"], "Chunked")
-        ck = ["body", ("var", "Chunked")]
-        x.list_(c, "r", ck + ["chunks"], [b"Mozilla", b"Developer", b"Network"])
-        c.check("r", ck + ["trailers", 0, "name"], "Expires")
+        test_case = case("http_response", "http_response_chunked")
+        checks.round_trip(test_case, "r", HTTP_RESPONSE_CHUNKED)
+        checks.variant(test_case, "r", ["body"], "Chunked")
+        chunked_path = ["body", ("var", "Chunked")]
+        checks.list_(test_case, "r", chunked_path + ["chunks"], [b"Mozilla", b"Developer", b"Network"])
+        test_case.check("r", chunked_path + ["trailers", 0, "name"], "Expires")
         # a chunked body without the header that says so can't be written
-        x.update(c, "bad", "r", ["headers"], x.rebuild(c, not_header("transfer-encoding")))
-        c.write_var_err("bad", "inconsistent", "body")
+        checks.update(test_case, "bad", "r", ["headers"], checks.rebuild(test_case, not_header("transfer-encoding")))
+        test_case.write_binding_error("bad", "inconsistent", "body")
         # nor can an empty chunk, which would end the body early (the crate asserts `is_err`)
-        x.update(c, "bad2", "r", ck + ["chunks"], x.rebuild(c, None, extra_before=(1, b"")))
+        checks.update(
+            test_case, "bad2", "r", chunked_path + ["chunks"], checks.rebuild(test_case, None, extra_before=(1, b""))
+        )
         # the derived predicate wins (created first): the option's presence loses and reports the mismatch
-        c.write_var_err("bad2", "inconsistent", "chunk")
+        test_case.write_binding_error("bad2", "inconsistent", "chunk")
         # truncated in the middle of a chunk (the crate asserts `is_err`)
-        x.read_err(c, HTTP_RESPONSE_CHUNKED[:90], "eof", "chunk_data", 88)
+        checks.read_error(test_case, HTTP_RESPONSE_CHUNKED[:90], "eof", "chunk_data", 88)
 
     # tls_record_layer
     for label, data, types in [
         ("tls_record_layer_13_client", TLS13_CLIENT, [22, 20, 23, 23, 23]),
         ("tls_record_layer_12_client", TLS12_CLIENT, [22, 22, 20, 22, 23, 21]),
     ]:
-        c = case("tls_records", label)
-        x.rt(c, "r", data)
-        x.ints(c, "r", ["records"], "content_type", types)
-    for label, data, n in [
+        test_case = case("tls_records", label)
+        checks.round_trip(test_case, "r", data)
+        checks.ints(test_case, "r", ["records"], "content_type", types)
+    for label, data, record_count in [
         ("tls_record_layer_13_server", TLS13_SERVER, 10),
         ("tls_record_layer_12_server", TLS12_SERVER, 9),
     ]:
-        c = case("tls_records", label)
-        x.rt(c, "r", data)
-        c.check("r", ["records", "len"], n)
+        test_case = case("tls_records", label)
+        checks.round_trip(test_case, "r", data)
+        test_case.check("r", ["records", "len"], record_count)
 
     # tls_client_hello_real
-    for label, data, ext_count, tls13 in [
+    for label, data, extension_count, is_tls13 in [
         ("tls_client_hello_real_13", TLS13_CLIENT, 10, True),
         ("tls_client_hello_real_12", TLS12_CLIENT, 8, False),
     ]:
-        c = case("tls", label)
-        x.rt(c, "rec", first_record(data))
-        exts = ["content", ("var", "Handshake"), ("var", "ClientHello"), "extensions"]
-        c.check("rec", exts + ["len"], ext_count)
-        x.find(c, "rec", exts, "ServerName", [0, "name"], "sni", "example.com")
+        test_case = case("tls", label)
+        checks.round_trip(test_case, "rec", first_record(data))
+        extensions_path = ["content", ("var", "Handshake"), ("var", "ClientHello"), "extensions"]
+        test_case.check("rec", extensions_path + ["len"], extension_count)
+        checks.find(test_case, "rec", extensions_path, "ServerName", [0, "name"], "sni", "example.com")
         # `versions.map(|v| v.contains(&0x0304))`: some(true) with TLS 1.3, none without the extension
-        x.contains(c, "rec", exts, "SupportedVersions", 0x0304, "versions contain 0304", True if tls13 else None)
+        checks.contains(
+            test_case,
+            "rec",
+            extensions_path,
+            "SupportedVersions",
+            0x0304,
+            "versions contain 0304",
+            True if is_tls13 else None,
+        )
 
     def handshake(label, stream):
-        c = case("tls_records", label)
-        x.rt(c, "records", stream)
-        x.plaintext_handshake(c, "hs", "records")
-        h = x.shared(c, mirrors["tls_handshake"], label)
-        h.read_var("h", "hs")
-        h.write_var("h_out", "h")
-        x.same(h, "h_out", "hs")
-        return h
+        test_case = case("tls_records", label)
+        checks.round_trip(test_case, "records", stream)
+        checks.plaintext_handshake(test_case, "hs", "records")
+        handshake_case = checks.shared(test_case, mirrors["tls_handshake"], label)
+        handshake_case.read_binding("h", "hs")
+        handshake_case.write_binding("h_out", "h")
+        checks.same(handshake_case, "h_out", "hs")
+        return handshake_case
 
     # tls13_server_hello_real
-    h = handshake("tls13_server_hello_real", TLS13_SERVER)
-    h.check("h", ["messages", "len"], 1)
-    x.variant(h, "h", ["messages", 0], "ServerHello")
-    sh = ["messages", 0, ("var", "ServerHello")]
-    h.check("h", sh + ["version"], 0x0303)
-    x.selected(h, "h", sh + ["extensions"], 0x0304)
+    handshake_case = handshake("tls13_server_hello_real", TLS13_SERVER)
+    handshake_case.check("h", ["messages", "len"], 1)
+    checks.variant(handshake_case, "h", ["messages", 0], "ServerHello")
+    server_hello_path = ["messages", 0, ("var", "ServerHello")]
+    handshake_case.check("h", server_hello_path + ["version"], 0x0303)
+    checks.selected(handshake_case, "h", server_hello_path + ["extensions"], 0x0304)
     # the hybrid post-quantum group (X25519MLKEM768) has a large key share
-    x.find(h, "h", sh + ["extensions"], "KeyShare", ["group"], "key share group", 0x11EC)
-    x.find(h, "h", sh + ["extensions"], "KeyShare", ["key_exchange", "len"], "key share length", 1120)
+    checks.find(
+        handshake_case, "h", server_hello_path + ["extensions"], "KeyShare", ["group"], "key share group", 0x11EC
+    )
+    checks.find(
+        handshake_case,
+        "h",
+        server_hello_path + ["extensions"],
+        "KeyShare",
+        ["key_exchange", "len"],
+        "key share length",
+        1120,
+    )
 
     # tls12_server_flight_real
-    h = handshake("tls12_server_flight_real", TLS12_SERVER)
-    h.check("h", ["messages", "len"], 5)
+    handshake_case = handshake("tls12_server_flight_real", TLS12_SERVER)
+    handshake_case.check("h", ["messages", "len"], 5)
     for i, kind in enumerate(["ServerHello", "Certificate", "Other", "ServerHelloDone", "Other"]):
-        x.variant(h, "h", ["messages", i], kind)
-    h.check("h", ["messages", 2, ("var", "Other"), "hs_type"], 12)
-    h.check("h", ["messages", 4, ("var", "Other"), "hs_type"], 4)
-    x.list_(h, "h", ["messages", 1, ("var", "Certificate")], [SERVER_CERT_DER])
-    h.check("h", ["messages", 0, ("var", "ServerHello"), "version"], 0x0303)
+        checks.variant(handshake_case, "h", ["messages", i], kind)
+    handshake_case.check("h", ["messages", 2, ("var", "Other"), "hs_type"], 12)
+    handshake_case.check("h", ["messages", 4, ("var", "Other"), "hs_type"], 4)
+    checks.list_(handshake_case, "h", ["messages", 1, ("var", "Certificate")], [SERVER_CERT_DER])
+    handshake_case.check("h", ["messages", 0, ("var", "ServerHello"), "version"], 0x0303)
 
     # tls12_client_flight_real
-    h = handshake("tls12_client_flight_real", TLS12_CLIENT)
-    x.variant(h, "h", ["messages", 0], "ClientHello")
-    x.variant(h, "h", ["messages", 1], "Other")
-    h.check("h", ["messages", 1, ("var", "Other"), "hs_type"], 16)
+    handshake_case = handshake("tls12_client_flight_real", TLS12_CLIENT)
+    checks.variant(handshake_case, "h", ["messages", 0], "ClientHello")
+    checks.variant(handshake_case, "h", ["messages", 1], "Other")
+    handshake_case.check("h", ["messages", 1, ("var", "Other"), "hs_type"], 16)
 
 
-def cases(builder, k, mirrors):
+def cases(builder, setup, mirrors):
     out = []
 
     def case(schema, label):
-        c = Case(builder, k, mirrors[schema], label)
-        out.append(c)
-        return c
+        test_case = Case(builder, setup, mirrors[schema], label)
+        out.append(test_case)
+        return test_case
 
-    x = Checks(builder, k)
-    network_cases(mirrors, x, case)
-    real_cases(mirrors, x, case)
+    checks = Checks(builder, setup)
+    network_cases(mirrors, checks, case)
+    real_cases(mirrors, checks, case)
     return out
 
 

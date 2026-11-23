@@ -1,6 +1,7 @@
 """Test cases over mirror schemas (iby_mirror.py) for the ported crate tests: each case is one statement in the test
-module (a `try` when a step calls the codec outside an expected-error `try`), logging a line per step; the lines the crate's assertions call for are recorded alongside (`expected`), so a
-test's expected log is written from the crate's assertions, not from a run.
+module (a `try` when a step calls the codec outside an expected-error `try`), logging a line per step; the lines the
+crate's assertions call for are recorded alongside (`expected`), so a test's expected log is written from the crate's
+assertions, not from a run.
 
 `Case(e, k, mirror, label)`, `k` the staged setup record (`c_<schema>`, types and variants):
 - `read(var, bytes_, prefix="")`: binds `var` to the value read from `bytes_`;
@@ -20,49 +21,49 @@ from ..eco_mb import entry
 from . import iby_mirror
 
 
-def text_of(v):
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, (bytes, bytearray)):
-        return bytes(v).hex()
-    if isinstance(v, str):
-        return v
-    if v is None:
+def text_of(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    if isinstance(value, str):
+        return value
+    if value is None:
         return "none"
-    if isinstance(v, float):
-        return repr(v)
-    raise ValueError(v)
+    if isinstance(value, float):
+        return repr(value)
+    raise ValueError(value)
 
 
 def _path_text(path):
     out = []
-    for s in path:
-        if isinstance(s, tuple):
-            out.append(s[1])
+    for step in path:
+        if isinstance(step, tuple):
+            out.append(step[1])
         else:
-            out.append(str(s))
+            out.append(str(step))
     return ".".join(out) or "value"
 
 
 class Case:
-    def __init__(self, builder, k, m, label):
+    def __init__(self, builder, setup, mirror, label):
         self.builder = builder
-        self.k = k
-        self.m = m
+        self.setup = setup
+        self.mirror = mirror
         self.label = label
-        self.stmts = []
+        self.statements = []
         self.expected = []
         self.types = {}
         self.uncaught = []
 
     def _codec(self):
-        return self.builder.field(self.k, "c_" + self.m.name)
+        return self.builder.field(self.setup, "c_" + self.mirror.name)
 
     def _log(self, text_expr):
         builder = self.builder
-        self.stmts.append(
+        self.statements.append(
             builder.call(
                 builder.module_builder.log(), builder.concatenate(builder.string(self.label + ": "), text_expr)
             )
@@ -75,36 +76,36 @@ class Case:
 
     def _bytes(self, data):
         builder = self.builder
-        ub = builder.module_builder.builtin("types", "ubyte")
-        return builder.list_new(ub, *[builder.module_builder.as_(builder.number(b), ub) for b in data])
+        ubyte = builder.module_builder.builtin("types", "ubyte")
+        return builder.list_new(ubyte, *[builder.module_builder.as_(builder.number(byte), ubyte) for byte in data])
 
-    def _call(self, fn, prefix, arg):
+    def _call(self, operation, prefix, argument):
         """The codec's `fn` ("read" or "write") of the scope with the prefix over `arg`."""
         builder = self.builder
         return builder.call(
-            builder.field(builder.use("ibd"), fn), builder.tuple(self._codec(), builder.string(prefix), arg)
+            builder.field(builder.use("ibd"), operation), builder.tuple(self._codec(), builder.string(prefix), argument)
         )
 
-    def _run(self, fn, prefix, arg):
+    def _run(self, operation, prefix, argument):
         """`_call` outside an expected-error `try`: its error reaches the case's catch (`uncaught` records it)."""
-        self.uncaught.append((fn, prefix))
-        return self._call(fn, prefix, arg)
+        self.uncaught.append((operation, prefix))
+        return self._call(operation, prefix, argument)
 
     def _value(self, value, prefix):
-        return iby_mirror.value(self.m, self.k, iby_mirror.root_type(self.m, prefix), value)
+        return iby_mirror.value(self.mirror, self.setup, iby_mirror.root_type(self.mirror, prefix), value)
 
-    def _bind(self, var, fn, prefix, arg, type_):
-        self.stmts.append(self.builder.let(var, self._run(fn, prefix, arg)))
+    def _bind(self, var, operation, prefix, argument, type_):
+        self.statements.append(self.builder.let(var, self._run(operation, prefix, argument)))
         self.types[var] = type_
 
     def read(self, var, data, prefix=""):
-        self._bind(var, "read", prefix, self._bytes(data), iby_mirror.root_type(self.m, prefix))
+        self._bind(var, "read", prefix, self._bytes(data), iby_mirror.root_type(self.mirror, prefix))
 
     def round_trip(self, var, data, prefix=""):
         builder = self.builder
         self.read(var, data, prefix)
         back = var + "__rt"
-        self.stmts.append(builder.let(back, self._run("write", prefix, builder.use(var))))
+        self.statements.append(builder.let(back, self._run("write", prefix, builder.use(var))))
         self._log(
             builder.if_else(
                 builder.equal(self._hex(builder.use(back)), builder.string(bytes(data).hex())),
@@ -114,10 +115,10 @@ class Case:
         )
         self.expected.append(f"{self.label}: rt same")
 
-    def _at(self, expr, t_, path):
-        builder, m = self.builder, self.m
+    def _at(self, expr, type_, path):
+        builder, mirror = self.builder, self.mirror
         for step in path:
-            t_ = iby_mirror.data_of(t_)
+            type_ = iby_mirror.data_of(type_)
             if step == "len":
                 return builder.field(expr, "len"), ("int", True, 32)
             if step == "some":
@@ -128,33 +129,33 @@ class Case:
                     entry("some", builder.use("__so")),
                     entry("none", builder.module_builder.panic(builder.string("check: an option is none"))),
                 )
-                t_ = t_[1]
+                type_ = type_[1]
             elif isinstance(step, int):
                 expr = builder.call_method(expr, "get", builder.int_of(step))
-                t_ = t_[1]
+                type_ = type_[1]
             elif isinstance(step, tuple) and step[0] == "var":
-                variants = dict(m.unions[t_[1]])
+                variants = dict(mirror.unions[type_[1]])
                 expr = builder.module_builder.match_of(
                     expr,
                     builder.string("__vp"),
                     [(builder.string(step[1]), builder.use("__vp"))],
                     builder.module_builder.panic(builder.string("check: another variant than " + step[1])),
                 )
-                t_ = variants[step[1]]
+                type_ = variants[step[1]]
             else:
                 expr = builder.field(expr, step)
-                t_ = dict(m.records[t_[1]])[step]
-        return expr, iby_mirror.data_of(t_)
+                type_ = dict(mirror.records[type_[1]])[step]
+        return expr, iby_mirror.data_of(type_)
 
-    def _text(self, expr, t_):
+    def _text(self, expr, type_):
         builder = self.builder
-        if t_[0] == "vec":
+        if type_[0] == "vec":
             return self._hex(expr)
-        if t_[0] == "string":
+        if type_[0] == "string":
             return expr
-        if t_[0] == "bool":
+        if type_[0] == "bool":
             return builder.if_else(expr, builder.string_constant("true"), builder.string_constant("false"))
-        if t_[0] == "option":
+        if type_[0] == "option":
             return builder.match_of(
                 expr,
                 "__ot",
@@ -165,10 +166,10 @@ class Case:
         return builder.to_string(expr)
 
     def check(self, var, path, expected):
-        expr, t_ = self._at(self.builder.use(var), self.types[var], path)
-        self._log(self.builder.concatenate(self.builder.string(_path_text(path) + " = "), self._text(expr, t_)))
-        exp = "some" if t_[0] == "option" and expected is not None else text_of(expected)
-        self.expected.append(f"{self.label}: {_path_text(path)} = {exp}")
+        expr, type_ = self._at(self.builder.use(var), self.types[var], path)
+        self._log(self.builder.concatenate(self.builder.string(_path_text(path) + " = "), self._text(expr, type_)))
+        expected_text = "some" if type_[0] == "option" and expected is not None else text_of(expected)
+        self.expected.append(f"{self.label}: {_path_text(path)} = {expected_text}")
 
     def write(self, var, value, prefix=""):
         self._bind(var, "write", prefix, self._value(value, prefix), ("vec",))
@@ -177,13 +178,13 @@ class Case:
         """Binds `new` to a copy of the record `var` with `field` set to the mirror value `value`."""
         self.modify_path(new, var, [field], value)
 
-    def write_var(self, out, var, prefix=""):
+    def write_binding(self, out, var, prefix=""):
         """Binds `out` to the bytes the value `var` writes."""
         self._bind(out, "write", prefix, self.builder.use(var), ("vec",))
 
-    def read_var(self, var, data_var, prefix=""):
+    def read_binding(self, var, data_var, prefix=""):
         """Binds `var` to the value read from the bytes bound as `data_var`."""
-        self._bind(var, "read", prefix, self.builder.use(data_var), iby_mirror.root_type(self.m, prefix))
+        self._bind(var, "read", prefix, self.builder.use(data_var), iby_mirror.root_type(self.mirror, prefix))
 
     def check_bytes(self, var, index, expected):
         builder = self.builder
@@ -200,11 +201,11 @@ class Case:
         self._log(builder.concatenate(builder.string(var + " = "), self._hex(builder.use(var))))
         self.expected.append(f"{self.label}: {var} = {bytes(data).hex()}")
 
-    def _expect_err(self, attempt, code, node, offset, what):
-        from .inarybay_dynamic_test import err_text
+    def _expect_error(self, attempt, code, node, offset, what):
+        from .inarybay_dynamic_test import error_text
 
         builder = self.builder
-        self.stmts.append(
+        self.statements.append(
             builder.module_builder.try_catch_finally(
                 builder.sequence(
                     attempt,
@@ -216,7 +217,7 @@ class Case:
                     builder.call(
                         builder.module_builder.log(),
                         builder.concatenate(
-                            builder.string(f"{self.label}: {what} error "), err_text(builder, builder.use("__err"))
+                            builder.string(f"{self.label}: {what} error "), error_text(builder, builder.use("__err"))
                         ),
                     ),
                 ),
@@ -225,23 +226,25 @@ class Case:
         )
         self.expected.append(f"{self.label}: {what} error {code} at {node} {'-' if offset is None else offset}")
 
-    def _fails(self, fn, prefix, arg, code, node, offset):
-        self._expect_err(self.builder.let("__f", self._call(fn, prefix, arg)), code, node, offset, fn)
+    def _fails(self, operation, prefix, argument, code, node, offset):
+        self._expect_error(
+            self.builder.let("__f", self._call(operation, prefix, argument)), code, node, offset, operation
+        )
 
-    def write_err(self, value, code, node, prefix=""):
+    def write_error(self, value, code, node, prefix=""):
         self._fails("write", prefix, self._value(value, prefix), code, node, None)
 
-    def write_var_err(self, var, code, node, prefix=""):
+    def write_binding_error(self, var, code, node, prefix=""):
         self._fails("write", prefix, self.builder.use(var), code, node, None)
 
-    def read_err(self, data, code, node, offset, prefix=""):
+    def read_error(self, data, code, node, offset, prefix=""):
         self._fails("read", prefix, self._bytes(data), code, node, offset)
 
     def check_variant(self, var, path, expected):
         """The value at `path` (as `check`) is a union value of the variant named `expected`."""
         builder = self.builder
-        expr, t_ = self._at(builder.use(var), self.types[var], path)
-        names = [name for name, _ in self.m.unions[t_[1]]]
+        expr, type_ = self._at(builder.use(var), self.types[var], path)
+        names = [name for name, _ in self.mirror.unions[type_[1]]]
         text = builder.module_builder.match_of(
             expr,
             builder.string("__vn"),
@@ -255,32 +258,32 @@ class Case:
         """`modify` at a path of record fields: binds `new` to a copy of `var` with the field at `path` set to the
         mirror value `value`."""
         builder = self.builder
-        t_ = self.types[var]
-        for f in path:
-            t_ = dict(self.m.records[iby_mirror.data_of(t_)[1]])[f]
-        self.stmts.append(builder.let(new, builder.use(var)))
-        self.stmts.append(
+        type_ = self.types[var]
+        for field in path:
+            type_ = dict(self.mirror.records[iby_mirror.data_of(type_)[1]])[field]
+        self.statements.append(builder.let(new, builder.use(var)))
+        self.statements.append(
             builder.module_builder.set(
-                builder.field(builder.use(new), *path), iby_mirror.value(self.m, self.k, t_, value)
+                builder.field(builder.use(new), *path), iby_mirror.value(self.mirror, self.setup, type_, value)
             )
         )
         self.types[new] = self.types[var]
 
-    def stmt(self):
-        from .inarybay_dynamic_test import err_text
+    def statement(self):
+        from .inarybay_dynamic_test import error_text
 
         builder = self.builder
         if not self.uncaught:
-            return builder.sequence(*self.stmts)
+            return builder.sequence(*self.statements)
         return builder.module_builder.try_catch_finally(
-            builder.sequence(*self.stmts),
+            builder.sequence(*self.statements),
             (
                 "__err",
                 builder.field(builder.use("ibd"), "error", "type"),
                 builder.call(
                     builder.module_builder.log(),
                     builder.concatenate(
-                        builder.string(self.label + ": error "), err_text(builder, builder.use("__err"))
+                        builder.string(self.label + ": error "), error_text(builder, builder.use("__err"))
                     ),
                 ),
             ),

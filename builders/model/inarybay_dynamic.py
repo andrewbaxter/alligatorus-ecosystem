@@ -72,7 +72,7 @@ def module(builder):
     assert len(names) == len(set(names))
     for name in names:
         library.declare(top, name)
-    for name in inarybay_dyn_gen.CONST_FNS:
+    for name in inarybay_dyn_gen.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
                 name + "_b",
@@ -88,7 +88,7 @@ def module(builder):
     inarybay_dyn_nodes.read_node(builder, library, top)
     inarybay_dyn_nodes.write_node(builder, library, top)
     inarybay_dyn_nodes.stream_node(builder, library, top)
-    inarybay_dyn_nodes.fn_args(builder, library, top)
+    inarybay_dyn_nodes.function_arguments(builder, library, top)
     inarybay_dyn_top.tops(builder, library, top)
     inarybay_dyn_top.build(builder, library, top)
     inarybay_dyn_top.read_write(builder, library, top)

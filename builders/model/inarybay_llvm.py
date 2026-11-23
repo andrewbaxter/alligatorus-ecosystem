@@ -100,8 +100,8 @@ def module(builder):
     top.append(builder.option_type_let())
     inarybay_llvm_rt.types(builder, top)
     inarybay_llvm_rt.errors(builder, top)
-    inarybay_llvm_rt.runtime(builder, top)
-    for name in inarybay_llvm_gen.CONST_FNS:
+    inarybay_llvm_rt.dynamic_functions(builder, top)
+    for name in inarybay_llvm_gen.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
                 name + "_b",
@@ -118,9 +118,9 @@ def module(builder):
     inarybay_llvm_gen.build(builder, top)
     inarybay_llvm_gen.scopes(builder, top)
     inarybay_llvm_gen.values(builder, top)
-    inarybay_llvm_nodes.fn_eval(builder, top)
+    inarybay_llvm_nodes.node_function_eval(builder, top)
     inarybay_llvm_nodes.node(builder, top)
-    inarybay_llvm_nodes.fn_args(builder, top)
+    inarybay_llvm_nodes.function_arguments(builder, top)
     inarybay_llvm_gen.tops(builder, top)
     inarybay_llvm_gen.sugar(builder, top)
     top.append(builder.finish(builder.use("d")))
@@ -134,10 +134,16 @@ def module(builder):
                     builder.record(
                         entry("type", builder.use("err_t")),
                         entry("kind", builder.use("ekind_t")),
-                        entry("make", builder.record(*[entry(k, builder.use("ek_" + k)) for k in kinds])),
+                        entry("make", builder.record(*[entry(kind, builder.use("ek_" + kind)) for kind in kinds])),
                         entry(
                             "payloads",
-                            builder.record(*[entry(k, builder.use("ekp_" + k)) for k, fs in kinds.items() if fs]),
+                            builder.record(
+                                *[
+                                    entry(kind, builder.use("ekp_" + kind))
+                                    for kind, payload_fields in kinds.items()
+                                    if payload_fields
+                                ]
+                            ),
                         ),
                     ),
                 ),

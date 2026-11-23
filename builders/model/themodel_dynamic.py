@@ -22,7 +22,7 @@ no type expression names); `make((g, variant, payload))` is the constant functio
 for a variant without one); the result is typed by the variant's union.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..target_mb import (
     errors_type,
@@ -56,11 +56,11 @@ INT_TYPES.update({(False, 8): "ubyte", (False, 16): "ushort", (False, 32): "uint
 FLOAT_TYPES = {32: "float", 64: "double"}
 
 
-def _in(builder, *fields):
+def _inner(builder, *fields):
     return builder.field(builder.use("inner"), *fields)
 
 
-def _ty(builder, name):
+def _builtin_type(builder, name):
     """A builtin type as a run-time type value (so differing arms of an `if` or `match` merge)."""
     return builder.module_builder.as_(builder.module_builder.builtin("types", name), builder.module_builder.eval_type())
 
@@ -73,43 +73,48 @@ def _panic(builder, *parts):
     return builder.module_builder.panic(builder.concatenate(builder.string("themodel-dynamic: "), *parts))
 
 
-def _method(builder, out, obj, name, arg_type, ret, body_):
-    ret_type = builder.option_type_some(ret) if ret is not None else builder.option_type_none()
+def _method(builder, out, object_name, name, arg_type, result_type, body_):
+    return_type = builder.option_type_some(result_type) if result_type is not None else builder.option_type_none()
     out.append(
         builder.method_implementation(
-            builder.use(obj), name, arg_type, ret_type, builder.module_builder.option_none_type(), builder.stage(body_)
+            builder.use(object_name),
+            name,
+            arg_type,
+            return_type,
+            builder.module_builder.option_none_type(),
+            builder.stage(body_),
         )
     )
 
 
-def _func(builder, out, name, arg_type, ret, body_, exc=None):
+def _function(builder, out, name, arg_type, result_type, body_, exception=None):
     """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing,
     `exc` its exception type."""
-    set_function(builder, out, "themodel_dynamic", name, arg_type, ret, body_, exc)
+    set_function(builder, out, "themodel_dynamic", name, arg_type, result_type, body_, exception)
 
 
-def _tm(builder, *path):
+def _themodel(builder, *path):
     return builder.field(builder.use("tm"), *path)
 
 
-def _type_map_t(builder):
+def _type_map_type(builder):
     return builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
 
 
-def _value_map_t(builder):
+def _value_map_type(builder):
     return builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_value())
 
 
-def _graph_obj(builder, top):
+def _graph_object(builder, top):
     top.append(builder.let("graph", builder.define_object(builder.use("d"), "themodel dynamic graph")))
     top.append(
         builder.object_implementation(
             builder.use("graph"),
             builder.record(
-                entry("model", _tm(builder, "model", "type")),
-                entry("types", _type_map_t(builder)),
-                entry("ctors", _value_map_t(builder)),
-                entry("unions", _type_map_t(builder)),
+                entry("model", _themodel(builder, "model", "type")),
+                entry("types", _type_map_type(builder)),
+                entry("ctors", _value_map_type(builder)),
+                entry("unions", _type_map_type(builder)),
             ),
         )
     )
@@ -119,14 +124,14 @@ def _graph_obj(builder, top):
         "graph",
         "model",
         builder.tuple(),
-        _tm(builder, "model", "type"),
-        builder.sequence(builder.return_(_in(builder, "model"))),
+        _themodel(builder, "model", "type"),
+        builder.sequence(builder.return_(_inner(builder, "model"))),
     )
 
     def lookup_in(map_name, key, what):
         return gen.map_lookup(
             builder,
-            _in(builder, map_name),
+            _inner(builder, map_name),
             key,
             _panic(builder, builder.string(what + " is not of this graph's model")),
         )
@@ -136,7 +141,7 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "type",
-        _tm(builder, "handle", "type"),
+        _themodel(builder, "handle", "type"),
         builder.module_builder.eval_type(),
         lookup_in("types", builder.call_method_no_argument(builder.use("arg"), "id"), "the type"),
     )
@@ -145,7 +150,7 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "ctor",
-        _tm(builder, "variant", "type"),
+        _themodel(builder, "variant", "type"),
         builder.module_builder.eval_value(),
         lookup_in("ctors", builder.call_method_no_argument(builder.use("arg"), "id"), "the variant"),
     )
@@ -154,12 +159,12 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "union_of",
-        _tm(builder, "variant", "type"),
+        _themodel(builder, "variant", "type"),
         builder.module_builder.eval_type(),
         lookup_in("unions", builder.call_method_no_argument(builder.use("arg"), "id"), "the variant"),
     )
 
-    def of(ref):
+    def type_of(ref):
         return builder.call_method(builder.use("outer"), "type_of", ref)
 
     def boxed(ref):
@@ -169,7 +174,7 @@ def _graph_obj(builder, top):
         """Nested ifs over the payload `__r` picking the builtin type."""
         out = _panic(builder, builder.string("no " + prefix + " type has that width"))
         for (signed, bits), name in reversed(list(table.items())):
-            cond = builder.module_builder.if_of(
+            condition = builder.module_builder.if_of(
                 [
                     (
                         builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(bits)),
@@ -182,7 +187,7 @@ def _graph_obj(builder, top):
                 ],
                 builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
             )
-            out = builder.if_else(cond, _ty(builder, name + prefix), out)
+            out = builder.if_else(condition, _builtin_type(builder, name + prefix), out)
         return out
 
     def float_type(suffix):
@@ -190,7 +195,7 @@ def _graph_obj(builder, top):
         for bits, name in reversed(list(FLOAT_TYPES.items())):
             out = builder.if_else(
                 builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(bits)),
-                _ty(builder, name + suffix),
+                _builtin_type(builder, name + suffix),
                 out,
             )
         return out
@@ -200,7 +205,7 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "type_of",
-        _tm(builder, "ref", "type"),
+        _themodel(builder, "ref", "type"),
         builder.module_builder.eval_type(),
         builder.sequence(
             builder.return_(
@@ -208,10 +213,10 @@ def _graph_obj(builder, top):
                     builder.call_method_no_argument(builder.use("arg"), "view"),
                     "__r",
                     None,
-                    entry("bool", _ty(builder, "bool")),
+                    entry("bool", _builtin_type(builder, "bool")),
                     entry("int", int_type(INT_TYPES, "")),
                     entry("float", float_type("")),
-                    entry("string", _ty(builder, "string")),
+                    entry("string", _builtin_type(builder, "string")),
                     entry(
                         "bytes",
                         builder.module_builder.as_(
@@ -222,7 +227,7 @@ def _graph_obj(builder, top):
                     entry(
                         "list",
                         builder.module_builder.as_(
-                            builder.list_type(of(builder.field(builder.use("__r"), "elem"))),
+                            builder.list_type(type_of(builder.field(builder.use("__r"), "elem"))),
                             builder.module_builder.eval_type(),
                         ),
                     ),
@@ -230,7 +235,8 @@ def _graph_obj(builder, top):
                         "option",
                         builder.module_builder.as_(
                             builder.call(
-                                builder.module_builder.types_option(), of(builder.field(builder.use("__r"), "elem"))
+                                builder.module_builder.types_option(),
+                                type_of(builder.field(builder.use("__r"), "elem")),
                             ),
                             builder.module_builder.eval_type(),
                         ),
@@ -258,15 +264,15 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "boxed",
-        _tm(builder, "ref", "type"),
+        _themodel(builder, "ref", "type"),
         builder.module_builder.eval_type(),
         builder.sequence(
             builder.return_(
                 builder.match_of(
                     builder.call_method_no_argument(builder.use("arg"), "view"),
                     "__r",
-                    of(builder.use("arg")),
-                    entry("bool", _ty(builder, "bool_box")),
+                    type_of(builder.use("arg")),
+                    entry("bool", _builtin_type(builder, "bool_box")),
                     entry("int", int_type(INT_TYPES, "_box")),
                     entry("float", float_type("_box")),
                 )
@@ -276,8 +282,8 @@ def _graph_obj(builder, top):
 
 
 def _build(builder, top):
-    handle_t = builder.lower(_tm(builder, "handle", "type"))
-    typeof = builder.lower(builder.field(builder.use("typeof_b"), "func"))
+    handle_type = builder.lower(_themodel(builder, "handle", "type"))
+    typeof_value = builder.lower(builder.field(builder.use("typeof_b"), "func"))
 
     def handles_of(kind):
         return builder.use(kind + "hs")
@@ -291,11 +297,11 @@ def _build(builder, top):
             builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type()),
         )
 
-    _func(
+    _function(
         builder,
         top,
         "build",
-        _tm(builder, "model", "type"),
+        _themodel(builder, "model", "type"),
         object_type(builder, "graph"),
         builder.sequence(
             builder.if_only(
@@ -307,10 +313,13 @@ def _build(builder, top):
             builder.let(
                 "rb_t",
                 builder.call(
-                    typeof, builder.call_method(builder.use("d0"), "record", builder.string("themodel-dynamic probe"))
+                    typeof_value,
+                    builder.call_method(builder.use("d0"), "record", builder.string("themodel-dynamic probe")),
                 ),
             ),
-            builder.let("ub_t", builder.call(typeof, builder.call_method_no_argument(builder.use("d0"), "union"))),
+            builder.let(
+                "ub_t", builder.call(typeof_value, builder.call_method_no_argument(builder.use("d0"), "union"))
+            ),
             builder.let("d2", builder.define()),
             builder.let(
                 "types", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
@@ -321,9 +330,9 @@ def _build(builder, top):
             builder.let(
                 "unions", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
             ),
-            builder.let("rhs", builder.list_new(handle_t)),
+            builder.let("rhs", builder.list_new(handle_type)),
             builder.let("rbs", builder.list_new(builder.use("rb_t"))),
-            builder.let("uhs", builder.list_new(handle_t)),
+            builder.let("uhs", builder.list_new(handle_type)),
             builder.let("ubs", builder.list_new(builder.use("ub_t"))),
             # pass 1: every declared type gets its target type, so fields may name any of them
             builder.foreach(
@@ -500,16 +509,16 @@ def _build(builder, top):
             builder.return_(builder.use("g")),
         ),
         # a definition function (its set's `finish` throws the set's compile errors to module code)
-        exc=errors_type(builder),
+        exception=errors_type(builder),
     )
 
 
-def union_statements(builder, g, variant, payload, bind):
+def union_statements(builder, graph, variant, payload, bind):
     """Host statements (in a constant function, `arg` its `{xx, loc, ...}`) binding `bind` to the code value of the
     union value of the variant `variant` (a variant handle) of the graph `g` over the payload code value `payload`:
     the variant's constructor called through its function aspect, the result cast to the variant's union type."""
     return [
-        builder.let(bind + "_ctor", builder.call_method(g, "ctor", variant)),
+        builder.let(bind + "_ctor", builder.call_method(graph, "ctor", variant)),
         builder.let(
             bind + "_fa",
             aspect_lookup(
@@ -552,7 +561,7 @@ def union_statements(builder, g, variant, payload, bind):
                     builder,
                     xx(builder),
                     loc(builder),
-                    builder.call_method(g, "union_of", variant),
+                    builder.call_method(graph, "union_of", variant),
                     builder.use(bind + "_r"),
                 ),
             ),
@@ -560,32 +569,32 @@ def union_statements(builder, g, variant, payload, bind):
     ]
 
 
-def tuple_args(builder, label, shape, specs):
+def tuple_arguments(builder, label, shape, specs):
     """Host statements binding the constant function's tuple argument (`shape`: the error when it is no tuple of as
     many parts as `specs`): `specs` are (bind, spec, shown) triples, a
     spec `None` taking the code value as it is (a run-time value), else a `const_arg` spec (`shown` names the part
     in its errors). Every constant part is read before any failure leaves: the errors of all of them are the
     call's."""
     out = tuple_elements(builder, shape, argument(builder, "argument"), "__t", len(specs))
-    out.append(tm.gather_let(builder, "__tac"))
+    out.append(target_mb.gather_let(builder, "__tac"))
     for i, (bind, spec, shown) in enumerate(specs):
-        cv = builder.call_method(builder.use("__t"), "get", builder.int_of(i))
+        code_value = builder.call_method(builder.use("__t"), "get", builder.int_of(i))
         if spec is None:
-            out.append(builder.let(bind, cv))
+            out.append(builder.let(bind, code_value))
         else:
             out.append(
-                tm.part_option(
+                target_mb.part_option(
                     builder,
                     "__tac",
                     bind,
-                    tm.spec_type(builder, spec),
-                    lambda fail, cv=cv, spec=spec, bind=bind, shown=shown: const_argument(
-                        builder, label, cv, spec, bind, shown, fail
+                    target_mb.spec_type(builder, spec),
+                    lambda fail, code_value=code_value, spec=spec, bind=bind, shown=shown: const_argument(
+                        builder, label, code_value, spec, bind, shown, fail
                     ),
                 )
             )
-    out.append(tm.fail_gathered(builder, "__tac", tm.fail_return(builder)))
-    out += [tm.part_value(builder, bind) for bind, spec, _ in specs if spec is not None]
+    out.append(target_mb.fail_gathered(builder, "__tac", target_mb.fail_return(builder)))
+    out += [target_mb.part_value(builder, bind) for bind, spec, _ in specs if spec is not None]
     return out
 
 
@@ -598,13 +607,13 @@ def _make(builder, top):
         "themodel_dynamic.make",
         body(
             builder,
-            *tuple_args(
+            *tuple_arguments(
                 builder,
                 "themodel_dynamic.make",
                 "themodel_dynamic.make: the argument is (graph, variant, payload)",
                 [
                     ("__g", ("obj", lowered_object_type(builder, "graph")), "graph"),
-                    ("__v", ("obj", builder.lower(_tm(builder, "variant", "type"))), "variant"),
+                    ("__v", ("obj", builder.lower(_themodel(builder, "variant", "type"))), "variant"),
                     ("__p", None, "payload"),
                 ],
             ),
@@ -620,7 +629,7 @@ def module(builder):
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     gen.typeof_function(builder, top, "themodel_dynamic")
-    _graph_obj(builder, top)
+    _graph_object(builder, top)
     _build(builder, top)
     _make(builder, top)
     top.append(builder.finish(builder.use("d")))

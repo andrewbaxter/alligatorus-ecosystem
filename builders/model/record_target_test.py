@@ -10,7 +10,7 @@ from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import argument, body, const_function, ok_code_value, record_target, return_method
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -57,24 +57,24 @@ def module(builder):
     top.append(builder.finish(builder.use("d")))
     top.append(builder.let("rv", builder.field(builder.use("rv_b"), "func")))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
+    def i32(number):
+        return builder.module_builder.as_(builder.number(number), _lower_use(builder, "t_i32"))
 
-    def new(n):
-        return builder.call(_lo(builder, "bi_new"), i32(n))
+    def new(number):
+        return builder.call(_lower_use(builder, "bi_new"), i32(number))
 
-    def ref(v):
-        return builder.module_builder.as_(v, _lo(builder, "bi_ref"))
+    def ref(value):
+        return builder.module_builder.as_(value, _lower_use(builder, "bi_ref"))
 
-    def rv(x):
-        return builder.call(_lo(builder, "rv"), x)
+    def record_target_value(value):
+        return builder.call(_lower_use(builder, "rv"), value)
 
     main = builder.sequence(
         builder.sequence(builder.let("r1", builder.record(builder.entry("a", new(1))))),
-        builder.sequence(builder.let("r2", rv(new(2)))),
+        builder.sequence(builder.let("r2", record_target_value(new(2)))),
         builder.let("x", new(3)),
         builder.sequence(builder.let("r3", builder.record(builder.entry("a", ref(builder.use("x")))))),
-        builder.sequence(builder.let("r4", rv(ref(builder.use("x"))))),
+        builder.sequence(builder.let("r4", record_target_value(ref(builder.use("x"))))),
         builder.return_(i32(0)),
     )
     top.append(platform_let(builder))

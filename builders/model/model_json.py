@@ -29,7 +29,7 @@ target's `err_t` (a record type of `code` and `detail` strings), `int_t` (the in
 functions by name: a generated body lowers the layer's record in), then its own arguments. A writer is a value with the
 methods `null()`, `bool(b)`, `object_begin()`, `object_end()`, `array_begin()`, `array_end()` and `text()`; a parser one
 with `next()`, yielding the events of json.atz by its variant names. The ops, each called with one tuple:
-- functions over run-time values (as the ops record's fields: callable once lowered into generated code): `key((w, s))`,
+- functions over dynamic values (as the ops record's fields: callable once lowered into generated code): `key((w, s))`,
   `string((w, s))`, `number((w, s))` (a writer piece over a string's text), `text(payload)` (a string, key or number
   event's payload as a string), `cat((a, b))` (strings joined), `int_text(n)` (an `int_t` as decimal text);
 - constant functions over `(codec, target, ...)`, composing code: `num_text(ref, v)` (a number of the int or float
@@ -107,9 +107,9 @@ DEFAULTS = {
     "omit_none": True,
 }
 
-# The ops a layer gives: run-time functions, and constant functions over (codec, target, ...).
-RUNTIME_OPS = ["key", "string", "number", "text", "cat", "int_text"]
-CONST_OPS = {
+# The ops a layer gives: dynamic functions, and constant functions over (codec, target, ...).
+DYNAMIC_OPERATORS = ["key", "string", "number", "text", "cat", "int_text"]
+CONSTANT_OPERATORS = {
     "num_text": ["ref", "v"],
     "parse_num": ["ref", "s"],
     "list_new": ["ref"],
@@ -129,7 +129,7 @@ CONST_OPS = {
     "throw": ["err"],
 }
 # The constant ops' arguments that are model pieces (constants, by their themodel kind); the rest are code values.
-OP_PIECES = {"ref": "ref", "vr": "variant"}
+OPERATOR_PIECES = {"ref": "ref", "vr": "variant"}
 
 # The codec's type fields.
 CODEC_TYPES = ["err_t", "int_t", "str_t"]
@@ -139,7 +139,7 @@ def _in(builder, *fields):
     return builder.field(builder.use("inner"), *fields)
 
 
-def _tm(builder, *path):
+def _themodel(builder, *path):
     return builder.field(builder.use("tm"), *path)
 
 
@@ -150,31 +150,38 @@ def _up(builder, expr):
     return expr
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     """A host binding of the constant function's body, lowered into a snippet."""
     return builder.lower(builder.use(name))
 
 
-def _str(builder):
+def _string_type(builder):
     return builder.module_builder.types_string()
 
 
-def _method(builder, out, obj, name, arg_type, ret, body_):
-    ret_type = builder.option_type_some(ret) if ret is not None else builder.option_type_none()
+def _method(builder, out, object_name, name, argument_type, return_type, body_):
+    return_option_type = (
+        builder.option_type_some(return_type) if return_type is not None else builder.option_type_none()
+    )
     out.append(
         builder.method_implementation(
-            builder.use(obj), name, arg_type, ret_type, builder.module_builder.option_none_type(), builder.stage(body_)
+            builder.use(object_name),
+            name,
+            argument_type,
+            return_option_type,
+            builder.module_builder.option_none_type(),
+            builder.stage(body_),
         )
     )
 
 
-def _func(builder, out, name, arg_type, ret, body_):
-    set_function(builder, out, "model_json", name, arg_type, ret, body_)
+def _function(builder, out, name, argument_type, return_type, body_):
+    set_function(builder, out, "model_json", name, argument_type, return_type, body_)
 
 
 # The constant functions, declared together before any body (a body captures the bindings it lowers when it is
 # defined, so every function another body calls must exist by then).
-CONST_FNS = [
+CONSTANT_FUNCTIONS = [
     "gen_write",
     "gen_write_variant",
     "gen_write_ref",
@@ -194,8 +201,8 @@ CONST_FNS = [
 ]
 
 
-def _cf_decl(builder, out):
-    for name in CONST_FNS:
+def _declare_constant_functions(builder, out):
+    for name in CONSTANT_FUNCTIONS:
         out.append(
             builder.let(
                 name + "_b", builder.call_method(builder.use("d"), "const_func", builder.string("model_json." + name))
@@ -203,9 +210,17 @@ def _cf_decl(builder, out):
         )
 
 
-def _getters(builder, out, obj, fields):
+def _getters(builder, out, object_name, fields):
     for name, type_ in fields:
-        _method(builder, out, obj, name, builder.tuple(), type_, builder.sequence(builder.return_(_in(builder, name))))
+        _method(
+            builder,
+            out,
+            object_name,
+            name,
+            builder.tuple(),
+            type_,
+            builder.sequence(builder.return_(_in(builder, name))),
+        )
 
 
 def _panic(builder, *parts):
@@ -215,64 +230,64 @@ def _panic(builder, *parts):
 # --- generated code pieces (expressions inside snippets, SNIPPET levels below the module) ---
 
 
-def _s(builder, text):
+def _target_string(builder, text):
     """A constant string as the target's string."""
-    return builder.module_builder.as_(builder.string(text), _lo(builder, "str_t"))
+    return builder.module_builder.as_(builder.string(text), _lower_use(builder, "str_t"))
 
 
-def _op(builder, name, *args):
-    """A call of the layer's op `name` from generated code: a run-time op over `args`, a constant op over the codec,
+def _operator(builder, name, *args):
+    """A call of the layer's op `name` from generated code: a dynamic op over `args`, a constant op over the codec,
     the target and `args` (its code spliced where the call is)."""
-    fn = graft(builder, builder.use("op_" + name))
-    if name in RUNTIME_OPS:
-        return builder.call(fn, args[0] if len(args) == 1 else builder.tuple(*args))
-    return builder.call(fn, builder.tuple(_lo(builder, "codec"), _lo(builder, "tg"), *args))
+    function = graft(builder, builder.use("op_" + name))
+    if name in DYNAMIC_OPERATORS:
+        return builder.call(function, args[0] if len(args) == 1 else builder.tuple(*args))
+    return builder.call(function, builder.tuple(_lower_use(builder, "codec"), _lower_use(builder, "tg"), *args))
 
 
 def _detail(builder, *parts):
     """A message from `parts` (Python strings, or string expressions of the target) joined by the `cat` op."""
-    parts = [_s(builder, x) if isinstance(x, str) else x for x in parts]
+    parts = [_target_string(builder, part) if isinstance(part, str) else part for part in parts]
     out = parts[0]
     for part in parts[1:]:
-        out = _op(builder, "cat", out, part)
+        out = _operator(builder, "cat", out, part)
     return out
 
 
 def _throw(builder, code, *detail):
     """Throws the error type from generated code (the `throw` op: code that ends control); `code` a Python string,
     `detail` the message's parts."""
-    return _op(
+    return _operator(
         builder,
         "throw",
         builder.module_builder.as_(
-            builder.record(entry("code", _s(builder, code)), entry("detail", _detail(builder, *detail))),
-            _lo(builder, "err_t"),
+            builder.record(entry("code", _target_string(builder, code)), entry("detail", _detail(builder, *detail))),
+            _lower_use(builder, "err_t"),
         ),
     )
 
 
-def _gen(builder, name, *args):
+def _constant_call(builder, name, *args):
     """A call of this module's constant function `name` from generated code over the codec, the ops and `args`: its
     code is spliced where the call is."""
     return builder.call(
         _up(builder, builder.field(builder.use(name + "_b"), "func")),
-        builder.tuple(_lo(builder, "codec"), graft(builder, builder.use("ops")), *args),
+        builder.tuple(_lower_use(builder, "codec"), graft(builder, builder.use("ops")), *args),
     )
 
 
-def _wm(builder, w, method, *args):
+def _writer_method(builder, writer, method, *args):
     """A call of the writer method `method` on the grafted writer code value `w`."""
-    return builder.call_method(graft(builder, w), method, args[0] if len(args) == 1 else builder.tuple(*args))
+    return builder.call_method(graft(builder, writer), method, args[0] if len(args) == 1 else builder.tuple(*args))
 
 
 def _bad_json(builder, code_expr):
-    return _throw(builder, "json", "malformed JSON (", _op(builder, "int_text", code_expr), ")")
+    return _throw(builder, "json", "malformed JSON (", _operator(builder, "int_text", code_expr), ")")
 
 
-def _expect(builder, ev_expr, variant, what):
-    """Statement: the event `ev_expr` is the structural event `variant`, else an error."""
+def _expect(builder, event_expr, variant, what):
+    """Statement: the event `event_expr` is the structural event `variant`, else an error."""
     return builder.match_of(
-        ev_expr,
+        event_expr,
         "__x",
         _throw(builder, "type", "expected " + what),
         entry(variant, builder.sequence()),
@@ -291,9 +306,9 @@ def _true(builder):
 # --- the host side of the constant functions ---
 
 
-def _args(builder, label, specs):
+def _arguments(builder, label, specs):
     """Host statements binding the constant function's tuple argument: `specs` are (name, spec) pairs, a spec
-    `None` taking the code value as it is (a run-time value), else a `const_arg` spec. A `codec` first is followed by
+    `None` taking the code value as it is (a dynamic value), else a `const_arg` spec. A `codec` first is followed by
     the layer's ops record (every constant function's second argument): it binds `tg` (the layer's graph) and the
     codec's types, and every op as `op_<name>`, for the snippets."""
     if specs[0][0] == "codec":
@@ -302,18 +317,18 @@ def _args(builder, label, specs):
         builder, label + ": the argument has another shape", argument(builder, "argument"), "__t", len(specs)
     )
     for i, (name, spec) in enumerate(specs):
-        cv = builder.call_method(builder.use("__t"), "get", builder.int_of(i))
+        code_value = builder.call_method(builder.use("__t"), "get", builder.int_of(i))
         if spec is None:
-            out.append(builder.let(name, cv))
+            out.append(builder.let(name, code_value))
         else:
-            out += const_argument(builder, label, cv, spec, name, name)
+            out += const_argument(builder, label, code_value, spec, name, name)
         if name == "codec":
             out.append(builder.let("tg", builder.call_method_no_argument(builder.use("codec"), "target")))
-            for tname in CODEC_TYPES:
-                out.append(builder.let(tname, builder.call_method_no_argument(builder.use("codec"), tname)))
+            for type_name in CODEC_TYPES:
+                out.append(builder.let(type_name, builder.call_method_no_argument(builder.use("codec"), type_name)))
         if name == "ops":
             # the ops, code values of the record's fields (constants: grafted where they are called)
-            json.take_fields(builder, out, builder.use("ops"), RUNTIME_OPS + list(CONST_OPS), "op_")
+            json.take_fields(builder, out, builder.use("ops"), DYNAMIC_OPERATORS + list(CONSTANT_OPERATORS), "op_")
     return out
 
 
@@ -335,15 +350,15 @@ def _callee(builder, bind, value):
     )
 
 
-def _codec_spec(builder):
+def _codec_specification(builder):
     return ("obj", lowered_object_type(builder, "codec"))
 
 
-def _tm_spec(builder, kind):
-    return ("obj", builder.lower(_tm(builder, kind, "type")))
+def _themodel_specification(builder, kind):
+    return ("obj", builder.lower(_themodel(builder, kind, "type")))
 
 
-def _seq_codes(builder, list_expr):
+def _sequence_codes(builder, list_expr):
     """The code value sequencing the codes in the host list `list_expr`."""
     return code_value_no_value(
         builder,
@@ -361,29 +376,34 @@ def _seq_codes(builder, list_expr):
     )
 
 
-def _push_code(builder, list_name, cv):
-    return builder.push(builder.use(list_name), code_value_code(builder, cv))
+def _push_code(builder, list_name, code_value):
+    return builder.push(builder.use(list_name), code_value_code(builder, code_value))
 
 
-def _opt(builder, name):
+def _option(builder, name):
     return builder.field(builder.call_method_no_argument(builder.use("codec"), "options"), name)
 
 
-def _ret_code(builder, cv):
-    return return_method(builder, ok_code_value(builder, cv))
+def _return_code(builder, code_value):
+    return return_method(builder, ok_code_value(builder, code_value))
 
 
-def _write_ref(builder, ref_bind, w, value, nested=False):
+def _write_ref(builder, ref_bind, writer, value, nested=False):
     """Generated code writing `value` of the ref bound as `ref_bind` through `w` (grafted or a snippet binding)."""
-    return _gen(
-        builder, "gen_write_ref", _lo(builder, ref_bind), w, value, _true(builder) if nested else _false(builder)
+    return _constant_call(
+        builder,
+        "gen_write_ref",
+        _lower_use(builder, ref_bind),
+        writer,
+        value,
+        _true(builder) if nested else _false(builder),
     )
 
 
 # --- writing ---
 
 
-def _gen_write(builder, top):
+def _generate_write(builder, top):
     """`gen_write((codec, handle, w, v))`: the code writing the declared type's value `v` through `w`."""
     cf_impl(
         builder,
@@ -391,10 +411,15 @@ def _gen_write(builder, top):
         "gen_write",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_write",
-                [("codec", _codec_spec(builder)), ("h", _tm_spec(builder, "handle")), ("w", None), ("v", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
+                    ("w", None),
+                    ("v", None),
+                ],
             ),
             builder.let("codes", builder.list_new(code_type(builder))),
             builder.match_of(
@@ -413,7 +438,7 @@ def _gen_write(builder, top):
                     ),
                 ),
             ),
-            _ret_code(builder, _seq_codes(builder, builder.use("codes"))),
+            _return_code(builder, _sequence_codes(builder, builder.use("codes"))),
         ),
     )
 
@@ -421,13 +446,16 @@ def _gen_write(builder, top):
 def _write_struct(builder):
     """Host statements pushing the struct's field writes onto `codes`."""
     field_value = staged_in(
-        builder, builder.module_builder.field(graft(builder, builder.use("v")), _lo(builder, "fname"))
+        builder, builder.module_builder.field(graft(builder, builder.use("v")), _lower_use(builder, "fname"))
     )
     plain = builder.sequence(
         _push_code(
             builder,
             "codes",
-            staged_in(builder, _op(builder, "key", graft(builder, builder.use("w")), _s_lo(builder, "fname"))),
+            staged_in(
+                builder,
+                _operator(builder, "key", graft(builder, builder.use("w")), _target_string_lower_use(builder, "fname")),
+            ),
         ),
         _push_code(
             builder,
@@ -451,7 +479,9 @@ def _write_struct(builder):
                 entry(
                     "some",
                     builder.sequence(
-                        _op(builder, "key", graft(builder, builder.use("w")), _s_lo(builder, "fname")),
+                        _operator(
+                            builder, "key", graft(builder, builder.use("w")), _target_string_lower_use(builder, "fname")
+                        ),
                         _write_ref(builder, "elem", graft(builder, builder.use("w")), builder.use("__pl"), nested=True),
                     ),
                 ),
@@ -461,7 +491,9 @@ def _write_struct(builder):
     )
     return [
         _push_code(
-            builder, "codes", staged_in(builder, _wm(builder, builder.use("w"), "object_begin", builder.tuple()))
+            builder,
+            "codes",
+            staged_in(builder, _writer_method(builder, builder.use("w"), "object_begin", builder.tuple())),
         ),
         builder.foreach(
             builder.call_method_no_argument(builder.use("h"), "fields"),
@@ -477,7 +509,7 @@ def _write_struct(builder):
                     entry(
                         "option",
                         builder.if_else(
-                            _opt(builder, "omit_none"),
+                            _option(builder, "omit_none"),
                             builder.sequence(builder.let("elem", builder.field(builder.use("__r"), "elem")), omitted),
                             plain,
                         ),
@@ -485,19 +517,25 @@ def _write_struct(builder):
                 ),
             ),
         ),
-        _push_code(builder, "codes", staged_in(builder, _wm(builder, builder.use("w"), "object_end", builder.tuple()))),
+        _push_code(
+            builder,
+            "codes",
+            staged_in(builder, _writer_method(builder, builder.use("w"), "object_end", builder.tuple())),
+        ),
     ]
 
 
-def _s_lo(builder, name):
+def _target_string_lower_use(builder, name):
     """The host string bound as `name`, lowered into a snippet as the target's string."""
-    return builder.module_builder.as_(_lo(builder, name), _lo(builder, "str_t"))
+    return builder.module_builder.as_(_lower_use(builder, name), _lower_use(builder, "str_t"))
 
 
 def _write_union(builder):
     """Host statements pushing the union's write onto `codes`: a chain of matches, one variant each, the last
     falling through to nothing (every variant is matched before)."""
-    arm = _gen(builder, "gen_write_variant", _lo(builder, "vr"), graft(builder, builder.use("w")), builder.use("__pl"))
+    arm = _constant_call(
+        builder, "gen_write_variant", _lower_use(builder, "vr"), graft(builder, builder.use("w")), builder.use("__pl")
+    )
     return [
         builder.let(
             "rest", builder.list_new(builder.module_builder.types_code_value(), staged_in(builder, builder.sequence()))
@@ -517,7 +555,7 @@ def _write_union(builder):
                             builder.module_builder.match_of(
                                 graft(builder, builder.use("v")),
                                 builder.string("__pl"),
-                                [(_lo(builder, "vname"), arm)],
+                                [(_lower_use(builder, "vname"), arm)],
                                 graft(builder, builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
                             ),
                         ),
@@ -529,38 +567,43 @@ def _write_union(builder):
     ]
 
 
-def _gen_write_variant(builder, top):
+def _generate_write_variant(builder, top):
     """`gen_write_variant((codec, variant, w, pl))`: the code writing one variant with its payload `pl` (the unit
     for a variant without one), by the union option."""
-    w = builder.use("w")
+    writer = builder.use("w")
 
     def payload_write():
-        return _write_ref(builder, "pref", graft(builder, w), graft(builder, builder.use("pl")))
+        return _write_ref(builder, "pref", graft(builder, writer), graft(builder, builder.use("pl")))
 
     tagged_payload = staged_in(
         builder,
         builder.sequence(
-            _wm(builder, w, "object_begin", builder.tuple()),
-            _op(builder, "key", graft(builder, w), _s_lo(builder, "vname")),
+            _writer_method(builder, writer, "object_begin", builder.tuple()),
+            _operator(builder, "key", graft(builder, writer), _target_string_lower_use(builder, "vname")),
             payload_write(),
-            _wm(builder, w, "object_end", builder.tuple()),
+            _writer_method(builder, writer, "object_end", builder.tuple()),
         ),
     )
-    tagged_bare = staged_in(builder, _op(builder, "string", graft(builder, w), _s_lo(builder, "vname")))
+    tagged_bare = staged_in(
+        builder, _operator(builder, "string", graft(builder, writer), _target_string_lower_use(builder, "vname"))
+    )
 
     def adjacent(*rest):
         return staged_in(
             builder,
             builder.sequence(
-                _wm(builder, w, "object_begin", builder.tuple()),
-                _op(builder, "key", graft(builder, w), _s_lo(builder, "tag_key")),
-                _op(builder, "string", graft(builder, w), _s_lo(builder, "vname")),
+                _writer_method(builder, writer, "object_begin", builder.tuple()),
+                _operator(builder, "key", graft(builder, writer), _target_string_lower_use(builder, "tag_key")),
+                _operator(builder, "string", graft(builder, writer), _target_string_lower_use(builder, "vname")),
                 *rest,
-                _wm(builder, w, "object_end", builder.tuple()),
+                _writer_method(builder, writer, "object_end", builder.tuple()),
             ),
         )
 
-    adjacent_payload = adjacent(_op(builder, "key", graft(builder, w), _s_lo(builder, "value_key")), payload_write())
+    adjacent_payload = adjacent(
+        _operator(builder, "key", graft(builder, writer), _target_string_lower_use(builder, "value_key")),
+        payload_write(),
+    )
     adjacent_bare = adjacent()
     cf_impl(
         builder,
@@ -568,16 +611,21 @@ def _gen_write_variant(builder, top):
         "gen_write_variant",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_write_variant",
-                [("codec", _codec_spec(builder)), ("vr", _tm_spec(builder, "variant")), ("w", None), ("pl", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("vr", _themodel_specification(builder, "variant")),
+                    ("w", None),
+                    ("pl", None),
+                ],
             ),
             builder.let("vname", builder.call_method_no_argument(builder.use("vr"), "name")),
-            builder.let("tag_key", _opt(builder, "tag_key")),
-            builder.let("value_key", _opt(builder, "value_key")),
-            builder.let("tagged", builder.equal(_opt(builder, "union"), builder.string(UNION_TAGGED))),
-            _ret_code(
+            builder.let("tag_key", _option(builder, "tag_key")),
+            builder.let("value_key", _option(builder, "value_key")),
+            builder.let("tagged", builder.equal(_option(builder, "union"), builder.string(UNION_TAGGED))),
+            _return_code(
                 builder,
                 builder.match_of(
                     builder.call_method_no_argument(builder.use("vr"), "payload"),
@@ -591,81 +639,88 @@ def _gen_write_variant(builder, top):
     )
 
 
-def _gen_write_ref(builder, top):
+def _generate_write_ref(builder, top):
     """`gen_write_ref((codec, ref, w, v, nested))`: the code writing a value of any ref; `nested`: the ref is an
     option directly inside an option (its JSON form is the `element` object)."""
-    w = builder.use("w")
-    v = graft(builder, builder.use("v"))
+    writer = builder.use("w")
+    value = graft(builder, builder.use("v"))
 
     def number(value, ref_bind="ref"):
-        return _op(builder, "number", graft(builder, w), _op(builder, "num_text", _lo(builder, ref_bind), value))
+        return _operator(
+            builder,
+            "number",
+            graft(builder, writer),
+            _operator(builder, "num_text", _lower_use(builder, ref_bind), value),
+        )
 
     float_write = builder.sequence(
         builder.if_only(
             builder.module_builder.operator_ne(
-                builder.module_builder.operator_sub(v, v), builder.module_builder.operator_sub(v, v)
+                builder.module_builder.operator_sub(value, value), builder.module_builder.operator_sub(value, value)
             ),
             _throw(builder, "nan", "a float without a JSON form"),
         ),
-        number(v),
+        number(value),
     )
     bytes_write = builder.sequence(
-        _wm(builder, w, "array_begin", builder.tuple()),
-        builder.foreach(_op(builder, "bytes_items", v), "__b", number(builder.use("__b"), "u8")),
-        _wm(builder, w, "array_end", builder.tuple()),
+        _writer_method(builder, writer, "array_begin", builder.tuple()),
+        builder.foreach(_operator(builder, "bytes_items", value), "__b", number(builder.use("__b"), "u8")),
+        _writer_method(builder, writer, "array_end", builder.tuple()),
     )
     list_write = builder.sequence(
-        _wm(builder, w, "array_begin", builder.tuple()),
-        builder.foreach(v, "__x", _write_ref(builder, "elem", graft(builder, w), builder.use("__x"))),
-        _wm(builder, w, "array_end", builder.tuple()),
+        _writer_method(builder, writer, "array_begin", builder.tuple()),
+        builder.foreach(value, "__x", _write_ref(builder, "elem", graft(builder, writer), builder.use("__x"))),
+        _writer_method(builder, writer, "array_end", builder.tuple()),
     )
 
     def map_write(key_write):
         return builder.sequence(
-            _wm(builder, w, "object_begin", builder.tuple()),
+            _writer_method(builder, writer, "object_begin", builder.tuple()),
             builder.foreach(
-                _op(builder, "map_each", _lo(builder, "ref"), v),
+                _operator(builder, "map_each", _lower_use(builder, "ref"), value),
                 "__en",
                 builder.sequence(
                     key_write,
                     _write_ref(
                         builder,
                         "vref",
-                        graft(builder, w),
-                        _op(builder, "map_value", _lo(builder, "ref"), builder.use("__en")),
+                        graft(builder, writer),
+                        _operator(builder, "map_value", _lower_use(builder, "ref"), builder.use("__en")),
                     ),
                 ),
             ),
-            _wm(builder, w, "object_end", builder.tuple()),
+            _writer_method(builder, writer, "object_end", builder.tuple()),
         )
 
-    en_key = _op(builder, "map_key", _lo(builder, "ref"), builder.use("__en"))
-    string_key = _op(builder, "key", graft(builder, w), en_key)
+    entry_key = _operator(builder, "map_key", _lower_use(builder, "ref"), builder.use("__en"))
+    string_key = _operator(builder, "key", graft(builder, writer), entry_key)
     other_key = builder.sequence(
-        builder.let("__kw", _op(builder, "writer_new")),
-        _write_ref(builder, "kref", builder.use("__kw"), en_key),
-        _op(builder, "key", graft(builder, w), builder.call_method(builder.use("__kw"), "text", builder.tuple())),
+        builder.let("__kw", _operator(builder, "writer_new")),
+        _write_ref(builder, "kref", builder.use("__kw"), entry_key),
+        _operator(
+            builder, "key", graft(builder, writer), builder.call_method(builder.use("__kw"), "text", builder.tuple())
+        ),
     )
 
     def option_write():
         return builder.match_of(
-            v,
+            value,
             "__pl",
             None,
-            entry("some", _write_ref(builder, "elem", graft(builder, w), builder.use("__pl"), nested=True)),
-            entry("none", _wm(builder, w, "null", builder.tuple())),
+            entry("some", _write_ref(builder, "elem", graft(builder, writer), builder.use("__pl"), nested=True)),
+            entry("none", _writer_method(builder, writer, "null", builder.tuple())),
         )
 
     nested_option_write = builder.sequence(
-        _wm(builder, w, "object_begin", builder.tuple()),
-        _op(builder, "key", graft(builder, w), _s(builder, "element")),
+        _writer_method(builder, writer, "object_begin", builder.tuple()),
+        _operator(builder, "key", graft(builder, writer), _target_string(builder, "element")),
         option_write(),
-        _wm(builder, w, "object_end", builder.tuple()),
+        _writer_method(builder, writer, "object_end", builder.tuple()),
     )
-    named_write = builder.call(graft(builder, builder.use("fn")), builder.tuple(graft(builder, w), v))
+    named_write = builder.call(graft(builder, builder.use("fn")), builder.tuple(graft(builder, writer), value))
 
     def code(expr):
-        return _ret_code(builder, staged_in(builder, expr))
+        return _return_code(builder, staged_in(builder, expr))
 
     cf_impl(
         builder,
@@ -673,12 +728,12 @@ def _gen_write_ref(builder, top):
         "gen_write_ref",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_write_ref",
                 [
-                    ("codec", _codec_spec(builder)),
-                    ("ref", _tm_spec(builder, "ref")),
+                    ("codec", _codec_specification(builder)),
+                    ("ref", _themodel_specification(builder, "ref")),
                     ("w", None),
                     ("v", None),
                     ("nested", "bool"),
@@ -688,10 +743,10 @@ def _gen_write_ref(builder, top):
                 builder.call_method_no_argument(builder.use("ref"), "view"),
                 "__r",
                 None,
-                entry("bool", code(_wm(builder, w, "bool", v))),
-                entry("int", code(number(v))),
+                entry("bool", code(_writer_method(builder, writer, "bool", value))),
+                entry("int", code(number(value))),
                 entry("float", code(float_write)),
-                entry("string", code(_op(builder, "string", graft(builder, w), v))),
+                entry("string", code(_operator(builder, "string", graft(builder, writer), value))),
                 entry("bytes", builder.sequence(*_u8_ref(builder), code(bytes_write))),
                 entry(
                     "list",
@@ -740,7 +795,7 @@ def _u8_ref(builder):
         builder.let(
             "u8",
             builder.call(
-                builder.lower(_tm(builder, "ref", "int")),
+                builder.lower(_themodel(builder, "ref", "int")),
                 builder.record(
                     entry(
                         "signed",
@@ -756,7 +811,7 @@ def _u8_ref(builder):
 # --- reading ---
 
 
-def _gen_read(builder, top):
+def _generate_read(builder, top):
     """`gen_read((codec, handle, p, ev))`: the code value of the declared type's value read from `p`, `ev` its
     first event."""
     cf_impl(
@@ -765,10 +820,15 @@ def _gen_read(builder, top):
         "gen_read",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_read",
-                [("codec", _codec_spec(builder)), ("h", _tm_spec(builder, "handle")), ("p", None), ("ev", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
+                    ("p", None),
+                    ("ev", None),
+                ],
             ),
             builder.match_of(
                 builder.call_method_no_argument(builder.use("h"), "kind"),
@@ -790,14 +850,14 @@ def _gen_read(builder, top):
     )
 
 
-def _next(builder, pv):
-    return builder.call_method(pv, "next", builder.tuple())
+def _next(builder, parser):
+    return builder.call_method(parser, "next", builder.tuple())
 
 
 def _read_struct(builder):
     """Host statements returning the struct read: its partial made with every field none, the keys read into it
     by `gen_read_key`, the struct assembled by `gen_assemble`."""
-    pv = graft(builder, builder.use("p"))
+    parser = graft(builder, builder.use("p"))
     return [
         builder.let("partial_t", builder.call_method(builder.use("codec"), "partial", builder.use("h"))),
         builder.let(
@@ -822,7 +882,7 @@ def _read_struct(builder):
                         ),
                         builder.eresult_ok(
                             builder.module_builder.types_code_value(),
-                            staged_in(builder, _op(builder, "none", _lo(builder, "fref"))),
+                            staged_in(builder, _operator(builder, "none", _lower_use(builder, "fref"))),
                         ),
                     ),
                 ),
@@ -841,7 +901,7 @@ def _read_struct(builder):
                 ),
             ),
         ),
-        _ret_code(
+        _return_code(
             builder,
             staged_in(
                 builder,
@@ -859,18 +919,18 @@ def _read_struct(builder):
                                     "__keys",
                                     builder.module_builder.loop(
                                         builder.sequence(
-                                            builder.let("__e2", _next(builder, pv)),
+                                            builder.let("__e2", _next(builder, parser)),
                                             builder.match_of(
                                                 builder.use("__e2"),
                                                 "__kb",
                                                 _throw(builder, "type", "expected a key"),
                                                 entry(
                                                     "key",
-                                                    _gen(
+                                                    _constant_call(
                                                         builder,
                                                         "gen_read_key",
-                                                        _lo(builder, "h"),
-                                                        pv,
+                                                        _lower_use(builder, "h"),
+                                                        parser,
                                                         builder.use("__part"),
                                                         builder.use("__kb"),
                                                     ),
@@ -883,7 +943,9 @@ def _read_struct(builder):
                                 ),
                                 builder.module_builder.return_to(
                                     "__rec",
-                                    _gen(builder, "gen_assemble", _lo(builder, "h"), builder.use("__part")),
+                                    _constant_call(
+                                        builder, "gen_assemble", _lower_use(builder, "h"), builder.use("__part")
+                                    ),
                                 ),
                             ),
                         ),
@@ -895,7 +957,7 @@ def _read_struct(builder):
     ]
 
 
-def _gen_read_key(builder, top):
+def _generate_read_key(builder, top):
     """`gen_read_key((codec, handle, p, part, kb))`: the code taking the value of the key `kb` (its payload) into
     the partial `part`: the key's text bound, then `gen_read_key_chain((codec, handle, p, part, k))` over it, a
     chain over the fields, the unknown key rejected or skipped."""
@@ -905,27 +967,27 @@ def _gen_read_key(builder, top):
         "gen_read_key",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_read_key",
                 [
-                    ("codec", _codec_spec(builder)),
-                    ("h", _tm_spec(builder, "handle")),
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
                     ("p", None),
                     ("part", None),
                     ("kb", None),
                 ],
             ),
-            _ret_code(
+            _return_code(
                 builder,
                 staged_in(
                     builder,
                     builder.sequence(
-                        builder.let("__k", _op(builder, "text", graft(builder, builder.use("kb")))),
-                        _gen(
+                        builder.let("__k", _operator(builder, "text", graft(builder, builder.use("kb")))),
+                        _constant_call(
                             builder,
                             "gen_read_key_chain",
-                            _lo(builder, "h"),
+                            _lower_use(builder, "h"),
                             graft(builder, builder.use("p")),
                             graft(builder, builder.use("part")),
                             builder.use("__k"),
@@ -935,20 +997,22 @@ def _gen_read_key(builder, top):
             ),
         ),
     )
-    pv = graft(builder, builder.use("p"))
+    parser = graft(builder, builder.use("p"))
     unknown_reject = _throw(builder, "unknown", "unknown key ", graft(builder, builder.use("k")))
     unknown_ignore = builder.sequence(
-        builder.let("__e2", _next(builder, pv)), _gen(builder, "gen_skip", pv, builder.use("__e2"))
+        builder.let("__e2", _next(builder, parser)), _constant_call(builder, "gen_skip", parser, builder.use("__e2"))
     )
     set_field = builder.sequence(
-        builder.let("__e2", _next(builder, pv)),
+        builder.let("__e2", _next(builder, parser)),
         builder.module_builder.set(
-            builder.module_builder.field(graft(builder, builder.use("part")), _lo(builder, "fname")),
-            _op(
+            builder.module_builder.field(graft(builder, builder.use("part")), _lower_use(builder, "fname")),
+            _operator(
                 builder,
                 "some",
-                _lo(builder, "fref"),
-                _gen(builder, "gen_read_ref", _lo(builder, "fref"), pv, builder.use("__e2"), _false(builder)),
+                _lower_use(builder, "fref"),
+                _constant_call(
+                    builder, "gen_read_ref", _lower_use(builder, "fref"), parser, builder.use("__e2"), _false(builder)
+                ),
             ),
         ),
     )
@@ -958,18 +1022,18 @@ def _gen_read_key(builder, top):
         "gen_read_key_chain",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_read_key_chain",
                 [
-                    ("codec", _codec_spec(builder)),
-                    ("h", _tm_spec(builder, "handle")),
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
                     ("p", None),
                     ("part", None),
                     ("k", None),
                 ],
             ),
-            builder.let("reject", builder.equal(_opt(builder, "unknown_keys"), builder.string(UNKNOWN_REJECT))),
+            builder.let("reject", builder.equal(_option(builder, "unknown_keys"), builder.string(UNKNOWN_REJECT))),
             # the chain is built from its end: the unknown key's handling, then each field wrapped around it
             builder.let(
                 "rest",
@@ -994,7 +1058,9 @@ def _gen_read_key(builder, top):
                             staged_in(
                                 builder,
                                 builder.if_else(
-                                    builder.equal(graft(builder, builder.use("k")), _s_lo(builder, "fname")),
+                                    builder.equal(
+                                        graft(builder, builder.use("k")), _target_string_lower_use(builder, "fname")
+                                    ),
                                     set_field,
                                     graft(builder, builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
                                 ),
@@ -1003,28 +1069,28 @@ def _gen_read_key(builder, top):
                     ),
                 ),
             ),
-            _ret_code(builder, builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
+            _return_code(builder, builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
         ),
     )
 
 
-def _gen_assemble(builder, top):
+def _generate_assemble(builder, top):
     """`gen_assemble((codec, handle, part))`: the code value of the struct made from its partial: a field left
     none is an error, unless its type is an option (then none)."""
-    field = builder.module_builder.field(graft(builder, builder.use("part")), _lo(builder, "fname"))
+    field = builder.module_builder.field(graft(builder, builder.use("part")), _lower_use(builder, "fname"))
     required = builder.match_of(
         field,
         "__pl",
         None,
         entry("some", builder.use("__pl")),
-        entry("none", _throw(builder, "missing", "missing field ", _s_lo(builder, "fname"))),
+        entry("none", _throw(builder, "missing", "missing field ", _target_string_lower_use(builder, "fname"))),
     )
     optional = builder.match_of(
         field,
         "__pl",
         None,
         entry("some", builder.use("__pl")),
-        entry("none", _op(builder, "none", _lo(builder, "elem"))),
+        entry("none", _operator(builder, "none", _lower_use(builder, "elem"))),
     )
     cf_impl(
         builder,
@@ -1032,10 +1098,14 @@ def _gen_assemble(builder, top):
         "gen_assemble",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_assemble",
-                [("codec", _codec_spec(builder)), ("h", _tm_spec(builder, "handle")), ("part", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
+                    ("part", None),
+                ],
             ),
             builder.let(
                 "fields",
@@ -1079,7 +1149,7 @@ def _gen_assemble(builder, top):
                     ),
                 ),
             ),
-            _ret_code(
+            _return_code(
                 builder,
                 unwrap_code_value_method(
                     builder,
@@ -1101,18 +1171,18 @@ def _read_union(builder):
     or an object with the variant's key (tagged), or an object with the tag key then the value key (adjacent); the
     variant chains are `gen_read_tag` (a name alone) and `gen_read_tagged` (a name and the payload's first
     event)."""
-    pv = graft(builder, builder.use("p"))
+    parser = graft(builder, builder.use("p"))
 
     def by_name(name_expr):
-        return _gen(builder, "gen_read_tag", _lo(builder, "h"), name_expr)
+        return _constant_call(builder, "gen_read_tag", _lower_use(builder, "h"), name_expr)
 
-    def by_name_payload(name_expr, ev_expr):
-        return _gen(builder, "gen_read_tagged", _lo(builder, "h"), pv, name_expr, ev_expr)
+    def by_name_payload(name_expr, event_expr):
+        return _constant_call(builder, "gen_read_tagged", _lower_use(builder, "h"), parser, name_expr, event_expr)
 
-    expect_end = _expect(builder, _next(builder, pv), "object_end", "the end of the object")
+    expect_end = _expect(builder, _next(builder, parser), "object_end", "the end of the object")
 
-    def text(x):
-        return _op(builder, "text", x)
+    def text(payload):
+        return _operator(builder, "text", payload)
 
     tagged = builder.match_of(
         graft(builder, builder.use("ev")),
@@ -1133,7 +1203,7 @@ def _read_union(builder):
             builder.module_builder.labeled(
                 "__un",
                 builder.sequence(
-                    builder.let("__e2", _next(builder, pv)),
+                    builder.let("__e2", _next(builder, parser)),
                     builder.match_of(
                         builder.use("__e2"),
                         "__kb",
@@ -1142,7 +1212,7 @@ def _read_union(builder):
                             "key",
                             builder.sequence(
                                 builder.let("__name", text(builder.use("__kb"))),
-                                builder.let("__e3", _next(builder, pv)),
+                                builder.let("__e3", _next(builder, parser)),
                                 builder.let("__val", by_name_payload(builder.use("__name"), builder.use("__e3"))),
                                 expect_end,
                                 builder.module_builder.return_to("__un", builder.use("__val")),
@@ -1165,7 +1235,7 @@ def _read_union(builder):
             builder.module_builder.labeled(
                 "__un",
                 builder.sequence(
-                    builder.let("__e2", _next(builder, pv)),
+                    builder.let("__e2", _next(builder, parser)),
                     builder.match_of(
                         builder.use("__e2"),
                         "__kb",
@@ -1174,10 +1244,14 @@ def _read_union(builder):
                             "key",
                             builder.sequence(
                                 builder.if_only(
-                                    builder.not_(builder.equal(text(builder.use("__kb")), _s_lo(builder, "tag_key"))),
+                                    builder.not_(
+                                        builder.equal(
+                                            text(builder.use("__kb")), _target_string_lower_use(builder, "tag_key")
+                                        )
+                                    ),
                                     _throw(builder, "type", "expected the tag key first"),
                                 ),
-                                builder.let("__e3", _next(builder, pv)),
+                                builder.let("__e3", _next(builder, parser)),
                                 builder.let(
                                     "__name",
                                     builder.match_of(
@@ -1188,7 +1262,7 @@ def _read_union(builder):
                                         entry("error", _bad_json(builder, builder.use("__nb"))),
                                     ),
                                 ),
-                                builder.let("__e4", _next(builder, pv)),
+                                builder.let("__e4", _next(builder, parser)),
                                 builder.match_of(
                                     builder.use("__e4"),
                                     "__vb",
@@ -1203,12 +1277,13 @@ def _read_union(builder):
                                             builder.if_only(
                                                 builder.not_(
                                                     builder.equal(
-                                                        text(builder.use("__vb")), _s_lo(builder, "value_key")
+                                                        text(builder.use("__vb")),
+                                                        _target_string_lower_use(builder, "value_key"),
                                                     )
                                                 ),
                                                 _throw(builder, "type", "expected the value key"),
                                             ),
-                                            builder.let("__e5", _next(builder, pv)),
+                                            builder.let("__e5", _next(builder, parser)),
                                             builder.let(
                                                 "__val", by_name_payload(builder.use("__name"), builder.use("__e5"))
                                             ),
@@ -1228,12 +1303,12 @@ def _read_union(builder):
         entry("error", _bad_json(builder, builder.use("__x"))),
     )
     return [
-        builder.let("tag_key", _opt(builder, "tag_key")),
-        builder.let("value_key", _opt(builder, "value_key")),
+        builder.let("tag_key", _option(builder, "tag_key")),
+        builder.let("value_key", _option(builder, "value_key")),
         builder.if_else(
-            builder.equal(_opt(builder, "union"), builder.string(UNION_TAGGED)),
-            _ret_code(builder, staged_in(builder, tagged)),
-            _ret_code(builder, staged_in(builder, adjacent)),
+            builder.equal(_option(builder, "union"), builder.string(UNION_TAGGED)),
+            _return_code(builder, staged_in(builder, tagged)),
+            _return_code(builder, staged_in(builder, adjacent)),
         ),
     ]
 
@@ -1242,30 +1317,30 @@ def _variant_chain(builder, top, name, with_payload):
     """The constant function `name` over (codec, handle, [p,] name_text[, ev]): a chain over the variants by name,
     each arm the variant's value (with its payload read from `p` starting at `ev` when `with_payload`), an unknown
     name an error."""
-    specs = [("codec", _codec_spec(builder)), ("h", _tm_spec(builder, "handle"))]
+    specs = [("codec", _codec_specification(builder)), ("h", _themodel_specification(builder, "handle"))]
     if with_payload:
         specs.append(("p", None))
     specs.append(("name", None))
     if with_payload:
         specs.append(("ev", None))
     if with_payload:
-        arm = _gen(
+        arm = _constant_call(
             builder,
             "gen_read_variant",
-            _lo(builder, "vr"),
+            _lower_use(builder, "vr"),
             graft(builder, builder.use("p")),
             graft(builder, builder.use("ev")),
         )
     else:
-        arm = _gen(builder, "gen_read_variant_bare", _lo(builder, "vr"))
-    matches = builder.equal(graft(builder, builder.use("name")), _s_lo(builder, "vname"))
+        arm = _constant_call(builder, "gen_read_variant_bare", _lower_use(builder, "vr"))
+    matches = builder.equal(graft(builder, builder.use("name")), _target_string_lower_use(builder, "vname"))
     cf_impl(
         builder,
         top,
         name,
         body(
             builder,
-            *_args(builder, name, specs),
+            *_arguments(builder, name, specs),
             # the chain from its end: the last variant's level ends in the error itself (a grafted code value that
             # ends control has no value for the `if` to merge), the others fall through to the level made before
             builder.let("rest", builder.list_new(builder.module_builder.types_code_value())),
@@ -1314,7 +1389,7 @@ def _variant_chain(builder, top, name, with_payload):
                     builder.string(" has no variants"),
                 ),
             ),
-            _ret_code(builder, builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
+            _return_code(builder, builder.call_method(builder.use("rest"), "get", builder.int_of(0))),
         ),
     )
 
@@ -1323,14 +1398,16 @@ def _variant_value(builder, payload):
     """Host statements returning the union value of the variant `vr` over the payload code value `payload`."""
     return [
         builder.let("__pl", payload),
-        _ret_code(
+        _return_code(
             builder,
-            staged_in(builder, _op(builder, "variant", _lo(builder, "vr"), graft(builder, builder.use("__pl")))),
+            staged_in(
+                builder, _operator(builder, "variant", _lower_use(builder, "vr"), graft(builder, builder.use("__pl")))
+            ),
         ),
     ]
 
 
-def _gen_read_variant(builder, top):
+def _generate_read_variant(builder, top):
     """`gen_read_variant((codec, variant, p, ev))`: the union value of the variant over its payload read from `p`
     (a variant without a payload takes `null`), and `gen_read_variant_bare((codec, variant))`: the union value of a
     variant without a payload (a variant with one is an error here)."""
@@ -1338,10 +1415,10 @@ def _gen_read_variant(builder, top):
         builder,
         staged_in(
             builder,
-            _gen(
+            _constant_call(
                 builder,
                 "gen_read_ref",
-                _lo(builder, "pref"),
+                _lower_use(builder, "pref"),
                 graft(builder, builder.use("p")),
                 graft(builder, builder.use("ev")),
                 _false(builder),
@@ -1349,7 +1426,7 @@ def _gen_read_variant(builder, top):
         ),
     )
     # a variant without a payload takes `null`: checked as a statement, the variant made over `()`
-    bare = _ret_code(
+    bare = _return_code(
         builder,
         staged_in(
             builder,
@@ -1364,7 +1441,7 @@ def _gen_read_variant(builder, top):
                         entry("error", _bad_json(builder, builder.use("__x"))),
                     ),
                     builder.module_builder.return_to(
-                        "__vn", _op(builder, "variant", _lo(builder, "vr"), builder.tuple())
+                        "__vn", _operator(builder, "variant", _lower_use(builder, "vr"), builder.tuple())
                     ),
                 ),
             ),
@@ -1376,10 +1453,15 @@ def _gen_read_variant(builder, top):
         "gen_read_variant",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_read_variant",
-                [("codec", _codec_spec(builder)), ("vr", _tm_spec(builder, "variant")), ("p", None), ("ev", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("vr", _themodel_specification(builder, "variant")),
+                    ("p", None),
+                    ("ev", None),
+                ],
             ),
             builder.match_of(
                 builder.call_method_no_argument(builder.use("vr"), "payload"),
@@ -1396,10 +1478,10 @@ def _gen_read_variant(builder, top):
         "gen_read_variant_bare",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_read_variant_bare",
-                [("codec", _codec_spec(builder)), ("vr", _tm_spec(builder, "variant"))],
+                [("codec", _codec_specification(builder)), ("vr", _themodel_specification(builder, "variant"))],
             ),
             builder.let("vname", builder.call_method_no_argument(builder.use("vr"), "name")),
             # a variant with a payload cannot be bare: the arm is the error itself (its code ends control)
@@ -1409,54 +1491,68 @@ def _gen_read_variant(builder, top):
                 None,
                 entry(
                     "some",
-                    _ret_code(
+                    _return_code(
                         builder,
                         staged_in(
-                            builder, _throw(builder, "type", "variant ", _s_lo(builder, "vname"), " takes a payload")
+                            builder,
+                            _throw(
+                                builder,
+                                "type",
+                                "variant ",
+                                _target_string_lower_use(builder, "vname"),
+                                " takes a payload",
+                            ),
                         ),
                     ),
                 ),
                 entry("none", builder.sequence()),
             ),
-            _ret_code(builder, staged_in(builder, _op(builder, "variant", _lo(builder, "vr"), builder.tuple()))),
+            _return_code(
+                builder, staged_in(builder, _operator(builder, "variant", _lower_use(builder, "vr"), builder.tuple()))
+            ),
         ),
     )
 
 
-def _gen_read_ref(builder, top):
+def _generate_read_ref(builder, top):
     """`gen_read_ref((codec, ref, p, ev, nested))`: the code value of a value of any ref read from `p`, `ev` its
     first event."""
-    pv = graft(builder, builder.use("p"))
-    ev = graft(builder, builder.use("ev"))
+    parser = graft(builder, builder.use("p"))
+    event = graft(builder, builder.use("ev"))
 
-    def text(b):
-        return _op(builder, "text", b)
+    def text(payload):
+        return _operator(builder, "text", payload)
 
-    def read_ref(ref_bind, ev_expr, nested=False):
-        return _gen(
-            builder, "gen_read_ref", _lo(builder, ref_bind), pv, ev_expr, _true(builder) if nested else _false(builder)
+    def read_ref(ref_bind, event_expr, nested=False):
+        return _constant_call(
+            builder,
+            "gen_read_ref",
+            _lower_use(builder, ref_bind),
+            parser,
+            event_expr,
+            _true(builder) if nested else _false(builder),
         )
 
     def scalar(variant, what, value_of):
         return builder.match_of(
-            ev,
+            event,
             "__x",
             _throw(builder, "type", "expected " + what),
             entry(variant, value_of(builder.use("__x"))),
             entry("error", _bad_json(builder, builder.use("__x"))),
         )
 
-    def array_loop(push_elem):
-        """`[...]`: `push_elem(ev_expr)` the statement taking one element."""
+    def array_loop(push_element):
+        """`[...]`: `push_element(event_expr)` the statement taking one element."""
         return builder.module_builder.labeled(
             "__arr",
             builder.module_builder.loop(
                 builder.sequence(
-                    builder.let("__e2", _next(builder, pv)),
+                    builder.let("__e2", _next(builder, parser)),
                     builder.match_of(
                         builder.use("__e2"),
                         "__x",
-                        push_elem(builder.use("__e2")),
+                        push_element(builder.use("__e2")),
                         entry("array_end", builder.module_builder.return_label("__arr")),
                         entry("error", _bad_json(builder, builder.use("__x"))),
                         entry("end", _throw(builder, "json", "unexpected end of input")),
@@ -1465,67 +1561,69 @@ def _gen_read_ref(builder, top):
             ),
         )
 
-    number = scalar("number", "a number", lambda x: _op(builder, "parse_num", _lo(builder, "ref"), text(x)))
+    number = scalar(
+        "number", "a number", lambda payload: _operator(builder, "parse_num", _lower_use(builder, "ref"), text(payload))
+    )
     bytes_read = scalar(
         "array_begin",
         "an array of bytes",
-        lambda _x: builder.module_builder.labeled(
+        lambda _payload: builder.module_builder.labeled(
             "__v",
             builder.sequence(
-                builder.let("__out", _op(builder, "bytes_new")),
+                builder.let("__out", _operator(builder, "bytes_new")),
                 array_loop(
-                    lambda e2: builder.match_of(
-                        e2,
+                    lambda next_event: builder.match_of(
+                        next_event,
                         "__nb",
                         _throw(builder, "type", "expected a byte"),
                         entry(
                             "number",
                             builder.push(
                                 builder.use("__out"),
-                                _op(builder, "parse_num", _lo(builder, "u8"), text(builder.use("__nb"))),
+                                _operator(builder, "parse_num", _lower_use(builder, "u8"), text(builder.use("__nb"))),
                             ),
                         ),
                     )
                 ),
-                builder.module_builder.return_to("__v", _op(builder, "bytes_finish", builder.use("__out"))),
+                builder.module_builder.return_to("__v", _operator(builder, "bytes_finish", builder.use("__out"))),
             ),
         ),
     )
     list_read = scalar(
         "array_begin",
         "an array",
-        lambda _x: builder.module_builder.labeled(
+        lambda _payload: builder.module_builder.labeled(
             "__v",
             builder.sequence(
-                builder.let("__out", _op(builder, "list_new", _lo(builder, "ref"))),
-                array_loop(lambda e2: builder.push(builder.use("__out"), read_ref("elem", e2))),
+                builder.let("__out", _operator(builder, "list_new", _lower_use(builder, "ref"))),
+                array_loop(lambda next_event: builder.push(builder.use("__out"), read_ref("elem", next_event))),
                 builder.module_builder.return_to("__v", builder.use("__out")),
             ),
         ),
     )
 
     # the map key from its text: a string key as it is, else the key value parsed from it as JSON
-    def string_key(k):
-        return k
+    def string_key(key):
+        return key
 
-    def other_key(k):
+    def other_key(key):
         return builder.module_builder.labeled(
             "__kv",
             builder.sequence(
-                builder.let("__p2", _op(builder, "parser_of", k)),
+                builder.let("__p2", _operator(builder, "parser_of", key)),
                 builder.let("__e4", _next(builder, builder.use("__p2"))),
                 builder.let(
                     "__kval",
-                    _gen(
+                    _constant_call(
                         builder,
                         "gen_read_ref",
-                        _lo(builder, "kref"),
+                        _lower_use(builder, "kref"),
                         builder.use("__p2"),
                         builder.use("__e4"),
                         _false(builder),
                     ),
                 ),
-                _gen(builder, "gen_expect_end", builder.use("__p2")),
+                _constant_call(builder, "gen_expect_end", builder.use("__p2")),
                 builder.module_builder.return_to("__kv", builder.use("__kval")),
             ),
         )
@@ -1534,15 +1632,15 @@ def _gen_read_ref(builder, top):
         return scalar(
             "object_begin",
             "an object",
-            lambda _x: builder.module_builder.labeled(
+            lambda _payload: builder.module_builder.labeled(
                 "__v",
                 builder.sequence(
-                    builder.let("__out", _op(builder, "map_new", _lo(builder, "ref"))),
+                    builder.let("__out", _operator(builder, "map_new", _lower_use(builder, "ref"))),
                     builder.module_builder.labeled(
                         "__obj",
                         builder.module_builder.loop(
                             builder.sequence(
-                                builder.let("__e2", _next(builder, pv)),
+                                builder.let("__e2", _next(builder, parser)),
                                 builder.match_of(
                                     builder.use("__e2"),
                                     "__kb",
@@ -1551,12 +1649,12 @@ def _gen_read_ref(builder, top):
                                         "key",
                                         builder.sequence(
                                             builder.let("__k", text(builder.use("__kb"))),
-                                            builder.let("__e3", _next(builder, pv)),
+                                            builder.let("__e3", _next(builder, parser)),
                                             builder.let("__mv", read_ref("vref", builder.use("__e3"))),
-                                            _op(
+                                            _operator(
                                                 builder,
                                                 "map_put",
-                                                _lo(builder, "ref"),
+                                                _lower_use(builder, "ref"),
                                                 builder.use("__out"),
                                                 key_value(builder.use("__k")),
                                                 builder.use("__mv"),
@@ -1575,19 +1673,19 @@ def _gen_read_ref(builder, top):
         )
 
     option_read = builder.match_of(
-        ev,
+        event,
         "__x",
-        _op(builder, "some", _lo(builder, "elem"), read_ref("elem", ev, True)),
-        entry("null", _op(builder, "none", _lo(builder, "elem"))),
+        _operator(builder, "some", _lower_use(builder, "elem"), read_ref("elem", event, True)),
+        entry("null", _operator(builder, "none", _lower_use(builder, "elem"))),
         entry("error", _bad_json(builder, builder.use("__x"))),
     )
     nested_option_read = scalar(
         "object_begin",
         "the element object of a nested option",
-        lambda _x: builder.module_builder.labeled(
+        lambda _payload: builder.module_builder.labeled(
             "__v",
             builder.sequence(
-                builder.let("__e2", _next(builder, pv)),
+                builder.let("__e2", _next(builder, parser)),
                 builder.match_of(
                     builder.use("__e2"),
                     "__kb",
@@ -1595,32 +1693,34 @@ def _gen_read_ref(builder, top):
                     entry(
                         "key",
                         builder.if_only(
-                            builder.not_(builder.equal(text(builder.use("__kb")), _s(builder, "element"))),
+                            builder.not_(builder.equal(text(builder.use("__kb")), _target_string(builder, "element"))),
                             _throw(builder, "type", "expected the element key"),
                         ),
                     ),
                     entry("error", _bad_json(builder, builder.use("__kb"))),
                 ),
-                builder.let("__e3", _next(builder, pv)),
+                builder.let("__e3", _next(builder, parser)),
                 builder.let(
                     "__ov",
                     builder.match_of(
                         builder.use("__e3"),
                         "__x",
-                        _op(builder, "some", _lo(builder, "elem"), read_ref("elem", builder.use("__e3"), True)),
-                        entry("null", _op(builder, "none", _lo(builder, "elem"))),
+                        _operator(
+                            builder, "some", _lower_use(builder, "elem"), read_ref("elem", builder.use("__e3"), True)
+                        ),
+                        entry("null", _operator(builder, "none", _lower_use(builder, "elem"))),
                         entry("error", _bad_json(builder, builder.use("__x"))),
                     ),
                 ),
-                _expect(builder, _next(builder, pv), "object_end", "the end of the element object"),
+                _expect(builder, _next(builder, parser), "object_end", "the end of the element object"),
                 builder.module_builder.return_to("__v", builder.use("__ov")),
             ),
         ),
     )
-    named_read = builder.call(graft(builder, builder.use("fn")), builder.tuple(pv, ev))
+    named_read = builder.call(graft(builder, builder.use("fn")), builder.tuple(parser, event))
 
     def code(expr):
-        return _ret_code(builder, staged_in(builder, expr))
+        return _return_code(builder, staged_in(builder, expr))
 
     cf_impl(
         builder,
@@ -1628,12 +1728,12 @@ def _gen_read_ref(builder, top):
         "gen_read_ref",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "gen_read_ref",
                 [
-                    ("codec", _codec_spec(builder)),
-                    ("ref", _tm_spec(builder, "ref")),
+                    ("codec", _codec_specification(builder)),
+                    ("ref", _themodel_specification(builder, "ref")),
                     ("p", None),
                     ("ev", None),
                     ("nested", "bool"),
@@ -1643,7 +1743,7 @@ def _gen_read_ref(builder, top):
                 builder.call_method_no_argument(builder.use("ref"), "view"),
                 "__r",
                 None,
-                entry("bool", code(scalar("bool", "a boolean", lambda x: x))),
+                entry("bool", code(scalar("bool", "a boolean", lambda payload: payload))),
                 entry("int", code(number)),
                 entry("float", code(number)),
                 entry("string", code(scalar("string", "a string", text))),
@@ -1689,31 +1789,33 @@ def _gen_read_ref(builder, top):
     )
 
 
-def _gen_skip(builder, top):
+def _generate_skip(builder, top):
     """`gen_skip((codec, p, ev))`: the code skipping the value whose first event `ev` was taken (a container to its
     end), and `gen_expect_end((codec, p))`: the code requiring the document to be complete (the parser reports data
     after it as its error 4: `trailing` here)."""
-    pv = graft(builder, builder.use("p"))
+    parser = graft(builder, builder.use("p"))
 
-    def n(value):
-        return builder.module_builder.as_(builder.number(value), _lo(builder, "int_t"))
+    def int_literal(value):
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "int_t"))
 
     deeper = builder.module_builder.set(
-        builder.use("__depth"), builder.module_builder.operator_add(builder.use("__depth"), n(1))
+        builder.use("__depth"), builder.module_builder.operator_add(builder.use("__depth"), int_literal(1))
     )
     shallower = builder.sequence(
         builder.module_builder.set(
-            builder.use("__depth"), builder.module_builder.operator_sub(builder.use("__depth"), n(1))
+            builder.use("__depth"), builder.module_builder.operator_sub(builder.use("__depth"), int_literal(1))
         ),
-        builder.if_only(builder.equal(builder.use("__depth"), n(0)), builder.module_builder.return_label("__skip")),
+        builder.if_only(
+            builder.equal(builder.use("__depth"), int_literal(0)), builder.module_builder.return_label("__skip")
+        ),
     )
     container = builder.sequence(
-        builder.let("__depth", n(1)),
+        builder.let("__depth", int_literal(1)),
         builder.module_builder.labeled(
             "__skip",
             builder.module_builder.loop(
                 builder.sequence(
-                    builder.let("__e2", _next(builder, pv)),
+                    builder.let("__e2", _next(builder, parser)),
                     builder.match_of(
                         builder.use("__e2"),
                         "__x",
@@ -1735,8 +1837,8 @@ def _gen_skip(builder, top):
         "gen_skip",
         body(
             builder,
-            *_args(builder, "gen_skip", [("codec", _codec_spec(builder)), ("p", None), ("ev", None)]),
-            _ret_code(
+            *_arguments(builder, "gen_skip", [("codec", _codec_specification(builder)), ("p", None), ("ev", None)]),
+            _return_code(
                 builder,
                 staged_in(
                     builder,
@@ -1759,20 +1861,20 @@ def _gen_skip(builder, top):
         "gen_expect_end",
         body(
             builder,
-            *_args(builder, "gen_expect_end", [("codec", _codec_spec(builder)), ("p", None)]),
-            _ret_code(
+            *_arguments(builder, "gen_expect_end", [("codec", _codec_specification(builder)), ("p", None)]),
+            _return_code(
                 builder,
                 staged_in(
                     builder,
                     builder.match_of(
-                        _next(builder, pv),
+                        _next(builder, parser),
                         "__x",
                         _throw(builder, "trailing", "data after the document"),
                         entry("end", builder.sequence()),
                         entry(
                             "error",
                             builder.if_else(
-                                builder.equal(builder.use("__x"), n(4)),
+                                builder.equal(builder.use("__x"), int_literal(4)),
                                 _throw(builder, "trailing", "data after the document"),
                                 _bad_json(builder, builder.use("__x")),
                             ),
@@ -1787,11 +1889,11 @@ def _gen_skip(builder, top):
 # --- what the layers share (builder helpers: each layer module calls them over its own names) ---
 
 
-def op_args(builder, layer, name, graph_t):
+def operator_arguments(builder, layer, name, graph_type):
     """Host statements binding a layer's constant op `name`'s arguments: `codec` (the core's, bound as `mj` in the
-    layer), `g` (the layer's graph, of the host type `graph_t`), then the op's own (model pieces as constants, the
+    layer), `g` (the layer's graph, of the host type `graph_type`), then the op's own (model pieces as constants, the
     rest as code values)."""
-    specs = CONST_OPS[name]
+    specs = CONSTANT_OPERATORS[name]
     label = layer + "." + name
     out = tuple_elements(
         builder, label + ": the argument has another shape", argument(builder, "argument"), "__t", 2 + len(specs)
@@ -1804,39 +1906,45 @@ def op_args(builder, layer, name, graph_t):
         "codec",
     )
     out += const_argument(
-        builder, label, builder.call_method(builder.use("__t"), "get", builder.int_of(1)), ("obj", graph_t), "g"
+        builder, label, builder.call_method(builder.use("__t"), "get", builder.int_of(1)), ("obj", graph_type), "g"
     )
-    for i, arg in enumerate(specs):
-        cv = builder.call_method(builder.use("__t"), "get", builder.int_of(2 + i))
-        if arg in OP_PIECES:
-            out += const_argument(builder, label, cv, ("obj", builder.lower(_tm(builder, OP_PIECES[arg], "type"))), arg)
+    for i, argument_name in enumerate(specs):
+        code_value = builder.call_method(builder.use("__t"), "get", builder.int_of(2 + i))
+        if argument_name in OPERATOR_PIECES:
+            out += const_argument(
+                builder,
+                label,
+                code_value,
+                ("obj", builder.lower(_themodel(builder, OPERATOR_PIECES[argument_name], "type"))),
+                argument_name,
+            )
         else:
-            out.append(builder.let(arg, cv))
+            out.append(builder.let(argument_name, code_value))
     return out
 
 
-def const_ops(builder, top, layer, graph_t, bodies):
-    """A layer's constant ops in its set `d`: declared together, then each implemented over `op_args` and its body
-    in `bodies` (by name)."""
-    for name in CONST_OPS:
+def constant_operators(builder, top, layer, graph_type, bodies):
+    """A layer's constant ops in its set `d`: declared together, then each implemented over `operator_arguments` and its
+    body in `bodies` (by name)."""
+    for name in CONSTANT_OPERATORS:
         top.append(
             builder.let(
                 name + "_b", builder.call_method(builder.use("d"), "const_func", builder.string(layer + "." + name))
             )
         )
-    for name in CONST_OPS:
-        cf_impl(builder, top, name, body(builder, *op_args(builder, layer, name, graph_t), bodies[name]))
+    for name in CONSTANT_OPERATORS:
+        cf_impl(builder, top, name, body(builder, *operator_arguments(builder, layer, name, graph_type), bodies[name]))
 
 
-def ops_record(builder, top, runtime):
-    """The layer's ops record `ops`, the functions model-json.atz's constant functions take by name: its run-time
-    ops (`runtime(name)`, a module binding) and its constant ops."""
-    ops = [entry(name, runtime(name)) for name in RUNTIME_OPS]
-    ops += [entry(name, builder.field(builder.use(name + "_b"), "func")) for name in CONST_OPS]
-    top.append(builder.let("ops", builder.record(*ops)))
+def operators_record(builder, top, dynamic_operator):
+    """The layer's ops record `ops`, the functions model-json.atz's constant functions take by name: its dynamic
+    ops (`dynamic_operator(name)`, a module binding) and its constant ops."""
+    operators = [entry(name, dynamic_operator(name)) for name in DYNAMIC_OPERATORS]
+    operators += [entry(name, builder.field(builder.use(name + "_b"), "func")) for name in CONSTANT_OPERATORS]
+    top.append(builder.let("ops", builder.record(*operators)))
 
 
-def ops_lowered(builder, depth):
+def operators_lowered(builder, depth):
     """The layer's ops record lowered `depth` stages into code: a record of each op lowered on its own (a js
     declaration is a lowering wrapper, callable only once lowered itself; a lowered record would hold wrappers)."""
 
@@ -1846,18 +1954,21 @@ def ops_lowered(builder, depth):
             expr = builder.lower(expr)
         return expr
 
-    return builder.record(*[entry(name, lowered(name)) for name in RUNTIME_OPS + list(CONST_OPS)])
+    return builder.record(*[entry(name, lowered(name)) for name in DYNAMIC_OPERATORS + list(CONSTANT_OPERATORS)])
 
 
-def gen_body(builder, name, *params):
+def generated_body(builder, name, *parameters):
     """A generated function's body (in a layer's `build`, the codec bound as `c` and the handle as `h`): this
-    module's constant function `name` over the codec, the layer's ops, the handle and `params` (the code is made
+    module's constant function `name` over the codec, the layer's ops, the handle and `parameters` (the code is made
     when the body compiles)."""
     return builder.stage(
         builder.call(
             builder.lower(builder.lower(builder.field(builder.use("mj"), name))),
             builder.tuple(
-                builder.lower(builder.use("c")), ops_lowered(builder, 2), builder.lower(builder.use("h")), *params
+                builder.lower(builder.use("c")),
+                operators_lowered(builder, 2),
+                builder.lower(builder.use("h")),
+                *parameters,
             ),
         )
     )
@@ -1885,7 +1996,7 @@ def layer_write_read(builder, top, layer):
                     "__t",
                     3,
                 ),
-                _ret_code(
+                _return_code(
                     builder,
                     staged_in(
                         builder,
@@ -1893,7 +2004,7 @@ def layer_write_read(builder, top, layer):
                             _up(builder, builder.field(builder.use("mj"), name)),
                             builder.tuple(
                                 graft(builder, builder.call_method(builder.use("__t"), "get", builder.int_of(0))),
-                                ops_lowered(builder, SNIPPET),
+                                operators_lowered(builder, SNIPPET),
                                 graft(builder, builder.call_method(builder.use("__t"), "get", builder.int_of(1))),
                                 graft(builder, builder.call_method(builder.use("__t"), "get", builder.int_of(2))),
                             ),
@@ -1910,7 +2021,7 @@ def layer_write_read(builder, top, layer):
 def _options(builder, top):
     """The options record type and `options`/`defaults`."""
     fields = [
-        entry(name, builder.module_builder.types_bool() if spec == "bool" else _str(builder))
+        entry(name, builder.module_builder.types_bool() if spec == "bool" else _string_type(builder))
         for name, spec in OPTION_FIELDS
     ]
     top.append(
@@ -1919,23 +2030,23 @@ def _options(builder, top):
     top.append(builder.call_method(builder.use("options_r"), "impl", builder.record(*fields)))
     top.append(builder.let("options_t", builder.field(builder.use("options_r"), "type")))
 
-    def one_of(name, a_, b_):
+    def one_of(name, first, second):
         return builder.if_only(
             builder.not_(
                 builder.if_else(
-                    builder.equal(builder.field(builder.use("arg"), name), builder.string(a_)),
+                    builder.equal(builder.field(builder.use("arg"), name), builder.string(first)),
                     builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()),
-                    builder.equal(builder.field(builder.use("arg"), name), builder.string(b_)),
+                    builder.equal(builder.field(builder.use("arg"), name), builder.string(second)),
                 )
             ),
             _panic(
                 builder,
-                builder.string("the " + name + " option is " + a_ + " or " + b_ + ", not "),
+                builder.string("the " + name + " option is " + first + " or " + second + ", not "),
                 builder.field(builder.use("arg"), name),
             ),
         )
 
-    _func(
+    _function(
         builder,
         top,
         "options",
@@ -1954,7 +2065,7 @@ def _options(builder, top):
             ),
         ),
     )
-    _func(
+    _function(
         builder,
         top,
         "defaults",
@@ -1987,25 +2098,25 @@ def _options(builder, top):
 
 def codec_fields(builder):
     """The codec's fields: (name, type)."""
-    value_map_t = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_value())
-    type_map_t = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+    value_map_type = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_value())
+    type_map_type = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
     return [
-        ("model", _tm(builder, "model", "type")),
+        ("model", _themodel(builder, "model", "type")),
         ("options", builder.use("options_t")),
         ("target", builder.module_builder.builtin("types", "object")),
-        ("types", type_map_t),
-        ("partials", type_map_t),
-        ("writers", value_map_t),
-        ("readers", value_map_t),
+        ("types", type_map_type),
+        ("partials", type_map_type),
+        ("writers", value_map_type),
+        ("readers", value_map_type),
         *[(name, builder.module_builder.eval_type()) for name in CODEC_TYPES],
     ]
 
 
-def _codec_obj(builder, top):
+def _codec_object(builder, top):
     top.append(builder.let("codec", builder.define_object(builder.use("d"), "model-json codec")))
     top.append(
         builder.object_implementation(
-            builder.use("codec"), builder.record(*[entry(n, t_) for n, t_ in codec_fields(builder)])
+            builder.use("codec"), builder.record(*[entry(name, type_) for name, type_ in codec_fields(builder)])
         )
     )
     _getters(
@@ -2013,7 +2124,7 @@ def _codec_obj(builder, top):
         top,
         "codec",
         [
-            ("model", _tm(builder, "model", "type")),
+            ("model", _themodel(builder, "model", "type")),
             ("options", builder.use("options_t")),
             ("target", builder.module_builder.builtin("types", "object")),
         ]
@@ -2028,13 +2139,21 @@ def _codec_obj(builder, top):
             _panic(builder, builder.string(what + " is not of this codec's model")),
         )
 
-    for name, map_name, ret in [
+    for name, map_name, return_type in [
         ("writer", "writers", builder.module_builder.eval_value()),
         ("reader", "readers", builder.module_builder.eval_value()),
         ("type", "types", builder.module_builder.eval_type()),
         ("partial", "partials", builder.module_builder.eval_type()),
     ]:
-        _method(builder, top, "codec", name, _tm(builder, "handle", "type"), ret, lookup_in(map_name, "the type"))
+        _method(
+            builder,
+            top,
+            "codec",
+            name,
+            _themodel(builder, "handle", "type"),
+            return_type,
+            lookup_in(map_name, "the type"),
+        )
 
 
 def _write_read(builder, top):
@@ -2045,20 +2164,24 @@ def _write_read(builder, top):
         "write",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "model_json.write",
-                [("codec", _codec_spec(builder)), ("h", _tm_spec(builder, "handle")), ("v", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
+                    ("v", None),
+                ],
             ),
             _callee(builder, "fn", builder.call_method(builder.use("codec"), "writer", builder.use("h"))),
-            _ret_code(
+            _return_code(
                 builder,
                 staged_in(
                     builder,
                     builder.module_builder.labeled(
                         "__w",
                         builder.sequence(
-                            builder.let("__wr", _op(builder, "writer_new")),
+                            builder.let("__wr", _operator(builder, "writer_new")),
                             builder.call(
                                 graft(builder, builder.use("fn")),
                                 builder.tuple(builder.use("__wr"), graft(builder, builder.use("v"))),
@@ -2078,20 +2201,24 @@ def _write_read(builder, top):
         "read",
         body(
             builder,
-            *_args(
+            *_arguments(
                 builder,
                 "model_json.read",
-                [("codec", _codec_spec(builder)), ("h", _tm_spec(builder, "handle")), ("text", None)],
+                [
+                    ("codec", _codec_specification(builder)),
+                    ("h", _themodel_specification(builder, "handle")),
+                    ("text", None),
+                ],
             ),
             _callee(builder, "fn", builder.call_method(builder.use("codec"), "reader", builder.use("h"))),
-            _ret_code(
+            _return_code(
                 builder,
                 staged_in(
                     builder,
                     builder.module_builder.labeled(
                         "__r",
                         builder.sequence(
-                            builder.let("__p", _op(builder, "parser_of", graft(builder, builder.use("text")))),
+                            builder.let("__p", _operator(builder, "parser_of", graft(builder, builder.use("text")))),
                             builder.let("__ev", _next(builder, builder.use("__p"))),
                             builder.let(
                                 "__v",
@@ -2100,7 +2227,7 @@ def _write_read(builder, top):
                                     builder.tuple(builder.use("__p"), builder.use("__ev")),
                                 ),
                             ),
-                            _gen(builder, "gen_expect_end", builder.use("__p")),
+                            _constant_call(builder, "gen_expect_end", builder.use("__p")),
                             builder.module_builder.return_to("__r", builder.use("__v")),
                         ),
                     ),
@@ -2116,19 +2243,19 @@ def module(builder):
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     _options(builder, top)
-    _codec_obj(builder, top)
-    _cf_decl(builder, top)
-    _gen_write(builder, top)
-    _gen_write_variant(builder, top)
-    _gen_write_ref(builder, top)
-    _gen_read(builder, top)
-    _gen_read_key(builder, top)
-    _gen_assemble(builder, top)
+    _codec_object(builder, top)
+    _declare_constant_functions(builder, top)
+    _generate_write(builder, top)
+    _generate_write_variant(builder, top)
+    _generate_write_ref(builder, top)
+    _generate_read(builder, top)
+    _generate_read_key(builder, top)
+    _generate_assemble(builder, top)
     _variant_chain(builder, top, "gen_read_tag", False)
     _variant_chain(builder, top, "gen_read_tagged", True)
-    _gen_read_variant(builder, top)
-    _gen_read_ref(builder, top)
-    _gen_skip(builder, top)
+    _generate_read_variant(builder, top)
+    _generate_read_ref(builder, top)
+    _generate_skip(builder, top)
     _write_read(builder, top)
     top.append(builder.finish(builder.use("d")))
     top.append(

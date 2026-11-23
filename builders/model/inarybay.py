@@ -146,7 +146,7 @@ def module(builder):
     inarybay_plan.plan_record(builder, library, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     names = inarybay_graph.FUNCTIONS + inarybay_nodes.FUNCTIONS + inarybay_plan.FUNCTIONS
-    assert len(names) == len(set(names)), [n for n in names if names.count(n) > 1]
+    assert len(names) == len(set(names)), [duplicate for duplicate in names if names.count(duplicate) > 1]
     for name in names:
         library.declare(top, name)
     inarybay_graph.functions(builder, library, top)

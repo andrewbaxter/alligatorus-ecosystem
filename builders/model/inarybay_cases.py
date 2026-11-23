@@ -8,188 +8,192 @@ LITTLE = "little"
 def _one_field(value):
     """A case whose root object `T1` has the one field `f`, the port `value(m, scope, serial)` makes."""
 
-    def build(m):
-        scope = m.scope("root")
+    def build(mirror):
+        scope = mirror.scope("root")
         serial = scope.serial()
-        obj = scope.object("obj", "T1")
-        scope.rust_root(obj.output())
-        m.connect(value(m, scope, serial), obj.field("f"))
+        object_node = scope.object("obj", "T1")
+        scope.rust_root(object_node.output())
+        mirror.connect(value(mirror, scope, serial), object_node.field("f"))
 
     return build
 
 
-def _int_of(m, scope, serial, nbytes, endian, signed):
-    f = scope.int("f_val", endian, signed)
-    m.connect(serial.fixed_range("range0", nbytes).port(), f.input())
-    return f.output()
+def _int_of(mirror, scope, serial, byte_count, endian, signed):
+    field_f = scope.int("f_val", endian, signed)
+    mirror.connect(serial.fixed_range("range0", byte_count).port(), field_f.input())
+    return field_f.output()
 
 
-fixed_bytes = _one_field(lambda m, scope, serial: serial.fixed_range("range0", 4).port())
+fixed_bytes = _one_field(lambda mirror, scope, serial: serial.fixed_range("range0", 4).port())
 
 
-def _int_case(nbytes, endian, signed):
-    return _one_field(lambda m, scope, serial: _int_of(m, scope, serial, nbytes, endian, signed))
+def _int_case(byte_count, endian, signed):
+    return _one_field(lambda mirror, scope, serial: _int_of(mirror, scope, serial, byte_count, endian, signed))
 
 
-def bitfield_single(m):
-    scope = m.scope("root")
+def bitfield_single(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
     bitfield = serial.fixed_range("range0", 1)
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    f = scope.int("f_val", LITTLE, False)
-    m.connect(bitfield.sub(0, 3), f.input())
-    m.connect(f.output(), obj.field("f"))
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
+    field_f = scope.int("f_val", LITTLE, False)
+    mirror.connect(bitfield.sub(0, 3), field_f.input())
+    mirror.connect(field_f.output(), object_node.field("f"))
 
 
-def bitfield_multiple(m):
-    scope = m.scope("root")
+def bitfield_multiple(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
     bitfield = serial.fixed_range("range0", 1)
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    f = scope.int("f_val", LITTLE, False)
-    m.connect(bitfield.sub(0, 3), f.input())
-    m.connect(f.output(), obj.field("f"))
-    g = scope.int("g_val", LITTLE, False)
-    m.connect(bitfield.sub(0, 5), g.input())
-    m.connect(g.output(), obj.field("g"))
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
+    field_f = scope.int("f_val", LITTLE, False)
+    mirror.connect(bitfield.sub(0, 3), field_f.input())
+    mirror.connect(field_f.output(), object_node.field("f"))
+    field_g = scope.int("g_val", LITTLE, False)
+    mirror.connect(bitfield.sub(0, 5), field_g.input())
+    mirror.connect(field_g.output(), object_node.field("g"))
 
 
-def const_int(m):
-    scope = m.scope("root")
+def const_int(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
     magic = scope.int("range0_int", LITTLE, True)
-    m.connect(serial.fixed_range("range0", 4).port(), magic.input())
+    mirror.connect(serial.fixed_range("range0", 4).port(), magic.input())
     scope.const_("range0_magic", magic.output(), 33)
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
 
 
 bool_ = _one_field(
-    lambda m, scope, serial: scope.bool("f_val_bool", _int_of(m, scope, serial, 1, LITTLE, False)).output()
+    lambda mirror, scope, serial: scope.bool("f_val_bool", _int_of(mirror, scope, serial, 1, LITTLE, False)).output()
 )
 float_ = _one_field(
-    lambda m, scope, serial: scope.float("f_val", serial.fixed_range("range0", 8).port(), LITTLE).output()
+    lambda mirror, scope, serial: scope.float("f_val", serial.fixed_range("range0", 8).port(), LITTLE).output()
 )
 
 
 def _align_case(shift):
-    def build(m):
-        scope = m.scope("root")
+    def build(mirror):
+        scope = mirror.scope("root")
         serial = scope.serial()
-        obj = scope.object("obj", "T1")
-        scope.rust_root(obj.output())
-        f = scope.int("f_val", LITTLE, False)
-        m.connect(serial.fixed_range("range0", 1).port(), f.input())
-        m.connect(f.output(), obj.field("f"))
+        object_node = scope.object("obj", "T1")
+        scope.rust_root(object_node.output())
+        field_f = scope.int("f_val", LITTLE, False)
+        mirror.connect(serial.fixed_range("range0", 1).port(), field_f.input())
+        mirror.connect(field_f.output(), object_node.field("f"))
         serial.align("align", shift, 4)
-        g = scope.int("g_val", LITTLE, False)
-        m.connect(serial.fixed_range("range1", 1).port(), g.input())
-        m.connect(g.output(), obj.field("g"))
+        field_g = scope.int("g_val", LITTLE, False)
+        mirror.connect(serial.fixed_range("range1", 1).port(), field_g.input())
+        mirror.connect(field_g.output(), object_node.field("g"))
 
     return build
 
 
-def delimited_bytes(m):
-    scope = m.scope("root")
+def delimited_bytes(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    m.connect(serial.delimited_bytes("g_val", b"\n\n").output(), obj.field("g"))
-    m.connect(serial.fixed_range("range0", 4).port(), obj.field("f"))
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
+    mirror.connect(serial.delimited_bytes("g_val", b"\n\n").output(), object_node.field("g"))
+    mirror.connect(serial.fixed_range("range0", 4).port(), object_node.field("f"))
 
 
-def _dynamic_bytes(shared_len):
+def _dynamic_bytes(shared_length):
     """Bytes counted by a one-byte length; `shared_len`: the length is a field of the object too."""
 
-    def build(m):
-        scope = m.scope("root")
+    def build(mirror):
+        scope = mirror.scope("root")
         serial = scope.serial()
-        ln = scope.int("f_len", LITTLE, False)
-        m.connect(serial.fixed_range("range0", 1).port(), ln.input())
-        obj = scope.object("obj", "T1")
-        scope.rust_root(obj.output())
-        f = serial.dynamic_bytes("f_val")
-        m.connect(ln.output(), f.len())
-        if shared_len:
-            m.connect(ln.output(), obj.field("len"))
-        m.connect(f.output(), obj.field("f"))
+        length = scope.int("f_len", LITTLE, False)
+        mirror.connect(serial.fixed_range("range0", 1).port(), length.input())
+        object_node = scope.object("obj", "T1")
+        scope.rust_root(object_node.output())
+        field_f = serial.dynamic_bytes("f_val")
+        mirror.connect(length.output(), field_f.len())
+        if shared_length:
+            mirror.connect(length.output(), object_node.field("len"))
+        mirror.connect(field_f.output(), object_node.field("f"))
 
     return build
 
 
-def remaining_bytes(m):
-    scope = m.scope("root")
+def remaining_bytes(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    m.connect(serial.fixed_range("range0", 4).port(), obj.field("f"))
-    m.connect(serial.remaining_bytes("g_val").output(), obj.field("g"))
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
+    mirror.connect(serial.fixed_range("range0", 4).port(), object_node.field("f"))
+    mirror.connect(serial.remaining_bytes("g_val").output(), object_node.field("g"))
 
 
-def dynamic_array(m):
-    scope = m.scope("root")
+def dynamic_array(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    ln = scope.int("thrusters_len", LITTLE, False)
-    m.connect(serial.fixed_range("range0", 1).port(), ln.input())
-    arr, arr_scope = serial.dynamic_array("thrusters_val")
-    m.connect(ln.output(), arr.len())
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
+    length = scope.int("thrusters_len", LITTLE, False)
+    mirror.connect(serial.fixed_range("range0", 1).port(), length.input())
+    array, arr_scope = serial.dynamic_array("thrusters_val")
+    mirror.connect(length.output(), array.len())
     arr_serial = arr_scope.serial()
     arr_obj = arr_scope.object("thrusters_obj", "Thrusters")
     arr_scope.rust_root(arr_obj.output())
-    f = arr_scope.int("f_val", LITTLE, True)
-    m.connect(arr_serial.fixed_range("range1", 1).port(), f.input())
-    m.connect(f.output(), arr_obj.field("f"))
-    m.connect(arr.output(), obj.field("thrusters"))
+    field_f = arr_scope.int("f_val", LITTLE, True)
+    mirror.connect(arr_serial.fixed_range("range1", 1).port(), field_f.input())
+    mirror.connect(field_f.output(), arr_obj.field("f"))
+    mirror.connect(array.output(), object_node.field("thrusters"))
 
 
 def _enum_case(kind):
-    def build(m):
-        scope = m.scope("root")
+    def build(mirror):
+        scope = mirror.scope("root")
         serial = scope.serial()
         tag = scope.int("august_tag", LITTLE, False)
-        m.connect(serial.fixed_range("range0", 1).port(), tag.input())
+        mirror.connect(serial.fixed_range("range0", 1).port(), tag.input())
         external = serial.fixed_range("shared0", 1) if kind == "external" else None
         enum_ = serial.enum_("august_val", "August")
-        m.connect(tag.output(), enum_.tag())
+        mirror.connect(tag.output(), enum_.tag())
         november = enum_.variant("var_nov", "November", 0)
-        obj = november.object("nov_obj", "November")
-        f = november.int("f_val1" if kind == "external" else "f_val", LITTLE, True)
-        m.connect(
-            external.port() if kind == "external" else november.serial().fixed_range("range1", 1).port(), f.input()
+        object_node = november.object("nov_obj", "November")
+        field_f = november.int("f_val1" if kind == "external" else "f_val", LITTLE, True)
+        mirror.connect(
+            external.port() if kind == "external" else november.serial().fixed_range("range1", 1).port(),
+            field_f.input(),
         )
-        m.connect(f.output(), obj.field("f"))
-        november.rust_root(obj.output())
+        mirror.connect(field_f.output(), object_node.field("f"))
+        november.rust_root(object_node.output())
         if kind == "default":
-            december, dtag = enum_.default("var_dec", "December")
-            obj = december.object("dec_obj", "December")
-            m.connect(dtag.output(), obj.field("what"))
-            december.rust_root(obj.output())
+            december, default_tag = enum_.default("var_dec", "December")
+            object_node = december.object("dec_obj", "December")
+            mirror.connect(default_tag.output(), object_node.field("what"))
+            december.rust_root(object_node.output())
         else:
             december = enum_.variant("var_dec", "December", 1)
-            obj = december.object("dec_obj", "December")
-            f = december.int("f_val2" if kind == "external" else "f_val", LITTLE, True)
-            m.connect(
-                external.port() if kind == "external" else december.serial().fixed_range("range1", 1).port(), f.input()
+            object_node = december.object("dec_obj", "December")
+            field_f = december.int("f_val2" if kind == "external" else "f_val", LITTLE, True)
+            mirror.connect(
+                external.port() if kind == "external" else december.serial().fixed_range("range1", 1).port(),
+                field_f.input(),
             )
-            m.connect(f.output(), obj.field("f"))
-            december.rust_root(obj.output())
-        obj = scope.object("obj", "T1")
-        scope.rust_root(obj.output())
-        m.connect(enum_.output(), obj.field("august"))
+            mirror.connect(field_f.output(), object_node.field("f"))
+            december.rust_root(object_node.output())
+        object_node = scope.object("obj", "T1")
+        scope.rust_root(object_node.output())
+        mirror.connect(enum_.output(), object_node.field("august"))
 
     return build
 
 
-def string(m):
-    scope = m.scope("root")
+def string(mirror):
+    scope = mirror.scope("root")
     serial = scope.serial()
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    m.connect(scope.string_utf8("g_str", serial.remaining_bytes("g_val").output()).output(), obj.field("g"))
+    object_node = scope.object("obj", "T1")
+    scope.rust_root(object_node.output())
+    mirror.connect(
+        scope.string_utf8("g_str", serial.remaining_bytes("g_val").output()).output(), object_node.field("g")
+    )
 
 
 CASES = {
