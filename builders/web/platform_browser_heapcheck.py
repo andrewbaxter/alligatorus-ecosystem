@@ -1,15 +1,24 @@
 """platform-browser-heapcheck.atz: the test platform layer of a browser app (registry.py `PLATFORMS_TEST`, the
-platform of every wasm32-unknown-unknown app but the production ones): platform-browser.atz with a heap balance
-check (its `heapcheck` variant). The app's module links crt-browser-heapcheck.atz, which counts the app's live heap
-blocks and exports `heap_live()` to the host, and its IR is optimized with the heap functions unknown to the
-optimizer, so every allocation the code makes is a call the count sees. A test reads `heap_live()` at an end point of
-its own (the app back at rest with nothing left to own: zero).
+platform of every wasm32-unknown-unknown app but the production ones): platform-browser.atz's layer
+(platform_browser.layer) linking crt-browser-heapcheck.atz, which counts the app's live heap blocks and exports
+`heap_live()` to the host, the app's IR compiled through `opt` (platform/heapcheck.py `OPT_ARGS`: the heap functions
+unknown to the optimizer, as platform-linux-heapcheck.atz has it: knowing them, it deletes an allocation nothing
+reads, and the leak with it; so every allocation the code makes is a call the count sees) and `llc` under the
+module's ABI. A test reads `heap_live()` at an end point of its own (the app back at rest with nothing left to own:
+zero).
 
 What it does not check: the host holds the instance, so the count is read only where a test reads it; an app that
 never reaches a point of rest (an animation running for ever) has no end point."""
 
-from . import platform_browser
+from ..platform import heapcheck
+from . import crt_browser_heapcheck, platform_browser
+
+# The app's IR compiled by `opt` and `llc` (platform_browser.LINK's `{app}`).
+APP_HEAPCHECK = (
+    "opt " + " ".join(heapcheck.OPT_ARGS) + " app.ll -o app.bc\n"
+    f"llc -O2 -filetype=obj -target-abi={platform_browser.MV_ABI} app.bc -o app.o"
+)
 
 
 def module(e, triple):
-    return platform_browser.module(e, triple, True)
+    return platform_browser.layer(e, triple, crt_browser_heapcheck.FILE, APP_HEAPCHECK)

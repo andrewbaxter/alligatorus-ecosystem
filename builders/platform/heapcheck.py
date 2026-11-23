@@ -1,6 +1,8 @@
 """What the heap checking test platform layers (platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz) build the
 same way: the counting heap functions, the exit handler's verdict and the layer's module over driver.py. Each layer
 decides where the real heap functions are, how its count is kept, and what its C runtime keeps for the process life.
+The browser's check (web/crt_browser_heapcheck.py, web/platform_browser_heapcheck.py) shares the counting functions
+(`counting_fns`) and the optimizer's arguments (`OPT_ARGS`) alone: its count is read by the host, not at an exit.
 
 The count is `heap_live`, the process's live heap blocks: +1 for a non-null result of `malloc` or `calloc`, and of
 `realloc(NULL, n)`; -1 for `free(p)` of a non-null `p`, and for `realloc(p, 0)` of a non-null `p` returning NULL (the
@@ -27,6 +29,8 @@ from . import driver
 LEAK_STATUS = 86
 # The heap functions counted, and that the optimizer does not know as library functions.
 HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
+# `opt`'s arguments: the IR optimized with the heap functions disabled as library functions (the module's doc).
+OPT_ARGS = ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FNS]]
 # The C functions the exit handler reports through.
 EXTERNS = [
     Extern("dprintf", ["i32", "pu8"], "i32", True),
@@ -42,6 +46,43 @@ def _heap_sigs(real):
         Extern(real("calloc"), ["usize", "usize"], "pv", False),
         Extern(real("realloc"), ["pv", "usize"], "pv", False),
         Extern(real("free"), ["pv"], "void", False),
+    ]
+
+
+def counting_fns(e, k, real, count, ret):
+    """The counting heap functions' (name, parameter names, statements): each forwards to the real one (the
+    module-level callable `real(name)`, called through the kit `k`) and keeps the count (the module's doc):
+    `count(delta)` is the statement changing it by the int `delta`, `ret(value)` the statement returning `value`."""
+    v = e.v
+
+    def call(name, *args):
+        return k.call(real(name), *args)
+
+    return [
+        (
+            "malloc",
+            ["n"],
+            [e.let("r", call("malloc", v("n"))), k.if_(k.not_(k.is_null(v("r"))), count(1)), ret(v("r"))],
+        ),
+        (
+            "calloc",
+            ["n", "size"],
+            [e.let("r", call("calloc", v("n"), v("size"))), k.if_(k.not_(k.is_null(v("r"))), count(1)), ret(v("r"))],
+        ),
+        (
+            "realloc",
+            ["q", "n"],
+            [
+                e.let("r", call("realloc", v("q"), v("n"))),
+                k.if_else(
+                    k.is_null(v("q")),
+                    k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                    k.if_(k.and_(k.is_null(v("r")), k.eq(v("n"), e.n(0))), count(-1)),
+                ),
+                ret(v("r")),
+            ],
+        ),
+        ("free", ["q"], [k.if_(k.not_(k.is_null(v("q"))), count(-1)), call("free", v("q"))]),
     ]
 
 
@@ -119,53 +160,17 @@ class HeapCheck:
         )
 
     def counting(self, prefix, count):
-        """The counting heap functions, exported as `prefix + name`, each forwarding to the real one; `count(delta)`
-        is the statement (at depth 2) changing the count by the int `delta`."""
+        """The counting heap functions (`counting_fns`), exported as `prefix + name`; `count(delta)` is the statement
+        (at depth 2) changing the count by the int `delta`."""
         e = self.e
-        k = self.k
-        v = e.v
-
-        def real(name, *args):
-            return k.call(self.real(name), *args)
-
-        bodies = [
-            (
-                "malloc",
-                ["n"],
-                e.seq(e.let("r", real("malloc", v("n"))), k.if_(k.not_(k.is_null(v("r"))), count(1)), e.ret(v("r"))),
-            ),
-            (
-                "calloc",
-                ["n", "size"],
-                e.seq(
-                    e.let("r", real("calloc", v("n"), v("size"))),
-                    k.if_(k.not_(k.is_null(v("r"))), count(1)),
-                    e.ret(v("r")),
-                ),
-            ),
-            (
-                "realloc",
-                ["q", "n"],
-                e.seq(
-                    e.let("r", real("realloc", v("q"), v("n"))),
-                    k.if_else(
-                        k.is_null(v("q")),
-                        k.if_(k.not_(k.is_null(v("r"))), count(1)),
-                        k.if_(k.and_(k.is_null(v("r")), k.eq(v("n"), e.n(0))), count(-1)),
-                    ),
-                    e.ret(v("r")),
-                ),
-            ),
-            ("free", ["q"], e.seq(k.if_(k.not_(k.is_null(v("q"))), count(-1)), real("free", v("q")))),
-        ]
-        for name, params, body in bodies:
-            self.export(prefix + name, params, self.real(name) + "_fn_t", body)
+        for name, params, stmts in counting_fns(e, self.k, self.real, count, e.ret):
+            self.export(prefix + name, params, self.real(name) + "_fn_t", e.seq(*stmts))
 
     def module(self, triple, data_layout, entry, llc_args, cc, cc_args, runtime_libs, executor):
         """The layer's module over driver.py: the IR through `opt` (the heap functions disabled as library
         functions) and `llc` (`llc_args` besides `-O2` and an object output), then linked by `cc`."""
         passes = [
-            ("opt", ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FNS]], "app.bc"),
+            ("opt", OPT_ARGS, "app.bc"),
             ("llc", ["-O2", *llc_args, "-filetype=obj"], "app.o"),
         ]
         return driver.module(

@@ -778,8 +778,8 @@ BROWSER = {
         ("stylus-recorder.atz", "stylus_recorder", ()),
     ],
     "web": [
-        ("crt-browser.atz", "crt_browser", (False,)),
-        ("crt-browser-heapcheck.atz", "crt_browser", (True,)),
+        ("crt-browser.atz", "crt_browser", ()),
+        ("crt-browser-heapcheck.atz", "crt_browser_heapcheck", ()),
         ("webidl-llvm.atz", "webidl_hooks", ()),
         ("webgl-uniforms.atz", "webgl_uniforms", ()),
         ("hello-web.atz", "hello_web", ()),
