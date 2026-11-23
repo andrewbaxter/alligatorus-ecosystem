@@ -194,6 +194,10 @@ PENDING_FNS = [
     ),
 ]
 
+# What `channel(T)` yields: the types (the owned sender and receiver handles and their borrows, the owned pending
+# receive, the received option) and the functions.
+CHAN_TYPES = ["sender", "sender_ref", "receiver", "receiver_ref", "pending", "received"]
+CHAN_FNS = ["new", "sender_of", "sender_clone", "send", "recv", "recv_ready", "recv_take"]
 # (export, the core's dependency): what the module yields straight from the core.
 CORE_EXPORTS = [("run", "ex_run"), ("stop", "ex_stop"), ("teardown", "ex_teardown"), ("now", "ex_now")]
 # (export, module-level binding): what the module yields besides `task` and the core's.
@@ -216,6 +220,7 @@ EXPORTS = [
     ("event_set", "ex_event_set"),
     ("tcp_new", "ex_tcp_new"),
     ("tcp_listen", "ex_tcp_listen"),
+    ("tcp_listen_flags", "ex_tcp_listen_flags"),
     ("pipe_new", "ex_pipe_new"),
     ("pipe_open", "ex_pipe_open"),
     ("buf_new", "ex_buf_new"),
@@ -1071,9 +1076,9 @@ def module(e):
     )
     k.dep(
         top,
-        "ex_tcp_listen",
-        ["sr", "host", "port", "backlog"],
-        ["stream_ref", "buf_ref", "t_u16", "t_i32"],
+        "ex_tcp_listen_flags",
+        ["sr", "host", "port", "backlog", "flags"],
+        ["stream_ref", "buf_ref", "t_u16", "t_i32", "t_u32"],
         "t_i32",
         let("hz", call("ex_text_z", v("host"))),
         k.if_(e.not_(call("ex_text_whole", v("hz"))), k.ret(k.num(kon("e_inval"), "t_i32"))),
@@ -1088,12 +1093,20 @@ def module(e):
             ),
         ),
         let("r", uv("uv_ip4_addr", _buf_data(k, v("hz")), k.numc(v("port"), "t_i32"), v("addr"))),
-        k.if_(k.eq(v("r"), e.n(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
+        k.if_(k.eq(v("r"), e.n(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), v("flags")))),
         k.if_(
             k.eq(v("r"), e.n(0)),
             k.set(v("r"), uv("uv_listen", v("h"), v("backlog"), k.fn_ptr("ex_on_connection"))),
         ),
         k.ret(v("r")),
+    )
+    k.dep(
+        top,
+        "ex_tcp_listen",
+        ["sr", "host", "port", "backlog"],
+        ["stream_ref", "buf_ref", "t_u16", "t_i32"],
+        "t_i32",
+        k.ret(call("ex_tcp_listen_flags", v("sr"), v("host"), v("port"), v("backlog"), k.num(0, "t_u32"))),
     )
     k.dep(
         top,
@@ -1811,9 +1824,517 @@ def module(e):
             )
         )
 
+    # --- channels: channel(T), and spawn_join(co) over one ---
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    # the raw drops the per-type owned handles call: a sender's, a pending receive's
+    k.dep(
+        top, "ex_sender_drop", ["ch"], ["t_pv"], "t_void", call("ex_chan_sender_release", k.cast(v("ch"), "t_p_chan"))
+    )
+    k.dep(top, "ex_recv_drop", ["r"], ["t_pv"], "t_void", call("ex_recv_free", k.cast(v("r"), "t_p_recv")))
+    label = "executor-uv: channel"
+    chan_pub_t = e.rec(
+        *[p(n, e.mb.eval_type()) for n in CHAN_TYPES], *[p(n, e.mb.eval_value()) for n in CHAN_FNS]
+    )
+    tm.fn_def(
+        e,
+        top,
+        "executor",
+        "c_channel",
+        e.rec(p("xx", tm.xx_t(e)), p("loc", loc_t(e)), p("elem", e.mb.eval_type())),
+        e.rec(p("pub", chan_pub_t), p("receiver_own", e.mb.eval_type())),
+    )
+    tm.fn_fails(e, "c_channel")
+    fail = tm.Fail(lambda msg: tm.fail_err(e, tm.loc(e), msg), lambda errs: tm.fail_errs(e, errs), True)
+
+    def hm(name):
+        """A module binding in the host body."""
+        return e.lower(e.v(name))
+
+    def m2(name):
+        """A module binding in a body staged from the host body."""
+        return tm.up(e, e.v(name), 2)
+
+    def lib2(lib, name):
+        return tm.up(e, e.fld(e.v(lib), name), 2)
+
+    def h1(name):
+        """A host local in a body staged from the host body."""
+        return e.lower(e.v(name))
+
+    def core2(f, *args):
+        return e.call(lib2("core", f), args[0] if len(args) == 1 else e.tup(*args))
+
+    def cast2(value, to):
+        return tm.conv(e, lib2("llvm", "ptr_cast"), value, to)
+
+    def pchan(ptr):
+        return cast2(ptr, lib2("core", "t_p_chan"))
+
+    def precv(ptr):
+        return cast2(ptr, lib2("core", "t_p_recv"))
+
+    def pv2(ptr):
+        return cast2(ptr, m2("t_pv"))
+
+    def raw2(ref):
+        return tm.sys_raw(e, ref, lib2("destructor", "raw_key"))
+
+    def null_pelem():
+        return tm.conv(e, lib2("llvm", "int_to_ptr"), e.mb.as_(e.n(0), m2("t_isize")), h1("pelem"))
+
+    def is_null2(ptr):
+        return e.eq(tm.conv(e, lib2("llvm", "ptr_to_int"), ptr, m2("t_isize")), e.n(0))
+
+    def place2(n):
+        """The element's place in the channel node `n`."""
+        return tm.ptr_at(e, cast2(core2("ex_chan_node_elem", n), h1("pelem")), e.n(0))
+
+    def take2(n):
+        return e.call(lib2("values", "elem_take"), place2(n))
+
+    def dep(suffix, params, param_types, ret, body_):
+        return tm.func_dep(
+            e,
+            e.lower(e.fld(e.v("llvm"), "h_func_dep")),
+            e.cat(e.v("cname"), e.s(suffix)),
+            params,
+            tm.fn_type_of(e, hm("llvm"), param_types, ret),
+            body_,
+        )
+
+    def mtype(bind, fn_mod, arg_):
+        """Host statements (in the failing body): `bind` the type the const function `fn_mod` yields for `arg_`."""
+        return [
+            e.let(bind + "_cv", tm.must_ok(e, tm.macro_result(e, fn_mod, arg_))),
+            *tm.const_type_arg(e, label, e.v(bind + "_cv"), bind, fail),
+        ]
+
+    def mtypes(bind, fn_mod, arg_, fields, values=()):
+        """Host statements: `bind_<field>` each type field and value field of the record `fn_mod` yields."""
+        return [
+            e.let(bind + "_cv", tm.must_ok(e, tm.macro_result(e, fn_mod, arg_))),
+            *tm.macro_fields(e, label, bind, fields, values, fail=fail),
+        ]
+
+    def macro_rec(bind, fields):
+        return mtype(bind, e.fld(e.v("llvm"), "record"), e.rec(*fields))
+
+    def owned_thread(bind, under, destroy):
+        """Host statements: `bind_type`, `bind_ref`, `bind_own` of the owned type over the host local `under`, declared
+        to move to other threads (destructor-sys's `h_type_thread`: a host call, so `destroy` is staged one below
+        this body)."""
+        return [
+            e.let(
+                bind + "_r",
+                e.call(
+                    e.lower(e.fld(e.v("destructor"), "h_type_thread")),
+                    e.rec(p("under", e.v(under)), p("destroy", destroy), p("send", e.b(True)), p("sync", e.b(False))),
+                ),
+            ),
+            *[e.let(bind + "_" + f, e.fld(e.v(bind + "_r"), f)) for f in ["type", "ref", "own"]],
+        ]
+
+    # rx_drop(ch): the receiver's drop: no more sends, the elements left dropped, the channel's count released
+    rx_drop_body = e.seq(
+        core2("ex_chan_receiver_close", pchan(e.v("ch"))),
+        e.mb.labeled(
+            "drain",
+            e.mb.loop(
+                e.seq(
+                    e.let("n", core2("ex_chan_pop", pchan(e.v("ch")))),
+                    e.if_only(is_null2(e.v("n")), e.mb.return_label("drain")),
+                    e.let("__x", take2(e.v("n"))),
+                    core2("ex_chan_node_free", e.v("n")),
+                )
+            ),
+        ),
+        core2("ex_chan_release", pchan(e.v("ch"))),
+    )
+
+    def handle_of(ch, own, field):
+        """A handle record (`{ch, <field>: null}`) adopted as `own`."""
+        return e.mb.as_(e.rec(p("ch", ch), p(field, null_pelem())), h1(own))
+
+    # recv_take(q): the first element (moved out of the receive's buffer, where the core copied it) as `some`, or
+    # `none` when the channel is closed and empty
+    take_body = e.seq(
+        e.let("b", core2("ex_recv_take", precv(e.fld(raw2(e.v("q")), "r")))),
+        e.ret(
+            e.if_else(
+                is_null2(e.v("b")),
+                e.call(h1("opt_none"), e.tup()),
+                e.call(
+                    h1("opt_some"),
+                    e.call(lib2("values", "elem_take"), tm.ptr_at(e, cast2(e.v("b"), h1("pelem")), e.n(0))),
+                ),
+            )
+        ),
+    )
+
+    tm.fn_impl(
+        e,
+        top,
+        "c_channel",
+        tm.body(
+            e,
+            e.let("elem", e.fld(e.v("arg"), "elem")),
+            # the element outlives the sending function and runs on the receiving thread
+            *[
+                tm.must_ok(
+                    e,
+                    e.call(
+                        e.lower(e.fld(e.v("values"), n + "_check")),
+                        e.rec(p("xx", tm.xx(e)), p("loc", tm.loc(e)), p("type", e.v("elem"))),
+                    ),
+                )
+                for n in ["detach", "send"]
+            ],
+            *vec.size_of(e, label, e.v("elem"), "elem_size", fail),
+            e.let("pelem", e.call(e.lower(e.fld(e.v("llvm"), "h_ptr")), e.v("elem"))),
+            e.let("cname", e.cat(e.s("chan_"), tm.ident_of(e, tm.ty_desc(e, e.v("elem"))))),
+            # the handles: a record of the channel pointer and a null pointer to the element type, which tells the
+            # channels of one element type from another's and the sender from the receiver (never read)
+            *macro_rec("tx_rec", [p("ch", m2("t_pv")), p("tx", h1("pelem"))]),
+            *macro_rec("rx_rec", [p("ch", m2("t_pv")), p("rx", h1("pelem"))]),
+            *macro_rec("pd_rec", [p("r", m2("t_pv")), p("rx", h1("pelem"))]),
+            *mtypes("opt", e.fld(e.v("option"), "type"), h1("elem"), ["type"], ["some", "none"]),
+            e.let("rx_drop", dep("_rx_drop", ["ch"], [hm("t_pv")], hm("t_void"), e.stage(rx_drop_body))),
+            # the owned handles: they move to other threads (nothing of a thread's own in them) but are not shared
+            *owned_thread("tx", "tx_rec", e.stage(e.call(m2("ex_sender_drop"), e.fld(e.v("self"), "ch")))),
+            *owned_thread("rx", "rx_rec", e.stage(e.call(h1("rx_drop"), e.fld(e.v("self"), "ch")))),
+            *owned_thread("pd", "pd_rec", e.stage(e.call(m2("ex_recv_drop"), e.fld(e.v("self"), "r")))),
+            e.let(
+                "new_dep",
+                dep(
+                    "_new",
+                    [],
+                    [],
+                    e.v("rx_type"),
+                    e.stage(
+                        e.seq(
+                            e.let("ch", core2("ex_chan_new", e.mb.as_(h1("elem_size"), m2("t_usize")))),
+                            e.ret(handle_of(pv2(e.v("ch")), "rx_own", "rx")),
+                        )
+                    ),
+                ),
+            ),
+            *[
+                e.let(
+                    name + "_dep",
+                    dep(
+                        "_" + name,
+                        ["r"],
+                        [e.v(from_ref)],
+                        e.v("tx_type"),
+                        e.stage(
+                            e.seq(
+                                e.let("ch", e.fld(raw2(e.v("r")), "ch")),
+                                core2("ex_chan_sender_add", pchan(e.v("ch"))),
+                                e.ret(handle_of(e.v("ch"), "tx_own", "tx")),
+                            )
+                        ),
+                    ),
+                )
+                for name, from_ref in [("sender_of", "rx_ref"), ("sender_clone", "tx_ref")]
+            ],
+            e.let(
+                "send_dep",
+                dep(
+                    "_send",
+                    ["s", "x"],
+                    [e.v("tx_ref"), e.v("elem")],
+                    hm("t_i32"),
+                    e.stage(
+                        e.seq(
+                            e.let("ch", pchan(e.fld(raw2(e.v("s")), "ch"))),
+                            e.let("n", core2("ex_chan_node_new", e.v("ch"))),
+                            e.call(lib2("values", "elem_put"), e.tup(place2(e.v("n")), e.v("x"))),
+                            e.let("st", core2("ex_chan_push", e.v("ch"), e.v("n"))),
+                            # refused (no receiver): the element is back with the caller's side, dropped here
+                            e.if_only(
+                                e.not_(e.eq(e.v("st"), e.n(0))),
+                                e.seq(e.let("__x", take2(e.v("n"))), core2("ex_chan_node_free", e.v("n"))),
+                            ),
+                            e.ret(e.v("st")),
+                        )
+                    ),
+                ),
+            ),
+            # recv(receiver): a lifetime function over a shared borrow of the receiver yielding the owned pending
+            # receive, which holds a loan on the receiver
+            *mtype("cin", e.fld(e.v("lifetimes"), "input"), e.rec(p("level", e.n(0)), p("type", h1("rx_ref")))),
+            e.let(
+                "recv_dep",
+                dep(
+                    "_recv",
+                    ["c"],
+                    [e.v("cin")],
+                    e.v("pd_type"),
+                    e.stage(
+                        e.seq(
+                            e.let("r", core2("ex_recv_new", pchan(e.fld(raw2(e.v("c")), "ch")))),
+                            e.ret(e.mb.as_(e.rec(p("r", pv2(e.v("r"))), p("rx", null_pelem())), h1("pd_own"))),
+                        )
+                    ),
+                ),
+            ),
+            e.let(
+                "recv_fn",
+                tm.cve_value(
+                    e,
+                    tm.must_ok(
+                        e,
+                        tm.macro_result(
+                            e,
+                            e.fld(e.v("lifetimes"), "call_of"),
+                            e.rec(p("dep", h1("recv_dep")), p("params", e.tup(h1("cin"))), p("ret", h1("pd_type"))),
+                        ),
+                    ),
+                ),
+            ),
+            e.let(
+                "ready_dep",
+                dep(
+                    "_recv_ready",
+                    ["q"],
+                    [e.v("pd_ref")],
+                    hm("t_i1"),
+                    e.stage(e.seq(e.ret(core2("ex_recv_ready", precv(e.fld(raw2(e.v("q")), "r")))))),
+                ),
+            ),
+            e.let(
+                "take_dep",
+                dep(
+                    "_recv_take",
+                    ["q"],
+                    [e.v("pd_ref")],
+                    e.v("opt_type"),
+                    e.stage(take_body),
+                ),
+            ),
+            e.ret(
+                e.rec(
+                    p(
+                        "pub",
+                        e.rec(
+                            p("sender", e.v("tx_type")),
+                            p("sender_ref", e.v("tx_ref")),
+                            p("receiver", e.v("rx_type")),
+                            p("receiver_ref", e.v("rx_ref")),
+                            p("pending", e.v("pd_type")),
+                            p("received", e.v("opt_type")),
+                            p("new", e.v("new_dep")),
+                            p("sender_of", e.v("sender_of_dep")),
+                            p("sender_clone", e.v("sender_clone_dep")),
+                            p("send", e.v("send_dep")),
+                            p("recv", e.v("recv_fn")),
+                            p("recv_ready", e.v("ready_dep")),
+                            p("recv_take", e.v("take_dep")),
+                        ),
+                    ),
+                    p("receiver_own", e.v("rx_own")),
+                )
+            ),
+        ),
+    )
+    tm.const_fn(
+        e,
+        top,
+        "channel_b",
+        "executor.channel",
+        tm.body(
+            e,
+            e.let("argv", e.fld(e.v("arg"), "argument")),
+            e.if_only(
+                e.not_(tm.cve_has(e, e.v("argv"))),
+                tm.ret_m(e, tm.err_cve(e, tm.loc(e), label + ": argument has no value")),
+            ),
+            *tm.const_type_arg(e, label, e.v("argv"), "elem"),
+            e.let(
+                "__c",
+                tm.unwrap_or(
+                    e,
+                    tm.hf_rec(e, "c_channel", p("xx", tm.xx(e)), p("loc", tm.loc(e)), p("elem", e.v("elem"))),
+                    tm.fail_ret(e),
+                ),
+            ),
+            tm.const_result(e, *[(n, e.fld(e.fld(e.v("__c"), "pub"), n)) for n in CHAN_TYPES + CHAN_FNS]),
+        ),
+        result=("rec", [(n, "type") for n in CHAN_TYPES] + [(n, "wrapper") for n in CHAN_FNS]),
+        arg="type",
+    )
+
+    # spawn_join(co), spawn_join_on(co): the coroutine returns a value, delivered through a channel of its result
+    # type whose receiver the spawn yields (closed without a value when the task is destroyed instead)
+    for name, on in [("spawn_join", False), ("spawn_join_on", True)]:
+        top.append(e.let(name + "_b", e.def_func(e.v("d"), name)))
+        loop_expr = (
+            k2.lib("core", "ex_loop_at", k2.lib("core", "ex_group", e.tup()), v("i"))
+            if on
+            else k2.lib("core", "ex_loop_current", e.tup())
+        )
+        params = (["i"] if on else []) + ["fr"]
+        param_types = ([e.lower(e.v("t_i32"))] if on else []) + [arg("frame_t")]
+
+        def place_j(n):
+            return tm.ptr_at(e, k2.cast_to(k2.lib("core", "ex_chan_node_elem", n), k2.host("pelem")), e.n(0))
+
+        join_end_body = e.seq(
+            let("ch", k2.cast_to(v("ctx"), k2.lof("core", "t_p_chan"))),
+            let("n", k2.lib("core", "ex_chan_node_new", v("ch"))),
+            e.call(
+                k2.lof("values", "elem_put"),
+                e.tup(place_j(v("n")), e.call(k2.host("result"), k2.cast_to(v("fr"), fr_ptr_t))),
+            ),
+            let("st", k2.lib("core", "ex_chan_push", v("ch"), v("n"))),
+            k2.if_(
+                k2.ne(v("st"), e.n(0)),
+                let("__x", e.call(k2.lof("values", "elem_take"), place_j(v("n")))),
+                k2.lib("core", "ex_chan_node_free", v("n")),
+            ),
+            k2.lib("core", "ex_chan_sender_release", v("ch")),
+        )
+        join_abort_body = e.seq(
+            k2.lib("core", "ex_chan_sender_release", k2.cast_to(v("ctx"), k2.lof("core", "t_p_chan")))
+        )
+        spawn_join_body = e.seq(
+            let(
+                "ch",
+                k2.lib(
+                    "core",
+                    "ex_chan_new",
+                    k2.num(e.call(k2.lof("values", "size"), k2.host("ret_t")), "t_usize"),
+                ),
+            ),
+            # the task is the channel's one sender
+            k2.lib("core", "ex_chan_sender_add", v("ch")),
+            let(
+                "p",
+                tm.alloc_or_trap(
+                    e,
+                    k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
+                    k2.lof("llvm", "ptr_to_int"),
+                    k2.lo("t_isize"),
+                    e.call(k2.lof("llvm", "trap"), e.tup()),
+                ),
+            ),
+            k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+            k2.lib(
+                "core",
+                "ex_spawn_at",
+                loop_expr,
+                v("p"),
+                fn_ptr2("resume"),
+                fn_ptr2("destroy"),
+                e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_end"))), p("to", k2.lo("t_pv")))),
+                e.call(
+                    k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", e.lower(e.v("join_abort"))), p("to", k2.lo("t_pv")))
+                ),
+                k2.cast_to(v("ch"), k2.lo("t_pv")),
+            ),
+            e.ret(
+                e.mb.as_(
+                    e.rec(
+                        p("ch", k2.cast_to(v("ch"), k2.lo("t_pv"))),
+                        p(
+                            "rx",
+                            tm.conv(
+                                e, k2.lof("llvm", "int_to_ptr"), e.mb.as_(e.n(0), k2.lo("t_isize")), k2.host("pelem")
+                            ),
+                        ),
+                    ),
+                    k2.host("rx_own"),
+                )
+            ),
+        )
+        top.append(
+            e.func_impl(
+                e.v(name + "_b"),
+                co_t,
+                e.option_type_some(e.rec(p("spawn", e.mb.eval_value()), p("channel", chan_pub_t))),
+                e.option_type_some(errs_t(e)),
+                e.stage(
+                    e.seq(
+                        e.if_only(
+                            arg("throws"),
+                            module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                        ),
+                        e.if_only(
+                            e.not_(arg("returns")),
+                            module_fail(e, arg("loc"), "executor-uv: spawn_join takes a coroutine returning a value"),
+                        ),
+                        *thread_checks(on),
+                        e.let("ret_t", arg("ret")),
+                        e.let(
+                            "chn",
+                            tm.module_must(
+                                e,
+                                tm.hf_rec(
+                                    e,
+                                    "c_channel",
+                                    p("xx", tm.runtime_xx(e)),
+                                    p("loc", arg("loc")),
+                                    p("elem", e.v("ret_t")),
+                                ),
+                            ),
+                        ),
+                        e.let("rx_own", e.fld(e.v("chn"), "receiver_own")),
+                        e.let("resume", arg("resume")),
+                        e.let("destroy", arg("destroy")),
+                        e.let("result", arg("result")),
+                        e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
+                        e.let("pelem", e.call(lo_llvm("h_ptr"), e.v("ret_t"))),
+                        e.let(
+                            "join_end",
+                            tm.func_dep(
+                                e,
+                                lo_llvm("h_func_dep"),
+                                e.s("join_end"),
+                                ["fr", "ctx"],
+                                tm.fn_type_of(e, hm("llvm"), [hm("t_pv"), hm("t_pv")], hm("t_void")),
+                                e.stage(join_end_body),
+                            ),
+                        ),
+                        e.let(
+                            "join_abort",
+                            tm.func_dep(
+                                e,
+                                lo_llvm("h_func_dep"),
+                                e.s("join_abort"),
+                                ["ctx"],
+                                tm.fn_type_of(e, hm("llvm"), [hm("t_pv")], hm("t_void")),
+                                e.stage(join_abort_body),
+                            ),
+                        ),
+                        e.ret(
+                            e.rec(
+                                p(
+                                    "spawn",
+                                    tm.func_dep(
+                                        e,
+                                        lo_llvm("h_func_dep"),
+                                        e.s("spawn_join"),
+                                        params,
+                                        tm.fn_type_of(
+                                            e, hm("llvm"), param_types, e.fld(e.fld(e.v("chn"), "pub"), "receiver")
+                                        ),
+                                        e.stage(spawn_join_body),
+                                    ),
+                                ),
+                                p("channel", e.fld(e.v("chn"), "pub")),
+                            )
+                        ),
+                    )
+                ),
+            )
+        )
+
     top.append(e.finish(e.v("d")))
 
-    fields = [p(name, e.fld(e.v(name + "_b"), "func")) for name in ["task", "task_on"]]
+    fields = [
+        p(name, e.fld(e.v(name + "_b"), "func")) for name in ["task", "task_on", "spawn_join", "spawn_join_on"]
+    ]
+    fields.append(p("channel", e.fld(e.v("channel_b"), "func")))
     for name, _, _, _ in PENDING_FNS:
         fields += [
             p(name, v(name + "_fn")),

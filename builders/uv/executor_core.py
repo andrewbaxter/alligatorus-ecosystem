@@ -42,11 +42,13 @@ Operations (`uv_exec.op`): the readiness protocol the typed layer's awaits use (
 split, over the current loop's state.
 
 Channels (`uv_exec.chan`): a mutex-protected list of nodes (`ex_chan_node_new(ch)`, `ex_chan_node_elem(node)`: the
-element's bytes, 16-aligned, `ex_chan_node_free`), one receiver and counted senders. `ex_chan_push(ch, node)` appends
+element's bytes, 16-aligned, `ex_chan_node_free`), one receiver and counted senders (`ex_chan_new(elem_size)` makes
+one held by its receiver alone; with no sender alive it reads as closed). `ex_chan_push(ch, node)` appends
 (0; `uv.e_canceled` without a receiver: the node is still the caller's) and wakes the waiting receiver task;
 `ex_chan_pop(ch)` takes the first node or null. A receive is `uv_exec.recv`: `ex_recv_new(ch)`, `ex_recv_ready(r)`
 (a node waits or every sender is gone, else the current task is registered as the waiter), `ex_recv_take(r)` (the
-node, or null: closed and empty), `ex_recv_free(r)` (the waiter unregistered). `ex_chan_sender_add`,
+first node's element bytes copied into the receive's own buffer, which is yielded, the node freed; null: closed and
+empty), `ex_recv_free(r)` (the waiter unregistered, the buffer freed). `ex_chan_sender_add`,
 `ex_chan_sender_release` (the last one wakes the receiver, which then sees the channel closed),
 `ex_chan_receiver_close` (later pushes fail) and `ex_chan_release` (the memory, counted per handle) manage the ends.
 """
@@ -139,7 +141,7 @@ CHAN = [
     ("refs", "t_i32"),
     ("receiver", "t_i32"),
 ]
-RECV = [("chan", "t_pv"), ("task", "t_pv")]
+RECV = [("chan", "t_pv"), ("task", "t_pv"), ("buf", "t_pv")]
 STRUCTS = [("task", TASK), ("loop", LOOP), ("group", GROUP), ("op", OP), ("chan", CHAN), ("recv", RECV)]
 
 # What the module exports: the struct types and their pointers, the function types the typed layer casts callbacks
@@ -1048,8 +1050,9 @@ def module(e):
         checked(uv("uv_mutex_init", chan(v("ch"), "mutex"))),
         *[k.set(chan(v("ch"), f), k.null()) for f in ["head", "tail", "waiter"]],
         k.set(chan(v("ch"), "elem_size"), v("elem_size")),
-        k.set(chan(v("ch"), "senders"), i32(1)),
-        k.set(chan(v("ch"), "refs"), i32(2)),
+        # the receiver alone holds it: senders are added (a channel with no sender reads as closed)
+        k.set(chan(v("ch"), "senders"), i32(0)),
+        k.set(chan(v("ch"), "refs"), i32(1)),
         k.set(chan(v("ch"), "receiver"), i32(1)),
         k.ret(v("ch")),
     )
@@ -1180,6 +1183,7 @@ def module(e):
         let("r", k.cast(malloc(sizeof("t_p_recv")), "t_p_recv")),
         k.set(k.fld(v("r"), "chan"), k.cast(v("ch"), "t_pv")),
         k.set(k.fld(v("r"), "task"), k.null()),
+        k.set(k.fld(v("r"), "buf"), malloc(chan(v("ch"), "elem_size"))),
         k.ret(v("r")),
     )
     k.dep(
@@ -1205,7 +1209,12 @@ def module(e):
         ["r"],
         ["t_p_recv"],
         "t_pv",
-        k.ret(call("ex_chan_pop", k.cast(k.fld(v("r"), "chan"), "t_p_chan"))),
+        let("ch", k.cast(k.fld(v("r"), "chan"), "t_p_chan")),
+        let("n", call("ex_chan_pop", v("ch"))),
+        k.if_(k.is_null(v("n")), k.ret(k.null())),
+        c("memcpy", k.fld(v("r"), "buf"), call("ex_chan_node_elem", v("n")), chan(v("ch"), "elem_size")),
+        call("ex_chan_node_free", v("n")),
+        k.ret(k.fld(v("r"), "buf")),
     )
     k.dep(
         top,
@@ -1223,6 +1232,7 @@ def module(e):
             ),
             unlock(chan(v("ch"), "mutex")),
         ),
+        free(k.fld(v("r"), "buf")),
         free(k.cast(v("r"), "t_pv")),
     )
     return library(e, top, TYPE_EXPORTS, FN_EXPORTS)

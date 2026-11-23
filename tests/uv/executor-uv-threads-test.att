@@ -1,0 +1,6 @@
+{
+  "module": "../../code/uv/executor-uv-threads-test.atz",
+  "mode": "run",
+  "stdout": "sum 6\nsquares 14\ncount 4000\n",
+  "timeout": 60000
+}

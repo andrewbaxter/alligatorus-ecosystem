@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor-uv-threads-test-err-shared.atz",
+  "mode": "build_fail"
+}

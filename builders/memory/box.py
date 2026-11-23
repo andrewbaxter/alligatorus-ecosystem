@@ -404,10 +404,24 @@ def _declare(e, variant, label):
     if variant == ARC:
         # owners on several threads reach the element at once: it must move to and be shared between threads
         out += [thread_check("send"), thread_check("sync")]
-        out.append(e.let("elem_send", e.b(True)))
+        out.append(e.let("elem_send", e.mb.as_(e.b(True), e.mb.types_bool())))
     if variant == MUTEX:
-        # one thread at a time reaches the element: the mutex goes anywhere its element may move
-        out.append(e.let("elem_send", e.match_er(thread_check("send"), "__s", e.b(True), e.b(False))))
+        # one thread at a time reaches the element: the mutex goes anywhere its element may move (the walk's result
+        # read as it is: called through the module, not the failing-call binding)
+        out.append(
+            e.let(
+                "elem_send",
+                e.match_er(
+                    e.call(
+                        e.lower(e.fld(e.v("values"), "send_check")),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem"))),
+                    ),
+                    "__s",
+                    e.mb.as_(e.b(True), e.mb.types_bool()),
+                    e.mb.as_(e.b(False), e.mb.types_bool()),
+                ),
+            )
+        )
     if variant in (ARC, MUTEX):
         owned = e.call(
             e.lower(e.fld(e.v("destructor"), "h_type_thread")),
