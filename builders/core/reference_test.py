@@ -1,15 +1,15 @@
 """The compiler's reference aspect (`eval.aspect_reference`) as the llvm target implements it (the pointer model,
 docs/borrows-per-target-2026-11-20.md).
 
-reference-test-lib.atz (target-blind): const functions over any argument whose type answers the aspect, calling it
-as the borrow library will: `shared_read(x)` makes a shared reference to the place `x`, keeps it (`materialize`) and
-reads it; `keep_mut(x)` the same with a mutable reference; `assign_through(x)` makes a mutable reference, writes the
-constant 7 through it while it is still the place and reads the place back.
+reference-test-lib.atz (target-blind): const functions over any argument whose type answers the aspect, calling it as
+the borrow library will: `shared_read(place)` makes a shared reference to the place `place`, keeps it (`materialize`)
+and reads it; `keep_mut(place)` the same with a mutable reference; `assign_through(place)` makes a mutable reference,
+writes the constant 7 through it while it is still the place and reads the place back.
 
 reference-test.atz: an llvm test app (llvm.app.AppTest) exiting with the count of failed checks: the shared read of an
-i32 binding is its value; the assignment through a reference lands in the binding; a kept mutable reference to the
-i32 binding is the binding itself (`keep_mut(x) = 9` lands); a kept mutable reference to a pointer reaches the pointee
-(a store through `keep_mut(p).at(0)` is seen through `p`).
+i32 binding is its value; the assignment through a reference lands in the binding; a kept mutable reference to the i32
+binding is the binding itself (`keep_mut(integer) = 9` lands); a kept mutable reference to a pointer reaches the pointee
+(a store through `keep_mut(pointer).at(0)` is seen through `pointer`).
 """
 
 from .. import target_mb as tm
@@ -30,30 +30,30 @@ from ..target_mb import (
     body,
 )
 
-LIB = "lib"
-FUNCS = ["shared_read", "keep_mut", "assign_through"]
+LIBRARY = "lib"
+FUNCTIONS = ["shared_read", "keep_mut", "assign_through"]
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
-def _ref(builder, method, *fields):
-    """The reference aspect `asp`'s `method` on `{xx, loc, fields...}`."""
+def _reference(builder, method, *fields):
+    """The reference aspect `aspect`'s `method` on `{xx, loc, fields...}`."""
     return interface_call(
         builder,
         builder.module_builder.eval_aspect_reference(),
         method,
-        builder.use("asp"),
+        builder.use("aspect"),
         builder.record(builder.entry("xx", xx(builder)), builder.entry("loc", loc(builder)), *fields),
     )
 
 
-def _unwrap(builder, res):
-    return tm.unwrap_code_value_method(builder, res)
+def _unwrap(builder, result):
+    return tm.unwrap_code_value_method(builder, result)
 
 
-def _const_7(builder):
+def _constant_seven(builder):
     """The constant int 7 as a code value (the write converts it to the place's type)."""
     return _unwrap(
         builder,
@@ -68,34 +68,35 @@ def _const_7(builder):
     )
 
 
-def _fn(builder, top, name, *stmts):
-    """A const function `name` over `arg.argument` with the aspect of its type bound as `asp`, running `stmts`."""
+def _reference_function(builder, top, name, *statements):
+    """A const function `name` over `arg.argument` with the aspect of its type bound as `aspect`, running
+    `statements`."""
     const_function(
         builder,
         top,
-        name + "_b",
+        name + "_definition",
         "reference-test." + name,
         body(
             builder,
-            builder.let("argv", argument(builder, "argument")),
+            builder.let("argument_value", argument(builder, "argument")),
             builder.if_only(
-                builder.not_(tm.code_value_has_value(builder, builder.use("argv"))),
+                builder.not_(tm.code_value_has_value(builder, builder.use("argument_value"))),
                 tm.return_method(
                     builder,
                     error_code_value(builder, loc(builder), "reference-test." + name + ": argument has no value"),
                 ),
             ),
             builder.let(
-                "ak",
+                "aspect_found",
                 aspect_lookup(
                     builder,
                     xx(builder),
-                    code_value_value_type(builder, builder.use("argv")),
+                    code_value_value_type(builder, builder.use("argument_value")),
                     builder.module_builder.eval_aspect_reference(),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.field(builder.use("ak"), "is_some")),
+                builder.not_(builder.field(builder.use("aspect_found"), "is_some")),
                 tm.return_method(
                     builder,
                     error_code_value(
@@ -103,14 +104,14 @@ def _fn(builder, top, name, *stmts):
                         loc(builder),
                         builder.concatenate(
                             builder.string("reference-test." + name + ": "),
-                            tm.type_description(builder, code_value_value_type(builder, builder.use("argv"))),
+                            tm.type_description(builder, code_value_value_type(builder, builder.use("argument_value"))),
                             builder.string(" has no reference aspect"),
                         ),
                     ),
                 ),
             ),
-            builder.let("asp", builder.field(builder.use("ak"), "value")),
-            *stmts,
+            builder.let("aspect", builder.field(builder.use("aspect_found"), "value")),
+            *statements,
         ),
     )
 
@@ -119,52 +120,68 @@ def _read_kept(builder, kind):
     """Statements making a reference of `kind` to the argument, keeping it and returning the read of the kept one."""
     return [
         builder.let(
-            "r",
+            "reference",
             _unwrap(
-                builder, _ref(builder, "make", builder.entry("cv", builder.use("argv")), builder.entry("kind", kind))
+                builder,
+                _reference(
+                    builder, "make", builder.entry("cv", builder.use("argument_value")), builder.entry("kind", kind)
+                ),
             ),
         ),
         builder.let(
-            "m",
+            "kept",
             _unwrap(
                 builder,
-                _ref(builder, "materialize", builder.entry("cv", builder.use("r")), builder.entry("kind", kind)),
+                _reference(
+                    builder, "materialize", builder.entry("cv", builder.use("reference")), builder.entry("kind", kind)
+                ),
             ),
         ),
-        builder.return_(_ref(builder, "read", builder.entry("cv", builder.use("m")))),
+        builder.return_(_reference(builder, "read", builder.entry("cv", builder.use("kept")))),
     ]
 
 
-def _lib(builder):
+def _library(builder):
     top = [builder.let("d", builder.define())]
-    _fn(builder, top, "shared_read", *_read_kept(builder, builder.module_builder.eval_reference_kind_ref()))
-    _fn(builder, top, "keep_mut", *_read_kept(builder, builder.module_builder.eval_reference_kind_mut()))
-    _fn(
+    _reference_function(
+        builder, top, "shared_read", *_read_kept(builder, builder.module_builder.eval_reference_kind_ref())
+    )
+    _reference_function(
+        builder, top, "keep_mut", *_read_kept(builder, builder.module_builder.eval_reference_kind_mut())
+    )
+    _reference_function(
         builder,
         top,
         "assign_through",
         builder.let(
-            "r",
+            "reference",
             _unwrap(
                 builder,
-                _ref(
+                _reference(
                     builder,
                     "make",
-                    builder.entry("cv", builder.use("argv")),
+                    builder.entry("cv", builder.use("argument_value")),
                     builder.entry("kind", builder.module_builder.eval_reference_kind_mut()),
                 ),
             ),
         ),
-        builder.let("v", _const_7(builder)),
+        builder.let("seven", _constant_seven(builder)),
         builder.let(
             "code",
             tm.unwrap_method(
                 builder,
-                _ref(builder, "write", builder.entry("cv", builder.use("r")), builder.entry("value", builder.use("v"))),
+                _reference(
+                    builder,
+                    "write",
+                    builder.entry("cv", builder.use("reference")),
+                    builder.entry("value", builder.use("seven")),
+                ),
                 builder.module_builder.types_code_value(),
             ),
         ),
-        builder.let("after", _unwrap(builder, _ref(builder, "read", builder.entry("cv", builder.use("r"))))),
+        builder.let(
+            "after", _unwrap(builder, _reference(builder, "read", builder.entry("cv", builder.use("reference"))))
+        ),
         builder.return_(
             ok_code_value(
                 builder, code_value_of(builder, builder.use("code"), code_value_value(builder, builder.use("after")))
@@ -174,7 +191,9 @@ def _lib(builder):
     top.append(builder.finish(builder.use("d")))
     top.append(
         builder.return_(
-            builder.record(*[builder.entry(f, builder.field(builder.use(f + "_b"), "func")) for f in FUNCS])
+            builder.record(
+                *[builder.entry(name, builder.field(builder.use(name + "_definition"), "func")) for name in FUNCTIONS]
+            )
         )
     )
     return top
@@ -182,32 +201,40 @@ def _lib(builder):
 
 def _checks(builder, check):
     """The program's statements over `check` (llvm.app.AppTest: a failed check counted)."""
-    lib = builder.use("lib")
-    shared_read, keep_mut, assign_through = [builder.lower(builder.field(lib, f)) for f in FUNCS]
-    lo = lambda n: builder.lower(builder.use(n))  # noqa: E731
+    library = builder.use("lib")
+    shared_read, keep_mut, assign_through = [builder.lower(builder.field(library, name)) for name in FUNCTIONS]
+    lower_use = lambda name: builder.lower(builder.use(name))  # noqa: E731
     out = [
-        builder.let("x", builder.module_builder.as_(builder.number(5), lo("t_i32"))),
-        check(builder.equal(builder.call(shared_read, builder.use("x")), builder.number(5))),
-        builder.let("a1", builder.call(assign_through, builder.use("x"))),
-        check(builder.equal(builder.use("x"), builder.number(7))),
-        check(builder.equal(builder.use("a1"), builder.number(7))),
+        builder.let("integer", builder.module_builder.as_(builder.number(5), lower_use("t_i32"))),
+        check(builder.equal(builder.call(shared_read, builder.use("integer")), builder.number(5))),
+        builder.let("assigned", builder.call(assign_through, builder.use("integer"))),
+        check(builder.equal(builder.use("integer"), builder.number(7))),
+        check(builder.equal(builder.use("assigned"), builder.number(7))),
         # the pointer model keeps every reference: the kept one is the binding itself
-        builder.module_builder.set(builder.call(keep_mut, builder.use("x")), builder.number(9)),
-        check(builder.equal(builder.use("x"), builder.number(9))),
+        builder.module_builder.set(builder.call(keep_mut, builder.use("integer")), builder.number(9)),
+        check(builder.equal(builder.use("integer"), builder.number(9))),
         # a kept mutable reference to a pointer reaches the pointee
-        builder.let("p", tm.convert(builder, lo("ptr_cast"), builder.call(lo("key"), builder.tuple()), lo("t_pi32"))),
-        builder.module_builder.set(tm.pointer_at(builder, builder.use("p"), builder.number(0)), builder.number(3)),
-        builder.module_builder.set(
-            tm.pointer_at(builder, builder.call(keep_mut, builder.use("p")), builder.number(0)), builder.number(11)
+        builder.let(
+            "pointer",
+            tm.convert(
+                builder, lower_use("ptr_cast"), builder.call(lower_use("key"), builder.tuple()), lower_use("t_pi32")
+            ),
         ),
-        check(builder.equal(tm.pointer_at(builder, builder.use("p"), builder.number(0)), builder.number(11))),
+        builder.module_builder.set(
+            tm.pointer_at(builder, builder.use("pointer"), builder.number(0)), builder.number(3)
+        ),
+        builder.module_builder.set(
+            tm.pointer_at(builder, builder.call(keep_mut, builder.use("pointer")), builder.number(0)),
+            builder.number(11),
+        ),
+        check(builder.equal(tm.pointer_at(builder, builder.use("pointer"), builder.number(0)), builder.number(11))),
     ]
     return out
 
 
 def module(builder, kind):
-    if kind == LIB:
-        return _lib(builder)
+    if kind == LIBRARY:
+        return _library(builder)
     assert kind == APP, kind
     app = AppTest(builder)
     app.let("lib", builder.import_local("lib", "reference-test-lib.atz"))

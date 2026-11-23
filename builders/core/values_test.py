@@ -13,7 +13,7 @@ MESSAGE = (0x07060504, 0x03020100)
 EXPECTED = 0x8D299A8E - (1 << 32)  # the vector's low 32 bits as a signed i32
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -21,30 +21,30 @@ def _check(builder, hash_expr):
     """1 when the hash misses the vector, else 0 (an i32)."""
     return builder.if_else(
         builder.equal(hash_expr, builder.number(EXPECTED)),
-        builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32")),
-        builder.module_builder.as_(builder.number(1), _lo(builder, "t_i32")),
+        builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32")),
+        builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32")),
     )
 
 
-def _i64(builder, hi, lo):
+def _i64(builder, high, low):
     """A 64-bit constant from two 32-bit halves (host numbers are doubles)."""
     return builder.module_builder.operator_or(
         builder.module_builder.operator_shl(
-            builder.module_builder.as_(builder.number(hi), _lo(builder, "t_i64")), builder.number(32)
+            builder.module_builder.as_(builder.number(high), _lower_use(builder, "t_i64")), builder.number(32)
         ),
-        builder.module_builder.as_(builder.number(lo), _lo(builder, "t_i64")),
+        builder.module_builder.as_(builder.number(low), _lower_use(builder, "t_i64")),
     )
 
 
-def _seed_and_hash(builder, hash_fn):
+def _seed_and_hash(builder, hash_function):
     def key_cell(i):
         return tm.pointer_at(
             builder,
             tm.convert(
                 builder,
-                _lo(builder, "ptr_cast"),
-                builder.call(_lo(builder, "key"), builder.tuple()),
-                _lo(builder, "t_pi64"),
+                _lower_use(builder, "ptr_cast"),
+                builder.call(_lower_use(builder, "key"), builder.tuple()),
+                _lower_use(builder, "t_pi64"),
             ),
             builder.number(i),
         )
@@ -52,33 +52,33 @@ def _seed_and_hash(builder, hash_fn):
     return [
         builder.module_builder.set(key_cell(0), _i64(builder, *KEY[0])),
         builder.module_builder.set(key_cell(1), _i64(builder, *KEY[1])),
-        builder.let("status", _check(builder, builder.call(hash_fn, _i64(builder, *MESSAGE)))),
+        builder.let("status", _check(builder, builder.call(hash_function, _i64(builder, *MESSAGE)))),
     ]
 
 
 def module(builder, mode=APP):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    lib = builder.use("llvm")
-    for t in ["i32", "i64"]:
-        top.append(builder.let("t_" + t, builder.field(lib, t)))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    llvm = builder.use("llvm")
+    for type_name in ["i32", "i64"]:
+        top.append(builder.let("t_" + type_name, builder.field(llvm, type_name)))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(lib, "fn"),
+                builder.field(llvm, "fn"),
                 builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
             ),
         )
     )
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
-    top.append(builder.let("t_pi64", builder.call(builder.field(lib, "ptr"), builder.use("t_i64"))))
-    top.append(builder.let("ptr_cast", builder.field(lib, "ptr_cast")))
+    top.append(builder.let("t_pi64", builder.call(builder.field(llvm, "ptr"), builder.use("t_i64"))))
+    top.append(builder.let("ptr_cast", builder.field(llvm, "ptr_cast")))
     # The module's own key block (an alloc dependency is its instance, so a block of the same name would be another).
-    top.append(builder.let("key", builder.call_method(builder.use("ll"), "siphash_key", builder.tuple())))
-    hash_fn = builder.lower(builder.field(builder.use("values"), "hash"))
-    body = builder.sequence(*_seed_and_hash(builder, hash_fn), builder.return_(builder.use("status")))
+    top.append(builder.let("key", builder.call_method(builder.use("llvm_module"), "siphash_key", builder.tuple())))
+    hash_function = builder.lower(builder.field(builder.use("values"), "hash"))
+    body = builder.sequence(*_seed_and_hash(builder, hash_function), builder.return_(builder.use("status")))
     top.append(platform_let(builder))
     top.append(
         builder.let(
@@ -86,13 +86,13 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("ty", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

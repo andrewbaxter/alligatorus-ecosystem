@@ -5,14 +5,14 @@ FILE = "meta.atz"
 VARIANTS = ["str", "int", "float", "bool", "list", "map"]
 
 
-def _value_t(builder):
-    return builder.field(builder.use("value_u"), "type")
+def _value_type(builder):
+    return builder.field(builder.use("value_union"), "type")
 
 
 def module(builder):
     top = []
     top.append(builder.let("d", builder.define()))
-    top.append(builder.let("value_u", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("value_union", builder.call_method_no_argument(builder.use("d"), "union")))
     for tag in VARIANTS:
         if tag == "str":
             type_ref = builder.module_builder.types_string()
@@ -23,33 +23,34 @@ def module(builder):
         elif tag == "bool":
             type_ref = builder.module_builder.types_bool()
         elif tag == "list":
-            type_ref = builder.list_type(_value_t(builder))
+            type_ref = builder.list_type(_value_type(builder))
         elif tag == "map":
-            type_ref = builder.map_type(builder.module_builder.types_string(), _value_t(builder))
+            type_ref = builder.map_type(builder.module_builder.types_string(), _value_type(builder))
         else:
             raise AssertionError(tag)
         top.append(
             builder.let(
-                "v_" + tag,
+                "variant_" + tag,
                 builder.call_method(
-                    builder.use("value_u"),
+                    builder.use("value_union"),
                     "variant",
                     builder.record(builder.entry("tag", builder.string(tag)), builder.entry("type_ref", type_ref)),
                 ),
             )
         )
     top.append(builder.finish(builder.use("d")))
-    defs = []
-    defs.append(builder.entry("value_t", _value_t(builder)))
-    defs.append(
+    definitions = []
+    definitions.append(builder.entry("value_t", _value_type(builder)))
+    definitions.append(
         builder.entry(
             "other_t",
             builder.record(
-                builder.entry("type", builder.module_builder.types_string()), builder.entry("value", _value_t(builder))
+                builder.entry("type", builder.module_builder.types_string()),
+                builder.entry("value", _value_type(builder)),
             ),
         )
     )
     for tag in VARIANTS:
-        defs.append(builder.entry(tag, builder.use("v_" + tag)))
-    top.append(builder.return_(builder.record(*defs)))
+        definitions.append(builder.entry(tag, builder.use("variant_" + tag)))
+    top.append(builder.return_(builder.record(*definitions)))
     return top

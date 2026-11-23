@@ -5,8 +5,8 @@ closure over an owned capture (destroyed with the closure, counted into a cell),
 number of failed checks.
 
 ERR_<name> builds a callback that would outlive the closure it is made from, which `callback_of` refuses (the build
-fails): of a closure's binding not moved out (`cb_binding`: `callback_of(f)`) and of a borrow of it (`cb_ref`:
-`callback_of(f as callable_ref)`)."""
+fails): of a closure's binding not moved out (`cb_binding`: `callback_of(adding)`) and of a borrow of it (`cb_ref`:
+`callback_of(adding as callable_ref)`)."""
 
 from .. import target_mb as tm
 
@@ -17,102 +17,106 @@ from . import closure
 from ..llvm.app import AppTest
 from ..root_mode import APP
 
-CELLS = ["counter_cell", "b_cell"]
-ERR_STEPS = ["cb_binding", "cb_ref"]
+CELLS = ["counter_cell", "block_cell"]
+ERROR_STEPS = ["cb_binding", "cb_ref"]
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+    error_step = mode[4:] if mode.startswith("err_") else None
     app = AppTest(builder)
-    lib = app.lib_v()
+    library = app.lib_v()
     app.prim("void")
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
-    app.fn_type("unary_t", ["t_pv"], "t_void")
-    app.fn_type("dbl_t", ["t_pv", "t_i32"], "t_i32")
+    app.let("ptr_cast", builder.field(library, "ptr_cast"))
+    app.fn_type("unary_function_type", ["t_pv"], "t_void")
+    app.fn_type("double_function_type", ["t_pv", "t_i32"], "t_i32")
     for name in CELLS:
         app.block(name, "t_i32")
     check = app.lower()
     top = app.top
-    lo = app.lo
+    lower_use = app.lo
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("closure", builder.import_local("closure", closure.FILE)))
 
-    def cell(ptr):
-        return tm.pointer_at(builder, convert(builder, lo("ptr_cast"), ptr, lo("t_pi32")), builder.number(0))
+    def cell(pointer):
+        return tm.pointer_at(
+            builder, convert(builder, lower_use("ptr_cast"), pointer, lower_use("t_pi32")), builder.number(0)
+        )
 
     def block(name):
         """The static block `name` as a `ptr(void)`."""
-        blk = builder.call(lo(name), builder.tuple())
-        return convert(builder, lo("ptr_cast"), blk, lo("t_pv"))
+        static_block = builder.call(lower_use(name), builder.tuple())
+        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pv"))
 
-    def dep(name, params, ty_, body_):
-        library_function_dependency(builder, top, app.lib, name, params, builder.use(ty_), builder.sequence(*body_))
+    def dependency(name, parameters, type_name, body):
+        library_function_dependency(
+            builder, top, app.lib, name, parameters, builder.use(type_name), builder.sequence(*body)
+        )
 
     counter = cell(block("counter_cell"))
-    dep(
-        "blk_destroy",
-        ["v"],
-        "unary_t",
+    dependency(
+        "block_destroy",
+        ["context"],
+        "unary_function_type",
         [builder.module_builder.set(counter, builder.module_builder.operator_add(counter, builder.number(1)))],
     )
-    dep(
-        "dbl",
-        ["v", "n"],
-        "dbl_t",
-        [builder.return_(builder.module_builder.operator_mul(builder.use("n"), builder.number(2)))],
+    dependency(
+        "double",
+        ["context", "number"],
+        "double_function_type",
+        [builder.return_(builder.module_builder.operator_mul(builder.use("number"), builder.number(2)))],
     )
     top.append(
         builder.let(
-            "blk_r",
+            "block_destructor",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
                     entry("under", builder.use("t_pv")),
                     entry(
                         "destroy",
-                        builder.stage(builder.call(builder.lower(builder.use("blk_destroy")), builder.use("self"))),
+                        builder.stage(builder.call(builder.lower(builder.use("block_destroy")), builder.use("self"))),
                     ),
                 ),
             ),
         )
     )
-    top.append(builder.let("blk_t", builder.field(builder.use("blk_r"), "type")))
-    top.append(builder.let("blk_own", builder.field(builder.use("blk_r"), "own")))
+    top.append(builder.let("block_type", builder.field(builder.use("block_destructor"), "type")))
+    top.append(builder.let("block_own", builder.field(builder.use("block_destructor"), "own")))
     top.append(
         builder.let(
-            "callable_r",
+            "callable_signature",
             builder.call(
                 builder.field(builder.use("closure"), "callable"),
                 builder.record(entry("arg", builder.use("t_i32")), entry("ret", builder.use("t_i32"))),
             ),
         )
     )
-    top.append(builder.let("callable_t", builder.field(builder.use("callable_r"), "type")))
-    top.append(builder.let("callable_ref", builder.field(builder.use("callable_r"), "ref")))
+    top.append(builder.let("callable_type", builder.field(builder.use("callable_signature"), "type")))
+    top.append(builder.let("callable_ref", builder.field(builder.use("callable_signature"), "ref")))
 
     # The closures over the constants above.
-    def self_cap(name):
+    def self_capture(name):
         return builder.field(builder.use("self"), name)
 
     # acc: total += step * arg, yielding total (two i32 captures, read and written)
-    acc_body = builder.sequence(
+    accumulator_body = builder.sequence(
         builder.module_builder.set(
-            self_cap("total"),
+            self_capture("total"),
             builder.module_builder.operator_add(
-                self_cap("total"), builder.module_builder.operator_mul(self_cap("step"), builder.use("arg"))
+                self_capture("total"), builder.module_builder.operator_mul(self_capture("step"), builder.use("arg"))
             ),
         ),
-        builder.return_(self_cap("total")),
+        builder.return_(self_capture("total")),
     )
     # over: the owned block's cell plus arg (an owned capture, read as a borrow)
     over_body = builder.sequence(
-        builder.return_(builder.module_builder.operator_add(cell(self_cap("b")), builder.use("arg")))
+        builder.return_(builder.module_builder.operator_add(cell(self_capture("block")), builder.use("arg")))
     )
-    for name, caps, body_ in [
-        ("acc", [("total", "t_i32"), ("step", "t_i32")], acc_body),
-        ("over", [("b", "blk_t")], over_body),
+    for name, captures, body in [
+        ("accumulator", [("total", "t_i32"), ("step", "t_i32")], accumulator_body),
+        ("over", [("block", "block_type")], over_body),
     ]:
         top.append(
             builder.let(
@@ -121,9 +125,17 @@ def module(builder, mode=APP):
                     builder.call(
                         builder.field(builder.use("closure"), "new"),
                         builder.record(
-                            entry("callable", builder.use("callable_t")),
-                            entry("capture", builder.record(*[entry(cn, builder.use(ct)) for cn, ct in caps])),
-                            entry("body", builder.stage(body_)),
+                            entry("callable", builder.use("callable_type")),
+                            entry(
+                                "capture",
+                                builder.record(
+                                    *[
+                                        entry(capture_name, builder.use(capture_type))
+                                        for capture_name, capture_type in captures
+                                    ]
+                                ),
+                            ),
+                            entry("body", builder.stage(body)),
                         ),
                     ),
                     "make",
@@ -132,27 +144,27 @@ def module(builder, mode=APP):
         )
 
     # kacc: the accumulator with captures keyed by an integer (the total) and a boolean (the step)
-    def kcap(key):
+    def keyed_capture(key):
         return builder.module_builder.field(builder.use("self"), key)
 
-    kacc_body = builder.sequence(
+    keyed_accumulator_body = builder.sequence(
         builder.module_builder.set(
-            kcap(builder.number(0)),
+            keyed_capture(builder.number(0)),
             builder.module_builder.operator_add(
-                kcap(builder.number(0)),
-                builder.module_builder.operator_mul(kcap(builder.boolean(True)), builder.use("arg")),
+                keyed_capture(builder.number(0)),
+                builder.module_builder.operator_mul(keyed_capture(builder.boolean(True)), builder.use("arg")),
             ),
         ),
-        builder.return_(kcap(builder.number(0))),
+        builder.return_(keyed_capture(builder.number(0))),
     )
     top.append(
         builder.let(
-            "kacc_make",
+            "keyed_accumulator_make",
             builder.field(
                 builder.call(
                     builder.field(builder.use("closure"), "new"),
                     builder.record(
-                        entry("callable", builder.use("callable_t")),
+                        entry("callable", builder.use("callable_type")),
                         entry(
                             "capture",
                             builder.module_builder.record(
@@ -162,7 +174,7 @@ def module(builder, mode=APP):
                                 ]
                             ),
                         ),
-                        entry("body", builder.stage(kacc_body)),
+                        entry("body", builder.stage(keyed_accumulator_body)),
                     ),
                 ),
                 "make",
@@ -171,101 +183,110 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "dbl_make",
+            "double_make",
             builder.field(
                 builder.call(
                     builder.field(builder.use("closure"), "of"),
-                    builder.record(entry("callable", builder.use("callable_t")), entry("fn", builder.use("dbl"))),
+                    builder.record(entry("callable", builder.use("callable_type")), entry("fn", builder.use("double"))),
                 ),
                 "make",
             ),
         )
     )
 
-    def bcell(name):
+    def block_cell(name):
         return tm.pointer_at(
             builder,
-            convert(builder, lo("ptr_cast"), builder.call(lo(name), builder.tuple()), lo("t_pi32")),
+            convert(
+                builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use("t_pi32")
+            ),
             builder.number(0),
         )
 
-    def call(v, arg):
-        return builder.call(builder.field(builder.use(v), "call"), arg)
+    def call(binding, argument):
+        return builder.call(builder.field(builder.use(binding), "call"), argument)
 
-    def method(v, name):
-        return builder.call(builder.field(builder.use(v), name), builder.tuple())
+    def method(binding, name):
+        return builder.call(builder.field(builder.use(binding), name), builder.tuple())
 
-    def made(name, arg):
-        return builder.call(lo(name), arg)
+    def made(name, argument):
+        return builder.call(lower_use(name), argument)
 
-    def callback_of(arg):
-        return builder.call(builder.lower(builder.field(builder.use("closure"), "callback_of")), arg)
+    def callback_of(argument):
+        return builder.call(builder.lower(builder.field(builder.use("closure"), "callback_of")), argument)
 
-    if err is not None:
-        f = builder.use("f")
+    if error_step is not None:
+        accumulator = builder.use("adding")
         return app.finish(
             [
                 builder.let(
-                    "f",
+                    "adding",
                     made(
-                        "acc_make", builder.record(entry("total", builder.number(10)), entry("step", builder.number(2)))
+                        "accumulator_make",
+                        builder.record(entry("total", builder.number(10)), entry("step", builder.number(2))),
                     ),
                 ),
                 builder.let(
-                    "cb", callback_of(f if err == "cb_binding" else builder.module_builder.as_(f, lo("callable_ref")))
+                    "callback",
+                    callback_of(
+                        accumulator
+                        if error_step == "cb_binding"
+                        else builder.module_builder.as_(accumulator, lower_use("callable_ref"))
+                    ),
                 ),
             ]
         )
 
     return app.finish(
         [
-            builder.module_builder.set(bcell("counter_cell"), builder.number(0)),
-            builder.module_builder.set(bcell("b_cell"), builder.number(100)),
+            builder.module_builder.set(block_cell("counter_cell"), builder.number(0)),
+            builder.module_builder.set(block_cell("block_cell"), builder.number(100)),
             builder.sequence(
                 builder.let(
-                    "f",
+                    "adding",
                     made(
-                        "acc_make", builder.record(entry("total", builder.number(10)), entry("step", builder.number(2)))
+                        "accumulator_make",
+                        builder.record(entry("total", builder.number(10)), entry("step", builder.number(2))),
                     ),
                 ),
-                check(builder.equal(call("f", builder.number(1)), builder.number(12))),
-                check(builder.equal(call("f", builder.number(3)), builder.number(18))),
+                check(builder.equal(call("adding", builder.number(1)), builder.number(12))),
+                check(builder.equal(call("adding", builder.number(3)), builder.number(18))),
                 builder.let(
-                    "kf",
+                    "keyed_adding",
                     made(
-                        "kacc_make",
+                        "keyed_accumulator_make",
                         builder.module_builder.record(
                             [(builder.number(0), builder.number(10)), (builder.boolean(True), builder.number(2))]
                         ),
                     ),
                 ),
-                check(builder.equal(call("kf", builder.number(1)), builder.number(12))),
-                check(builder.equal(call("kf", builder.number(3)), builder.number(18))),
-                builder.let("g", made("dbl_make", builder.tuple())),
-                check(builder.equal(call("g", builder.number(21)), builder.number(42))),
+                check(builder.equal(call("keyed_adding", builder.number(1)), builder.number(12))),
+                check(builder.equal(call("keyed_adding", builder.number(3)), builder.number(18))),
+                builder.let("doubling", made("double_make", builder.tuple())),
+                check(builder.equal(call("doubling", builder.number(21)), builder.number(42))),
                 builder.let(
-                    "b",
-                    builder.module_builder.as_(block("b_cell"), lo("blk_own")),
+                    "block",
+                    builder.module_builder.as_(block("block_cell"), lower_use("block_own")),
                 ),
                 builder.let(
-                    "h",
+                    "owning",
                     made(
                         "over_make",
                         builder.record(
-                            entry("b", builder.call(builder.field(builder.use("b"), "move"), builder.tuple()))
+                            entry("block", builder.call(builder.field(builder.use("block"), "move"), builder.tuple()))
                         ),
                     ),
                 ),
-                check(builder.equal(call("h", builder.number(5)), builder.number(105))),
+                check(builder.equal(call("owning", builder.number(5)), builder.number(105))),
                 # two closures of one signature are values of one type: rebinding drops f's closure, pick then owns h's
-                builder.let("pick", method("f", "move")),
-                builder.module_builder.set(builder.use("pick"), method("h", "move")),
+                builder.let("pick", method("adding", "move")),
+                builder.module_builder.set(builder.use("pick"), method("owning", "move")),
                 check(builder.equal(call("pick", builder.number(7)), builder.number(107))),
                 # the callback owns the closure moved in: its drop (at the block's end) destroys it
-                builder.let("cb", callback_of(method("pick", "move"))),
+                builder.let("callback", callback_of(method("pick", "move"))),
                 # nothing destroyed while the closures live
-                check(builder.equal(bcell("counter_cell"), builder.number(0))),
+                check(builder.equal(block_cell("counter_cell"), builder.number(0))),
             ),
-            check(builder.equal(bcell("counter_cell"), builder.number(1))),
+            check(builder.equal(block_cell("counter_cell"), builder.number(1))),
         ],
     )

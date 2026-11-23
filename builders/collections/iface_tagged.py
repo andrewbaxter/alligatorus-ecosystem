@@ -7,7 +7,7 @@ implementation's type (a struct, an owned handle, or any type with a zero, value
 implementations' types must differ) and one function per method (a function dependency of type `fn([self], ret)`,
 or `fn([ref(self)], ret)` when `self` drops: the method borrows the value the interface holds). It yields `{type,
 methods}`: `type` the interface type, and `methods` a map from each name to its method reference,
-`methods.get("m")((x))` calling `m` on `x` (the flat method-reference shape: the receiver alone in a tuple).
+`methods.get("m")((x))` calling `m` on `payload` (the flat method-reference shape: the receiver alone in a tuple).
 
 An interface value is a union (union-llvm.atz) whose variants are the implementations in the declared order,
 each holding its value, viewed as the interface type: it binds, is assigned, passed, returned and dropped exactly
@@ -97,15 +97,15 @@ from ..target_mb import (
 FILE = "iface-tagged-llvm.atz"
 
 # What an interface type carries: its identity, the implementations' names and types (in the declared order), the
-# union over them (`ut` its type, `raw` its view, `pt` what a dispatch takes: `raw`, or the shared borrow when an
-# implementation drops) and the union's constructors by name.
+# union over them (`union_type` its type, `raw` its view, `dispatch_type` what a dispatch takes: `raw`, or the shared
+# borrow when an implementation drops) and the union's constructors by name.
 TYPE_FIELDS = [
     ("id", unique_type),
     ("names", lambda builder: builder.list_type(builder.module_builder.types_constkey())),
     ("selves", lambda builder: builder.list_type(eval_type(builder))),
-    ("ut", eval_type),
+    ("union_type", eval_type),
     ("raw", eval_type),
-    ("pt", eval_type),
+    ("dispatch_type", eval_type),
     (
         "make",
         lambda builder: builder.map_type(
@@ -126,66 +126,82 @@ DECLARE_SPEC = (
 )
 
 
-def _objs(builder, x):
-    fields = [entry(f, ft(builder)) for f, ft in TYPE_FIELDS]
-    define_interface(builder, x, "itt_m", *fields)
-    define_object(builder, x, "itt", "interface type", builder.record(*fields))
-    define_empty_binding(builder, x, "iebinding", "interface method binding")
+def _objects(builder, statements):
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in TYPE_FIELDS]
+    define_interface(builder, statements, "interface_type_interface", *fields)
+    define_object(builder, statements, "interface_type", "interface type", builder.record(*fields))
+    define_empty_binding(builder, statements, "interface_method_binding", "interface method binding")
 
-    # ---- the method reference `im` (the interface type, the method's name, its dispatch function): a call
-    # converts the receiver to the interface (an implementation's value) and then to what the dispatch takes; where
+    # ---- the method reference `interface_method` (the interface type, the method's name, its dispatch function): a
+    # call converts the receiver to the interface (an implementation's value) and then to what the dispatch takes; where
     # that is a borrow (an implementation drops), an interface value is bound for the call and borrowed ----
     callable_type(
         builder,
-        x,
-        "im",
+        statements,
+        "interface_method",
         builder.concatenate(
             builder.string("interface method "),
-            type_description(builder, inner_field(builder, "it")),
+            type_description(builder, inner_field(builder, "interface")),
             builder.string("."),
             tm.key_string(builder, inner_field(builder, "key")),
         ),
         [
-            entry("it", eval_type(builder)),
+            entry("interface", eval_type(builder)),
             entry("key", builder.module_builder.types_constkey()),
-            entry("fn", builder.module_builder.types_lower_empty()),
+            entry("function", builder.module_builder.types_lower_empty()),
         ],
         lambda other: and_bool(
             builder,
-            builder.equal(inner_field(builder, "key"), aspect_call(builder, xx(builder), other, "im_m", "key")),
+            builder.equal(
+                inner_field(builder, "key"), aspect_call(builder, xx(builder), other, "interface_method_m", "key")
+            ),
             is_equal(
-                builder, xx(builder), inner_field(builder, "it"), aspect_call(builder, xx(builder), other, "im_m", "it")
+                builder,
+                xx(builder),
+                inner_field(builder, "interface"),
+                aspect_call(builder, xx(builder), other, "interface_method_m", "interface"),
             ),
         ),
-        "iebinding",
+        "interface_method_binding",
         [
             *tuple_elements(
                 builder,
                 "iface: a method takes its receiver alone in a tuple: `S.m((x))`",
                 argument(builder, "argument"),
-                "els",
+                "tuple_elements",
                 1,
             ),
-            builder.let("r0", builder.call_method(builder.use("els"), "get", builder.int_of(0))),
-            builder.let("pt", aspect_call(builder, xx(builder), inner_field(builder, "it"), "itt_m", "pt")),
+            builder.let("receiver", builder.call_method(builder.use("tuple_elements"), "get", builder.int_of(0))),
+            builder.let(
+                "dispatch_type",
+                aspect_call(
+                    builder, xx(builder), inner_field(builder, "interface"), "interface_type_interface", "dispatch_type"
+                ),
+            ),
             # the receiver: converted to the interface when it is an implementation's value (an owned one moves
             # in), else left as it is: what the dispatch takes already (a reference to a bound interface value, a
             # borrow of one)
             builder.let(
-                "r1",
+                "interface_receiver",
                 builder.if_else(
                     type_can_convert(
                         builder,
                         xx(builder),
                         loc(builder),
-                        code_value_value_type(builder, builder.use("r0")),
-                        inner_field(builder, "it"),
+                        code_value_value_type(builder, builder.use("receiver")),
+                        inner_field(builder, "interface"),
                     ),
                     unwrap_code_value_method(
                         builder,
-                        cast_value(builder, xx(builder), loc(builder), inner_field(builder, "it"), builder.use("r0")),
+                        cast_value(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            inner_field(builder, "interface"),
+                            builder.use("receiver"),
+                        ),
                     ),
-                    builder.use("r0"),
+                    builder.use("receiver"),
                 ),
             ),
             builder.if_only(
@@ -193,15 +209,21 @@ def _objs(builder, x):
                     builder,
                     xx(builder),
                     loc(builder),
-                    code_value_value_type(builder, builder.use("r1")),
-                    builder.use("pt"),
+                    code_value_value_type(builder, builder.use("interface_receiver")),
+                    builder.use("dispatch_type"),
                 ),
                 builder.sequence(
                     builder.let(
-                        "recv",
+                        "dispatch_receiver",
                         unwrap_code_value_method(
                             builder,
-                            cast_value(builder, xx(builder), loc(builder), builder.use("pt"), builder.use("r1")),
+                            cast_value(
+                                builder,
+                                xx(builder),
+                                loc(builder),
+                                builder.use("dispatch_type"),
+                                builder.use("interface_receiver"),
+                            ),
                         ),
                     ),
                     *call_result(
@@ -209,7 +231,8 @@ def _objs(builder, x):
                         staged_in(
                             builder,
                             builder.call(
-                                builder.lower(inner_field(builder, "fn")), graft(builder, builder.use("recv"))
+                                builder.lower(inner_field(builder, "function")),
+                                graft(builder, builder.use("dispatch_receiver")),
                             ),
                         ),
                     ),
@@ -220,8 +243,8 @@ def _objs(builder, x):
                     is_equal(
                         builder,
                         xx(builder),
-                        code_value_value_type(builder, builder.use("r1")),
-                        inner_field(builder, "it"),
+                        code_value_value_type(builder, builder.use("interface_receiver")),
+                        inner_field(builder, "interface"),
                     )
                 ),
                 return_method(
@@ -231,9 +254,11 @@ def _objs(builder, x):
                         loc(builder),
                         builder.concatenate(
                             builder.string("iface: the receiver, a "),
-                            type_description(builder, code_value_value_type(builder, builder.use("r1"))),
+                            type_description(
+                                builder, code_value_value_type(builder, builder.use("interface_receiver"))
+                            ),
                             builder.string(", is not an implementation of "),
-                            type_description(builder, inner_field(builder, "it")),
+                            type_description(builder, inner_field(builder, "interface")),
                         ),
                     ),
                 ),
@@ -242,7 +267,7 @@ def _objs(builder, x):
             # binding's drop holds its inner: no scope), borrowed for the call, and dropped after it (a temporary's
             # payload is destroyed then)
             builder.let(
-                "ibr",
+                "interface_bind_result",
                 unwrap_method(
                     builder,
                     interface_call(
@@ -253,68 +278,85 @@ def _objs(builder, x):
                             aspect_lookup(
                                 builder,
                                 xx(builder),
-                                inner_field(builder, "it"),
+                                inner_field(builder, "interface"),
                                 builder.module_builder.eval_aspect_bind(),
                             ),
                             "value",
                         ),
                         builder.record(
-                            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", builder.use("r1"))
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("cv", builder.use("interface_receiver")),
                         ),
                     ),
                     code_value_type(builder),
                 ),
             ),
-            builder.let("icell", construct(builder, "bcell", entry("v", builder.field(builder.use("ibr"), "binding")))),
             builder.let(
-                "iu",
+                "interface_cell",
+                construct(builder, "bcell", entry("v", builder.field(builder.use("interface_bind_result"), "binding"))),
+            ),
+            builder.let(
+                "interface_use",
                 unwrap_code_value_method(
                     builder,
-                    consume_through_cell(builder, builder.field(builder.use("ibr"), "binding"), builder.use("icell")),
+                    consume_through_cell(
+                        builder,
+                        builder.field(builder.use("interface_bind_result"), "binding"),
+                        builder.use("interface_cell"),
+                    ),
                 ),
             ),
             builder.let(
-                "recv",
+                "dispatch_receiver",
                 unwrap_code_value_method(
-                    builder, cast_value(builder, xx(builder), loc(builder), builder.use("pt"), builder.use("iu"))
+                    builder,
+                    cast_value(
+                        builder, xx(builder), loc(builder), builder.use("dispatch_type"), builder.use("interface_use")
+                    ),
                 ),
             ),
             builder.let(
-                "icall",
+                "interface_call",
                 staged_in(
                     builder,
-                    builder.call(builder.lower(inner_field(builder, "fn")), graft(builder, builder.use("recv"))),
+                    builder.call(
+                        builder.lower(inner_field(builder, "function")),
+                        graft(builder, builder.use("dispatch_receiver")),
+                    ),
                 ),
             ),
             builder.let(
-                "idc",
+                "interface_drop_code",
                 unwrap_method(
                     builder,
                     interface_call(
                         builder,
                         binding_t(builder),
                         "drop",
-                        builder.call_method(builder.use("icell"), "get", builder.tuple()),
+                        builder.call_method(builder.use("interface_cell"), "get", builder.tuple()),
                         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                     ),
                     code_value_type(builder),
                 ),
             ),
             builder.let(
-                "icode",
+                "interface_code",
                 codes(
                     builder,
-                    builder.field(builder.use("ibr"), "code"),
-                    code_value_code(builder, builder.use("icall")),
-                    builder.use("idc"),
+                    builder.field(builder.use("interface_bind_result"), "code"),
+                    code_value_code(builder, builder.use("interface_call")),
+                    builder.use("interface_drop_code"),
                 ),
             ),
             *call_result(
                 builder,
                 builder.if_else(
-                    code_value_has_value(builder, builder.use("icall")),
-                    code_value_of(builder, builder.use("icode"), code_value_value(builder, builder.use("icall"))),
-                    code_value_no_value(builder, builder.use("icode")),
+                    code_value_has_value(builder, builder.use("interface_call")),
+                    code_value_of(
+                        builder, builder.use("interface_code"), code_value_value(builder, builder.use("interface_call"))
+                    ),
+                    code_value_no_value(builder, builder.use("interface_code")),
                 ),
             ),
         ],
@@ -322,34 +364,35 @@ def _objs(builder, x):
 
     # ---- the interface type: the union's aspects (bind, drop, the element aspect), except that it has no
     # components and no `match` ----
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("itt"),
-            object_type(builder, "itt_m"),
-            *[entry(f, inner_field(builder, f)) for f, _ in TYPE_FIELDS],
+            builder.use("interface_type"),
+            object_type(builder, "interface_type_interface"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in TYPE_FIELDS],
         )
     )
 
-    def to_union(dest):
-        """Whether `dest` is the union itself (its type or view); not the borrow a dispatch takes when an
-        implementation drops: a borrow comes from a binding of the value (`im`), never from the value itself."""
+    def to_union(destination_type):
+        """Whether `destination_type` is the union itself (its type or view); not the borrow a dispatch takes when an
+        implementation drops: a borrow comes from a binding of the value (`interface_method`), never from the value
+        itself."""
         return or_bool(
             builder,
-            is_equal(builder, xx(builder), dest, inner_field(builder, "ut")),
-            is_equal(builder, xx(builder), dest, inner_field(builder, "raw")),
+            is_equal(builder, xx(builder), destination_type, inner_field(builder, "union_type")),
+            is_equal(builder, xx(builder), destination_type, inner_field(builder, "raw")),
         )
 
     self_type(
         builder,
-        x,
-        "itt",
+        statements,
+        "interface_type",
         builder.concatenate(
             builder.string("iface("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
         ),
         builder.module_builder.if_of(
             [
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "itt_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "interface_type_interface_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
@@ -361,7 +404,7 @@ def _objs(builder, x):
                     builder.option_none(builder.module_builder.types_aspect()),
                 ),
             ],
-            type_aspect(builder, xx(builder), inner_field(builder, "ut"), argument(builder, "key")),
+            type_aspect(builder, xx(builder), inner_field(builder, "union_type"), argument(builder, "key")),
         ),
         body(
             builder,
@@ -371,13 +414,17 @@ def _objs(builder, x):
             ),
             builder.foreach(
                 inner_field(builder, "selves"),
-                "__s",
+                "__self_type",
                 builder.if_only(
                     or_bool(
                         builder,
-                        is_equal(builder, xx(builder), builder.use("__s"), argument(builder, "source_type")),
+                        is_equal(builder, xx(builder), builder.use("__self_type"), argument(builder, "source_type")),
                         type_can_convert(
-                            builder, xx(builder), loc(builder), argument(builder, "source_type"), builder.use("__s")
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            argument(builder, "source_type"),
+                            builder.use("__self_type"),
                         ),
                     ),
                     return_method(builder, builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
@@ -395,66 +442,71 @@ def _objs(builder, x):
             # borrow of a plain record copies; an implementation's own type wins over one its value converts to, as
             # two implementations may be records of one shape): the union's constructor of its variant, the result
             # viewed as the interface
-            builder.let("ix", builder.record(entry("v", builder.int_of(-1)))),
-            builder.let("ic", builder.record(entry("v", builder.int_of(-1)))),
-            count_let(builder, "si"),
+            builder.let("exact_index", builder.record(entry("value", builder.int_of(-1)))),
+            builder.let("convertible_index", builder.record(entry("value", builder.int_of(-1)))),
+            count_let(builder, "self_index"),
             builder.foreach(
                 inner_field(builder, "selves"),
-                "__s",
+                "__self_type",
                 builder.sequence(
                     builder.let(
-                        "seq",
+                        "self_equal",
                         is_equal(
                             builder,
                             xx(builder),
-                            builder.use("__s"),
+                            builder.use("__self_type"),
                             code_value_value_type(builder, argument(builder, "cv")),
                         ),
                     ),
                     builder.let(
-                        "scv",
+                        "self_converts",
                         type_can_convert(
                             builder,
                             xx(builder),
                             loc(builder),
                             code_value_value_type(builder, argument(builder, "cv")),
-                            builder.use("__s"),
+                            builder.use("__self_type"),
                         ),
                     ),
                     builder.if_only(
                         and_bool(
                             builder,
-                            builder.equal(builder.field(builder.use("ix"), "v"), builder.int_of(-1)),
-                            builder.use("seq"),
+                            builder.equal(builder.field(builder.use("exact_index"), "value"), builder.int_of(-1)),
+                            builder.use("self_equal"),
                         ),
                         builder.module_builder.set(
-                            builder.field(builder.use("ix"), "v"), builder.field(builder.use("si"), "v")
+                            builder.field(builder.use("exact_index"), "value"),
+                            builder.field(builder.use("self_index"), "v"),
                         ),
                     ),
                     builder.if_only(
                         and_bool(
                             builder,
-                            builder.equal(builder.field(builder.use("ic"), "v"), builder.int_of(-1)),
-                            builder.use("scv"),
+                            builder.equal(builder.field(builder.use("convertible_index"), "value"), builder.int_of(-1)),
+                            builder.use("self_converts"),
                         ),
                         builder.module_builder.set(
-                            builder.field(builder.use("ic"), "v"), builder.field(builder.use("si"), "v")
+                            builder.field(builder.use("convertible_index"), "value"),
+                            builder.field(builder.use("self_index"), "v"),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("si"), "v")),
+                    builder.increment(builder.field(builder.use("self_index"), "v")),
                 ),
             ),
             builder.let(
-                "exact", builder.not_(builder.equal(builder.field(builder.use("ix"), "v"), builder.int_of(-1)))
+                "exact",
+                builder.not_(builder.equal(builder.field(builder.use("exact_index"), "value"), builder.int_of(-1))),
             ),
             builder.let(
-                "vi",
+                "variant_index",
                 builder.if_else(
-                    builder.use("exact"), builder.field(builder.use("ix"), "v"), builder.field(builder.use("ic"), "v")
+                    builder.use("exact"),
+                    builder.field(builder.use("exact_index"), "value"),
+                    builder.field(builder.use("convertible_index"), "value"),
                 ),
             ),
             builder.if_only(
-                builder.equal(builder.use("vi"), builder.int_of(-1)),
+                builder.equal(builder.use("variant_index"), builder.int_of(-1)),
                 return_method(
                     builder,
                     error_code_value(
@@ -469,15 +521,17 @@ def _objs(builder, x):
                     ),
                 ),
             ),
-            builder.let("vname", builder.call_method(inner_field(builder, "names"), "get", builder.use("vi"))),
-            builder.let("mkeys", builder.list_new(builder.module_builder.types_constkey())),
+            builder.let(
+                "variant_name", builder.call_method(inner_field(builder, "names"), "get", builder.use("variant_index"))
+            ),
+            builder.let("make_keys", builder.list_new(builder.module_builder.types_constkey())),
             builder.foreach(
                 inner_field(builder, "make"),
-                "__me",
-                builder.push(builder.use("mkeys"), builder.field(builder.use("__me"), "key")),
+                "__make_entry",
+                builder.push(builder.use("make_keys"), builder.field(builder.use("__make_entry"), "key")),
             ),
             builder.if_only(
-                builder.not_(builder.call_method(inner_field(builder, "make"), "has", builder.use("vname"))),
+                builder.not_(builder.call_method(inner_field(builder, "make"), "has", builder.use("variant_name"))),
                 return_method(
                     builder,
                     error_code_value(
@@ -485,16 +539,18 @@ def _objs(builder, x):
                         loc(builder),
                         builder.concatenate(
                             builder.string("iface: no constructor for "),
-                            tm.key_string(builder, builder.use("vname")),
+                            tm.key_string(builder, builder.use("variant_name")),
                             builder.string(" among "),
-                            tm.keys_joined(builder, builder.use("mkeys"), ","),
+                            tm.keys_joined(builder, builder.use("make_keys"), ","),
                         ),
                     ),
                 ),
             ),
-            builder.let("ctor", builder.call_method(inner_field(builder, "make"), "get", builder.use("vname"))),
             builder.let(
-                "sv",
+                "constructor", builder.call_method(inner_field(builder, "make"), "get", builder.use("variant_name"))
+            ),
+            builder.let(
+                "self_value",
                 builder.if_else(
                     builder.use("exact"),
                     argument(builder, "cv"),
@@ -504,17 +560,20 @@ def _objs(builder, x):
                             builder,
                             xx(builder),
                             loc(builder),
-                            builder.call_method(inner_field(builder, "selves"), "get", builder.use("vi")),
+                            builder.call_method(inner_field(builder, "selves"), "get", builder.use("variant_index")),
                             argument(builder, "cv"),
                         ),
                     ),
                 ),
             ),
             builder.let(
-                "uv",
-                staged_in(builder, builder.call(builder.lower(builder.use("ctor")), graft(builder, builder.use("sv")))),
+                "union_value",
+                staged_in(
+                    builder,
+                    builder.call(builder.lower(builder.use("constructor")), graft(builder, builder.use("self_value"))),
+                ),
             ),
-            builder.return_(ok_code_value(builder, retag_values(builder, builder.use("uv"), outer(builder)))),
+            builder.return_(ok_code_value(builder, retag_values(builder, builder.use("union_value"), outer(builder)))),
         ),
         body(builder, builder.return_(to_union(argument(builder, "dest_type")))),
         body(
@@ -537,10 +596,10 @@ def _objs(builder, x):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "itt_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "interface_type_interface"),
                     builder.equal(
                         inner_field(builder, "id"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "itt_m", "id"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "interface_type_interface", "id"),
                     ),
                 )
             ),
@@ -549,15 +608,15 @@ def _objs(builder, x):
 
 
 def _declare_parts(builder):
-    """Host statements of `iface.declare` over `__a` (`{methods, impls}`), ending in its constant result. Every
-    implementation's checks run, their errors (and the implementation count's) gathered in `id_ec`, before they leave
-    together."""
+    """Host statements of `iface.declare` over `__argument` (`{methods, impls}`), ending in its constant result. Every
+    implementation's checks run, their errors (and the implementation count's) gathered in `declare_errors`, before they
+    leave together."""
     fail = fail_return(builder)
     label = "iface.declare"
-    expr_t = builder.module_builder.types_expr()
+    expr_type = builder.module_builder.types_expr()
 
-    def lowered_stage(v):
-        return builder.stage(builder.lower(v))
+    def lowered_stage(value):
+        return builder.stage(builder.lower(value))
 
     def key_stage(key):
         """A name (a string key, checked as the implementations are read) as a staged constant string."""
@@ -566,136 +625,152 @@ def _declare_parts(builder):
         )
 
     # an independent check: its error is gathered and the checks go on
-    check_fail = tm.fail_collect(builder, "id_ec", builder.sequence())
+    check_fail = tm.fail_collect(builder, "declare_errors", builder.sequence())
     # the duplicate check: one error for the implementation, leaving the scan of the earlier ones
-    dup_fail = tm.fail_collect(builder, "id_ec", builder.module_builder.return_label("id_dl"))
+    duplicate_fail = tm.fail_collect(
+        builder, "declare_errors", builder.module_builder.return_label("declare_implementation")
+    )
     return [
-        builder.let("mets", builder.field(builder.use("__a"), "methods")),
-        builder.let("ims", builder.field(builder.use("__a"), "impls")),
+        builder.let("methods", builder.field(builder.use("__argument"), "methods")),
+        builder.let("implementations", builder.field(builder.use("__argument"), "impls")),
         builder.let("names", builder.list_new(builder.module_builder.types_constkey())),
         builder.let("selves", builder.list_new(eval_type(builder))),
         builder.let(
-            "dr", builder.record(entry("v", builder.module_builder.as_(builder.boolean(False), bool_type(builder))))
+            "any_drops",
+            builder.record(entry("value", builder.module_builder.as_(builder.boolean(False), bool_type(builder)))),
         ),
-        builder.let("name_cells", builder.list_new(expr_t)),
+        builder.let("name_cells", builder.list_new(expr_type)),
         builder.let("payload_entries", builder.list_new(builder.module_builder.builtin("types", "expr_record_entry"))),
-        count_let(builder, "nm"),
-        count_loop(builder, "nm", builder.use("mets")),
-        tm.gather_let(builder, "id_ec"),
+        count_let(builder, "method_count"),
+        count_loop(builder, "method_count", builder.use("methods")),
+        tm.gather_let(builder, "declare_errors"),
         builder.foreach(
-            builder.use("ims"),
-            "ie",
+            builder.use("implementations"),
+            "implementation_entry",
             builder.sequence(
-                builder.let("iname", builder.field(builder.use("ie"), "key")),
+                builder.let("implementation_name", builder.field(builder.use("implementation_entry"), "key")),
                 builder.if_only(
                     builder.not_(
                         builder.field(
-                            builder.call(builder.eval_builtin("constkey_str"), builder.use("iname")), "is_some"
+                            builder.call(builder.eval_builtin("constkey_str"), builder.use("implementation_name")),
+                            "is_some",
                         )
                     ),
                     fail("iface.declare: an implementation's name is a string"),
                 ),
-                builder.let("sel", builder.field(builder.field(builder.use("ie"), "value"), "self")),
-                builder.let("ims_m", builder.field(builder.field(builder.use("ie"), "value"), "methods")),
+                builder.let(
+                    "self_type", builder.field(builder.field(builder.use("implementation_entry"), "value"), "self")
+                ),
+                builder.let(
+                    "implementation_methods",
+                    builder.field(builder.field(builder.use("implementation_entry"), "value"), "methods"),
+                ),
                 builder.if_only(
                     builder.not_(
                         has_aspect_type(
                             builder,
                             xx(builder),
-                            builder.use("sel"),
+                            builder.use("self_type"),
                             builder.lower(builder.field(builder.use("values"), "zero_i")),
                         )
                     ),
                     check_fail(
                         builder.concatenate(
                             builder.string("iface.declare: the type of "),
-                            tm.key_string(builder, builder.use("iname")),
+                            tm.key_string(builder, builder.use("implementation_name")),
                             builder.string(", "),
-                            type_description(builder, builder.use("sel")),
+                            type_description(builder, builder.use("self_type")),
                             builder.string(", has no zero (values.zero_i)"),
                         )
                     ),
                 ),
                 builder.module_builder.labeled(
-                    "id_dl",
+                    "declare_implementation",
                     builder.foreach(
                         builder.use("selves"),
-                        "__o",
+                        "__other_self",
                         builder.if_only(
-                            is_equal(builder, xx(builder), builder.use("__o"), builder.use("sel")),
-                            dup_fail(
+                            is_equal(builder, xx(builder), builder.use("__other_self"), builder.use("self_type")),
+                            duplicate_fail(
                                 builder.concatenate(
                                     builder.string("iface.declare: two implementations are of the type "),
-                                    type_description(builder, builder.use("sel")),
+                                    type_description(builder, builder.use("self_type")),
                                 )
                             ),
                         ),
                     ),
                 ),
-                count_let(builder, "nf"),
-                count_loop(builder, "nf", builder.use("ims_m")),
+                count_let(builder, "function_count"),
+                count_loop(builder, "function_count", builder.use("implementation_methods")),
                 builder.if_only(
                     builder.not_(
-                        builder.equal(builder.field(builder.use("nf"), "v"), builder.field(builder.use("nm"), "v"))
+                        builder.equal(
+                            builder.field(builder.use("function_count"), "v"),
+                            builder.field(builder.use("method_count"), "v"),
+                        )
                     ),
                     check_fail(
                         builder.concatenate(
                             builder.string("iface.declare: "),
-                            tm.key_string(builder, builder.use("iname")),
+                            tm.key_string(builder, builder.use("implementation_name")),
                             builder.string(" must implement exactly the interface's methods"),
                         )
                     ),
                 ),
                 builder.foreach(
-                    builder.use("mets"),
-                    "__m",
+                    builder.use("methods"),
+                    "__method",
                     builder.if_only(
                         builder.not_(
-                            builder.call_method(builder.use("ims_m"), "has", builder.field(builder.use("__m"), "key"))
+                            builder.call_method(
+                                builder.use("implementation_methods"),
+                                "has",
+                                builder.field(builder.use("__method"), "key"),
+                            )
                         ),
                         check_fail(
                             builder.concatenate(
                                 builder.string("iface.declare: "),
-                                tm.key_string(builder, builder.use("iname")),
+                                tm.key_string(builder, builder.use("implementation_name")),
                                 builder.string(" does not implement "),
-                                tm.key_string(builder, builder.field(builder.use("__m"), "key")),
+                                tm.key_string(builder, builder.field(builder.use("__method"), "key")),
                             )
                         ),
                     ),
                 ),
                 builder.if_only(
-                    has_aspect_type(builder, xx(builder), builder.use("sel"), drop_aspect(builder)),
+                    has_aspect_type(builder, xx(builder), builder.use("self_type"), drop_aspect(builder)),
                     builder.module_builder.set(
-                        builder.field(builder.use("dr"), "v"),
+                        builder.field(builder.use("any_drops"), "value"),
                         builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
                     ),
                 ),
-                builder.push(builder.use("names"), builder.use("iname")),
-                builder.push(builder.use("selves"), builder.use("sel")),
-                builder.push(builder.use("name_cells"), key_stage(builder.use("iname"))),
+                builder.push(builder.use("names"), builder.use("implementation_name")),
+                builder.push(builder.use("selves"), builder.use("self_type")),
+                builder.push(builder.use("name_cells"), key_stage(builder.use("implementation_name"))),
                 builder.push(
                     builder.use("payload_entries"),
                     builder.call(
                         builder.eval_builtin("expr_record_entry"),
                         builder.record(
-                            entry("key", key_stage(builder.use("iname"))),
-                            entry("value", lowered_stage(builder.use("sel"))),
+                            entry("key", key_stage(builder.use("implementation_name"))),
+                            entry("value", lowered_stage(builder.use("self_type"))),
                         ),
                     ),
                 ),
             ),
         ),
-        count_let(builder, "ni"),
-        count_loop(builder, "ni", builder.use("names")),
+        count_let(builder, "implementation_count"),
+        count_loop(builder, "implementation_count", builder.use("names")),
         builder.if_only(
-            builder.equal(builder.field(builder.use("ni"), "v"), builder.int_of(0)),
+            builder.equal(builder.field(builder.use("implementation_count"), "v"), builder.int_of(0)),
             check_fail("iface.declare: an interface needs an implementation"),
         ),
-        tm.fail_gathered(builder, "id_ec", fail),
+        tm.fail_gathered(builder, "declare_errors", fail),
         # The union over the implementations (union.declare over the names, union.impl with each self as its
         # variant's payload: both in the caller's context, as the kits call them) and the interface type over it.
         builder.let(
-            "names_cv",
+            "names_code_value",
             unwrap_code_value_method(
                 builder,
                 const_eval_in(
@@ -713,12 +788,12 @@ def _declare_parts(builder):
             builder,
             label,
             builder.field(builder.use("union"), "declare"),
-            graft(builder, builder.use("names_cv")),
-            "ud",
+            graft(builder, builder.use("names_code_value")),
+            "declared_union",
             ["raw"],
         ),
         builder.let(
-            "payloads_cv",
+            "payloads_code_value",
             unwrap_code_value_method(
                 builder,
                 const_eval_in(
@@ -737,56 +812,69 @@ def _declare_parts(builder):
             label,
             builder.field(builder.use("union"), "impl"),
             builder.record(
-                entry("union", builder.lower(builder.use("ud_raw"))),
-                entry("payloads", graft(builder, builder.use("payloads_cv"))),
+                entry("union", builder.lower(builder.use("declared_union_raw"))),
+                entry("payloads", graft(builder, builder.use("payloads_code_value"))),
             ),
-            "ui",
+            "implemented_union",
             ["type", "ref"],
         ),
-        *const_argument(builder, label, field(builder, builder.use("ui_f"), "make"), ("keyed", "wrapper"), "ui_make"),
-        builder.let(
-            "pt", builder.if_else(builder.field(builder.use("dr"), "v"), builder.use("ui_ref"), builder.use("ud_raw"))
+        *const_argument(
+            builder,
+            label,
+            field(builder, builder.use("implemented_union_f"), "make"),
+            ("keyed", "wrapper"),
+            "implemented_union_make",
         ),
         builder.let(
-            "it",
+            "dispatch_type",
+            builder.if_else(
+                builder.field(builder.use("any_drops"), "value"),
+                builder.use("implemented_union_ref"),
+                builder.use("declared_union_raw"),
+            ),
+        ),
+        builder.let(
+            "interface",
             builder.module_builder.as_(
                 construct(
                     builder,
-                    "itt",
+                    "interface_type",
                     entry("id", fresh_unique(builder)),
                     entry("names", builder.use("names")),
                     entry("selves", builder.use("selves")),
-                    entry("ut", builder.use("ui_type")),
-                    entry("raw", builder.use("ud_raw")),
-                    entry("pt", builder.use("pt")),
-                    entry("make", builder.use("ui_make")),
+                    entry("union_type", builder.use("implemented_union_type")),
+                    entry("raw", builder.use("declared_union_raw")),
+                    entry("dispatch_type", builder.use("dispatch_type")),
+                    entry("make", builder.use("implemented_union_make")),
                 ),
                 builder.module_builder.eval_type(),
             ),
         ),
-        # One dispatch function per method over the union `s`: a match running the implementation's function on
-        # the payload of the variant held.
+        # One dispatch function per method over the union `union_value`: a match running the implementation's function
+        # on the payload of the variant held.
         builder.let(
-            "refs", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.types_lower_empty())
+            "method_references",
+            builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.types_lower_empty()),
         ),
         builder.foreach(
-            builder.use("mets"),
-            "me",
+            builder.use("methods"),
+            "method_entry",
             builder.sequence(
-                builder.let("mname", builder.field(builder.use("me"), "key")),
+                builder.let("method_name", builder.field(builder.use("method_entry"), "key")),
                 builder.let("cases", builder.list_new(builder.module_builder.builtin("types", "expr_match_branch"))),
                 builder.foreach(
                     builder.use("names"),
-                    "__n",
+                    "__name",
                     builder.sequence(
                         builder.let(
-                            "fw",
+                            "function_wrapper",
                             builder.call_method(
                                 builder.field(
-                                    builder.call_method(builder.use("ims"), "get", builder.use("__n")), "methods"
+                                    builder.call_method(builder.use("implementations"), "get", builder.use("__name")),
+                                    "methods",
                                 ),
                                 "get",
-                                builder.use("mname"),
+                                builder.use("method_name"),
                             ),
                         ),
                         builder.push(
@@ -794,12 +882,15 @@ def _declare_parts(builder):
                             builder.call(
                                 builder.eval_builtin("expr_match_branch"),
                                 builder.record(
-                                    entry("condition", key_stage(builder.use("__n"))),
+                                    entry("condition", key_stage(builder.use("__name"))),
                                     entry(
                                         "body",
                                         builder.stage(
                                             builder.return_(
-                                                builder.call(builder.lower(builder.use("fw")), builder.use("x"))
+                                                builder.call(
+                                                    builder.lower(builder.use("function_wrapper")),
+                                                    builder.use("payload"),
+                                                )
                                             )
                                         ),
                                     ),
@@ -816,22 +907,23 @@ def _declare_parts(builder):
                             entry(
                                 "name",
                                 builder.concatenate(
-                                    builder.string("iface_"),
+                                    builder.string("interface_"),
                                     identifier_of(builder, tm.keys_joined(builder, builder.use("names"), "_")),
                                     builder.string("_"),
-                                    identifier_of(builder, tm.key_string(builder, builder.use("mname"))),
+                                    identifier_of(builder, tm.key_string(builder, builder.use("method_name"))),
                                 ),
                             ),
                             entry(
-                                "params", builder.list_new(builder.module_builder.types_string(), builder.string("s"))
+                                "params",
+                                builder.list_new(builder.module_builder.types_string(), builder.string("union_value")),
                             ),
                             entry(
                                 "ty",
                                 function_type_of(
                                     builder,
                                     builder.lower(builder.use("lib")),
-                                    [builder.use("pt")],
-                                    builder.field(builder.use("me"), "value"),
+                                    [builder.use("dispatch_type")],
+                                    builder.field(builder.use("method_entry"), "value"),
                                 ),
                             ),
                             entry(
@@ -843,15 +935,15 @@ def _declare_parts(builder):
                                         entry(
                                             "exprs",
                                             builder.list_new(
-                                                expr_t,
+                                                expr_type,
                                                 builder.call(
                                                     builder.eval_builtin("expr_match"),
                                                     builder.record(
                                                         entry("loc", loc(builder)),
-                                                        entry("base", builder.stage(builder.use("s"))),
-                                                        entry("element_key", builder.stage(builder.string("x"))),
+                                                        entry("base", builder.stage(builder.use("union_value"))),
+                                                        entry("element_key", builder.stage(builder.string("payload"))),
                                                         entry("cases", builder.use("cases")),
-                                                        entry("fallback", builder.option_none(expr_t)),
+                                                        entry("fallback", builder.option_none(expr_type)),
                                                     ),
                                                 ),
                                             ),
@@ -864,20 +956,20 @@ def _declare_parts(builder):
                     ),
                 ),
                 builder.call_method(
-                    builder.use("refs"),
+                    builder.use("method_references"),
                     "put",
                     builder.tuple(
-                        builder.use("mname"),
+                        builder.use("method_name"),
                         wrapper_data(
                             builder,
                             lower_wrapper(
                                 builder,
                                 construct(
                                     builder,
-                                    "im",
-                                    entry("it", builder.use("it")),
-                                    entry("key", builder.use("mname")),
-                                    entry("fn", wrapper_data(builder, builder.use("dispatch"))),
+                                    "interface_method",
+                                    entry("interface", builder.use("interface")),
+                                    entry("key", builder.use("method_name")),
+                                    entry("function", wrapper_data(builder, builder.use("dispatch"))),
                                 ),
                             ),
                         ),
@@ -885,36 +977,38 @@ def _declare_parts(builder):
                 ),
             ),
         ),
-        const_result(builder, ("type", builder.use("it")), ("methods", builder.use("refs"))),
+        const_result(builder, ("type", builder.use("interface")), ("methods", builder.use("method_references"))),
     ]
 
 
 def module(builder):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(builder, x, libs=("union",))
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    bind_value_aspects(builder, x)
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements, libs=("union",))
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, statements)
     # the borrow machinery's cell-held bindings (lifetimes.atz, under borrows.py's names): a method call binds an
     # interface value for a borrowed dispatch
-    x.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
-    bind_exports(builder, x, builder.use("lifetimes"))
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
-    _objs(builder, x)
+    statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
+    bind_exports(builder, statements, builder.use("lifetimes"))
+    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.option_type_let())
+    _objects(builder, statements)
     const_function(
         builder,
-        x,
+        statements,
         "declare_b",
         "iface.declare",
         body(
             builder,
-            *const_argument(builder, "iface.declare", argument(builder, "argument"), DECLARE_SPEC, "__a"),
+            *const_argument(builder, "iface.declare", argument(builder, "argument"), DECLARE_SPEC, "__argument"),
             *_declare_parts(builder),
         ),
         result=("rec", [("type", "type"), ("methods", ("keyed", "wrapper"))]),
         arg=DECLARE_SPEC,
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("declare", builder.field(builder.use("declare_b"), "func")))))
-    return x
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(
+        builder.return_(builder.record(entry("declare", builder.field(builder.use("declare_b"), "func"))))
+    )
+    return statements

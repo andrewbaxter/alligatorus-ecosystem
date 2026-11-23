@@ -7,34 +7,34 @@ from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import text_llvm
 
-INTS = [0, 7, -7, 2147483647, -2147483648]
+INTEGERS = [0, 7, -7, 2147483647, -2147483648]
 PARSES = [
-    ("p42", "42"),
-    ("pm9", "-9"),
-    ("pe", ""),
-    ("pm", "-"),
-    ("p1x", "1x"),
-    ("p007", "007"),
-    ("pmax1", "2147483648"),
-    ("pmin", "-2147483648"),
-    ("pmin1", "-2147483649"),
+    ("parse_42", "42"),
+    ("parse_minus_9", "-9"),
+    ("parse_empty", ""),
+    ("parse_minus", "-"),
+    ("parse_1x", "1x"),
+    ("parse_007", "007"),
+    ("parse_max_plus_one", "2147483648"),
+    ("parse_min", "-2147483648"),
+    ("parse_min_minus_one", "-2147483649"),
 ]
 
 
-def app_main(builder, k, top, imports, body, extra=()):
+def app_main(builder, kit, top, imports, body, extra=()):
     """An llvm app's module level: libc, the module `ll`, the libraries `imports` ((binding, file, names) triples,
     each name bound from the library), `extra` (module statements over all of those: dependencies the body calls)
     and the `main` export over `body` (statements in a block labeled `main`: `return_to("main", status)` leaves it
     with an i32 status, its values dropped; main yields 0 after the last); returns the module's statements ending in
     the built app."""
     top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
-    for bind, file, names in imports:
-        top.append(builder.let(bind, builder.import_local(bind, file)))
-        for n in names:
-            top.append(builder.let(n, builder.field(builder.use(bind), n)))
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    for binding, file, names in imports:
+        top.append(builder.let(binding, builder.import_local(binding, file)))
+        for name in names:
+            top.append(builder.let(name, builder.field(builder.use(binding), name)))
     top.extend(extra)
-    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
     top.append(platform_let(builder))
     top.append(
         builder.let(
@@ -50,7 +50,7 @@ def app_main(builder, k, top, imports, body, extra=()):
                         builder.stage(
                             builder.module_builder.labeled(
                                 "main",
-                                builder.sequence(*body, builder.module_builder.return_to("main", k.num(0, "t_i32"))),
+                                builder.sequence(*body, builder.module_builder.return_to("main", kit.num(0, "t_i32"))),
                             )
                         ),
                     ),
@@ -62,57 +62,59 @@ def app_main(builder, k, top, imports, body, extra=()):
     return top
 
 
-def print_str(builder, k, s):
-    """A statement writing the `str` `s` to stdout (libc's `write`)."""
+def print_string(builder, kit, text):
+    """A statement writing the `str` `text` to stdout (libc's `write`)."""
     return builder.sequence(
-        builder.let("ps", s),
+        builder.let("ps", text),
         builder.let(
             "pw",
-            k.lib(
+            kit.lib(
                 "libc",
                 "write",
-                k.num(1, "t_i32"),
-                k.cast(builder.field(builder.use("ps"), "data"), "t_pv"),
+                kit.num(1, "t_i32"),
+                kit.cast(builder.field(builder.use("ps"), "data"), "t_pv"),
                 builder.field(builder.use("ps"), "len"),
             ),
         ),
     )
 
 
-def sconst(builder, k, name):
+def string_constant(builder, kit, name):
     """The text dependency `name` as a `str`."""
-    return builder.module_builder.as_(builder.call(k.lo(name), builder.tuple()), k.lo("str_of"))
+    return builder.module_builder.as_(builder.call(kit.lo(name), builder.tuple()), kit.lo("str_of"))
 
 
-def line(builder, k, s):
-    """A statement writing the `str` `s` and a newline (the text dependency `nl`)."""
-    return builder.sequence(print_str(builder, k, s), print_str(builder, k, sconst(builder, k, "nl")))
+def line(builder, kit, text):
+    """A statement writing the `str` `text` and a newline (the text dependency `nl`)."""
+    return builder.sequence(
+        print_string(builder, kit, text), print_string(builder, kit, string_constant(builder, kit, "nl"))
+    )
 
 
 def module(builder):
     top = []
-    k = Kit(builder)
-    k.bind(top)
-    k.text(top, "nl", "\n")
-    k.text(top, "none_s", "none")
+    kit = Kit(builder)
+    kit.bind(top)
+    kit.text(top, "nl", "\n")
+    kit.text(top, "none_text", "none")
     for name, text in PARSES:
-        k.text(top, name, text)
-    v = builder.use
+        kit.text(top, name, text)
+    use = builder.use
 
-    def int_text(n):
-        return k.lib("text", "int_text", builder.module_builder.as_(v("out"), k.lo("bytes_mut")), n)
+    def int_text(value):
+        return kit.lib("text", "int_text", builder.module_builder.as_(use("out"), kit.lo("bytes_mut")), value)
 
-    body = [builder.let("out", k.call("bytes_new", builder.tuple()))] + [
-        line(builder, k, int_text(k.num(n, "t_i32"))) for n in INTS
+    body = [builder.let("out", kit.call("bytes_new", builder.tuple()))] + [
+        line(builder, kit, int_text(kit.num(value, "t_i32"))) for value in INTEGERS
     ]
     for name, _ in PARSES:
         body.append(
             builder.match_of(
-                k.lib("text", "int_parse", sconst(builder, k, name)),
-                "pv",
+                kit.lib("text", "int_parse", string_constant(builder, kit, name)),
+                "parsed",
                 None,
-                entry("some", line(builder, k, int_text(v("pv")))),
-                entry("none", line(builder, k, sconst(builder, k, "none_s"))),
+                entry("some", line(builder, kit, int_text(use("parsed")))),
+                entry("none", line(builder, kit, string_constant(builder, kit, "none_text"))),
             )
         )
-    return app_main(builder, k, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body)
+    return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body)

@@ -18,10 +18,10 @@ from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 AT_MAX = "at_max"
 SUB_MAX = "sub_max"
 ZEROED_MAX = "zeroed_max"
-ERR_I32 = "err_i32"
+ERROR_I32 = "err_i32"
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -46,47 +46,53 @@ def module(builder, mode):
     top.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
     top.append(builder.let("loop", builder.field(builder.use("llvm"), "loop")))
 
-    def method(v, name, *args):
-        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(binding, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(binding), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
-    def usize(n):
-        return builder.module_builder.as_(builder.number(n), _lo(builder, "t_usize"))
+    def usize(number):
+        return builder.module_builder.as_(builder.number(number), _lower_use(builder, "t_usize"))
 
     # usize's maximum: -1 as isize wrapped (a number literal holds no more than 2^53)
     size_max = builder.call(
-        builder.field(builder.module_builder.as_(builder.number(-1), _lo(builder, "t_isize")), "wrap"),
-        _lo(builder, "t_usize"),
+        builder.field(builder.module_builder.as_(builder.number(-1), _lower_use(builder, "t_isize")), "wrap"),
+        _lower_use(builder, "t_usize"),
     )
     filled = [
-        builder.let("v", builder.call(_lo(builder, "ints_new"), builder.tuple())),
-        *[method("v", "push", builder.number(x)) for x in [10, 20, 30]],
+        builder.let("values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
+        *[method("values", "push", builder.number(value)) for value in [10, 20, 30]],
     ]
     if mode == APP:
-        check = llvm_check(builder, printf, lambda name: _lo(builder, name))
+        check = llvm_check(builder, printf, lambda name: _lower_use(builder, name))
         checks = builder.sequence(
             *filled,
             builder.let(
-                "n", builder.module_builder.as_(builder.field(builder.use("v"), "len"), _lo(builder, "t_usize"))
+                "length",
+                builder.module_builder.as_(builder.field(builder.use("values"), "len"), _lower_use(builder, "t_usize")),
             ),
-            check(builder.equal(builder.use("n"), builder.number(3))),
+            check(builder.equal(builder.use("length"), builder.number(3))),
             check(
                 builder.module_builder.operator_ge(
-                    builder.module_builder.as_(builder.field(builder.use("v"), "cap"), _lo(builder, "t_usize")),
-                    builder.use("n"),
+                    builder.module_builder.as_(
+                        builder.field(builder.use("values"), "cap"), _lower_use(builder, "t_usize")
+                    ),
+                    builder.use("length"),
                 )
             ),
-            builder.let("i", usize(0)),
-            builder.let("sum", builder.module_builder.as_(builder.number(0), _lo(builder, "t_i32"))),
+            builder.let("index", usize(0)),
+            builder.let("sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
             builder.module_builder.labeled(
                 "sum",
                 builder.foreach(
-                    _lo(builder, "loop"),
+                    _lower_use(builder, "loop"),
                     "_",
                     builder.sequence(
                         builder.if_only(
                             builder.not_(
                                 builder.module_builder.operator_lt(
-                                    builder.use("i"), builder.field(builder.use("v"), "len")
+                                    builder.use("index"), builder.field(builder.use("values"), "len")
                                 )
                             ),
                             builder.module_builder.return_label("sum"),
@@ -94,11 +100,12 @@ def module(builder, mode):
                         builder.module_builder.set(
                             builder.use("sum"),
                             builder.module_builder.operator_add(
-                                builder.use("sum"), method("v", "at", builder.use("i"))
+                                builder.use("sum"), method("values", "at", builder.use("index"))
                             ),
                         ),
                         builder.module_builder.set(
-                            builder.use("i"), builder.module_builder.operator_add(builder.use("i"), builder.number(1))
+                            builder.use("index"),
+                            builder.module_builder.operator_add(builder.use("index"), builder.number(1)),
                         ),
                     ),
                 ),
@@ -107,52 +114,59 @@ def module(builder, mode):
             # an unsigned narrower index widens losslessly
             check(
                 builder.equal(
-                    method("v", "at", builder.module_builder.as_(builder.number(2), _lo(builder, "t_u8"))),
+                    method("values", "at", builder.module_builder.as_(builder.number(2), _lower_use(builder, "t_u8"))),
                     builder.number(30),
                 )
             ),
-            builder.let("s", method("v", "slice", builder.tuple())),
+            builder.let("whole_slice", method("values", "slice", builder.tuple())),
             check(
                 builder.equal(
                     builder.field(
-                        builder.call(builder.field(builder.use("s"), "sub"), builder.tuple(usize(1), builder.use("n"))),
+                        builder.call(
+                            builder.field(builder.use("whole_slice"), "sub"),
+                            builder.tuple(usize(1), builder.use("length")),
+                        ),
                         "len",
                     ),
                     builder.number(2),
                 )
             ),
             # the largest size is above every length
-            check(builder.module_builder.operator_lt(builder.field(builder.use("s"), "len"), size_max)),
+            check(builder.module_builder.operator_lt(builder.field(builder.use("whole_slice"), "len"), size_max)),
         )
-        body = llvm_fails_body(builder, [checks], lambda name: _lo(builder, name))
+        body = llvm_fails_body(builder, [checks], lambda name: _lower_use(builder, name))
     elif mode == AT_MAX:
-        body = builder.sequence(*filled, builder.return_(method("v", "at", size_max)))
+        body = builder.sequence(*filled, builder.return_(method("values", "at", size_max)))
     elif mode == SUB_MAX:
         body = builder.sequence(
             *filled,
-            builder.let("s", method("v", "slice", builder.tuple())),
-            builder.let("bad", builder.call(builder.field(builder.use("s"), "sub"), builder.tuple(usize(1), size_max))),
+            builder.let("whole_slice", method("values", "slice", builder.tuple())),
+            builder.let(
+                "bad", builder.call(builder.field(builder.use("whole_slice"), "sub"), builder.tuple(usize(1), size_max))
+            ),
             builder.return_(
-                builder.call(builder.field(builder.field(builder.use("bad"), "len"), "wrap"), _lo(builder, "t_i32"))
+                builder.call(
+                    builder.field(builder.field(builder.use("bad"), "len"), "wrap"), _lower_use(builder, "t_i32")
+                )
             ),
         )
     elif mode == ZEROED_MAX:
         body = builder.sequence(
             *filled,
             method(
-                "v",
+                "values",
                 "zeroed",
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_div(size_max, builder.number(4)), builder.number(1)
                 ),
             ),
-            builder.return_(method("v", "at", usize(0))),
+            builder.return_(method("values", "at", usize(0))),
         )
-    elif mode == ERR_I32:
+    elif mode == ERROR_I32:
         body = builder.sequence(
             *filled,
-            builder.let("i", builder.module_builder.as_(builder.number(1), _lo(builder, "t_i32"))),
-            builder.return_(method("v", "at", builder.use("i"))),
+            builder.let("index", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+            builder.return_(method("values", "at", builder.use("index"))),
         )
     else:
         raise AssertionError(mode)

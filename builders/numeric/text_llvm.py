@@ -1,17 +1,17 @@
 """text-llvm.atz: number text for the llvm target (every configuration: native, wasm32 WASI, wasm32 browser).
 
-`int_text(out, n)` appends the decimal text of the i32 `n` to the byte buffer `out` (a `bytes_mut`: vec-llvm.atz's
-`vec(u8)` borrowed mutably) and yields it as a `str` (slice-llvm.atz's `slice(u8)` over the bytes appended; it points
-into the buffer, so it is read before the buffer grows again). `int_parse(s)` reads an i32 from the text `s` (an
-optional `-` and one or more digits, nothing else) as an `option(i32)`: `none` for any other text or a value past the
-i32 range.
+`int_text(out, value)` appends the decimal text of the i32 `value` to the byte buffer `out` (a `bytes_mut`:
+vec-llvm.atz's `vec(u8)` borrowed mutably) and yields it as a `str` (slice-llvm.atz's `slice(u8)` over the bytes
+appended; it points into the buffer, so it is read before the buffer grows again). `int_parse(text)` reads an i32 from
+the text `text` (an optional `-` and one or more digits, nothing else) as an `option(i32)`: `none` for any other text or
+a value past the i32 range.
 
-`f64_text(out, x)` appends the shortest text that reads back as the f64 `x`, laid out as ECMAScript's
+`f64_text(out, value)` appends the shortest text that reads back as the f64 `value`, laid out as ECMAScript's
 `Number.prototype.toString` lays numbers out, as a `str` the same way; a NaN or an infinity has no text (a trap), a
 zero is `0`. C has no shortest round-trip formatter (printf's `%g` takes a precision; the ECMAScript layout needs
 the shortest digits), so the digits are the module's own, the same on every platform: text_digits.py's: Steele & White's
 free-format generation as Burger & Dybvig state it, over big integers of u32 limbs in zeroed globals (`LIMBS` limbs
-after a count). `f64_parse(s)` reads an f64 from a JSON number's text (`-?digits(.digits)?([eE][+-]?digits)?`) as an
+after a count). `f64_parse(text)` reads an f64 from a JSON number's text (`-?digits(.digits)?([eE][+-]?digits)?`) as an
 `option(f64)`: the grammar checked here, the value libc's `strtod`'s (libc-core.atz's: correctly rounded) over a
 NUL-terminated copy; `none` for any other text, and for a magnitude past the f64 range (a JSON number cannot be an
 infinity).
@@ -44,314 +44,356 @@ TYPE_EXPORTS = [
 EXPORTS = ["int_text", "int_parse", "f64_text", "f64_parse"]
 
 
-def _out_len(builder, k):
+def _out_length(builder, kit):
     """The length of the `out` buffer, in a formatter's body: a usize value (the buffer's `len` is a read-only
     place)."""
-    return builder.module_builder.as_(builder.field(builder.use("out"), "len"), k.lo("t_usize"))
+    return builder.module_builder.as_(builder.field(builder.use("out"), "len"), kit.lo("t_usize"))
 
 
-def _out_byte(builder, k, i):
+def _out_byte(builder, kit, i):
     """The byte place `i` of the `out` buffer (the vec's bounds-checked element use)."""
     return builder.call(builder.field(builder.use("out"), "at"), i)
 
 
-def _push(builder, k, c):
-    """Appends `c` (a character, or an integer expression of the byte's value) to the `out` buffer."""
-    if isinstance(c, str):
-        c = k.num(ord(c), "t_i32")
-    return k.m(builder.use("out"), "push", k.wrap(c, "t_u8"))
+def _push(builder, kit, character):
+    """Appends `character` (a character, or an integer expression of the byte's value) to the `out` buffer."""
+    if isinstance(character, str):
+        character = kit.num(ord(character), "t_i32")
+    return kit.m(builder.use("out"), "push", kit.wrap(character, "t_u8"))
 
 
-def _appended(builder, k, start):
+def _appended(builder, kit, start):
     """The `str` over the bytes of the `out` buffer from `start` (a usize expression) to its end."""
     return builder.call(
         builder.field(builder.call(builder.field(builder.use("out"), "slice"), builder.tuple()), "sub"),
-        builder.tuple(start, _out_len(builder, k)),
+        builder.tuple(start, _out_length(builder, kit)),
     )
 
 
-def _char(builder, k, s, i):
-    """Byte `i` (a usize) of the `str` `s`, as an i32 (a character code)."""
-    return builder.module_builder.as_(k.m(s, "at", i), k.lo("t_i32"))
+def _character(builder, kit, text, i):
+    """Byte `i` (a usize) of the `str` `text`, as an i32 (a character code)."""
+    return builder.module_builder.as_(kit.m(text, "at", i), kit.lo("t_i32"))
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
-    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    x.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
-    x.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    x.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    x.append(builder.let("str_r", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8"))))
-    x.append(builder.let("str_t", builder.field(builder.use("str_r"), "type")))
-    x.append(builder.let("str_of", builder.field(builder.use("str_r"), "of")))
-    x.append(builder.let("bytes_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
-    for f, g in [("t", "type"), ("mut", "mut"), ("new", "new")]:
-        x.append(builder.let("bytes_" + f, builder.field(builder.use("bytes_r"), g)))
-    x.append(builder.let("opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_i32"))))
-    for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("opt_i32_" + f, builder.field(builder.use("opt_r"), g)))
-    x.append(builder.let("opt_f64_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_f64"))))
-    for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("opt_f64_" + f, builder.field(builder.use("opt_f64_r"), g)))
-    x.append(builder.let("t_pu32", k.ptr_t("t_u32")))
-    x.append(builder.let("t_pi32", k.ptr_t("t_i32")))
-    x.append(builder.let("t_pi64", k.ptr_t("t_i64")))
-    x.append(builder.let("t_pf64", k.ptr_t("t_f64")))
-    x.append(
+    kit = Kit(builder)
+    top = []
+    kit.bind(top)
+    top.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(
+        builder.let("string_types", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
+    )
+    top.append(builder.let("str_t", builder.field(builder.use("string_types"), "type")))
+    top.append(builder.let("str_of", builder.field(builder.use("string_types"), "of")))
+    top.append(builder.let("bytes_types", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
+    for suffix, field in [("t", "type"), ("mut", "mut"), ("new", "new")]:
+        top.append(builder.let("bytes_" + suffix, builder.field(builder.use("bytes_types"), field)))
+    top.append(
         builder.let(
-            "t_bg",
+            "option_i32_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_i32"))
+        )
+    )
+    for suffix, field in [("t", "type"), ("some", "some"), ("none", "none")]:
+        top.append(builder.let("opt_i32_" + suffix, builder.field(builder.use("option_i32_types"), field)))
+    top.append(
+        builder.let(
+            "option_f64_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_f64"))
+        )
+    )
+    for suffix, field in [("t", "type"), ("some", "some"), ("none", "none")]:
+        top.append(builder.let("opt_f64_" + suffix, builder.field(builder.use("option_f64_types"), field)))
+    top.append(builder.let("t_pu32", kit.ptr_t("t_u32")))
+    top.append(builder.let("t_pi32", kit.ptr_t("t_i32")))
+    top.append(builder.let("t_pi64", kit.ptr_t("t_i64")))
+    top.append(builder.let("t_pf64", kit.ptr_t("t_f64")))
+    top.append(
+        builder.let(
+            "t_big_integer",
             builder.call(
-                k.llvm("array"),
+                kit.llvm("array"),
                 builder.record(entry("elem", builder.use("t_u32")), entry("count", builder.number(1 + LIMBS))),
             ),
         )
     )
-    x.append(
+    top.append(
         builder.let(
             "t_digits",
             builder.call(
-                k.llvm("array"),
+                kit.llvm("array"),
                 builder.record(entry("elem", builder.use("t_u8")), entry("count", builder.number(DIGITS))),
             ),
         )
     )
-    _int_text(builder, k, x)
-    _int_parse(builder, k, x)
-    t = TextLlvm(builder, k)
-    text_digits.bigint(t, x)
-    text_digits.f64_text(t, x)
-    _f64_parse(builder, k, x)
-    return x + [builder.return_(builder.record(*[entry(n, builder.use(n)) for n in TYPE_EXPORTS + EXPORTS]))]
+    _int_text(builder, kit, top)
+    _int_parse(builder, kit, top)
+    text_kit = TextLlvm(builder, kit)
+    text_digits.big_integers(text_kit, top)
+    text_digits.f64_text(text_kit, top)
+    _f64_parse(builder, kit, top)
+    return top + [builder.return_(builder.record(*[entry(name, builder.use(name)) for name in TYPE_EXPORTS + EXPORTS]))]
 
 
 # The digit buffer: a double's shortest digits are at most 17 (the generation traps past 30).
 DIGITS = 32
 
 
-def _int_text(builder, k, x):
+def _int_text(builder, kit, top):
     """The digits come out lowest first and are reversed in place; the magnitude as u32 covers the most negative
     i32."""
-    v = builder.use
-    k.dep(
-        x,
+    use = builder.use
+    kit.dep(
+        top,
         "int_text",
-        ["out", "n"],
+        ["out", "value"],
         ["bytes_mut", "t_i32"],
         "str_t",
-        builder.let("start", _out_len(builder, k)),
-        builder.let("m", k.wrap(k.if_else(k.lt(v("n"), builder.number(0)), k.neg(v("n")), v("n")), "t_u32")),
-        k.loop(
+        builder.let("start", _out_length(builder, kit)),
+        builder.let(
+            "magnitude",
+            kit.wrap(
+                kit.if_else(kit.lt(use("value"), builder.number(0)), kit.neg(use("value")), use("value")), "t_u32"
+            ),
+        ),
+        kit.loop(
             "digits",
-            _push(builder, k, k.add(k.rem(v("m"), builder.number(10)), builder.number(ord("0")))),
-            builder.module_builder.set(v("m"), k.div(v("m"), builder.number(10))),
-            k.if_(k.eq(v("m"), builder.number(0)), k.brk("digits")),
+            _push(builder, kit, kit.add(kit.rem(use("magnitude"), builder.number(10)), builder.number(ord("0")))),
+            builder.module_builder.set(use("magnitude"), kit.div(use("magnitude"), builder.number(10))),
+            kit.if_(kit.eq(use("magnitude"), builder.number(0)), kit.brk("digits")),
         ),
-        k.if_(k.lt(v("n"), builder.number(0)), _push(builder, k, "-")),
-        builder.let("i", v("start")),
-        builder.let("j", k.sub(_out_len(builder, k), builder.number(1))),
-        k.loop(
+        kit.if_(kit.lt(use("value"), builder.number(0)), _push(builder, kit, "-")),
+        builder.let("i", use("start")),
+        builder.let("j", kit.sub(_out_length(builder, kit), builder.number(1))),
+        kit.loop(
             "reverse",
-            k.if_(k.ge(v("i"), v("j")), k.brk("reverse")),
-            builder.let("c", _out_byte(builder, k, v("i"))),
-            k.set(_out_byte(builder, k, v("i")), _out_byte(builder, k, v("j"))),
-            k.set(_out_byte(builder, k, v("j")), v("c")),
-            builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1))),
-            builder.module_builder.set(v("j"), k.sub(v("j"), builder.number(1))),
+            kit.if_(kit.ge(use("i"), use("j")), kit.brk("reverse")),
+            builder.let("swapped", _out_byte(builder, kit, use("i"))),
+            kit.set(_out_byte(builder, kit, use("i")), _out_byte(builder, kit, use("j"))),
+            kit.set(_out_byte(builder, kit, use("j")), use("swapped")),
+            builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))),
+            builder.module_builder.set(use("j"), kit.sub(use("j"), builder.number(1))),
         ),
-        k.ret(_appended(builder, k, v("start"))),
+        kit.ret(_appended(builder, kit, use("start"))),
     )
 
 
-def _int_parse(builder, k, x):
+def _int_parse(builder, kit, top):
     """The digits accumulate negatively (the i32 range has one more negative value than positive)."""
-    v = builder.use
-    none = k.ret(k.call("opt_i32_none", builder.tuple()))
-    k.dep(
-        x,
+    use = builder.use
+    none = kit.ret(kit.call("opt_i32_none", builder.tuple()))
+    kit.dep(
+        top,
         "int_parse",
-        ["s"],
+        ["text"],
         ["str_t"],
         "opt_i32_t",
-        builder.let("len", builder.field(v("s"), "len")),
-        builder.let("n", k.num(0, "t_i32")),
-        builder.let("i", k.num(0, "t_usize")),
-        builder.let("neg", k.num(0, "t_i32")),
-        k.if_(
-            k.and_(
-                k.gt(v("len"), builder.number(0)),
-                k.eq(_char(builder, k, v("s"), builder.number(0)), builder.number(ord("-"))),
+        builder.let("length", builder.field(use("text"), "len")),
+        builder.let("value", kit.num(0, "t_i32")),
+        builder.let("i", kit.num(0, "t_usize")),
+        builder.let("negative", kit.num(0, "t_i32")),
+        kit.if_(
+            kit.and_(
+                kit.gt(use("length"), builder.number(0)),
+                kit.eq(_character(builder, kit, use("text"), builder.number(0)), builder.number(ord("-"))),
             ),
-            builder.module_builder.set(v("neg"), builder.number(1)),
-            builder.module_builder.set(v("i"), builder.number(1)),
+            builder.module_builder.set(use("negative"), builder.number(1)),
+            builder.module_builder.set(use("i"), builder.number(1)),
         ),
-        k.if_(k.ge(v("i"), v("len")), none),
-        k.loop(
+        kit.if_(kit.ge(use("i"), use("length")), none),
+        kit.loop(
             "digits",
-            k.if_(k.ge(v("i"), v("len")), k.brk("digits")),
-            builder.let("c", _char(builder, k, v("s"), v("i"))),
-            k.if_(k.or_(k.lt(v("c"), builder.number(ord("0"))), k.gt(v("c"), builder.number(ord("9")))), none),
-            builder.let("d", k.sub(v("c"), builder.number(ord("0")))),
-            k.if_(
-                k.or_(
-                    k.lt(v("n"), builder.number(-214748364)),
-                    k.and_(k.eq(v("n"), builder.number(-214748364)), k.gt(v("d"), builder.number(8))),
+            kit.if_(kit.ge(use("i"), use("length")), kit.brk("digits")),
+            builder.let("character", _character(builder, kit, use("text"), use("i"))),
+            kit.if_(
+                kit.or_(
+                    kit.lt(use("character"), builder.number(ord("0"))),
+                    kit.gt(use("character"), builder.number(ord("9"))),
                 ),
                 none,
             ),
-            builder.module_builder.set(v("n"), k.sub(k.mul(v("n"), builder.number(10)), v("d"))),
-            builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1))),
+            builder.let("digit", kit.sub(use("character"), builder.number(ord("0")))),
+            kit.if_(
+                kit.or_(
+                    kit.lt(use("value"), builder.number(-214748364)),
+                    kit.and_(kit.eq(use("value"), builder.number(-214748364)), kit.gt(use("digit"), builder.number(8))),
+                ),
+                none,
+            ),
+            builder.module_builder.set(use("value"), kit.sub(kit.mul(use("value"), builder.number(10)), use("digit"))),
+            builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
-        k.if_(k.and_(k.eq(v("neg"), builder.number(0)), k.eq(v("n"), builder.number(-2147483648))), none),
-        k.ret(k.call("opt_i32_some", k.if_else(k.ne(v("neg"), builder.number(0)), v("n"), k.neg(v("n"))))),
+        kit.if_(
+            kit.and_(kit.eq(use("negative"), builder.number(0)), kit.eq(use("value"), builder.number(-2147483648))),
+            none,
+        ),
+        kit.ret(
+            kit.call(
+                "opt_i32_some",
+                kit.if_else(kit.ne(use("negative"), builder.number(0)), use("value"), kit.neg(use("value"))),
+            )
+        ),
     )
 
 
 class TextLlvm:
-    """text_digits's text kit over the llvm kit `k`: the big integers are `ptr(u32)` to zeroed globals, the digit
+    """text_digits's text kit over the llvm kit `kit`: the big integers are `ptr(u32)` to zeroed globals, the digit
     buffer, the decimal point's position and the double's bits globals of their own; `ceil` is libm's."""
 
-    STORAGE = {"bg": "t_bg", "digits": "t_digits", "f64": "t_f64", "i32": "t_i32"}
-    bg_t = "t_pu32"
-    bool_t = "t_i1"
+    STORAGE = {"big_integer": "t_big_integer", "digits": "t_digits", "f64": "t_f64", "i32": "t_i32"}
+    big_integer_type = "t_pu32"
+    bool_type = "t_i1"
 
-    def __init__(self, builder, k):
+    def __init__(self, builder, kit):
         self.builder = builder
-        self.k = k
+        self.kit = kit
 
-    def i32(self, n):
-        return self.k.num(n, "t_i32")
+    def i32(self, number):
+        return self.kit.num(number, "t_i32")
 
-    def i64(self, n):
-        return self.k.num(n, "t_i64")
+    def i64(self, number):
+        return self.kit.num(number, "t_i64")
 
-    def u32(self, n):
-        return self.k.num(n, "t_u32")
+    def u32(self, number):
+        return self.kit.num(number, "t_u32")
 
-    def f64(self, n):
-        return self.k.num(n, "t_f64")
+    def f64(self, number):
+        return self.kit.num(number, "t_f64")
 
-    def wrap(self, ty, x):
-        return self.k.wrap(x, ty)
+    def wrap(self, type_name, value):
+        return self.kit.wrap(value, type_name)
 
-    def dep(self, out, name, params, param_types, ret, *stmts):
-        self.k.dep(out, name, params, param_types, ret, *stmts)
+    def dependency(self, out, name, parameters, parameter_types, result, *statements):
+        self.kit.dep(out, name, parameters, parameter_types, result, *statements)
 
-    def ifelse(self, cond, then, else_):
-        return self.k.if_else(cond, then, else_)
+    def if_else(self, condition, then, else_):
+        return self.kit.if_else(condition, then, else_)
 
     def trap(self):
-        return self.builder.call(self.k.lof("llvm", "trap"), self.builder.tuple())
+        return self.builder.call(self.kit.lof("llvm", "trap"), self.builder.tuple())
 
-    def ceil(self, f):
-        return self.k.lib("libc", "ceil", f)
+    def ceil(self, value):
+        return self.kit.lib("libc", "ceil", value)
 
     def storage(self, out, name, kind):
-        self.k.global_(out, name, self.STORAGE[kind])
+        self.kit.global_(out, name, self.STORAGE[kind])
 
-    def blk(self, name):
-        return self.k.cast(self.k.gptr(name), "t_pu32")
+    def block(self, name):
+        return self.kit.cast(self.kit.gptr(name), "t_pu32")
 
-    def n_of(self, a):
-        return self.k.at(a, 0)
+    def count_place(self, big_integer):
+        return self.kit.at(big_integer, 0)
 
-    def limb(self, a, i):
+    def limb(self, big_integer, i):
         if isinstance(i, int):
             i = self.builder.number(i)
-        return self.k.at(a, self.k.add(i, self.builder.number(1)))
+        return self.kit.at(big_integer, self.kit.add(i, self.builder.number(1)))
 
     def digit_at(self, i):
-        return self.k.at(self.k.cast(self.k.gptr("fdigits"), "t_pu8"), i)
+        return self.kit.at(self.kit.cast(self.kit.gptr("float_digits"), "t_pu8"), i)
 
-    def fk(self):
-        return self.k.at(self.k.gptr("fk"), 0)
+    def decimal_point(self):
+        return self.kit.at(self.kit.gptr("decimal_point"), 0)
 
-    def fbits_f64(self):
-        return self.k.at(self.k.gptr("fbits"), 0)
+    def bits_f64(self):
+        return self.kit.at(self.kit.gptr("float_bits"), 0)
 
-    def fbits_i64(self):
-        return self.k.at(self.k.cast(self.k.gptr("fbits"), "t_pi64"), 0)
+    def bits_i64(self):
+        return self.kit.at(self.kit.cast(self.kit.gptr("float_bits"), "t_pi64"), 0)
 
-    def push(self, c):
-        return _push(self.builder, self.k, c)
+    def push(self, character):
+        return _push(self.builder, self.kit, character)
 
-    def out_len(self):
-        return _out_len(self.builder, self.k)
+    def out_length(self):
+        return _out_length(self.builder, self.kit)
 
     def appended(self, start):
-        return _appended(self.builder, self.k, start)
+        return _appended(self.builder, self.kit, start)
 
 
-def _f64_parse(builder, k, x):
+def _f64_parse(builder, kit, top):
     """`f64_parse`: the JSON number grammar checked, then libc's `strtod` over a NUL-terminated copy (an owned byte
     vec, freed when the function returns)."""
-    v = builder.use
-    none = k.ret(k.call("opt_f64_none", builder.tuple()))
+    use = builder.use
+    none = kit.ret(kit.call("opt_f64_none", builder.tuple()))
 
-    def char(i):
-        return _char(builder, k, v("s"), i)
+    def character_at(i):
+        return _character(builder, kit, use("text"), i)
 
-    def is_digit(c):
-        return k.and_(k.ge(c, builder.number(ord("0"))), k.le(c, builder.number(ord("9"))))
+    def is_digit(character):
+        return kit.and_(kit.ge(character, builder.number(ord("0"))), kit.le(character, builder.number(ord("9"))))
 
     def digits(label):
         """Statements: one or more digits from `i` (none when there is none)."""
         return [
-            builder.let(label + "_from", v("i")),
-            k.loop(
+            builder.let(label + "_from", use("i")),
+            kit.loop(
                 label,
-                k.if_(k.ge(v("i"), v("len")), k.brk(label)),
-                k.if_(k.not_(is_digit(char(v("i")))), k.brk(label)),
-                builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1))),
+                kit.if_(kit.ge(use("i"), use("length")), kit.brk(label)),
+                kit.if_(kit.not_(is_digit(character_at(use("i")))), kit.brk(label)),
+                builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))),
             ),
-            k.if_(k.eq(v("i"), v(label + "_from")), none),
+            kit.if_(kit.eq(use("i"), use(label + "_from")), none),
         ]
 
-    def at_is(*cs):
-        cond = k.eq(char(v("i")), builder.number(ord(cs[0])))
-        for c in cs[1:]:
-            cond = k.or_(cond, k.eq(char(v("i")), builder.number(ord(c))))
-        return k.and_(k.lt(v("i"), v("len")), cond)
+    def at_is(*characters):
+        condition = kit.eq(character_at(use("i")), builder.number(ord(characters[0])))
+        for character in characters[1:]:
+            condition = kit.or_(condition, kit.eq(character_at(use("i")), builder.number(ord(character))))
+        return kit.and_(kit.lt(use("i"), use("length")), condition)
 
-    k.dep(
-        x,
+    kit.dep(
+        top,
         "f64_parse",
-        ["s"],
+        ["text"],
         ["str_t"],
         "opt_f64_t",
-        builder.let("len", builder.field(v("s"), "len")),
-        builder.let("i", k.num(0, "t_usize")),
-        k.if_(at_is("-"), builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1)))),
+        builder.let("length", builder.field(use("text"), "len")),
+        builder.let("i", kit.num(0, "t_usize")),
+        kit.if_(at_is("-"), builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1)))),
         *digits("int"),
-        k.if_(at_is("."), builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1))), *digits("frac")),
-        k.if_(
-            at_is("e", "E"),
-            builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1))),
-            k.if_(at_is("+", "-"), builder.module_builder.set(v("i"), k.add(v("i"), builder.number(1)))),
-            *digits("exp"),
+        kit.if_(
+            at_is("."), builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))), *digits("fraction")
         ),
-        k.if_(k.ne(v("i"), v("len")), none),
-        builder.let("z", k.call("bytes_new", builder.tuple())),
-        k.for_("ci", k.num(0, "t_usize"), v("len"), "copy", k.m(v("z"), "push", k.m(v("s"), "at", v("ci")))),
-        _push_to(builder, k, "z", 0),
+        kit.if_(
+            at_is("e", "E"),
+            builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))),
+            kit.if_(at_is("+", "-"), builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1)))),
+            *digits("exponent"),
+        ),
+        kit.if_(kit.ne(use("i"), use("length")), none),
+        builder.let("terminated", kit.call("bytes_new", builder.tuple())),
+        kit.for_(
+            "copy_index",
+            kit.num(0, "t_usize"),
+            use("length"),
+            "copy",
+            kit.m(use("terminated"), "push", kit.m(use("text"), "at", use("copy_index"))),
+        ),
+        _push_to(builder, kit, "terminated", 0),
         builder.let(
-            "r",
-            k.lib(
+            "result",
+            kit.lib(
                 "libc",
                 "strtod",
-                builder.field(builder.call(builder.field(v("z"), "slice"), builder.tuple()), "data"),
-                k.null(),
+                builder.field(builder.call(builder.field(use("terminated"), "slice"), builder.tuple()), "data"),
+                kit.null(),
             ),
         ),
-        k.if_(k.or_(k.gt(v("r"), k.num(F64_MAX, "t_f64")), k.lt(v("r"), k.num(-F64_MAX, "t_f64"))), none),
-        k.ret(k.call("opt_f64_some", v("r"))),
+        kit.if_(
+            kit.or_(
+                kit.gt(use("result"), kit.num(F64_MAX, "t_f64")), kit.lt(use("result"), kit.num(-F64_MAX, "t_f64"))
+            ),
+            none,
+        ),
+        kit.ret(kit.call("opt_f64_some", use("result"))),
     )
 
 
 F64_MAX = 1.7976931348623157e308
 
 
-def _push_to(builder, k, vec, byte):
-    """Appends the byte `byte` (a Python int) to the byte vec bound as `vec`."""
-    return k.m(builder.use(vec), "push", k.num(byte, "t_u8"))
+def _push_to(builder, kit, vec_name, byte):
+    """Appends the byte `byte` (a Python int) to the byte vec bound as `vec_name`."""
+    return kit.m(builder.use(vec_name), "push", kit.num(byte, "t_u8"))

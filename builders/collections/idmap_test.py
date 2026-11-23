@@ -7,7 +7,7 @@ from ..llvm.app import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_va
 from .idmap import FILE
 
 # got_len's length of an absent value: no stored vec is that long
-ABSENT_LEN = 1000
+ABSENT_LENGTH = 1000
 
 
 def module(builder):
@@ -27,137 +27,153 @@ def module(builder):
     # the owned value type, a constant for the idmap over it
     setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
-    setup.append(builder.let("ints_t", builder.field(builder.use("ints"), "type")))
+    setup.append(builder.let("ints_type", builder.field(builder.use("ints"), "type")))
     setup.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
 
     top = []
     printf = llvm_top(builder, top, setup)
     top.append(builder.let("idmap", builder.import_local("idmap", FILE)))
-    top.append(builder.let("im", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("t_i32"))))
-    top.append(builder.let("im_new", builder.field(builder.use("im"), "new")))
-    top.append(builder.let("vm", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("ints_t"))))
-    top.append(builder.let("vm_new", builder.field(builder.use("vm"), "new")))
-    top.append(builder.let("vm_ref", builder.field(builder.use("vm"), "ref")))
-    top.append(builder.let("vm_mut", builder.field(builder.use("vm"), "mut")))
+    top.append(
+        builder.let("number_map", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("t_i32")))
+    )
+    top.append(builder.let("number_map_new", builder.field(builder.use("number_map"), "new")))
+    top.append(
+        builder.let("vector_map", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("ints_type")))
+    )
+    top.append(builder.let("vector_map_new", builder.field(builder.use("vector_map"), "new")))
+    top.append(builder.let("vector_map_ref", builder.field(builder.use("vector_map"), "ref")))
+    top.append(builder.let("vector_map_mut", builder.field(builder.use("vector_map"), "mut")))
     # a record holding an idmap of owned values
     top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
     top.append(
         builder.let(
-            "hr",
+            "holder_record",
             builder.call(
                 builder.field(builder.use("record"), "type"),
                 builder.record(
                     builder.entry(
-                        "fields", builder.record(builder.entry("m", builder.field(builder.use("vm"), "type")))
+                        "fields", builder.record(builder.entry("map", builder.field(builder.use("vector_map"), "type")))
                     )
                 ),
             ),
         )
     )
-    top.append(builder.let("hr_new", builder.field(builder.use("hr"), "new")))
+    top.append(builder.let("holder_record_new", builder.field(builder.use("holder_record"), "new")))
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    check = llvm_check(builder, printf, lo)
+    check = llvm_check(builder, printf, lower_use)
 
-    def method(v, name, *args):
-        return builder.call(builder.field(builder.use(v), name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def method(binding, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(binding), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
-    def got(v, id_):
-        return opt_ptr_value(builder, lo, method(v, "get", builder.number(id_)))
+    def got(binding, id_):
+        return opt_ptr_value(builder, lower_use, method(binding, "get", builder.number(id_)))
 
-    def got_len(v, id_):
+    def got_length(binding, id_):
         return builder.match_of(
-            method(v, "get", builder.number(id_)),
-            "p",
+            method(binding, "get", builder.number(id_)),
+            "pointer",
             None,
             builder.entry(
                 "some",
                 builder.module_builder.as_(
-                    builder.field(tm.pointer_at(builder, builder.use("p"), builder.number(0)), "len"), lo("t_usize")
+                    builder.field(tm.pointer_at(builder, builder.use("pointer"), builder.number(0)), "len"),
+                    lower_use("t_usize"),
                 ),
             ),
-            builder.entry("none", builder.module_builder.as_(builder.number(ABSENT_LEN), lo("t_usize"))),
+            builder.entry("none", builder.module_builder.as_(builder.number(ABSENT_LENGTH), lower_use("t_usize"))),
         )
 
-    def at(m, id_, index):
+    def at(binding, id_, index):
         """Whether `index_of(id_)` is `some(index)`."""
         return builder.match_of(
-            method(m, "index_of", builder.number(id_)),
-            "i",
+            method(binding, "index_of", builder.number(id_)),
+            "index",
             None,
-            builder.entry("some", builder.equal(builder.use("i"), builder.number(index))),
+            builder.entry("some", builder.equal(builder.use("index"), builder.number(index))),
             builder.entry("none", i1(False)),
         )
 
-    def absent(m, id_):
+    def absent(binding, id_):
         return builder.match_of(
-            method(m, "index_of", builder.number(id_)),
-            "i",
+            method(binding, "index_of", builder.number(id_)),
+            "index",
             None,
             builder.entry("some", i1(False)),
             builder.entry("none", i1(True)),
         )
 
-    def i1(b):
-        return builder.module_builder.as_(builder.boolean(b), lo("t_i1"))
+    def i1(flag):
+        return builder.module_builder.as_(builder.boolean(flag), lower_use("t_i1"))
 
     checks = [
         builder.sequence(
-            builder.let("a", builder.call(lo("im_new"), builder.tuple())),
-            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(0))),
-            check(absent("a", 5)),
-            method("a", "put", builder.number(30), builder.number(300)),
-            method("a", "put", builder.number(10), builder.number(100)),
-            method("a", "put", builder.number(20), builder.number(200)),
-            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(3))),
-            check(builder.equal(method("a", "id_at", builder.number(0)), builder.number(10))),
-            check(builder.equal(method("a", "id_at", builder.number(1)), builder.number(20))),
-            check(builder.equal(method("a", "id_at", builder.number(2)), builder.number(30))),
-            check(at("a", 20, 1)),
-            check(absent("a", 25)),
-            check(absent("a", 5)),
-            check(builder.equal(got("a", 20), builder.number(200))),
-            check(builder.equal(got("a", 25), builder.number(-1))),
+            builder.let("numbers", builder.call(lower_use("number_map_new"), builder.tuple())),
+            check(builder.equal(builder.field(builder.use("numbers"), "len"), builder.number(0))),
+            check(absent("numbers", 5)),
+            method("numbers", "put", builder.number(30), builder.number(300)),
+            method("numbers", "put", builder.number(10), builder.number(100)),
+            method("numbers", "put", builder.number(20), builder.number(200)),
+            check(builder.equal(builder.field(builder.use("numbers"), "len"), builder.number(3))),
+            check(builder.equal(method("numbers", "id_at", builder.number(0)), builder.number(10))),
+            check(builder.equal(method("numbers", "id_at", builder.number(1)), builder.number(20))),
+            check(builder.equal(method("numbers", "id_at", builder.number(2)), builder.number(30))),
+            check(at("numbers", 20, 1)),
+            check(absent("numbers", 25)),
+            check(absent("numbers", 5)),
+            check(builder.equal(got("numbers", 20), builder.number(200))),
+            check(builder.equal(got("numbers", 25), builder.number(-1))),
             # an overwrite keeps one id
-            method("a", "put", builder.number(20), builder.number(201)),
-            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(3))),
-            check(builder.equal(got("a", 20), builder.number(201))),
-            check(method("a", "remove", builder.number(20))),
-            check(builder.not_(method("a", "remove", builder.number(20)))),
-            check(builder.equal(builder.field(builder.use("a"), "len"), builder.number(2))),
-            check(builder.equal(method("a", "id_at", builder.number(1)), builder.number(30))),
-            check(builder.equal(got("a", 20), builder.number(-1))),
+            method("numbers", "put", builder.number(20), builder.number(201)),
+            check(builder.equal(builder.field(builder.use("numbers"), "len"), builder.number(3))),
+            check(builder.equal(got("numbers", 20), builder.number(201))),
+            check(method("numbers", "remove", builder.number(20))),
+            check(builder.not_(method("numbers", "remove", builder.number(20)))),
+            check(builder.equal(builder.field(builder.use("numbers"), "len"), builder.number(2))),
+            check(builder.equal(method("numbers", "id_at", builder.number(1)), builder.number(30))),
+            check(builder.equal(got("numbers", 20), builder.number(-1))),
             # owned values: taken by put, borrowed by get, dropped with the map
-            builder.let("b", builder.call(lo("vm_new"), builder.tuple())),
-            builder.let("x", builder.call(lo("ints_new"), builder.tuple())),
-            method("x", "push", builder.number(1)),
-            method("x", "push", builder.number(2)),
+            builder.let("vectors", builder.call(lower_use("vector_map_new"), builder.tuple())),
+            builder.let("vector", builder.call(lower_use("ints_new"), builder.tuple())),
+            method("vector", "push", builder.number(1)),
+            method("vector", "push", builder.number(2)),
             method(
-                "b", "put", builder.number(7), builder.call(builder.field(builder.use("x"), "move"), builder.tuple())
+                "vectors",
+                "put",
+                builder.number(7),
+                builder.call(builder.field(builder.use("vector"), "move"), builder.tuple()),
             ),
-            method("b", "put", builder.number(3), builder.call(lo("ints_new"), builder.tuple())),
-            check(builder.equal(builder.field(builder.use("b"), "len"), builder.number(2))),
-            check(builder.equal(method("b", "id_at", builder.number(0)), builder.number(3))),
-            check(builder.equal(got_len("b", 7), builder.number(2))),
-            check(builder.equal(got_len("b", 3), builder.number(0))),
-            check(method("b", "remove", builder.number(3))),
-            check(builder.equal(builder.field(builder.use("b"), "len"), builder.number(1))),
+            method("vectors", "put", builder.number(3), builder.call(lower_use("ints_new"), builder.tuple())),
+            check(builder.equal(builder.field(builder.use("vectors"), "len"), builder.number(2))),
+            check(builder.equal(method("vectors", "id_at", builder.number(0)), builder.number(3))),
+            check(builder.equal(got_length("vectors", 7), builder.number(2))),
+            check(builder.equal(got_length("vectors", 3), builder.number(0))),
+            check(method("vectors", "remove", builder.number(3))),
+            check(builder.equal(builder.field(builder.use("vectors"), "len"), builder.number(1))),
             # through borrows: mutable ones put and remove, a shared one reads
             builder.call(
-                builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "put"),
-                builder.tuple(builder.number(5), builder.call(lo("ints_new"), builder.tuple())),
+                builder.field(builder.module_builder.as_(builder.use("vectors"), lower_use("vector_map_mut")), "put"),
+                builder.tuple(builder.number(5), builder.call(lower_use("ints_new"), builder.tuple())),
             ),
             check(
                 builder.equal(
-                    builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "len"), builder.number(2)
+                    builder.field(
+                        builder.module_builder.as_(builder.use("vectors"), lower_use("vector_map_mut")), "len"
+                    ),
+                    builder.number(2),
                 )
             ),
             check(
                 builder.equal(
                     builder.call(
-                        builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "id_at"),
+                        builder.field(
+                            builder.module_builder.as_(builder.use("vectors"), lower_use("vector_map_mut")), "id_at"
+                        ),
                         builder.number(0),
                     ),
                     builder.number(5),
@@ -165,29 +181,36 @@ def module(builder):
             ),
             check(
                 builder.call(
-                    builder.field(builder.module_builder.as_(builder.use("b"), lo("vm_mut")), "remove"),
+                    builder.field(
+                        builder.module_builder.as_(builder.use("vectors"), lower_use("vector_map_mut")), "remove"
+                    ),
                     builder.number(5),
                 )
             ),
-            builder.let("br", builder.module_builder.as_(builder.use("b"), lo("vm_ref"))),
-            check(builder.equal(builder.field(builder.use("br"), "len"), builder.number(1))),
-            check(at("br", 7, 0)),
-            check(builder.equal(got_len("br", 7), builder.number(2))),
+            builder.let(
+                "vectors_borrow", builder.module_builder.as_(builder.use("vectors"), lower_use("vector_map_ref"))
+            ),
+            check(builder.equal(builder.field(builder.use("vectors_borrow"), "len"), builder.number(1))),
+            check(at("vectors_borrow", 7, 0)),
+            check(builder.equal(got_length("vectors_borrow", 7), builder.number(2))),
             # an idmap in a record field: its in-place use
             builder.let(
-                "h",
+                "holder",
                 builder.call(
-                    lo("hr_new"), builder.record(builder.entry("m", builder.call(lo("vm_new"), builder.tuple())))
+                    lower_use("holder_record_new"),
+                    builder.record(builder.entry("map", builder.call(lower_use("vector_map_new"), builder.tuple()))),
                 ),
             ),
             builder.call(
-                builder.field(builder.field(builder.use("h"), "m"), "put"),
-                builder.tuple(builder.number(4), builder.call(lo("ints_new"), builder.tuple())),
+                builder.field(builder.field(builder.use("holder"), "map"), "put"),
+                builder.tuple(builder.number(4), builder.call(lower_use("ints_new"), builder.tuple())),
             ),
-            check(builder.equal(builder.field(builder.field(builder.use("h"), "m"), "len"), builder.number(1))),
+            check(builder.equal(builder.field(builder.field(builder.use("holder"), "map"), "len"), builder.number(1))),
             check(
                 builder.equal(
-                    builder.call(builder.field(builder.field(builder.use("h"), "m"), "id_at"), builder.number(0)),
+                    builder.call(
+                        builder.field(builder.field(builder.use("holder"), "map"), "id_at"), builder.number(0)
+                    ),
                     builder.number(4),
                 )
             ),
