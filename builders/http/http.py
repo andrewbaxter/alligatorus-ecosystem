@@ -438,14 +438,16 @@ def lib_body(e, instrumented):
         """Whether the option `opt` holds a value (i1)."""
         return e.match_of(opt, "__found", None, p("some", true()), p("none", false()))
 
+    def payload(fields):
+        """A variant's payload: the record of `fields` (name to expression), the empty tuple for none."""
+        return e.rec(*[p(n, val) for n, val in fields.items()]) if fields else e.tup()
+
     def throw(kind, **fields):
-        payload = e.rec(*[p(n, val) for n, val in fields.items()]) if fields else e.tup()
-        return e.call(k.lof("lib", "throw"), e.call(k.lo("error_" + kind), payload))
+        return e.call(k.lof("lib", "throw"), e.call(k.lo("error_" + kind), payload(fields)))
 
     def malformed(reason, **fields):
         """Statement: what the peer sent is refused for `reason` (`MALFORMED_REASONS`; `syntax` over `offset`)."""
-        payload = e.rec(*[p(n, val) for n, val in fields.items()]) if fields else e.tup()
-        return throw("malformed", reason=e.call(k.lo("malformed_reason_" + reason), payload))
+        return throw("malformed", reason=e.call(k.lo("malformed_reason_" + reason), payload(fields)))
 
     def misuse():
         """Statement: what the application asked is refused (`invalid`, no input position)."""
@@ -700,8 +702,12 @@ def lib_body(e, instrumented):
         k.ret(listed(span_bytes(v("name")), span_bytes(v("token")))),
     )
 
+    def between(x, lo, hi):
+        """Whether the byte `x` is from the character `lo` to `hi`, both included."""
+        return both(k.ge(x, e.n(ord(lo))), k.le(x, e.n(ord(hi))))
+
     def digit(d):
-        return both(k.ge(d, e.n(ord("0"))), k.le(d, e.n(ord("9"))))
+        return between(d, "0", "9")
 
     def length(kind, *fields):
         """A `t_length` of `kind` (`LENGTH_KINDS`) over `fields`."""
@@ -972,18 +978,10 @@ def lib_body(e, instrumented):
         return cond
 
     def alpha(x):
-        return either(
-            both(k.ge(x, e.n(ord("a"))), k.le(x, e.n(ord("z")))), both(k.ge(x, e.n(ord("A"))), k.le(x, e.n(ord("Z"))))
-        )
+        return either(between(x, "a", "z"), between(x, "A", "Z"))
 
     def hex_digit(x):
-        return either(
-            digit(x),
-            either(
-                both(k.ge(x, e.n(ord("a"))), k.le(x, e.n(ord("f")))),
-                both(k.ge(x, e.n(ord("A"))), k.le(x, e.n(ord("F")))),
-            ),
-        )
+        return either(digit(x), either(between(x, "a", "f"), between(x, "A", "F")))
 
     # host_valid(s): whether the byte slice `s` is a `uri-host [":" port]` (RFC 9112 3.2; RFC 3986 3.2.2-3.2.3): an
     # IP-literal (`[`, hex digits, `:` and `.`, `]`) or a reg-name (unreserved, sub-delims and pct-encoded bytes, as
