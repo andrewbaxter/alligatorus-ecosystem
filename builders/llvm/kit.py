@@ -9,9 +9,7 @@ from .. import target_mb as tm
 from .app import lifetime_func_deps
 from ..eco_mb import p
 from ..target_mb import conv, lib_func_dep
-
-# The primitive types every module binds as `t_<name>` (with `t_pv` = ptr(void), `t_pu8` = ptr(u8)).
-PRIMS = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
+from .extern import bind_types, llvm_top
 
 
 class Kit:
@@ -32,13 +30,10 @@ class Kit:
     # --- module-level (host) ---
 
     def bind(self, out):
-        """Binds `llvm` and the primitive types into `out`."""
+        """Binds `llvm` and the primitive types (extern.PRIMS, `bind_types`) into `out`."""
         e = self.e
         out.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        for name in PRIMS:
-            out.append(e.let("t_" + name, e.fld(e.v("llvm"), name)))
-        out.append(e.let("t_pv", self.ptr_t("t_void")))
-        out.append(e.let("t_pu8", self.ptr_t("t_u8")))
+        bind_types(e, out, llvm_top(e))
         # the boolean: the 1-bit integer comparisons yield and `if` reads
         out.append(e.let("t_bool", e.v("t_i1")))
 

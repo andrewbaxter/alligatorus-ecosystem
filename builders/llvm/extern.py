@@ -2,6 +2,9 @@
 
 from ..eco_mb import p
 
+# The primitive types every module binds as `t_<name>` (`bind_types`; with `t_pv` = ptr(void), `t_pu8` = ptr(u8)).
+PRIMS = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
+
 
 def llvm_top(e):
     """Field accessor over the module-level `llvm` binding."""
@@ -9,7 +12,8 @@ def llvm_top(e):
 
 
 def bind_types(e, out, llvm):
-    for t in ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "isize", "f32", "f64", "void"]:
+    """Binds `PRIMS` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
+    for t in PRIMS:
         out.append(e.let("t_" + t, llvm(t)))
     out.append(e.let("t_pv", e.call(llvm("ptr"), e.v("t_void"))))
     out.append(e.let("t_pu8", e.call(llvm("ptr"), e.v("t_u8"))))

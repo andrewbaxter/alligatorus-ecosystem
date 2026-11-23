@@ -166,7 +166,6 @@ def module(e):
     top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_top(e)
     bind_types(e, top, llvm)
-    top.append(e.let("t_u16", llvm("u16")))
     for name, fields in STRUCTS:
         fs = [e.call(llvm("field"), e.rec(e.p("key", e.s(f.name)), e.p("ty", e.v("t_" + f.ty)))) for f in fields]
         top.append(

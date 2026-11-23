@@ -900,8 +900,6 @@ def module(e):
             e.call(e.fld(e.v("target"), "tuple"), e.tup(e.v("t_pu8"), e.v("t_usize"))),
         )
     )
-    for t_ in ["i16", "u16"]:
-        x.append(e.let("t_" + t_, e.fld(e.v("target"), t_)))
     # The release import's type, lifted (an import's type must be a constant), and the import.
     setup0 = []
     setup0.append(_target_imports(e)[0])
