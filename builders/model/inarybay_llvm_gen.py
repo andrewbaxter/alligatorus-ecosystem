@@ -729,6 +729,8 @@ def build(e, top):
                 *res_type(e.v("rt")),
                 e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
                 e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
+                # the writer borrows the root (its type lent, as a procedure's root is): the value stays the caller's
+                e.let("wlent", lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
                 e.match_of(
                     e.fld(e.v("s"), "config"),
                     "cfg",
@@ -759,7 +761,7 @@ def build(e, top):
                                 e.call_m(
                                     e.call_m0(c, "wvals"),
                                     "put",
-                                    e.tup(e.fld(e.v("cfg"), "prefix"), e.v("rt")),
+                                    e.tup(e.fld(e.v("cfg"), "prefix"), e.v("wlent")),
                                 ),
                             ),
                             e.if_only(
@@ -774,7 +776,7 @@ def build(e, top):
                                             lib("h_func_dep"),
                                             e.cat(e.s("iby_write_"), e.fld(e.v("cfg"), "prefix")),
                                             ["__iby_v"],
-                                            fn_throws([e.v("rt")], e.v("btype")),
+                                            fn_throws([e.v("wlent")], e.v("btype")),
                                             _gen_body(e, "gen_write_top", e.v("__iby_v")),
                                         ),
                                     ),
@@ -1778,8 +1780,9 @@ def values(e, top):
 def tops(e, top):
     """`gen_read_top((codec, scope, src))`: a top level scope's reader body: the input the bytes the borrowed byte
     slice `src` views (read in place), the scope read from its start, `{value, pos}` its value and where it ended;
-    `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a borrow) the root's
-    binding, the scope written into its buffer, which is the result (a new owned byte vec); `gen_proc_read((codec,
+    `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (the root lent: a
+    borrow, the caller's value untouched) the root's binding, the scope written into its buffer, which is the result
+    (a new owned byte vec); `gen_proc_read((codec,
     scope))` a procedure reader's body: the input its parameters `__data`, `__end` and `__pos0` (where it starts), its
     parameters bound by name (`root_name`)."""
     cf_impl(

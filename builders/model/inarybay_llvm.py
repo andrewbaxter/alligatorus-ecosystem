@@ -12,12 +12,12 @@ slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, 
 place and never copied) and yields `{value, pos}` (the value and where it ended in `src`, a usize). The value owns
 everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is a copy of
 its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call); with
-`write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
-`iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)`
--> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow
-types, a struct or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant
-functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a byte slice) and `write((codec, prefix, v))` -> a new
-owned byte vec call them.
+`write`, `iby_write_<prefix>(v)` writes the value `v` (lent: the caller's value is untouched) and yields a new owned
+byte vec; every procedure gets `iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}`
+and `iby_pwrite_<id>(v, <params>)` -> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text,
+lists, options and maps as their borrow types, a struct or union holding owned values as lifetimes.atz's shared
+borrow of it, plain values copied). The constant functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a
+byte slice) and `write((codec, prefix, v))` -> a new owned byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
 a function's body fail (the error of the code using the function) on a procedure's parameter taken into a

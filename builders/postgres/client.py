@@ -188,10 +188,9 @@ def _read(e, prefix, src, type_byte):
 
 
 def _write(e, prefix, value, type_byte):
-    """The message `prefix` written over `value` (an expression over a binding made before: the writer takes it, and
+    """The message `prefix` written over `value` (an expression over a binding made before: the writer lends it, and
     an owned temporary's cleanup would stand between the writer's exception and the catch): a new owned byte vec;
-    a writer's failure is a `protocol` error over the message's type byte (0 for the startup message). The writer
-    moves the binding inside the try: its catch only throws, so it is no branch the value must survive."""
+    a writer's failure is a `protocol` error over the message's type byte (0 for the startup message)."""
     return e.mb.try_catch_finally(
         e.call(_ibl(e, "write"), e.tup(_lo(e, "codec"), e.s(prefix), value)),
         ("__pe", _lo(e, "err_t"), _err(e, "protocol", type=type_byte)),

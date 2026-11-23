@@ -498,7 +498,14 @@ def _const_cond(e, kind, value):
         e,
         "__cc",
         e.let("__cx", value),
-        RT(e, "iby_bytes_eq", e.mb.field(e.v("__cx"), M(e, "vec_data_key")), e.fld(e.v("__cx"), "len"), lit_ptr(e), lit_len(e)),
+        RT(
+            e,
+            "iby_bytes_eq",
+            e.mb.field(e.v("__cx"), M(e, "vec_data_key")),
+            e.fld(e.v("__cx"), "len"),
+            lit_ptr(e),
+            lit_len(e),
+        ),
     )
 
 
@@ -1022,7 +1029,14 @@ def _read_arms(e):
                 S_(
                     e.let("__bi", _V(e, "p_in", False)),
                     e.if_only(
-                        e.not_(RT(e, "iby_utf8_ok", e.mb.field(e.v("__bi"), M(e, "vec_data_key")), e.fld(e.v("__bi"), "len"))),
+                        e.not_(
+                            RT(
+                                e,
+                                "iby_utf8_ok",
+                                e.mb.field(e.v("__bi"), M(e, "vec_data_key")),
+                                e.fld(e.v("__bi"), "len"),
+                            )
+                        ),
                         throw(e, "utf8", (), e.v("__pos")),
                     ),
                     *copy_bytes(e, "__s", e.mb.field(e.v("__bi"), M(e, "vec_data_key")), e.fld(e.v("__bi"), "len")),
@@ -1193,7 +1207,10 @@ def _enum_read(e):
 
     def default_arm(copy, wrap):
         bind = (
-            [e.let("__tb", tag), *copy_bytes(e, "__tg", e.mb.field(e.v("__tb"), M(e, "vec_data_key")), e.fld(e.v("__tb"), "len"))]
+            [
+                e.let("__tb", tag),
+                *copy_bytes(e, "__tg", e.mb.field(e.v("__tb"), M(e, "vec_data_key")), e.fld(e.v("__tb"), "len")),
+            ]
             if copy
             else [e.let("__tg", tag)]
         )
@@ -1897,7 +1914,12 @@ def _write_arms(e):
                 _port(e, "p_in", "bytes"),
                 _port(e, "p_out", "output"),
                 S_(
-                    *copy_bytes(e, "__sb", e.mb.field(_V(e, "p_out", True), M(e, "vec_data_key")), e.fld(_V(e, "p_out", True), "len")),
+                    *copy_bytes(
+                        e,
+                        "__sb",
+                        e.mb.field(_V(e, "p_out", True), M(e, "vec_data_key")),
+                        e.fld(_V(e, "p_out", True), "len"),
+                    ),
                     _A(e, "p_in", e.v("__sb"), True),
                 ),
             ),
@@ -2143,7 +2165,9 @@ def _stream_arms(e):
                 RT(
                     e,
                     "iby_put_uint",
-                    e.mb.operator_add(e.mb.field(e.v("__fx"), M(e, "vec_data_key")), e.mb.operator_add(e.v("__fo"), e.n(off))),
+                    e.mb.operator_add(
+                        e.mb.field(e.v("__fx"), M(e, "vec_data_key")), e.mb.operator_add(e.v("__fo"), e.n(off))
+                    ),
                     usize(e, e.n(n)),
                     _false(e),
                     wrap(e, v, M(e, "t_u64")),
