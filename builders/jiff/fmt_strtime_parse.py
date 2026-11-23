@@ -31,17 +31,17 @@ fmt_strtime's `strftime_<kind>`; the offset directives' are fmt_util's offset pa
 import re
 
 from .civil import WEEKDAYS
-from .fmt_strtime import BDT, MONTH_FULL, WEEKDAY_FULL, _between, bdt
+from .fmt_strtime import BROKEN_DOWN_TIME, MONTH_FULL, WEEKDAY_FULL, _between, broken_down_time
 from .fmt_util import byte_of, unescape
 from .offset import OFFSET
 from .spec import UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, struct
-from .spec import case_ts, case_utc
+from .spec import case_timestamp, case_utc
 from .tzdb import BUNDLED, NONE
-from .zicc_lang import zfn
-from .zoned import NY, zoned
+from .zicc_lang import zicc_function
+from .zoned import NEW_YORK, zoned
 
 # the parser's state after a step: the broken down time and the input position (also `parse_prefix`'s result)
-struct("strptime_step", ("tm", BDT), ("pos", "i64"))
+struct("strptime_step", ("tm", BROKEN_DOWN_TIME), ("pos", "i64"))
 NUMBER_ERROR = enum("strptime_number_error", "no_digits_found", "too_big", "range")
 enum("strptime_number_result", ("parsed", "fmt_parsed_int"), "no_digits_found", "too_big")
 LITERAL_MISMATCH = struct("strptime_literal_mismatch", ("expected", "i32"), ("got", "i32"))
@@ -78,7 +78,7 @@ error("strtime_zoned_offset_or_tz")
 
 # --- small helpers ---
 
-zfn(
+zicc_function(
     "strptime_is_space(b: i32) -> bool",
     """
     // Rust's `u8::is_ascii_whitespace`
@@ -86,7 +86,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_lower(b: i32) -> i32",
     """
     // Rust's `u8::to_ascii_lowercase`
@@ -95,7 +95,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_is_iana_char(b: i32) -> bool",
     """
     return b == '_' || b == '.' || b == '+' || b == '-' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z')
@@ -103,7 +103,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_skip_space(input: text, pos: i64) -> i64",
     """
     // zero or more ASCII whitespace bytes from `pos`: the position after them
@@ -114,7 +114,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_literal(input: text, pos: i64, expected: i32) -> i64 !",
     """
     // jiff's `parse_literal`: a whitespace byte of the format matches any whitespace (none too), another byte itself
@@ -128,7 +128,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_number(ext: strtime_extension, width: i64, flag: strtime_flag, input: text, pos: i64) "
     "-> strptime_number_result",
     """
@@ -328,10 +328,10 @@ _NUMERIC = [
         "broken_down_time_set_timestamp(tm, some(option_timestamp, timestamp_from_second(sign * n)))",
     ),
 ]
-for _variant in dict.fromkeys(n[1] for n in _NUMERIC):
+for _variant in dict.fromkeys(entry[1] for entry in _NUMERIC):
     error("strptime_parse_" + _variant, NUMBER_ERROR)
-for _name, _variant, _width, _flag, _signed, _checked, _lo, _hi, _set in _NUMERIC:
-    _v = "strptime_parse_" + _variant
+for _name, _variant, _width, _flag, _signed, _checked, _low, _high, _set in _NUMERIC:
+    _error = "strptime_parse_" + _variant
     _sign = (
         """
     if (p < len && text_byte(input, p) == '-') { sign = -1; p = p + 1; }
@@ -342,7 +342,7 @@ for _name, _variant, _width, _flag, _signed, _checked, _lo, _hi, _set in _NUMERI
     )
     # `%S` takes 60 as 59 (jiff has no leap seconds)
     _leap = "if (n == 60) { n = 59; }" if _name == "second" else ""
-    zfn(
+    zicc_function(
         f"strptime_directive_{_name}(tm: broken_down_time, input: text, pos: i64, ext: strtime_extension) "
         "-> strptime_step !",
         f"""
@@ -353,18 +353,18 @@ for _name, _variant, _width, _flag, _signed, _checked, _lo, _hi, _set in _NUMERI
     let n = 0;
     match strptime_number(ext, {_width}, strtime_flag::{_flag}, input, p) as r {{
         parsed => {{ n = r.value; p = r.pos; }},
-        no_digits_found => {{ fail {_v}(strptime_number_error::no_digits_found); }},
-        too_big => {{ fail {_v}(strptime_number_error::too_big); }},
+        no_digits_found => {{ fail {_error}(strptime_number_error::no_digits_found); }},
+        too_big => {{ fail {_error}(strptime_number_error::too_big); }},
     }}
     {_leap}
-    if ({_checked} < {_lo} || {_checked} > {_hi}) {{ fail {_v}(strptime_number_error::range); }}
+    if ({_checked} < {_low} || {_checked} > {_high}) {{ fail {_error}(strptime_number_error::range); }}
     return strptime_step{{tm: {_set}, pos: p}};
     """,
     )
 
 # --- the other directives ---
 
-zfn(
+zicc_function(
     "strptime_fraction(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
     """
     // jiff's `parse_fractional` (`%f`, `%N`): one to nine digits as nanoseconds (no whitespace skipped)
@@ -377,7 +377,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_ampm(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
     """
     // jiff's `parse_ampm` (`%p`, `%P`): `AM` or `PM` in any case
@@ -393,14 +393,16 @@ zfn(
 def _matches(word, at):
     """A zicc_lang bool: the input from `at` starts with the ASCII `word` (lowercase) in any case."""
     return " && ".join(
-        "strptime_lower(text_byte(input, {} + {})) == '{}'".format(at, i, ch) for i, ch in enumerate(word)
+        "strptime_lower(text_byte(input, {} + {})) == '{}'".format(at, i, character) for i, character in enumerate(word)
     )
 
 
-def _abbrev(name, words, too_short, expected, result):
+def _abbreviation(name, words, too_short, expected, result):
     """jiff's `parse_weekday_abbrev` / `parse_month_name_abbrev`: three bytes, one of `words` in any case."""
-    chain = " else ".join("if ({}) {{ i = {}; }}".format(_matches(w, "pos"), k) for k, w in enumerate(words))
-    zfn(
+    chain = " else ".join(
+        "if ({}) {{ i = {}; }}".format(_matches(word, "pos"), index) for index, word in enumerate(words)
+    )
+    zicc_function(
         f"strptime_{name}(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
         f"""
     if (pos + 3 > text_len(input)) {{ fail {too_short}; }}
@@ -415,10 +417,12 @@ def _abbrev(name, words, too_short, expected, result):
 def _choice(name, words, unknown, result):
     """jiff's `parse_choice`: the first of `words` the input starts with, in any case."""
     chain = " else ".join(
-        "if (pos + {} <= len && {}) {{ i = {}; p = pos + {}; }}".format(len(w), _matches(w, "pos"), k, len(w))
-        for k, w in enumerate(words)
+        "if (pos + {} <= len && {}) {{ i = {}; p = pos + {}; }}".format(
+            len(word), _matches(word, "pos"), index, len(word)
+        )
+        for index, word in enumerate(words)
     )
-    zfn(
+    zicc_function(
         f"strptime_{name}(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
         f"""
     let len = text_len(input);
@@ -435,29 +439,29 @@ _WEEKDAY_SET = "broken_down_time_set_weekday(tm, some(option_weekday, weekday_fr
 _MONTH_SET = "broken_down_time_set_month(tm, some(option_i8, wrap(i + 1, i8)))"
 # jiff's weekday order from Sunday
 _SUNDAY_FIRST = [WEEKDAYS[6]] + WEEKDAYS[:6]
-_abbrev(
+_abbreviation(
     "weekday_abbrev",
-    [w[:3] for w in _SUNDAY_FIRST],
+    [weekday[:3] for weekday in _SUNDAY_FIRST],
     "strptime_expected_weekday_abbreviation_too_short",
     "strptime_expected_weekday_abbreviation",
     _WEEKDAY_SET,
 )
-_abbrev(
+_abbreviation(
     "month_abbrev",
-    [m[:3].lower() for m in MONTH_FULL],
+    [month[:3].lower() for month in MONTH_FULL],
     "strptime_expected_month_abbreviation_too_short",
     "strptime_expected_month_abbreviation",
     _MONTH_SET,
 )
 _choice(
     "weekday_full",
-    [WEEKDAY_FULL[w].lower() for w in _SUNDAY_FIRST],
+    [WEEKDAY_FULL[weekday].lower() for weekday in _SUNDAY_FIRST],
     "strptime_unknown_weekday_abbreviation",
     _WEEKDAY_SET,
 )
-_choice("month_full", [m.lower() for m in MONTH_FULL], "strptime_unknown_month_name", _MONTH_SET)
+_choice("month_full", [month.lower() for month in MONTH_FULL], "strptime_unknown_month_name", _MONTH_SET)
 
-zfn(
+zicc_function(
     "strptime_iana(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
     """
     // jiff's `parse_iana`: components (a letter, `_` or `.`, then IANA bytes) separated by `/`
@@ -477,7 +481,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_offset(tm: broken_down_time, input: text, pos: i64, parser: fmt_offset_parser) -> strptime_step !",
     """
     let r = fmt_offset_parse_offset(parser, input, pos);
@@ -487,9 +491,12 @@ zfn(
 
 
 def _offset_parser(colon, require_minute, require_second):
-    t = lambda b: "true" if b else "false"  # noqa: E731
+    def boolean(value):
+        return "true" if value else "false"
+
     return (
-        f"fmt_offset_parser{{zulu: false, require_minute: {t(require_minute)}, require_second: {t(require_second)}, "
+        f"fmt_offset_parser{{zulu: false, require_minute: {boolean(require_minute)}, "
+        f"require_second: {boolean(require_second)}, "
         f"subminute: true, subsecond: false, colon: fmt_offset_colon::{colon}}}"
     )
 
@@ -523,13 +530,13 @@ _DIRECTIVES = {
     "timestamp": "s",
 }
 _NUMERIC_ARMS = "\n".join(
-    "if (d == '{}') {{ return strptime_directive_{}(tm, input, pos, ext); }}".format(ch, f)
-    for f, chars in _DIRECTIVES.items()
-    for ch in chars
+    "if (d == '{}') {{ return strptime_directive_{}(tm, input, pos, ext); }}".format(character, function_name)
+    for function_name, chars in _DIRECTIVES.items()
+    for character in chars
 )
 _STEP_ARMS = "\n".join(
-    "if (d == '{}') {{ return strptime_{}(tm, input, pos); }}".format(ch, f)
-    for ch, f in [
+    "if (d == '{}') {{ return strptime_{}(tm, input, pos); }}".format(character, function_name)
+    for character, function_name in [
         ("A", "weekday_full"),
         ("a", "weekday_abbrev"),
         ("B", "month_full"),
@@ -542,8 +549,8 @@ _STEP_ARMS = "\n".join(
     ]
 )
 _NOT_ALLOWED = "\n".join(
-    "if (d == '{}') {{ fail strptime_not_allowed_{}; }}".format(ch, v)
-    for ch, v in [
+    "if (d == '{}') {{ fail strptime_not_allowed_{}; }}".format(character, variant)
+    for character, variant in [
         ("c", "locale_date_and_time"),
         ("r", "locale_twelve_hour_clock_time"),
         ("X", "locale_clock_time"),
@@ -552,7 +559,7 @@ _NOT_ALLOWED = "\n".join(
     ]
 )
 
-zfn(
+zicc_function(
     "strptime_simple(tm: broken_down_time, input: text, pos: i64, ext: strtime_extension) -> strptime_step !",
     f"""
     // one directive (not a composite one) at `pos`: jiff's `Parser::parse` dispatch
@@ -594,7 +601,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strptime_nested(tm: broken_down_time, input: text, pos: i64, directive: i32) -> strptime_step !",
     """
     // a directive of a composite's format (no extension): its non-empty input check, then its parse
@@ -609,29 +616,34 @@ zfn(
 _COMPOSITES = {"D": "%m/%d/%y", "F": "%Y-%m-%d", "R": "%H:%M", "T": "%H:%M:%S"}
 
 
-def _composite(fmt):
-    """zicc_lang statements parsing the fixed format `fmt` (directives and literals) from `pos`."""
+def _composite(format_):
+    """zicc_lang statements parsing the fixed format `format_` (directives and literals) from `pos`."""
     out = ["let s = strptime_step{tm: tm, pos: pos};"]
     i = 0
-    while i < len(fmt):
-        if fmt[i] == "%":
-            out.append(f"s = strptime_nested(s.tm, input, s.pos, wrap('{fmt[i + 1]}', i32));")
+    while i < len(format_):
+        if format_[i] == "%":
+            out.append(f"s = strptime_nested(s.tm, input, s.pos, wrap('{format_[i + 1]}', i32));")
             i += 2
         else:
-            out.append(f"s = strptime_step{{tm: s.tm, pos: strptime_literal(input, s.pos, wrap('{fmt[i]}', i32))}};")
+            out.append(
+                f"s = strptime_step{{tm: s.tm, pos: strptime_literal(input, s.pos, wrap('{format_[i]}', i32))}};"
+            )
             i += 1
     out.append("return s;")
     return "\n".join(out)
 
 
-zfn(
+zicc_function(
     "strptime_directive(tm: broken_down_time, input: text, pos: i64, ext: strtime_extension) -> strptime_step !",
     "let d = ext.directive;\n"
-    + "\n".join("if (d == '{}') {{ {} }}".format(k, _composite(v)) for k, v in _COMPOSITES.items())
+    + "\n".join(
+        "if (d == '{}') {{ {} }}".format(directive, _composite(composite_format))
+        for directive, composite_format in _COMPOSITES.items()
+    )
     + "\nreturn strptime_simple(tm, input, pos, ext);",
 )
 
-zfn(
+zicc_function(
     "strptime_parser_parse(fmt: text, input: text) -> strptime_step !",
     """
     // jiff's `Parser::parse` from the start of both: the format's items in order
@@ -662,7 +674,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "broken_down_time_parse(fmt: text, input: text) -> broken_down_time !",
     """
     // jiff's `BrokenDownTime::parse`: the whole input
@@ -673,7 +685,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "broken_down_time_parse_prefix(fmt: text, input: text) -> strptime_step !",
     """
     // jiff's `BrokenDownTime::parse_prefix`: the broken down time and the count of the input bytes parsed
@@ -681,7 +693,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "strtime_parse(fmt: text, input: text) -> broken_down_time !",
     """
     // the module's `parse`
@@ -689,7 +701,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "broken_down_time_to_zoned_with(tm: ref_broken_down_time, db: time_zone_database) -> zoned !",
     """
     // jiff's `BrokenDownTime::to_zoned_with`
@@ -745,7 +757,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "broken_down_time_to_zoned(tm: ref_broken_down_time) -> zoned !",
     """
     // jiff's `BrokenDownTime::to_zoned`: in the default database
@@ -753,12 +765,12 @@ zfn(
     """,
 )
 
-for _ty, _conv in [("date", "date"), ("time", "time"), ("datetime", "datetime"), ("timestamp", "timestamp")]:
-    zfn(
-        f"{_ty}_strptime(fmt: text, input: text) -> {_ty} !",
-        f"let tm = broken_down_time_parse(fmt, input);\nreturn broken_down_time_to_{_conv}(tm);",
+for _type, _conversion in [("date", "date"), ("time", "time"), ("datetime", "datetime"), ("timestamp", "timestamp")]:
+    zicc_function(
+        f"{_type}_strptime(fmt: text, input: text) -> {_type} !",
+        f"let tm = broken_down_time_parse(fmt, input);\nreturn broken_down_time_to_{_conversion}(tm);",
     )
-zfn(
+zicc_function(
     "zoned_strptime(fmt: text, input: text) -> zoned !",
     "let tm = broken_down_time_parse(fmt, input);\nreturn broken_down_time_to_zoned(tm);",
 )
@@ -768,12 +780,12 @@ zfn(
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function, *arguments):
+    CASES.append(Case(function, list(arguments)))
 
 
-def parse(fmt, inp):
-    case("broken_down_time_parse", fmt, inp)
+def parse(format_, input_):
+    case("broken_down_time_parse", format_, input_)
 
 
 # every directive (each in many inputs), then the flags and widths, the whitespace, the composites
@@ -877,11 +889,11 @@ _SINGLE = {
     "%Z": ["EST"],
     "%q": ["1"],
 }
-for _fmt, _inputs in _SINGLE.items():
-    for _inp in _inputs:
-        parse(_fmt, _inp)
+for _format, _inputs in _SINGLE.items():
+    for _input in _inputs:
+        parse(_format, _input)
 # the flags and widths (a parse reads the width alone: the padding's zeros and the digits' limit)
-for _fmt, _inputs in {
+for _format, _inputs in {
     "%5d": ["00012", "12", "000012", "12345"],
     "%_5d": ["12", "00012"],
     "%-5d": ["12", "012"],
@@ -919,10 +931,10 @@ for _fmt, _inputs in {
     "%256Y": ["2024"],
     "%99999999999999999999Y": ["2024"],
 }.items():
-    for _inp in _inputs:
-        parse(_fmt, _inp)
+    for _input in _inputs:
+        parse(_format, _input)
 # the format's own errors (and those the input reaches first)
-for _fmt, _inp in [
+for _format, _input in [
     ("%", "x"),
     ("%Y%", "2024"),
     ("%_", "x"),
@@ -982,12 +994,12 @@ for _fmt, _inp in [
     ("%Y%t", "2024"),
     ("%F%n", "2024-07-14"),
 ]:
-    parse(_fmt, _inp)
+    parse(_format, _input)
 
 # the module's `parse` and `parse_prefix`
-for _fmt, _inp in [("%Y-%m-%d", "2024-07-14"), ("%Y", "2024x"), ("%Q", "x/")]:
-    case("strtime_parse", _fmt, _inp)
-for _fmt, _inp in [
+for _format, _input in [("%Y-%m-%d", "2024-07-14"), ("%Y", "2024x"), ("%Q", "x/")]:
+    case("strtime_parse", _format, _input)
+for _format, _input in [
     ("%Y-%m-%d", "2024-07-14"),
     ("%Y-%m-%d", "2024-07-14 and more"),
     ("%Y", "2024x"),
@@ -998,10 +1010,10 @@ for _fmt, _inp in [
     ("%Q", "America/New_York rest"),
     ("é", "éé"),
 ]:
-    case("broken_down_time_parse_prefix", _fmt, _inp)
+    case("broken_down_time_parse_prefix", _format, _input)
 
 # the types' strptime (the conversions' rules: fmt_strtime tests them on broken down times)
-for _fmt, _inp in [
+for _format, _input in [
     ("%Y-%m-%d", "2024-07-14"),
     ("%Y-%m-%d", "2024-02-30"),
     ("%Y-%m-%d", "2023-02-29"),
@@ -1038,8 +1050,8 @@ for _fmt, _inp in [
     ("%s", "1720000000"),
     ("%s", "-1"),
 ]:
-    case("date_strptime", _fmt, _inp)
-for _fmt, _inp in [
+    case("date_strptime", _format, _input)
+for _format, _input in [
     ("%H:%M:%S", "16:24:59"),
     ("%H:%M:%S%.f", "16:24:59.123456789"),
     ("%H:%M:%S.%f", "16:24:59.000000001"),
@@ -1061,8 +1073,8 @@ for _fmt, _inp in [
     ("%R", "00:00"),
     ("%s", "1720000000"),
 ]:
-    case("time_strptime", _fmt, _inp)
-for _fmt, _inp in [
+    case("time_strptime", _format, _input)
+for _format, _input in [
     ("%Y-%m-%d %H:%M:%S", "2024-07-14 16:24:59"),
     ("%Y-%m-%dT%H:%M:%S%.f", "2024-07-14T16:24:59.5"),
     ("%F", "2024-07-14"),
@@ -1077,8 +1089,8 @@ for _fmt, _inp in [
     ("%F %T %z", "2024-07-14 16:24:59 +0530"),
     ("%s", "0"),
 ]:
-    case("datetime_strptime", _fmt, _inp)
-for _fmt, _inp in [
+    case("datetime_strptime", _format, _input)
+for _format, _input in [
     ("%s", "1720000000"),
     ("%s", "-377705116800"),
     ("%s", "253402207199"),
@@ -1095,8 +1107,8 @@ for _fmt, _inp in [
     ("%F %T %Q", "2024-07-14 16:24:59 America/New_York"),
     ("%s %Q", "0 Nowhere/Zone"),
 ]:
-    case("timestamp_strptime", _fmt, _inp)
-for _fmt, _inp in [
+    case("timestamp_strptime", _format, _input)
+for _format, _input in [
     ("%F %T %Q", "2024-07-14 16:24:59 America/New_York"),
     ("%F %T %Q", "2024-07-14 16:24:59 america/NEW_york"),
     ("%F %T %:Q", "2024-07-14 16:24:59 +05:30"),
@@ -1132,34 +1144,34 @@ for _fmt, _inp in [
     ("%F %T %:z[%Q]", "2024-07-14 16:24:59 -04:00[US/Eastern]"),
     ("%F %T %:z", "2024-07-14 16:24:59 +25:59"),
 ]:
-    case("zoned_strptime", _fmt, _inp)
+    case("zoned_strptime", _format, _input)
 
 # `to_zoned` and `to_zoned_with` on broken down times
-_DT = {"year": 2024, "month": 7, "day": 14, "hour": 16, "minute": 24, "second": 59}
-_TS0 = {"second": 1720000000, "nanosecond": 0}
-for _tm in [
-    bdt(),
-    bdt(timestamp=_TS0),
-    bdt(timestamp=_TS0, offset={"seconds": -14400}),
-    bdt(timestamp=_TS0, offset={"seconds": -18000}, iana="America/New_York"),
-    bdt(timestamp=_TS0, offset={"seconds": -14400}, iana="America/New_York"),
-    bdt(timestamp=_TS0, iana="Europe/London"),
-    bdt(**_DT, offset={"seconds": 19800}),
-    bdt(**_DT, iana="Asia/Kolkata"),
-    bdt(**_DT, offset={"seconds": 19800}, iana="Asia/Kolkata"),
-    bdt(**_DT, offset={"seconds": 0}, iana="Asia/Kolkata"),
-    bdt(**_DT, iana="Nowhere"),
-    bdt(**_DT),
-    bdt(year=2024, iana="UTC"),
-    bdt(year=2024, month=7, day=14, offset={"seconds": 0}),
-    bdt(year=2024, month=7, day=14, minute=5, offset={"seconds": 0}),
+_DATETIME_FIELDS = {"year": 2024, "month": 7, "day": 14, "hour": 16, "minute": 24, "second": 59}
+_TIMESTAMP = {"second": 1720000000, "nanosecond": 0}
+for _broken_down_time in [
+    broken_down_time(),
+    broken_down_time(timestamp=_TIMESTAMP),
+    broken_down_time(timestamp=_TIMESTAMP, offset={"seconds": -14400}),
+    broken_down_time(timestamp=_TIMESTAMP, offset={"seconds": -18000}, iana="America/New_York"),
+    broken_down_time(timestamp=_TIMESTAMP, offset={"seconds": -14400}, iana="America/New_York"),
+    broken_down_time(timestamp=_TIMESTAMP, iana="Europe/London"),
+    broken_down_time(**_DATETIME_FIELDS, offset={"seconds": 19800}),
+    broken_down_time(**_DATETIME_FIELDS, iana="Asia/Kolkata"),
+    broken_down_time(**_DATETIME_FIELDS, offset={"seconds": 19800}, iana="Asia/Kolkata"),
+    broken_down_time(**_DATETIME_FIELDS, offset={"seconds": 0}, iana="Asia/Kolkata"),
+    broken_down_time(**_DATETIME_FIELDS, iana="Nowhere"),
+    broken_down_time(**_DATETIME_FIELDS),
+    broken_down_time(year=2024, iana="UTC"),
+    broken_down_time(year=2024, month=7, day=14, offset={"seconds": 0}),
+    broken_down_time(year=2024, month=7, day=14, minute=5, offset={"seconds": 0}),
 ]:
-    case("broken_down_time_to_zoned", _tm)
-    for _db in [BUNDLED, NONE]:
-        case("broken_down_time_to_zoned_with", _tm, _db)
+    case("broken_down_time_to_zoned", _broken_down_time)
+    for _database in [BUNDLED, NONE]:
+        case("broken_down_time_to_zoned_with", _broken_down_time, _database)
 
 # round trips with strftime: the printer's output parsed back
-for _fn, _x, _fmt, _text in [
+for _function, _value, _format, _text in [
     ("date_strftime", {"year": 2024, "month": 7, "day": 14}, "%A, %B %d, %Y (%j)", "Sunday, July 14, 2024 (196)"),
     ("date_strftime", {"year": -42, "month": 3, "day": 5}, "%Y-%m-%d %a %b", "-0042-03-05 Wed Mar"),
     ("date_strftime", {"year": 2020, "month": 12, "day": 31}, "%G-W%V-%u", "2020-W53-4"),
@@ -1172,25 +1184,25 @@ for _fn, _x, _fmt, _text in [
     ),
     ("time_strftime", {"hour": 13, "minute": 5, "second": 9, "subsec_nanosecond": 0}, "%-l:%M %P", "1:05 pm"),
 ]:
-    case(_fn, _x, _fmt)
-    case(_fn.replace("strftime", "strptime"), _fmt, _text)
-_NY_Z = zoned(case_ts(case_utc(2024, 7, 14, 20, 24, 59), 123456789), NY)
-for _fmt, _text in [
+    case(_function, _value, _format)
+    case(_function.replace("strftime", "strptime"), _format, _text)
+_NEW_YORK_ZONED = zoned(case_timestamp(case_utc(2024, 7, 14, 20, 24, 59), 123456789), NEW_YORK)
+for _format, _text in [
     ("%Y-%m-%dT%H:%M:%S%.f%:z[%Q]", "2024-07-14T16:24:59.123456789-04:00[America/New_York]"),
     ("%s%.f %::z", "1720988699.123456789 -04:00:00"),
     ("%F %T %:z", "2024-07-14 16:24:59 -04:00"),
 ]:
-    case("zoned_strftime", _NY_Z, _fmt)
-    case("zoned_strptime", _fmt, _text)
+    case("zoned_strftime", _NEW_YORK_ZONED, _format)
+    case("zoned_strptime", _format, _text)
 
 
 # --- the oracle (oracle.py) ---
 
-_S = "jiff::fmt::strtime::"
+RUST_STRTIME = "jiff::fmt::strtime::"
 ORACLE = {
-    "broken_down_time_parse": _S + "BrokenDownTime::parse({a0}, {a1}).map(|t| Bt(t, None))",
-    "strtime_parse": _S + "parse({a0}, {a1}).map(|t| Bt(t, None))",
-    "broken_down_time_parse_prefix": _S
+    "broken_down_time_parse": RUST_STRTIME + "BrokenDownTime::parse({a0}, {a1}).map(|t| Bt(t, None))",
+    "strtime_parse": RUST_STRTIME + "parse({a0}, {a1}).map(|t| Bt(t, None))",
+    "broken_down_time_parse_prefix": RUST_STRTIME
     + "BrokenDownTime::parse_prefix({a0}, {a1}).map(|(t, n)| StepOut(Bt(t, None), n))",
     "broken_down_time_to_zoned": "bt_zoned({BT0}.0.to_zoned())",
     "broken_down_time_to_zoned_with": "bt_zoned({BT0}.0.to_zoned_with(&{DB1}))",
@@ -1318,22 +1330,24 @@ def oracle_error(text):
         found = _number_error(text)
         if found is not None:
             return found
-        m = _between(text, "expected to match literal byte `", "` from format string, but found byte `", "` in input")
-        if m is not None:
-            return ["strptime_expected_match_literal_byte", {"expected": byte_of(m[0]), "got": byte_of(m[1])}]
-        m = _between(text, "expected to match literal byte `", "` from format string, but found end of input")
-        if m is not None:
-            return ["strptime_expected_match_literal_end_of_input", byte_of(m[0])]
-        m = _between(text, "expected non-empty input for directive `%", "`, but found end of input")
-        if m is not None:
-            return ["strptime_expected_non_empty", byte_of(m[0])]
+        parts = _between(
+            text, "expected to match literal byte `", "` from format string, but found byte `", "` in input"
+        )
+        if parts is not None:
+            return ["strptime_expected_match_literal_byte", {"expected": byte_of(parts[0]), "got": byte_of(parts[1])}]
+        parts = _between(text, "expected to match literal byte `", "` from format string, but found end of input")
+        if parts is not None:
+            return ["strptime_expected_match_literal_end_of_input", byte_of(parts[0])]
+        parts = _between(text, "expected non-empty input for directive `%", "`, but found end of input")
+        if parts is not None:
+            return ["strptime_expected_non_empty", byte_of(parts[0])]
         return error_of(text)
-    m = _between(text, "strptime expects to consume the entire input, but `", "` remains unparsed")
-    if m is not None:
-        return ["strptime_unconsumed", len(unescape(m[0]))]
-    m = _between(text, "parsed time zone offset `", "`, but offset from timestamp and time zone is `", "`")
-    if m is not None:
-        return ["strtime_mismatch_offset", {"parsed": _offset_of(m[0]), "got": _offset_of(m[1])}]
+    parts = _between(text, "strptime expects to consume the entire input, but `", "` remains unparsed")
+    if parts is not None:
+        return ["strptime_unconsumed", len(unescape(parts[0]))]
+    parts = _between(text, "parsed time zone offset `", "`, but offset from timestamp and time zone is `", "`")
+    if parts is not None:
+        return ["strtime_mismatch_offset", {"parsed": _offset_of(parts[0]), "got": _offset_of(parts[1])}]
     if text in _FIXED:
         return [_FIXED[text], None]
     for prefix in _CONTEXTS:

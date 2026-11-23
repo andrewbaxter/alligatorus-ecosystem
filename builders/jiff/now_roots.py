@@ -10,7 +10,7 @@ The module giving `system_report` is the platform's now area:
   jiff-now-wasi.atz; the WASI one a command run by wasmtime);
 - js: a node app (jiff-js.atz) writing it with `process.stdout.write`."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..registry import TRIPLE_LINUX, TRIPLE_WASI
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -21,115 +21,123 @@ NOW_FILES = {TRIPLE_LINUX: "jiff-now-linux.atz", TRIPLE_WASI: "jiff-now-wasi.atz
 
 
 def _native(builder, now_file):
-    lib = kit_native.LIB
-    v = builder.use
+    library = kit_native.LIB
+    use = builder.use
 
-    def lo(name):
-        return builder.lower(v(name))
+    def lower_use(name):
+        return builder.lower(use(name))
 
-    def jl(name):
-        return builder.lower(builder.field(v("jiff"), name))
+    def lower_jiff(name):
+        return builder.lower(builder.field(use("jiff"), name))
 
-    def t(name):
-        return builder.lower(builder.field(v("lib"), name))
+    def library_type(name):
+        return builder.lower(builder.field(use("lib"), name))
 
     setup = [
-        builder.let("lib", builder.import_local("lib", lib)),
-        builder.let("m", builder.call(builder.field(v("lib"), "new"), builder.tuple())),
+        builder.let("lib", builder.import_local("lib", library)),
+        builder.let("m", builder.call(builder.field(use("lib"), "new"), builder.tuple())),
     ]
-    entry_t = builder.call(
-        builder.field(v("lib"), "fn"),
-        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(v("lib"), "i32"))),
+    entry_type = builder.call(
+        builder.field(use("lib"), "fn"),
+        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(use("lib"), "i32"))),
     )
-    setup.append(builder.let("entry_t", entry_t))
-    setup.append(builder.let("t_pv", builder.call(builder.field(v("lib"), "ptr"), builder.field(v("lib"), "void"))))
-    setup.append(builder.return_(builder.record(*[entry(n, v(n)) for n in ["lib", "m", "entry_t", "t_pv"]])))
+    setup.append(builder.let("entry_t", entry_type))
+    setup.append(builder.let("t_pv", builder.call(builder.field(use("lib"), "ptr"), builder.field(use("lib"), "void"))))
+    setup.append(builder.return_(builder.record(*[entry(name, use(name)) for name in ["lib", "m", "entry_t", "t_pv"]])))
     # the target is the setup level's (one instance: the module `m` is made by it)
-    x = [builder.let("k", builder.lower(builder.module_builder.sequence(setup)))]
-    x.append(builder.let("jiff", builder.import_local("jiff", kit_native.FILE)))
-    x.append(builder.let("now", builder.import_local("now", now_file)))
-    for n in ["lib", "m", "entry_t", "t_pv"]:
-        x.append(builder.let(n, builder.field(v("k"), n)))
+    statements = [builder.let("k", builder.lower(builder.module_builder.sequence(setup)))]
+    statements.append(builder.let("jiff", builder.import_local("jiff", kit_native.FILE)))
+    statements.append(builder.let("now", builder.import_local("now", now_file)))
+    for name in ["lib", "m", "entry_t", "t_pv"]:
+        statements.append(builder.let(name, builder.field(use("k"), name)))
     report = [
-        builder.let("out", builder.call(jl("bytes_new"), builder.tuple())),
+        builder.let("out", builder.call(lower_jiff("bytes_new"), builder.tuple())),
         builder.call(
-            builder.lower(builder.field(v("now"), "system_report")),
-            builder.module_builder.as_(v("out"), jl("bytes_mut")),
+            builder.lower(builder.field(use("now"), "system_report")),
+            builder.module_builder.as_(use("out"), lower_jiff("bytes_mut")),
         ),
     ]
-    data = builder.field(builder.call_method(v("out"), "slice", builder.tuple()), "data")
-    x.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    data = builder.field(builder.call_method(use("out"), "slice", builder.tuple()), "data")
+    statements.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     written = builder.call(
-        builder.lower(builder.field(v("c"), "write")),
+        builder.lower(builder.field(use("c"), "write")),
         builder.tuple(
-            builder.module_builder.as_(builder.number(1), t("i32")),
-            tm.convert(builder, t("ptr_cast"), data, lo("t_pv")),
-            builder.field(v("out"), "len"),
+            builder.module_builder.as_(builder.number(1), library_type("i32")),
+            target_mb.convert(builder, library_type("ptr_cast"), data, lower_use("t_pv")),
+            builder.field(use("out"), "len"),
         ),
     )
-    stmts = [
+    main_statements = [
         builder.return_(
             builder.module_builder.labeled(
                 "main",
                 builder.sequence(
                     *report,
                     written,
-                    builder.module_builder.return_to("main", builder.module_builder.as_(builder.number(0), t("i32")))
+                    builder.module_builder.return_to(
+                        "main", builder.module_builder.as_(builder.number(0), library_type("i32"))
+                    )
                 ),
             )
         )
     ]
-    x.append(platform_let(builder))
-    x.append(
+    statements.append(platform_let(builder))
+    statements.append(
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                entry("mod", v("m")),
+                entry("mod", use("m")),
                 entry("params", builder.tuple()),
-                entry("ty", v("entry_t")),
-                entry("body", builder.stage(builder.sequence(*stmts))),
+                entry("ty", use("entry_t")),
+                entry("body", builder.stage(builder.sequence(*main_statements))),
             ),
         )
     )
-    x.append(root_mode_finish(APP, builder, builder.use("platform"), v("m")))
-    return x
+    statements.append(root_mode_finish(APP, builder, builder.use("platform"), use("m")))
+    return statements
 
 
 def _js(builder, now_file):
-    v = builder.use
-    js = lambda name: builder.field(v("js"), name)  # noqa: E731
-    x = [
+    use = builder.use
+
+    def js_field(name):
+        return builder.field(use("js"), name)
+
+    statements = [
         builder.let("js", builder.import_local("js", "js-es2020.atz")),
         builder.let("jiff", builder.import_local("jiff", now_file)),
     ]
-    x.append(builder.let("m", builder.call(js("new"), builder.tuple())))
-    write_t = builder.call(
-        js("fn"), builder.record(entry("params", builder.tuple(js("string"))), entry("ret", js("void")))
+    statements.append(builder.let("m", builder.call(js_field("new"), builder.tuple())))
+    write_type = builder.call(
+        js_field("fn"),
+        builder.record(entry("params", builder.tuple(js_field("string"))), entry("ret", js_field("void"))),
     )
-    x.append(
+    statements.append(
         builder.let(
             "write",
             builder.call(
-                js("global_fn"),
-                builder.record(entry("name", builder.string("process.stdout.write")), entry("ty", write_t)),
+                js_field("global_fn"),
+                builder.record(entry("name", builder.string("process.stdout.write")), entry("ty", write_type)),
             ),
         )
     )
     body = builder.call(
-        builder.lower(v("write")),
-        builder.call(builder.lower(builder.field(v("jiff"), "system_report")), builder.tuple()),
+        builder.lower(use("write")),
+        builder.call(builder.lower(builder.field(use("jiff"), "system_report")), builder.tuple()),
     )
-    x.append(tm.module_must(builder, builder.call_method(v("m"), "run", builder.stage(builder.sequence(body)))))
-    x.append(
+    statements.append(
+        target_mb.module_must(builder, builder.call_method(use("m"), "run", builder.stage(builder.sequence(body))))
+    )
+    statements.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
-                builder.call_method(v("m"), "render", builder.record(entry("frames", builder.string("frames.json")))),
+                builder.call_method(use("m"), "render", builder.record(entry("frames", builder.string("frames.json")))),
             ),
         )
     )
-    x.append(
+    statements.append(
         builder.return_(
             builder.call(
                 builder.module_builder.builtin("app"),
@@ -137,12 +145,14 @@ def _js(builder, now_file):
                     entry(
                         "executor", builder.option_some(builder.module_builder.types_string(), builder.string("node"))
                     ),
-                    entry("bytes", builder.call(builder.module_builder.eval_str_utf8(), builder.field(v("out"), "js"))),
+                    entry(
+                        "bytes", builder.call(builder.module_builder.eval_str_utf8(), builder.field(use("out"), "js"))
+                    ),
                 ),
             )
         )
     )
-    return x
+    return statements
 
 
 def module(builder, kit):

@@ -13,23 +13,27 @@ from . import kit_dynamic
 NAME = "America/New_York"
 
 
-def module(builder, n):
+def module(builder, count):
     """The module: `n` lookups of `NAME` (a public function takes a text as a string; the loop counts a `long`, as
     kit_dynamic.bytes_loop)."""
-    mb = builder.module_builder
-    fn = lambda name: builder.field(builder.use("jiff"), name)  # noqa: E731
+    module_builder = builder.module_builder
+    jiff_function = lambda name: builder.field(builder.use("jiff"), name)  # noqa: E731
     lookup = builder.match_of(
-        builder.call(fn("time_zone_get"), builder.use("name")),
+        builder.call(jiff_function("time_zone_get"), builder.use("name")),
         "tz",
         None,
-        builder.entry("ok", builder.module_builder.as_(builder.boolean(True), mb.types_bool())),
-        builder.entry("err", mb.panic(builder.string("jiff bench: the lookup failed"))),
+        builder.entry("ok", builder.module_builder.as_(builder.boolean(True), module_builder.types_bool())),
+        builder.entry("err", module_builder.panic(builder.string("jiff bench: the lookup failed"))),
     )
     return [
         builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE)),
         builder.let("name", builder.string(NAME)),
-        builder.let("i", builder.module_builder.as_(builder.number(0), mb.types_long())),
+        builder.let("i", builder.module_builder.as_(builder.number(0), module_builder.types_long())),
         kit_dynamic.bytes_loop(
-            builder, "bench", "i", lambda: builder.module_builder.as_(builder.number(n), mb.types_long()), lookup
+            builder,
+            "bench",
+            "i",
+            lambda: builder.module_builder.as_(builder.number(count), module_builder.types_long()),
+            lookup,
         ),
     ]

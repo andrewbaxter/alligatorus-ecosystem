@@ -57,7 +57,7 @@ jiff-core = { version = "=0.1.2", default-features = false, features = ["std"] }
 # The Rust expression of each function over the case's arguments `a0`, `a1`, ... (str.format fields: a struct
 # argument's fields by name, `{a0[year]}`, and its Rust value by the area's ORACLE_ARGS prefix, `{D0}`: a template
 # over the struct's fields, or a function of the argument's JSON value giving the Rust value).
-FNS = {name: expr for area in spec.AREAS for name, expr in getattr(area, "ORACLE", {}).items()}
+FUNCTIONS = {name: expr for area in spec.AREAS for name, expr in getattr(area, "ORACLE", {}).items()}
 STRUCT_ARGS = {name: arg for area in spec.AREAS for name, arg in getattr(area, "ORACLE_ARGS", {}).items()}
 # one Rust rendering per type: an area renders a type no other area does
 assert len(STRUCT_ARGS) == sum(len(getattr(area, "ORACLE_ARGS", {})) for area in spec.AREAS), "ORACLE_ARGS overlap"
@@ -108,7 +108,7 @@ fn main() {
 """
 
 
-def rust_str(text):
+def rust_string(text):
     """The Rust string literal of `text`."""
     out = []
     for ch in text:
@@ -121,44 +121,54 @@ def rust_str(text):
     return '"' + "".join(out) + '"'
 
 
-def _rust_args(f, args):
+def _rust_arguments(function, arguments):
     """The template fields of a case's arguments (a printer's case has none for its sink)."""
     fields = {}
-    params = [(n, ty) for n, ty in f.params if ty != "sink"]
-    assert len(params) == len(args), (f.name, args)
-    for i, ((_, ty), arg) in enumerate(zip(params, args)):
+    parameters = [(name, type_) for name, type_ in function.parameters if type_ != "sink"]
+    assert len(parameters) == len(arguments), (function.name, arguments)
+    for i, ((_, type_), argument) in enumerate(zip(parameters, arguments)):
         # a bool as Rust's literal, a text as a string literal
-        if ty == "bool":
-            fields["a" + str(i)] = "true" if arg else "false"
-        elif ty == "text":
-            fields["a" + str(i)] = rust_str(arg)
+        if type_ == "bool":
+            fields["a" + str(i)] = "true" if argument else "false"
+        elif type_ == "text":
+            fields["a" + str(i)] = rust_string(argument)
         else:
-            fields["a" + str(i)] = arg
-        if ty in STRUCT_ARGS:
-            prefix, template = STRUCT_ARGS[ty]
-            fields[prefix + str(i)] = template(arg) if callable(template) else template.format(**arg)
-        if ty in ENUM_ARGS:
-            prefix, names = ENUM_ARGS[ty]
-            fields[prefix + str(i)] = names[arg]
+            fields["a" + str(i)] = argument
+        if type_ in STRUCT_ARGS:
+            prefix, template = STRUCT_ARGS[type_]
+            fields[prefix + str(i)] = template(argument) if callable(template) else template.format(**argument)
+        if type_ in ENUM_ARGS:
+            prefix, names = ENUM_ARGS[type_]
+            fields[prefix + str(i)] = names[argument]
     return fields
 
 
-def _python_area(c):
+def _python_area(case):
     """The area module of the case `c` if its oracle is Python's (`oracle_python`), else None."""
-    area = [a for a in spec.AREAS if a.__name__.rsplit(".", 1)[1] == spec.area_of(spec.fn_named(c.fn))][0]
+    area = [
+        area
+        for area in spec.AREAS
+        if area.__name__.rsplit(".", 1)[1] == spec.area_of(spec.function_named(case.function))
+    ][0]
     return area if hasattr(area, "oracle_python") else None
 
 
 def _rust_cases():
-    return [c for c in CASES if _python_area(c) is None]
+    return [case for case in CASES if _python_area(case) is None]
 
 
 def main_rs():
     lines = [PRELUDE.replace("{OUTS}", "".join(getattr(area, "ORACLE_OUT", "") for area in spec.AREAS))]
-    for c in _rust_cases():
-        f = spec.fn_named(c.fn)
-        expr = FNS[c.fn]
-        lines.append("    " + ("result" if f.fallible else "value") + "(" + expr.format(**_rust_args(f, c.args)) + ");")
+    for case in _rust_cases():
+        function = spec.function_named(case.function)
+        expr = FUNCTIONS[case.function]
+        lines.append(
+            "    "
+            + ("result" if function.fallible else "value")
+            + "("
+            + expr.format(**_rust_arguments(function, case.arguments))
+            + ");"
+        )
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -166,8 +176,8 @@ def main_rs():
 _BOUNDS_RE = re.compile(r"parameter '([^']*)' is not in the required range of (-?\d+)\.\.=(-?\d+)")
 _INVALID_DAY_RE = re.compile(r"parameter 'day' for `(-?\d+)-(\d+)` is invalid")
 _TIME_WITH_RE = re.compile(r"cannot set both `TimeWith::(millisecond|microsecond|nanosecond)` and `TimeWith::subsec")
-_INVALID_DOY_RE = re.compile(r"number of days for `(-?\d+)` is invalid")
-_CONVERT_DT_RE = re.compile(r"converting datetime with time zone offset `([^`]*)` to timestamp overflowed")
+_INVALID_DAY_OF_YEAR_RE = re.compile(r"number of days for `(-?\d+)` is invalid")
+_CONVERT_DATETIME_RE = re.compile(r"converting datetime with time zone offset `([^`]*)` to timestamp overflowed")
 # jiff's context errors (their text leads the chain, before any bounds error they wrap), by their text
 _CONTEXT_ERRORS = [
     ("jiff-port: signed duration overflow", "signed_duration_overflow"),
@@ -183,7 +193,7 @@ _CONTEXT_ERRORS = [
 def _offset_of(text):
     """The `offset` struct of an offset as jiff displays it (`+00`, `-05`, `+05:30`, `-25:59:59`)."""
     sign = -1 if text[0] == "-" else 1
-    parts = [int(p) for p in text[1:].split(":")] + [0, 0]
+    parts = [int(part) for part in text[1:].split(":")] + [0, 0]
     return {"seconds": sign * (parts[0] * 3600 + parts[1] * 60 + parts[2])}
 
 
@@ -216,28 +226,30 @@ def error_of(text):
         found = area.oracle_error(text)
         if found is not None:
             return found
-    m = _CONVERT_DT_RE.match(text)
-    if m:
-        return ["offset_convert_datetime_to_timestamp", _offset_of(m.group(1))]
+    match = _CONVERT_DATETIME_RE.match(text)
+    if match:
+        return ["offset_convert_datetime_to_timestamp", _offset_of(match.group(1))]
     # an area's own error texts by prefix (`ORACLE_ERRORS`: system.py)
-    for prefix, variant in _CONTEXT_ERRORS + [x for area in spec.AREAS for x in getattr(area, "ORACLE_ERRORS", [])]:
+    for prefix, variant in _CONTEXT_ERRORS + [
+        error for area in spec.AREAS for error in getattr(area, "ORACLE_ERRORS", [])
+    ]:
         if text.startswith(prefix):
             return [variant, None]
-    m = _INVALID_DAY_RE.search(text)
-    if m:
-        return ["date_invalid_day", {"year": int(m.group(1)), "month": int(m.group(2))}]
-    m = _INVALID_DOY_RE.search(text)
-    if m:
-        return ["date_invalid_day_of_year", int(m.group(1))]
-    m = _TIME_WITH_RE.search(text)
-    if m:
-        return ["time_with_" + m.group(1), None]
+    match = _INVALID_DAY_RE.search(text)
+    if match:
+        return ["date_invalid_day", {"year": int(match.group(1)), "month": int(match.group(2))}]
+    match = _INVALID_DAY_OF_YEAR_RE.search(text)
+    if match:
+        return ["date_invalid_day_of_year", int(match.group(1))]
+    match = _TIME_WITH_RE.search(text)
+    if match:
+        return ["time_with_" + match.group(1), None]
     if "parameter 'Unix timestamp nanoseconds'" in text:
         return ["unix_epoch_nanoseconds", None]
-    m = _BOUNDS_RE.search(text)
-    if m:
-        what, lo, hi = m.group(1), int(m.group(2)), int(m.group(3))
-        found = [b for b in spec.BOUNDS if (b.what, b.min, b.max) == (what, lo, hi)]
+    match = _BOUNDS_RE.search(text)
+    if match:
+        what, low, high = match.group(1), int(match.group(2)), int(match.group(3))
+        found = [bound for bound in spec.BOUNDS if (bound.what, bound.min, bound.max) == (what, low, high)]
         assert len(found) == 1, (text, found)
         return ["bounds", found[0].name]
     raise ValueError("oracle: unknown error text: " + text)
@@ -250,30 +262,30 @@ def expected(output):
     lines = output.rstrip("\n").split("\n")
     cases = _rust_cases()
     assert len(lines) == len(cases), (len(lines), len(cases))
-    for c, line in zip(cases, lines):
+    for case, line in zip(cases, lines):
         kind, text = line.split(" ", 1)
-        f = spec.fn_named(c.fn)
+        function = spec.function_named(case.function)
         if kind == "v":
             value = json.loads(text)
-            out.append({"ok": value} if f.fallible else value)
+            out.append({"ok": value} if function.fallible else value)
         else:
-            assert f.fallible, (c, text)
+            assert function.fallible, (case, text)
             out.append({"err": error_of(text)})
     return out
 
 
 def run(directory):
-    d = pathlib.Path(directory)
-    (d / "src").mkdir(parents=True, exist_ok=True)
-    (d / "Cargo.toml").write_text(CARGO_TOML)
-    (d / "src" / "main.rs").write_text(main_rs())
-    env_target = str(d / "target")
+    directory_path = pathlib.Path(directory)
+    (directory_path / "src").mkdir(parents=True, exist_ok=True)
+    (directory_path / "Cargo.toml").write_text(CARGO_TOML)
+    (directory_path / "src" / "main.rs").write_text(main_rs())
+    target_directory = str(directory_path / "target")
     done = subprocess.run(
         ["cargo", "run", "--offline", "-q"],
-        cwd=d,
+        cwd=directory_path,
         capture_output=True,
         text=True,
-        env={**__import__("os").environ, "CARGO_TARGET_DIR": env_target},
+        env={**__import__("os").environ, "CARGO_TARGET_DIR": target_directory},
     )
     if done.returncode != 0:
         sys.stderr.write(done.stderr)
@@ -283,11 +295,11 @@ def run(directory):
     python, files = {}, {}
     for area in spec.AREAS:
         if hasattr(area, "oracle_python"):
-            values, extra = area.oracle_python([c for c in CASES if _python_area(c) is area], d)
+            values, extra = area.oracle_python([case for case in CASES if _python_area(case) is area], directory_path)
             python[area] = iter(values)
             files.update(extra)
-    out = [next(python[_python_area(c)]) if _python_area(c) is not None else next(rust) for c in CASES]
-    assert next(rust, None) is None and all(next(v, None) is None for v in python.values())
+    out = [next(python[_python_area(case)]) if _python_area(case) is not None else next(rust) for case in CASES]
+    assert next(rust, None) is None and all(next(values_left, None) is None for values_left in python.values())
     return out, files
 
 
@@ -295,10 +307,13 @@ def main():
     parser = argparse.ArgumentParser(prog="builders.jiff.oracle")
     parser.add_argument("dir")
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    values, files = run(args.dir)
-    files = {EXPECTED: json.dumps(values, indent=0) + "\n", **{pathlib.Path(k): v for k, v in files.items()}}
-    if args.check:
+    arguments = parser.parse_args()
+    values, files = run(arguments.dir)
+    files = {
+        EXPECTED: json.dumps(values, indent=0) + "\n",
+        **{pathlib.Path(path): text for path, text in files.items()},
+    }
+    if arguments.check:
         differs = [path for path, text in files.items() if not path.exists() or path.read_text() != text]
         for path in differs:
             print("differs: " + str(path), file=sys.stderr)

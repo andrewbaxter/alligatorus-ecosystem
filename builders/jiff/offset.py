@@ -3,8 +3,8 @@
 The conversions between an offset, a timestamp and a datetime (`offset_to_datetime`, `offset_to_timestamp`) need the
 timestamp struct, so they live in timestamp.py."""
 
-from . import duration as d
-from .spec import I64_MAX, I64_MIN, OFFSET_TOTAL_SECONDS_MAX, SECS_PER_HOUR, Case, error, fn, struct
+from . import duration
+from .spec import I64_MAX, I64_MIN, OFFSET_TOTAL_SECONDS_MAX, SECONDS_PER_HOUR, Case, error, function, struct
 
 OFFSET = struct("offset", ("seconds", "i32"))
 
@@ -16,188 +16,224 @@ error("offset_overflow_signed_duration")
 error("duration_range_unsigned")
 
 
-def offset_value(c, seconds):
-    return c.new(OFFSET, seconds=seconds)
+def offset_value(context, seconds):
+    return context.new(OFFSET, seconds=seconds)
 
 
-def seconds_of(c, name="offset"):
-    return c.get(c.p(name), "seconds")
+def seconds_of(context, name="offset"):
+    return context.get(context.parameter(name), "seconds")
 
 
-def _seconds(c, name):
+def _seconds(context, name):
     """The i64 local `name` as an offset (it lies within the offset bounds)."""
-    return offset_value(c, c.wrap(c.v(name), "i32"))
+    return offset_value(context, context.wrap(context.use(name), "i32"))
 
 
-@fn("offset_from_seconds", [("seconds", "i32")], OFFSET, fallible=True)
-def offset_from_seconds(c):
-    return c.seq(
-        c.let("s", c.wrap(c.p("seconds"), "i64")),
-        c.check("s", "offset_total_seconds"),
-        c.ret(offset_value(c, c.p("seconds"))),
+@function("offset_from_seconds", [("seconds", "i32")], OFFSET, fallible=True)
+def offset_from_seconds(context):
+    return context.sequence(
+        context.let("s", context.wrap(context.parameter("seconds"), "i64")),
+        context.check("s", "offset_total_seconds"),
+        context.return_(offset_value(context, context.parameter("seconds"))),
     )
 
 
-@fn("offset_from_hours", [("hours", "i8")], OFFSET, fallible=True)
-def offset_from_hours(c):
-    return c.seq(
-        c.let("s", c.mul(c.wrap(c.p("hours"), "i64"), c.k64(SECS_PER_HOUR))),
-        c.check("s", "offset_total_seconds"),
-        c.ret(_seconds(c, "s")),
+@function("offset_from_hours", [("hours", "i8")], OFFSET, fallible=True)
+def offset_from_hours(context):
+    return context.sequence(
+        context.let(
+            "s",
+            context.multiply(context.wrap(context.parameter("hours"), "i64"), context.constant_i64(SECONDS_PER_HOUR)),
+        ),
+        context.check("s", "offset_total_seconds"),
+        context.return_(_seconds(context, "s")),
     )
 
 
-@fn("offset_utc", [], OFFSET)
-def offset_utc(c):
-    return c.ret(offset_value(c, c.k32(0)))
+@function("offset_utc", [], OFFSET)
+def offset_utc(context):
+    return context.return_(offset_value(context, context.constant_i32(0)))
 
 
-@fn("offset_min", [], OFFSET)
-def offset_min(c):
-    return c.ret(offset_value(c, c.k32(-OFFSET_TOTAL_SECONDS_MAX)))
+@function("offset_min", [], OFFSET)
+def offset_min(context):
+    return context.return_(offset_value(context, context.constant_i32(-OFFSET_TOTAL_SECONDS_MAX)))
 
 
-@fn("offset_max", [], OFFSET)
-def offset_max(c):
-    return c.ret(offset_value(c, c.k32(OFFSET_TOTAL_SECONDS_MAX)))
+@function("offset_max", [], OFFSET)
+def offset_max(context):
+    return context.return_(offset_value(context, context.constant_i32(OFFSET_TOTAL_SECONDS_MAX)))
 
 
-@fn("offset_seconds", [("offset", OFFSET)], "i32")
-def offset_seconds(c):
-    return c.ret(seconds_of(c))
+@function("offset_seconds", [("offset", OFFSET)], "i32")
+def offset_seconds(context):
+    return context.return_(seconds_of(context))
 
 
-@fn("offset_negate", [("offset", OFFSET)], OFFSET)
-def offset_negate(c):
-    return c.ret(offset_value(c, c.neg(seconds_of(c))))
+@function("offset_negate", [("offset", OFFSET)], OFFSET)
+def offset_negate(context):
+    return context.return_(offset_value(context, context.negate(seconds_of(context))))
 
 
-@fn("offset_signum", [("offset", OFFSET)], "i8")
-def offset_signum(c):
-    s = lambda: seconds_of(c)  # noqa: E731
-    return c.ret(c.if_(c.gt(s(), c.k32(0)), c.k(1, "i8"), c.if_(c.lt(s(), c.k32(0)), c.k(-1, "i8"), c.k(0, "i8"))))
+@function("offset_signum", [("offset", OFFSET)], "i8")
+def offset_signum(context):
+    def seconds():
+        return seconds_of(context)
+
+    return context.return_(
+        context.if_(
+            context.greater(seconds(), context.constant_i32(0)),
+            context.constant(1, "i8"),
+            context.if_(
+                context.less(seconds(), context.constant_i32(0)), context.constant(-1, "i8"), context.constant(0, "i8")
+            ),
+        )
+    )
 
 
-@fn("offset_is_positive", [("offset", OFFSET)], "bool")
-def offset_is_positive(c):
-    return c.ret(c.gt(seconds_of(c), c.k32(0)))
+@function("offset_is_positive", [("offset", OFFSET)], "bool")
+def offset_is_positive(context):
+    return context.return_(context.greater(seconds_of(context), context.constant_i32(0)))
 
 
-@fn("offset_is_negative", [("offset", OFFSET)], "bool")
-def offset_is_negative(c):
-    return c.ret(c.lt(seconds_of(c), c.k32(0)))
+@function("offset_is_negative", [("offset", OFFSET)], "bool")
+def offset_is_negative(context):
+    return context.return_(context.less(seconds_of(context), context.constant_i32(0)))
 
 
-@fn("offset_is_zero", [("offset", OFFSET)], "bool")
-def offset_is_zero(c):
-    return c.ret(c.eq(seconds_of(c), c.k32(0)))
+@function("offset_is_zero", [("offset", OFFSET)], "bool")
+def offset_is_zero(context):
+    return context.return_(context.equal(seconds_of(context), context.constant_i32(0)))
 
 
-def _add(c, secs, overflow, out_of_range):
+def _add(context, secs, overflow, out_of_range):
     """Statements adding the i64 seconds `secs()` of a signed duration to the parameter `offset` (jiff's
     `checked_add_duration`): `overflow()` when the seconds lie outside the offset bounds, `out_of_range()` when the
     sum does, else the sum is returned."""
-    return c.seq(
-        c.if_(c.not_(c.in_bounds(secs, "offset_total_seconds")), overflow()),
-        c.let("sum", c.add(secs(), c.wrap(seconds_of(c), "i64"))),
-        c.if_(c.not_(c.in_bounds(lambda: c.v("sum"), "offset_total_seconds")), out_of_range()),
-        c.ret(_seconds(c, "sum")),
+    return context.sequence(
+        context.if_(context.not_(context.in_bounds(secs, "offset_total_seconds")), overflow()),
+        context.let("sum", context.add(secs(), context.wrap(seconds_of(context), "i64"))),
+        context.if_(
+            context.not_(context.in_bounds(lambda: context.use("sum"), "offset_total_seconds")), out_of_range()
+        ),
+        context.return_(_seconds(context, "sum")),
     )
 
 
-def _dur_secs(c):
-    return lambda: c.get(c.p("duration"), "secs")
+def _duration_seconds(context):
+    return lambda: context.get(context.parameter("duration"), "secs")
 
 
-def _neg_secs(c):
-    return lambda: c.neg(c.get(c.p("duration"), "secs"))
+def _negated_seconds(context):
+    return lambda: context.negate(context.get(context.parameter("duration"), "secs"))
 
 
-def _min_secs(c):
-    return c.eq(c.get(c.p("duration"), "secs"), c.k64(I64_MIN))
+def _min_secs(context):
+    return context.equal(context.get(context.parameter("duration"), "secs"), context.constant_i64(I64_MIN))
 
 
-@fn("offset_checked_add", [("offset", OFFSET), ("duration", d.SD)], OFFSET, fallible=True)
-def offset_checked_add(c):
+@function("offset_checked_add", [("offset", OFFSET), ("duration", duration.SIGNED_DURATION)], OFFSET, fallible=True)
+def offset_checked_add(context):
     return _add(
-        c,
-        _dur_secs(c),
-        lambda: c.fail("offset_overflow_add_signed_duration"),
-        lambda: c.fail_bounds("offset_total_seconds"),
+        context,
+        _duration_seconds(context),
+        lambda: context.fail("offset_overflow_add_signed_duration"),
+        lambda: context.fail_bounds("offset_total_seconds"),
     )
 
 
-@fn("offset_checked_sub", [("offset", OFFSET), ("duration", d.SD)], OFFSET, fallible=True)
-def offset_checked_sub(c):
-    return c.seq(
-        c.if_(_min_secs(c), c.fail("duration_range_unsigned")),
+@function("offset_checked_sub", [("offset", OFFSET), ("duration", duration.SIGNED_DURATION)], OFFSET, fallible=True)
+def offset_checked_sub(context):
+    return context.sequence(
+        context.if_(_min_secs(context), context.fail("duration_range_unsigned")),
         _add(
-            c,
-            _neg_secs(c),
-            lambda: c.fail("offset_overflow_add_signed_duration"),
-            lambda: c.fail_bounds("offset_total_seconds"),
+            context,
+            _negated_seconds(context),
+            lambda: context.fail("offset_overflow_add_signed_duration"),
+            lambda: context.fail_bounds("offset_total_seconds"),
         ),
     )
 
 
-def _saturated(c, negative):
+def _saturated(context, negative):
     """Returns `Offset::MIN` when `negative()` (a bool thunk), else `Offset::MAX`."""
-    m = OFFSET_TOTAL_SECONDS_MAX
-    return lambda: c.ret(c.if_(negative(), offset_value(c, c.k32(-m)), offset_value(c, c.k32(m))))
+    maximum = OFFSET_TOTAL_SECONDS_MAX
+    return lambda: context.return_(
+        context.if_(
+            negative(),
+            offset_value(context, context.constant_i32(-maximum)),
+            offset_value(context, context.constant_i32(maximum)),
+        )
+    )
 
 
-@fn("offset_saturating_add", [("offset", OFFSET), ("duration", d.SD)], OFFSET)
-def offset_saturating_add(c):
-    saturate = _saturated(c, lambda: d.is_negative(c, lambda: c.p("duration")))
-    return _add(c, _dur_secs(c), saturate, saturate)
+@function("offset_saturating_add", [("offset", OFFSET), ("duration", duration.SIGNED_DURATION)], OFFSET)
+def offset_saturating_add(context):
+    saturate = _saturated(context, lambda: duration.is_negative(context, lambda: context.parameter("duration")))
+    return _add(context, _duration_seconds(context), saturate, saturate)
 
 
-@fn("offset_saturating_sub", [("offset", OFFSET), ("duration", d.SD)], OFFSET)
-def offset_saturating_sub(c):
+@function("offset_saturating_sub", [("offset", OFFSET), ("duration", duration.SIGNED_DURATION)], OFFSET)
+def offset_saturating_sub(context):
     """jiff negates `SignedDuration::MIN` into an unsigned duration, whose addition fails and saturates to `MAX`."""
-    saturate = _saturated(c, lambda: d.is_positive(c, lambda: c.p("duration")))
-    return c.seq(c.if_(_min_secs(c), saturate()), _add(c, _neg_secs(c), saturate, saturate))
+    saturate = _saturated(context, lambda: duration.is_positive(context, lambda: context.parameter("duration")))
+    return context.sequence(
+        context.if_(_min_secs(context), saturate()), _add(context, _negated_seconds(context), saturate, saturate)
+    )
 
 
-def _between(c, a, b):
+def _between(context, start, end):
     """The signed duration from the offset parameter `a` to `b` (`SignedDuration::offset_until`)."""
-    diff = c.sub(c.wrap(seconds_of(c, b), "i64"), c.wrap(seconds_of(c, a), "i64"))
-    return c.ret(d.sd_value(c, diff, c.k32(0)))
+    difference = context.subtract(
+        context.wrap(seconds_of(context, end), "i64"), context.wrap(seconds_of(context, start), "i64")
+    )
+    return context.return_(duration.signed_duration_value(context, difference, context.constant_i32(0)))
 
 
-@fn("offset_duration_until", [("offset", OFFSET), ("other", OFFSET)], d.SD)
-def offset_duration_until(c):
-    return _between(c, "offset", "other")
+@function("offset_duration_until", [("offset", OFFSET), ("other", OFFSET)], duration.SIGNED_DURATION)
+def offset_duration_until(context):
+    return _between(context, "offset", "other")
 
 
-@fn("offset_duration_since", [("offset", OFFSET), ("other", OFFSET)], d.SD)
-def offset_duration_since(c):
-    return _between(c, "other", "offset")
+@function("offset_duration_since", [("offset", OFFSET), ("other", OFFSET)], duration.SIGNED_DURATION)
+def offset_duration_since(context):
+    return _between(context, "other", "offset")
 
 
-@fn("offset_to_signed_duration", [("offset", OFFSET)], d.SD)
-def offset_to_signed_duration(c):
+@function("offset_to_signed_duration", [("offset", OFFSET)], duration.SIGNED_DURATION)
+def offset_to_signed_duration(context):
     """`SignedDuration::from(Offset)`."""
-    return c.ret(d.sd_value(c, c.wrap(seconds_of(c), "i64"), c.k32(0)))
+    return context.return_(
+        duration.signed_duration_value(context, context.wrap(seconds_of(context), "i64"), context.constant_i32(0))
+    )
 
 
-@fn("offset_try_from_signed_duration", [("duration", d.SD)], OFFSET, fallible=True)
-def offset_try_from_signed_duration(c):
+@function("offset_try_from_signed_duration", [("duration", duration.SIGNED_DURATION)], OFFSET, fallible=True)
+def offset_try_from_signed_duration(context):
     """`Offset::try_from(SignedDuration)`: the duration rounded half away from zero to the second (saturating at the
     i64 limits)."""
-    s, n = (lambda: c.v("s")), (lambda: c.get(c.p("duration"), "nanos"))
-    return c.seq(
-        c.let("s", c.get(c.p("duration"), "secs")),
-        c.if_(
-            c.and_(c.ge(n(), c.k32(500_000_000)), c.ne(s(), c.k64(I64_MAX))),
-            c.set(s(), c.add(s(), c.k64(1))),
+    seconds, nanoseconds = (lambda: context.use("s")), (lambda: context.get(context.parameter("duration"), "nanos"))
+    return context.sequence(
+        context.let("s", context.get(context.parameter("duration"), "secs")),
+        context.if_(
+            context.and_(
+                context.greater_or_equal(nanoseconds(), context.constant_i32(500_000_000)),
+                context.not_equal(seconds(), context.constant_i64(I64_MAX)),
+            ),
+            context.set(seconds(), context.add(seconds(), context.constant_i64(1))),
         ),
-        c.if_(
-            c.and_(c.le(n(), c.k32(-500_000_000)), c.ne(s(), c.k64(I64_MIN))),
-            c.set(s(), c.sub(s(), c.k64(1))),
+        context.if_(
+            context.and_(
+                context.less_or_equal(nanoseconds(), context.constant_i32(-500_000_000)),
+                context.not_equal(seconds(), context.constant_i64(I64_MIN)),
+            ),
+            context.set(seconds(), context.subtract(seconds(), context.constant_i64(1))),
         ),
-        c.if_(c.not_(c.in_bounds(s, "offset_total_seconds")), c.fail("offset_overflow_signed_duration")),
-        c.ret(_seconds(c, "s")),
+        context.if_(
+            context.not_(context.in_bounds(seconds, "offset_total_seconds")),
+            context.fail("offset_overflow_signed_duration"),
+        ),
+        context.return_(_seconds(context, "s")),
     )
 
 
@@ -206,61 +242,84 @@ def offset_try_from_signed_duration(c):
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function_name, *args):
+    CASES.append(Case(function_name, list(args)))
 
 
-def off(seconds):
+def offset_argument(seconds):
     return {"seconds": seconds}
 
 
-M = OFFSET_TOTAL_SECONDS_MAX
-for s in [-1, 19800, M, -M, M + 1, -M - 1, -(2**31)]:
-    case("offset_from_seconds", s)
-for h in [0, -8, 25, -25, 26, -26, 127]:
-    case("offset_from_hours", h)
+OFFSET_MAX = OFFSET_TOTAL_SECONDS_MAX
+for seconds in [-1, 19800, OFFSET_MAX, -OFFSET_MAX, OFFSET_MAX + 1, -OFFSET_MAX - 1, -(2**31)]:
+    case("offset_from_seconds", seconds)
+for hours in [0, -8, 25, -25, 26, -26, 127]:
+    case("offset_from_hours", hours)
 for name in ["offset_utc", "offset_min", "offset_max"]:
     case(name)
 
-for o in [off(0), off(-34200), off(3661)]:
+for case_offset in [offset_argument(0), offset_argument(-34200), offset_argument(3661)]:
     for name in ["seconds", "negate", "signum", "is_positive", "is_negative", "is_zero", "to_signed_duration"]:
-        case("offset_" + name, o)
+        case("offset_" + name, case_offset)
 
-SDS = [d.sd(1), d.sd(-1), d.sd(0, 999_999_999), d.sd(M + 1), d.sd(-M - 1), d.SD_MAX, d.SD_MIN]
-ARITH = ["checked_add", "checked_sub", "saturating_add", "saturating_sub"]
-for o, sds in [(off(M), SDS), (off(-M), SDS), (off(3600), [d.sd(3600, 500_000_000), d.sd(-2 * M), d.sd(I64_MIN)])]:
-    for sdur in sds:
-        for name in ARITH:
-            case("offset_" + name, o, sdur)
-for a, b in [(off(M), off(-M)), (off(-M), off(M)), (off(3600), off(-1800))]:
-    case("offset_duration_until", a, b)
-    case("offset_duration_since", a, b)
-for sdur in [
-    d.sd(M + 1),
-    d.SD_MIN,
-    d.SD_MAX,
-    d.sd(M, 499_999_999),
-    d.sd(M, 500_000_000),
-    d.sd(-M, -500_000_000),
-    d.sd(-M, -499_999_999),
-    d.sd(0, 500_000_000),
-    d.sd(-5, -600_000_000),
+SIGNED_DURATIONS = [
+    duration.signed_duration_argument(1),
+    duration.signed_duration_argument(-1),
+    duration.signed_duration_argument(0, 999_999_999),
+    duration.signed_duration_argument(OFFSET_MAX + 1),
+    duration.signed_duration_argument(-OFFSET_MAX - 1),
+    duration.SIGNED_DURATION_MAX,
+    duration.SIGNED_DURATION_MIN,
+]
+ARITHMETIC = ["checked_add", "checked_sub", "saturating_add", "saturating_sub"]
+for case_offset, signed_durations in [
+    (offset_argument(OFFSET_MAX), SIGNED_DURATIONS),
+    (offset_argument(-OFFSET_MAX), SIGNED_DURATIONS),
+    (
+        offset_argument(3600),
+        [
+            duration.signed_duration_argument(3600, 500_000_000),
+            duration.signed_duration_argument(-2 * OFFSET_MAX),
+            duration.signed_duration_argument(I64_MIN),
+        ],
+    ),
 ]:
-    case("offset_try_from_signed_duration", sdur)
+    for signed_duration in signed_durations:
+        for name in ARITHMETIC:
+            case("offset_" + name, case_offset, signed_duration)
+for start, end in [
+    (offset_argument(OFFSET_MAX), offset_argument(-OFFSET_MAX)),
+    (offset_argument(-OFFSET_MAX), offset_argument(OFFSET_MAX)),
+    (offset_argument(3600), offset_argument(-1800)),
+]:
+    case("offset_duration_until", start, end)
+    case("offset_duration_since", start, end)
+for signed_duration in [
+    duration.signed_duration_argument(OFFSET_MAX + 1),
+    duration.SIGNED_DURATION_MIN,
+    duration.SIGNED_DURATION_MAX,
+    duration.signed_duration_argument(OFFSET_MAX, 499_999_999),
+    duration.signed_duration_argument(OFFSET_MAX, 500_000_000),
+    duration.signed_duration_argument(-OFFSET_MAX, -500_000_000),
+    duration.signed_duration_argument(-OFFSET_MAX, -499_999_999),
+    duration.signed_duration_argument(0, 500_000_000),
+    duration.signed_duration_argument(-5, -600_000_000),
+]:
+    case("offset_try_from_signed_duration", signed_duration)
 
 
 # --- the oracle (oracle.py) ---
 
-OT = "jiff::tz::Offset"
+RUST_OFFSET = "jiff::tz::Offset"
 
 ORACLE = {
-    "offset_from_seconds": OT + "::from_seconds({a0})",
-    "offset_from_hours": OT + "::from_hours({a0})",
-    "offset_utc": OT + "::UTC",
-    "offset_min": OT + "::MIN",
-    "offset_max": OT + "::MAX",
+    "offset_from_seconds": RUST_OFFSET + "::from_seconds({a0})",
+    "offset_from_hours": RUST_OFFSET + "::from_hours({a0})",
+    "offset_utc": RUST_OFFSET + "::UTC",
+    "offset_min": RUST_OFFSET + "::MIN",
+    "offset_max": RUST_OFFSET + "::MAX",
     "offset_to_signed_duration": "jiff::SignedDuration::from({O0})",
-    "offset_try_from_signed_duration": OT + "::try_from({S0})",
+    "offset_try_from_signed_duration": RUST_OFFSET + "::try_from({S0})",
 }
 for _name in ["seconds", "negate", "signum", "is_positive", "is_negative", "is_zero"]:
     ORACLE["offset_" + _name] = "{O0}." + _name + "()"
@@ -270,7 +329,7 @@ for _name in ["duration_until", "duration_since"]:
     ORACLE["offset_" + _name] = "{O0}." + _name + "({O1})"
 
 ORACLE_ARGS = {
-    OFFSET: ("O", OT + "::from_seconds({seconds}).unwrap()"),
+    OFFSET: ("O", RUST_OFFSET + "::from_seconds({seconds}).unwrap()"),
 }
 
 ORACLE_ENUM_ARGS = {}

@@ -30,13 +30,13 @@ from .spec import (
     Case,
     enum,
     error,
-    fn,
+    function,
     option,
     struct,
 )
-from .spec import case_ts, case_utc, case_wall
+from .spec import case_timestamp, case_utc, case_wall
 from .text import SINK, TEXT, byte, done, push
-from .timestamp import TS
+from .timestamp import TIMESTAMP
 
 # jiff-core's `REASONABLE_ABBREVIATION_MAX` (with `alloc`, as jiff builds it)
 ABBREVIATION_MAX = 255
@@ -136,359 +136,430 @@ error("posix_rule", RULE_ERROR)
 PARSE_CALLS = ["text_len", "text_byte"]
 
 
-def _start(c):
+def _start(context):
     """A parser function's first statements: `pos` from its parameter, `len` the text's."""
-    return [c.let("pos", c.p("pos")), c.let("len", c.call("text_len", c.p("text")))]
+    return [
+        context.let("pos", context.parameter("pos")),
+        context.let("len", context.call("text_len", context.parameter("text"))),
+    ]
 
 
-def _pos(c):
-    return c.v("pos")
+def _position(context):
+    return context.use("pos")
 
 
-def _is_done(c):
-    return c.eq(c.v("pos"), c.v("len"))
+def _is_done(context):
+    return context.equal(context.use("pos"), context.use("len"))
 
 
-def _byte(c):
+def _byte(context):
     """The byte at the position (the parser isn't done)."""
-    return c.call("text_byte", c.p("text"), c.v("pos"))
+    return context.call("text_byte", context.parameter("text"), context.use("pos"))
 
 
-def _bump(c):
+def _bump(context):
     """Moves past the byte at the position (the parser isn't done): jiff-core's `bump`, whose result (the parser
     isn't done after it) callers test with `_is_done`."""
-    return c.set(c.v("pos"), c.add(c.v("pos"), c.k64(1)))
+    return context.set(context.use("pos"), context.add(context.use("pos"), context.constant_i64(1)))
 
 
-def _byte_is(c, pred):
+def _byte_is(context, predicate):
     """A bool: the parser isn't done and its byte (a thunk) satisfies `pred` (`maybe_byte() == Some(..)`)."""
-    return c.if_(_is_done(c), c.k(False, "bool"), pred(lambda: _byte(c)))
+    return context.if_(_is_done(context), context.constant(False, "bool"), predicate(lambda: _byte(context)))
 
 
-def _in(c, b, lo, hi):
+def _in(context, byte_value, low, high):
     """A bool: the byte `b()` lies within the ASCII characters `lo..=hi`."""
-    return c.and_(c.ge(b(), byte(c, lo)), c.le(b(), byte(c, hi)))
-
-
-def _is(c, ch):
-    return lambda b: c.eq(b(), byte(c, ch))
-
-
-def _is_digit(c):
-    return lambda b: _in(c, b, "0", "9")
-
-
-def _is_alpha(c):
-    return lambda b: c.or_(_in(c, b, "a", "z"), _in(c, b, "A", "Z"))
-
-
-def _is_quoted_byte(c):
-    """An ASCII alphanumeric, `+` or `-` (a quoted abbreviation's bytes)."""
-    return lambda b: c.or_(
-        c.or_(_is_alpha(c)(b), _is_digit(c)(b)), c.or_(c.eq(b(), byte(c, "+")), c.eq(b(), byte(c, "-")))
+    return context.and_(
+        context.greater_or_equal(byte_value(), byte(context, low)),
+        context.less_or_equal(byte_value(), byte(context, high)),
     )
 
 
-def _digit(c):
+def _is(context, character):
+    return lambda byte_value: context.equal(byte_value(), byte(context, character))
+
+
+def _is_digit(context):
+    return lambda byte_value: _in(context, byte_value, "0", "9")
+
+
+def _is_alpha(context):
+    return lambda byte_value: context.or_(_in(context, byte_value, "a", "z"), _in(context, byte_value, "A", "Z"))
+
+
+def _is_quoted_byte(context):
+    """An ASCII alphanumeric, `+` or `-` (a quoted abbreviation's bytes)."""
+    return lambda byte_value: context.or_(
+        context.or_(_is_alpha(context)(byte_value), _is_digit(context)(byte_value)),
+        context.or_(context.equal(byte_value(), byte(context, "+")), context.equal(byte_value(), byte(context, "-"))),
+    )
+
+
+def _digit(context):
     """The digit of the byte at the position, as an i32."""
-    return c.sub(_byte(c), byte(c, "0"))
+    return context.subtract(_byte(context), byte(context, "0"))
 
 
-def _number_upto(c, out, n, fail):
+def _number_up_to(context, out, digits, fail):
     """Statements setting the i32 local `out` (bound already) to a number of 1 to `n` digits
     (`parse_number_with_upto_n_digits`); `fail(variant)` leaves with the `posix_number_error`."""
-    i = c.fresh("i")
-    label = c.fresh("digits")
+    count = context.fresh("i")
+    label = context.fresh("digits")
     return [
-        c.set(c.v(out), c.k32(0)),
-        c.let(i, c.k64(0)),
-        c.loop(
+        context.set(context.use(out), context.constant_i32(0)),
+        context.let(count, context.constant_i64(0)),
+        context.loop(
             label,
-            c.if_(c.ge(c.v(i), c.k64(n)), c.brk(label)),
-            c.if_(
-                c.not_(_byte_is(c, _is_digit(c))),
-                c.seq(c.if_(c.eq(c.v(i), c.k64(0)), fail("empty")), c.brk(label)),
+            context.if_(
+                context.greater_or_equal(context.use(count), context.constant_i64(digits)), context.break_(label)
             ),
-            c.set(c.v(out), c.add(c.mul(c.v(out), c.k32(10)), _digit(c))),
-            _bump(c),
-            c.set(c.v(i), c.add(c.v(i), c.k64(1))),
+            context.if_(
+                context.not_(_byte_is(context, _is_digit(context))),
+                context.sequence(
+                    context.if_(context.equal(context.use(count), context.constant_i64(0)), fail("empty")),
+                    context.break_(label),
+                ),
+            ),
+            context.set(
+                context.use(out),
+                context.add(context.multiply(context.use(out), context.constant_i32(10)), _digit(context)),
+            ),
+            _bump(context),
+            context.set(context.use(count), context.add(context.use(count), context.constant_i64(1))),
         ),
     ]
 
 
-def _number_exactly(c, out, n, fail):
+def _number_exactly(context, out, digits, fail):
     """Statements setting the i32 local `out` (bound already) to a number of exactly `n` digits
     (`parse_number_with_exactly_n_digits`)."""
-    stmts = [c.set(c.v(out), c.k32(0))]
-    for _ in range(n):
-        stmts += [
-            c.if_(_is_done(c), fail("expected_length")),
-            c.if_(c.not_(_is_digit(c)(lambda: _byte(c))), fail("invalid_digit")),
-            c.set(c.v(out), c.add(c.mul(c.v(out), c.k32(10)), _digit(c))),
-            _bump(c),
+    statements = [context.set(context.use(out), context.constant_i32(0))]
+    for _ in range(digits):
+        statements += [
+            context.if_(_is_done(context), fail("expected_length")),
+            context.if_(context.not_(_is_digit(context)(lambda: _byte(context))), fail("invalid_digit")),
+            context.set(
+                context.use(out),
+                context.add(context.multiply(context.use(out), context.constant_i32(10)), _digit(context)),
+            ),
+            _bump(context),
         ]
-    return stmts
+    return statements
 
 
-def _field(c, out, digits, exactly, lo, hi, fail):
+def _field(context, out, digits, exactly, low, high, fail):
     """Statements setting the i32 local `out` (bound already) to an int field of `digits` digits (exactly, or up to)
     within `lo..=hi` (jiff-core's `parse_month`, `parse_minute`, ...); `fail(payload)` leaves with the
     `posix_field_error` payload."""
-    parse = _number_exactly if exactly else _number_upto
-    stmts = parse(c, out, digits, lambda v: fail(c.enum(FIELD_ERROR, "parse", c.enum(NUMBER_ERROR, v))))
-    out_of_range = c.or_(c.lt(c.v(out), c.k32(lo)), c.gt(c.v(out), c.k32(hi)))
-    return stmts + [c.if_(out_of_range, fail(c.enum(FIELD_ERROR, "range")))]
+    parse = _number_exactly if exactly else _number_up_to
+    statements = parse(
+        context,
+        out,
+        digits,
+        lambda variant: fail(context.enum(FIELD_ERROR, "parse", context.enum(NUMBER_ERROR, variant))),
+    )
+    out_of_range = context.or_(
+        context.less(context.use(out), context.constant_i32(low)),
+        context.greater(context.use(out), context.constant_i32(high)),
+    )
+    return statements + [context.if_(out_of_range, fail(context.enum(FIELD_ERROR, "range")))]
 
 
-def _optional_sign(c, out, fail):
+def _optional_sign(context, out, fail):
     """Statements setting the i32 local `out` (bound already) to the sign at the position, 1 without one
     (`parse_optional_sign(..).unwrap_or(1)`); `fail(variant)` leaves with the `posix_optional_sign_error`."""
-    sign = lambda ch, value, variant: c.seq(  # noqa: E731
-        _bump(c), c.if_(_is_done(c), fail(variant)), c.set(c.v(out), c.k32(value))
-    )
+
+    def sign(ch, value, variant):
+        return context.sequence(
+            _bump(context),
+            context.if_(_is_done(context), fail(variant)),
+            context.set(context.use(out), context.constant_i32(value)),
+        )
+
     return [
-        c.set(c.v(out), c.k32(1)),
-        c.if_(
-            c.not_(_is_done(c)),
-            c.if_(
-                _is(c, "-")(lambda: _byte(c)),
+        context.set(context.use(out), context.constant_i32(1)),
+        context.if_(
+            context.not_(_is_done(context)),
+            context.if_(
+                _is(context, "-")(lambda: _byte(context)),
                 sign("-", -1, "expected_digit_after_minus"),
-                c.if_(_is(c, "+")(lambda: _byte(c)), sign("+", 1, "expected_digit_after_plus")),
+                context.if_(_is(context, "+")(lambda: _byte(context)), sign("+", 1, "expected_digit_after_plus")),
             ),
         ),
     ]
 
 
-def _hms(c, hour, fail, hour_digits, hour_max, hour_variant):
+def _hms(context, hour, fail, hour_digits, hour_max, hour_variant):
     """Statements parsing `h[:mm[:ss]]` into the i32 locals `hour`, `<hour>_m`, `<hour>_s` (bound here) and setting
     `hour` to the total seconds: the hour of up to `hour_digits` digits within `0..=hour_max`; `fail(variant,
     payload)` leaves with the error enum's variant (`OffsetError` and `TimeError` share the variant names)."""
-    m, s = hour + "_m", hour + "_s"
+    minute, second = hour + "_m", hour + "_s"
     return [
-        c.let(hour, c.k32(0)),
-        *_field(c, hour, hour_digits, False, 0, hour_max, lambda builder: fail(hour_variant, builder)),
-        c.let(m, c.k32(0)),
-        c.let(s, c.k32(0)),
-        c.if_(
-            _byte_is(c, _is(c, ":")),
-            c.seq(
-                _bump(c),
-                c.if_(_is_done(c), fail("incomplete_minutes")),
-                *_field(c, m, 2, True, 0, 59, lambda builder: fail("minute", builder)),
-                c.if_(
-                    _byte_is(c, _is(c, ":")),
-                    c.seq(
-                        _bump(c),
-                        c.if_(_is_done(c), fail("incomplete_seconds")),
-                        *_field(c, s, 2, True, 0, 59, lambda builder: fail("second", builder)),
+        context.let(hour, context.constant_i32(0)),
+        *_field(context, hour, hour_digits, False, 0, hour_max, lambda payload: fail(hour_variant, payload)),
+        context.let(minute, context.constant_i32(0)),
+        context.let(second, context.constant_i32(0)),
+        context.if_(
+            _byte_is(context, _is(context, ":")),
+            context.sequence(
+                _bump(context),
+                context.if_(_is_done(context), fail("incomplete_minutes")),
+                *_field(context, minute, 2, True, 0, 59, lambda payload: fail("minute", payload)),
+                context.if_(
+                    _byte_is(context, _is(context, ":")),
+                    context.sequence(
+                        _bump(context),
+                        context.if_(_is_done(context), fail("incomplete_seconds")),
+                        *_field(context, second, 2, True, 0, 59, lambda payload: fail("second", payload)),
                     ),
                 ),
             ),
         ),
-        c.set(
-            c.v(hour),
-            c.add(c.add(c.mul(c.v(hour), c.k32(3600)), c.mul(c.v(m), c.k32(60))), c.v(s)),
+        context.set(
+            context.use(hour),
+            context.add(
+                context.add(
+                    context.multiply(context.use(hour), context.constant_i32(3600)),
+                    context.multiply(context.use(minute), context.constant_i32(60)),
+                ),
+                context.use(second),
+            ),
         ),
     ]
 
 
-def _parsed(c, struct_, name, value):
-    return c.ret(c.new(struct_, **{name: value, "pos": _pos(c)}))
+def _parsed(context, struct_, name, value):
+    return context.return_(context.new(struct_, **{name: value, "pos": _position(context)}))
 
 
 # --- abbreviations ---
 
 
-def _abbreviation_fn(name, top):
+def _abbreviation_function(name, top):
     """The function `name` parsing an abbreviation (`parse_abbreviation`) at the position `pos` of `text`, failing
     with the error variant `top`."""
 
-    @fn(name, [("text", TEXT), ("pos", "i64")], PARSED_TEXT, fallible=True, calls=PARSE_CALLS + ["text_sub"])
-    def gen(c):
+    @function(name, [("text", TEXT), ("pos", "i64")], PARSED_TEXT, fallible=True, calls=PARSE_CALLS + ["text_sub"])
+    def gen(context):
         def fail(kind, variant):
             enum_ = QUOTED_ERROR if kind == "quoted" else UNQUOTED_ERROR
-            return c.fail(top, c.enum(ABBREVIATION_ERROR, kind, c.enum(enum_, variant)))
+            return context.fail(top, context.enum(ABBREVIATION_ERROR, kind, context.enum(enum_, variant)))
 
-        def scan(kind, pred):
+        def scan(kind, predicate):
             """The loop over the abbreviation's bytes from `start`."""
             label = "scan_" + kind
-            return c.loop(
+            return context.loop(
                 label,
-                c.if_(c.not_(pred(lambda: _byte(c))), c.brk(label)),
-                c.if_(
-                    c.ge(c.sub(_pos(c), c.v("start")), c.k64(ABBREVIATION_MAX)),
+                context.if_(context.not_(predicate(lambda: _byte(context))), context.break_(label)),
+                context.if_(
+                    context.greater_or_equal(
+                        context.subtract(_position(context), context.use("start")),
+                        context.constant_i64(ABBREVIATION_MAX),
+                    ),
                     fail(kind, "too_long"),
                 ),
-                _bump(c),
-                c.if_(_is_done(c), c.brk(label)),
+                _bump(context),
+                context.if_(_is_done(context), context.break_(label)),
             )
 
         def short(kind):
-            return c.if_(c.lt(c.sub(c.v("end"), c.v("start")), c.k64(3)), fail(kind, "too_short"))
+            return context.if_(
+                context.less(context.subtract(context.use("end"), context.use("start")), context.constant_i64(3)),
+                fail(kind, "too_short"),
+            )
 
         def abbrev():
-            return c.call("text_sub", c.p("text"), c.v("start"), c.v("end"))
+            return context.call("text_sub", context.parameter("text"), context.use("start"), context.use("end"))
 
-        quoted = c.seq(
-            _bump(c),
-            c.if_(_is_done(c), fail("quoted", "unexpected_end_after_opening")),
-            c.let("start", _pos(c)),
-            scan("quoted", _is_quoted_byte(c)),
-            c.let("end", _pos(c)),
-            c.if_(_is_done(c), fail("quoted", "unexpected_end")),
-            c.if_(c.ne(_byte(c), byte(c, ">")), fail("quoted", "unexpected_last_byte")),
-            _bump(c),
+        quoted = context.sequence(
+            _bump(context),
+            context.if_(_is_done(context), fail("quoted", "unexpected_end_after_opening")),
+            context.let("start", _position(context)),
+            scan("quoted", _is_quoted_byte(context)),
+            context.let("end", _position(context)),
+            context.if_(_is_done(context), fail("quoted", "unexpected_end")),
+            context.if_(context.not_equal(_byte(context), byte(context, ">")), fail("quoted", "unexpected_last_byte")),
+            _bump(context),
             short("quoted"),
-            _parsed(c, PARSED_TEXT, "text", abbrev()),
+            _parsed(context, PARSED_TEXT, "text", abbrev()),
         )
-        return c.seq(
-            *_start(c),
-            c.if_(c.eq(_byte(c), byte(c, "<")), quoted),
-            c.let("start", _pos(c)),
-            scan("unquoted", _is_alpha(c)),
-            c.let("end", _pos(c)),
+        return context.sequence(
+            *_start(context),
+            context.if_(context.equal(_byte(context), byte(context, "<")), quoted),
+            context.let("start", _position(context)),
+            scan("unquoted", _is_alpha(context)),
+            context.let("end", _position(context)),
             short("unquoted"),
-            _parsed(c, PARSED_TEXT, "text", abbrev()),
+            _parsed(context, PARSED_TEXT, "text", abbrev()),
         )
 
 
-_abbreviation_fn("posix_parse_abbreviation_std", "posix_abbreviation_std")
-_abbreviation_fn("posix_parse_abbreviation_dst", "posix_abbreviation_dst")
+_abbreviation_function("posix_parse_abbreviation_std", "posix_abbreviation_std")
+_abbreviation_function("posix_parse_abbreviation_dst", "posix_abbreviation_dst")
 
 
 # --- offsets ---
 
 
-def _offset_fn(name, top):
+def _offset_function(name, top):
     """The function `name` parsing an offset (`parse_posix_offset`) at the position `pos` of `text` into its
     seconds, failing with the error variant `top`."""
 
-    @fn(name, [("text", TEXT), ("pos", "i64")], PARSED_I32, fallible=True, calls=PARSE_CALLS)
-    def gen(c):
+    @function(name, [("text", TEXT), ("pos", "i64")], PARSED_I32, fallible=True, calls=PARSE_CALLS)
+    def gen(context):
         def fail(variant, payload=None):
-            return c.fail(top, c.enum(OFFSET_ERROR, variant, payload))
+            return context.fail(top, context.enum(OFFSET_ERROR, variant, payload))
 
-        return c.seq(
-            *_start(c),
-            c.let("sign", c.k32(0)),
-            *_optional_sign(c, "sign", lambda v: fail("optional_sign", c.enum(SIGN_ERROR, v))),
-            *_hms(c, "secs", fail, 2, 24, "hour_posix"),
+        return context.sequence(
+            *_start(context),
+            context.let("sign", context.constant_i32(0)),
+            *_optional_sign(context, "sign", lambda variant: fail("optional_sign", context.enum(SIGN_ERROR, variant))),
+            *_hms(context, "secs", fail, 2, 24, "hour_posix"),
             # POSIX is backwards: `EST5` is `-05`
-            c.if_(c.gt(c.v("sign"), c.k32(0)), c.set(c.v("secs"), c.neg(c.v("secs")))),
-            _parsed(c, PARSED_I32, "value", c.v("secs")),
+            context.if_(
+                context.greater(context.use("sign"), context.constant_i32(0)),
+                context.set(context.use("secs"), context.negate(context.use("secs"))),
+            ),
+            _parsed(context, PARSED_I32, "value", context.use("secs")),
         )
 
 
-_offset_fn("posix_parse_offset_std", "posix_offset_std")
-_offset_fn("posix_parse_offset_dst", "posix_offset_dst")
+_offset_function("posix_parse_offset_std", "posix_offset_std")
+_offset_function("posix_parse_offset_dst", "posix_offset_dst")
 
 
 # --- transition rules ---
 
 
-def _date(c, fail):
+def _date(context, fail):
     """A labeled block yielding the `posix_day` at the position (`parse_posix_date`); `fail(payload)` leaves with
     the `posix_date_error`."""
     label = "date"
-    field = lambda out, digits, exactly, lo, hi, wrap: _field(c, out, digits, exactly, lo, hi, wrap)  # noqa: E731
-    julian = lambda kind, lo: c.seq(  # noqa: E731
-        c.let("n", c.k32(0)),
-        *field("n", 3, False, lo, 365, lambda builder: fail(c.enum(DATE_ERROR, kind, builder))),
-        c.yield_(
-            label, c.enum(DAY, "julian_one" if kind == "julian_no_leap" else "julian_zero", c.wrap(c.v("n"), "i16"))
-        ),
-    )
 
-    def wom(variant, payload=None):
-        return fail(c.enum(DATE_ERROR, "weekday_of_month", c.enum(WEEKDAY_OF_MONTH_ERROR, variant, payload)))
+    def field(out, digits, exactly, low, high, wrap):
+        return _field(context, out, digits, exactly, low, high, wrap)
+
+    def julian_day(kind, low):
+        return context.sequence(
+            context.let("n", context.constant_i32(0)),
+            *field("n", 3, False, low, 365, lambda payload: fail(context.enum(DATE_ERROR, kind, payload))),
+            context.yield_(
+                label,
+                context.enum(
+                    DAY,
+                    "julian_one" if kind == "julian_no_leap" else "julian_zero",
+                    context.wrap(context.use("n"), "i16"),
+                ),
+            ),
+        )
+
+    def weekday_of_month_fail(variant, payload=None):
+        return fail(
+            context.enum(DATE_ERROR, "weekday_of_month", context.enum(WEEKDAY_OF_MONTH_ERROR, variant, payload))
+        )
 
     def dot(missing_dot, missing_next):
         return [
-            c.if_(c.not_(_byte_is(c, _is(c, "."))), wom(missing_dot)),
-            _bump(c),
-            c.if_(_is_done(c), wom(missing_next)),
+            context.if_(context.not_(_byte_is(context, _is(context, "."))), weekday_of_month_fail(missing_dot)),
+            _bump(context),
+            context.if_(_is_done(context), weekday_of_month_fail(missing_next)),
         ]
 
-    sunday_zero = lambda: c.wrap(c.v("wd"), "i8")  # noqa: E731
-    monday_one = lambda: c.if_(c.eq(sunday_zero(), c.k(0, "i8")), c.k(7, "i8"), sunday_zero())  # noqa: E731
-    weekday_of_month = c.seq(
-        _bump(c),
-        c.if_(_is_done(c), fail(c.enum(DATE_ERROR, "expected_month_week_weekday"))),
-        c.let("month", c.k32(0)),
-        *field("month", 2, False, 1, 12, lambda builder: wom("month", builder)),
+    def weekday_sunday_zero():
+        return context.wrap(context.use("wd"), "i8")
+
+    def weekday_monday_one():
+        return context.if_(
+            context.equal(weekday_sunday_zero(), context.constant(0, "i8")),
+            context.constant(7, "i8"),
+            weekday_sunday_zero(),
+        )
+
+    weekday_of_month = context.sequence(
+        _bump(context),
+        context.if_(_is_done(context), fail(context.enum(DATE_ERROR, "expected_month_week_weekday"))),
+        context.let("month", context.constant_i32(0)),
+        *field("month", 2, False, 1, 12, lambda payload: weekday_of_month_fail("month", payload)),
         *dot("expected_dot_after_month", "expected_week_after_month"),
-        c.let("week", c.k32(0)),
-        *field("week", 1, True, 1, 5, lambda builder: wom("week_of_month", builder)),
+        context.let("week", context.constant_i32(0)),
+        *field("week", 1, True, 1, 5, lambda payload: weekday_of_month_fail("week_of_month", payload)),
         *dot("expected_dot_after_week", "expected_day_of_week_after_week"),
-        c.let("wd", c.k32(0)),
-        *field("wd", 1, True, 0, 6, lambda builder: wom("weekday", builder)),
-        c.let("mo", monday_one()),
-        c.yield_(
+        context.let("wd", context.constant_i32(0)),
+        *field("wd", 1, True, 0, 6, lambda payload: weekday_of_month_fail("weekday", payload)),
+        context.let("mo", weekday_monday_one()),
+        context.yield_(
             label,
-            c.enum(
+            context.enum(
                 DAY,
                 "weekday_of_month",
-                c.new(
+                context.new(
                     WEEKDAY_OF_MONTH,
-                    month=c.wrap(c.v("month"), "i8"),
-                    week=c.wrap(c.v("week"), "i8"),
-                    weekday=civil.weekday_of(c, lambda: c.v("mo")),
+                    month=context.wrap(context.use("month"), "i8"),
+                    week=context.wrap(context.use("week"), "i8"),
+                    weekday=civil.weekday_of(context, lambda: context.use("mo")),
                 ),
             ),
         ),
     )
-    return c.block(
+    return context.block(
         label,
-        c.if_(
-            _is(c, "J")(lambda: _byte(c)),
-            c.seq(
-                _bump(c),
-                c.if_(_is_done(c), fail(c.enum(DATE_ERROR, "expected_julian_no_leap"))),
-                julian("julian_no_leap", 1),
+        context.if_(
+            _is(context, "J")(lambda: _byte(context)),
+            context.sequence(
+                _bump(context),
+                context.if_(_is_done(context), fail(context.enum(DATE_ERROR, "expected_julian_no_leap"))),
+                julian_day("julian_no_leap", 1),
             ),
         ),
-        c.if_(_is_digit(c)(lambda: _byte(c)), julian("julian_leap", 0)),
-        c.if_(_is(c, "M")(lambda: _byte(c)), weekday_of_month),
-        fail(c.enum(DATE_ERROR, "unexpected_byte")),
+        context.if_(_is_digit(context)(lambda: _byte(context)), julian_day("julian_leap", 0)),
+        context.if_(_is(context, "M")(lambda: _byte(context)), weekday_of_month),
+        fail(context.enum(DATE_ERROR, "unexpected_byte")),
     )
 
 
-def _datetime_fn(name, side):
+def _datetime_function(name, side):
     """The function `name` parsing a transition's date and time (`parse_posix_datetime`) at the position `pos` of
     `text`, failing with `posix_rule` of the rule error `side` (`datetime_start`, `datetime_end`)."""
 
-    @fn(name, [("text", TEXT), ("pos", "i64")], PARSED_DAY_TIME, fallible=True, calls=PARSE_CALLS)
-    def gen(c):
+    @function(name, [("text", TEXT), ("pos", "i64")], PARSED_DAY_TIME, fallible=True, calls=PARSE_CALLS)
+    def gen(context):
         def fail(variant, payload=None):
-            return c.fail("posix_rule", c.enum(RULE_ERROR, side, c.enum(DATETIME_ERROR, variant, payload)))
+            return context.fail(
+                "posix_rule", context.enum(RULE_ERROR, side, context.enum(DATETIME_ERROR, variant, payload))
+            )
 
         def time_fail(variant, payload=None):
-            return fail("time", c.enum(TIME_ERROR, variant, payload))
+            return fail("time", context.enum(TIME_ERROR, variant, payload))
 
-        time = c.seq(
-            _bump(c),
-            c.if_(_is_done(c), fail("expected_time")),
-            c.let("sign", c.k32(0)),
-            *_optional_sign(c, "sign", lambda v: time_fail("optional_sign", c.enum(SIGN_ERROR, v))),
-            *_hms(c, "secs", time_fail, 3, 167, "hour_iana"),
-            c.set(c.v("time"), c.mul(c.v("secs"), c.v("sign"))),
+        time = context.sequence(
+            _bump(context),
+            context.if_(_is_done(context), fail("expected_time")),
+            context.let("sign", context.constant_i32(0)),
+            *_optional_sign(
+                context, "sign", lambda variant: time_fail("optional_sign", context.enum(SIGN_ERROR, variant))
+            ),
+            *_hms(context, "secs", time_fail, 3, 167, "hour_iana"),
+            context.set(context.use("time"), context.multiply(context.use("secs"), context.use("sign"))),
         )
-        return c.seq(
-            *_start(c),
-            c.let("day", _date(c, lambda builder: fail("date", builder))),
-            c.let("time", c.k32(TIME_DEFAULT)),
-            c.if_(_byte_is(c, _is(c, "/")), time),
+        return context.sequence(
+            *_start(context),
+            context.let("day", _date(context, lambda payload: fail("date", payload))),
+            context.let("time", context.constant_i32(TIME_DEFAULT)),
+            context.if_(_byte_is(context, _is(context, "/")), time),
             _parsed(
-                c,
+                context,
                 PARSED_DAY_TIME,
                 "day_time",
-                c.new(DAY_TIME, date=c.v("day"), time=c.new(TRANSITION_TIME, second=c.v("time"))),
+                context.new(
+                    DAY_TIME, date=context.use("day"), time=context.new(TRANSITION_TIME, second=context.use("time"))
+                ),
             ),
         )
 
 
-_datetime_fn("posix_parse_datetime_start", "datetime_start")
-_datetime_fn("posix_parse_datetime_end", "datetime_end")
+_datetime_function("posix_parse_datetime_start", "datetime_start")
+_datetime_function("posix_parse_datetime_end", "datetime_end")
 
 
 # --- time zones ---
@@ -503,216 +574,277 @@ PARTS = [
 ]
 
 
-@fn("posix_tz_parse_prefix", [("text", TEXT)], TZ_PREFIX, fallible=True, calls=PARSE_CALLS + PARTS)
-def posix_tz_parse_prefix(c):
+@function("posix_tz_parse_prefix", [("text", TEXT)], TZ_PREFIX, fallible=True, calls=PARSE_CALLS + PARTS)
+def posix_tz_parse_prefix(context):
     """jiff-core's `TimeZone::parse_prefix` (`parse_posix_time_zone`, `parse_posix_dst`, `parse_rule`): the time
     zone at the start of `text` and the length it takes."""
 
     def part(local, name):
-        return [c.let(local, c.call(name, c.p("text"), _pos(c))), c.set(_pos(c), c.get(c.v(local), "pos"))]
+        return [
+            context.let(local, context.call(name, context.parameter("text"), _position(context))),
+            context.set(_position(context), context.get(context.use(local), "pos")),
+        ]
 
     def tz(dst):
-        return c.ret(
-            c.new(
+        return context.return_(
+            context.new(
                 TZ_PREFIX,
-                tz=c.new(
+                tz=context.new(
                     TZ,
-                    std_abbrev=c.get(c.v("std_abbrev"), "text"),
-                    std_offset=c.new(OFFSET, seconds=c.get(c.v("std_offset"), "value")),
+                    std_abbrev=context.get(context.use("std_abbrev"), "text"),
+                    std_offset=context.new(OFFSET, seconds=context.get(context.use("std_offset"), "value")),
                     dst=dst,
                 ),
-                len=_pos(c),
+                len=_position(context),
             )
         )
 
-    has_dst = _byte_is(c, lambda b: c.or_(_is_alpha(c)(b), _is(c, "<")(b)))
-    dst_offset = c.seq(
-        *part("dst_offset", "posix_parse_offset_dst"),
-        c.set(c.v("dst_secs"), c.get(c.v("dst_offset"), "value")),
-        c.if_(_is_done(c), c.fail("posix_found_dst_no_rule_with_offset")),
+    has_dst = _byte_is(
+        context, lambda byte_value: context.or_(_is_alpha(context)(byte_value), _is(context, "<")(byte_value))
     )
-    rule = c.new(RULE, start=c.get(c.v("start"), "day_time"), end=c.get(c.v("end"), "day_time"))
-    dst = c.new(DST, abbrev=c.get(c.v("dst_abbrev"), "text"), offset=c.new(OFFSET, seconds=c.v("dst_secs")), rule=rule)
-    return c.seq(
-        c.let("pos", c.k64(0)),
-        c.let("len", c.call("text_len", c.p("text"))),
-        c.if_(_is_done(c), c.fail("posix_empty")),
+    dst_offset = context.sequence(
+        *part("dst_offset", "posix_parse_offset_dst"),
+        context.set(context.use("dst_secs"), context.get(context.use("dst_offset"), "value")),
+        context.if_(_is_done(context), context.fail("posix_found_dst_no_rule_with_offset")),
+    )
+    rule = context.new(
+        RULE, start=context.get(context.use("start"), "day_time"), end=context.get(context.use("end"), "day_time")
+    )
+    dst = context.new(
+        DST,
+        abbrev=context.get(context.use("dst_abbrev"), "text"),
+        offset=context.new(OFFSET, seconds=context.use("dst_secs")),
+        rule=rule,
+    )
+    return context.sequence(
+        context.let("pos", context.constant_i64(0)),
+        context.let("len", context.call("text_len", context.parameter("text"))),
+        context.if_(_is_done(context), context.fail("posix_empty")),
         *part("std_abbrev", "posix_parse_abbreviation_std"),
         *part("std_offset", "posix_parse_offset_std"),
-        c.if_(c.not_(has_dst), tz(c.none(option(DST)))),
+        context.if_(context.not_(has_dst), tz(context.none(option(DST)))),
         *part("dst_abbrev", "posix_parse_abbreviation_dst"),
-        c.if_(_is_done(c), c.fail("posix_found_dst_no_rule")),
+        context.if_(_is_done(context), context.fail("posix_found_dst_no_rule")),
         # the default: an hour ahead of standard time (parsed offsets are at most 24:59:59, so it fits)
-        c.let("dst_secs", c.add(c.get(c.v("std_offset"), "value"), c.k32(3600))),
-        c.if_(c.ne(_byte(c), byte(c, ",")), dst_offset),
-        c.if_(c.ne(_byte(c), byte(c, ",")), c.fail("posix_expected_comma_after_dst")),
-        _bump(c),
-        c.if_(_is_done(c), c.fail("posix_found_end_after_comma")),
-        *part("start", "posix_parse_datetime_start"),
-        c.if_(
-            c.not_(_byte_is(c, _is(c, ","))),
-            c.fail("posix_rule", c.enum(RULE_ERROR, "expected_end")),
+        context.let(
+            "dst_secs", context.add(context.get(context.use("std_offset"), "value"), context.constant_i32(3600))
         ),
-        _bump(c),
-        c.if_(_is_done(c), c.fail("posix_rule", c.enum(RULE_ERROR, "expected_end"))),
+        context.if_(context.not_equal(_byte(context), byte(context, ",")), dst_offset),
+        context.if_(
+            context.not_equal(_byte(context), byte(context, ",")), context.fail("posix_expected_comma_after_dst")
+        ),
+        _bump(context),
+        context.if_(_is_done(context), context.fail("posix_found_end_after_comma")),
+        *part("start", "posix_parse_datetime_start"),
+        context.if_(
+            context.not_(_byte_is(context, _is(context, ","))),
+            context.fail("posix_rule", context.enum(RULE_ERROR, "expected_end")),
+        ),
+        _bump(context),
+        context.if_(_is_done(context), context.fail("posix_rule", context.enum(RULE_ERROR, "expected_end"))),
         *part("end", "posix_parse_datetime_end"),
-        tz(c.some(option(DST), dst)),
+        tz(context.some(option(DST), dst)),
     )
 
 
-@fn("posix_tz_parse", [("text", TEXT)], TZ, fallible=True, calls=["text_len", "posix_tz_parse_prefix"])
-def posix_tz_parse(c):
+@function("posix_tz_parse", [("text", TEXT)], TZ, fallible=True, calls=["text_len", "posix_tz_parse_prefix"])
+def posix_tz_parse(context):
     """jiff-core's `TimeZone::parse` (jiff's `TimeZone::posix`): the whole of `text` is one time zone."""
-    return c.seq(
-        c.let("prefix", c.call("posix_tz_parse_prefix", c.p("text"))),
-        c.if_(
-            c.ne(c.get(c.v("prefix"), "len"), c.call("text_len", c.p("text"))),
-            c.fail("posix_found_remaining"),
+    return context.sequence(
+        context.let("prefix", context.call("posix_tz_parse_prefix", context.parameter("text"))),
+        context.if_(
+            context.not_equal(
+                context.get(context.use("prefix"), "len"), context.call("text_len", context.parameter("text"))
+            ),
+            context.fail("posix_found_remaining"),
         ),
-        c.ret(c.get(c.v("prefix"), "tz")),
+        context.return_(context.get(context.use("prefix"), "tz")),
     )
 
 
 # --- the printer (jiff's `print_posix_time_zone`) ---
 
 
-def _print(c, name, *args):
+def _print(context, name, *args):
     """The statement calling the printer `name` with `args` and the sink `w`."""
-    return c.seq(c.call(name, *args, c.p("w")), c.seq())
+    return context.sequence(context.call(name, *args, context.parameter("w")), context.sequence())
 
 
-@fn(
+@function(
     "posix_print_abbreviation",
     [("abbrev", TEXT), ("w", SINK)],
     "i64",
     calls=["text_len", "text_byte", "text_print", "sink_push", "sink_len"],
 )
-def posix_print_abbreviation(c):
+def posix_print_abbreviation(context):
     """An abbreviation, quoted (`<...>`) when it holds a `+` or a `-`."""
-    b = lambda: c.call("text_byte", c.p("abbrev"), c.v("i"))  # noqa: E731
-    return c.seq(
-        c.let("n", c.call("text_len", c.p("abbrev"))),
-        c.let("quote", c.k(False, "bool")),
-        c.let("i", c.k64(0)),
-        c.loop(
+
+    def abbreviation_byte():
+        return context.call("text_byte", context.parameter("abbrev"), context.use("i"))
+
+    return context.sequence(
+        context.let("n", context.call("text_len", context.parameter("abbrev"))),
+        context.let("quote", context.constant(False, "bool")),
+        context.let("i", context.constant_i64(0)),
+        context.loop(
             "bytes",
-            c.if_(c.ge(c.v("i"), c.v("n")), c.brk("bytes")),
-            c.if_(c.or_(_is(c, "+")(b), _is(c, "-")(b)), c.set(c.v("quote"), c.k(True, "bool"))),
-            c.set(c.v("i"), c.add(c.v("i"), c.k64(1))),
+            context.if_(context.greater_or_equal(context.use("i"), context.use("n")), context.break_("bytes")),
+            context.if_(
+                context.or_(_is(context, "+")(abbreviation_byte), _is(context, "-")(abbreviation_byte)),
+                context.set(context.use("quote"), context.constant(True, "bool")),
+            ),
+            context.set(context.use("i"), context.add(context.use("i"), context.constant_i64(1))),
         ),
-        c.if_(c.v("quote"), push(c, "w", "<")),
-        _print(c, "text_print", c.p("abbrev")),
-        c.if_(c.v("quote"), push(c, "w", ">")),
-        done(c, "w"),
+        context.if_(context.use("quote"), push(context, "w", "<")),
+        _print(context, "text_print", context.parameter("abbrev")),
+        context.if_(context.use("quote"), push(context, "w", ">")),
+        done(context, "w"),
     )
 
 
-@fn("posix_print_seconds", [("second", "i32"), ("w", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_len"])
-def posix_print_seconds(c):
+@function(
+    "posix_print_seconds", [("second", "i32"), ("w", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_len"]
+)
+def posix_print_seconds(context):
     """`print_posix_time_offset_seconds`: the magnitude of `second` as `h[:mm[:ss]]`."""
-    a = lambda: c.v("a")  # noqa: E731
-    return c.seq(
-        c.let("a", c.wrap(c.p("second"), "i64")),
-        c.if_(c.lt(a(), c.k64(0)), c.set(a(), c.neg(a()))),
-        c.let("m", c.rem(c.div(a(), c.k64(60)), c.k64(60))),
-        c.let("s", c.rem(a(), c.k64(60))),
-        _print(c, "text_print_int", c.div(a(), c.k64(3600)), c.k(1, "i8")),
-        c.if_(
-            c.or_(c.ne(c.v("m"), c.k64(0)), c.ne(c.v("s"), c.k64(0))),
-            c.seq(
-                push(c, "w", ":"),
-                _print(c, "text_print_int", c.v("m"), c.k(2, "i8")),
-                c.if_(
-                    c.ne(c.v("s"), c.k64(0)),
-                    c.seq(push(c, "w", ":"), _print(c, "text_print_int", c.v("s"), c.k(2, "i8"))),
+
+    def absolute():
+        return context.use("a")
+
+    return context.sequence(
+        context.let("a", context.wrap(context.parameter("second"), "i64")),
+        context.if_(
+            context.less(absolute(), context.constant_i64(0)), context.set(absolute(), context.negate(absolute()))
+        ),
+        context.let(
+            "m", context.remainder(context.divide(absolute(), context.constant_i64(60)), context.constant_i64(60))
+        ),
+        context.let("s", context.remainder(absolute(), context.constant_i64(60))),
+        _print(
+            context, "text_print_int", context.divide(absolute(), context.constant_i64(3600)), context.constant(1, "i8")
+        ),
+        context.if_(
+            context.or_(
+                context.not_equal(context.use("m"), context.constant_i64(0)),
+                context.not_equal(context.use("s"), context.constant_i64(0)),
+            ),
+            context.sequence(
+                push(context, "w", ":"),
+                _print(context, "text_print_int", context.use("m"), context.constant(2, "i8")),
+                context.if_(
+                    context.not_equal(context.use("s"), context.constant_i64(0)),
+                    context.sequence(
+                        push(context, "w", ":"),
+                        _print(context, "text_print_int", context.use("s"), context.constant(2, "i8")),
+                    ),
                 ),
             ),
         ),
-        done(c, "w"),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "posix_print_day_time",
     [("day_time", DAY_TIME), ("w", SINK)],
     "i64",
     calls=["text_print_int", "posix_print_seconds", "weekday_to_sunday_zero", "sink_push", "sink_len"],
 )
-def posix_print_day_time(c):
+def posix_print_day_time(context):
     """`print_posix_day_time`: the day, then the time unless it is the default (`/` and the time, `-` first when
     it is negative)."""
-    day = lambda: c.get(c.p("day_time"), "date")  # noqa: E731
-    second = lambda: c.get(c.p("day_time"), "time", "second")  # noqa: E731
-    int1 = lambda n: _print(c, "text_print_int", c.wrap(n, "i64"), c.k(1, "i8"))  # noqa: E731
-    w = lambda f: c.get(c.v("d"), f)  # noqa: E731
-    return c.seq(
-        c.match(
+
+    def day():
+        return context.get(context.parameter("day_time"), "date")
+
+    def second():
+        return context.get(context.parameter("day_time"), "time", "second")
+
+    def print_one_digit(number):
+        return _print(context, "text_print_int", context.wrap(number, "i64"), context.constant(1, "i8"))
+
+    def weekday_of_month_field(field):
+        return context.get(context.use("d"), field)
+
+    return context.sequence(
+        context.match(
             day(),
             [
-                ("julian_one", c.seq(push(c, "w", "J"), int1(c.v("d")))),
-                ("julian_zero", int1(c.v("d"))),
+                ("julian_one", context.sequence(push(context, "w", "J"), print_one_digit(context.use("d")))),
+                ("julian_zero", print_one_digit(context.use("d"))),
                 (
                     "weekday_of_month",
-                    c.seq(
-                        push(c, "w", "M"),
-                        int1(w("month")),
-                        push(c, "w", "."),
-                        int1(w("week")),
-                        push(c, "w", "."),
-                        int1(c.call("weekday_to_sunday_zero", w("weekday"))),
+                    context.sequence(
+                        push(context, "w", "M"),
+                        print_one_digit(weekday_of_month_field("month")),
+                        push(context, "w", "."),
+                        print_one_digit(weekday_of_month_field("week")),
+                        push(context, "w", "."),
+                        print_one_digit(context.call("weekday_to_sunday_zero", weekday_of_month_field("weekday"))),
                     ),
                 ),
             ],
             bind="d",
         ),
-        c.if_(
-            c.ne(second(), c.k32(TIME_DEFAULT)),
-            c.seq(
-                push(c, "w", "/"),
-                c.if_(c.lt(second(), c.k32(0)), push(c, "w", "-")),
-                _print(c, "posix_print_seconds", second()),
+        context.if_(
+            context.not_equal(second(), context.constant_i32(TIME_DEFAULT)),
+            context.sequence(
+                push(context, "w", "/"),
+                context.if_(context.less(second(), context.constant_i32(0)), push(context, "w", "-")),
+                _print(context, "posix_print_seconds", second()),
             ),
         ),
-        done(c, "w"),
+        done(context, "w"),
     )
 
 
-def _print_offset(c, offset):
+def _print_offset(context, offset):
     """Statements printing the offset `offset()` (POSIX's backwards sign: `-` when it is positive)."""
     return [
-        c.if_(c.gt(c.get(offset(), "seconds"), c.k32(0)), push(c, "w", "-")),
-        _print(c, "posix_print_seconds", c.get(offset(), "seconds")),
+        context.if_(
+            context.greater(context.get(offset(), "seconds"), context.constant_i32(0)), push(context, "w", "-")
+        ),
+        _print(context, "posix_print_seconds", context.get(offset(), "seconds")),
     ]
 
 
-@fn(
+@function(
     "posix_tz_to_string",
     [("tz", TZ), ("w", SINK)],
     "i64",
     calls=["posix_print_abbreviation", "posix_print_seconds", "posix_print_day_time", "sink_push", "sink_len"],
 )
-def posix_tz_to_string(c):
+def posix_tz_to_string(context):
     """jiff's `Display` of a POSIX time zone (`print_posix_time_zone`): the DST offset only when it isn't the
     default (an hour ahead of standard time, when that is an offset)."""
-    std = lambda: c.get(c.p("tz"), "std_offset", "seconds")  # noqa: E731
-    d = lambda *f: c.get(c.v("d"), *f)  # noqa: E731
-    default = c.and_(
-        c.le(c.add(std(), c.k32(3600)), c.k32(OFFSET_TOTAL_SECONDS_MAX)),
-        c.eq(d("offset", "seconds"), c.add(std(), c.k32(3600))),
+
+    def std():
+        return context.get(context.parameter("tz"), "std_offset", "seconds")
+
+    def dst_field(*fields):
+        return context.get(context.use("d"), *fields)
+
+    default = context.and_(
+        context.less_or_equal(
+            context.add(std(), context.constant_i32(3600)), context.constant_i32(OFFSET_TOTAL_SECONDS_MAX)
+        ),
+        context.equal(dst_field("offset", "seconds"), context.add(std(), context.constant_i32(3600))),
     )
-    dst = c.seq(
-        _print(c, "posix_print_abbreviation", d("abbrev")),
-        c.if_(c.not_(default), c.seq(*_print_offset(c, lambda: d("offset")))),
-        push(c, "w", ","),
-        _print(c, "posix_print_day_time", d("rule", "start")),
-        push(c, "w", ","),
-        _print(c, "posix_print_day_time", d("rule", "end")),
+    dst = context.sequence(
+        _print(context, "posix_print_abbreviation", dst_field("abbrev")),
+        context.if_(context.not_(default), context.sequence(*_print_offset(context, lambda: dst_field("offset")))),
+        push(context, "w", ","),
+        _print(context, "posix_print_day_time", dst_field("rule", "start")),
+        push(context, "w", ","),
+        _print(context, "posix_print_day_time", dst_field("rule", "end")),
     )
-    return c.seq(
-        _print(c, "posix_print_abbreviation", c.get(c.p("tz"), "std_abbrev")),
-        *_print_offset(c, lambda: c.get(c.p("tz"), "std_offset")),
-        c.match(c.get(c.p("tz"), "dst"), [("some", dst), ("none", c.seq())], bind="d"),
-        done(c, "w"),
+    return context.sequence(
+        _print(context, "posix_print_abbreviation", context.get(context.parameter("tz"), "std_abbrev")),
+        *_print_offset(context, lambda: context.get(context.parameter("tz"), "std_offset")),
+        context.match(
+            context.get(context.parameter("tz"), "dst"), [("some", dst), ("none", context.sequence())], bind="d"
+        ),
+        done(context, "w"),
     )
 
 
@@ -721,99 +853,133 @@ def posix_tz_to_string(c):
 DST_KIND = enum("dst", "no", "yes")
 OFFSET_INFO = struct("time_zone_offset_info", ("offset", OFFSET), ("abbreviation", TEXT), ("dst", DST_KIND))
 TRANSITION = struct(
-    "time_zone_transition", ("timestamp", TS), ("offset", OFFSET), ("abbreviation", TEXT), ("dst", DST_KIND)
+    "time_zone_transition", ("timestamp", TIMESTAMP), ("offset", OFFSET), ("abbreviation", TEXT), ("dst", DST_KIND)
 )
 AMBIGUOUS_PAIR = struct("ambiguous_offset_pair", ("before", OFFSET), ("after", OFFSET))
 AMBIGUOUS = enum("ambiguous_offset", ("unambiguous", OFFSET), ("gap", AMBIGUOUS_PAIR), ("fold", AMBIGUOUS_PAIR))
 # jiff-core's `DstInfo`: the DST range of a year (start inclusive, end exclusive; start may be after end)
 DST_INFO = struct("posix_dst_info", ("start", DATETIME), ("end", DATETIME))
-O_DATE, O_DATETIME, O_TS, O_TRANSITION = option(DATE), option(DATETIME), option(TS), option(TRANSITION)
+OPTION_DATE, OPTION_DATETIME, OPTION_TIMESTAMP, OPTION_TRANSITION = (
+    option(DATE),
+    option(DATETIME),
+    option(TIMESTAMP),
+    option(TRANSITION),
+)
 
 
-def _civil_date(c, year, month, day):
-    return c.new(DATE, year=year, month=c.k(month, "i8"), day=c.k(day, "i8"))
+def _civil_date(context, year, month, day):
+    return context.new(DATE, year=year, month=context.constant(month, "i8"), day=context.constant(day, "i8"))
 
 
-def _civil_time(c, h, m, s, ns):
-    return c.new(TIME, hour=c.k(h, "i8"), minute=c.k(m, "i8"), second=c.k(s, "i8"), subsec_nanosecond=c.k32(ns))
+def _civil_time(context, hour, minute, second, nanosecond):
+    return context.new(
+        TIME,
+        hour=context.constant(hour, "i8"),
+        minute=context.constant(minute, "i8"),
+        second=context.constant(second, "i8"),
+        subsec_nanosecond=context.constant_i32(nanosecond),
+    )
 
 
-def _year_min(c, year):
+def _year_min(context, year):
     """The first datetime of the year `year()`."""
-    return c.new(DATETIME, date=_civil_date(c, year(), 1, 1), time=_civil_time(c, 0, 0, 0, 0))
+    return context.new(DATETIME, date=_civil_date(context, year(), 1, 1), time=_civil_time(context, 0, 0, 0, 0))
 
 
-def _year_max(c, year):
+def _year_max(context, year):
     """The last datetime of the year `year()`."""
-    return c.new(DATETIME, date=_civil_date(c, year(), 12, 31), time=_civil_time(c, 23, 59, 59, 999_999_999))
+    return context.new(
+        DATETIME, date=_civil_date(context, year(), 12, 31), time=_civil_time(context, 23, 59, 59, 999_999_999)
+    )
 
 
-def _div_euclid(c, name, days, m):
+def _div_euclid(context, name, days, modulus):
     """Statements binding the i64 locals `days` and `name` (which holds an i64) to `name`'s `div_euclid(m)` and
     `rem_euclid(m)`."""
     return [
-        c.let(days, c.div(c.v(name), c.k64(m))),
-        c.set(c.v(name), c.rem(c.v(name), c.k64(m))),
-        c.if_(
-            c.lt(c.v(name), c.k64(0)),
-            c.seq(c.set(c.v(name), c.add(c.v(name), c.k64(m))), c.set(c.v(days), c.sub(c.v(days), c.k64(1)))),
+        context.let(days, context.divide(context.use(name), context.constant_i64(modulus))),
+        context.set(context.use(name), context.remainder(context.use(name), context.constant_i64(modulus))),
+        context.if_(
+            context.less(context.use(name), context.constant_i64(0)),
+            context.sequence(
+                context.set(context.use(name), context.add(context.use(name), context.constant_i64(modulus))),
+                context.set(context.use(days), context.subtract(context.use(days), context.constant_i64(1))),
+            ),
         ),
     ]
 
 
-def _epoch(c, date):
-    return c.wrap(c.call("date_to_unix_epoch_day", date), "i64")
+def _epoch(context, date):
+    return context.wrap(context.call("date_to_unix_epoch_day", date), "i64")
 
 
-def _from_epoch(c, day):
-    return c.call("date_from_unix_epoch_day", c.wrap(day, "i32"))
+def _from_epoch(context, day):
+    return context.call("date_from_unix_epoch_day", context.wrap(day, "i32"))
 
 
-def _outside_dates(c, day):
+def _outside_dates(context, day):
     """A bool: the epoch day `day()` (an i64) lies outside the dates (`Date::MIN..=Date::MAX`, the Unix epoch days)."""
-    return c.not_(c.in_bounds(day, "unix_epoch_days"))
+    return context.not_(context.in_bounds(day, "unix_epoch_days"))
 
 
-@fn("posix_datetime_lt", [("a", DATETIME), ("b", DATETIME)], "bool")
-def posix_datetime_lt(c):
+@function("posix_datetime_lt", [("a", DATETIME), ("b", DATETIME)], "bool")
+def posix_datetime_lt(context):
     """`a < b` (datetimes order by their date, then their time)."""
-    stmts = []
+    statements = []
     for part, field in [("date", "year"), ("date", "month"), ("date", "day")] + [
-        ("time", f) for f in ["hour", "minute", "second", "subsec_nanosecond"]
+        ("time", field_name) for field_name in ["hour", "minute", "second", "subsec_nanosecond"]
     ]:
-        a, b = (lambda: c.get(c.p("a"), part, field)), (lambda: c.get(c.p("b"), part, field))
-        stmts += [c.if_(c.lt(a(), b()), c.ret(c.k(True, "bool"))), c.if_(c.gt(a(), b()), c.ret(c.k(False, "bool")))]
-    return c.seq(*stmts, c.ret(c.k(False, "bool")))
+        left, right = (lambda: context.get(context.parameter("a"), part, field)), (
+            lambda: context.get(context.parameter("b"), part, field)
+        )
+        statements += [
+            context.if_(context.less(left(), right()), context.return_(context.constant(True, "bool"))),
+            context.if_(context.greater(left(), right()), context.return_(context.constant(False, "bool"))),
+        ]
+    return context.sequence(*statements, context.return_(context.constant(False, "bool")))
 
 
-@fn(
+@function(
     "posix_datetime_checked_add_seconds",
     [("dt", DATETIME), ("seconds", "i32")],
-    O_DATETIME,
+    OPTION_DATETIME,
     calls=["ts_time_to_second", "ts_time_from_second", "date_to_unix_epoch_day", "date_from_unix_epoch_day"],
 )
-def posix_datetime_checked_add_seconds(c):
+def posix_datetime_checked_add_seconds(context):
     """jiff-core's `DateTime::checked_add_seconds`, its error as none: the date leaves the dates."""
-    dt = lambda *f: c.get(c.p("dt"), *f)  # noqa: E731
-    t = lambda f: c.get(c.v("t"), f)  # noqa: E731
-    return c.seq(
-        c.let("s", c.add(c.wrap(c.call("ts_time_to_second", dt("time")), "i64"), c.wrap(c.p("seconds"), "i64"))),
-        *_div_euclid(c, "s", "days", 86400),
-        c.let("day", c.add(_epoch(c, dt("date")), c.v("days"))),
-        c.if_(_outside_dates(c, lambda: c.v("day")), c.ret(c.none(O_DATETIME))),
-        c.let("t", c.call("ts_time_from_second", c.wrap(c.v("s"), "i32"))),
-        c.ret(
-            c.some(
-                O_DATETIME,
-                c.new(
+
+    def datetime_field(*fields):
+        return context.get(context.parameter("dt"), *fields)
+
+    def time_field(field):
+        return context.get(context.use("t"), field)
+
+    return context.sequence(
+        context.let(
+            "s",
+            context.add(
+                context.wrap(context.call("ts_time_to_second", datetime_field("time")), "i64"),
+                context.wrap(context.parameter("seconds"), "i64"),
+            ),
+        ),
+        *_div_euclid(context, "s", "days", 86400),
+        context.let("day", context.add(_epoch(context, datetime_field("date")), context.use("days"))),
+        context.if_(
+            _outside_dates(context, lambda: context.use("day")), context.return_(context.none(OPTION_DATETIME))
+        ),
+        context.let("t", context.call("ts_time_from_second", context.wrap(context.use("s"), "i32"))),
+        context.return_(
+            context.some(
+                OPTION_DATETIME,
+                context.new(
                     DATETIME,
-                    date=_from_epoch(c, c.v("day")),
-                    time=c.new(
+                    date=_from_epoch(context, context.use("day")),
+                    time=context.new(
                         TIME,
-                        hour=t("hour"),
-                        minute=t("minute"),
-                        second=t("second"),
-                        subsec_nanosecond=dt("time", "subsec_nanosecond"),
+                        hour=time_field("hour"),
+                        minute=time_field("minute"),
+                        second=time_field("second"),
+                        subsec_nanosecond=datetime_field("time", "subsec_nanosecond"),
                     ),
                 ),
             )
@@ -821,57 +987,74 @@ def posix_datetime_checked_add_seconds(c):
     )
 
 
-@fn(
+@function(
     "posix_datetime_saturating_add_seconds",
     [("dt", DATETIME), ("seconds", "i32")],
     DATETIME,
     calls=["posix_datetime_checked_add_seconds"],
 )
-def posix_datetime_saturating_add_seconds(c):
+def posix_datetime_saturating_add_seconds(context):
     """jiff-core's `DateTime::saturating_add_seconds`: `DateTime::MIN` or `MAX` when the sum leaves the dates."""
-    year = lambda y: lambda: c.k(y, "i16")  # noqa: E731
-    saturated = c.if_(c.lt(c.p("seconds"), c.k32(0)), _year_min(c, year(-9999)), _year_max(c, year(9999)))
-    return c.ret(
-        c.match(
-            c.call("posix_datetime_checked_add_seconds", c.p("dt"), c.p("seconds")),
-            [("some", c.v("sum")), ("none", saturated)],
+
+    def year(year_value):
+        return lambda: context.constant(year_value, "i16")
+
+    saturated = context.if_(
+        context.less(context.parameter("seconds"), context.constant_i32(0)),
+        _year_min(context, year(-9999)),
+        _year_max(context, year(9999)),
+    )
+    return context.return_(
+        context.match(
+            context.call("posix_datetime_checked_add_seconds", context.parameter("dt"), context.parameter("seconds")),
+            [("some", context.use("sum")), ("none", saturated)],
             bind="sum",
         )
     )
 
 
-@fn(
+@function(
     "posix_datetime_to_timestamp_utc",
     [("dt", DATETIME)],
-    O_TS,
+    OPTION_TIMESTAMP,
     calls=["date_to_unix_epoch_day", "ts_time_to_second"],
 )
-def posix_datetime_to_timestamp_utc(c):
+def posix_datetime_to_timestamp_utc(context):
     """jiff-core's `DateTime::to_timestamp(Offset::UTC)`, its error as none (outside the timestamps)."""
-    dt = lambda *f: c.get(c.p("dt"), *f)  # noqa: E731
-    sec, nano = (lambda: c.v("sec")), (lambda: c.v("nano"))
-    return c.seq(
-        c.let(
+
+    def datetime_field(*fields):
+        return context.get(context.parameter("dt"), *fields)
+
+    sec, nanosecond = (lambda: context.use("sec")), (lambda: context.use("nano"))
+    return context.sequence(
+        context.let(
             "sec",
-            c.add(
-                c.mul(_epoch(c, dt("date")), c.k64(86400)),
-                c.wrap(c.call("ts_time_to_second", dt("time")), "i64"),
+            context.add(
+                context.multiply(_epoch(context, datetime_field("date")), context.constant_i64(86400)),
+                context.wrap(context.call("ts_time_to_second", datetime_field("time")), "i64"),
             ),
         ),
-        c.let("nano", dt("time", "subsec_nanosecond")),
-        c.if_(
-            c.and_(c.lt(sec(), c.k64(0)), c.ne(nano(), c.k32(0))),
-            c.seq(c.set(sec(), c.add(sec(), c.k64(1))), c.set(nano(), c.sub(nano(), c.k32(1_000_000_000)))),
+        context.let("nano", datetime_field("time", "subsec_nanosecond")),
+        context.if_(
+            context.and_(
+                context.less(sec(), context.constant_i64(0)), context.not_equal(nanosecond(), context.constant_i32(0))
+            ),
+            context.sequence(
+                context.set(sec(), context.add(sec(), context.constant_i64(1))),
+                context.set(nanosecond(), context.subtract(nanosecond(), context.constant_i32(1_000_000_000))),
+            ),
         ),
-        c.if_(c.not_(c.in_bounds(sec, "unix_epoch_seconds")), c.ret(c.none(O_TS))),
-        c.ret(c.some(O_TS, c.new(TS, second=sec(), nanosecond=nano()))),
+        context.if_(
+            context.not_(context.in_bounds(sec, "unix_epoch_seconds")), context.return_(context.none(OPTION_TIMESTAMP))
+        ),
+        context.return_(context.some(OPTION_TIMESTAMP, context.new(TIMESTAMP, second=sec(), nanosecond=nanosecond()))),
     )
 
 
-@fn(
+@function(
     "posix_day_to_date",
     [("day", DAY), ("year", "i16")],
-    O_DATE,
+    OPTION_DATE,
     calls=[
         "date_to_unix_epoch_day",
         "date_from_unix_epoch_day",
@@ -882,45 +1065,107 @@ def posix_datetime_to_timestamp_utc(c):
         "weekday_to_monday_zero",
     ],
 )
-def posix_day_to_date(c):
+def posix_day_to_date(context):
     """jiff-core's `Day::to_date`: none for a zero-based Julian day 365 of a year without one."""
-    year = lambda: c.p("year")  # noqa: E731
-    n = lambda: c.wrap(c.v("n"), "i64")  # noqa: E731
-    w = lambda f: c.get(c.v("n"), f)  # noqa: E731
-    mz = lambda wd: c.wrap(c.call("weekday_to_monday_zero", wd), "i64")  # noqa: E731
 
-    def mod7(x):
-        return c.rem(c.add(c.rem(x, c.k64(7)), c.k64(7)), c.k64(7))
+    def year():
+        return context.parameter("year")
 
-    first = lambda: _epoch(c, c.new(DATE, year=year(), month=w("month"), day=c.k(1, "i8")))  # noqa: E731
-    first_wd = lambda: mz(c.call("unix_epoch_day_weekday", c.wrap(first(), "i32")))  # noqa: E731
-    last = lambda: c.sub(c.add(first(), c.wrap(c.call("days_in_month", year(), w("month")), "i64")), c.k64(1))  # noqa
-    last_wd = lambda: mz(c.call("unix_epoch_day_weekday", c.wrap(last(), "i32")))  # noqa: E731
+    def day_number():
+        return context.wrap(context.use("n"), "i64")
+
+    def weekday_of_month_field(field):
+        return context.get(context.use("n"), field)
+
+    def monday_zero(weekday):
+        return context.wrap(context.call("weekday_to_monday_zero", weekday), "i64")
+
+    def modulo_7(value):
+        return context.remainder(
+            context.add(context.remainder(value, context.constant_i64(7)), context.constant_i64(7)),
+            context.constant_i64(7),
+        )
+
+    def first():
+        return _epoch(
+            context,
+            context.new(DATE, year=year(), month=weekday_of_month_field("month"), day=context.constant(1, "i8")),
+        )
+
+    def first_weekday():
+        return monday_zero(context.call("unix_epoch_day_weekday", context.wrap(first(), "i32")))
+
+    def last():
+        return context.subtract(
+            context.add(
+                first(), context.wrap(context.call("days_in_month", year(), weekday_of_month_field("month")), "i64")
+            ),
+            context.constant_i64(1),
+        )
+
+    def last_weekday():
+        return monday_zero(context.call("unix_epoch_day_weekday", context.wrap(last(), "i32")))
+
     # the last weekday of the month (week 5), else the `week`th
-    last_of = c.sub(last(), mod7(c.sub(last_wd(), mz(w("weekday")))))
-    nth = c.add(
-        c.add(first(), mod7(c.sub(mz(w("weekday")), first_wd()))),
-        c.mul(c.sub(c.wrap(w("week"), "i64"), c.k64(1)), c.k64(7)),
+    last_of = context.subtract(
+        last(), modulo_7(context.subtract(last_weekday(), monday_zero(weekday_of_month_field("weekday"))))
     )
-    leap_skip = c.if_(c.and_(c.call("is_leap_year", year()), c.ge(n(), c.k64(60))), c.k64(0), c.k64(-1))
-    return c.seq(
-        c.let("jan1", _epoch(c, _civil_date(c, year(), 1, 1))),
-        c.ret(
-            c.match(
-                c.p("day"),
+    nth = context.add(
+        context.add(
+            first(), modulo_7(context.subtract(monday_zero(weekday_of_month_field("weekday")), first_weekday()))
+        ),
+        context.multiply(
+            context.subtract(context.wrap(weekday_of_month_field("week"), "i64"), context.constant_i64(1)),
+            context.constant_i64(7),
+        ),
+    )
+    leap_skip = context.if_(
+        context.and_(
+            context.call("is_leap_year", year()), context.greater_or_equal(day_number(), context.constant_i64(60))
+        ),
+        context.constant_i64(0),
+        context.constant_i64(-1),
+    )
+    return context.sequence(
+        context.let("jan1", _epoch(context, _civil_date(context, year(), 1, 1))),
+        context.return_(
+            context.match(
+                context.parameter("day"),
                 [
-                    ("julian_one", c.some(O_DATE, _from_epoch(c, c.add(c.add(c.v("jan1"), n()), leap_skip)))),
+                    (
+                        "julian_one",
+                        context.some(
+                            OPTION_DATE,
+                            _from_epoch(
+                                context, context.add(context.add(context.use("jan1"), day_number()), leap_skip)
+                            ),
+                        ),
+                    ),
                     (
                         "julian_zero",
-                        c.if_(
-                            c.ge(n(), c.wrap(c.call("days_in_year", year()), "i64")),
-                            c.none(O_DATE),
-                            c.some(O_DATE, _from_epoch(c, c.add(c.v("jan1"), n()))),
+                        context.if_(
+                            context.greater_or_equal(
+                                day_number(), context.wrap(context.call("days_in_year", year()), "i64")
+                            ),
+                            context.none(OPTION_DATE),
+                            context.some(
+                                OPTION_DATE, _from_epoch(context, context.add(context.use("jan1"), day_number()))
+                            ),
                         ),
                     ),
                     (
                         "weekday_of_month",
-                        c.some(O_DATE, _from_epoch(c, c.if_(c.eq(w("week"), c.k(5, "i8")), last_of, nth))),
+                        context.some(
+                            OPTION_DATE,
+                            _from_epoch(
+                                context,
+                                context.if_(
+                                    context.equal(weekday_of_month_field("week"), context.constant(5, "i8")),
+                                    last_of,
+                                    nth,
+                                ),
+                            ),
+                        ),
                     ),
                 ],
                 bind="n",
@@ -929,167 +1174,251 @@ def posix_day_to_date(c):
     )
 
 
-@fn(
+@function(
     "posix_day_time_to_datetime",
     [("day_time", DAY_TIME), ("year", "i16"), ("offset", "i32")],
     DATETIME,
     calls=["posix_day_to_date", "date_to_unix_epoch_day", "date_from_unix_epoch_day", "ts_time_from_second"],
 )
-def posix_day_time_to_datetime(c):
+def posix_day_time_to_datetime(context):
     """jiff-core's `DayTime::to_datetime`: the transition in the year `year` with the offset `offset` (its seconds)
     subtracted, kept within the year (its first or last datetime)."""
-    year = lambda: c.p("year")  # noqa: E731
-    d = lambda: c.v("d")  # noqa: E731
-    on_date = c.seq(
-        c.let("s", c.sub(c.wrap(c.get(c.p("day_time"), "time", "second"), "i64"), c.wrap(c.p("offset"), "i64"))),
-        c.let("negative", c.lt(c.v("s"), c.k64(0))),
-        *_div_euclid(c, "s", "days", 86400),
-        c.let("day", c.add(_epoch(c, d()), c.v("days"))),
-        c.if_(
-            _outside_dates(c, lambda: c.v("day")),
-            c.ret(c.if_(c.v("negative"), _year_min(c, year), _year_max(c, year))),
+
+    def year():
+        return context.parameter("year")
+
+    def date():
+        return context.use("d")
+
+    on_date = context.sequence(
+        context.let(
+            "s",
+            context.subtract(
+                context.wrap(context.get(context.parameter("day_time"), "time", "second"), "i64"),
+                context.wrap(context.parameter("offset"), "i64"),
+            ),
         ),
-        c.let("date", _from_epoch(c, c.v("day"))),
-        c.if_(c.lt(c.get(c.v("date"), "year"), year()), c.ret(_year_min(c, year))),
-        c.if_(c.gt(c.get(c.v("date"), "year"), year()), c.ret(_year_max(c, year))),
-        c.ret(c.new(DATETIME, date=c.v("date"), time=c.call("ts_time_from_second", c.wrap(c.v("s"), "i32")))),
+        context.let("negative", context.less(context.use("s"), context.constant_i64(0))),
+        *_div_euclid(context, "s", "days", 86400),
+        context.let("day", context.add(_epoch(context, date()), context.use("days"))),
+        context.if_(
+            _outside_dates(context, lambda: context.use("day")),
+            context.return_(context.if_(context.use("negative"), _year_min(context, year), _year_max(context, year))),
+        ),
+        context.let("date", _from_epoch(context, context.use("day"))),
+        context.if_(
+            context.less(context.get(context.use("date"), "year"), year()), context.return_(_year_min(context, year))
+        ),
+        context.if_(
+            context.greater(context.get(context.use("date"), "year"), year()), context.return_(_year_max(context, year))
+        ),
+        context.return_(
+            context.new(
+                DATETIME,
+                date=context.use("date"),
+                time=context.call("ts_time_from_second", context.wrap(context.use("s"), "i32")),
+            )
+        ),
     )
-    return c.seq(
-        c.match(
-            c.call("posix_day_to_date", c.get(c.p("day_time"), "date"), year()),
-            [("some", on_date), ("none", c.ret(_year_max(c, year)))],
+    return context.sequence(
+        context.match(
+            context.call("posix_day_to_date", context.get(context.parameter("day_time"), "date"), year()),
+            [("some", on_date), ("none", context.return_(_year_max(context, year)))],
             bind="d",
         ),
     )
 
 
-def _lt(c, a, b):
-    return c.call("posix_datetime_lt", a, b)
+def _less(context, left, right):
+    return context.call("posix_datetime_lt", left, right)
 
 
-@fn(
+@function(
     "posix_dst_info_utc",
     [("dst", DST), ("std_offset", OFFSET), ("year", "i16")],
     DST_INFO,
     calls=["posix_day_time_to_datetime", "posix_datetime_saturating_add_seconds"],
 )
-def posix_dst_info_utc(c):
+def posix_dst_info_utc(context):
     """jiff-core's `TimeZone::dst_info_utc`: the year's DST range in UTC (starting from standard time, ending from
     DST), DST all year when it starts on January 1 at midnight and standard time can't occur before the year ends."""
-    std = lambda: c.get(c.p("std_offset"), "seconds")  # noqa: E731
-    rule = lambda f: c.get(c.p("dst"), "rule", f)  # noqa: E731
-    start = lambda *f: c.get(c.v("start"), *f)  # noqa: E731
-    midnight = c.and_(
-        c.and_(c.eq(start("time", "hour"), c.k(0, "i8")), c.eq(start("time", "minute"), c.k(0, "i8"))),
-        c.and_(c.eq(start("time", "second"), c.k(0, "i8")), c.eq(start("time", "subsec_nanosecond"), c.k32(0))),
+
+    def std():
+        return context.get(context.parameter("std_offset"), "seconds")
+
+    def rule(field):
+        return context.get(context.parameter("dst"), "rule", field)
+
+    def start(*fields):
+        return context.get(context.use("start"), *fields)
+
+    midnight = context.and_(
+        context.and_(
+            context.equal(start("time", "hour"), context.constant(0, "i8")),
+            context.equal(start("time", "minute"), context.constant(0, "i8")),
+        ),
+        context.and_(
+            context.equal(start("time", "second"), context.constant(0, "i8")),
+            context.equal(start("time", "subsec_nanosecond"), context.constant_i32(0)),
+        ),
     )
-    jan1 = c.and_(c.eq(start("date", "month"), c.k(1, "i8")), c.eq(start("date", "day"), c.k(1, "i8")))
-    return c.seq(
-        c.let("start", c.call("posix_day_time_to_datetime", rule("start"), c.p("year"), std())),
-        c.let(
+    starts_january_first = context.and_(
+        context.equal(start("date", "month"), context.constant(1, "i8")),
+        context.equal(start("date", "day"), context.constant(1, "i8")),
+    )
+    return context.sequence(
+        context.let(
+            "start", context.call("posix_day_time_to_datetime", rule("start"), context.parameter("year"), std())
+        ),
+        context.let(
             "end",
-            c.call("posix_day_time_to_datetime", rule("end"), c.p("year"), c.get(c.p("dst"), "offset", "seconds")),
+            context.call(
+                "posix_day_time_to_datetime",
+                rule("end"),
+                context.parameter("year"),
+                context.get(context.parameter("dst"), "offset", "seconds"),
+            ),
         ),
         # the end reread with the standard offset
-        c.let("end_std", c.call("posix_datetime_saturating_add_seconds", c.v("end"), std())),
-        c.if_(
-            c.and_(c.and_(jan1, midnight), c.ne(c.p("year"), c.get(c.v("end_std"), "date", "year"))),
-            c.ret(c.new(DST_INFO, start=c.v("start"), end=_year_max(c, lambda: c.p("year")))),
+        context.let("end_std", context.call("posix_datetime_saturating_add_seconds", context.use("end"), std())),
+        context.if_(
+            context.and_(
+                context.and_(starts_january_first, midnight),
+                context.not_equal(context.parameter("year"), context.get(context.use("end_std"), "date", "year")),
+            ),
+            context.return_(
+                context.new(
+                    DST_INFO, start=context.use("start"), end=_year_max(context, lambda: context.parameter("year"))
+                )
+            ),
         ),
-        c.ret(c.new(DST_INFO, start=c.v("start"), end=c.v("end"))),
+        context.return_(context.new(DST_INFO, start=context.use("start"), end=context.use("end"))),
     )
 
 
-@fn("posix_dst_info_wall", [("dst", DST), ("year", "i16")], DST_INFO, calls=["posix_day_time_to_datetime"])
-def posix_dst_info_wall(c):
+@function("posix_dst_info_wall", [("dst", DST), ("year", "i16")], DST_INFO, calls=["posix_day_time_to_datetime"])
+def posix_dst_info_wall(context):
     """jiff-core's `TimeZone::dst_info_wall`: the year's DST range in wall clock time."""
-    rule = lambda f: c.get(c.p("dst"), "rule", f)  # noqa: E731
-    at = lambda f: c.call("posix_day_time_to_datetime", rule(f), c.p("year"), c.k32(0))  # noqa: E731
-    return c.ret(c.new(DST_INFO, start=at("start"), end=at("end")))
+
+    def rule(field):
+        return context.get(context.parameter("dst"), "rule", field)
+
+    def at(field):
+        return context.call(
+            "posix_day_time_to_datetime", rule(field), context.parameter("year"), context.constant_i32(0)
+        )
+
+    return context.return_(context.new(DST_INFO, start=at("start"), end=at("end")))
 
 
-@fn("posix_dst_info_in_dst", [("info", DST_INFO), ("dt", DATETIME)], "bool", calls=["posix_datetime_lt"])
-def posix_dst_info_in_dst(c):
+@function("posix_dst_info_in_dst", [("info", DST_INFO), ("dt", DATETIME)], "bool", calls=["posix_datetime_lt"])
+def posix_dst_info_in_dst(context):
     """jiff-core's `DstInfo::in_dst`."""
-    s, builder, dt = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end")), (lambda: c.p("dt"))
-    return c.ret(
-        c.if_(
-            c.not_(_lt(c, builder(), s())),
-            c.and_(c.not_(_lt(c, dt(), s())), _lt(c, dt(), builder())),
-            c.not_(c.and_(c.not_(_lt(c, dt(), builder())), _lt(c, dt(), s()))),
+    start, end, datetime = (
+        (lambda: context.get(context.parameter("info"), "start")),
+        (lambda: context.get(context.parameter("info"), "end")),
+        (lambda: context.parameter("dt")),
+    )
+    return context.return_(
+        context.if_(
+            context.not_(_less(context, end(), start())),
+            context.and_(context.not_(_less(context, datetime(), start())), _less(context, datetime(), end())),
+            context.not_(
+                context.and_(context.not_(_less(context, datetime(), end())), _less(context, datetime(), start()))
+            ),
         )
     )
 
 
-@fn("posix_dst_info_ordered", [("info", DST_INFO)], DST_INFO, calls=["posix_datetime_lt"])
-def posix_dst_info_ordered(c):
+@function("posix_dst_info_ordered", [("info", DST_INFO)], DST_INFO, calls=["posix_datetime_lt"])
+def posix_dst_info_ordered(context):
     """jiff-core's `DstInfo::ordered`: the range's earlier datetime as `start`, its later as `end`."""
-    s, builder = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end"))
-    return c.ret(
-        c.if_(
-            c.not_(_lt(c, builder(), s())),
-            c.new(DST_INFO, start=s(), end=builder()),
-            c.new(DST_INFO, start=builder(), end=s()),
+    start, end = (lambda: context.get(context.parameter("info"), "start")), (
+        lambda: context.get(context.parameter("info"), "end")
+    )
+    return context.return_(
+        context.if_(
+            context.not_(_less(context, end(), start())),
+            context.new(DST_INFO, start=start(), end=end()),
+            context.new(DST_INFO, start=end(), end=start()),
         )
     )
 
 
-def _std(c):
-    return c.get(c.p("tz"), "std_offset")
+def _std(context):
+    return context.get(context.parameter("tz"), "std_offset")
 
 
-def _utc(c):
-    return c.new(OFFSET, seconds=c.k32(0))
+def _utc(context):
+    return context.new(OFFSET, seconds=context.constant_i32(0))
 
 
-def _utc_info(c):
+def _utc_info(context):
     """Statements binding `dt` (the parameter `timestamp` in UTC) and `info` (the DST range of its year, of the DST
     `d` bound by a match)."""
     return [
-        c.let("dt", c.call("timestamp_to_datetime", c.p("timestamp"), _utc(c))),
-        c.let("info", c.call("posix_dst_info_utc", c.v("d"), _std(c), c.get(c.v("dt"), "date", "year"))),
+        context.let("dt", context.call("timestamp_to_datetime", context.parameter("timestamp"), _utc(context))),
+        context.let(
+            "info",
+            context.call(
+                "posix_dst_info_utc", context.use("d"), _std(context), context.get(context.use("dt"), "date", "year")
+            ),
+        ),
     ]
 
 
-def _in_dst_utc(c):
+def _in_dst_utc(context):
     """`_utc_info`, then `in_dst`: the DST is in effect at the timestamp."""
-    return _utc_info(c) + [c.let("in_dst", c.call("posix_dst_info_in_dst", c.v("info"), c.v("dt")))]
+    return _utc_info(context) + [
+        context.let("in_dst", context.call("posix_dst_info_in_dst", context.use("info"), context.use("dt")))
+    ]
 
 
 UTC_CALLS = ["timestamp_to_datetime", "posix_dst_info_utc", "posix_dst_info_in_dst"]
 
 
-def _by_dst(c, dst_value, std_value):
+def _by_dst(context, dst_value, std_value):
     """Returns `dst_value()` when DST is in effect at the parameter `timestamp`, else `std_value()`."""
-    dst = c.seq(*_in_dst_utc(c), c.ret(c.if_(c.v("in_dst"), dst_value(), std_value())))
-    return c.match(c.get(c.p("tz"), "dst"), [("some", dst), ("none", c.ret(std_value()))], bind="d")
+    dst = context.sequence(
+        *_in_dst_utc(context), context.return_(context.if_(context.use("in_dst"), dst_value(), std_value()))
+    )
+    return context.match(
+        context.get(context.parameter("tz"), "dst"), [("some", dst), ("none", context.return_(std_value()))], bind="d"
+    )
 
 
-@fn("posix_tz_to_offset", [("tz", TZ), ("timestamp", TS)], OFFSET, calls=UTC_CALLS)
-def posix_tz_to_offset(c):
+@function("posix_tz_to_offset", [("tz", TZ), ("timestamp", TIMESTAMP)], OFFSET, calls=UTC_CALLS)
+def posix_tz_to_offset(context):
     """jiff-core's `TimeZone::to_offset`."""
-    return _by_dst(c, lambda: c.get(c.v("d"), "offset"), lambda: _std(c))
+    return _by_dst(context, lambda: context.get(context.use("d"), "offset"), lambda: _std(context))
 
 
-def _info(c, kind, offset, abbreviation, struct_=OFFSET_INFO, **fields):
-    return c.new(struct_, offset=offset, abbreviation=abbreviation, dst=c.enum(DST_KIND, kind), **fields)
+def _info(context, kind, offset, abbreviation, struct_=OFFSET_INFO, **fields):
+    return context.new(struct_, offset=offset, abbreviation=abbreviation, dst=context.enum(DST_KIND, kind), **fields)
 
 
-def _std_info(c, struct_=OFFSET_INFO, **fields):
-    return _info(c, "no", _std(c), c.get(c.p("tz"), "std_abbrev"), struct_, **fields)
+def _std_info(context, struct_=OFFSET_INFO, **fields):
+    return _info(context, "no", _std(context), context.get(context.parameter("tz"), "std_abbrev"), struct_, **fields)
 
 
-def _dst_info(c, struct_=OFFSET_INFO, **fields):
-    return _info(c, "yes", c.get(c.v("d"), "offset"), c.get(c.v("d"), "abbrev"), struct_, **fields)
+def _dst_info(context, struct_=OFFSET_INFO, **fields):
+    return _info(
+        context,
+        "yes",
+        context.get(context.use("d"), "offset"),
+        context.get(context.use("d"), "abbrev"),
+        struct_,
+        **fields,
+    )
 
 
-@fn("posix_tz_to_offset_info", [("tz", TZ), ("timestamp", TS)], OFFSET_INFO, calls=UTC_CALLS)
-def posix_tz_to_offset_info(c):
+@function("posix_tz_to_offset_info", [("tz", TZ), ("timestamp", TIMESTAMP)], OFFSET_INFO, calls=UTC_CALLS)
+def posix_tz_to_offset_info(context):
     """jiff-core's `TimeZone::to_offset_info` (jiff's `TimeZoneOffsetInfo`)."""
-    return _by_dst(c, lambda: _dst_info(c), lambda: _std_info(c))
+    return _by_dst(context, lambda: _dst_info(context), lambda: _std_info(context))
 
 
-@fn(
+@function(
     "posix_tz_to_ambiguous_offset",
     [("tz", TZ), ("datetime", DATETIME)],
     AMBIGUOUS,
@@ -1100,113 +1429,154 @@ def posix_tz_to_offset_info(c):
         "posix_datetime_lt",
     ],
 )
-def posix_tz_to_ambiguous_offset(c):
+def posix_tz_to_ambiguous_offset(context):
     """jiff-core's `TimeZone::to_ambiguous_timestamp(..).offset()` (jiff's `AmbiguousOffset` of a civil datetime):
     a positive DST difference makes a gap at DST's start and a fold at its end, a negative one the reverse."""
-    dt = lambda: c.p("datetime")  # noqa: E731
-    std = lambda: _std(c)  # noqa: E731
-    dst = lambda: c.get(c.v("d"), "offset")  # noqa: E731
-    info = lambda f: c.get(c.v("info"), f)  # noqa: E731
-    sat = lambda at, secs: c.call("posix_datetime_saturating_add_seconds", at, secs)  # noqa: E731
-    diff = lambda: c.v("diff")  # noqa: E731
+
+    def datetime():
+        return context.parameter("datetime")
+
+    def std():
+        return _std(context)
+
+    def dst():
+        return context.get(context.use("d"), "offset")
+
+    def info(field):
+        return context.get(context.use("info"), field)
+
+    def sat(at, secs):
+        return context.call("posix_datetime_saturating_add_seconds", at, secs)
+
+    def diff():
+        return context.use("diff")
 
     def within(lo, hi):
         """`lo() <= datetime < hi()`."""
-        return c.and_(c.not_(_lt(c, dt(), lo())), _lt(c, dt(), hi()))
+        return context.and_(context.not_(_less(context, datetime(), lo())), _less(context, datetime(), hi()))
 
     def unambiguous(offset):
-        return c.ret(c.enum(AMBIGUOUS, "unambiguous", offset))
+        return context.return_(context.enum(AMBIGUOUS, "unambiguous", offset))
 
     def pair(kind, before, after):
-        return c.ret(c.enum(AMBIGUOUS, kind, c.new(AMBIGUOUS_PAIR, before=before, after=after)))
+        return context.return_(context.enum(AMBIGUOUS, kind, context.new(AMBIGUOUS_PAIR, before=before, after=after)))
 
-    behind = c.seq(
-        c.if_(c.v("in_dst"), unambiguous(dst())),
-        c.let("fold_start", sat(info("start"), diff())),
-        c.let("gap_end", sat(info("end"), c.neg(diff()))),
-        c.if_(within(lambda: c.v("fold_start"), lambda: info("start")), pair("fold", std(), dst())),
-        c.if_(within(lambda: info("end"), lambda: c.v("gap_end")), pair("gap", dst(), std())),
+    behind = context.sequence(
+        context.if_(context.use("in_dst"), unambiguous(dst())),
+        context.let("fold_start", sat(info("start"), diff())),
+        context.let("gap_end", sat(info("end"), context.negate(diff()))),
+        context.if_(within(lambda: context.use("fold_start"), lambda: info("start")), pair("fold", std(), dst())),
+        context.if_(within(lambda: info("end"), lambda: context.use("gap_end")), pair("gap", dst(), std())),
         unambiguous(std()),
     )
-    ahead = c.seq(
-        c.if_(c.not_(c.v("in_dst")), unambiguous(std())),
-        c.let("gap_end", sat(info("start"), diff())),
-        c.let("fold_start", sat(info("end"), c.neg(diff()))),
-        c.if_(within(lambda: info("start"), lambda: c.v("gap_end")), pair("gap", std(), dst())),
-        c.if_(within(lambda: c.v("fold_start"), lambda: info("end")), pair("fold", dst(), std())),
+    ahead = context.sequence(
+        context.if_(context.not_(context.use("in_dst")), unambiguous(std())),
+        context.let("gap_end", sat(info("start"), diff())),
+        context.let("fold_start", sat(info("end"), context.negate(diff()))),
+        context.if_(within(lambda: info("start"), lambda: context.use("gap_end")), pair("gap", std(), dst())),
+        context.if_(within(lambda: context.use("fold_start"), lambda: info("end")), pair("fold", dst(), std())),
         unambiguous(dst()),
     )
-    some = c.seq(
-        c.let("info", c.call("posix_dst_info_wall", c.v("d"), c.get(dt(), "date", "year"))),
-        c.let("diff", c.sub(c.get(dst(), "seconds"), c.get(std(), "seconds"))),
-        c.if_(c.eq(diff(), c.k32(0)), unambiguous(std())),
-        c.let("in_dst", c.call("posix_dst_info_in_dst", c.v("info"), dt())),
-        c.if_(c.lt(diff(), c.k32(0)), behind),
+    some = context.sequence(
+        context.let(
+            "info", context.call("posix_dst_info_wall", context.use("d"), context.get(datetime(), "date", "year"))
+        ),
+        context.let("diff", context.subtract(context.get(dst(), "seconds"), context.get(std(), "seconds"))),
+        context.if_(context.equal(diff(), context.constant_i32(0)), unambiguous(std())),
+        context.let("in_dst", context.call("posix_dst_info_in_dst", context.use("info"), datetime())),
+        context.if_(context.less(diff(), context.constant_i32(0)), behind),
         ahead,
     )
-    return c.match(c.get(c.p("tz"), "dst"), [("some", some), ("none", unambiguous(std()))], bind="d")
+    return context.match(
+        context.get(context.parameter("tz"), "dst"), [("some", some), ("none", unambiguous(std()))], bind="d"
+    )
 
 
 TRANSITION_CALLS = UTC_CALLS + ["posix_dst_info_ordered", "posix_datetime_lt", "posix_datetime_to_timestamp_utc"]
 
 
-def _transition(c, at, info):
+def _transition(context, at, info):
     """Returns the transition at the UTC datetime `at()` with the DST range `info()` (none outside the
     timestamps)."""
-    at_dt = c.call("timestamp_to_datetime", c.v("ts"), _utc(c))
-    in_dst = c.call("posix_dst_info_in_dst", info(), at_dt)
-    found = c.some(
-        O_TRANSITION,
-        c.if_(in_dst, _dst_info(c, TRANSITION, timestamp=c.v("ts")), _std_info(c, TRANSITION, timestamp=c.v("ts"))),
+    at_datetime = context.call("timestamp_to_datetime", context.use("ts"), _utc(context))
+    in_dst = context.call("posix_dst_info_in_dst", info(), at_datetime)
+    found = context.some(
+        OPTION_TRANSITION,
+        context.if_(
+            in_dst,
+            _dst_info(context, TRANSITION, timestamp=context.use("ts")),
+            _std_info(context, TRANSITION, timestamp=context.use("ts")),
+        ),
     )
-    return c.ret(
-        c.match(
-            c.call("posix_datetime_to_timestamp_utc", at()),
-            [("some", found), ("none", c.none(O_TRANSITION))],
+    return context.return_(
+        context.match(
+            context.call("posix_datetime_to_timestamp_utc", at()),
+            [("some", found), ("none", context.none(OPTION_TRANSITION))],
             bind="ts",
         )
     )
 
 
-def _transition_fn(name, before):
+def _transition_function(name, before):
     """jiff-core's `TimeZone::previous_transition` (`before`) or `next_transition`: the transition nearest the
     timestamp on that side of it, looked for in its year (UTC) and then the year before (after)."""
 
-    @fn(name, [("tz", TZ), ("timestamp", TS)], O_TRANSITION, calls=TRANSITION_CALLS)
-    def gen(c):
-        dt = lambda: c.v("dt")  # noqa: E731
-        o = lambda f: c.get(c.v("o"), f)  # noqa: E731
-        year = lambda: c.get(dt(), "date", "year")  # noqa: E731
+    @function(name, [("tz", TZ), ("timestamp", TIMESTAMP)], OPTION_TRANSITION, calls=TRANSITION_CALLS)
+    def gen(context):
+        def datetime():
+            return context.use("dt")
+
+        def option_field(field):
+            return context.get(context.use("o"), field)
+
+        def year():
+            return context.get(datetime(), "date", "year")
+
         if before:
             # previous: the later if before the timestamp, else the earlier if before it, else last year's later
-            other = c.not_(_lt(c, o("start"), dt()))
+            other = context.not_(_less(context, option_field("start"), datetime()))
             edge, step, near, far, other_edge = -9999, -1, "end", "start", "end"
-            first = _lt(c, o(near), dt())
-            second = _lt(c, o(far), dt())
+            first = _less(context, option_field(near), datetime())
+            second = _less(context, option_field(far), datetime())
         else:
             # next: the earlier if after the timestamp, else the later if after it, else next year's earlier
-            other = c.not_(_lt(c, dt(), o("end")))
+            other = context.not_(_less(context, datetime(), option_field("end")))
             edge, step, near, far, other_edge = 9999, 1, "start", "end", "start"
-            first = _lt(c, dt(), o(near))
-            second = _lt(c, dt(), o(far))
-        other_info = c.call("posix_dst_info_utc", c.v("d"), _std(c), c.add(year(), c.k(step, "i16")))
-        at = c.if_(
-            first, o(near), c.if_(second, o(far), c.get(c.call("posix_dst_info_ordered", c.v("info2")), other_edge))
+            first = _less(context, datetime(), option_field(near))
+            second = _less(context, datetime(), option_field(far))
+        other_info = context.call(
+            "posix_dst_info_utc", context.use("d"), _std(context), context.add(year(), context.constant(step, "i16"))
         )
-        some = c.seq(
-            *_utc_info(c),
-            c.let("o", c.call("posix_dst_info_ordered", c.v("info"))),
-            c.let("other", other),
-            c.if_(c.and_(c.v("other"), c.eq(year(), c.k(edge, "i16"))), c.ret(c.none(O_TRANSITION))),
-            c.let("info2", c.if_(c.v("other"), other_info, c.v("info"))),
-            c.let("at", at),
-            _transition(c, lambda: c.v("at"), lambda: c.v("info2")),
+        at = context.if_(
+            first,
+            option_field(near),
+            context.if_(
+                second,
+                option_field(far),
+                context.get(context.call("posix_dst_info_ordered", context.use("info2")), other_edge),
+            ),
         )
-        return c.match(c.get(c.p("tz"), "dst"), [("some", some), ("none", c.ret(c.none(O_TRANSITION)))], bind="d")
+        some = context.sequence(
+            *_utc_info(context),
+            context.let("o", context.call("posix_dst_info_ordered", context.use("info"))),
+            context.let("other", other),
+            context.if_(
+                context.and_(context.use("other"), context.equal(year(), context.constant(edge, "i16"))),
+                context.return_(context.none(OPTION_TRANSITION)),
+            ),
+            context.let("info2", context.if_(context.use("other"), other_info, context.use("info"))),
+            context.let("at", at),
+            _transition(context, lambda: context.use("at"), lambda: context.use("info2")),
+        )
+        return context.match(
+            context.get(context.parameter("tz"), "dst"),
+            [("some", some), ("none", context.return_(context.none(OPTION_TRANSITION)))],
+            bind="d",
+        )
 
 
-_transition_fn("posix_tz_previous_transition", True)
-_transition_fn("posix_tz_next_transition", False)
+_transition_function("posix_tz_previous_transition", True)
+_transition_function("posix_tz_next_transition", False)
 
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
@@ -1214,56 +1584,56 @@ _transition_fn("posix_tz_next_transition", False)
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function, *arguments):
+    CASES.append(Case(function, list(arguments)))
 
 
-def _ascii_alpha(ch):
-    return ("a" <= ch <= "z") or ("A" <= ch <= "Z")
+def _ascii_alpha(character):
+    return ("a" <= character <= "z") or ("A" <= character <= "Z")
 
 
-def tz_of(s):
+def tz_of(text):
     """The `posix_tz` JSON value of the valid POSIX TZ string `s` (a parser for writing cases: the oracle checks
     jiff-core parses `s` to the same time zone, `ptz`)."""
-    pos = [0]
+    position = [0]
 
     def peek():
-        return s[pos[0]] if pos[0] < len(s) else None
+        return text[position[0]] if position[0] < len(text) else None
 
-    def take(n=1):
-        out = s[pos[0] : pos[0] + n]
-        pos[0] += n
+    def take(count=1):
+        out = text[position[0] : position[0] + count]
+        position[0] += count
         return out
 
-    def abbrev():
+    def abbreviation():
         if peek() == "<":
-            end = s.index(">", pos[0])
-            out = s[pos[0] + 1 : end]
-            pos[0] = end + 1
+            end = text.index(">", position[0])
+            out = text[position[0] + 1 : end]
+            position[0] = end + 1
             return out
-        start = pos[0]
+        start = position[0]
         while peek() is not None and _ascii_alpha(peek()):
             take()
-        return s[start : pos[0]]
+        return text[start : position[0]]
 
     def number():
-        start = pos[0]
+        start = position[0]
         while peek() is not None and peek().isdigit():
             take()
-        return int(s[start : pos[0]])
+        return int(text[start : position[0]])
 
     def hms():
         sign = 1
         if peek() in ("+", "-"):
             sign = -1 if take() == "-" else 1
-        secs = number() * 3600
+        seconds = number() * 3600
         if peek() == ":":
             take()
-            secs += int(take(2)) * 60
+            seconds += int(take(2)) * 60
             if peek() == ":":
                 take()
-                secs += int(take(2))
-        return sign * secs
+                seconds += int(take(2))
+        return sign * seconds
 
     def day_time():
         if peek() == "J":
@@ -1275,8 +1645,8 @@ def tz_of(s):
             assert take() == "."
             week = int(take())
             assert take() == "."
-            wd = int(take())
-            date = {"weekday_of_month": {"month": month, "week": week, "weekday": WEEKDAYS[(wd + 6) % 7]}}
+            weekday = int(take())
+            date = {"weekday_of_month": {"month": month, "week": week, "weekday": WEEKDAYS[(weekday + 6) % 7]}}
         else:
             date = {"julian_zero": number()}
         second = TIME_DEFAULT
@@ -1285,11 +1655,11 @@ def tz_of(s):
             second = hms()
         return {"date": date, "time": {"second": second}}
 
-    std_abbrev = abbrev()
+    std_abbrev = abbreviation()
     std_offset = -hms()
     out = {"std_abbrev": std_abbrev, "std_offset": {"seconds": std_offset}, "dst": {"none": None}}
     if peek() is not None:
-        dst_abbrev = abbrev()
+        dst_abbrev = abbreviation()
         offset = std_offset + 3600
         if peek() != ",":
             offset = -hms()
@@ -1299,7 +1669,7 @@ def tz_of(s):
         end = day_time()
         rule = {"start": start, "end": end}
         out["dst"] = {"some": {"abbrev": dst_abbrev, "offset": {"seconds": offset}, "rule": rule}}
-    assert pos[0] == len(s), s
+    assert position[0] == len(text), text
     return out
 
 
@@ -1352,8 +1722,8 @@ VALID = [
     "AAA" + "B" * 252 + "5",
     "<" + "A1+-" * 63 + "AAA>5",
 ]
-for _s in VALID:
-    case("posix_tz_parse", _s)
+for _text in VALID:
+    case("posix_tz_parse", _text)
 
 INVALID = [
     "",
@@ -1469,10 +1839,10 @@ INVALID = [
     "EST5EDT,M3.2.0,M11.1.0/2:00:00:00",
     "EST5EDT,M3.2.0,M11.1.0[America/New_York]",
 ]
-for _s in INVALID:
-    case("posix_tz_parse", _s)
+for _text in INVALID:
+    case("posix_tz_parse", _text)
 
-for _s in [
+for _text in [
     "EST5",
     "EST5EDT,M3.2.0,M11.1.0",
     "EST5EDT,M3.2.0,M11.1.0[America/New_York]",
@@ -1484,71 +1854,76 @@ for _s in [
     "EST",
     "EST5EDT",
 ]:
-    case("posix_tz_parse_prefix", _s)
+    case("posix_tz_parse_prefix", _text)
 
 
 def tz_text(tz):
     """jiff's printing of the `posix_tz` JSON value `tz` (what the oracle checks jiff-core parses back)."""
 
-    def abbrev(a):
-        return "<" + a + ">" if ("+" in a or "-" in a) else a
+    def abbreviation(abbreviation):
+        return "<" + abbreviation + ">" if ("+" in abbreviation or "-" in abbreviation) else abbreviation
 
-    def secs(n):
-        n = abs(n)
-        h, m, s = n // 3600, n // 60 % 60, n % 60
-        out = str(h)
-        if m or s:
-            out += ":%02d" % m
-            if s:
-                out += ":%02d" % s
+    def seconds_text(seconds):
+        seconds = abs(seconds)
+        hours, minutes, rest = seconds // 3600, seconds // 60 % 60, seconds % 60
+        out = str(hours)
+        if minutes or rest:
+            out += ":%02d" % minutes
+            if rest:
+                out += ":%02d" % rest
         return out
 
-    def offset(o):
-        return ("-" if o["seconds"] > 0 else "") + secs(o["seconds"])
+    def offset(offset_value):
+        return ("-" if offset_value["seconds"] > 0 else "") + seconds_text(offset_value["seconds"])
 
-    def day_time(dt):
-        ((kind, v),) = dt["date"].items()
+    def day_time(day_time_value):
+        ((kind, value),) = day_time_value["date"].items()
         if kind == "julian_one":
-            out = "J" + str(v)
+            out = "J" + str(value)
         elif kind == "julian_zero":
-            out = str(v)
+            out = str(value)
         else:
-            out = "M%d.%d.%d" % (v["month"], v["week"], (WEEKDAYS.index(v["weekday"]) + 1) % 7)
-        second = dt["time"]["second"]
+            out = "M%d.%d.%d" % (value["month"], value["week"], (WEEKDAYS.index(value["weekday"]) + 1) % 7)
+        second = day_time_value["time"]["second"]
         if second != TIME_DEFAULT:
-            out += "/" + ("-" if second < 0 else "") + secs(second)
+            out += "/" + ("-" if second < 0 else "") + seconds_text(second)
         return out
 
-    out = abbrev(tz["std_abbrev"]) + offset(tz["std_offset"])
+    out = abbreviation(tz["std_abbrev"]) + offset(tz["std_offset"])
     if "some" in tz["dst"]:
-        d = tz["dst"]["some"]
-        out += abbrev(d["abbrev"])
+        dst = tz["dst"]["some"]
+        out += abbreviation(dst["abbrev"])
         std = tz["std_offset"]["seconds"]
-        if not (std + 3600 <= OFFSET_TOTAL_SECONDS_MAX and d["offset"]["seconds"] == std + 3600):
-            out += offset(d["offset"])
-        out += "," + day_time(d["rule"]["start"]) + "," + day_time(d["rule"]["end"])
+        if not (std + 3600 <= OFFSET_TOTAL_SECONDS_MAX and dst["offset"]["seconds"] == std + 3600):
+            out += offset(dst["offset"])
+        out += "," + day_time(dst["rule"]["start"]) + "," + day_time(dst["rule"]["end"])
     return out
 
 
-for _s in VALID:
-    case("posix_tz_to_string", tz_of(_s))
+for _text in VALID:
+    case("posix_tz_to_string", tz_of(_text))
 
 
 def _near(second):
     """The timestamps around the UTC second `second`: a second and a nanosecond before it, it, a second after."""
-    return [case_ts(second - 1), case_ts(second - 1, 999_999_999), case_ts(second), case_ts(second + 1)]
+    return [
+        case_timestamp(second - 1),
+        case_timestamp(second - 1, 999_999_999),
+        case_timestamp(second),
+        case_timestamp(second + 1),
+    ]
 
 
 # the timestamps every evaluated time zone gets: the limits, the epoch (and just before it), around 2024
 EVAL_TIMESTAMPS = [
-    case_ts(UNIX_EPOCH_SECONDS_MIN),
-    case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
-    case_ts(0),
-    case_ts(-1, -1),
-    case_ts(case_utc(2024, 1, 1) - 1),
-    case_ts(case_utc(2024, 1, 1)),
-    case_ts(case_utc(2024, 7, 1, 12)),
-    case_ts(case_utc(2024, 12, 31, 23, 59, 59), 999_999_999),
+    case_timestamp(UNIX_EPOCH_SECONDS_MIN),
+    case_timestamp(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
+    case_timestamp(0),
+    case_timestamp(-1, -1),
+    case_timestamp(case_utc(2024, 1, 1) - 1),
+    case_timestamp(case_utc(2024, 1, 1)),
+    case_timestamp(case_utc(2024, 7, 1, 12)),
+    case_timestamp(case_utc(2024, 12, 31, 23, 59, 59), 999_999_999),
 ]
 # the civil datetimes every evaluated time zone gets: the limits, around 2024
 EVAL_WALLS = [
@@ -1605,7 +1980,11 @@ EVAL = [
     ),
     (
         "CET-1CEST,M3.5.0,M10.5.0/3",
-        [case_ts(case_utc(2024, 3, 31, 1)), case_ts(case_utc(2024, 10, 27, 1) - 1), case_ts(case_utc(2024, 10, 27, 1))],
+        [
+            case_timestamp(case_utc(2024, 3, 31, 1)),
+            case_timestamp(case_utc(2024, 10, 27, 1) - 1),
+            case_timestamp(case_utc(2024, 10, 27, 1)),
+        ],
         [
             case_wall(2024, 3, 31, 2, 30),
             case_wall(2024, 3, 31, 3),
@@ -1616,10 +1995,10 @@ EVAL = [
     (
         "<-04>4<-03>,M9.1.6/24,M4.1.6/24",
         [
-            case_ts(case_utc(2024, 4, 7, 3) - 1),
-            case_ts(case_utc(2024, 4, 7, 3)),
-            case_ts(case_utc(2024, 9, 8, 4) - 1),
-            case_ts(case_utc(2024, 9, 8, 4)),
+            case_timestamp(case_utc(2024, 4, 7, 3) - 1),
+            case_timestamp(case_utc(2024, 4, 7, 3)),
+            case_timestamp(case_utc(2024, 9, 8, 4) - 1),
+            case_timestamp(case_utc(2024, 9, 8, 4)),
         ],
         [
             case_wall(2024, 4, 6, 22, 59, 59),
@@ -1634,21 +2013,29 @@ EVAL = [
     ),
     (
         "NZST-12NZDT,M9.5.0,M4.1.0/3",
-        [case_ts(case_utc(2024, 4, 6, 14)), case_ts(case_utc(2024, 9, 28, 14) - 1), case_ts(case_utc(2024, 9, 28, 14))],
+        [
+            case_timestamp(case_utc(2024, 4, 6, 14)),
+            case_timestamp(case_utc(2024, 9, 28, 14) - 1),
+            case_timestamp(case_utc(2024, 9, 28, 14)),
+        ],
         [case_wall(2024, 4, 7, 2, 30), case_wall(2024, 9, 29, 2, 30)],
     ),
     (
         "EST5EDT,M3.5.0,M11.5.0",
-        [case_ts(case_utc(2024, 3, 31, 7) - 1), case_ts(case_utc(2024, 3, 31, 7)), case_ts(case_utc(2024, 11, 24, 6))],
+        [
+            case_timestamp(case_utc(2024, 3, 31, 7) - 1),
+            case_timestamp(case_utc(2024, 3, 31, 7)),
+            case_timestamp(case_utc(2024, 11, 24, 6)),
+        ],
         [case_wall(2024, 3, 31, 2, 30), case_wall(2024, 11, 24, 1, 30)],
     ),
     # permanent DST, behind standard time
     (
         "XXX-2<+01>-1,0/0,J365/23",
         [
-            case_ts(case_utc(2024, 12, 31, 22) - 1),
-            case_ts(case_utc(2024, 12, 31, 22)),
-            case_ts(case_utc(2023, 12, 31, 23)),
+            case_timestamp(case_utc(2024, 12, 31, 22) - 1),
+            case_timestamp(case_utc(2024, 12, 31, 22)),
+            case_timestamp(case_utc(2023, 12, 31, 23)),
         ],
         [
             case_wall(2024, 12, 31, 22, 30),
@@ -1669,22 +2056,22 @@ EVAL = [
     ),
     (
         "EST5EDT,0/0,J365/25",
-        _near(case_utc(2024, 1, 1, 5)) + [case_ts(case_utc(2025, 1, 1, 4, 59, 59))],
+        _near(case_utc(2024, 1, 1, 5)) + [case_timestamp(case_utc(2025, 1, 1, 4, 59, 59))],
         [case_wall(2024, 1, 1, 0, 30), case_wall(2024, 1, 1, 1), case_wall(2024, 12, 31, 23, 59, 59)],
     ),
     (
         "XXX3EDT4,0/0,J365/23",
-        [case_ts(case_utc(2024, 12, 31, 22)), case_ts(case_utc(2025, 1, 1, 2, 59, 59))],
+        [case_timestamp(case_utc(2024, 12, 31, 22)), case_timestamp(case_utc(2025, 1, 1, 2, 59, 59))],
         [case_wall(2024, 12, 31, 23, 30)],
     ),
     ("XXX3EDT4,J1/-167:59:59,J365/167:59:59", [], [case_wall(2024, 3, 1)]),
     (
         "EST5EDT,59,365",
         [
-            case_ts(case_utc(2024, 2, 29, 7)),
-            case_ts(case_utc(2023, 3, 1, 7)),
-            case_ts(case_utc(2024, 12, 31, 6)),
-            case_ts(case_utc(2023, 12, 31, 6)),
+            case_timestamp(case_utc(2024, 2, 29, 7)),
+            case_timestamp(case_utc(2023, 3, 1, 7)),
+            case_timestamp(case_utc(2024, 12, 31, 6)),
+            case_timestamp(case_utc(2023, 12, 31, 6)),
         ],
         [
             case_wall(2024, 2, 29, 2, 30),
@@ -1695,19 +2082,23 @@ EVAL = [
     ),
     (
         "EST5EDT,J60,J365",
-        [case_ts(case_utc(2024, 3, 1, 7)), case_ts(case_utc(2023, 3, 1, 7)), case_ts(case_utc(2023, 12, 31, 6))],
+        [
+            case_timestamp(case_utc(2024, 3, 1, 7)),
+            case_timestamp(case_utc(2023, 3, 1, 7)),
+            case_timestamp(case_utc(2023, 12, 31, 6)),
+        ],
         [case_wall(2024, 3, 1, 2, 30), case_wall(2024, 2, 29, 2, 30)],
     ),
     (
         "ABC5DEF5,M3.2.0,M11.1.0",
-        [case_ts(case_utc(2024, 3, 10, 7))],
+        [case_timestamp(case_utc(2024, 3, 10, 7))],
         [case_wall(2024, 3, 10, 2, 30), case_wall(2024, 11, 3, 1, 30)],
     ),
     ("EST24EDT,J1,J365", [], []),
     ("EST-24EDT,J1,J365", [], []),
     (
         "ABC5DEF6:30:01,M12.5.6/-12:30:45,M1.1.0/7",
-        [case_ts(case_utc(2024, 1, 7, 13, 30, 1)), case_ts(case_utc(2024, 12, 27, 16, 29, 15))],
+        [case_timestamp(case_utc(2024, 1, 7, 13, 30, 1)), case_timestamp(case_utc(2024, 12, 27, 16, 29, 15))],
         [
             case_wall(2024, 12, 27, 11, 29, 15),
             case_wall(2024, 12, 27, 10),
@@ -1716,17 +2107,17 @@ EVAL = [
         ],
     ),
 ]
-for _s, _stamps, _walls in EVAL:
-    _tz = tz_of(_s)
-    for _t in EVAL_TIMESTAMPS[:4] + _stamps:
-        case("posix_tz_to_offset_info", _tz, _t)
-    for _t in EVAL_TIMESTAMPS[:2] + EVAL_TIMESTAMPS[6:7] + _stamps:
-        case("posix_tz_previous_transition", _tz, _t)
-        case("posix_tz_next_transition", _tz, _t)
-    for _t in EVAL_TIMESTAMPS[1:3] + EVAL_TIMESTAMPS[6:7]:
-        case("posix_tz_to_offset", _tz, _t)
-    for _w in EVAL_WALLS[:2] + EVAL_WALLS[3:4] + _walls:
-        case("posix_tz_to_ambiguous_offset", _tz, _w)
+for _text, _timestamps, _walls in EVAL:
+    _time_zone = tz_of(_text)
+    for _timestamp in EVAL_TIMESTAMPS[:4] + _timestamps:
+        case("posix_tz_to_offset_info", _time_zone, _timestamp)
+    for _timestamp in EVAL_TIMESTAMPS[:2] + EVAL_TIMESTAMPS[6:7] + _timestamps:
+        case("posix_tz_previous_transition", _time_zone, _timestamp)
+        case("posix_tz_next_transition", _time_zone, _timestamp)
+    for _timestamp in EVAL_TIMESTAMPS[1:3] + EVAL_TIMESTAMPS[6:7]:
+        case("posix_tz_to_offset", _time_zone, _timestamp)
+    for _wall in EVAL_WALLS[:2] + EVAL_WALLS[3:4] + _walls:
+        case("posix_tz_to_ambiguous_offset", _time_zone, _wall)
 
 
 # --- the oracle (oracle.py) ---
@@ -1734,50 +2125,52 @@ for _s, _stamps, _walls in EVAL:
 CORE = "jiff_core::tz::posix::"
 
 
-def _rust_offset(o):
-    return "jiff_core::tz::Offset::from_seconds({}).unwrap()".format(o["seconds"])
+def _rust_offset(offset):
+    return "jiff_core::tz::Offset::from_seconds({}).unwrap()".format(offset["seconds"])
 
 
-def _rust_abbrev(a):
-    from .oracle import rust_str
+def _rust_abbreviation(abbreviation):
+    from .oracle import rust_string
 
-    return "jiff_core::tz::Abbreviation::new({}).unwrap()".format(rust_str(a))
+    return "jiff_core::tz::Abbreviation::new({}).unwrap()".format(rust_string(abbreviation))
 
 
-def _rust_day_time(dt):
-    ((kind, v),) = dt["date"].items()
+def _rust_day_time(day_time):
+    ((kind, value),) = day_time["date"].items()
     if kind == "weekday_of_month":
-        wd = "jiff_core::civil::Weekday::" + v["weekday"].capitalize()
-        date = CORE + "Day::WeekdayOfMonth {{ month: {}, week: {}, weekday: {} }}".format(v["month"], v["week"], wd)
+        weekday = "jiff_core::civil::Weekday::" + value["weekday"].capitalize()
+        date = CORE + "Day::WeekdayOfMonth {{ month: {}, week: {}, weekday: {} }}".format(
+            value["month"], value["week"], weekday
+        )
     else:
-        date = CORE + "Day::" + {"julian_one": "JulianOne", "julian_zero": "JulianZero"}[kind] + "({})".format(v)
-    time = CORE + "TransitionCivilTime {{ second: {} }}".format(dt["time"]["second"])
+        date = CORE + "Day::" + {"julian_one": "JulianOne", "julian_zero": "JulianZero"}[kind] + "({})".format(value)
+    time = CORE + "TransitionCivilTime {{ second: {} }}".format(day_time["time"]["second"])
     return CORE + "DayTime {{ date: {}, time: {} }}".format(date, time)
 
 
 def _rust_tz(tz):
     """`ptz(<the time zone as a Rust value>, <its text>)` (`ptz` asserts jiff-core parses the text to it)."""
-    from .oracle import rust_str
+    from .oracle import rust_string
 
     if "some" in tz["dst"]:
-        d = tz["dst"]["some"]
+        dst_value = tz["dst"]["some"]
         rule = CORE + "Rule {{ start: {}, end: {} }}".format(
-            _rust_day_time(d["rule"]["start"]), _rust_day_time(d["rule"]["end"])
+            _rust_day_time(dst_value["rule"]["start"]), _rust_day_time(dst_value["rule"]["end"])
         )
         dst = "Some({}Dst {{ abbrev: {}, offset: {}, rule: {} }})".format(
-            CORE, _rust_abbrev(d["abbrev"]), _rust_offset(d["offset"]), rule
+            CORE, _rust_abbreviation(dst_value["abbrev"]), _rust_offset(dst_value["offset"]), rule
         )
     else:
         dst = "None"
     value = CORE + "TimeZone {{ std_abbrev: {}, std_offset: {}, dst: {} }}".format(
-        _rust_abbrev(tz["std_abbrev"]), _rust_offset(tz["std_offset"]), dst
+        _rust_abbreviation(tz["std_abbrev"]), _rust_offset(tz["std_offset"]), dst
     )
-    return "ptz({}, {})".format(value, rust_str(tz_text(tz)))
+    return "ptz({}, {})".format(value, rust_string(tz_text(tz)))
 
 
 # the second argument as a jiff-core timestamp or civil datetime
 CORE_TS = "jiff_core::Timestamp::new({a1[second]}, {a1[nanosecond]}).unwrap()"
-CORE_DT = (
+CORE_DATETIME = (
     "jiff_core::civil::DateTime::new({a1[date][year]}, {a1[date][month]}, {a1[date][day]}, {a1[time][hour]}, "
     "{a1[time][minute]}, {a1[time][second]}, {a1[time][subsec_nanosecond]}).unwrap()"
 )
@@ -1788,7 +2181,7 @@ ORACLE = {
     "posix_tz_to_string": "posix_print({P0})",
     "posix_tz_to_offset": "{P0}.0.to_offset(" + CORE_TS + ")",
     "posix_tz_to_offset_info": "{P0}.0.to_offset_info(" + CORE_TS + ")",
-    "posix_tz_to_ambiguous_offset": "{P0}.0.to_ambiguous_timestamp(" + CORE_DT + ").offset()",
+    "posix_tz_to_ambiguous_offset": "{P0}.0.to_ambiguous_timestamp(" + CORE_DATETIME + ").offset()",
     "posix_tz_previous_transition": "{P0}.0.previous_transition(" + CORE_TS + ")",
     "posix_tz_next_transition": "{P0}.0.next_transition(" + CORE_TS + ")",
 }
@@ -2017,8 +2410,8 @@ def _date_error(text):
     found = _one_of(text, fixed, ["julian_leap", "julian_no_leap"])
     if found is not None:
         return found
-    wom = _weekday_of_month_error(text)
-    return None if wom is None else {"weekday_of_month": wom}
+    weekday_of_month = _weekday_of_month_error(text)
+    return None if weekday_of_month is None else {"weekday_of_month": weekday_of_month}
 
 
 def _datetime_error(text):

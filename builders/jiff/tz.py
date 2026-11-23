@@ -21,13 +21,13 @@ offset are `offset_conflict_resolve`'s `ambiguous_timestamp` (the zone is the ca
 phase. An error naming the time zone (its diagnostic name, text only) keeps the offsets alone."""
 
 import calendar
-import struct as pystruct
+import struct as python_struct
 import time
 
 from . import tz_data
 from .civil import DATETIME
 from .offset import OFFSET
-from .posix import AMBIGUOUS, AMBIGUOUS_PAIR, DST_KIND, O_TRANSITION, TZ, tz_of, tz_text
+from .posix import AMBIGUOUS, AMBIGUOUS_PAIR, DST_KIND, OPTION_TRANSITION, TZ, tz_of, tz_text
 from .spec import (
     FIXTURES,
     handle,
@@ -39,23 +39,25 @@ from .spec import (
     enum,
     error,
     fixture,
-    fn,
+    function,
     option,
     struct,
 )
-from .spec import case_ts, case_utc, case_wall, case_wall_of
+from .spec import case_timestamp, case_utc, case_wall, case_wall_of
 from .text import SINK, TEXT, done, push
-from .timestamp import TS
+from .timestamp import TIMESTAMP
 from .tzif import BYTES, TZIF, tzif_of
 from .tzif import _transitions as tzif_transitions
 
-O_TEXT = option(TEXT)
+OPTION_TEXT = option(TEXT)
 # `name`: none for an unnamed zone (jiff's `tzif_system`: TZif data read from the system without a name)
-TZIF_ZONE = struct("time_zone_tzif_data", ("name", O_TEXT), ("data", BYTES), ("tzif", TZIF))
+TZIF_ZONE = struct("time_zone_tzif_data", ("name", OPTION_TEXT), ("data", BYTES), ("tzif", TZIF))
 TZIF_OWNED = struct("time_zone_tzif_owned", ("name", option("text_buf")), ("data", "bytes_buf"), ("tzif", TZIF))
 POSIX_OWNED = struct("time_zone_posix_owned", ("text", "text_buf"), ("tz", TZ))
 TZIF_SHARED = handle("tzif_zone", TZIF_OWNED, TZIF_ZONE)
-POSIX_SHARED = handle("posix_zone", POSIX_OWNED, TZ, field="tz", owned_json=lambda v: {"text": tz_text(v), "tz": v})
+POSIX_SHARED = handle(
+    "posix_zone", POSIX_OWNED, TZ, field="tz", owned_json=lambda value: {"text": tz_text(value), "tz": value}
+)
 TIME_ZONE = enum("time_zone", "utc", "unknown", ("fixed", OFFSET), ("posix", POSIX_SHARED), ("tzif", TZIF_SHARED))
 # a borrowed time zone (jiff's `&TimeZone`): what reads one takes
 TZ_REF = ref_(TIME_ZONE)
@@ -63,7 +65,7 @@ TZ_REF = ref_(TIME_ZONE)
 KINDS_CALLS = ["posix_zone_view", "tzif_zone_view"]
 ABBREVIATION = enum("time_zone_abbreviation", ("text", TEXT), ("offset", OFFSET))
 INFO = struct("time_zone_info", ("offset", OFFSET), ("abbreviation", ABBREVIATION), ("dst", DST_KIND))
-AMBIGUOUS_TS = struct("ambiguous_timestamp", ("datetime", DATETIME), ("offset", AMBIGUOUS))
+AMBIGUOUS_TIMESTAMP = struct("ambiguous_timestamp", ("datetime", DATETIME), ("offset", AMBIGUOUS))
 DISAMBIGUATION = enum("disambiguation", "compatible", "earlier", "later", "reject")
 CONFLICT = enum("offset_conflict", "always_offset", "always_time_zone", "prefer_offset", "reject")
 # the kind a non-fixed time zone's error names (jiff's `kind_description`)
@@ -79,42 +81,50 @@ error("offset_resolve_reject_gap", REJECT)
 error("offset_resolve_reject_unambiguous", REJECT_UNAMBIGUOUS)
 
 
-def _zero(c):
-    return c.new(OFFSET, seconds=c.k32(0))
+def _zero(context):
+    return context.new(OFFSET, seconds=context.constant_i32(0))
 
 
-def _kinds(c, utc, fixed, posix, tzif, unknown=None):
+def _kinds(context, utc, fixed, posix, tzif, unknown=None):
     """`match tz` (the borrowed parameter): `utc()` for UTC and (unless `unknown` is given) the unknown zone,
     `fixed(z)`, `posix(z)` (the parse), `tzif(data, parsed)` with the TZif zone's parts (thunks making fresh
     expressions: the views `KINDS_CALLS`)."""
-    z = lambda: c.v("z")  # noqa: E731
-    view = lambda: c.call("tzif_zone_view", z())  # noqa: E731
-    return c.match(
-        c.p("tz"),
+
+    def zone():
+        return context.use("z")
+
+    def view():
+        return context.call("tzif_zone_view", zone())
+
+    return context.match(
+        context.parameter("tz"),
         [
             ("utc", utc()),
             ("unknown", (unknown or utc)()),
-            ("fixed", fixed(z)),
-            ("posix", posix(lambda: c.call("posix_zone_view", z()))),
-            ("tzif", tzif(lambda: c.get(view(), "data"), lambda: c.get(view(), "tzif"))),
+            ("fixed", fixed(zone)),
+            ("posix", posix(lambda: context.call("posix_zone_view", zone()))),
+            ("tzif", tzif(lambda: context.get(view(), "data"), lambda: context.get(view(), "tzif"))),
         ],
         bind="z",
     )
 
 
-@fn("time_zone_clone", [("tz", TZ_REF)], TIME_ZONE, calls=["posix_zone_clone", "tzif_zone_clone"])
-def time_zone_clone(c):
+@function("time_zone_clone", [("tz", TZ_REF)], TIME_ZONE, calls=["posix_zone_clone", "tzif_zone_clone"])
+def time_zone_clone(context):
     """jiff's `Clone`: the same zone, a counted one counted once more."""
-    z = lambda: c.v("z")  # noqa: E731
-    return c.ret(
-        c.match(
-            c.p("tz"),
+
+    def zone():
+        return context.use("z")
+
+    return context.return_(
+        context.match(
+            context.parameter("tz"),
             [
-                ("utc", c.enum(TIME_ZONE, "utc")),
-                ("unknown", c.enum(TIME_ZONE, "unknown")),
-                ("fixed", c.enum(TIME_ZONE, "fixed", z())),
-                ("posix", c.enum(TIME_ZONE, "posix", c.call("posix_zone_clone", z()))),
-                ("tzif", c.enum(TIME_ZONE, "tzif", c.call("tzif_zone_clone", z()))),
+                ("utc", context.enum(TIME_ZONE, "utc")),
+                ("unknown", context.enum(TIME_ZONE, "unknown")),
+                ("fixed", context.enum(TIME_ZONE, "fixed", zone())),
+                ("posix", context.enum(TIME_ZONE, "posix", context.call("posix_zone_clone", zone()))),
+                ("tzif", context.enum(TIME_ZONE, "tzif", context.call("tzif_zone_clone", zone()))),
             ],
             bind="z",
         )
@@ -124,268 +134,331 @@ def time_zone_clone(c):
 # --- construction and accessors ---
 
 
-@fn("time_zone_utc", [], TIME_ZONE)
-def time_zone_utc(c):
-    return c.ret(c.enum(TIME_ZONE, "utc"))
+@function("time_zone_utc", [], TIME_ZONE)
+def time_zone_utc(context):
+    return context.return_(context.enum(TIME_ZONE, "utc"))
 
 
-@fn("time_zone_unknown", [], TIME_ZONE)
-def time_zone_unknown(c):
-    return c.ret(c.enum(TIME_ZONE, "unknown"))
+@function("time_zone_unknown", [], TIME_ZONE)
+def time_zone_unknown(context):
+    return context.return_(context.enum(TIME_ZONE, "unknown"))
 
 
-@fn("time_zone_fixed", [("offset", OFFSET)], TIME_ZONE)
-def time_zone_fixed(c):
+@function("time_zone_fixed", [("offset", OFFSET)], TIME_ZONE)
+def time_zone_fixed(context):
     """`TimeZone::fixed`: a zero offset is UTC."""
-    return c.seq(
-        c.if_(c.eq(c.get(c.p("offset"), "seconds"), c.k32(0)), c.ret(c.enum(TIME_ZONE, "utc"))),
-        c.ret(c.enum(TIME_ZONE, "fixed", c.p("offset"))),
+    return context.sequence(
+        context.if_(
+            context.equal(context.get(context.parameter("offset"), "seconds"), context.constant_i32(0)),
+            context.return_(context.enum(TIME_ZONE, "utc")),
+        ),
+        context.return_(context.enum(TIME_ZONE, "fixed", context.parameter("offset"))),
     )
 
 
-@fn("offset_to_time_zone", [("offset", OFFSET)], TIME_ZONE, calls=["time_zone_fixed"])
-def offset_to_time_zone(c):
-    return c.ret(c.call("time_zone_fixed", c.p("offset")))
+@function("offset_to_time_zone", [("offset", OFFSET)], TIME_ZONE, calls=["time_zone_fixed"])
+def offset_to_time_zone(context):
+    return context.return_(context.call("time_zone_fixed", context.parameter("offset")))
 
 
-@fn(
+@function(
     "time_zone_posix",
     [("text", TEXT)],
     TIME_ZONE,
     fallible=True,
     calls=["text_buf_of", "text_buf_text", "posix_tz_parse", "posix_zone_new"],
 )
-def time_zone_posix(c):
+def time_zone_posix(context):
     """The zone owns a copy of the text, which its parse views."""
-    owned = c.new(POSIX_OWNED, text=c.v("owned"), tz=c.v("parsed"))
-    return _parsed_zone(c, "posix", ("text", "text_buf_of", "text_buf_text", "posix_tz_parse"), owned)
+    owned = context.new(POSIX_OWNED, text=context.use("owned"), tz=context.use("parsed"))
+    return _parsed_zone(context, "posix", ("text", "text_buf_of", "text_buf_text", "posix_tz_parse"), owned)
 
 
-def _parsed_zone(c, kind, read, owned):
+def _parsed_zone(context, kind, read, owned):
     """The body of a zone of the kind `kind` owning what it parses: `read` = (the parameter, the function copying it
     into an owned buffer, bound `owned`, the function viewing that buffer, the parse of the view, bound `parsed`); the
     zone made (`<kind>_zone_new`) of `owned`, its owned record over both."""
     param, copy, view, parse = read
-    return c.seq(
-        c.let("owned", c.call(copy, c.p(param))),
-        c.let("parsed", c.call(parse, c.call(view, c.v("owned")))),
-        c.ret(c.enum(TIME_ZONE, kind, c.call(kind + "_zone_new", owned))),
+    return context.sequence(
+        context.let("owned", context.call(copy, context.parameter(param))),
+        context.let("parsed", context.call(parse, context.call(view, context.use("owned")))),
+        context.return_(context.enum(TIME_ZONE, kind, context.call(kind + "_zone_new", owned))),
     )
 
 
 TZIF_CALLS = ["bytes_buf_of", "bytes_buf_bytes", "tzif_parse", "tzif_zone_new"]
 
 
-@fn("time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS + ["text_buf_of"])
-def time_zone_tzif(c):
-    return _tzif_zone(c, lambda: c.some(option("text_buf"), c.call("text_buf_of", c.p("name"))))
+@function(
+    "time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS + ["text_buf_of"]
+)
+def time_zone_tzif(context):
+    return _tzif_zone(
+        context, lambda: context.some(option("text_buf"), context.call("text_buf_of", context.parameter("name")))
+    )
 
 
-def _tzif_zone(c, name):
+def _tzif_zone(context, name):
     """The body parsing the parameter `data` into a TZif zone named `name()` (an option of an owned name): the zone
     owns a copy of the data, which its parse views."""
-    owned = c.new(TZIF_OWNED, name=name(), data=c.v("owned"), tzif=c.v("parsed"))
-    return _parsed_zone(c, "tzif", ("data", "bytes_buf_of", "bytes_buf_bytes", "tzif_parse"), owned)
+    owned = context.new(TZIF_OWNED, name=name(), data=context.use("owned"), tzif=context.use("parsed"))
+    return _parsed_zone(context, "tzif", ("data", "bytes_buf_of", "bytes_buf_bytes", "tzif_parse"), owned)
 
 
-@fn("time_zone_tzif_system", [("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS)
-def time_zone_tzif_system(c):
+@function("time_zone_tzif_system", [("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS)
+def time_zone_tzif_system(context):
     """jiff's `TimeZone::tzif_system` (crate-private: the system time zone read from a TZif file without a name,
     now.py): the zone without a name."""
-    return _tzif_zone(c, lambda: c.none(option("text_buf")))
+    return _tzif_zone(context, lambda: context.none(option("text_buf")))
 
 
-@fn("time_zone_iana_name", [("tz", TZ_REF)], O_TEXT, calls=["tzif_zone_view"])
-def time_zone_iana_name(c):
+@function("time_zone_iana_name", [("tz", TZ_REF)], OPTION_TEXT, calls=["tzif_zone_view"])
+def time_zone_iana_name(context):
     """A TZif zone's name (none for an unnamed one), `"UTC"` for UTC, else none (the unknown zone's `Etc/Unknown` is
     no IANA name)."""
-    none = lambda *_: c.none(O_TEXT)  # noqa: E731
-    return c.ret(
+
+    def none(*_):
+        return context.none(OPTION_TEXT)
+
+    return context.return_(
         _kinds(
-            c,
-            lambda: c.some(O_TEXT, c.text_k("UTC")),
+            context,
+            lambda: context.some(OPTION_TEXT, context.text_constant("UTC")),
             none,
             none,
-            lambda data, parsed: c.get(c.call("tzif_zone_view", c.v("z")), "name"),
+            lambda data, parsed: context.get(context.call("tzif_zone_view", context.use("z")), "name"),
             unknown=none,
         )
     )
 
 
-@fn("time_zone_is_unknown", [("tz", TZ_REF)], "bool")
-def time_zone_is_unknown(c):
-    no = lambda *_: c.k(False, "bool")  # noqa: E731
-    return c.ret(_kinds(c, no, no, no, no, unknown=lambda: c.k(True, "bool")))
+@function("time_zone_is_unknown", [("tz", TZ_REF)], "bool")
+def time_zone_is_unknown(context):
+    def no(*_):
+        return context.constant(False, "bool")
+
+    return context.return_(_kinds(context, no, no, no, no, unknown=lambda: context.constant(True, "bool")))
 
 
-@fn("time_zone_to_fixed_offset", [("tz", TZ_REF)], OFFSET, fallible=True)
-def time_zone_to_fixed_offset(c):
+@function("time_zone_to_fixed_offset", [("tz", TZ_REF)], OFFSET, fallible=True)
+def time_zone_to_fixed_offset(context):
     return _kinds(
-        c,
-        lambda: c.ret(_zero(c)),
-        lambda z: c.ret(z()),
-        lambda z: c.fail("time_zone_convert_non_fixed", c.enum(NON_FIXED, "posix")),
-        lambda data, parsed: c.fail("time_zone_convert_non_fixed", c.enum(NON_FIXED, "iana")),
+        context,
+        lambda: context.return_(_zero(context)),
+        lambda zone: context.return_(zone()),
+        lambda zone: context.fail("time_zone_convert_non_fixed", context.enum(NON_FIXED, "posix")),
+        lambda data, parsed: context.fail("time_zone_convert_non_fixed", context.enum(NON_FIXED, "iana")),
     )
 
 
 # --- lookups ---
 
 
-@fn(
+@function(
     "time_zone_to_offset",
-    [("tz", TZ_REF), ("timestamp", TS)],
+    [("tz", TZ_REF), ("timestamp", TIMESTAMP)],
     OFFSET,
     calls=["posix_tz_to_offset", "tzif_to_offset", *KINDS_CALLS],
 )
-def time_zone_to_offset(c):
-    ts = lambda: c.p("timestamp")  # noqa: E731
-    return c.ret(
+def time_zone_to_offset(context):
+    def ts():
+        return context.parameter("timestamp")
+
+    return context.return_(
         _kinds(
-            c,
-            lambda: _zero(c),
-            lambda z: z(),
-            lambda z: c.call("posix_tz_to_offset", z(), ts()),
-            lambda data, parsed: c.call("tzif_to_offset", data(), parsed(), ts()),
+            context,
+            lambda: _zero(context),
+            lambda zone: zone(),
+            lambda zone: context.call("posix_tz_to_offset", zone(), ts()),
+            lambda data, parsed: context.call("tzif_to_offset", data(), parsed(), ts()),
         )
     )
 
 
-@fn(
+@function(
     "time_zone_to_offset_info",
-    [("tz", TZ_REF), ("timestamp", TS)],
+    [("tz", TZ_REF), ("timestamp", TIMESTAMP)],
     INFO,
     calls=["posix_tz_to_offset_info", "tzif_to_offset_info", *KINDS_CALLS],
 )
-def time_zone_to_offset_info(c):
+def time_zone_to_offset_info(context):
     """UTC's abbreviation is `"UTC"` (the unknown zone's too), a fixed zone's its offset."""
-    no = lambda: c.enum(DST_KIND, "no")  # noqa: E731
+
+    def no():
+        return context.enum(DST_KIND, "no")
 
     def info(offset, abbreviation, dst):
-        return c.ret(c.new(INFO, offset=offset, abbreviation=abbreviation, dst=dst))
+        return context.return_(context.new(INFO, offset=offset, abbreviation=abbreviation, dst=dst))
 
     def of(found):
-        i = lambda f: c.get(c.v("i"), f)  # noqa: E731
-        return c.seq(c.let("i", found), info(i("offset"), c.enum(ABBREVIATION, "text", i("abbreviation")), i("dst")))
+        def info_field(field):
+            return context.get(context.use("i"), field)
 
-    ts = lambda: c.p("timestamp")  # noqa: E731
+        return context.sequence(
+            context.let("i", found),
+            info(
+                info_field("offset"), context.enum(ABBREVIATION, "text", info_field("abbreviation")), info_field("dst")
+            ),
+        )
+
+    def ts():
+        return context.parameter("timestamp")
+
     return _kinds(
-        c,
-        lambda: info(_zero(c), c.enum(ABBREVIATION, "text", c.text_k("UTC")), no()),
-        lambda z: info(z(), c.enum(ABBREVIATION, "offset", z()), no()),
-        lambda z: of(c.call("posix_tz_to_offset_info", z(), ts())),
-        lambda data, parsed: of(c.call("tzif_to_offset_info", data(), parsed(), ts())),
+        context,
+        lambda: info(_zero(context), context.enum(ABBREVIATION, "text", context.text_constant("UTC")), no()),
+        lambda zone: info(zone(), context.enum(ABBREVIATION, "offset", zone()), no()),
+        lambda zone: of(context.call("posix_tz_to_offset_info", zone(), ts())),
+        lambda data, parsed: of(context.call("tzif_to_offset_info", data(), parsed(), ts())),
     )
 
 
-@fn(
+@function(
     "time_zone_to_datetime",
-    [("tz", TZ_REF), ("timestamp", TS)],
+    [("tz", TZ_REF), ("timestamp", TIMESTAMP)],
     DATETIME,
     calls=["time_zone_to_offset", "offset_to_datetime"],
 )
-def time_zone_to_datetime(c):
-    offset = c.call("time_zone_to_offset", c.p("tz"), c.p("timestamp"))
-    return c.ret(c.call("offset_to_datetime", offset, c.p("timestamp")))
+def time_zone_to_datetime(context):
+    offset = context.call("time_zone_to_offset", context.parameter("tz"), context.parameter("timestamp"))
+    return context.return_(context.call("offset_to_datetime", offset, context.parameter("timestamp")))
 
 
-@fn(
+@function(
     "time_zone_to_ambiguous_timestamp",
     [("tz", TZ_REF), ("datetime", DATETIME)],
-    AMBIGUOUS_TS,
+    AMBIGUOUS_TIMESTAMP,
     calls=["posix_tz_to_ambiguous_offset", "tzif_to_ambiguous_offset", *KINDS_CALLS],
 )
-def time_zone_to_ambiguous_timestamp(c):
-    dt = lambda: c.p("datetime")  # noqa: E731
+def time_zone_to_ambiguous_timestamp(context):
+    def datetime():
+        return context.parameter("datetime")
+
     offset = _kinds(
-        c,
-        lambda: c.enum(AMBIGUOUS, "unambiguous", _zero(c)),
-        lambda z: c.enum(AMBIGUOUS, "unambiguous", z()),
-        lambda z: c.call("posix_tz_to_ambiguous_offset", z(), dt()),
-        lambda data, parsed: c.call("tzif_to_ambiguous_offset", data(), parsed(), dt()),
+        context,
+        lambda: context.enum(AMBIGUOUS, "unambiguous", _zero(context)),
+        lambda zone: context.enum(AMBIGUOUS, "unambiguous", zone()),
+        lambda zone: context.call("posix_tz_to_ambiguous_offset", zone(), datetime()),
+        lambda data, parsed: context.call("tzif_to_ambiguous_offset", data(), parsed(), datetime()),
     )
-    return c.seq(c.let("offset", offset), c.ret(c.new(AMBIGUOUS_TS, datetime=dt(), offset=c.v("offset"))))
+    return context.sequence(
+        context.let("offset", offset),
+        context.return_(context.new(AMBIGUOUS_TIMESTAMP, datetime=datetime(), offset=context.use("offset"))),
+    )
 
 
-@fn(
+@function(
     "time_zone_to_timestamp",
     [("tz", TZ_REF), ("datetime", DATETIME)],
-    TS,
+    TIMESTAMP,
     fallible=True,
     calls=["time_zone_to_ambiguous_timestamp", "ambiguous_timestamp_compatible"],
 )
-def time_zone_to_timestamp(c):
-    ambiguous = c.call("time_zone_to_ambiguous_timestamp", c.p("tz"), c.p("datetime"))
-    return c.ret(c.call("ambiguous_timestamp_compatible", ambiguous))
+def time_zone_to_timestamp(context):
+    ambiguous = context.call("time_zone_to_ambiguous_timestamp", context.parameter("tz"), context.parameter("datetime"))
+    return context.return_(context.call("ambiguous_timestamp_compatible", ambiguous))
 
 
-def _transitions_fn(name, posix_fn, tzif_fn):
-    @fn(name, [("tz", TZ_REF), ("timestamp", TS)], O_TRANSITION, calls=[posix_fn, tzif_fn, *KINDS_CALLS])
-    def gen(c):
-        ts = lambda: c.p("timestamp")  # noqa: E731
-        none = lambda *_: c.none(O_TRANSITION)  # noqa: E731
-        return c.ret(
+def _transitions_function(name, posix_function, tzif_function):
+    @function(
+        name,
+        [("tz", TZ_REF), ("timestamp", TIMESTAMP)],
+        OPTION_TRANSITION,
+        calls=[posix_function, tzif_function, *KINDS_CALLS],
+    )
+    def gen(context):
+        def ts():
+            return context.parameter("timestamp")
+
+        def none(*_):
+            return context.none(OPTION_TRANSITION)
+
+        return context.return_(
             _kinds(
-                c,
+                context,
                 none,
                 none,
-                lambda z: c.call(posix_fn, z(), ts()),
-                lambda data, parsed: c.call(tzif_fn, data(), parsed(), ts()),
+                lambda zone: context.call(posix_function, zone(), ts()),
+                lambda data, parsed: context.call(tzif_function, data(), parsed(), ts()),
             )
         )
 
 
 # `preceding(timestamp).next()` and `following(timestamp).next()`: a fixed zone has no transitions
-_transitions_fn("time_zone_preceding", "posix_tz_previous_transition", "tzif_previous_transition")
-_transitions_fn("time_zone_following", "posix_tz_next_transition", "tzif_next_transition")
+_transitions_function("time_zone_preceding", "posix_tz_previous_transition", "tzif_previous_transition")
+_transitions_function("time_zone_following", "posix_tz_next_transition", "tzif_next_transition")
 
 
 # --- ambiguous timestamps ---
 
 
-def _ats(c, *fields):
-    return c.get(c.p("ambiguous"), *fields)
+def _ambiguous_field(context, *fields):
+    return context.get(context.parameter("ambiguous"), *fields)
 
 
-@fn("ambiguous_timestamp_datetime", [("ambiguous", AMBIGUOUS_TS)], DATETIME)
-def ambiguous_timestamp_datetime(c):
-    return c.ret(_ats(c, "datetime"))
+@function("ambiguous_timestamp_datetime", [("ambiguous", AMBIGUOUS_TIMESTAMP)], DATETIME)
+def ambiguous_timestamp_datetime(context):
+    return context.return_(_ambiguous_field(context, "datetime"))
 
 
-@fn("ambiguous_timestamp_offset", [("ambiguous", AMBIGUOUS_TS)], AMBIGUOUS)
-def ambiguous_timestamp_offset(c):
-    return c.ret(_ats(c, "offset"))
+@function("ambiguous_timestamp_offset", [("ambiguous", AMBIGUOUS_TIMESTAMP)], AMBIGUOUS)
+def ambiguous_timestamp_offset(context):
+    return context.return_(_ambiguous_field(context, "offset"))
 
 
-@fn("ambiguous_timestamp_is_ambiguous", [("ambiguous", AMBIGUOUS_TS)], "bool")
-def ambiguous_timestamp_is_ambiguous(c):
-    yes = lambda: c.k(True, "bool")  # noqa: E731
-    return c.ret(c.match(_ats(c, "offset"), [("unambiguous", c.k(False, "bool")), ("gap", yes()), ("fold", yes())]))
+@function("ambiguous_timestamp_is_ambiguous", [("ambiguous", AMBIGUOUS_TIMESTAMP)], "bool")
+def ambiguous_timestamp_is_ambiguous(context):
+    def yes():
+        return context.constant(True, "bool")
+
+    return context.return_(
+        context.match(
+            _ambiguous_field(context, "offset"),
+            [("unambiguous", context.constant(False, "bool")), ("gap", yes()), ("fold", yes())],
+        )
+    )
 
 
-def _resolve_fn(name, gap, fold):
+def _resolve_function(name, gap, fold):
     """The ambiguous timestamp at the offset it has, or the gap's `gap` and the fold's `fold` offset."""
 
-    @fn(name, [("ambiguous", AMBIGUOUS_TS)], TS, fallible=True, calls=["offset_to_timestamp"])
-    def gen(c):
-        o = lambda f: c.get(c.v("o"), f)  # noqa: E731
-        offset = c.match(_ats(c, "offset"), [("unambiguous", c.v("o")), ("gap", o(gap)), ("fold", o(fold))], bind="o")
-        return c.ret(c.call("offset_to_timestamp", offset, _ats(c, "datetime")))
+    @function(name, [("ambiguous", AMBIGUOUS_TIMESTAMP)], TIMESTAMP, fallible=True, calls=["offset_to_timestamp"])
+    def gen(context):
+        def offset_pair(field):
+            return context.get(context.use("o"), field)
+
+        offset = context.match(
+            _ambiguous_field(context, "offset"),
+            [("unambiguous", context.use("o")), ("gap", offset_pair(gap)), ("fold", offset_pair(fold))],
+            bind="o",
+        )
+        return context.return_(context.call("offset_to_timestamp", offset, _ambiguous_field(context, "datetime")))
 
 
-_resolve_fn("ambiguous_timestamp_compatible", "before", "before")
-_resolve_fn("ambiguous_timestamp_earlier", "after", "before")
-_resolve_fn("ambiguous_timestamp_later", "before", "after")
+_resolve_function("ambiguous_timestamp_compatible", "before", "before")
+_resolve_function("ambiguous_timestamp_earlier", "after", "before")
+_resolve_function("ambiguous_timestamp_later", "before", "after")
 
 
-@fn("ambiguous_timestamp_unambiguous", [("ambiguous", AMBIGUOUS_TS)], TS, fallible=True, calls=["offset_to_timestamp"])
-def ambiguous_timestamp_unambiguous(c):
-    return c.match(
-        _ats(c, "offset"),
+@function(
+    "ambiguous_timestamp_unambiguous",
+    [("ambiguous", AMBIGUOUS_TIMESTAMP)],
+    TIMESTAMP,
+    fallible=True,
+    calls=["offset_to_timestamp"],
+)
+def ambiguous_timestamp_unambiguous(context):
+    return context.match(
+        _ambiguous_field(context, "offset"),
         [
-            ("unambiguous", c.ret(c.call("offset_to_timestamp", c.v("o"), _ats(c, "datetime")))),
-            ("gap", c.fail("ambiguous_because_gap", c.v("o"))),
-            ("fold", c.fail("ambiguous_because_fold", c.v("o"))),
+            (
+                "unambiguous",
+                context.return_(
+                    context.call("offset_to_timestamp", context.use("o"), _ambiguous_field(context, "datetime"))
+                ),
+            ),
+            ("gap", context.fail("ambiguous_because_gap", context.use("o"))),
+            ("fold", context.fail("ambiguous_because_fold", context.use("o"))),
         ],
         bind="o",
     )
@@ -394,76 +467,93 @@ def ambiguous_timestamp_unambiguous(c):
 RESOLVERS = ["compatible", "earlier", "later", "unambiguous"]
 
 
-@fn(
+@function(
     "ambiguous_timestamp_disambiguate",
-    [("ambiguous", AMBIGUOUS_TS), ("option", DISAMBIGUATION)],
-    TS,
+    [("ambiguous", AMBIGUOUS_TIMESTAMP), ("option", DISAMBIGUATION)],
+    TIMESTAMP,
     fallible=True,
-    calls=["ambiguous_timestamp_" + r for r in RESOLVERS],
+    calls=["ambiguous_timestamp_" + resolver for resolver in RESOLVERS],
 )
-def ambiguous_timestamp_disambiguate(c):
+def ambiguous_timestamp_disambiguate(context):
     arms = [
-        (option, c.ret(c.call("ambiguous_timestamp_" + r, c.p("ambiguous"))))
-        for option, r in zip(["compatible", "earlier", "later", "reject"], RESOLVERS)
+        (option, context.return_(context.call("ambiguous_timestamp_" + resolved, context.parameter("ambiguous"))))
+        for option, resolved in zip(["compatible", "earlier", "later", "reject"], RESOLVERS)
     ]
-    return c.match(c.p("option"), arms)
+    return context.match(context.parameter("option"), arms)
 
 
-@fn(
+@function(
     "offset_conflict_resolve",
     [("conflict", CONFLICT), ("datetime", DATETIME), ("offset", OFFSET), ("tz", TZ_REF)],
-    AMBIGUOUS_TS,
+    AMBIGUOUS_TIMESTAMP,
     fallible=True,
     calls=["time_zone_to_ambiguous_timestamp"],
 )
-def offset_conflict_resolve(c):
+def offset_conflict_resolve(context):
     """`OffsetConflict::resolve` (offsets compare by their seconds): the given offset always, the time zone's
     always, the given one when it is one of a fold's (else the time zone's), or (`reject`) the time zone's when it
     agrees with the given one (a fold's either one, then the given one), else an error."""
-    given = lambda: c.p("offset")  # noqa: E731
-    same = lambda o: c.eq(c.get(given(), "seconds"), c.get(o, "seconds"))  # noqa: E731
-    pair = lambda f: c.get(c.v("o"), f)  # noqa: E731
-    found = lambda: c.call("time_zone_to_ambiguous_timestamp", c.p("tz"), c.p("datetime"))  # noqa: E731
+
+    def given():
+        return context.parameter("offset")
+
+    def same(offset):
+        return context.equal(context.get(given(), "seconds"), context.get(offset, "seconds"))
+
+    def pair(field):
+        return context.get(context.use("o"), field)
+
+    def found():
+        return context.call("time_zone_to_ambiguous_timestamp", context.parameter("tz"), context.parameter("datetime"))
 
     def as_given():
-        offset = c.enum(AMBIGUOUS, "unambiguous", given())
-        return c.ret(c.new(AMBIGUOUS_TS, datetime=c.p("datetime"), offset=offset))
+        offset = context.enum(AMBIGUOUS, "unambiguous", given())
+        return context.return_(context.new(AMBIGUOUS_TIMESTAMP, datetime=context.parameter("datetime"), offset=offset))
 
     def reject(variant):
-        return c.fail(variant, c.new(REJECT, given=given(), before=pair("before"), after=pair("after")))
+        return context.fail(variant, context.new(REJECT, given=given(), before=pair("before"), after=pair("after")))
 
-    either = lambda: c.or_(same(pair("before")), same(pair("after")))  # noqa: E731
-    prefer = c.seq(
-        c.let("amb", found()),
-        c.match(
-            c.get(c.v("amb"), "offset"),
-            [("unambiguous", c.seq()), ("gap", c.seq()), ("fold", c.if_(either(), as_given()))],
-            bind="o",
-        ),
-        c.ret(c.v("amb")),
-    )
-    unambiguous = c.new(REJECT_UNAMBIGUOUS, given=given(), offset=c.v("o"))
-    rejecting = c.seq(
-        c.let("amb", found()),
-        c.match(
-            c.get(c.v("amb"), "offset"),
+    def either():
+        return context.or_(same(pair("before")), same(pair("after")))
+
+    prefer = context.sequence(
+        context.let("amb", found()),
+        context.match(
+            context.get(context.use("amb"), "offset"),
             [
-                (
-                    "unambiguous",
-                    c.if_(c.not_(same(c.v("o"))), c.fail("offset_resolve_reject_unambiguous", unambiguous)),
-                ),
-                ("gap", reject("offset_resolve_reject_gap")),
-                ("fold", c.if_(either(), as_given(), reject("offset_resolve_reject_fold"))),
+                ("unambiguous", context.sequence()),
+                ("gap", context.sequence()),
+                ("fold", context.if_(either(), as_given())),
             ],
             bind="o",
         ),
-        c.ret(c.v("amb")),
+        context.return_(context.use("amb")),
     )
-    return c.match(
-        c.p("conflict"),
+    unambiguous = context.new(REJECT_UNAMBIGUOUS, given=given(), offset=context.use("o"))
+    rejecting = context.sequence(
+        context.let("amb", found()),
+        context.match(
+            context.get(context.use("amb"), "offset"),
+            [
+                (
+                    "unambiguous",
+                    context.if_(
+                        context.not_(same(context.use("o"))),
+                        context.fail("offset_resolve_reject_unambiguous", unambiguous),
+                    ),
+                ),
+                ("gap", reject("offset_resolve_reject_gap")),
+                ("fold", context.if_(either(), as_given(), reject("offset_resolve_reject_fold"))),
+            ],
+            bind="o",
+        ),
+        context.return_(context.use("amb")),
+    )
+    return context.match(
+        context.parameter("conflict"),
         [
             ("always_offset", as_given()),
-            ("always_time_zone", c.ret(found())),
+            ("always_time_zone", context.return_(found())),
             ("prefer_offset", prefer),
             ("reject", rejecting),
         ],
@@ -473,81 +563,119 @@ def offset_conflict_resolve(c):
 # --- Dst, printing ---
 
 
-def _dst_fn(name, yes):
-    @fn(name, [("dst", DST_KIND)], "bool")
-    def gen(c):
-        return c.ret(c.match(c.p("dst"), [("yes", c.k(yes, "bool")), ("no", c.k(not yes, "bool"))]))
+def _dst_function(name, yes):
+    @function(name, [("dst", DST_KIND)], "bool")
+    def gen(context):
+        return context.return_(
+            context.match(
+                context.parameter("dst"),
+                [("yes", context.constant(yes, "bool")), ("no", context.constant(not yes, "bool"))],
+            )
+        )
 
 
-_dst_fn("dst_is_dst", True)
-_dst_fn("dst_is_std", False)
+_dst_function("dst_is_dst", True)
+_dst_function("dst_is_std", False)
 
 
-@fn("offset_print", [("offset", OFFSET), ("w", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_len"])
-def offset_print(c):
+@function("offset_print", [("offset", OFFSET), ("w", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_len"])
+def offset_print(context):
     """`Offset`'s `Display`: `+00` for zero, else the sign and the hours, then the minutes when they or the seconds
     aren't zero, then the seconds when they aren't zero or the minutes are (each part's magnitude, two digits)."""
-    v = c.v
-    s = lambda: c.wrap(c.get(c.p("offset"), "seconds"), "i64")  # noqa: E731
-    zero = lambda name: c.eq(v(name), c.k64(0))  # noqa: E731
+    use = context.use
+
+    def seconds():
+        return context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")
+
+    def zero(name):
+        return context.equal(use(name), context.constant_i64(0))
 
     def part(name):
-        return c.seq(c.call("text_print_int", v(name), c.k(2, "i8"), c.p("w")), c.seq())
+        return context.sequence(
+            context.call("text_print_int", use(name), context.constant(2, "i8"), context.parameter("w")),
+            context.sequence(),
+        )
 
     parts = []
-    for name, value in [("h", c.div(s(), c.k64(3600))), ("m", c.rem(c.div(s(), c.k64(60)), c.k64(60)))]:
-        parts += [c.let(name, value), c.if_(c.lt(v(name), c.k64(0)), c.set(v(name), c.neg(v(name))))]
-    parts += [c.let("sec", c.rem(s(), c.k64(60))), c.if_(c.lt(v("sec"), c.k64(0)), c.set(v("sec"), c.neg(v("sec"))))]
-    return c.seq(
-        *parts,
-        c.if_(
-            c.and_(zero("h"), c.and_(zero("m"), zero("sec"))),
-            c.seq(push(c, "w", "+"), push(c, "w", "0"), push(c, "w", "0"), done(c, "w")),
+    for name, value in [
+        ("h", context.divide(seconds(), context.constant_i64(3600))),
+        ("m", context.remainder(context.divide(seconds(), context.constant_i64(60)), context.constant_i64(60))),
+    ]:
+        parts += [
+            context.let(name, value),
+            context.if_(
+                context.less(use(name), context.constant_i64(0)), context.set(use(name), context.negate(use(name)))
+            ),
+        ]
+    parts += [
+        context.let("sec", context.remainder(seconds(), context.constant_i64(60))),
+        context.if_(
+            context.less(use("sec"), context.constant_i64(0)), context.set(use("sec"), context.negate(use("sec")))
         ),
-        c.if_(c.lt(s(), c.k64(0)), push(c, "w", "-"), push(c, "w", "+")),
+    ]
+    return context.sequence(
+        *parts,
+        context.if_(
+            context.and_(zero("h"), context.and_(zero("m"), zero("sec"))),
+            context.sequence(
+                push(context, "w", "+"), push(context, "w", "0"), push(context, "w", "0"), done(context, "w")
+            ),
+        ),
+        context.if_(context.less(seconds(), context.constant_i64(0)), push(context, "w", "-"), push(context, "w", "+")),
         part("h"),
-        c.if_(c.and_(c.not_(zero("h")), c.and_(zero("m"), zero("sec"))), done(c, "w")),
-        push(c, "w", ":"),
+        context.if_(context.and_(context.not_(zero("h")), context.and_(zero("m"), zero("sec"))), done(context, "w")),
+        push(context, "w", ":"),
         part("m"),
-        c.if_(c.and_(c.not_(zero("m")), zero("sec")), done(c, "w")),
-        push(c, "w", ":"),
+        context.if_(context.and_(context.not_(zero("m")), zero("sec")), done(context, "w")),
+        push(context, "w", ":"),
         part("sec"),
-        done(c, "w"),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "time_zone_abbreviation_print",
     [("abbreviation", ABBREVIATION), ("w", SINK)],
     "i64",
     calls=["text_print", "offset_print"],
 )
-def time_zone_abbreviation_print(c):
+def time_zone_abbreviation_print(context):
     """`TimeZoneOffsetInfo::abbreviation`: the text, or the offset as `Offset` displays it."""
-    return c.match(
-        c.p("abbreviation"),
+    return context.match(
+        context.parameter("abbreviation"),
         [
-            ("text", c.ret(c.call("text_print", c.v("a"), c.p("w")))),
-            ("offset", c.ret(c.call("offset_print", c.v("a"), c.p("w")))),
+            ("text", context.return_(context.call("text_print", context.use("a"), context.parameter("w")))),
+            ("offset", context.return_(context.call("offset_print", context.use("a"), context.parameter("w")))),
         ],
         bind="a",
     )
 
 
-@fn("bytes_eq", [("a", BYTES), ("b", BYTES)], "bool", calls=["bytes_len", "bytes_byte"])
-def bytes_eq(c):
+@function("bytes_eq", [("a", BYTES), ("b", BYTES)], "bool", calls=["bytes_len", "bytes_byte"])
+def bytes_eq(context):
     """Rust's `==` of two byte slices (the tests compare a time zone's data with it), from the last byte down."""
-    i = lambda: c.v("i")  # noqa: E731
-    return c.seq(
-        c.let("i", c.call("bytes_len", c.p("a"))),
-        c.if_(c.ne(i(), c.call("bytes_len", c.p("b"))), c.ret(c.k(False, "bool"))),
-        c.loop(
+
+    def index():
+        return context.use("i")
+
+    return context.sequence(
+        context.let("i", context.call("bytes_len", context.parameter("a"))),
+        context.if_(
+            context.not_equal(index(), context.call("bytes_len", context.parameter("b"))),
+            context.return_(context.constant(False, "bool")),
+        ),
+        context.loop(
             "down",
-            c.if_(c.le(i(), c.k64(0)), c.ret(c.k(True, "bool"))),
-            c.set(i(), c.sub(i(), c.k64(1))),
-            c.if_(
-                c.ne(c.call("bytes_byte", c.p("a"), i()), c.call("bytes_byte", c.p("b"), i())),
-                c.ret(c.k(False, "bool")),
+            context.if_(
+                context.less_or_equal(index(), context.constant_i64(0)), context.return_(context.constant(True, "bool"))
+            ),
+            context.set(index(), context.subtract(index(), context.constant_i64(1))),
+            context.if_(
+                context.not_equal(
+                    context.call("bytes_byte", context.parameter("a"), index()),
+                    context.call("bytes_byte", context.parameter("b"), index()),
+                ),
+                context.return_(context.constant(False, "bool")),
             ),
         ),
     )
@@ -556,68 +684,83 @@ def bytes_eq(c):
 # --- tests: fixtures (zic 2026e `-b fat` output, tz_data.py) ---
 
 FAT = tz_data.zones()
-for _fx, (_zone, _data) in FAT.items():
-    fixture(_fx, _data)
+for _fixture, (_zone, _data) in FAT.items():
+    fixture(_fixture, _data)
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
 
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function, *arguments):
+    CASES.append(Case(function, list(arguments)))
 
 
-def _sec(dt):
-    d, t = dt["date"], dt["time"]
-    return calendar.timegm((d["year"], d["month"], d["day"], t["hour"], t["minute"], t["second"]))
+def _second_of(datetime):
+    date, time_value = datetime["date"], datetime["time"]
+    return calendar.timegm(
+        (date["year"], date["month"], date["day"], time_value["hour"], time_value["minute"], time_value["second"])
+    )
 
 
-def off(seconds):
+def offset_of(seconds):
     return {"seconds": seconds}
 
 
-M = OFFSET_TOTAL_SECONDS_MAX
-TS_MIN, TS_MAX = case_ts(UNIX_EPOCH_SECONDS_MIN), case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
+OFFSET_SECONDS_MAX = OFFSET_TOTAL_SECONDS_MAX
+TIMESTAMP_MIN, TIMESTAMP_MAX = case_timestamp(UNIX_EPOCH_SECONDS_MIN), case_timestamp(
+    UNIX_EPOCH_SECONDS_MAX, 999_999_999
+)
 WALL_MIN, WALL_MAX = case_wall(-9999, 1, 1), case_wall(9999, 12, 31, 23, 59, 59, 999_999_999)
-EVERY_TS = [TS_MIN, TS_MAX, case_ts(0), case_ts(-1, -1), case_ts(case_utc(2024, 7, 1, 12))]
+EVERY_TIMESTAMP = [
+    TIMESTAMP_MIN,
+    TIMESTAMP_MAX,
+    case_timestamp(0),
+    case_timestamp(-1, -1),
+    case_timestamp(case_utc(2024, 7, 1, 12)),
+]
 EVERY_WALL = [WALL_MIN, WALL_MAX, case_wall(2024, 7, 1, 12)]
 
 UTC, UNKNOWN = "utc", "unknown"
 
 
 def fixed(seconds):
-    return {"fixed": off(seconds)}
+    return {"fixed": offset_of(seconds)}
 
 
 def posix(text):
     return {"posix": tz_of(text)}
 
 
-def tzif(fx, name):
-    """The TZif zone of the fixture `fx` named `name` (None: unnamed, `time_zone_tzif_system`)."""
+def tzif(fixture_name, name):
+    """The TZif zone of the fixture `fixture_name` named `name` (None: unnamed, `time_zone_tzif_system`)."""
     named = {"none": None} if name is None else {"some": name}
-    return {"tzif": {"name": named, "data": fx, "tzif": tzif_of(FIXTURES[fx])}}
+    return {"tzif": {"name": named, "data": fixture_name, "tzif": tzif_of(FIXTURES[fixture_name])}}
 
 
-def _transitions(fx):
+def _transitions(fixture_name):
     """[(second, offset, previous offset)] of the fixture's transitions (unclamped)."""
-    data = FIXTURES[fx]
+    data = FIXTURES[fixture_name]
     return tzif_transitions(data, tzif_of(data))
 
 
-def _edges(trans):
+def _edges(transitions):
     """The timestamps around the transitions `trans` and the wall clock datetimes at the edges of their gaps and
     folds (just before, the start, the end, just before the end)."""
     stamps, walls = [], []
-    for s, o, prev in trans:
-        if not UNIX_EPOCH_SECONDS_MIN < s < UNIX_EPOCH_SECONDS_MAX:
+    for second, offset, previous in transitions:
+        if not UNIX_EPOCH_SECONDS_MIN < second < UNIX_EPOCH_SECONDS_MAX:
             continue
-        stamps += [case_ts(s - 1, 999_999_999), case_ts(s), case_ts(s + 1)]
-        lo, hi = s + min(o, prev), s + max(o, prev)
+        stamps += [case_timestamp(second - 1, 999_999_999), case_timestamp(second), case_timestamp(second + 1)]
+        low, high = second + min(offset, previous), second + max(offset, previous)
         walls += (
-            [case_wall_of(lo - 1, 999_999_999), case_wall_of(lo), case_wall_of(hi - 1, 999_999_999), case_wall_of(hi)]
-            if o != prev
+            [
+                case_wall_of(low - 1, 999_999_999),
+                case_wall_of(low),
+                case_wall_of(high - 1, 999_999_999),
+                case_wall_of(high),
+            ]
+            if offset != previous
             else []
         )
     return stamps, walls
@@ -627,51 +770,56 @@ def _lookups(tz, stamps, walls, accessors=True):
     if accessors:
         for name in ["iana_name", "is_unknown", "to_fixed_offset"]:
             case("time_zone_" + name, tz)
-    for ts in EVERY_TS + stamps:
+    for timestamp in EVERY_TIMESTAMP + stamps:
         for name in ["to_offset", "to_offset_info", "to_datetime", "preceding", "following"]:
-            case("time_zone_" + name, tz, ts)
-    for dt in EVERY_WALL + walls:
-        case("time_zone_to_ambiguous_timestamp", tz, dt)
-        case("time_zone_to_timestamp", tz, dt)
+            case("time_zone_" + name, tz, timestamp)
+    for datetime in EVERY_WALL + walls:
+        case("time_zone_to_ambiguous_timestamp", tz, datetime)
+        case("time_zone_to_timestamp", tz, datetime)
 
 
-def _zone_cases(fx, name, picks, after=()):
+def _zone_cases(fixture_name, name, picks, after=()):
     """A TZif zone's cases: its transitions `picks` (indices), the timestamps `after` (past its last)."""
-    trans = _transitions(fx)
-    stamps, walls = _edges([trans[i] for i in picks])
-    _lookups(tzif(fx, name), stamps + [case_ts(s) for s in after], walls)
+    transitions = _transitions(fixture_name)
+    stamps, walls = _edges([transitions[i] for i in picks])
+    _lookups(tzif(fixture_name, name), stamps + [case_timestamp(second) for second in after], walls)
 
 
-def _year_picks(fx, years, extra=()):
+def _year_picks(fixture_name, years, extra=()):
     """The indices of the fixture's transitions in the UTC years `years`, and `extra` ones (-1 the last)."""
-    trans = _transitions(fx)
-    found = [i for i, (s, _, _) in enumerate(trans) if time.gmtime(s).tm_year in years]
-    return sorted(set(found + [i % len(trans) for i in extra]))
+    transitions = _transitions(fixture_name)
+    found = [i for i, (second, _, _) in enumerate(transitions) if time.gmtime(second).tm_year in years]
+    return sorted(set(found + [i % len(transitions) for i in extra]))
 
 
 # construction
 case("time_zone_utc")
 case("time_zone_unknown")
-for _s in [0, 19800, -M, M]:
-    case("time_zone_fixed", off(_s))
-    case("offset_to_time_zone", off(_s))
+for _seconds in [0, 19800, -OFFSET_SECONDS_MAX, OFFSET_SECONDS_MAX]:
+    case("time_zone_fixed", offset_of(_seconds))
+    case("offset_to_time_zone", offset_of(_seconds))
 for _text in ["EST5EDT,M3.2.0,M11.1.0", "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0", "JST-9", "", "EST5EDT", "EST5EDT,M3"]:
     case("time_zone_posix", _text)
-for _fx, (_zone, _) in FAT.items():
-    case("time_zone_tzif", _zone, _fx)
-for _name, _fx in [("America/New_York", "new_york"), ("", "minimal_v1"), ("x", "v2_dst_rule_only"), ("y", "short")]:
-    case("time_zone_tzif", _name, _fx)
-for _fx in ["magic", "footer_posix", "inconsistent_offset", "utf8_ff"]:
-    case("time_zone_tzif", "bad", _fx)
+for _fixture, (_zone, _) in FAT.items():
+    case("time_zone_tzif", _zone, _fixture)
+for _name, _fixture in [
+    ("America/New_York", "new_york"),
+    ("", "minimal_v1"),
+    ("x", "v2_dst_rule_only"),
+    ("y", "short"),
+]:
+    case("time_zone_tzif", _name, _fixture)
+for _fixture in ["magic", "footer_posix", "inconsistent_offset", "utf8_ff"]:
+    case("time_zone_tzif", "bad", _fixture)
 # the unnamed zone (the system's, read without a name: the oracle makes one per run, `tz_unnamed_of`)
-UNNAMED_NY = tzif("fat_new_york", None)
+UNNAMED_NEW_YORK = tzif("fat_new_york", None)
 case("time_zone_tzif_system", "fat_new_york")
-for _fx in ["magic", "footer_posix", "utf8_ff"]:
-    case("time_zone_tzif_system", _fx)
-_lookups(UNNAMED_NY, [], [])
+for _fixture in ["magic", "footer_posix", "utf8_ff"]:
+    case("time_zone_tzif_system", _fixture)
+_lookups(UNNAMED_NEW_YORK, [], [])
 
 # the kinds without transitions
-for _tz in [UTC, UNKNOWN, fixed(19800), fixed(-M), fixed(M), fixed(-3600 - 30)]:
+for _tz in [UTC, UNKNOWN, fixed(19800), fixed(-OFFSET_SECONDS_MAX), fixed(OFFSET_SECONDS_MAX), fixed(-3600 - 30)]:
     _lookups(_tz, [], [])
 
 # POSIX time zones: the edges of their 2024 transitions (the rule's), and the first and last years'
@@ -687,8 +835,12 @@ for _text, _stamps in [
     ("IST-1GMT0,M10.5.0,M3.5.0/1", [(case_utc(2024, 3, 31, 1), 3600, 0), (case_utc(2024, 10, 27, 1), 0, 3600)]),
     ("JST-9", []),
 ]:
-    _st, _wl = _edges([(s, o, p) for s, p, o in _stamps])
-    _lookups(posix(_text), _st + [case_ts(case_utc(9999, 6, 1)), case_ts(case_utc(1800, 6, 1))], _wl)
+    _edge_timestamps, _edge_walls = _edges([(second, offset, previous) for second, previous, offset in _stamps])
+    _lookups(
+        posix(_text),
+        _edge_timestamps + [case_timestamp(case_utc(9999, 6, 1)), case_timestamp(case_utc(1800, 6, 1))],
+        _edge_walls,
+    )
 
 # TZif zones: fat (zic -b fat) and slim (jiff-tzdb), the first and last transitions, past the last (the footer's
 # rule), a half-hour DST, a skipped day, a negative DST
@@ -704,103 +856,131 @@ _zone_cases("minimal_v1", "", [])
 
 
 # ambiguous timestamps: the oracle makes each from a time zone of one transition (`_one_transition`)
-def ats(dt, offset):
-    return {"datetime": dt, "offset": offset}
+def ambiguous_timestamp_of(datetime, offset):
+    return {"datetime": datetime, "offset": offset}
 
 
-def unambiguous(s):
-    return {"unambiguous": off(s)}
+def unambiguous(seconds):
+    return {"unambiguous": offset_of(seconds)}
 
 
 def gap(before, after):
-    return {"gap": {"before": off(before), "after": off(after)}}
+    return {"gap": {"before": offset_of(before), "after": offset_of(after)}}
 
 
 def fold(before, after):
-    return {"fold": {"before": off(before), "after": off(after)}}
+    return {"fold": {"before": offset_of(before), "after": offset_of(after)}}
 
 
 # the last second whose wall clock time at offset 0 is a timestamp's
 _LAST = UNIX_EPOCH_SECONDS_MAX
-ATS = [
-    ats(case_wall(2024, 7, 1, 12), unambiguous(0)),
-    ats(case_wall(2024, 7, 1, 12), unambiguous(-14400)),
-    ats(WALL_MAX, unambiguous(-18000)),
-    ats(WALL_MIN, unambiguous(3600)),
-    ats(WALL_MIN, unambiguous(-M)),
-    ats(case_wall(2024, 3, 10, 2, 30), gap(-18000, -14400)),
-    ats(case_wall(2024, 11, 3, 1, 30), fold(-14400, -18000)),
-    ats(case_wall(2024, 10, 6, 2, 15), gap(37800, 39600)),
+AMBIGUOUS_TIMESTAMPS = [
+    ambiguous_timestamp_of(case_wall(2024, 7, 1, 12), unambiguous(0)),
+    ambiguous_timestamp_of(case_wall(2024, 7, 1, 12), unambiguous(-14400)),
+    ambiguous_timestamp_of(WALL_MAX, unambiguous(-18000)),
+    ambiguous_timestamp_of(WALL_MIN, unambiguous(3600)),
+    ambiguous_timestamp_of(WALL_MIN, unambiguous(-OFFSET_SECONDS_MAX)),
+    ambiguous_timestamp_of(case_wall(2024, 3, 10, 2, 30), gap(-18000, -14400)),
+    ambiguous_timestamp_of(case_wall(2024, 11, 3, 1, 30), fold(-14400, -18000)),
+    ambiguous_timestamp_of(case_wall(2024, 10, 6, 2, 15), gap(37800, 39600)),
     # near the last timestamp: one offset of each converts, the other doesn't
-    ats(case_wall_of(_LAST - 3600, 5), gap(-7200, 0)),
-    ats(case_wall_of(_LAST - 3600, 5), fold(0, -7200)),
+    ambiguous_timestamp_of(case_wall_of(_LAST - 3600, 5), gap(-7200, 0)),
+    ambiguous_timestamp_of(case_wall_of(_LAST - 3600, 5), fold(0, -7200)),
 ]
-for _a in ATS:
+for _ambiguous in AMBIGUOUS_TIMESTAMPS:
     for _name in ["datetime", "offset", "is_ambiguous", "compatible", "earlier", "later", "unambiguous"]:
-        case("ambiguous_timestamp_" + _name, _a)
-for _a in ATS[5:7] + ATS[8:]:
-    for _o in ["compatible", "earlier", "later", "reject"]:
-        case("ambiguous_timestamp_disambiguate", _a, _o)
+        case("ambiguous_timestamp_" + _name, _ambiguous)
+for _ambiguous in AMBIGUOUS_TIMESTAMPS[5:7] + AMBIGUOUS_TIMESTAMPS[8:]:
+    for _option in ["compatible", "earlier", "later", "reject"]:
+        case("ambiguous_timestamp_disambiguate", _ambiguous, _option)
 
 # offset conflicts: New York's gap, fold and an unambiguous datetime, with offsets agreeing or not
-_NY = tzif("fat_new_york", "America/New_York")
-for _dt, _given in [
+_NEW_YORK = tzif("fat_new_york", "America/New_York")
+for _datetime, _given in [
     (case_wall(2024, 3, 10, 2, 30), [-18000, -14400, 0]),
     (case_wall(2024, 11, 3, 1, 30), [-14400, -18000, 3600]),
     (case_wall(2024, 7, 1, 12), [-14400, -18000]),
 ]:
-    for _g in _given:
-        for _cf in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
-            case("offset_conflict_resolve", _cf, _dt, off(_g), _NY)
-for _cf in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
-    case("offset_conflict_resolve", _cf, WALL_MAX, off(-3600), UTC)
-    case("offset_conflict_resolve", _cf, case_wall(2024, 1, 1), off(0), UTC)
+    for _given_offset in _given:
+        for _conflict in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
+            case("offset_conflict_resolve", _conflict, _datetime, offset_of(_given_offset), _NEW_YORK)
+for _conflict in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
+    case("offset_conflict_resolve", _conflict, WALL_MAX, offset_of(-3600), UTC)
+    case("offset_conflict_resolve", _conflict, case_wall(2024, 1, 1), offset_of(0), UTC)
 
-for _d in ["yes", "no"]:
-    case("dst_is_dst", _d)
-    case("dst_is_std", _d)
-for _s in [0, 3600, -18000, 19800, -34200, 61, -1, M, -M, 36000 + 59 * 60, -(3600 * 25 + 59)]:
-    case("offset_print", off(_s))
-for _a in [{"text": "EST"}, {"text": ""}, {"text": "日本"}, {"offset": off(19800)}, {"offset": off(-M)}]:
-    case("time_zone_abbreviation_print", _a)
-for _a, _b in [("new_york", "new_york"), ("new_york", "fat_new_york"), ("short", "magic"), ("minimal_v1", "utc")]:
-    case("bytes_eq", _a, _b)
+for _dst in ["yes", "no"]:
+    case("dst_is_dst", _dst)
+    case("dst_is_std", _dst)
+for _seconds in [
+    0,
+    3600,
+    -18000,
+    19800,
+    -34200,
+    61,
+    -1,
+    OFFSET_SECONDS_MAX,
+    -OFFSET_SECONDS_MAX,
+    36000 + 59 * 60,
+    -(3600 * 25 + 59),
+]:
+    case("offset_print", offset_of(_seconds))
+for _abbreviation in [
+    {"text": "EST"},
+    {"text": ""},
+    {"text": "日本"},
+    {"offset": offset_of(19800)},
+    {"offset": offset_of(-OFFSET_SECONDS_MAX)},
+]:
+    case("time_zone_abbreviation_print", _abbreviation)
+for _left, _right in [
+    ("new_york", "new_york"),
+    ("new_york", "fat_new_york"),
+    ("short", "magic"),
+    ("minimal_v1", "utc"),
+]:
+    case("bytes_eq", _left, _right)
 
 
 # --- the oracle (oracle.py) ---
 
 
 def _rust_bytes(data):
-    return "&[" + ", ".join(str(b) for b in data) + "]"
+    return "&[" + ", ".join(str(byte_value) for byte_value in data) + "]"
 
 
-def _one_transition(dt, offset):
+def _one_transition(datetime, offset):
     """TZif data with one transition, making the datetime `dt` fall into the gap or fold `offset` (its offsets
     `before`, then `after`): the transition is at the last second the datetime is still in it."""
     kind = "gap" if "gap" in offset else "fold"
     before, after = offset[kind]["before"]["seconds"], offset[kind]["after"]["seconds"]
-    at = _sec(dt) - max(before, after) + 1
-    assert UNIX_EPOCH_SECONDS_MIN <= at <= UNIX_EPOCH_SECONDS_MAX, dt
-    header = lambda *counts: b"TZif2" + bytes(15) + pystruct.pack(">6I", *counts)  # noqa: E731
-    v1 = header(0, 0, 0, 0, 1, 4) + pystruct.pack(">iBB", 0, 0, 0) + b"UTC\0"
-    types = pystruct.pack(">iBB", before, 0, 0) + pystruct.pack(">iBB", after, 0, 4) + b"BBB\0AAA\0"
-    return v1 + header(0, 0, 0, 1, 2, 8) + pystruct.pack(">q", at) + bytes([1]) + types + b"\n\n"
+    at = _second_of(datetime) - max(before, after) + 1
+    assert UNIX_EPOCH_SECONDS_MIN <= at <= UNIX_EPOCH_SECONDS_MAX, datetime
+
+    def header(*counts):
+        return b"TZif2" + bytes(15) + python_struct.pack(">6I", *counts)
+
+    version_1 = header(0, 0, 0, 0, 1, 4) + python_struct.pack(">iBB", 0, 0, 0) + b"UTC\0"
+    types = python_struct.pack(">iBB", before, 0, 0) + python_struct.pack(">iBB", after, 0, 4) + b"BBB\0AAA\0"
+    return version_1 + header(0, 0, 0, 1, 2, 8) + python_struct.pack(">q", at) + bytes([1]) + types + b"\n\n"
 
 
-def _rust_ats(a):
+def _rust_ambiguous_timestamp(ambiguous):
     """The `AmbiguousTimestamp` of the JSON `a` (`ats_of` asserts the time zone gives it)."""
-    from .oracle import rust_str
+    from .oracle import rust_string
     from .time import _jiff_datetime
 
-    if "unambiguous" in a["offset"]:
+    if "unambiguous" in ambiguous["offset"]:
         zone = "jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds({}).unwrap())".format(
-            a["offset"]["unambiguous"]["seconds"]
+            ambiguous["offset"]["unambiguous"]["seconds"]
         )
     else:
         zone = 'jiff::tz::TimeZone::tzif("t", {}).unwrap()'.format(
-            _rust_bytes(_one_transition(a["datetime"], a["offset"]))
+            _rust_bytes(_one_transition(ambiguous["datetime"], ambiguous["offset"]))
         )
-    return "ats_of({}, {}, {})".format(zone, _jiff_datetime(a["datetime"]), rust_str(_json(a["offset"])))
+    return "ats_of({}, {}, {})".format(
+        zone, _jiff_datetime(ambiguous["datetime"]), rust_string(_json(ambiguous["offset"]))
+    )
 
 
 def _json(value):
@@ -811,7 +991,7 @@ def _json(value):
 
 def _rust_tz(tz):
     """The jiff `TimeZone` of the JSON `tz` (`tz_posix`, `tz_tzif` assert jiff-core parses its data to it)."""
-    from .oracle import rust_str
+    from .oracle import rust_string
 
     if tz == UTC:
         return "jiff::tz::TimeZone::UTC"
@@ -820,26 +1000,28 @@ def _rust_tz(tz):
     if "fixed" in tz:
         return "jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds({}).unwrap())".format(tz["fixed"]["seconds"])
     if "posix" in tz:
-        return "tz_posix({}, {})".format(rust_str(tz_text(tz["posix"])), rust_str(_json(tz["posix"])))
-    z = tz["tzif"]
-    if "none" in z["name"]:
-        return "tz_unnamed(FX_{}, {})".format(z["data"].upper(), rust_str(_json(z["tzif"])))
-    return "tz_tzif({}, FX_{}, {})".format(rust_str(z["name"]["some"]), z["data"].upper(), rust_str(_json(z["tzif"])))
+        return "tz_posix({}, {})".format(rust_string(tz_text(tz["posix"])), rust_string(_json(tz["posix"])))
+    zone = tz["tzif"]
+    if "none" in zone["name"]:
+        return "tz_unnamed(FX_{}, {})".format(zone["data"].upper(), rust_string(_json(zone["tzif"])))
+    return "tz_tzif({}, FX_{}, {})".format(
+        rust_string(zone["name"]["some"]), zone["data"].upper(), rust_string(_json(zone["tzif"]))
+    )
 
 
-def _rust_abbreviation(a):
-    from .oracle import rust_str
+def _rust_abbreviation(abbreviation):
+    from .oracle import rust_string
 
-    if "text" in a:
-        return "String::from({})".format(rust_str(a["text"]))
-    return "jiff::tz::Offset::from_seconds({}).unwrap().to_string()".format(a["offset"]["seconds"])
+    if "text" in abbreviation:
+        return "String::from({})".format(rust_string(abbreviation["text"]))
+    return "jiff::tz::Offset::from_seconds({}).unwrap().to_string()".format(abbreviation["offset"]["seconds"])
 
 
-TZT = "jiff::tz::TimeZone"
+RUST_TIME_ZONE = "jiff::tz::TimeZone"
 ORACLE = {
-    "time_zone_utc": "TzOut(tz_simple(&" + TZT + "::UTC))",
-    "time_zone_unknown": "TzOut(tz_simple(&" + TZT + "::unknown()))",
-    "time_zone_fixed": "TzOut(tz_simple(&" + TZT + "::fixed({O0})))",
+    "time_zone_utc": "TzOut(tz_simple(&" + RUST_TIME_ZONE + "::UTC))",
+    "time_zone_unknown": "TzOut(tz_simple(&" + RUST_TIME_ZONE + "::unknown()))",
+    "time_zone_fixed": "TzOut(tz_simple(&" + RUST_TIME_ZONE + "::fixed({O0})))",
     "offset_to_time_zone": "TzOut(tz_simple(&{O0}.to_time_zone()))",
     "time_zone_posix": "tz_posix_out({a0})",
     "time_zone_tzif": 'tz_tzif_out({a0}, "{a1}", {B1})',
@@ -872,7 +1054,7 @@ for _name in ["compatible", "earlier", "later", "unambiguous"]:
 
 # a TIME_ZONE argument's rendering is zoned.py's (`_rust_reg_tz`: this `_rust_tz`, registered with its JSON)
 ORACLE_ARGS = {
-    AMBIGUOUS_TS: ("AT", _rust_ats),
+    AMBIGUOUS_TIMESTAMP: ("AT", _rust_ambiguous_timestamp),
     ABBREVIATION: ("AB", _rust_abbreviation),
 }
 
@@ -893,8 +1075,8 @@ ORACLE_ENUM_ARGS = {
 
 def _fat_rs():
     return "".join(
-        "static FX_{}: &[u8] = &[{}];\n".format(fx.upper(), ", ".join(str(b) for b in data))
-        for fx, (_, data) in FAT.items()
+        "static FX_{}: &[u8] = &[{}];\n".format(fixture_name.upper(), ", ".join(str(byte_value) for byte_value in data))
+        for fixture_name, (_, data) in FAT.items()
     )
 
 
@@ -1075,18 +1257,21 @@ def oracle_error(text):
     for kind, variant in [("IANA", "iana"), ("POSIX", "posix")]:
         if text == "cannot convert non-fixed " + kind + " time zone to offset without a timestamp or civil datetime":
             return ["time_zone_convert_non_fixed", variant]
-    m = re.match(
+    found = re.match(
         r"datetime is ambiguous since it falls into a (gap|fold) between offsets " + _OFFSET + " and " + _OFFSET + "$",
         text,
     )
-    if m:
-        return ["ambiguous_because_" + m.group(1), {"before": _offset_of(m.group(2)), "after": _offset_of(m.group(3))}]
+    if found:
+        return [
+            "ambiguous_because_" + found.group(1),
+            {"before": _offset_of(found.group(2)), "after": _offset_of(found.group(3))},
+        ]
     if text.startswith("datetime could not resolve to"):
         given = _offset_of(re.search(r"datetime has offset `" + _OFFSET + "`", text).group(1))
-        m = re.search(r"unambiguously has offset `" + _OFFSET + "`", text)
-        if m:
-            return ["offset_resolve_reject_unambiguous", {"given": given, "offset": _offset_of(m.group(1))}]
-        m = re.search(r"falls in a (gap|fold).*offsets `" + _OFFSET + "` and `" + _OFFSET + "`", text)
-        payload = {"given": given, "before": _offset_of(m.group(2)), "after": _offset_of(m.group(3))}
-        return ["offset_resolve_reject_" + m.group(1), payload]
+        found = re.search(r"unambiguously has offset `" + _OFFSET + "`", text)
+        if found:
+            return ["offset_resolve_reject_unambiguous", {"given": given, "offset": _offset_of(found.group(1))}]
+        found = re.search(r"falls in a (gap|fold).*offsets `" + _OFFSET + "` and `" + _OFFSET + "`", text)
+        payload = {"given": given, "before": _offset_of(found.group(2)), "after": _offset_of(found.group(3))}
+        return ["offset_resolve_reject_" + found.group(1), payload]
     return None

@@ -4,24 +4,24 @@ civil datetime (jiff-core tz/offset.rs `to_datetime`/`to_timestamp`, jiff-core c
 The civil-day-second helpers are `ts_`-prefixed (`ts_time_from_second`, `ts_time_to_second`): time.py owns the
 `time_*` names."""
 
-from . import duration as d
+from . import duration
 from .civil import DATETIME, TIME
 from .offset import OFFSET
 from .spec import (
     I64_MAX,
     I64_MIN,
-    NANOS_PER_SEC,
+    NANOSECONDS_PER_SECOND,
     OFFSET_TOTAL_SECONDS_MAX,
-    SECS_PER_CIVIL_DAY,
+    SECONDS_PER_CIVIL_DAY,
     UNIX_EPOCH_SECONDS_MAX,
     UNIX_EPOCH_SECONDS_MIN,
     Case,
     error,
-    fn,
+    function,
     struct,
 )
 
-TS = struct("timestamp", ("second", "i64"), ("nanosecond", "i32"))
+TIMESTAMP = struct("timestamp", ("second", "i64"), ("nanosecond", "i32"))
 
 # a datetime with the offset (the payload) lies outside the timestamp bounds (jiff's context over the bounds error)
 error("offset_convert_datetime_to_timestamp", OFFSET)
@@ -30,357 +30,506 @@ error("timestamp_overflow_add_duration")
 
 # jiff-core's shift making every (timestamp + offset) second positive for its unsigned day split
 DAY_SHIFT = 30 * 146097
-SEC_SHIFT = DAY_SHIFT * SECS_PER_CIVIL_DAY
+SECOND_SHIFT = DAY_SHIFT * SECONDS_PER_CIVIL_DAY
 
 
-def ts_value(c, second, nanosecond):
-    return c.new(TS, second=second, nanosecond=nanosecond)
+def ts_value(context, second, nanosecond):
+    return context.new(TIMESTAMP, second=second, nanosecond=nanosecond)
 
 
-def ts_min(c):
-    return ts_value(c, c.k64(UNIX_EPOCH_SECONDS_MIN), c.k32(0))
+def ts_min(context):
+    return ts_value(context, context.constant_i64(UNIX_EPOCH_SECONDS_MIN), context.constant_i32(0))
 
 
-def ts_max(c):
-    return ts_value(c, c.k64(UNIX_EPOCH_SECONDS_MAX), c.k32(NANOS_PER_SEC - 1))
-
-
-def as_duration(c, t):
-    """The timestamp `t()` (a thunk) as a signed duration (`Timestamp::as_duration`)."""
-    return d.sd_value(c, c.get(t(), "second"), c.get(t(), "nanosecond"))
-
-
-def _ts(c, name="timestamp"):
-    return lambda: c.p(name)
-
-
-def _dur(c):
-    return lambda: c.p("duration")
-
-
-def ts_parts(c, s, n, out_of_range):
-    """Statements validating the locals `s` (i64 seconds) and `n` (i32 nanoseconds, `|n| < 10^9`) as a timestamp
-    (jiff-core `Timestamp::new` after its nanosecond check): `out_of_range()` leaves when they lie outside the
-    timestamp bounds; then they're given one sign."""
-    sv, nv = (lambda: c.v(s)), (lambda: c.v(n))
-    return c.seq(
-        c.if_(c.not_(c.in_bounds(sv, "unix_epoch_seconds")), out_of_range()),
-        c.if_(c.and_(c.eq(sv(), c.k64(UNIX_EPOCH_SECONDS_MIN)), c.lt(nv(), c.k32(0))), out_of_range()),
-        d.balance(c, s, n),
+def ts_max(context):
+    return ts_value(
+        context, context.constant_i64(UNIX_EPOCH_SECONDS_MAX), context.constant_i32(NANOSECONDS_PER_SECOND - 1)
     )
 
 
-def _fail_seconds(c):
-    return c.fail_bounds("unix_epoch_seconds")
+def as_duration(context, timestamp):
+    """The timestamp `t()` (a thunk) as a signed duration (`Timestamp::as_duration`)."""
+    return duration.signed_duration_value(
+        context, context.get(timestamp(), "second"), context.get(timestamp(), "nanosecond")
+    )
+
+
+def _timestamp_parameter(context, name="timestamp"):
+    return lambda: context.parameter(name)
+
+
+def _duration_parameter(context):
+    return lambda: context.parameter("duration")
+
+
+def ts_parts(context, second_local, nanosecond_local, out_of_range):
+    """Statements validating the locals `s` (i64 seconds) and `n` (i32 nanoseconds, `|n| < 10^9`) as a timestamp
+    (jiff-core `Timestamp::new` after its nanosecond check): `out_of_range()` leaves when they lie outside the
+    timestamp bounds; then they're given one sign."""
+    second, nanosecond = (lambda: context.use(second_local)), (lambda: context.use(nanosecond_local))
+    return context.sequence(
+        context.if_(context.not_(context.in_bounds(second, "unix_epoch_seconds")), out_of_range()),
+        context.if_(
+            context.and_(
+                context.equal(second(), context.constant_i64(UNIX_EPOCH_SECONDS_MIN)),
+                context.less(nanosecond(), context.constant_i32(0)),
+            ),
+            out_of_range(),
+        ),
+        duration.balance(context, second_local, nanosecond_local),
+    )
+
+
+def _fail_seconds(context):
+    return context.fail_bounds("unix_epoch_seconds")
 
 
 # --- civil-day seconds (jiff-core civil/time.rs) ---
 
 
-@fn("ts_time_from_second", [("second", "i32")], TIME)
-def ts_time_from_second(c):
+@function("ts_time_from_second", [("second", "i32")], TIME)
+def ts_time_from_second(context):
     """`TimeSecond::to_time`: the time `second` seconds (in a civil day) after midnight."""
-    s = lambda: c.p("second")  # noqa: E731
-    m = c.rem(s(), c.k32(3600))
-    return c.ret(
-        c.new(
+
+    def second():
+        return context.parameter("second")
+
+    within_hour = context.remainder(second(), context.constant_i32(3600))
+    return context.return_(
+        context.new(
             TIME,
-            hour=c.wrap(c.div(s(), c.k32(3600)), "i8"),
-            minute=c.wrap(c.div(m, c.k32(60)), "i8"),
-            second=c.wrap(c.rem(s(), c.k32(60)), "i8"),
-            subsec_nanosecond=c.k32(0),
+            hour=context.wrap(context.divide(second(), context.constant_i32(3600)), "i8"),
+            minute=context.wrap(context.divide(within_hour, context.constant_i32(60)), "i8"),
+            second=context.wrap(context.remainder(second(), context.constant_i32(60)), "i8"),
+            subsec_nanosecond=context.constant_i32(0),
         )
     )
 
 
-@fn("ts_time_to_second", [("time", TIME)], "i32")
-def ts_time_to_second(c):
+@function("ts_time_to_second", [("time", TIME)], "i32")
+def ts_time_to_second(context):
     """`Time::to_second`: the seconds from midnight to the time (its subsecond part dropped)."""
-    t = lambda f: c.wrap(c.get(c.p("time"), f), "i32")  # noqa: E731
-    hours = c.mul(t("hour"), c.k32(3600))
-    return c.ret(c.add(c.add(hours, c.mul(t("minute"), c.k32(60))), t("second")))
+
+    def time_field(field):
+        return context.wrap(context.get(context.parameter("time"), field), "i32")
+
+    hours = context.multiply(time_field("hour"), context.constant_i32(3600))
+    return context.return_(
+        context.add(
+            context.add(hours, context.multiply(time_field("minute"), context.constant_i32(60))), time_field("second")
+        )
+    )
 
 
 # --- offsets and datetimes (jiff-core tz/offset.rs) ---
 
 
-@fn(
+@function(
     "offset_to_datetime",
-    [("offset", OFFSET), ("timestamp", TS)],
+    [("offset", OFFSET), ("timestamp", TIMESTAMP)],
     DATETIME,
     calls=["date_from_unix_epoch_day", "ts_time_from_second"],
 )
-def offset_to_datetime(c):
-    t = _ts(c)
-    day, sec, nano = (lambda: c.v("day")), (lambda: c.v("sec")), (lambda: c.v("nano"))
-    shifted = c.add(c.add(c.get(t(), "second"), c.wrap(c.get(c.p("offset"), "seconds"), "i64")), c.k64(SEC_SHIFT))
-    hms = lambda f: c.get(c.v("hms"), f)  # noqa: E731
-    return c.seq(
-        c.let("pos", shifted),
-        c.let("day", c.wrap(c.div(c.v("pos"), c.k64(SECS_PER_CIVIL_DAY)), "i32")),
-        c.let("sec", c.wrap(c.rem(c.v("pos"), c.k64(SECS_PER_CIVIL_DAY)), "i32")),
-        c.let("nano", c.get(t(), "nanosecond")),
-        c.if_(
-            c.lt(nano(), c.k32(0)),
-            c.seq(
-                c.if_(
-                    c.gt(sec(), c.k32(0)),
-                    c.set(sec(), c.sub(sec(), c.k32(1))),
-                    c.seq(
-                        c.set(day(), c.sub(day(), c.k32(1))),
-                        c.set(sec(), c.add(sec(), c.k32(SECS_PER_CIVIL_DAY - 1))),
+def offset_to_datetime(context):
+    timestamp = _timestamp_parameter(context)
+    day, second, nanosecond = (lambda: context.use("day")), (lambda: context.use("sec")), (lambda: context.use("nano"))
+    shifted = context.add(
+        context.add(
+            context.get(timestamp(), "second"), context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")
+        ),
+        context.constant_i64(SECOND_SHIFT),
+    )
+
+    def clock_field(field):
+        return context.get(context.use("hms"), field)
+
+    return context.sequence(
+        context.let("pos", shifted),
+        context.let(
+            "day", context.wrap(context.divide(context.use("pos"), context.constant_i64(SECONDS_PER_CIVIL_DAY)), "i32")
+        ),
+        context.let(
+            "sec",
+            context.wrap(context.remainder(context.use("pos"), context.constant_i64(SECONDS_PER_CIVIL_DAY)), "i32"),
+        ),
+        context.let("nano", context.get(timestamp(), "nanosecond")),
+        context.if_(
+            context.less(nanosecond(), context.constant_i32(0)),
+            context.sequence(
+                context.if_(
+                    context.greater(second(), context.constant_i32(0)),
+                    context.set(second(), context.subtract(second(), context.constant_i32(1))),
+                    context.sequence(
+                        context.set(day(), context.subtract(day(), context.constant_i32(1))),
+                        context.set(second(), context.add(second(), context.constant_i32(SECONDS_PER_CIVIL_DAY - 1))),
                     ),
                 ),
-                c.set(nano(), c.add(nano(), c.k32(NANOS_PER_SEC))),
+                context.set(nanosecond(), context.add(nanosecond(), context.constant_i32(NANOSECONDS_PER_SECOND))),
             ),
         ),
-        c.set(day(), c.sub(day(), c.k32(DAY_SHIFT))),
-        c.let("hms", c.call("ts_time_from_second", sec())),
-        c.ret(
-            c.new(
+        context.set(day(), context.subtract(day(), context.constant_i32(DAY_SHIFT))),
+        context.let("hms", context.call("ts_time_from_second", second())),
+        context.return_(
+            context.new(
                 DATETIME,
-                date=c.call("date_from_unix_epoch_day", day()),
-                time=c.new(
-                    TIME, hour=hms("hour"), minute=hms("minute"), second=hms("second"), subsec_nanosecond=nano()
+                date=context.call("date_from_unix_epoch_day", day()),
+                time=context.new(
+                    TIME,
+                    hour=clock_field("hour"),
+                    minute=clock_field("minute"),
+                    second=clock_field("second"),
+                    subsec_nanosecond=nanosecond(),
                 ),
             )
         ),
     )
 
 
-@fn(
+@function(
     "offset_to_timestamp",
     [("offset", OFFSET), ("datetime", DATETIME)],
-    TS,
+    TIMESTAMP,
     fallible=True,
     calls=["date_to_unix_epoch_day", "ts_time_to_second"],
 )
-def offset_to_timestamp(c):
-    dt = lambda *f: c.get(c.p("datetime"), *f)  # noqa: E731
-    sec, nano = (lambda: c.v("sec")), (lambda: c.v("nano"))
-    days = c.mul(c.wrap(c.call("date_to_unix_epoch_day", dt("date")), "i64"), c.k64(SECS_PER_CIVIL_DAY))
-    return c.seq(
-        c.let("sec", c.add(days, c.wrap(c.call("ts_time_to_second", dt("time")), "i64"))),
-        c.let("nano", dt("time", "subsec_nanosecond")),
-        c.set(sec(), c.sub(sec(), c.wrap(c.get(c.p("offset"), "seconds"), "i64"))),
-        c.if_(
-            c.and_(c.lt(sec(), c.k64(0)), c.ne(nano(), c.k32(0))),
-            c.seq(c.set(sec(), c.add(sec(), c.k64(1))), c.set(nano(), c.sub(nano(), c.k32(NANOS_PER_SEC)))),
+def offset_to_timestamp(context):
+    def datetime_field(*fields):
+        return context.get(context.parameter("datetime"), *fields)
+
+    second, nanosecond = (lambda: context.use("sec")), (lambda: context.use("nano"))
+    days = context.multiply(
+        context.wrap(context.call("date_to_unix_epoch_day", datetime_field("date")), "i64"),
+        context.constant_i64(SECONDS_PER_CIVIL_DAY),
+    )
+    return context.sequence(
+        context.let(
+            "sec", context.add(days, context.wrap(context.call("ts_time_to_second", datetime_field("time")), "i64"))
         ),
-        c.if_(
-            c.not_(c.in_bounds(sec, "unix_epoch_seconds")),
-            c.fail("offset_convert_datetime_to_timestamp", c.p("offset")),
+        context.let("nano", datetime_field("time", "subsec_nanosecond")),
+        context.set(
+            second(),
+            context.subtract(second(), context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")),
         ),
-        c.ret(ts_value(c, sec(), nano())),
+        context.if_(
+            context.and_(
+                context.less(second(), context.constant_i64(0)),
+                context.not_equal(nanosecond(), context.constant_i32(0)),
+            ),
+            context.sequence(
+                context.set(second(), context.add(second(), context.constant_i64(1))),
+                context.set(nanosecond(), context.subtract(nanosecond(), context.constant_i32(NANOSECONDS_PER_SECOND))),
+            ),
+        ),
+        context.if_(
+            context.not_(context.in_bounds(second, "unix_epoch_seconds")),
+            context.fail("offset_convert_datetime_to_timestamp", context.parameter("offset")),
+        ),
+        context.return_(ts_value(context, second(), nanosecond())),
     )
 
 
-@fn("timestamp_to_datetime", [("timestamp", TS), ("offset", OFFSET)], DATETIME, calls=["offset_to_datetime"])
-def timestamp_to_datetime(c):
+@function(
+    "timestamp_to_datetime", [("timestamp", TIMESTAMP), ("offset", OFFSET)], DATETIME, calls=["offset_to_datetime"]
+)
+def timestamp_to_datetime(context):
     """jiff-core's `Timestamp::to_datetime` (jiff reaches it through `Offset::to_datetime`)."""
-    return c.ret(c.call("offset_to_datetime", c.p("offset"), c.p("timestamp")))
+    return context.return_(
+        context.call("offset_to_datetime", context.parameter("offset"), context.parameter("timestamp"))
+    )
 
 
 # --- construction ---
 
 
-@fn("timestamp_new", [("second", "i64"), ("nanosecond", "i32")], TS, fallible=True)
-def timestamp_new(c):
-    return c.seq(
-        c.let("s", c.p("second")),
-        c.check("s", "unix_epoch_seconds"),
-        c.let("n64", c.wrap(c.p("nanosecond"), "i64")),
-        c.check("n64", "signed_subsec_nanosecond"),
-        c.let("n", c.p("nanosecond")),
-        ts_parts(c, "s", "n", lambda: _fail_seconds(c)),
-        c.ret(ts_value(c, c.v("s"), c.v("n"))),
+@function("timestamp_new", [("second", "i64"), ("nanosecond", "i32")], TIMESTAMP, fallible=True)
+def timestamp_new(context):
+    return context.sequence(
+        context.let("s", context.parameter("second")),
+        context.check("s", "unix_epoch_seconds"),
+        context.let("n64", context.wrap(context.parameter("nanosecond"), "i64")),
+        context.check("n64", "signed_subsec_nanosecond"),
+        context.let("n", context.parameter("nanosecond")),
+        ts_parts(context, "s", "n", lambda: _fail_seconds(context)),
+        context.return_(ts_value(context, context.use("s"), context.use("n"))),
     )
 
 
-@fn("timestamp_unix_epoch", [], TS)
-def timestamp_unix_epoch(c):
-    return c.ret(ts_value(c, c.k64(0), c.k32(0)))
+@function("timestamp_unix_epoch", [], TIMESTAMP)
+def timestamp_unix_epoch(context):
+    return context.return_(ts_value(context, context.constant_i64(0), context.constant_i32(0)))
 
 
-@fn("timestamp_min", [], TS)
-def timestamp_min(c):
-    return c.ret(ts_min(c))
+@function("timestamp_min", [], TIMESTAMP)
+def timestamp_min(context):
+    return context.return_(ts_min(context))
 
 
-@fn("timestamp_max", [], TS)
-def timestamp_max(c):
-    return c.ret(ts_max(c))
+@function("timestamp_max", [], TIMESTAMP)
+def timestamp_max(context):
+    return context.return_(ts_max(context))
 
 
-@fn("timestamp_from_second", [("second", "i64")], TS, fallible=True)
-def timestamp_from_second(c):
-    return c.seq(c.let("s", c.p("second")), c.check("s", "unix_epoch_seconds"), c.ret(ts_value(c, c.v("s"), c.k32(0))))
+@function("timestamp_from_second", [("second", "i64")], TIMESTAMP, fallible=True)
+def timestamp_from_second(context):
+    return context.sequence(
+        context.let("s", context.parameter("second")),
+        context.check("s", "unix_epoch_seconds"),
+        context.return_(ts_value(context, context.use("s"), context.constant_i32(0))),
+    )
 
 
-def _from_units(c, name, bound, per_sec):
+def _from_units(context, name, bound, per_second):
     """`Timestamp::from_<unit>` for the i64 parameter `name` (checked against `bound`) of `per_sec` to the second."""
-    x = lambda: c.v("x")  # noqa: E731
-    nanos = c.mul(c.wrap(c.rem(x(), c.k64(per_sec)), "i32"), c.k32(NANOS_PER_SEC // per_sec))
-    return c.seq(c.let("x", c.p(name)), c.check("x", bound), c.ret(ts_value(c, c.div(x(), c.k64(per_sec)), nanos)))
+
+    def value():
+        return context.use("x")
+
+    nanos = context.multiply(
+        context.wrap(context.remainder(value(), context.constant_i64(per_second)), "i32"),
+        context.constant_i32(NANOSECONDS_PER_SECOND // per_second),
+    )
+    return context.sequence(
+        context.let("x", context.parameter(name)),
+        context.check("x", bound),
+        context.return_(ts_value(context, context.divide(value(), context.constant_i64(per_second)), nanos)),
+    )
 
 
-@fn("timestamp_from_millisecond", [("millisecond", "i64")], TS, fallible=True)
-def timestamp_from_millisecond(c):
-    return _from_units(c, "millisecond", "unix_epoch_milliseconds", 1000)
+@function("timestamp_from_millisecond", [("millisecond", "i64")], TIMESTAMP, fallible=True)
+def timestamp_from_millisecond(context):
+    return _from_units(context, "millisecond", "unix_epoch_milliseconds", 1000)
 
 
-@fn("timestamp_from_microsecond", [("microsecond", "i64")], TS, fallible=True)
-def timestamp_from_microsecond(c):
-    return _from_units(c, "microsecond", "unix_epoch_microseconds", 1_000_000)
+@function("timestamp_from_microsecond", [("microsecond", "i64")], TIMESTAMP, fallible=True)
+def timestamp_from_microsecond(context):
+    return _from_units(context, "microsecond", "unix_epoch_microseconds", 1_000_000)
 
 
-@fn("timestamp_from_nanosecond", [("nanosecond", "i128")], TS, fallible=True, calls=d.I128_SPLIT)
-def timestamp_from_nanosecond(c):
-    def done(secs, rem):
-        return c.seq(
-            c.let("s", secs),
-            c.check("s", "unix_epoch_seconds"),
-            c.let("n", c.wrap(rem, "i32")),
-            c.if_(c.and_(c.eq(c.v("s"), c.k64(UNIX_EPOCH_SECONDS_MIN)), c.lt(c.v("n"), c.k32(0))), _fail_seconds(c)),
-            c.ret(ts_value(c, c.v("s"), c.v("n"))),
+@function("timestamp_from_nanosecond", [("nanosecond", "i128")], TIMESTAMP, fallible=True, calls=duration.I128_SPLIT)
+def timestamp_from_nanosecond(context):
+    def done(seconds, remainder):
+        return context.sequence(
+            context.let("s", seconds),
+            context.check("s", "unix_epoch_seconds"),
+            context.let("n", context.wrap(remainder, "i32")),
+            context.if_(
+                context.and_(
+                    context.equal(context.use("s"), context.constant_i64(UNIX_EPOCH_SECONDS_MIN)),
+                    context.less(context.use("n"), context.constant_i32(0)),
+                ),
+                _fail_seconds(context),
+            ),
+            context.return_(ts_value(context, context.use("s"), context.use("n"))),
         )
 
-    return d.i128_split(c, "nanosecond", NANOS_PER_SEC, lambda: c.fail("unix_epoch_nanoseconds"), done)
+    return duration.i128_split(
+        context, "nanosecond", NANOSECONDS_PER_SECOND, lambda: context.fail("unix_epoch_nanoseconds"), done
+    )
 
 
-@fn("timestamp_from_duration", [("duration", d.SD)], TS, fallible=True, calls=["timestamp_new"])
-def timestamp_from_duration(c):
-    return c.ret(c.call("timestamp_new", c.get(c.p("duration"), "secs"), c.get(c.p("duration"), "nanos")))
+@function(
+    "timestamp_from_duration",
+    [("duration", duration.SIGNED_DURATION)],
+    TIMESTAMP,
+    fallible=True,
+    calls=["timestamp_new"],
+)
+def timestamp_from_duration(context):
+    return context.return_(
+        context.call(
+            "timestamp_new",
+            context.get(context.parameter("duration"), "secs"),
+            context.get(context.parameter("duration"), "nanos"),
+        )
+    )
 
 
 # --- accessors ---
 
 
-@fn("timestamp_as_second", [("timestamp", TS)], "i64")
-def timestamp_as_second(c):
-    return c.ret(c.get(c.p("timestamp"), "second"))
+@function("timestamp_as_second", [("timestamp", TIMESTAMP)], "i64")
+def timestamp_as_second(context):
+    return context.return_(context.get(context.parameter("timestamp"), "second"))
 
 
-def _as_units(c, per_sec):
-    t = _ts(c)
-    sub = d.subsec_units(c, c.get(t(), "nanosecond"), per_sec)
-    return c.ret(c.add(c.mul(c.get(t(), "second"), c.k64(per_sec)), sub))
+def _as_units(context, per_second):
+    timestamp = _timestamp_parameter(context)
+    subsecond = duration.subsec_units(context, context.get(timestamp(), "nanosecond"), per_second)
+    return context.return_(
+        context.add(context.multiply(context.get(timestamp(), "second"), context.constant_i64(per_second)), subsecond)
+    )
 
 
-@fn("timestamp_as_millisecond", [("timestamp", TS)], "i64")
-def timestamp_as_millisecond(c):
-    return _as_units(c, 1000)
+@function("timestamp_as_millisecond", [("timestamp", TIMESTAMP)], "i64")
+def timestamp_as_millisecond(context):
+    return _as_units(context, 1000)
 
 
-@fn("timestamp_as_microsecond", [("timestamp", TS)], "i64")
-def timestamp_as_microsecond(c):
-    return _as_units(c, 1_000_000)
+@function("timestamp_as_microsecond", [("timestamp", TIMESTAMP)], "i64")
+def timestamp_as_microsecond(context):
+    return _as_units(context, 1_000_000)
 
 
-@fn("timestamp_as_nanosecond", [("timestamp", TS)], "i128", calls=d.I128_TOTALS)
-def timestamp_as_nanosecond(c):
-    t = _ts(c)
-    sub = lambda: c.wrap(c.get(t(), "nanosecond"), "i64")  # noqa: E731
-    return c.ret(d.i128_total(c, lambda: c.get(t(), "second"), sub, NANOS_PER_SEC))
+@function("timestamp_as_nanosecond", [("timestamp", TIMESTAMP)], "i128", calls=duration.I128_TOTALS)
+def timestamp_as_nanosecond(context):
+    timestamp = _timestamp_parameter(context)
+
+    def subsecond():
+        return context.wrap(context.get(timestamp(), "nanosecond"), "i64")
+
+    return context.return_(
+        duration.i128_total(context, lambda: context.get(timestamp(), "second"), subsecond, NANOSECONDS_PER_SECOND)
+    )
 
 
-@fn("timestamp_subsec_nanosecond", [("timestamp", TS)], "i32")
-def timestamp_subsec_nanosecond(c):
-    return c.ret(c.get(c.p("timestamp"), "nanosecond"))
+@function("timestamp_subsec_nanosecond", [("timestamp", TIMESTAMP)], "i32")
+def timestamp_subsec_nanosecond(context):
+    return context.return_(context.get(context.parameter("timestamp"), "nanosecond"))
 
 
-@fn("timestamp_subsec_microsecond", [("timestamp", TS)], "i32")
-def timestamp_subsec_microsecond(c):
-    return c.ret(c.div(c.get(c.p("timestamp"), "nanosecond"), c.k32(1000)))
+@function("timestamp_subsec_microsecond", [("timestamp", TIMESTAMP)], "i32")
+def timestamp_subsec_microsecond(context):
+    return context.return_(
+        context.divide(context.get(context.parameter("timestamp"), "nanosecond"), context.constant_i32(1000))
+    )
 
 
-@fn("timestamp_subsec_millisecond", [("timestamp", TS)], "i32")
-def timestamp_subsec_millisecond(c):
-    return c.ret(c.div(c.get(c.p("timestamp"), "nanosecond"), c.k32(1_000_000)))
+@function("timestamp_subsec_millisecond", [("timestamp", TIMESTAMP)], "i32")
+def timestamp_subsec_millisecond(context):
+    return context.return_(
+        context.divide(context.get(context.parameter("timestamp"), "nanosecond"), context.constant_i32(1_000_000))
+    )
 
 
-@fn("timestamp_as_duration", [("timestamp", TS)], d.SD)
-def timestamp_as_duration(c):
-    return c.ret(as_duration(c, _ts(c)))
+@function("timestamp_as_duration", [("timestamp", TIMESTAMP)], duration.SIGNED_DURATION)
+def timestamp_as_duration(context):
+    return context.return_(as_duration(context, _timestamp_parameter(context)))
 
 
-@fn("timestamp_signum", [("timestamp", TS)], "i8")
-def timestamp_signum(c):
-    return c.ret(d.signum_of(c, lambda: as_duration(c, _ts(c))))
+@function("timestamp_signum", [("timestamp", TIMESTAMP)], "i8")
+def timestamp_signum(context):
+    return context.return_(duration.signum_of(context, lambda: as_duration(context, _timestamp_parameter(context))))
 
 
-@fn("timestamp_is_zero", [("timestamp", TS)], "bool")
-def timestamp_is_zero(c):
-    t = _ts(c)
-    return c.ret(c.and_(c.eq(c.get(t(), "second"), c.k64(0)), c.eq(c.get(t(), "nanosecond"), c.k32(0))))
+@function("timestamp_is_zero", [("timestamp", TIMESTAMP)], "bool")
+def timestamp_is_zero(context):
+    timestamp = _timestamp_parameter(context)
+    return context.return_(
+        context.and_(
+            context.equal(context.get(timestamp(), "second"), context.constant_i64(0)),
+            context.equal(context.get(timestamp(), "nanosecond"), context.constant_i32(0)),
+        )
+    )
 
 
 # --- arithmetic ---
 
 
-def _add(c, b, overflow, out_of_range):
+def _add(context, addend, overflow, out_of_range):
     """Statements adding the signed duration `b()` to the parameter `timestamp` (jiff's `checked_add_duration`):
     `overflow()` when the signed duration sum overflows, `out_of_range()` when the sum isn't a timestamp, else the
     sum is returned."""
-    done = lambda: c.seq(  # noqa: E731
-        ts_parts(c, "__ss", "__sn", out_of_range), c.ret(ts_value(c, c.v("__ss"), c.v("__sn")))
+
+    def done():
+        return context.sequence(
+            ts_parts(context, "__ss", "__sn", out_of_range),
+            context.return_(ts_value(context, context.use("__ss"), context.use("__sn"))),
+        )
+
+    return duration.signed_duration_add(
+        context, lambda: as_duration(context, _timestamp_parameter(context)), addend, overflow, done
     )
-    return d.sd_add(c, lambda: as_duration(c, _ts(c)), b, overflow, done)
 
 
-def _min_secs(c):
-    return d.secs_is_min(c, _dur(c))
+def _min_secs(context):
+    return duration.seconds_is_min(context, _duration_parameter(context))
 
 
-@fn("timestamp_checked_add", [("timestamp", TS), ("duration", d.SD)], TS, fallible=True)
-def timestamp_checked_add(c):
-    return _add(c, _dur(c), lambda: c.fail("timestamp_overflow_add_duration"), lambda: _fail_seconds(c))
+@function(
+    "timestamp_checked_add",
+    [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)],
+    TIMESTAMP,
+    fallible=True,
+)
+def timestamp_checked_add(context):
+    return _add(
+        context,
+        _duration_parameter(context),
+        lambda: context.fail("timestamp_overflow_add_duration"),
+        lambda: _fail_seconds(context),
+    )
 
 
-@fn("timestamp_checked_sub", [("timestamp", TS), ("duration", d.SD)], TS, fallible=True)
-def timestamp_checked_sub(c):
+@function(
+    "timestamp_checked_sub",
+    [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)],
+    TIMESTAMP,
+    fallible=True,
+)
+def timestamp_checked_sub(context):
     """jiff negates `SignedDuration::MIN` into an unsigned duration, which it can't add."""
-    neg = lambda: d.sd_neg(c, _dur(c))  # noqa: E731
-    return c.seq(
-        c.if_(_min_secs(c), c.fail("duration_range_unsigned")),
-        _add(c, neg, lambda: c.fail("timestamp_overflow_add_duration"), lambda: _fail_seconds(c)),
+
+    def neg():
+        return duration.signed_duration_negate(context, _duration_parameter(context))
+
+    return context.sequence(
+        context.if_(_min_secs(context), context.fail("duration_range_unsigned")),
+        _add(context, neg, lambda: context.fail("timestamp_overflow_add_duration"), lambda: _fail_seconds(context)),
     )
 
 
-def _saturated(c, negative):
+def _saturated(context, negative):
     """Returns `Timestamp::MIN` when `negative()` (a bool thunk), else `Timestamp::MAX`."""
-    return lambda: c.ret(c.if_(negative(), ts_min(c), ts_max(c)))
+    return lambda: context.return_(context.if_(negative(), ts_min(context), ts_max(context)))
 
 
-@fn("timestamp_saturating_add", [("timestamp", TS), ("duration", d.SD)], TS)
-def timestamp_saturating_add(c):
-    saturate = _saturated(c, lambda: d.is_negative(c, _dur(c)))
-    return _add(c, _dur(c), saturate, saturate)
+@function("timestamp_saturating_add", [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)], TIMESTAMP)
+def timestamp_saturating_add(context):
+    saturate = _saturated(context, lambda: duration.is_negative(context, _duration_parameter(context)))
+    return _add(context, _duration_parameter(context), saturate, saturate)
 
 
-@fn("timestamp_saturating_sub", [("timestamp", TS), ("duration", d.SD)], TS)
-def timestamp_saturating_sub(c):
+@function("timestamp_saturating_sub", [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)], TIMESTAMP)
+def timestamp_saturating_sub(context):
     """jiff negates `SignedDuration::MIN` into an unsigned duration, whose addition fails and saturates to `MAX`."""
-    saturate = _saturated(c, lambda: d.is_positive(c, _dur(c)))
-    return c.seq(c.if_(_min_secs(c), saturate()), _add(c, lambda: d.sd_neg(c, _dur(c)), saturate, saturate))
+    saturate = _saturated(context, lambda: duration.is_positive(context, _duration_parameter(context)))
+    return context.sequence(
+        context.if_(_min_secs(context), saturate()),
+        _add(
+            context, lambda: duration.signed_duration_negate(context, _duration_parameter(context)), saturate, saturate
+        ),
+    )
 
 
-def _between(c, a, b):
+def _between(context, start, end):
     """The signed duration from the timestamp parameter `a` to `b` (`SignedDuration::timestamp_until`: never
     overflows)."""
-    ta, tb = _ts(c, a), _ts(c, b)
-    neg_a = lambda: d.sd_value(c, c.neg(c.get(ta(), "second")), c.neg(c.get(ta(), "nanosecond")))  # noqa: E731
-    return d.sd_add(c, lambda: as_duration(c, tb), neg_a, None, lambda: c.ret(d.sd_sum(c)))
+    start_timestamp, end_timestamp = _timestamp_parameter(context, start), _timestamp_parameter(context, end)
+
+    def negated_start():
+        return duration.signed_duration_value(
+            context,
+            context.negate(context.get(start_timestamp(), "second")),
+            context.negate(context.get(start_timestamp(), "nanosecond")),
+        )
+
+    return duration.signed_duration_add(
+        context,
+        lambda: as_duration(context, end_timestamp),
+        negated_start,
+        None,
+        lambda: context.return_(duration.signed_duration_sum(context)),
+    )
 
 
-@fn("timestamp_duration_until", [("timestamp", TS), ("other", TS)], d.SD)
-def timestamp_duration_until(c):
-    return _between(c, "timestamp", "other")
+@function("timestamp_duration_until", [("timestamp", TIMESTAMP), ("other", TIMESTAMP)], duration.SIGNED_DURATION)
+def timestamp_duration_until(context):
+    return _between(context, "timestamp", "other")
 
 
-@fn("timestamp_duration_since", [("timestamp", TS), ("other", TS)], d.SD)
-def timestamp_duration_since(c):
-    return _between(c, "other", "timestamp")
+@function("timestamp_duration_since", [("timestamp", TIMESTAMP), ("other", TIMESTAMP)], duration.SIGNED_DURATION)
+def timestamp_duration_since(context):
+    return _between(context, "other", "timestamp")
 
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
@@ -388,8 +537,8 @@ def timestamp_duration_since(c):
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function_name, *args):
+    CASES.append(Case(function_name, list(args)))
 
 
 def ts(second, nanosecond=0):
@@ -398,21 +547,21 @@ def ts(second, nanosecond=0):
     return {"second": second, "nanosecond": nanosecond}
 
 
-def time(h, m, s, ns=0):
-    return {"hour": h, "minute": m, "second": s, "subsec_nanosecond": ns}
+def time(hour, minute, second, nanosecond=0):
+    return {"hour": hour, "minute": minute, "second": second, "subsec_nanosecond": nanosecond}
 
 
-def datetime(y, mo, dd, h, mi, s, ns=0):
-    return {"date": {"year": y, "month": mo, "day": dd}, "time": time(h, mi, s, ns)}
+def datetime(year, month, day, hour, minute, second, nanosecond=0):
+    return {"date": {"year": year, "month": month, "day": day}, "time": time(hour, minute, second, nanosecond)}
 
 
-SMIN, SMAX = UNIX_EPOCH_SECONDS_MIN, UNIX_EPOCH_SECONDS_MAX
-TS_MIN, TS_MAX = ts(SMIN), ts(SMAX, NANOS_PER_SEC - 1)
+SECONDS_MIN, SECONDS_MAX = UNIX_EPOCH_SECONDS_MIN, UNIX_EPOCH_SECONDS_MAX
+TS_MIN, TS_MAX = ts(SECONDS_MIN), ts(SECONDS_MAX, NANOSECONDS_PER_SECOND - 1)
 
-for s in [0, 59, 3661, 86399]:
-    case("ts_time_from_second", s)
-for t in [time(0, 0, 1, 5), time(23, 59, 59, 999_999_999)]:
-    case("ts_time_to_second", t)
+for second in [0, 59, 3661, 86399]:
+    case("ts_time_from_second", second)
+for case_timestamp in [time(0, 0, 1, 5), time(23, 59, 59, 999_999_999)]:
+    case("ts_time_to_second", case_timestamp)
 
 for args in [
     (0, -123_000_000),
@@ -421,25 +570,28 @@ for args in [
     (-1, -123_000_000),
     (0, 1_000_000_000),
     (-1, -(2**31)),
-    (SMIN, 0),
-    (SMIN, -1),
-    (SMIN, 1),
-    (SMIN - 1, 1),
-    (SMAX, 999_999_999),
-    (SMAX + 1, -1),
+    (SECONDS_MIN, 0),
+    (SECONDS_MIN, -1),
+    (SECONDS_MIN, 1),
+    (SECONDS_MIN - 1, 1),
+    (SECONDS_MAX, 999_999_999),
+    (SECONDS_MAX + 1, -1),
     (I64_MIN, 0),
 ]:
     case("timestamp_new", *args)
 for name in ["timestamp_unix_epoch", "timestamp_min", "timestamp_max"]:
     case(name)
-for s in [-1, SMIN, SMAX + 1, I64_MIN]:
-    case("timestamp_from_second", s)
-for ms in [-1999, SMIN * 1000, SMAX * 1000 + 1, I64_MIN]:
-    case("timestamp_from_millisecond", ms)
-for us in [-1_999_999, SMAX * 10**6, SMIN * 10**6 - 1]:
-    case("timestamp_from_microsecond", us)
-TS_NANOS_MIN, TS_NANOS_MAX = SMIN * NANOS_PER_SEC, SMAX * NANOS_PER_SEC + NANOS_PER_SEC - 1
-for ns in [
+for second in [-1, SECONDS_MIN, SECONDS_MAX + 1, I64_MIN]:
+    case("timestamp_from_second", second)
+for millisecond in [-1999, SECONDS_MIN * 1000, SECONDS_MAX * 1000 + 1, I64_MIN]:
+    case("timestamp_from_millisecond", millisecond)
+for microsecond in [-1_999_999, SECONDS_MAX * 10**6, SECONDS_MIN * 10**6 - 1]:
+    case("timestamp_from_microsecond", microsecond)
+TS_NANOS_MIN, TS_NANOS_MAX = (
+    SECONDS_MIN * NANOSECONDS_PER_SECOND,
+    SECONDS_MAX * NANOSECONDS_PER_SECOND + NANOSECONDS_PER_SECOND - 1,
+)
+for nanosecond in [
     0,
     -1,
     1_700_000_000_123_456_789,
@@ -448,15 +600,19 @@ for ns in [
     TS_NANOS_MIN - 1,
     TS_NANOS_MAX,
     TS_NANOS_MAX + 1,
-    I64_MAX * NANOS_PER_SEC,
-    (I64_MAX + 1) * NANOS_PER_SEC,
-    I64_MIN * NANOS_PER_SEC - NANOS_PER_SEC,
+    I64_MAX * NANOSECONDS_PER_SECOND,
+    (I64_MAX + 1) * NANOSECONDS_PER_SECOND,
+    I64_MIN * NANOSECONDS_PER_SECOND - NANOSECONDS_PER_SECOND,
     2**127 - 1,
     -(2**127) + 1,
 ]:
-    case("timestamp_from_nanosecond", ns)
-for sdur in [d.sd(-5, -5), d.sd(SMIN, -1), d.SD_MAX]:
-    case("timestamp_from_duration", sdur)
+    case("timestamp_from_nanosecond", nanosecond)
+for signed_duration in [
+    duration.signed_duration_argument(-5, -5),
+    duration.signed_duration_argument(SECONDS_MIN, -1),
+    duration.SIGNED_DURATION_MAX,
+]:
+    case("timestamp_from_duration", signed_duration)
 
 UNARY = [
     "as_second",
@@ -475,48 +631,62 @@ for names, stamps in [
     (UNARY[4:7], [ts(1_700_000_000, 123_456_789), ts(-1, -1)]),
     (UNARY[7:10], [ts(0), ts(0, -1), TS_MAX]),
 ]:
-    for t in stamps:
+    for case_timestamp in stamps:
         for name in names:
-            case("timestamp_" + name, t)
+            case("timestamp_" + name, case_timestamp)
 
-ARITH = ["checked_add", "checked_sub", "saturating_add", "saturating_sub"]
-SDS = [d.sd(0, 1), d.sd(SMAX - SMIN, 999_999_999), d.sd(SMIN - SMAX, -999_999_999), d.SD_MAX, d.SD_MIN]
-for t, sds in [
-    (TS_MIN, SDS + [d.sd(0, -1)]),
-    (TS_MAX, SDS),
-    (ts(1, 1), [d.sd(-1, -500_000_000), d.sd(I64_MIN)]),
-    (ts(-1, -1), [d.sd(1, 999_999_999)]),
+ARITHMETIC = ["checked_add", "checked_sub", "saturating_add", "saturating_sub"]
+SIGNED_DURATIONS = [
+    duration.signed_duration_argument(0, 1),
+    duration.signed_duration_argument(SECONDS_MAX - SECONDS_MIN, 999_999_999),
+    duration.signed_duration_argument(SECONDS_MIN - SECONDS_MAX, -999_999_999),
+    duration.SIGNED_DURATION_MAX,
+    duration.SIGNED_DURATION_MIN,
+]
+for case_timestamp, signed_durations in [
+    (TS_MIN, SIGNED_DURATIONS + [duration.signed_duration_argument(0, -1)]),
+    (TS_MAX, SIGNED_DURATIONS),
+    (ts(1, 1), [duration.signed_duration_argument(-1, -500_000_000), duration.signed_duration_argument(I64_MIN)]),
+    (ts(-1, -1), [duration.signed_duration_argument(1, 999_999_999)]),
 ]:
-    for sdur in sds:
-        for name in ARITH:
-            case("timestamp_" + name, t, sdur)
-for a, b in [(TS_MIN, TS_MAX), (TS_MAX, TS_MIN), (ts(5, 1), ts(4, 2))]:
-    case("timestamp_duration_until", a, b)
-    case("timestamp_duration_since", a, b)
+    for signed_duration in signed_durations:
+        for name in ARITHMETIC:
+            case("timestamp_" + name, case_timestamp, signed_duration)
+for start, end in [(TS_MIN, TS_MAX), (TS_MAX, TS_MIN), (ts(5, 1), ts(4, 2))]:
+    case("timestamp_duration_until", start, end)
+    case("timestamp_duration_since", start, end)
 
-M = OFFSET_TOTAL_SECONDS_MAX
-OFFSETS = [{"seconds": x} for x in [0, -5400, M, -M]]
-for t in [ts(-1800), ts(-1799, -999_999_877), ts(86399, 999_999_999), ts(-86401, -1), ts(0, -1), TS_MIN, TS_MAX]:
-    for o in OFFSETS:
-        case("offset_to_datetime", o, t)
-for t, o in [(TS_MIN, {"seconds": -M}), (ts(1_700_000_000, 5), {"seconds": 19800})]:
-    case("timestamp_to_datetime", t, o)
+OFFSET_MAX = OFFSET_TOTAL_SECONDS_MAX
+OFFSETS = [{"seconds": seconds} for seconds in [0, -5400, OFFSET_MAX, -OFFSET_MAX]]
+for case_timestamp in [
+    ts(-1800),
+    ts(-1799, -999_999_877),
+    ts(86399, 999_999_999),
+    ts(-86401, -1),
+    ts(0, -1),
+    TS_MIN,
+    TS_MAX,
+]:
+    for case_offset in OFFSETS:
+        case("offset_to_datetime", case_offset, case_timestamp)
+for case_timestamp, case_offset in [(TS_MIN, {"seconds": -OFFSET_MAX}), (ts(1_700_000_000, 5), {"seconds": 19800})]:
+    case("timestamp_to_datetime", case_timestamp, case_offset)
 
-for dt in [
+for case_datetime in [
     datetime(1969, 12, 31, 23, 30, 0, 123),
     datetime(2024, 2, 29, 12, 34, 56, 789_000_000),
     datetime(-9999, 1, 1, 1, 0, 0),
     datetime(9999, 12, 31, 22, 0, 0),
     datetime(1, 1, 1, 0, 0, 0, 1),
 ]:
-    for o in OFFSETS:
-        case("offset_to_timestamp", o, dt)
+    for case_offset in OFFSETS:
+        case("offset_to_timestamp", case_offset, case_datetime)
 
 
 # --- the oracle (oracle.py) ---
 
-TST = "jiff::Timestamp"
-DT1 = (
+RUST_TIMESTAMP = "jiff::Timestamp"
+RUST_DATETIME_ARGUMENT_1 = (
     "jiff::civil::DateTime::new({a1[date][year]}, {a1[date][month]}, {a1[date][day]}, {a1[time][hour]}, "
     "{a1[time][minute]}, {a1[time][second]}, {a1[time][subsec_nanosecond]}).unwrap()"
 )
@@ -528,20 +698,20 @@ ORACLE = {
         ".unwrap().to_second().second()"
     ),
     "offset_to_datetime": "ts_dt({O0}.to_datetime({T1}))",
-    "offset_to_timestamp": "{O0}.to_timestamp(" + DT1 + ")",
+    "offset_to_timestamp": "{O0}.to_timestamp(" + RUST_DATETIME_ARGUMENT_1 + ")",
     "timestamp_to_datetime": (
         "ts_dt_core(jiff_core::Timestamp::new({a0[second]}, {a0[nanosecond]}).unwrap()"
         ".to_datetime(jiff_core::tz::Offset::from_seconds({a1[seconds]}).unwrap()))"
     ),
-    "timestamp_new": TST + "::new({a0}, {a1})",
-    "timestamp_unix_epoch": TST + "::UNIX_EPOCH",
-    "timestamp_min": TST + "::MIN",
-    "timestamp_max": TST + "::MAX",
-    "timestamp_from_duration": TST + "::from_duration({S0})",
-    "timestamp_from_nanosecond": TST + "::from_nanosecond({a0}i128)",
+    "timestamp_new": RUST_TIMESTAMP + "::new({a0}, {a1})",
+    "timestamp_unix_epoch": RUST_TIMESTAMP + "::UNIX_EPOCH",
+    "timestamp_min": RUST_TIMESTAMP + "::MIN",
+    "timestamp_max": RUST_TIMESTAMP + "::MAX",
+    "timestamp_from_duration": RUST_TIMESTAMP + "::from_duration({S0})",
+    "timestamp_from_nanosecond": RUST_TIMESTAMP + "::from_nanosecond({a0}i128)",
 }
 for _name in ["from_second", "from_millisecond", "from_microsecond"]:
-    ORACLE["timestamp_" + _name] = TST + "::" + _name + "({a0})"
+    ORACLE["timestamp_" + _name] = RUST_TIMESTAMP + "::" + _name + "({a0})"
 for _name in UNARY:
     ORACLE["timestamp_" + _name] = "{T0}." + _name + "()"
 for _name in ["checked_add", "checked_sub"]:
@@ -552,7 +722,7 @@ for _name in ["duration_until", "duration_since"]:
     ORACLE["timestamp_" + _name] = "{T0}." + _name + "({T1})"
 
 ORACLE_ARGS = {
-    TS: ("T", TST + "::new({second}, {nanosecond}).unwrap()"),
+    TIMESTAMP: ("T", RUST_TIMESTAMP + "::new({second}, {nanosecond}).unwrap()"),
 }
 
 ORACLE_ENUM_ARGS = {}

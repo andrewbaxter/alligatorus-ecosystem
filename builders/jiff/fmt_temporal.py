@@ -27,33 +27,37 @@ type are `<type>_get_<field>` (`pieces_get_offset`, `time_zone_annotation_get_ki
 fmt_temporal_parse.py's (`datetime_parser_parse_pieces`, `pieces_parse`)."""
 
 from .civil import DATE, DATETIME, ISO_WEEK_DATE, TIME, date, iso, jiff_date
-from .duration import SD, sd
-from .fmt_util import NONE, O_PRECISION, some
+from .duration import SIGNED_DURATION, signed_duration_argument
+from .fmt_util import NONE, OPTION_PRECISION, some
 from .offset import OFFSET
 from .span import SPAN, span
-from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn
+from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, function
 from .spec import option, struct
 from .text import SINK, TEXT, byte, done, push
-from .time import _jiff_time, dt
+from .time import _jiff_time, datetime_value
 from .time import time as civil_time
-from .timestamp import TS, ts
-from .tz import KINDS_CALLS, TIME_ZONE, TZ_REF, UNKNOWN, UTC, fixed, off, posix, tzif
+from .timestamp import TIMESTAMP, ts
+from .tz import KINDS_CALLS, TIME_ZONE, TZ_REF, UNKNOWN, UTC, fixed, offset_of, posix, tzif
 from .tzdb import BUNDLED, DATABASE
 from .tzdb import NONE as DB_NONE
-from .zoned import NY, ZONED_REF, zoned
+from .zoned import NEW_YORK, ZONED_REF, zoned
 
-PRINTER = struct("datetime_printer", ("lowercase", "bool"), ("separator", "i8"), ("precision", O_PRECISION))
+PRINTER = struct("datetime_printer", ("lowercase", "bool"), ("separator", "i8"), ("precision", OPTION_PRECISION))
 SPAN_PRINTER = struct("span_printer", ("lowercase", "bool"))
 
 NUMERIC_OFFSET = struct("pieces_numeric_offset", ("offset", OFFSET), ("is_negative", "bool"))
 PIECES_OFFSET = enum("pieces_offset", "zulu", ("numeric", NUMERIC_OFFSET))
 ANNOTATION_KIND = enum("time_zone_annotation_kind", ("named", TEXT), ("offset", OFFSET))
 ANNOTATION = struct("time_zone_annotation", ("kind", ANNOTATION_KIND), ("critical", "bool"))
-O_TIME, O_PIECES_OFFSET, O_ANNOTATION = option(TIME), option(PIECES_OFFSET), option(ANNOTATION)
+OPTION_TIME, OPTION_PIECES_OFFSET, OPTION_ANNOTATION = option(TIME), option(PIECES_OFFSET), option(ANNOTATION)
 PIECES = struct(
-    "pieces", ("date", DATE), ("time", O_TIME), ("offset", O_PIECES_OFFSET), ("time_zone_annotation", O_ANNOTATION)
+    "pieces",
+    ("date", DATE),
+    ("time", OPTION_TIME),
+    ("offset", OPTION_PIECES_OFFSET),
+    ("time_zone_annotation", OPTION_ANNOTATION),
 )
-O_OFFSET, O_TIME_ZONE = option(OFFSET), option(TIME_ZONE)
+OPTION_OFFSET, OPTION_TIME_ZONE = option(OFFSET), option(TIME_ZONE)
 
 # jiff's `separator` panics for a byte that isn't ASCII
 error("datetime_printer_separator_not_ascii")
@@ -62,235 +66,324 @@ error("datetime_printer_separator_not_ascii")
 error("datetime_printer_time_zone_unnamed")
 
 
-def _print(c, name, *args):
+def _print(context, name, *args):
     """The statement calling the printer `name` with `args` and the sink `w`."""
-    return c.seq(c.call(name, *args, c.p("w")), c.seq())
+    return context.sequence(context.call(name, *args, context.parameter("w")), context.sequence())
 
 
-def _int(c, n, width):
-    """The statement printing the int `n` zero-padded to `width` digits (`write_int_pad<width>`, `write_int`)."""
-    return _print(c, "text_print_int", c.wrap(n, "i64"), c.k8(width))
+def _int(context, value, width):
+    """The statement printing the int `value` zero-padded to `width` digits (`write_int_pad<width>`, `write_int`)."""
+    return _print(context, "text_print_int", context.wrap(value, "i64"), context.constant_i8(width))
 
 
-def _text(c, value):
-    return _print(c, "text_print", c.text_k(value))
+def _text(context, value):
+    return _print(context, "text_print", context.text_constant(value))
 
 
-def _lower(c, lowercase, ch):
+def _lower(context, lowercase, character):
     """The statement printing the ASCII letter `ch`, lowercased when `lowercase()` (a thunk) holds."""
-    return push(c, "w", c.if_(lowercase(), byte(c, ch.lower()), byte(c, ch)))
+    return push(context, "w", context.if_(lowercase(), byte(context, character.lower()), byte(context, character)))
 
 
-def _printer_lower(c):
-    return c.get(c.p("printer"), "lowercase")
+def _printer_lower(context):
+    return context.get(context.parameter("printer"), "lowercase")
 
 
-def _magnitude(c, x):
-    """`x()` (a thunk, an int of at most 32 bits) as a non-negative i64."""
-    return c.if_(c.lt(c.wrap(x(), "i64"), c.k64(0)), c.neg(c.wrap(x(), "i64")), c.wrap(x(), "i64"))
+def _magnitude(context, value):
+    """`value()` (a thunk, an int of at most 32 bits) as a non-negative i64."""
+    return context.if_(
+        context.less(context.wrap(value(), "i64"), context.constant_i64(0)),
+        context.negate(context.wrap(value(), "i64")),
+        context.wrap(value(), "i64"),
+    )
 
 
-def _year(c, year):
+def _year(context, year):
     """Statements printing a year as Temporal does: `-00` before a negative one, its magnitude in four digits."""
-    return [c.if_(c.lt(year(), c.k(0, "i16")), _text(c, "-00")), _int(c, _magnitude(c, year), 4)]
+    return [
+        context.if_(context.less(year(), context.constant(0, "i16")), _text(context, "-00")),
+        _int(context, _magnitude(context, year), 4),
+    ]
 
 
 # --- printers ---
 
 
-@fn("datetime_printer_new", [], PRINTER)
-def datetime_printer_new(c):
-    return c.ret(c.new(PRINTER, lowercase=c.k(False, "bool"), separator=c.k8(ord("T")), precision=c.none(O_PRECISION)))
+@function("datetime_printer_new", [], PRINTER)
+def datetime_printer_new(context):
+    return context.return_(
+        context.new(
+            PRINTER,
+            lowercase=context.constant(False, "bool"),
+            separator=context.constant_i8(ord("T")),
+            precision=context.none(OPTION_PRECISION),
+        )
+    )
 
 
-def _printer(c, **set_):
-    fields = {n: (lambda n=n: c.get(c.p("printer"), n)) for n in ["lowercase", "separator", "precision"]}
+def _printer(context, **set_):
+    fields = {
+        name: (lambda name=name: context.get(context.parameter("printer"), name))
+        for name in ["lowercase", "separator", "precision"]
+    }
     fields.update(set_)
-    return c.new(PRINTER, **{n: f() for n, f in fields.items()})
+    return context.new(PRINTER, **{name: field() for name, field in fields.items()})
 
 
-@fn("datetime_printer_lowercase", [("printer", PRINTER), ("yes", "bool")], PRINTER)
-def datetime_printer_lowercase(c):
-    return c.ret(_printer(c, lowercase=lambda: c.p("yes")))
+@function("datetime_printer_lowercase", [("printer", PRINTER), ("yes", "bool")], PRINTER)
+def datetime_printer_lowercase(context):
+    return context.return_(_printer(context, lowercase=lambda: context.parameter("yes")))
 
 
-@fn("datetime_printer_separator", [("printer", PRINTER), ("ascii_char", "i32")], PRINTER, fallible=True)
-def datetime_printer_separator(c):
-    ch = lambda: c.p("ascii_char")  # noqa: E731
-    return c.seq(
-        c.if_(c.or_(c.lt(ch(), c.k32(0)), c.gt(ch(), c.k32(127))), c.fail("datetime_printer_separator_not_ascii")),
-        c.ret(_printer(c, separator=lambda: c.wrap(ch(), "i8"))),
+@function("datetime_printer_separator", [("printer", PRINTER), ("ascii_char", "i32")], PRINTER, fallible=True)
+def datetime_printer_separator(context):
+    def ch():
+        return context.parameter("ascii_char")
+
+    return context.sequence(
+        context.if_(
+            context.or_(context.less(ch(), context.constant_i32(0)), context.greater(ch(), context.constant_i32(127))),
+            context.fail("datetime_printer_separator_not_ascii"),
+        ),
+        context.return_(_printer(context, separator=lambda: context.wrap(ch(), "i8"))),
     )
 
 
-@fn("datetime_printer_precision", [("printer", PRINTER), ("precision", O_PRECISION)], PRINTER, fallible=True)
-def datetime_printer_precision(c):
-    given = c.seq(c.let("p64", c.wrap(c.v("p"), "i64")), c.check("p64", "fmt_precision"))
-    return c.seq(
-        c.match(c.p("precision"), [("some", given), ("none", c.seq())], bind="p"),
-        c.ret(_printer(c, precision=lambda: c.p("precision"))),
+@function("datetime_printer_precision", [("printer", PRINTER), ("precision", OPTION_PRECISION)], PRINTER, fallible=True)
+def datetime_printer_precision(context):
+    given = context.sequence(
+        context.let("p64", context.wrap(context.use("p"), "i64")), context.check("p64", "fmt_precision")
+    )
+    return context.sequence(
+        context.match(context.parameter("precision"), [("some", given), ("none", context.sequence())], bind="p"),
+        context.return_(_printer(context, precision=lambda: context.parameter("precision"))),
     )
 
 
-@fn(
+@function(
     "date_to_string",
     [("date", DATE), ("w", SINK)],
     "i64",
     calls=["text_print", "text_print_int", "sink_push", "sink_len"],
 )
-def date_to_string(c):
+def date_to_string(context):
     """`Date`'s `Display` (the printer's `print_date`, which no option changes)."""
-    return _dated(c, "date", lambda d: [_int(c, d("month")(), 2), push(c, "w", "-"), _int(c, d("day")(), 2)])
+    return _dated(
+        context,
+        "date",
+        lambda field: [_int(context, field("month")(), 2), push(context, "w", "-"), _int(context, field("day")(), 2)],
+    )
 
 
-def _dated(c, param, rest):
+def _dated(context, param, rest):
     """A printed date's body: the year of the parameter `param`, `-`, then the statements `rest(field)` print
     (`field(name)` a thunk of a field of the parameter)."""
-    d = lambda f: lambda: c.get(c.p(param), f)  # noqa: E731
-    return c.seq(*_year(c, d("year")), push(c, "w", "-"), *rest(d), done(c, "w"))
+
+    def field_of(field):
+        return lambda: context.get(context.parameter(param), field)
+
+    return context.sequence(
+        *_year(context, field_of("year")), push(context, "w", "-"), *rest(field_of), done(context, "w")
+    )
 
 
-@fn(
+@function(
     "iso_week_date_to_string",
     [("iso_week_date", ISO_WEEK_DATE), ("w", SINK)],
     "i64",
     calls=["text_print", "text_print_int", "weekday_to_monday_one", "sink_push", "sink_len"],
 )
-def iso_week_date_to_string(c):
+def iso_week_date_to_string(context):
     """`ISOWeekDate`'s `Display` (the default printer's `print_iso_week_date`)."""
-    weekday = lambda d: c.call("weekday_to_monday_one", d("weekday")())  # noqa: E731
+
+    def weekday(field):
+        return context.call("weekday_to_monday_one", field("weekday")())
+
     return _dated(
-        c,
+        context,
         "iso_week_date",
-        lambda d: [push(c, "w", "W"), _int(c, d("week")(), 2), push(c, "w", "-"), _int(c, weekday(d), 1)],
+        lambda field: [
+            push(context, "w", "W"),
+            _int(context, field("week")(), 2),
+            push(context, "w", "-"),
+            _int(context, weekday(field), 1),
+        ],
     )
 
 
-@fn(
+@function(
     "datetime_printer_date_to_string",
     [("printer", PRINTER), ("date", DATE), ("w", SINK)],
     "i64",
     calls=["date_to_string"],
 )
-def datetime_printer_date_to_string(c):
-    return c.ret(c.call("date_to_string", c.p("date"), c.p("w")))
+def datetime_printer_date_to_string(context):
+    return context.return_(context.call("date_to_string", context.parameter("date"), context.parameter("w")))
 
 
-@fn(
+@function(
     "datetime_printer_time_to_string",
     [("printer", PRINTER), ("time", TIME), ("w", SINK)],
     "i64",
     calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
 )
-def datetime_printer_time_to_string(c):
-    t = lambda f: c.get(c.p("time"), f)  # noqa: E731
-    precision = lambda: c.get(c.p("printer"), "precision")  # noqa: E731
-    fraction = c.match(
+def datetime_printer_time_to_string(context):
+    def time_field(field):
+        return context.get(context.parameter("time"), field)
+
+    def precision():
+        return context.get(context.parameter("printer"), "precision")
+
+    fraction = context.match(
         precision(),
-        [("some", c.gt(c.v("p"), c.k(0, "i16"))), ("none", c.ne(t("subsec_nanosecond"), c.k32(0)))],
+        [
+            ("some", context.greater(context.use("p"), context.constant(0, "i16"))),
+            ("none", context.not_equal(time_field("subsec_nanosecond"), context.constant_i32(0))),
+        ],
         bind="p",
     )
-    return c.seq(
-        _int(c, t("hour"), 2),
-        push(c, "w", ":"),
-        _int(c, t("minute"), 2),
-        push(c, "w", ":"),
-        _int(c, t("second"), 2),
-        c.if_(fraction, c.seq(push(c, "w", "."), _print(c, "fraction_print", precision(), t("subsec_nanosecond")))),
-        done(c, "w"),
+    return context.sequence(
+        _int(context, time_field("hour"), 2),
+        push(context, "w", ":"),
+        _int(context, time_field("minute"), 2),
+        push(context, "w", ":"),
+        _int(context, time_field("second"), 2),
+        context.if_(
+            fraction,
+            context.sequence(
+                push(context, "w", "."), _print(context, "fraction_print", precision(), time_field("subsec_nanosecond"))
+            ),
+        ),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "datetime_printer_datetime_to_string",
     [("printer", PRINTER), ("datetime", DATETIME), ("w", SINK)],
     "i64",
     calls=["date_to_string", "datetime_printer_time_to_string", "sink_push", "sink_len"],
 )
-def datetime_printer_datetime_to_string(c):
-    sep = lambda: c.v("sep")  # noqa: E731
-    upper = c.and_(c.ge(sep(), c.k32(ord("A"))), c.le(sep(), c.k32(ord("Z"))))
-    return c.seq(
-        _print(c, "date_to_string", c.get(c.p("datetime"), "date")),
-        c.let("sep", c.wrap(c.get(c.p("printer"), "separator"), "i32")),
-        c.if_(c.and_(_printer_lower(c), upper), c.set(sep(), c.add(sep(), c.k32(32)))),
-        push(c, "w", sep()),
-        _print(c, "datetime_printer_time_to_string", c.p("printer"), c.get(c.p("datetime"), "time")),
-        done(c, "w"),
+def datetime_printer_datetime_to_string(context):
+    def separator():
+        return context.use("sep")
+
+    upper = context.and_(
+        context.greater_or_equal(separator(), context.constant_i32(ord("A"))),
+        context.less_or_equal(separator(), context.constant_i32(ord("Z"))),
+    )
+    return context.sequence(
+        _print(context, "date_to_string", context.get(context.parameter("datetime"), "date")),
+        context.let("sep", context.wrap(context.get(context.parameter("printer"), "separator"), "i32")),
+        context.if_(
+            context.and_(_printer_lower(context), upper),
+            context.set(separator(), context.add(separator(), context.constant_i32(32))),
+        ),
+        push(context, "w", separator()),
+        _print(
+            context,
+            "datetime_printer_time_to_string",
+            context.parameter("printer"),
+            context.get(context.parameter("datetime"), "time"),
+        ),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "offset_print_rounded",
     [("offset", OFFSET), ("w", SINK)],
     "i64",
     calls=["offset_round_to_nearest_minute", "text_print_int", "sink_push", "sink_len"],
 )
-def offset_print_rounded(c):
+def offset_print_rounded(context):
     """jiff's `print_offset_rounded`: `+hh:mm` (`-` for a negative offset), rounded to the nearest minute."""
-    hm = lambda f: c.get(c.v("hm"), f)  # noqa: E731
-    return c.seq(
-        c.if_(c.lt(c.get(c.p("offset"), "seconds"), c.k32(0)), push(c, "w", "-"), push(c, "w", "+")),
-        c.let("hm", c.call("offset_round_to_nearest_minute", c.p("offset"))),
-        _int(c, hm("hours"), 2),
-        push(c, "w", ":"),
-        _int(c, hm("minutes"), 2),
-        done(c, "w"),
+
+    def hours_minutes(field):
+        return context.get(context.use("hm"), field)
+
+    return context.sequence(
+        context.if_(
+            context.less(context.get(context.parameter("offset"), "seconds"), context.constant_i32(0)),
+            push(context, "w", "-"),
+            push(context, "w", "+"),
+        ),
+        context.let("hm", context.call("offset_round_to_nearest_minute", context.parameter("offset"))),
+        _int(context, hours_minutes("hours"), 2),
+        push(context, "w", ":"),
+        _int(context, hours_minutes("minutes"), 2),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "offset_print_full_precision",
     [("offset", OFFSET), ("w", SINK)],
     "i64",
     calls=["text_print_int", "sink_push", "sink_len"],
 )
-def offset_print_full_precision(c):
+def offset_print_full_precision(context):
     """jiff's `print_offset_full_precision`: `+hh:mm`, then `:ss` when the seconds aren't zero."""
-    s = lambda: c.wrap(c.get(c.p("offset"), "seconds"), "i64")  # noqa: E731
-    mag = lambda x: c.if_(c.lt(x(), c.k64(0)), c.neg(x()), x())  # noqa: E731
-    return c.seq(
-        c.if_(c.lt(s(), c.k64(0)), push(c, "w", "-"), push(c, "w", "+")),
-        _int(c, mag(lambda: c.div(s(), c.k64(3600))), 2),
-        push(c, "w", ":"),
-        _int(c, mag(lambda: c.rem(c.div(s(), c.k64(60)), c.k64(60))), 2),
-        c.let("sec", mag(lambda: c.rem(s(), c.k64(60)))),
-        c.if_(c.gt(c.v("sec"), c.k64(0)), c.seq(push(c, "w", ":"), _int(c, c.v("sec"), 2))),
-        done(c, "w"),
+
+    def seconds():
+        return context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")
+
+    def mag(value):
+        return context.if_(context.less(value(), context.constant_i64(0)), context.negate(value()), value())
+
+    return context.sequence(
+        context.if_(context.less(seconds(), context.constant_i64(0)), push(context, "w", "-"), push(context, "w", "+")),
+        _int(context, mag(lambda: context.divide(seconds(), context.constant_i64(3600))), 2),
+        push(context, "w", ":"),
+        _int(
+            context,
+            mag(
+                lambda: context.remainder(context.divide(seconds(), context.constant_i64(60)), context.constant_i64(60))
+            ),
+            2,
+        ),
+        context.let("sec", mag(lambda: context.remainder(seconds(), context.constant_i64(60)))),
+        context.if_(
+            context.greater(context.use("sec"), context.constant_i64(0)),
+            context.sequence(push(context, "w", ":"), _int(context, context.use("sec"), 2)),
+        ),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "datetime_printer_timestamp_to_string",
-    [("printer", PRINTER), ("timestamp", TS), ("w", SINK)],
+    [("printer", PRINTER), ("timestamp", TIMESTAMP), ("w", SINK)],
     "i64",
     calls=["offset_to_datetime", "datetime_printer_datetime_to_string", "sink_push", "sink_len"],
 )
-def datetime_printer_timestamp_to_string(c):
-    utc = c.new(OFFSET, seconds=c.k32(0))
-    return c.seq(
-        c.let("dt", c.call("offset_to_datetime", utc, c.p("timestamp"))),
-        _print(c, "datetime_printer_datetime_to_string", c.p("printer"), c.v("dt")),
-        _lower(c, lambda: _printer_lower(c), "Z"),
-        done(c, "w"),
+def datetime_printer_timestamp_to_string(context):
+    utc = context.new(OFFSET, seconds=context.constant_i32(0))
+    return context.sequence(
+        context.let("dt", context.call("offset_to_datetime", utc, context.parameter("timestamp"))),
+        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), context.use("dt")),
+        _lower(context, lambda: _printer_lower(context), "Z"),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "datetime_printer_timestamp_with_offset_to_string",
-    [("printer", PRINTER), ("timestamp", TS), ("offset", OFFSET), ("w", SINK)],
+    [("printer", PRINTER), ("timestamp", TIMESTAMP), ("offset", OFFSET), ("w", SINK)],
     "i64",
     calls=["offset_to_datetime", "datetime_printer_datetime_to_string", "offset_print_rounded"],
 )
-def datetime_printer_timestamp_with_offset_to_string(c):
-    return c.seq(
-        c.let("dt", c.call("offset_to_datetime", c.p("offset"), c.p("timestamp"))),
-        _print(c, "datetime_printer_datetime_to_string", c.p("printer"), c.v("dt")),
-        c.ret(c.call("offset_print_rounded", c.p("offset"), c.p("w"))),
+def datetime_printer_timestamp_with_offset_to_string(context):
+    return context.sequence(
+        context.let(
+            "dt", context.call("offset_to_datetime", context.parameter("offset"), context.parameter("timestamp"))
+        ),
+        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), context.use("dt")),
+        context.return_(context.call("offset_print_rounded", context.parameter("offset"), context.parameter("w"))),
     )
 
 
-@fn(
+@function(
     "datetime_printer_zoned_to_string",
     [("printer", PRINTER), ("zoned", ZONED_REF), ("w", SINK)],
     "i64",
@@ -304,50 +397,57 @@ def datetime_printer_timestamp_with_offset_to_string(c):
         "sink_len",
     ],
 )
-def datetime_printer_zoned_to_string(c):
-    z = lambda f: c.get(c.p("zoned"), f)  # noqa: E731
-    annotated = c.seq(
-        _print(c, "offset_print_rounded", z("offset")),
-        push(c, "w", "["),
-        c.match(
-            c.call("time_zone_iana_name", z("time_zone")),
-            [("some", _print(c, "text_print", c.v("name"))), ("none", _print(c, "offset_print_rounded", z("offset")))],
+def datetime_printer_zoned_to_string(context):
+    def zoned_field(field):
+        return context.get(context.parameter("zoned"), field)
+
+    annotated = context.sequence(
+        _print(context, "offset_print_rounded", zoned_field("offset")),
+        push(context, "w", "["),
+        context.match(
+            context.call("time_zone_iana_name", zoned_field("time_zone")),
+            [
+                ("some", _print(context, "text_print", context.use("name"))),
+                ("none", _print(context, "offset_print_rounded", zoned_field("offset"))),
+            ],
             bind="name",
         ),
-        push(c, "w", "]"),
+        push(context, "w", "]"),
     )
-    return c.seq(
-        _print(c, "datetime_printer_datetime_to_string", c.p("printer"), z("datetime")),
-        c.if_(c.call("time_zone_is_unknown", z("time_zone")), _text(c, "Z[Etc/Unknown]"), annotated),
-        done(c, "w"),
+    return context.sequence(
+        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), zoned_field("datetime")),
+        context.if_(
+            context.call("time_zone_is_unknown", zoned_field("time_zone")), _text(context, "Z[Etc/Unknown]"), annotated
+        ),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "datetime_printer_time_zone_to_string",
     [("printer", PRINTER), ("tz", TZ_REF), ("w", SINK)],
     "i64",
     fallible=True,
     calls=["text_print", "offset_print_full_precision", "posix_tz_to_string", "sink_len", *KINDS_CALLS],
 )
-def datetime_printer_time_zone_to_string(c):
+def datetime_printer_time_zone_to_string(context):
     """jiff's `print_time_zone`: the IANA name (`UTC`, a TZif zone's), `Etc/Unknown`, a fixed offset in full
     precision, or the POSIX time zone; an unnamed TZif zone fails."""
-    return c.seq(
-        c.match(
-            c.p("tz"),
+    return context.sequence(
+        context.match(
+            context.parameter("tz"),
             [
-                ("utc", _text(c, "UTC")),
-                ("unknown", _text(c, "Etc/Unknown")),
-                ("fixed", _print(c, "offset_print_full_precision", c.v("k"))),
-                ("posix", _print(c, "posix_tz_to_string", c.call("posix_zone_view", c.v("k")))),
+                ("utc", _text(context, "UTC")),
+                ("unknown", _text(context, "Etc/Unknown")),
+                ("fixed", _print(context, "offset_print_full_precision", context.use("k"))),
+                ("posix", _print(context, "posix_tz_to_string", context.call("posix_zone_view", context.use("k")))),
                 (
                     "tzif",
-                    c.match(
-                        c.get(c.call("tzif_zone_view", c.v("k")), "name"),
+                    context.match(
+                        context.get(context.call("tzif_zone_view", context.use("k")), "name"),
                         [
-                            ("some", _print(c, "text_print", c.v("name"))),
-                            ("none", c.fail("datetime_printer_time_zone_unnamed")),
+                            ("some", _print(context, "text_print", context.use("name"))),
+                            ("none", context.fail("datetime_printer_time_zone_unnamed")),
                         ],
                         bind="name",
                     ),
@@ -355,22 +455,29 @@ def datetime_printer_time_zone_to_string(c):
             ],
             bind="k",
         ),
-        done(c, "w"),
+        done(context, "w"),
     )
 
 
-def _pieces_offset(c, po):
-    """The statement printing the pieces offset `po` (jiff's `print_pieces_offset`)."""
-    n = lambda *f: c.get(c.v("n"), *f)  # noqa: E731
-    numeric = c.if_(
-        c.and_(c.eq(n("offset", "seconds"), c.k32(0)), n("is_negative")),
-        _text(c, "-00:00"),
-        _print(c, "offset_print_rounded", n("offset")),
+def _pieces_offset(context, pieces_offset):
+    """The statement printing the pieces offset `pieces_offset` (jiff's `print_pieces_offset`)."""
+
+    def numeric_field(*fields):
+        return context.get(context.use("n"), *fields)
+
+    numeric = context.if_(
+        context.and_(
+            context.equal(numeric_field("offset", "seconds"), context.constant_i32(0)), numeric_field("is_negative")
+        ),
+        _text(context, "-00:00"),
+        _print(context, "offset_print_rounded", numeric_field("offset")),
     )
-    return c.match(po, [("zulu", _lower(c, lambda: _printer_lower(c), "Z")), ("numeric", numeric)], bind="n")
+    return context.match(
+        pieces_offset, [("zulu", _lower(context, lambda: _printer_lower(context), "Z")), ("numeric", numeric)], bind="n"
+    )
 
 
-@fn(
+@function(
     "datetime_printer_pieces_to_string",
     [("printer", PRINTER), ("pieces", PIECES), ("w", SINK)],
     "i64",
@@ -383,65 +490,83 @@ def _pieces_offset(c, po):
         "sink_len",
     ],
 )
-def datetime_printer_pieces_to_string(c):
-    p = lambda f: c.get(c.p("pieces"), f)  # noqa: E731
-    midnight = lambda: c.new(  # noqa: E731
-        TIME, hour=c.k8(0), minute=c.k8(0), second=c.k8(0), subsec_nanosecond=c.k32(0)
-    )
+def datetime_printer_pieces_to_string(context):
+    def pieces_field(field):
+        return context.get(context.parameter("pieces"), field)
+
+    def midnight():
+        return context.new(
+            TIME,
+            hour=context.constant_i8(0),
+            minute=context.constant_i8(0),
+            second=context.constant_i8(0),
+            subsec_nanosecond=context.constant_i32(0),
+        )
 
     def datetime(time):
-        dt_ = c.new(DATETIME, date=p("date"), time=time)
-        return _print(c, "datetime_printer_datetime_to_string", c.p("printer"), dt_)
+        datetime_value = context.new(DATETIME, date=pieces_field("date"), time=time)
+        return _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), datetime_value)
 
-    with_time = c.seq(
-        datetime(c.v("t")),
-        c.match(p("offset"), [("some", _pieces_offset(c, c.v("o"))), ("none", c.seq())], bind="o"),
+    with_time = context.sequence(
+        datetime(context.use("t")),
+        context.match(
+            pieces_field("offset"),
+            [("some", _pieces_offset(context, context.use("o"))), ("none", context.sequence())],
+            bind="o",
+        ),
     )
-    without_time = c.match(
-        p("offset"),
+    without_time = context.match(
+        pieces_field("offset"),
         [
-            ("some", c.seq(datetime(midnight()), _pieces_offset(c, c.v("o")))),
-            ("none", _print(c, "date_to_string", p("date"))),
+            ("some", context.sequence(datetime(midnight()), _pieces_offset(context, context.use("o")))),
+            ("none", _print(context, "date_to_string", pieces_field("date"))),
         ],
         bind="o",
     )
-    kind = c.match(
-        c.get(c.v("a"), "kind"),
-        [("named", _print(c, "text_print", c.v("k"))), ("offset", _print(c, "offset_print_rounded", c.v("k")))],
+    kind = context.match(
+        context.get(context.use("a"), "kind"),
+        [
+            ("named", _print(context, "text_print", context.use("k"))),
+            ("offset", _print(context, "offset_print_rounded", context.use("k"))),
+        ],
         bind="k",
     )
-    annotation = c.seq(
-        push(c, "w", "["),
-        c.if_(c.get(c.v("a"), "critical"), push(c, "w", "!")),
+    annotation = context.sequence(
+        push(context, "w", "["),
+        context.if_(context.get(context.use("a"), "critical"), push(context, "w", "!")),
         kind,
-        push(c, "w", "]"),
+        push(context, "w", "]"),
     )
-    return c.seq(
-        c.match(p("time"), [("some", with_time), ("none", without_time)], bind="t"),
-        c.match(p("time_zone_annotation"), [("some", annotation), ("none", c.seq())], bind="a"),
-        done(c, "w"),
+    return context.sequence(
+        context.match(pieces_field("time"), [("some", with_time), ("none", without_time)], bind="t"),
+        context.match(
+            pieces_field("time_zone_annotation"), [("some", annotation), ("none", context.sequence())], bind="a"
+        ),
+        done(context, "w"),
     )
 
 
 # the Display forms over the default printer (`DateTimePrinter::new()`)
 
 
-def _display(name, param, ty, printer_fn, extra=()):
-    params = [(param, ty)] + list(extra)
+def _display(name, param, type_, printer_function, extra=()):
+    parameters = [(param, type_)] + list(extra)
 
-    @fn(name, params + [("w", SINK)], "i64", calls=["datetime_printer_new", printer_fn])
-    def gen(c):
-        args = [c.p(n) for n, _ in params]
-        return c.ret(c.call(printer_fn, c.call("datetime_printer_new"), *args, c.p("w")))
+    @function(name, parameters + [("w", SINK)], "i64", calls=["datetime_printer_new", printer_function])
+    def gen(context):
+        args = [context.parameter(name) for name, _ in parameters]
+        return context.return_(
+            context.call(printer_function, context.call("datetime_printer_new"), *args, context.parameter("w"))
+        )
 
 
 _display("time_to_string", "time", TIME, "datetime_printer_time_to_string")
 _display("datetime_to_string", "datetime", DATETIME, "datetime_printer_datetime_to_string")
-_display("timestamp_to_string", "timestamp", TS, "datetime_printer_timestamp_to_string")
+_display("timestamp_to_string", "timestamp", TIMESTAMP, "datetime_printer_timestamp_to_string")
 _display(
     "timestamp_display_with_offset_to_string",
     "timestamp",
-    TS,
+    TIMESTAMP,
     "datetime_printer_timestamp_with_offset_to_string",
     [("offset", OFFSET)],
 )
@@ -452,14 +577,14 @@ _display("pieces_to_string", "pieces", PIECES, "datetime_printer_pieces_to_strin
 # --- the span printer ---
 
 
-@fn("span_printer_new", [], SPAN_PRINTER)
-def span_printer_new(c):
-    return c.ret(c.new(SPAN_PRINTER, lowercase=c.k(False, "bool")))
+@function("span_printer_new", [], SPAN_PRINTER)
+def span_printer_new(context):
+    return context.return_(context.new(SPAN_PRINTER, lowercase=context.constant(False, "bool")))
 
 
-@fn("span_printer_lowercase", [("printer", SPAN_PRINTER), ("yes", "bool")], SPAN_PRINTER)
-def span_printer_lowercase(c):
-    return c.ret(c.new(SPAN_PRINTER, lowercase=c.p("yes")))
+@function("span_printer_lowercase", [("printer", SPAN_PRINTER), ("yes", "bool")], SPAN_PRINTER)
+def span_printer_lowercase(context):
+    return context.return_(context.new(SPAN_PRINTER, lowercase=context.parameter("yes")))
 
 
 CALENDAR = [("years", "Y"), ("months", "M"), ("weeks", "W"), ("days", "D")]
@@ -468,388 +593,517 @@ SUBSECOND = ["milliseconds", "microseconds", "nanoseconds"]
 TIME_UNITS = ["hours", "minutes", "seconds"] + SUBSECOND
 
 
-def _any(c, conds):
-    out = conds[0]
-    for x in conds[1:]:
-        out = c.or_(out, x)
+def _any(context, conditions):
+    out = conditions[0]
+    for condition in conditions[1:]:
+        out = context.or_(out, condition)
     return out
 
 
-@fn(
+@function(
     "span_printer_span_to_string",
     [("printer", SPAN_PRINTER), ("span", SPAN), ("w", SINK)],
     "i64",
     calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
 )
-def span_printer_span_to_string(c):
+def span_printer_span_to_string(context):
     """jiff's temporal `print_span`: each nonzero unit with its designator, `PT0S` for a zero span; with subsecond
     units the seconds are their sum (whole seconds, then the nanoseconds as a fraction)."""
-    v = c.v
-    f = lambda n: c.wrap(c.get(c.p("span"), n), "i64")  # noqa: E731
-    nz = lambda n: c.ne(f(n), c.k64(0))  # noqa: E731
-    lower = lambda: _printer_lower(c)  # noqa: E731
+    use = context.use
 
-    def unit(name, ch):
-        return c.if_(nz(name), c.seq(_int(c, f(name), 1), _lower(c, lower, ch)))
+    def field(name):
+        return context.wrap(context.get(context.parameter("span"), name), "i64")
 
-    total = c.add(
-        c.add(c.add(f("seconds"), c.div(f("milliseconds"), c.k64(1000))), c.div(f("microseconds"), c.k64(10**6))),
-        c.div(f("nanoseconds"), c.k64(10**9)),
-    )
-    sub = c.add(
-        c.add(
-            c.mul(c.rem(f("milliseconds"), c.k64(1000)), c.k64(10**6)),
-            c.mul(c.rem(f("microseconds"), c.k64(10**6)), c.k64(1000)),
+    def nonzero(name):
+        return context.not_equal(field(name), context.constant_i64(0))
+
+    def lower():
+        return _printer_lower(context)
+
+    def unit(name, designator):
+        return context.if_(
+            nonzero(name), context.sequence(_int(context, field(name), 1), _lower(context, lower, designator))
+        )
+
+    total = context.add(
+        context.add(
+            context.add(field("seconds"), context.divide(field("milliseconds"), context.constant_i64(1000))),
+            context.divide(field("microseconds"), context.constant_i64(10**6)),
         ),
-        c.rem(f("nanoseconds"), c.k64(10**9)),
+        context.divide(field("nanoseconds"), context.constant_i64(10**9)),
     )
-    subsecond = c.seq(
-        c.let("secs", total),
-        c.let("sub", sub),
-        c.set(v("secs"), c.add(v("secs"), c.div(v("sub"), c.k64(10**9)))),
-        c.set(v("sub"), c.rem(v("sub"), c.k64(10**9))),
-        _int(c, v("secs"), 1),
-        c.if_(
-            c.ne(v("sub"), c.k64(0)),
-            c.seq(push(c, "w", "."), _print(c, "fraction_print", c.none(O_PRECISION), c.wrap(v("sub"), "i32"))),
+    sub = context.add(
+        context.add(
+            context.multiply(
+                context.remainder(field("milliseconds"), context.constant_i64(1000)), context.constant_i64(10**6)
+            ),
+            context.multiply(
+                context.remainder(field("microseconds"), context.constant_i64(10**6)), context.constant_i64(1000)
+            ),
         ),
-        _lower(c, lower, "S"),
+        context.remainder(field("nanoseconds"), context.constant_i64(10**9)),
     )
-    no_time = c.seq(
-        c.if_(
-            c.not_(_any(c, [nz(n) for n, _ in CALENDAR])),
-            c.seq(push(c, "w", "T"), push(c, "w", "0"), _lower(c, lower, "S")),
+    subsecond = context.sequence(
+        context.let("secs", total),
+        context.let("sub", sub),
+        context.set(use("secs"), context.add(use("secs"), context.divide(use("sub"), context.constant_i64(10**9)))),
+        context.set(use("sub"), context.remainder(use("sub"), context.constant_i64(10**9))),
+        _int(context, use("secs"), 1),
+        context.if_(
+            context.not_equal(use("sub"), context.constant_i64(0)),
+            context.sequence(
+                push(context, "w", "."),
+                _print(context, "fraction_print", context.none(OPTION_PRECISION), context.wrap(use("sub"), "i32")),
+            ),
         ),
-        done(c, "w"),
+        _lower(context, lower, "S"),
     )
-    return c.seq(
-        c.if_(c.lt(c.get(c.p("span"), "sign"), c.k8(0)), push(c, "w", "-")),
-        push(c, "w", "P"),
-        *[unit(n, ch) for n, ch in CALENDAR],
-        c.if_(c.not_(_any(c, [nz(n) for n in TIME_UNITS])), no_time),
-        push(c, "w", "T"),
-        *[unit(n, ch) for n, ch in CLOCK],
-        c.if_(
-            _any(c, [nz(n) for n in SUBSECOND]),
+    no_time = context.sequence(
+        context.if_(
+            context.not_(_any(context, [nonzero(unit_name) for unit_name, _ in CALENDAR])),
+            context.sequence(push(context, "w", "T"), push(context, "w", "0"), _lower(context, lower, "S")),
+        ),
+        done(context, "w"),
+    )
+    return context.sequence(
+        context.if_(
+            context.less(context.get(context.parameter("span"), "sign"), context.constant_i8(0)),
+            push(context, "w", "-"),
+        ),
+        push(context, "w", "P"),
+        *[unit(unit_name, ch) for unit_name, ch in CALENDAR],
+        context.if_(context.not_(_any(context, [nonzero(unit_name) for unit_name in TIME_UNITS])), no_time),
+        push(context, "w", "T"),
+        *[unit(unit_name, ch) for unit_name, ch in CLOCK],
+        context.if_(
+            _any(context, [nonzero(unit_name) for unit_name in SUBSECOND]),
             subsecond,
-            c.if_(nz("seconds"), c.seq(_int(c, f("seconds"), 1), _lower(c, lower, "S"))),
+            context.if_(
+                nonzero("seconds"), context.sequence(_int(context, field("seconds"), 1), _lower(context, lower, "S"))
+            ),
         ),
-        done(c, "w"),
+        done(context, "w"),
     )
 
 
-@fn(
+@function(
     "span_printer_duration_to_string",
-    [("printer", SPAN_PRINTER), ("duration", SD), ("w", SINK)],
+    [("printer", SPAN_PRINTER), ("duration", SIGNED_DURATION), ("w", SINK)],
     "i64",
     calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
 )
-def span_printer_duration_to_string(c):
+def span_printer_duration_to_string(context):
     """jiff's temporal `print_signed_duration`: `-` when negative, then `PT`, the hours and minutes (when the
     magnitude is a minute or more, each when nonzero) and the seconds. The magnitude is kept negated (`m`, never
     positive), so `i64::MIN` seconds need no negation."""
-    v = c.v
-    secs = lambda: c.get(c.p("duration"), "secs")  # noqa: E731
-    lower = lambda: _printer_lower(c)  # noqa: E731
-    big = c.seq(
-        c.set(v("big"), c.k(True, "bool")),
-        c.let("h", c.neg(c.div(v("m"), c.k64(3600)))),
-        c.let("r", c.rem(v("m"), c.k64(3600))),
-        c.let("mi", c.neg(c.div(v("r"), c.k64(60)))),
-        c.set(v("m"), c.rem(v("r"), c.k64(60))),
-        c.if_(c.ne(v("h"), c.k64(0)), c.seq(_int(c, v("h"), 1), _lower(c, lower, "H"))),
-        c.if_(c.ne(v("mi"), c.k64(0)), c.seq(_int(c, v("mi"), 1), _lower(c, lower, "M"))),
-    )
-    seconds = c.seq(
-        _int(c, c.neg(v("m")), 1),
-        c.if_(
-            c.ne(v("ns"), c.k32(0)),
-            c.seq(push(c, "w", "."), _print(c, "fraction_print", c.none(O_PRECISION), v("ns"))),
+    use = context.use
+
+    def secs():
+        return context.get(context.parameter("duration"), "secs")
+
+    def lower():
+        return _printer_lower(context)
+
+    big = context.sequence(
+        context.set(use("big"), context.constant(True, "bool")),
+        context.let("h", context.negate(context.divide(use("m"), context.constant_i64(3600)))),
+        context.let("r", context.remainder(use("m"), context.constant_i64(3600))),
+        context.let("mi", context.negate(context.divide(use("r"), context.constant_i64(60)))),
+        context.set(use("m"), context.remainder(use("r"), context.constant_i64(60))),
+        context.if_(
+            context.not_equal(use("h"), context.constant_i64(0)),
+            context.sequence(_int(context, use("h"), 1), _lower(context, lower, "H")),
         ),
-        _lower(c, lower, "S"),
+        context.if_(
+            context.not_equal(use("mi"), context.constant_i64(0)),
+            context.sequence(_int(context, use("mi"), 1), _lower(context, lower, "M")),
+        ),
     )
-    return c.seq(
-        c.let("ns", c.get(c.p("duration"), "nanos")),
-        c.if_(c.or_(c.lt(secs(), c.k64(0)), c.lt(v("ns"), c.k32(0))), push(c, "w", "-")),
-        c.if_(c.lt(v("ns"), c.k32(0)), c.set(v("ns"), c.neg(v("ns")))),
-        push(c, "w", "P"),
-        push(c, "w", "T"),
-        c.let("m", c.if_(c.gt(secs(), c.k64(0)), c.neg(secs()), secs())),
-        c.let("big", c.k(False, "bool")),
-        c.if_(c.le(v("m"), c.k64(-60)), big),
-        c.if_(c.or_(c.not_(v("big")), c.or_(c.ne(v("m"), c.k64(0)), c.ne(v("ns"), c.k32(0)))), seconds),
-        done(c, "w"),
+    seconds = context.sequence(
+        _int(context, context.negate(use("m")), 1),
+        context.if_(
+            context.not_equal(use("ns"), context.constant_i32(0)),
+            context.sequence(
+                push(context, "w", "."), _print(context, "fraction_print", context.none(OPTION_PRECISION), use("ns"))
+            ),
+        ),
+        _lower(context, lower, "S"),
+    )
+    return context.sequence(
+        context.let("ns", context.get(context.parameter("duration"), "nanos")),
+        context.if_(
+            context.or_(
+                context.less(secs(), context.constant_i64(0)), context.less(use("ns"), context.constant_i32(0))
+            ),
+            push(context, "w", "-"),
+        ),
+        context.if_(
+            context.less(use("ns"), context.constant_i32(0)), context.set(use("ns"), context.negate(use("ns")))
+        ),
+        push(context, "w", "P"),
+        push(context, "w", "T"),
+        context.let("m", context.if_(context.greater(secs(), context.constant_i64(0)), context.negate(secs()), secs())),
+        context.let("big", context.constant(False, "bool")),
+        context.if_(context.less_or_equal(use("m"), context.constant_i64(-60)), big),
+        context.if_(
+            context.or_(
+                context.not_(use("big")),
+                context.or_(
+                    context.not_equal(use("m"), context.constant_i64(0)),
+                    context.not_equal(use("ns"), context.constant_i32(0)),
+                ),
+            ),
+            seconds,
+        ),
+        done(context, "w"),
     )
 
 
-@fn("span_to_string", [("span", SPAN), ("w", SINK)], "i64", calls=["span_printer_new", "span_printer_span_to_string"])
-def span_to_string(c):
-    return c.ret(c.call("span_printer_span_to_string", c.call("span_printer_new"), c.p("span"), c.p("w")))
+@function(
+    "span_to_string", [("span", SPAN), ("w", SINK)], "i64", calls=["span_printer_new", "span_printer_span_to_string"]
+)
+def span_to_string(context):
+    return context.return_(
+        context.call(
+            "span_printer_span_to_string",
+            context.call("span_printer_new"),
+            context.parameter("span"),
+            context.parameter("w"),
+        )
+    )
 
 
-@fn(
+@function(
     "signed_duration_to_string",
-    [("duration", SD), ("w", SINK)],
+    [("duration", SIGNED_DURATION), ("w", SINK)],
     "i64",
     calls=["span_printer_new", "span_printer_duration_to_string"],
 )
-def signed_duration_to_string(c):
-    return c.ret(c.call("span_printer_duration_to_string", c.call("span_printer_new"), c.p("duration"), c.p("w")))
+def signed_duration_to_string(context):
+    return context.return_(
+        context.call(
+            "span_printer_duration_to_string",
+            context.call("span_printer_new"),
+            context.parameter("duration"),
+            context.parameter("w"),
+        )
+    )
 
 
 # --- pieces ---
 
 
-def _pieces(c, date_, time_=None, offset_=None, annotation=None):
-    return c.new(
+def _pieces(context, date_, time_=None, offset_=None, annotation=None):
+    return context.new(
         PIECES,
         date=date_,
-        time=c.none(O_TIME) if time_ is None else time_,
-        offset=c.none(O_PIECES_OFFSET) if offset_ is None else offset_,
-        time_zone_annotation=c.none(O_ANNOTATION) if annotation is None else annotation,
+        time=context.none(OPTION_TIME) if time_ is None else time_,
+        offset=context.none(OPTION_PIECES_OFFSET) if offset_ is None else offset_,
+        time_zone_annotation=context.none(OPTION_ANNOTATION) if annotation is None else annotation,
     )
 
 
-def _with(c, **set_):
+def _with(context, **set_):
     """The parameter `pieces` with the fields `set_` (thunks) replaced."""
     names = ["date", "time", "offset", "time_zone_annotation"]
-    fields = {n: (lambda n=n: c.get(c.p("pieces"), n)) for n in names}
+    fields = {name: (lambda name=name: context.get(context.parameter("pieces"), name)) for name in names}
     fields.update(set_)
-    return c.new(PIECES, **{n: f() for n, f in fields.items()})
+    return context.new(PIECES, **{name: field() for name, field in fields.items()})
 
 
-def _numeric(c, offset):
+def _numeric(context, offset):
     """The `pieces_offset` of the offset `offset()` (`PiecesOffset::from(Offset)`)."""
-    neg = c.lt(c.get(offset(), "seconds"), c.k32(0))
-    return c.enum(PIECES_OFFSET, "numeric", c.new(NUMERIC_OFFSET, offset=offset(), is_negative=neg))
+    neg = context.less(context.get(offset(), "seconds"), context.constant_i32(0))
+    return context.enum(PIECES_OFFSET, "numeric", context.new(NUMERIC_OFFSET, offset=offset(), is_negative=neg))
 
 
-def _annotation(c, kind):
-    return c.new(ANNOTATION, kind=kind, critical=c.k(False, "bool"))
+def _annotation(context, kind):
+    return context.new(ANNOTATION, kind=kind, critical=context.constant(False, "bool"))
 
 
-@fn("pieces_from_date", [("date", DATE)], PIECES)
-def pieces_from_date(c):
-    return c.ret(_pieces(c, c.p("date")))
+@function("pieces_from_date", [("date", DATE)], PIECES)
+def pieces_from_date(context):
+    return context.return_(_pieces(context, context.parameter("date")))
 
 
-@fn("pieces_from_datetime", [("datetime", DATETIME)], PIECES)
-def pieces_from_datetime(c):
-    dt_ = lambda f: c.get(c.p("datetime"), f)  # noqa: E731
-    return c.ret(_pieces(c, dt_("date"), time_=c.some(O_TIME, dt_("time"))))
+@function("pieces_from_datetime", [("datetime", DATETIME)], PIECES)
+def pieces_from_datetime(context):
+    def datetime_field(field):
+        return context.get(context.parameter("datetime"), field)
 
-
-@fn("pieces_from_timestamp", [("timestamp", TS)], PIECES, calls=["offset_to_datetime"])
-def pieces_from_timestamp(c):
-    return _pieces_at(c, c.new(OFFSET, seconds=c.k32(0)), c.enum(PIECES_OFFSET, "zulu"))
-
-
-def _pieces_at(c, offset, pieces_offset):
-    """The pieces of the parameter `timestamp`'s datetime at `offset`, with the pieces offset `pieces_offset`."""
-    dt_ = lambda f: c.get(c.v("dt"), f)  # noqa: E731
-    o = c.some(O_PIECES_OFFSET, pieces_offset)
-    return c.seq(
-        c.let("dt", c.call("offset_to_datetime", offset, c.p("timestamp"))),
-        c.ret(_pieces(c, dt_("date"), time_=c.some(O_TIME, dt_("time")), offset_=o)),
+    return context.return_(
+        _pieces(context, datetime_field("date"), time_=context.some(OPTION_TIME, datetime_field("time")))
     )
 
 
-@fn("pieces_from_timestamp_offset", [("timestamp", TS), ("offset", OFFSET)], PIECES, calls=["offset_to_datetime"])
-def pieces_from_timestamp_offset(c):
+@function("pieces_from_timestamp", [("timestamp", TIMESTAMP)], PIECES, calls=["offset_to_datetime"])
+def pieces_from_timestamp(context):
+    return _pieces_at(
+        context, context.new(OFFSET, seconds=context.constant_i32(0)), context.enum(PIECES_OFFSET, "zulu")
+    )
+
+
+def _pieces_at(context, offset, pieces_offset):
+    """The pieces of the parameter `timestamp`'s datetime at `offset`, with the pieces offset `pieces_offset`."""
+
+    def datetime_field(field):
+        return context.get(context.use("dt"), field)
+
+    option_offset = context.some(OPTION_PIECES_OFFSET, pieces_offset)
+    return context.sequence(
+        context.let("dt", context.call("offset_to_datetime", offset, context.parameter("timestamp"))),
+        context.return_(
+            _pieces(
+                context,
+                datetime_field("date"),
+                time_=context.some(OPTION_TIME, datetime_field("time")),
+                offset_=option_offset,
+            )
+        ),
+    )
+
+
+@function(
+    "pieces_from_timestamp_offset", [("timestamp", TIMESTAMP), ("offset", OFFSET)], PIECES, calls=["offset_to_datetime"]
+)
+def pieces_from_timestamp_offset(context):
     """`Pieces::from((Timestamp, Offset))`."""
-    return _pieces_at(c, c.p("offset"), _numeric(c, lambda: c.p("offset")))
+    return _pieces_at(context, context.parameter("offset"), _numeric(context, lambda: context.parameter("offset")))
 
 
-@fn("pieces_from_zoned", [("zoned", ZONED_REF)], PIECES, calls=["time_zone_iana_name"])
-def pieces_from_zoned(c):
+@function("pieces_from_zoned", [("zoned", ZONED_REF)], PIECES, calls=["time_zone_iana_name"])
+def pieces_from_zoned(context):
     """`Pieces::from(&Zoned)`: the datetime, the offset, and the zone's IANA name, else its offset, annotated."""
-    z = lambda *f: c.get(c.p("zoned"), *f)  # noqa: E731
-    kind = c.match(
-        c.call("time_zone_iana_name", z("time_zone")),
+
+    def zoned_field(*fields):
+        return context.get(context.parameter("zoned"), *fields)
+
+    kind = context.match(
+        context.call("time_zone_iana_name", zoned_field("time_zone")),
         [
-            ("some", c.enum(ANNOTATION_KIND, "named", c.v("name"))),
-            ("none", c.enum(ANNOTATION_KIND, "offset", z("offset"))),
+            ("some", context.enum(ANNOTATION_KIND, "named", context.use("name"))),
+            ("none", context.enum(ANNOTATION_KIND, "offset", zoned_field("offset"))),
         ],
         bind="name",
     )
-    return c.ret(
+    return context.return_(
         _pieces(
-            c,
-            z("datetime", "date"),
-            time_=c.some(O_TIME, z("datetime", "time")),
-            offset_=c.some(O_PIECES_OFFSET, _numeric(c, lambda: z("offset"))),
-            annotation=c.some(O_ANNOTATION, _annotation(c, kind)),
+            context,
+            zoned_field("datetime", "date"),
+            time_=context.some(OPTION_TIME, zoned_field("datetime", "time")),
+            offset_=context.some(OPTION_PIECES_OFFSET, _numeric(context, lambda: zoned_field("offset"))),
+            annotation=context.some(OPTION_ANNOTATION, _annotation(context, kind)),
         )
     )
 
 
-def _getter(name, ret, param, ty, field):
-    @fn(name, [(param, ty)], ret)
-    def gen(c):
-        return c.ret(c.get(c.p(param), field))
+def _getter(name, return_type, param, type_, field):
+    @function(name, [(param, type_)], return_type)
+    def gen(context):
+        return context.return_(context.get(context.parameter(param), field))
 
 
 _getter("pieces_date", DATE, "pieces", PIECES, "date")
-_getter("pieces_time", O_TIME, "pieces", PIECES, "time")
-_getter("pieces_get_offset", O_PIECES_OFFSET, "pieces", PIECES, "offset")
-_getter("pieces_time_zone_annotation", O_ANNOTATION, "pieces", PIECES, "time_zone_annotation")
+_getter("pieces_time", OPTION_TIME, "pieces", PIECES, "time")
+_getter("pieces_get_offset", OPTION_PIECES_OFFSET, "pieces", PIECES, "offset")
+_getter("pieces_time_zone_annotation", OPTION_ANNOTATION, "pieces", PIECES, "time_zone_annotation")
 _getter("pieces_numeric_offset_offset", OFFSET, "offset", NUMERIC_OFFSET, "offset")
 _getter("pieces_numeric_offset_is_negative", "bool", "offset", NUMERIC_OFFSET, "is_negative")
 _getter("time_zone_annotation_get_kind", ANNOTATION_KIND, "annotation", ANNOTATION, "kind")
 _getter("time_zone_annotation_is_critical", "bool", "annotation", ANNOTATION, "critical")
 
 
-@fn("pieces_offset_to_numeric_offset", [("offset", PIECES_OFFSET)], OFFSET)
-def pieces_offset_to_numeric_offset(c):
+@function("pieces_offset_to_numeric_offset", [("offset", PIECES_OFFSET)], OFFSET)
+def pieces_offset_to_numeric_offset(context):
     """`PiecesOffset::to_numeric_offset`: UTC for Zulu (and `-00:00` is zero)."""
-    return c.ret(
-        c.match(
-            c.p("offset"),
-            [("zulu", c.new(OFFSET, seconds=c.k32(0))), ("numeric", c.get(c.v("n"), "offset"))],
+    return context.return_(
+        context.match(
+            context.parameter("offset"),
+            [
+                ("zulu", context.new(OFFSET, seconds=context.constant_i32(0))),
+                ("numeric", context.get(context.use("n"), "offset")),
+            ],
             bind="n",
         )
     )
 
 
-@fn("pieces_to_numeric_offset", [("pieces", PIECES)], O_OFFSET, calls=["pieces_offset_to_numeric_offset"])
-def pieces_to_numeric_offset(c):
-    return c.ret(
-        c.match(
-            c.get(c.p("pieces"), "offset"),
+@function("pieces_to_numeric_offset", [("pieces", PIECES)], OPTION_OFFSET, calls=["pieces_offset_to_numeric_offset"])
+def pieces_to_numeric_offset(context):
+    return context.return_(
+        context.match(
+            context.get(context.parameter("pieces"), "offset"),
             [
-                ("some", c.some(O_OFFSET, c.call("pieces_offset_to_numeric_offset", c.v("o")))),
-                ("none", c.none(O_OFFSET)),
+                (
+                    "some",
+                    context.some(OPTION_OFFSET, context.call("pieces_offset_to_numeric_offset", context.use("o"))),
+                ),
+                ("none", context.none(OPTION_OFFSET)),
             ],
             bind="o",
         )
     )
 
 
-@fn("pieces_with_date", [("pieces", PIECES), ("date", DATE)], PIECES)
-def pieces_with_date(c):
-    return c.ret(_with(c, date=lambda: c.p("date")))
+@function("pieces_with_date", [("pieces", PIECES), ("date", DATE)], PIECES)
+def pieces_with_date(context):
+    return context.return_(_with(context, date=lambda: context.parameter("date")))
 
 
-@fn("pieces_with_time", [("pieces", PIECES), ("time", TIME)], PIECES)
-def pieces_with_time(c):
-    return c.ret(_with(c, time=lambda: c.some(O_TIME, c.p("time"))))
+@function("pieces_with_time", [("pieces", PIECES), ("time", TIME)], PIECES)
+def pieces_with_time(context):
+    return context.return_(_with(context, time=lambda: context.some(OPTION_TIME, context.parameter("time"))))
 
 
-@fn("pieces_with_offset", [("pieces", PIECES), ("offset", PIECES_OFFSET)], PIECES)
-def pieces_with_offset(c):
+@function("pieces_with_offset", [("pieces", PIECES), ("offset", PIECES_OFFSET)], PIECES)
+def pieces_with_offset(context):
     """`with_offset` of a `PiecesOffset` (an `Offset` or a `PiecesNumericOffset` converts with
     `pieces_offset_from_offset`, `pieces_offset_from_numeric`)."""
-    return c.ret(_with(c, offset=lambda: c.some(O_PIECES_OFFSET, c.p("offset"))))
+    return context.return_(
+        _with(context, offset=lambda: context.some(OPTION_PIECES_OFFSET, context.parameter("offset")))
+    )
 
 
-@fn("pieces_with_time_zone_annotation", [("pieces", PIECES), ("annotation", ANNOTATION)], PIECES)
-def pieces_with_time_zone_annotation(c):
-    return c.ret(_with(c, time_zone_annotation=lambda: c.some(O_ANNOTATION, c.p("annotation"))))
+@function("pieces_with_time_zone_annotation", [("pieces", PIECES), ("annotation", ANNOTATION)], PIECES)
+def pieces_with_time_zone_annotation(context):
+    return context.return_(
+        _with(context, time_zone_annotation=lambda: context.some(OPTION_ANNOTATION, context.parameter("annotation")))
+    )
 
 
-@fn("pieces_with_time_zone_name", [("pieces", PIECES), ("name", TEXT)], PIECES)
-def pieces_with_time_zone_name(c):
-    named = lambda: c.some(O_ANNOTATION, _annotation(c, c.enum(ANNOTATION_KIND, "named", c.p("name"))))  # noqa: E731
-    return c.ret(_with(c, time_zone_annotation=named))
+@function("pieces_with_time_zone_name", [("pieces", PIECES), ("name", TEXT)], PIECES)
+def pieces_with_time_zone_name(context):
+    def named():
+        return context.some(
+            OPTION_ANNOTATION, _annotation(context, context.enum(ANNOTATION_KIND, "named", context.parameter("name")))
+        )
+
+    return context.return_(_with(context, time_zone_annotation=named))
 
 
-@fn("pieces_with_time_zone_offset", [("pieces", PIECES), ("offset", OFFSET)], PIECES)
-def pieces_with_time_zone_offset(c):
-    kind = lambda: c.enum(ANNOTATION_KIND, "offset", c.p("offset"))  # noqa: E731
-    return c.ret(_with(c, time_zone_annotation=lambda: c.some(O_ANNOTATION, _annotation(c, kind()))))
+@function("pieces_with_time_zone_offset", [("pieces", PIECES), ("offset", OFFSET)], PIECES)
+def pieces_with_time_zone_offset(context):
+    def kind():
+        return context.enum(ANNOTATION_KIND, "offset", context.parameter("offset"))
+
+    return context.return_(
+        _with(context, time_zone_annotation=lambda: context.some(OPTION_ANNOTATION, _annotation(context, kind())))
+    )
 
 
-@fn("pieces_offset_from_offset", [("offset", OFFSET)], PIECES_OFFSET)
-def pieces_offset_from_offset(c):
-    return c.ret(_numeric(c, lambda: c.p("offset")))
+@function("pieces_offset_from_offset", [("offset", OFFSET)], PIECES_OFFSET)
+def pieces_offset_from_offset(context):
+    return context.return_(_numeric(context, lambda: context.parameter("offset")))
 
 
-@fn("pieces_offset_from_numeric", [("offset", NUMERIC_OFFSET)], PIECES_OFFSET)
-def pieces_offset_from_numeric(c):
-    return c.ret(c.enum(PIECES_OFFSET, "numeric", c.p("offset")))
+@function("pieces_offset_from_numeric", [("offset", NUMERIC_OFFSET)], PIECES_OFFSET)
+def pieces_offset_from_numeric(context):
+    return context.return_(context.enum(PIECES_OFFSET, "numeric", context.parameter("offset")))
 
 
-@fn("pieces_numeric_offset_from_offset", [("offset", OFFSET)], NUMERIC_OFFSET)
-def pieces_numeric_offset_from_offset(c):
-    neg = c.lt(c.get(c.p("offset"), "seconds"), c.k32(0))
-    return c.ret(c.new(NUMERIC_OFFSET, offset=c.p("offset"), is_negative=neg))
+@function("pieces_numeric_offset_from_offset", [("offset", OFFSET)], NUMERIC_OFFSET)
+def pieces_numeric_offset_from_offset(context):
+    neg = context.less(context.get(context.parameter("offset"), "seconds"), context.constant_i32(0))
+    return context.return_(context.new(NUMERIC_OFFSET, offset=context.parameter("offset"), is_negative=neg))
 
 
-@fn("pieces_numeric_offset_with_negative_zero", [("offset", NUMERIC_OFFSET)], NUMERIC_OFFSET)
-def pieces_numeric_offset_with_negative_zero(c):
-    return c.ret(c.new(NUMERIC_OFFSET, offset=c.get(c.p("offset"), "offset"), is_negative=c.k(True, "bool")))
+@function("pieces_numeric_offset_with_negative_zero", [("offset", NUMERIC_OFFSET)], NUMERIC_OFFSET)
+def pieces_numeric_offset_with_negative_zero(context):
+    return context.return_(
+        context.new(
+            NUMERIC_OFFSET,
+            offset=context.get(context.parameter("offset"), "offset"),
+            is_negative=context.constant(True, "bool"),
+        )
+    )
 
 
-@fn("time_zone_annotation_kind_from_name", [("name", TEXT)], ANNOTATION_KIND)
-def time_zone_annotation_kind_from_name(c):
-    return c.ret(c.enum(ANNOTATION_KIND, "named", c.p("name")))
+@function("time_zone_annotation_kind_from_name", [("name", TEXT)], ANNOTATION_KIND)
+def time_zone_annotation_kind_from_name(context):
+    return context.return_(context.enum(ANNOTATION_KIND, "named", context.parameter("name")))
 
 
-@fn("time_zone_annotation_kind_from_offset", [("offset", OFFSET)], ANNOTATION_KIND)
-def time_zone_annotation_kind_from_offset(c):
-    return c.ret(c.enum(ANNOTATION_KIND, "offset", c.p("offset")))
+@function("time_zone_annotation_kind_from_offset", [("offset", OFFSET)], ANNOTATION_KIND)
+def time_zone_annotation_kind_from_offset(context):
+    return context.return_(context.enum(ANNOTATION_KIND, "offset", context.parameter("offset")))
 
 
-@fn("time_zone_annotation_from_name", [("name", TEXT)], ANNOTATION)
-def time_zone_annotation_from_name(c):
-    return c.ret(_annotation(c, c.enum(ANNOTATION_KIND, "named", c.p("name"))))
+@function("time_zone_annotation_from_name", [("name", TEXT)], ANNOTATION)
+def time_zone_annotation_from_name(context):
+    return context.return_(_annotation(context, context.enum(ANNOTATION_KIND, "named", context.parameter("name"))))
 
 
-@fn("time_zone_annotation_from_offset", [("offset", OFFSET)], ANNOTATION)
-def time_zone_annotation_from_offset(c):
-    return c.ret(_annotation(c, c.enum(ANNOTATION_KIND, "offset", c.p("offset"))))
+@function("time_zone_annotation_from_offset", [("offset", OFFSET)], ANNOTATION)
+def time_zone_annotation_from_offset(context):
+    return context.return_(_annotation(context, context.enum(ANNOTATION_KIND, "offset", context.parameter("offset"))))
 
 
-@fn(
+@function(
     "time_zone_annotation_to_time_zone_with",
     [("annotation", ANNOTATION), ("db", DATABASE)],
     TIME_ZONE,
     fallible=True,
     calls=["time_zone_database_get", "time_zone_fixed"],
 )
-def time_zone_annotation_to_time_zone_with(c):
+def time_zone_annotation_to_time_zone_with(context):
     """A named annotation's zone in the database (its error as it is), an offset's fixed zone (the critical flag
     plays no part, as in jiff)."""
-    return c.match(
-        c.get(c.p("annotation"), "kind"),
+    return context.match(
+        context.get(context.parameter("annotation"), "kind"),
         [
-            ("named", c.ret(c.call("time_zone_database_get", c.p("db"), c.v("k")))),
-            ("offset", c.ret(c.call("time_zone_fixed", c.v("k")))),
+            (
+                "named",
+                context.return_(context.call("time_zone_database_get", context.parameter("db"), context.use("k"))),
+            ),
+            ("offset", context.return_(context.call("time_zone_fixed", context.use("k")))),
         ],
         bind="k",
     )
 
 
-@fn(
+@function(
     "time_zone_annotation_to_time_zone",
     [("annotation", ANNOTATION)],
     TIME_ZONE,
     fallible=True,
     calls=["tz_db", "time_zone_annotation_to_time_zone_with"],
 )
-def time_zone_annotation_to_time_zone(c):
-    return c.ret(c.call("time_zone_annotation_to_time_zone_with", c.p("annotation"), c.call("tz_db")))
-
-
-@fn(
-    "pieces_to_time_zone_with",
-    [("pieces", PIECES), ("db", DATABASE)],
-    O_TIME_ZONE,
-    fallible=True,
-    calls=["time_zone_annotation_to_time_zone_with"],
-)
-def pieces_to_time_zone_with(c):
-    found = c.ret(c.some(O_TIME_ZONE, c.call("time_zone_annotation_to_time_zone_with", c.v("a"), c.p("db"))))
-    return c.match(
-        c.get(c.p("pieces"), "time_zone_annotation"), [("some", found), ("none", c.ret(c.none(O_TIME_ZONE)))], bind="a"
+def time_zone_annotation_to_time_zone(context):
+    return context.return_(
+        context.call("time_zone_annotation_to_time_zone_with", context.parameter("annotation"), context.call("tz_db"))
     )
 
 
-@fn(
-    "pieces_to_time_zone", [("pieces", PIECES)], O_TIME_ZONE, fallible=True, calls=["tz_db", "pieces_to_time_zone_with"]
+@function(
+    "pieces_to_time_zone_with",
+    [("pieces", PIECES), ("db", DATABASE)],
+    OPTION_TIME_ZONE,
+    fallible=True,
+    calls=["time_zone_annotation_to_time_zone_with"],
 )
-def pieces_to_time_zone(c):
-    return c.ret(c.call("pieces_to_time_zone_with", c.p("pieces"), c.call("tz_db")))
+def pieces_to_time_zone_with(context):
+    found = context.return_(
+        context.some(
+            OPTION_TIME_ZONE,
+            context.call("time_zone_annotation_to_time_zone_with", context.use("a"), context.parameter("db")),
+        )
+    )
+    return context.match(
+        context.get(context.parameter("pieces"), "time_zone_annotation"),
+        [("some", found), ("none", context.return_(context.none(OPTION_TIME_ZONE)))],
+        bind="a",
+    )
+
+
+@function(
+    "pieces_to_time_zone",
+    [("pieces", PIECES)],
+    OPTION_TIME_ZONE,
+    fallible=True,
+    calls=["tz_db", "pieces_to_time_zone_with"],
+)
+def pieces_to_time_zone(context):
+    return context.return_(context.call("pieces_to_time_zone_with", context.parameter("pieces"), context.call("tz_db")))
 
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
@@ -857,11 +1111,11 @@ def pieces_to_time_zone(c):
 CASES = []
 
 
-def case(fn_, *args):
-    CASES.append(Case(fn_, list(args)))
+def case(function, *args):
+    CASES.append(Case(function, list(args)))
 
 
-M = OFFSET_TOTAL_SECONDS_MAX
+OFFSET_SECONDS_MAX = OFFSET_TOTAL_SECONDS_MAX
 
 
 def printer(lowercase=False, separator=ord("T"), precision=NONE):
@@ -882,13 +1136,13 @@ PRINTERS = [
 ]
 FEW = [DEFAULT, printer(lowercase=True, separator=ord("~"), precision=some(2))]
 
-for _p in [DEFAULT, printer(lowercase=True, separator=0, precision=some(7))]:
-    case("datetime_printer_lowercase", _p, True)
-    case("datetime_printer_lowercase", _p, False)
-    for _ch in [0, ord("T"), ord(" "), ord("t"), 127, 128, 200, 255, -1, 256]:
-        case("datetime_printer_separator", _p, _ch)
-    for _pr in [NONE, some(0), some(9), some(10), some(255), some(256), some(-1), some(-32768)]:
-        case("datetime_printer_precision", _p, _pr)
+for _printer_case in [DEFAULT, printer(lowercase=True, separator=0, precision=some(7))]:
+    case("datetime_printer_lowercase", _printer_case, True)
+    case("datetime_printer_lowercase", _printer_case, False)
+    for _separator in [0, ord("T"), ord(" "), ord("t"), 127, 128, 200, 255, -1, 256]:
+        case("datetime_printer_separator", _printer_case, _separator)
+    for _precision in [NONE, some(0), some(9), some(10), some(255), some(256), some(-1), some(-32768)]:
+        case("datetime_printer_precision", _printer_case, _precision)
 case("datetime_printer_new")
 
 DATES = [date(2024, 3, 9), date(-9999, 1, 1), date(-1, 12, 31), date(0, 1, 1), date(9999, 12, 31), date(5, 6, 7)]
@@ -900,81 +1154,102 @@ TIMES = [
     civil_time(0, 0, 0, 1),
     civil_time(9, 8, 7, 123_456_000),
 ]
-for _d in DATES:
-    case("date_to_string", _d)
-    case("datetime_printer_date_to_string", FEW[1], _d)
-for _t in TIMES:
-    case("time_to_string", _t)
-    for _p in PRINTERS:
-        case("datetime_printer_time_to_string", _p, _t)
-_DTS = [dt(_d, _t) for _d, _t in zip(DATES, TIMES)]
-for _dt in _DTS:
-    case("datetime_to_string", _dt)
-    for _p in PRINTERS:
-        case("datetime_printer_datetime_to_string", _p, _dt)
-for _i in [iso(2024, 1, "monday"), iso(-9999, 1, "monday"), iso(-1, 52, "sunday"), iso(9999, 52, "friday")]:
-    case("iso_week_date_to_string", _i)
-    case("iso_week_date_to_string", dict(_i, week=_i["week"] % 9 + 1, weekday="wednesday"))
+for _date in DATES:
+    case("date_to_string", _date)
+    case("datetime_printer_date_to_string", FEW[1], _date)
+for _time in TIMES:
+    case("time_to_string", _time)
+    for _printer_case in PRINTERS:
+        case("datetime_printer_time_to_string", _printer_case, _time)
+_DATETIMES = [datetime_value(_date, _time) for _date, _time in zip(DATES, TIMES)]
+for _datetime in _DATETIMES:
+    case("datetime_to_string", _datetime)
+    for _printer_case in PRINTERS:
+        case("datetime_printer_datetime_to_string", _printer_case, _datetime)
+for _iso_week_date in [iso(2024, 1, "monday"), iso(-9999, 1, "monday"), iso(-1, 52, "sunday"), iso(9999, 52, "friday")]:
+    case("iso_week_date_to_string", _iso_week_date)
+    case("iso_week_date_to_string", dict(_iso_week_date, week=_iso_week_date["week"] % 9 + 1, weekday="wednesday"))
 
 TS_MIN, TS_MAX = ts(UNIX_EPOCH_SECONDS_MIN), ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
 STAMPS = [TS_MIN, TS_MAX, ts(0), ts(0, -1), ts(1_700_000_000, 123_000_000), ts(-86_400 * 365 * 30, -5)]
-OFFSETS = [0, 19800, -18000, 30, 29, -29, -30, 19830, -M, M, 45 * 60 + 59 * 60 + 30, -1, 3599 + 60]
-for _t in STAMPS:
-    case("timestamp_to_string", _t)
-    for _p in PRINTERS:
-        case("datetime_printer_timestamp_to_string", _p, _t)
-for _t in STAMPS[2:]:
-    for _o in OFFSETS:
-        case("timestamp_display_with_offset_to_string", _t, off(_o))
-for _t, _o in [(TS_MIN, M), (TS_MAX, -M), (STAMPS[4], 19830)]:
-    case("timestamp_display_with_offset_to_string", _t, off(_o))
-    for _p in PRINTERS:
-        case("datetime_printer_timestamp_with_offset_to_string", _p, _t, off(_o))
+OFFSETS = [
+    0,
+    19800,
+    -18000,
+    30,
+    29,
+    -29,
+    -30,
+    19830,
+    -OFFSET_SECONDS_MAX,
+    OFFSET_SECONDS_MAX,
+    45 * 60 + 59 * 60 + 30,
+    -1,
+    3599 + 60,
+]
+for _timestamp in STAMPS:
+    case("timestamp_to_string", _timestamp)
+    for _printer_case in PRINTERS:
+        case("datetime_printer_timestamp_to_string", _printer_case, _timestamp)
+for _timestamp in STAMPS[2:]:
+    for _offset in OFFSETS:
+        case("timestamp_display_with_offset_to_string", _timestamp, offset_of(_offset))
+for _timestamp, _offset in [(TS_MIN, OFFSET_SECONDS_MAX), (TS_MAX, -OFFSET_SECONDS_MAX), (STAMPS[4], 19830)]:
+    case("timestamp_display_with_offset_to_string", _timestamp, offset_of(_offset))
+    for _printer_case in PRINTERS:
+        case("datetime_printer_timestamp_with_offset_to_string", _printer_case, _timestamp, offset_of(_offset))
 
-for _o in OFFSETS:
-    case("offset_print_rounded", off(_o))
+for _offset in OFFSETS:
+    case("offset_print_rounded", offset_of(_offset))
     # a time zone's fixed offset is never zero (`time_zone_fixed`): the oracle prints one through it
-    if _o != 0:
-        case("offset_print_full_precision", off(_o))
+    if _offset != 0:
+        case("offset_print_full_precision", offset_of(_offset))
 
 ZONES = [
     UTC,
     UNKNOWN,
     fixed(19800),
-    fixed(-M),
-    fixed(M),
+    fixed(-OFFSET_SECONDS_MAX),
+    fixed(OFFSET_SECONDS_MAX),
     fixed(45),
     fixed(-61),
     posix("EST5EDT,M3.2.0,M11.1.0"),
     posix("<+0330>-3:30"),
     posix("AEST-10AEDT,M10.1.0,M4.1.0/3"),
     posix("<-03>3<-02>,M3.5.0/-2,M10.5.0/-1"),
-    NY,
+    NEW_YORK,
     tzif("fat_lord_howe", "Australia/Lord_Howe"),
     tzif("fat_new_york", ""),
     tzif("fat_new_york", "Not/A_Real+Name"),
     # unnamed (tz.py): no time zone text, the offset as the annotation
     tzif("fat_new_york", None),
 ]
-for _tz in ZONES:
-    case("datetime_printer_time_zone_to_string", DEFAULT, _tz)
-    for _t in [ts(0), ts(1_700_000_000, 5)]:
-        case("zoned_to_string", zoned(_t, _tz))
-for _tz in [UTC, UNKNOWN, fixed(-61), NY]:
+for _time_zone in ZONES:
+    case("datetime_printer_time_zone_to_string", DEFAULT, _time_zone)
+    for _timestamp in [ts(0), ts(1_700_000_000, 5)]:
+        case("zoned_to_string", zoned(_timestamp, _time_zone))
+for _time_zone in [UTC, UNKNOWN, fixed(-61), NEW_YORK]:
     # the range limits (Python's zoneinfo can't place them in a TZif zone)
-    for _t in [TS_MIN, TS_MAX] if _tz != NY else []:
-        case("zoned_to_string", zoned(_t, _tz))
-    for _p in PRINTERS:
-        case("datetime_printer_zoned_to_string", _p, zoned(ts(1_700_000_000, 120_000_000), _tz))
+    for _timestamp in [TS_MIN, TS_MAX] if _time_zone != NEW_YORK else []:
+        case("zoned_to_string", zoned(_timestamp, _time_zone))
+    for _printer_case in PRINTERS:
+        case("datetime_printer_zoned_to_string", _printer_case, zoned(ts(1_700_000_000, 120_000_000), _time_zone))
 
 
-def pieces(d, t=None, o=None, a=None):
-    opt = lambda x: NONE if x is None else some(x)  # noqa: E731
-    return {"date": d, "time": opt(t), "offset": opt(o), "time_zone_annotation": opt(a)}
+def pieces(date, time=None, offset=None, annotation=None):
+    def optional(value):
+        return NONE if value is None else some(value)
+
+    return {
+        "date": date,
+        "time": optional(time),
+        "offset": optional(offset),
+        "time_zone_annotation": optional(annotation),
+    }
 
 
 def numeric(seconds, negative=None):
-    return {"numeric": {"offset": off(seconds), "is_negative": seconds < 0 if negative is None else negative}}
+    return {"numeric": {"offset": offset_of(seconds), "is_negative": seconds < 0 if negative is None else negative}}
 
 
 def named(name, critical=False):
@@ -982,81 +1257,81 @@ def named(name, critical=False):
 
 
 def offset_annotation(seconds, critical=False):
-    return {"kind": {"offset": off(seconds)}, "critical": critical}
+    return {"kind": {"offset": offset_of(seconds)}, "critical": critical}
 
 
 ZULU = "zulu"
-_D, _T = date(2024, 6, 15), civil_time(7, 0, 0, 0)
+_DATE, _TIME = date(2024, 6, 15), civil_time(7, 0, 0, 0)
 PIECES_CASES = [
-    pieces(_D),
+    pieces(_DATE),
     pieces(date(-5, 1, 2)),
-    pieces(_D, _T),
-    pieces(_D, civil_time(7, 0, 0, 1500)),
-    pieces(_D, _T, ZULU),
-    pieces(_D, None, ZULU),
-    pieces(_D, None, numeric(-18000)),
-    pieces(_D, _T, numeric(0)),
-    pieces(_D, _T, numeric(0, True)),
-    pieces(_D, _T, numeric(3600, True)),
-    pieces(_D, _T, numeric(19830)),
-    pieces(_D, _T, numeric(-M)),
-    pieces(_D, None, None, named("America/New_York")),
-    pieces(_D, _T, numeric(-14400), named("America/New_York")),
-    pieces(_D, _T, numeric(-14400), named("America/New_York", True)),
-    pieces(_D, _T, ZULU, offset_annotation(19800)),
-    pieces(_D, _T, ZULU, offset_annotation(19800, True)),
-    pieces(_D, _T, None, offset_annotation(-29)),
-    pieces(_D, _T, None, offset_annotation(M)),
-    pieces(_D, None, None, named("")),
-    pieces(_D, None, numeric(0, True), named("日本/東京")),
+    pieces(_DATE, _TIME),
+    pieces(_DATE, civil_time(7, 0, 0, 1500)),
+    pieces(_DATE, _TIME, ZULU),
+    pieces(_DATE, None, ZULU),
+    pieces(_DATE, None, numeric(-18000)),
+    pieces(_DATE, _TIME, numeric(0)),
+    pieces(_DATE, _TIME, numeric(0, True)),
+    pieces(_DATE, _TIME, numeric(3600, True)),
+    pieces(_DATE, _TIME, numeric(19830)),
+    pieces(_DATE, _TIME, numeric(-OFFSET_SECONDS_MAX)),
+    pieces(_DATE, None, None, named("America/New_York")),
+    pieces(_DATE, _TIME, numeric(-14400), named("America/New_York")),
+    pieces(_DATE, _TIME, numeric(-14400), named("America/New_York", True)),
+    pieces(_DATE, _TIME, ZULU, offset_annotation(19800)),
+    pieces(_DATE, _TIME, ZULU, offset_annotation(19800, True)),
+    pieces(_DATE, _TIME, None, offset_annotation(-29)),
+    pieces(_DATE, _TIME, None, offset_annotation(OFFSET_SECONDS_MAX)),
+    pieces(_DATE, None, None, named("")),
+    pieces(_DATE, None, numeric(0, True), named("日本/東京")),
 ]
-for _pc in PIECES_CASES:
-    case("pieces_to_string", _pc)
-    for _p in [printer(lowercase=True, separator=ord(" ")), printer(precision=some(4))]:
-        case("datetime_printer_pieces_to_string", _p, _pc)
-    for _g in ["pieces_date", "pieces_time", "pieces_get_offset", "pieces_time_zone_annotation"]:
-        case(_g, _pc)
-    case("pieces_to_numeric_offset", _pc)
-for _d in DATES[:3]:
-    case("pieces_from_date", _d)
-for _dt in _DTS[:3]:
-    case("pieces_from_datetime", _dt)
-for _t in STAMPS:
-    case("pieces_from_timestamp", _t)
-    case("pieces_from_timestamp_offset", _t, off(-18030))
-for _t, _o in [(ts(0), 0), (ts(0), 1), (ts(0, -1), M), (ts(1_700_000_000), -1)]:
-    case("pieces_from_timestamp_offset", _t, off(_o))
-for _tz in [UTC, UNKNOWN, fixed(19800), fixed(-61), posix("EST5EDT,M3.2.0,M11.1.0"), NY]:
-    case("pieces_from_zoned", zoned(ts(1_700_000_000, 7), _tz))
-for _pc in PIECES_CASES[:3] + PIECES_CASES[12:14]:
-    case("pieces_with_date", _pc, date(-9999, 1, 1))
-    case("pieces_with_time", _pc, civil_time(23, 59, 59, 999_999_999))
-    for _po in [ZULU, numeric(0, True), numeric(-61)]:
-        case("pieces_with_offset", _pc, _po)
-    case("pieces_with_time_zone_annotation", _pc, offset_annotation(3600, True))
-    case("pieces_with_time_zone_name", _pc, "Europe/London")
-    case("pieces_with_time_zone_offset", _pc, off(-34200))
-for _po in [ZULU, numeric(0), numeric(0, True), numeric(-61), numeric(M)]:
-    case("pieces_offset_to_numeric_offset", _po)
-for _s in [0, -1, 19800, -M]:
-    case("pieces_offset_from_offset", off(_s))
-    case("pieces_numeric_offset_from_offset", off(_s))
-    for _neg in [True, False] if _s >= 0 else [True]:
-        _n = numeric(_s, _neg)["numeric"]
-        case("pieces_offset_from_numeric", _n)
-        case("pieces_numeric_offset_offset", _n)
-        case("pieces_numeric_offset_is_negative", _n)
-        case("pieces_numeric_offset_with_negative_zero", _n)
+for _pieces_case in PIECES_CASES:
+    case("pieces_to_string", _pieces_case)
+    for _printer_case in [printer(lowercase=True, separator=ord(" ")), printer(precision=some(4))]:
+        case("datetime_printer_pieces_to_string", _printer_case, _pieces_case)
+    for _getter_name in ["pieces_date", "pieces_time", "pieces_get_offset", "pieces_time_zone_annotation"]:
+        case(_getter_name, _pieces_case)
+    case("pieces_to_numeric_offset", _pieces_case)
+for _date in DATES[:3]:
+    case("pieces_from_date", _date)
+for _datetime in _DATETIMES[:3]:
+    case("pieces_from_datetime", _datetime)
+for _timestamp in STAMPS:
+    case("pieces_from_timestamp", _timestamp)
+    case("pieces_from_timestamp_offset", _timestamp, offset_of(-18030))
+for _timestamp, _offset in [(ts(0), 0), (ts(0), 1), (ts(0, -1), OFFSET_SECONDS_MAX), (ts(1_700_000_000), -1)]:
+    case("pieces_from_timestamp_offset", _timestamp, offset_of(_offset))
+for _time_zone in [UTC, UNKNOWN, fixed(19800), fixed(-61), posix("EST5EDT,M3.2.0,M11.1.0"), NEW_YORK]:
+    case("pieces_from_zoned", zoned(ts(1_700_000_000, 7), _time_zone))
+for _pieces_case in PIECES_CASES[:3] + PIECES_CASES[12:14]:
+    case("pieces_with_date", _pieces_case, date(-9999, 1, 1))
+    case("pieces_with_time", _pieces_case, civil_time(23, 59, 59, 999_999_999))
+    for _pieces_offset_case in [ZULU, numeric(0, True), numeric(-61)]:
+        case("pieces_with_offset", _pieces_case, _pieces_offset_case)
+    case("pieces_with_time_zone_annotation", _pieces_case, offset_annotation(3600, True))
+    case("pieces_with_time_zone_name", _pieces_case, "Europe/London")
+    case("pieces_with_time_zone_offset", _pieces_case, offset_of(-34200))
+for _pieces_offset_case in [ZULU, numeric(0), numeric(0, True), numeric(-61), numeric(OFFSET_SECONDS_MAX)]:
+    case("pieces_offset_to_numeric_offset", _pieces_offset_case)
+for _seconds in [0, -1, 19800, -OFFSET_SECONDS_MAX]:
+    case("pieces_offset_from_offset", offset_of(_seconds))
+    case("pieces_numeric_offset_from_offset", offset_of(_seconds))
+    for _negative in [True, False] if _seconds >= 0 else [True]:
+        _numeric_offset = numeric(_seconds, _negative)["numeric"]
+        case("pieces_offset_from_numeric", _numeric_offset)
+        case("pieces_numeric_offset_offset", _numeric_offset)
+        case("pieces_numeric_offset_is_negative", _numeric_offset)
+        case("pieces_numeric_offset_with_negative_zero", _numeric_offset)
 _ANNOTATIONS = [named("America/New_York"), named("UTC", True), offset_annotation(-18000), offset_annotation(60, True)]
-for _a in _ANNOTATIONS:
-    case("time_zone_annotation_get_kind", _a)
-    case("time_zone_annotation_is_critical", _a)
+for _annotation_case in _ANNOTATIONS:
+    case("time_zone_annotation_get_kind", _annotation_case)
+    case("time_zone_annotation_is_critical", _annotation_case)
 for _name in ["America/New_York", "", "x/y"]:
     case("time_zone_annotation_kind_from_name", _name)
     case("time_zone_annotation_from_name", _name)
-for _s in [0, -18000, M]:
-    case("time_zone_annotation_kind_from_offset", off(_s))
-    case("time_zone_annotation_from_offset", off(_s))
+for _seconds in [0, -18000, OFFSET_SECONDS_MAX]:
+    case("time_zone_annotation_kind_from_offset", offset_of(_seconds))
+    case("time_zone_annotation_from_offset", offset_of(_seconds))
 # the names are among tzdb.py's lookups (its oracle's fat data)
 _LOOKUP = ["America/New_York", "us/pacific", "UTC", "Etc/Unknown", "Mars/Olympus_Mons", ""]
 for _name in _LOOKUP:
@@ -1064,20 +1339,20 @@ for _name in _LOOKUP:
     # a critical one is parsed in the oracle (`fmt_critical`): an empty name is no annotation there
     case("time_zone_annotation_to_time_zone_with", named(_name, _name != ""), BUNDLED)
     case("time_zone_annotation_to_time_zone_with", named(_name), DB_NONE)
-    case("pieces_to_time_zone", pieces(_D, None, None, named(_name)))
-    case("pieces_to_time_zone_with", pieces(_D, _T, ZULU, named(_name)), DB_NONE)
-for _s in [0, 19800, -M]:
-    case("time_zone_annotation_to_time_zone", offset_annotation(_s))
-    case("time_zone_annotation_to_time_zone_with", offset_annotation(_s), DB_NONE)
-    case("pieces_to_time_zone_with", pieces(_D, None, None, offset_annotation(_s)), BUNDLED)
-for _pc in PIECES_CASES[:3]:
-    case("pieces_to_time_zone", _pc)
-    case("pieces_to_time_zone_with", _pc, DB_NONE)
+    case("pieces_to_time_zone", pieces(_DATE, None, None, named(_name)))
+    case("pieces_to_time_zone_with", pieces(_DATE, _TIME, ZULU, named(_name)), DB_NONE)
+for _seconds in [0, 19800, -OFFSET_SECONDS_MAX]:
+    case("time_zone_annotation_to_time_zone", offset_annotation(_seconds))
+    case("time_zone_annotation_to_time_zone_with", offset_annotation(_seconds), DB_NONE)
+    case("pieces_to_time_zone_with", pieces(_DATE, None, None, offset_annotation(_seconds)), BUNDLED)
+for _pieces_case in PIECES_CASES[:3]:
+    case("pieces_to_time_zone", _pieces_case)
+    case("pieces_to_time_zone_with", _pieces_case, DB_NONE)
 
 case("span_printer_new")
-for _sp in [{"lowercase": False}, {"lowercase": True}]:
-    case("span_printer_lowercase", _sp, True)
-    case("span_printer_lowercase", _sp, False)
+for _span_printer in [{"lowercase": False}, {"lowercase": True}]:
+    case("span_printer_lowercase", _span_printer, True)
+    case("span_printer_lowercase", _span_printer, False)
 SPANS = [
     span(),
     span(years=1),
@@ -1096,105 +1371,105 @@ SPANS = [
     span(weeks=1, nanoseconds=1_000_000_000),
     span(microseconds=-1000),
 ]
-for _sp in SPANS:
-    case("span_to_string", _sp)
-    case("span_printer_span_to_string", {"lowercase": True}, _sp)
+for _span in SPANS:
+    case("span_to_string", _span)
+    case("span_printer_span_to_string", {"lowercase": True}, _span)
 DURATIONS = [
-    sd(0),
-    sd(1),
-    sd(59, 999_999_999),
-    sd(60),
-    sd(61, 5),
-    sd(3600),
-    sd(3660),
-    sd(-3601, -100_000_000),
-    sd(0, -1),
-    sd(0, 1_000),
-    sd(-9_223_372_036_854_775_807 - 1, -999_999_999),
-    sd(9_223_372_036_854_775_807, 999_999_999),
-    sd(-9_223_372_036_854_775_807 - 1),
-    sd(86_400 * 400, 120),
+    signed_duration_argument(0),
+    signed_duration_argument(1),
+    signed_duration_argument(59, 999_999_999),
+    signed_duration_argument(60),
+    signed_duration_argument(61, 5),
+    signed_duration_argument(3600),
+    signed_duration_argument(3660),
+    signed_duration_argument(-3601, -100_000_000),
+    signed_duration_argument(0, -1),
+    signed_duration_argument(0, 1_000),
+    signed_duration_argument(-9_223_372_036_854_775_807 - 1, -999_999_999),
+    signed_duration_argument(9_223_372_036_854_775_807, 999_999_999),
+    signed_duration_argument(-9_223_372_036_854_775_807 - 1),
+    signed_duration_argument(86_400 * 400, 120),
 ]
-for _sd in DURATIONS:
-    case("signed_duration_to_string", _sd)
-    case("span_printer_duration_to_string", {"lowercase": True}, _sd)
+for _signed_duration in DURATIONS:
+    case("signed_duration_to_string", _signed_duration)
+    case("span_printer_duration_to_string", {"lowercase": True}, _signed_duration)
 
 # --- the oracle (oracle.py) ---
 
-FT = "jiff::fmt::temporal::"
+RUST_TEMPORAL = "jiff::fmt::temporal::"
 
 
-def _rust_printer(p):
-    out = FT + "DateTimePrinter::new()"
-    if p["lowercase"]:
+def _rust_printer(printer):
+    out = RUST_TEMPORAL + "DateTimePrinter::new()"
+    if printer["lowercase"]:
         out += ".lowercase(true)"
-    if p["separator"] != ord("T"):
-        out += ".separator({}u8)".format(p["separator"])
-    if "some" in p["precision"]:
-        out += ".precision(Some({}u8))".format(p["precision"]["some"])
+    if printer["separator"] != ord("T"):
+        out += ".separator({}u8)".format(printer["separator"])
+    if "some" in printer["precision"]:
+        out += ".precision(Some({}u8))".format(printer["precision"]["some"])
     return out
 
 
-def _rust_span_printer(p):
-    return FT + "SpanPrinter::new()" + (".lowercase(true)" if p["lowercase"] else "")
+def _rust_span_printer(printer):
+    return RUST_TEMPORAL + "SpanPrinter::new()" + (".lowercase(true)" if printer["lowercase"] else "")
 
 
-def _rust_offset(o):
-    return "jiff::tz::Offset::from_seconds({}).unwrap()".format(o["seconds"])
+def _rust_offset(offset):
+    return "jiff::tz::Offset::from_seconds({}).unwrap()".format(offset["seconds"])
 
 
-def _rust_numeric(n):
-    return "fmt_pno({}, {})".format(n["offset"]["seconds"], "true" if n["is_negative"] else "false")
+def _rust_numeric(numeric):
+    return "fmt_pno({}, {})".format(numeric["offset"]["seconds"], "true" if numeric["is_negative"] else "false")
 
 
-def _rust_pieces_offset(po):
-    if po == ZULU:
-        return FT + "PiecesOffset::Zulu"
-    return FT + "PiecesOffset::from({})".format(_rust_numeric(po["numeric"]))
+def _rust_pieces_offset(pieces_offset):
+    if pieces_offset == ZULU:
+        return RUST_TEMPORAL + "PiecesOffset::Zulu"
+    return RUST_TEMPORAL + "PiecesOffset::from({})".format(_rust_numeric(pieces_offset["numeric"]))
 
 
-def _annotation_text(a):
+def _annotation_text(annotation):
     """The annotation as RFC 9557 writes it (a critical one is parsed from it: jiff makes one no other way)."""
-    k = a["kind"]
-    if "named" in k:
-        return "[!" + k["named"] + "]"
-    s = k["offset"]["seconds"]
-    assert s % 60 == 0, a
-    return "[!{}{:02}:{:02}]".format("-" if s < 0 else "+", abs(s) // 3600, abs(s) // 60 % 60)
+    kind = annotation["kind"]
+    if "named" in kind:
+        return "[!" + kind["named"] + "]"
+    seconds = kind["offset"]["seconds"]
+    assert seconds % 60 == 0, annotation
+    return "[!{}{:02}:{:02}]".format("-" if seconds < 0 else "+", abs(seconds) // 3600, abs(seconds) // 60 % 60)
 
 
-def _rust_annotation(a):
-    from .oracle import rust_str
+def _rust_annotation(annotation):
+    from .oracle import rust_string
 
-    if a["critical"]:
-        return "fmt_critical({})".format(rust_str(_annotation_text(a)))
-    k = a["kind"]
-    if "named" in k:
-        return FT + "TimeZoneAnnotation::from({})".format(rust_str(k["named"]))
-    return FT + "TimeZoneAnnotation::from({})".format(_rust_offset(k["offset"]))
-
-
-def _rust_kind(k):
-    from .oracle import rust_str
-
-    if "named" in k:
-        return FT + "TimeZoneAnnotationKind::from({})".format(rust_str(k["named"]))
-    return FT + "TimeZoneAnnotationKind::from({})".format(_rust_offset(k["offset"]))
+    if annotation["critical"]:
+        return "fmt_critical({})".format(rust_string(_annotation_text(annotation)))
+    kind = annotation["kind"]
+    if "named" in kind:
+        return RUST_TEMPORAL + "TimeZoneAnnotation::from({})".format(rust_string(kind["named"]))
+    return RUST_TEMPORAL + "TimeZoneAnnotation::from({})".format(_rust_offset(kind["offset"]))
 
 
-def _rust_pieces(p):
-    out = FT + "Pieces::from({})".format(jiff_date(p["date"]))
-    if "some" in p["time"]:
-        out += ".with_time({})".format(_jiff_time(p["time"]["some"]))
-    if "some" in p["offset"]:
-        out += ".with_offset({})".format(_rust_pieces_offset(p["offset"]["some"]))
-    if "some" in p["time_zone_annotation"]:
-        out += ".with_time_zone_annotation({})".format(_rust_annotation(p["time_zone_annotation"]["some"]))
+def _rust_kind(kind):
+    from .oracle import rust_string
+
+    if "named" in kind:
+        return RUST_TEMPORAL + "TimeZoneAnnotationKind::from({})".format(rust_string(kind["named"]))
+    return RUST_TEMPORAL + "TimeZoneAnnotationKind::from({})".format(_rust_offset(kind["offset"]))
+
+
+def _rust_pieces(pieces):
+    out = RUST_TEMPORAL + "Pieces::from({})".format(jiff_date(pieces["date"]))
+    if "some" in pieces["time"]:
+        out += ".with_time({})".format(_jiff_time(pieces["time"]["some"]))
+    if "some" in pieces["offset"]:
+        out += ".with_offset({})".format(_rust_pieces_offset(pieces["offset"]["some"]))
+    if "some" in pieces["time_zone_annotation"]:
+        out += ".with_time_zone_annotation({})".format(_rust_annotation(pieces["time_zone_annotation"]["some"]))
     return out
 
 
 ORACLE = {
-    "datetime_printer_new": "PrOut(" + FT + "DateTimePrinter::new())",
+    "datetime_printer_new": "PrOut(" + RUST_TEMPORAL + "DateTimePrinter::new())",
     "datetime_printer_lowercase": "PrOut({PR0}.lowercase({a1}))",
     "datetime_printer_separator": "fmt_separator({PR0}, {a1})",
     "datetime_printer_precision": "fmt_precision({PR0}, {OP1})",
@@ -1216,17 +1491,17 @@ ORACLE = {
     "timestamp_display_with_offset_to_string": "{T0}.display_with_offset({O1}).to_string()",
     "zoned_to_string": "{ZD0}.to_string()",
     "pieces_to_string": "{PC0}.to_string()",
-    "span_printer_new": "SppOut(" + FT + "SpanPrinter::new())",
+    "span_printer_new": "SppOut(" + RUST_TEMPORAL + "SpanPrinter::new())",
     "span_printer_lowercase": "SppOut({SPP0}.lowercase({a1}))",
     "span_printer_span_to_string": "{SPP0}.span_to_string(&{SP1})",
     "span_printer_duration_to_string": "{SPP0}.duration_to_string(&{S1})",
     "span_to_string": "{SP0}.to_string()",
     "signed_duration_to_string": "{S0}.to_string()",
-    "pieces_from_date": FT + "Pieces::from({D0})",
-    "pieces_from_datetime": FT + "Pieces::from({DT0})",
-    "pieces_from_timestamp": FT + "Pieces::from({T0})",
-    "pieces_from_timestamp_offset": FT + "Pieces::from(({T0}, {O1}))",
-    "pieces_from_zoned": FT + "Pieces::from(&{ZD0})",
+    "pieces_from_date": RUST_TEMPORAL + "Pieces::from({D0})",
+    "pieces_from_datetime": RUST_TEMPORAL + "Pieces::from({DT0})",
+    "pieces_from_timestamp": RUST_TEMPORAL + "Pieces::from({T0})",
+    "pieces_from_timestamp_offset": RUST_TEMPORAL + "Pieces::from(({T0}, {O1}))",
+    "pieces_from_zoned": RUST_TEMPORAL + "Pieces::from(&{ZD0})",
     "pieces_date": "{PC0}.date()",
     "pieces_time": "{PC0}.time()",
     "pieces_get_offset": "{PC0}.offset()",
@@ -1239,18 +1514,18 @@ ORACLE = {
     "pieces_with_time_zone_name": "{PC0}.with_time_zone_name({a1})",
     "pieces_with_time_zone_offset": "{PC0}.with_time_zone_offset({O1})",
     "pieces_offset_to_numeric_offset": "{PO0}.to_numeric_offset()",
-    "pieces_offset_from_offset": FT + "PiecesOffset::from({O0})",
-    "pieces_offset_from_numeric": FT + "PiecesOffset::from({PN0})",
-    "pieces_numeric_offset_from_offset": FT + "PiecesNumericOffset::from({O0})",
+    "pieces_offset_from_offset": RUST_TEMPORAL + "PiecesOffset::from({O0})",
+    "pieces_offset_from_numeric": RUST_TEMPORAL + "PiecesOffset::from({PN0})",
+    "pieces_numeric_offset_from_offset": RUST_TEMPORAL + "PiecesNumericOffset::from({O0})",
     "pieces_numeric_offset_offset": "{PN0}.offset()",
     "pieces_numeric_offset_is_negative": "{PN0}.is_negative()",
     "pieces_numeric_offset_with_negative_zero": "{PN0}.with_negative_zero()",
     "time_zone_annotation_get_kind": "{TA0}.kind().clone()",
     "time_zone_annotation_is_critical": "{TA0}.is_critical()",
-    "time_zone_annotation_kind_from_name": FT + "TimeZoneAnnotationKind::from({a0})",
-    "time_zone_annotation_kind_from_offset": FT + "TimeZoneAnnotationKind::from({O0})",
-    "time_zone_annotation_from_name": FT + "TimeZoneAnnotation::from({a0})",
-    "time_zone_annotation_from_offset": FT + "TimeZoneAnnotation::from({O0})",
+    "time_zone_annotation_kind_from_name": RUST_TEMPORAL + "TimeZoneAnnotationKind::from({a0})",
+    "time_zone_annotation_kind_from_offset": RUST_TEMPORAL + "TimeZoneAnnotationKind::from({O0})",
+    "time_zone_annotation_from_name": RUST_TEMPORAL + "TimeZoneAnnotation::from({a0})",
+    "time_zone_annotation_from_offset": RUST_TEMPORAL + "TimeZoneAnnotation::from({O0})",
     "time_zone_annotation_to_time_zone": "{TA0}.to_time_zone().map(fmt_tz)",
     "time_zone_annotation_to_time_zone_with": "{TA0}.to_time_zone_with(&{DB1}).map(fmt_tz)",
     "pieces_to_time_zone": "{PC0}.to_time_zone().map(|t| t.map(fmt_tz))",

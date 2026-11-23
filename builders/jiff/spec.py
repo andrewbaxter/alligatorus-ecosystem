@@ -2,21 +2,22 @@
 union, the result unions of its fallible functions, and its functions (signature, failure, callees, body). The core
 (core.py, the jiff-core-<area>.atz modules) and every kit derive from these.
 
-A type reference (`ty`) is a prim name (`PRIMS`), a struct name, an enum name or an option of one
+A type reference (`ty`) is a prim name (`PRIMITIVES`), a struct name, an enum name or an option of one
 (`option(ty)`), or, in a dynamic-only area, a list of one (`list_(ty)`). A fallible function returns its result
 union `r_<ret>`: `ok` with the value, `err` with an `error`.
 
 Bodies live in the area modules (`AREAS`, imported in definition order), which register their structs, enums, errors
 and functions with `struct`, `enum`, `error` and `fn`, and hold their test cases and oracle templates (cases.py,
-oracle.py). A body generator takes the body context (core.Ctx) and yields the function body: a sequence of
-statements that returns (`c.ret`, `c.fail`). Its cases form a test root per target (`area_of`, table.py).
+oracle.py). A body generator takes the body context (core.Context) and yields the function body: a sequence of
+statements that returns (`context.return_`, `context.fail`). Its cases form a test root per target (`area_of`,
+table.py).
 
 Kits (`KITS`): an area module's `KITS` names the kits that build its functions (every kit when absent). An area
 whose `KITS` is `["dynamic"]` is dynamic-only: its functions run where the compiler does (zic's compilation of the
 time zone database, whose output the other kits embed as data), only the dynamic kit stages them and only its test
-roots are made, and only there may a type reference be a list (`list_(ty)`: dynamic `types.list`; Ctx's `list_*`
+roots are made, and only there may a type reference be a list (`list_(ty)`: dynamic `types.list`; Context's `list_*`
 ops). What such an area registers (structs, enums, errors, options and lists first used there) belongs to its kits
-alone (`fns_for`, `structs_for`, `enums_for`, `errors_for`, `options_for`, `results_for`, `lists_for`); a function
+alone (`functions_for`, `structs_for`, `enums_for`, `errors_for`, `options_for`, `results_for`, `lists_for`); a function
 or declaration of another area reaching one is rejected (the closure checks at the end), never skipped."""
 
 import calendar
@@ -24,11 +25,11 @@ import functools
 import hashlib
 import importlib
 import sys
-import time as pytime
+import time as python_time
 from collections import namedtuple
 
 # The abstract prims every kit maps to a type of its target.
-PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
+PRIMITIVES = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 
 # The kit types (docs/jiff.md, Text): opaque to the core, each kit's own. `text` is a run of UTF-8 bytes the core
 # reads (`text_len`, `text_byte`, `text_sub`); `sink` is a byte output the core appends to (`sink_push`, `sink_len`);
@@ -43,27 +44,27 @@ KIT_TYPES = ["text", "sink", "bytes", "tzdb", "text_buf", "bytes_buf"]
 # bytes (jiff's `String`/`Vec<u8>`: llvm `vec(u8)`, dropped with its owner), made by `text_buf_of`/`bytes_buf_of` and
 # read through the views `text_buf_text`/`bytes_buf_bytes` of a borrow of one (valid while the buffer lives). Where
 # memory is managed (dynamic, js) a buffer is the text or bytes itself and both functions are the identity.
-BUF_TYPES = ["text_buf", "bytes_buf"]
+BUFFER_TYPES = ["text_buf", "bytes_buf"]
 
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
 # target has none (dynamic). A function over i128 values (int128.py) has a body per representation.
-REPRS = ["native", "limbs"]
+REPRESENTATIONS = ["native", "limbs"]
 
 # `repr`: the i128 representation the struct belongs to (only that representation's kits declare it), or None.
-Struct = namedtuple("Struct", ["name", "fields", "repr"])
+Struct = namedtuple("Struct", ["name", "fields", "representation"])
 # `payload`: a type reference, or None (no payload).
 Variant = namedtuple("Variant", ["name", "payload"])
 # `params`: (name, ty); `ret`: ty; `fallible`: returns `r_<ret>`; `calls`: callee names; `gen(c)`: the body, or
-# {repr: gen} for a function with a body per i128 representation (`repr_fn`), or None for a kit function
-# (`kit_fn`: every kit writes its own body).
-Fn = namedtuple("Fn", ["name", "params", "ret", "fallible", "calls", "gen"])
+# {repr: gen} for a function with a body per i128 representation (`representation_function`), or None for a kit function
+# (`kit_function`: every kit writes its own body).
+Function = namedtuple("Function", ["name", "parameters", "return_type", "fallible", "calls", "generator"])
 # A test case: a function and its arguments (JSON values of its parameters' types: an int, a bool, an object of a
 # struct's fields).
-Case = namedtuple("Case", ["fn", "args"])
+Case = namedtuple("Case", ["function", "arguments"])
 
 
-def case_ts(second, nanosecond=0):
+def case_timestamp(second, nanosecond=0):
     """A timestamp argument as jiff-core's `Timestamp::new(second, nanosecond)` makes it: a negative second's
     subsecond is negative."""
     if second < 0 < nanosecond:
@@ -71,22 +72,22 @@ def case_ts(second, nanosecond=0):
     return {"second": second, "nanosecond": nanosecond}
 
 
-def case_utc(y, mo, d, h=0, mi=0, s=0):
+def case_utc(year, month, day, hour=0, minute=0, second=0):
     """The Unix second of the UTC civil datetime."""
-    return calendar.timegm((y, mo, d, h, mi, s))
+    return calendar.timegm((year, month, day, hour, minute, second))
 
 
-def case_wall(y, mo, d, h=0, mi=0, s=0, ns=0):
+def case_wall(year, month, day, hour=0, minute=0, second=0, nanosecond=0):
     """A civil datetime argument."""
     return {
-        "date": {"year": y, "month": mo, "day": d},
-        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": ns},
+        "date": {"year": year, "month": month, "day": day},
+        "time": {"hour": hour, "minute": minute, "second": second, "subsec_nanosecond": nanosecond},
     }
 
 
-def case_wall_of(second, ns=0):
+def case_wall_of(second, nanosecond=0):
     """The civil datetime argument of the Unix second `second` (a wall clock's: a second plus an offset)."""
-    return case_wall(*pytime.gmtime(second)[:6], ns)
+    return case_wall(*python_time.gmtime(second)[:6], nanosecond)
 
 
 # The test fixtures, {name: bytes}: a case's argument of a `bytes` parameter names one (checks.py), and a test root
@@ -146,33 +147,41 @@ STRUCTS = []
 STRUCT_OF = {}
 ENUM_OF = {}
 ERROR_OF = {}
-FN_OF = {}
+FUNCTION_OF = {}
 # (name, [variant]): a Rust enum without payloads, a union of payload-less variants on every target.
 # `variants`: the variant names in order; `payloads`: {variant: payload ty or None} (a Rust enum's variants may carry
 # a value: a union with payloads).
 Enum = namedtuple("Enum", ["name", "variants", "payloads"])
 ENUMS = []
-FNS = []
+FUNCTIONS = []
 
 
-def struct(name, *fields, repr=None):
-    assert repr is None or repr in REPRS, repr
+def struct(name, *fields, representation=None):
+    assert representation is None or representation in REPRESENTATIONS, representation
     assert name not in STRUCT_OF, name
-    STRUCT_OF[name] = Struct(name, list(fields), repr)
+    STRUCT_OF[name] = Struct(name, list(fields), representation)
     STRUCTS.append(STRUCT_OF[name])
     STRUCT_AREA[name] = _registering_area(optional=True)
     return name
 
 
-def structs_for(repr, kit):
+def structs_for(representation, kit):
     """The structs the kit `kit` (of the i128 representation `repr`) declares."""
-    return [s for s in STRUCTS if (s.repr is None or s.repr == repr) and in_kit(STRUCT_AREA[s.name], kit)]
+    return [
+        struct
+        for struct in STRUCTS
+        if (struct.representation is None or struct.representation == representation)
+        and in_kit(STRUCT_AREA[struct.name], kit)
+    ]
 
 
 def enum(name, *variants):
     """Registers the enum `name`: each variant a name, or (name, payload ty) for one carrying a value."""
-    names = [v if isinstance(v, str) else v[0] for v in variants]
-    payloads = {v if isinstance(v, str) else v[0]: None if isinstance(v, str) else v[1] for v in variants}
+    names = [variant if isinstance(variant, str) else variant[0] for variant in variants]
+    payloads = {
+        variant if isinstance(variant, str) else variant[0]: None if isinstance(variant, str) else variant[1]
+        for variant in variants
+    }
     assert name not in ENUM_OF, name
     ENUM_OF[name] = Enum(name, names, payloads)
     ENUMS.append(ENUM_OF[name])
@@ -181,18 +190,18 @@ def enum(name, *variants):
 
 
 def enums_for(kit):
-    return [n for n in ENUMS if in_kit(ENUM_AREA[n.name], kit)]
+    return [enum for enum in ENUMS if in_kit(ENUM_AREA[enum.name], kit)]
 
 
-def _record_use(uses, ty):
+def _record_use(uses, type_):
     """Records in `uses` ({type ref: [areas]}) that the registering area uses `ty` (a use after the areas' imports,
     by a body generator, is of a type registered already)."""
     if _registering is _DONE:
-        assert ty in uses, ty
+        assert type_ in uses, type_
         return
     area = _registering_area(optional=True)
-    if area not in uses.setdefault(ty, []):
-        uses[ty].append(area)
+    if area not in uses.setdefault(type_, []):
+        uses[type_].append(area)
 
 
 # The value types of the option types (`option(ty)`: the type reference `option_<ty>`), the targets' own options.
@@ -201,27 +210,27 @@ OPTIONS = []
 OPTION_PREFIX = "option_"
 
 
-def option(ty):
+def option(type_):
     """The type reference of an option of `ty` (a prim, struct or enum), registered on first use."""
-    assert not is_option(ty) and not is_list(ty), ty
-    if ty not in OPTIONS:
-        OPTIONS.append(ty)
-    _record_use(OPTION_AREAS, ty)
-    return OPTION_PREFIX + ty
+    assert not is_option(type_) and not is_list(type_), type_
+    if type_ not in OPTIONS:
+        OPTIONS.append(type_)
+    _record_use(OPTION_AREAS, type_)
+    return OPTION_PREFIX + type_
 
 
 def options_for(kit):
     """The options (their value types) the kit `kit` declares: those an area of the kit uses."""
-    return [ty for ty in OPTIONS if any(in_kit(a, kit) for a in OPTION_AREAS[ty])]
+    return [type_ for type_ in OPTIONS if any(in_kit(area, kit) for area in OPTION_AREAS[type_])]
 
 
-def is_option(ty):
-    return ty.startswith(OPTION_PREFIX) and ty[len(OPTION_PREFIX) :] in OPTIONS
+def is_option(type_):
+    return type_.startswith(OPTION_PREFIX) and type_[len(OPTION_PREFIX) :] in OPTIONS
 
 
-def option_inner(ty):
-    assert is_option(ty), ty
-    return ty[len(OPTION_PREFIX) :]
+def option_inner(type_):
+    assert is_option(type_), type_
+    return type_[len(OPTION_PREFIX) :]
 
 
 # Borrows (`ref_(ty)`: the type reference `ref_<ty>`), a function parameter's type only: jiff's `&T`, a shared
@@ -232,18 +241,18 @@ def option_inner(ty):
 REF_PREFIX = "ref_"
 
 
-def ref_(ty):
-    assert owns(ty), (ty, "a borrow of a type that owns nothing")
-    return REF_PREFIX + ty
+def ref_(type_):
+    assert owns(type_), (type_, "a borrow of a type that owns nothing")
+    return REF_PREFIX + type_
 
 
-def is_ref(ty):
-    return ty.startswith(REF_PREFIX) and owns(ty[len(REF_PREFIX) :])
+def is_ref(type_):
+    return type_.startswith(REF_PREFIX) and owns(type_[len(REF_PREFIX) :])
 
 
-def ref_inner(ty):
-    assert is_ref(ty), ty
-    return ty[len(REF_PREFIX) :]
+def ref_inner(type_):
+    assert is_ref(type_), type_
+    return type_[len(REF_PREFIX) :]
 
 
 # Counted values (`shared_(struct)`: the type reference `shared_<struct>`): jiff's `Arc<T>` of an owned struct, made
@@ -264,64 +273,66 @@ def shared_(struct_name):
     return SHARED_PREFIX + struct_name
 
 
-def is_shared(ty):
-    return ty.startswith(SHARED_PREFIX) and ty[len(SHARED_PREFIX) :] in STRUCT_OF
+def is_shared(type_):
+    return type_.startswith(SHARED_PREFIX) and type_[len(SHARED_PREFIX) :] in STRUCT_OF
 
 
-def shared_inner(ty):
-    assert is_shared(ty), ty
-    return ty[len(SHARED_PREFIX) :]
+def shared_inner(type_):
+    assert is_shared(type_), type_
+    return type_[len(SHARED_PREFIX) :]
 
 
-def view_of(ty):
+def view_of(type_):
     """The view type of a counted struct's field type `ty`: a buffer's text or bytes, an option of one an option of
     that, any other type itself (owning nothing)."""
-    if ty == "text_buf":
+    if type_ == "text_buf":
         return "text"
-    if ty == "bytes_buf":
+    if type_ == "bytes_buf":
         return "bytes"
-    if is_option(ty) and option_inner(ty) in BUF_TYPES:
-        return option(view_of(option_inner(ty)))
-    assert not owns(ty), (ty, "a counted struct's field owning more than a buffer")
-    return ty
+    if is_option(type_) and option_inner(type_) in BUFFER_TYPES:
+        return option(view_of(option_inner(type_)))
+    assert not owns(type_), (type_, "a counted struct's field owning more than a buffer")
+    return type_
 
 
-def handle(name, owned, view, field=None, owned_json=lambda v: v):
+def handle(name, owned, view, field=None, owned_json=lambda view_json: view_json):
     """Registers the handle `name` over the owned struct `owned` (fields of buffers and types owning nothing) read as
     the struct `view` (Handle), and its kit functions; the counted type reference."""
-    o = struct_named(owned)
+    owned_struct = struct_named(owned)
     if field is None:
-        v = struct_named(view)
-        assert [n for n, _ in o.fields] == [n for n, _ in v.fields], (owned, view)
-        assert all(view_of(t) == vt for (_, t), (_, vt) in zip(o.fields, v.fields)), (owned, view)
+        view_struct = struct_named(view)
+        assert [name for name, _ in owned_struct.fields] == [name for name, _ in view_struct.fields], (owned, view)
+        assert all(
+            view_of(type_) == view_type for (_, type_), (_, view_type) in zip(owned_struct.fields, view_struct.fields)
+        ), (owned, view)
     else:
-        assert dict(o.fields)[field] == view and not owns(view), (owned, field, view)
+        assert dict(owned_struct.fields)[field] == view and not owns(view), (owned, field, view)
     assert name not in HANDLES, name
     HANDLES[name] = Handle(name, owned, view, field, owned_json)
-    ty = shared_(owned)
-    kit_fn(name + "_new", [("value", owned)], ty)
-    kit_fn(name + "_clone", [("h", ref_(ty))], ty)
-    kit_fn(name + "_view", [("h", ref_(ty))], view)
-    return ty
+    type_ = shared_(owned)
+    kit_function(name + "_new", [("value", owned)], type_)
+    kit_function(name + "_clone", [("h", ref_(type_))], type_)
+    kit_function(name + "_view", [("h", ref_(type_))], view)
+    return type_
 
 
-def handle_of(ty):
+def handle_of(type_):
     """The handle whose counted type is `ty`."""
-    (h,) = [h for h in HANDLES.values() if shared_(h.owned) == ty]
-    return h
+    (handle_,) = [handle_ for handle_ in HANDLES.values() if shared_(handle_.owned) == type_]
+    return handle_
 
 
-def owns(ty):
+def owns(type_):
     """Whether values of the type reference `ty` own something (a buffer or a counted value, held directly or through
     structs, enum payloads and options): such a value is moved, borrowed (`ref_`) or cloned, never copied."""
-    if ty in BUF_TYPES or is_shared(ty):
+    if type_ in BUFFER_TYPES or is_shared(type_):
         return True
-    if is_option(ty):
-        return owns(option_inner(ty))
-    if is_enum(ty):
-        return any(t is not None and owns(t) for t in enum_named(ty).payloads.values())
-    if ty in STRUCT_OF:
-        return any(owns(t) for _, t in STRUCT_OF[ty].fields)
+    if is_option(type_):
+        return owns(option_inner(type_))
+    if is_enum(type_):
+        return any(type_ is not None and owns(type_) for type_ in enum_named(type_).payloads.values())
+    if type_ in STRUCT_OF:
+        return any(owns(type_) for _, type_ in STRUCT_OF[type_].fields)
     return False
 
 
@@ -331,29 +342,29 @@ LISTS = []
 LIST_PREFIX = "list_"
 
 
-def list_(ty):
+def list_(type_):
     """The type reference of a list of `ty` (a prim, kit type, struct, enum or list), registered on first use."""
-    if ty not in LISTS:
-        LISTS.append(ty)
-    _record_use(LIST_AREAS, ty)
-    return LIST_PREFIX + ty
+    if type_ not in LISTS:
+        LISTS.append(type_)
+    _record_use(LIST_AREAS, type_)
+    return LIST_PREFIX + type_
 
 
-def is_list(ty):
-    return ty.startswith(LIST_PREFIX) and ty[len(LIST_PREFIX) :] in LISTS
+def is_list(type_):
+    return type_.startswith(LIST_PREFIX) and type_[len(LIST_PREFIX) :] in LISTS
 
 
-def list_inner(ty):
-    assert is_list(ty), ty
-    return ty[len(LIST_PREFIX) :]
+def list_inner(type_):
+    assert is_list(type_), type_
+    return type_[len(LIST_PREFIX) :]
 
 
 def lists_for(kit):
-    return [ty for ty in LISTS if any(in_kit(a, kit) for a in LIST_AREAS[ty])]
+    return [type_ for type_ in LISTS if any(in_kit(area, kit) for area in LIST_AREAS[type_])]
 
 
-def is_enum(ty):
-    return ty in ENUM_OF
+def is_enum(type_):
+    return type_ in ENUM_OF
 
 
 def enum_named(name):
@@ -377,40 +388,40 @@ def _registering_area(optional=False):
     return _registering
 
 
-def _register_fn(f):
-    assert f.name not in FN_OF, f.name
-    FN_OF[f.name] = f
-    FNS.append(f)
-    AREA_OF[f.name] = _registering_area()
+def _register_function(function):
+    assert function.name not in FUNCTION_OF, function.name
+    FUNCTION_OF[function.name] = function
+    FUNCTIONS.append(function)
+    AREA_OF[function.name] = _registering_area()
 
 
-def repr_fn(name, params, ret, gens, calls=()):
+def representation_function(name, parameters, return_type, gens, calls=()):
     """Registers the function `name` with a body per i128 representation (`gens`: {repr: gen})."""
-    assert sorted(gens) == sorted(REPRS), name
-    _register_fn(Fn(name, list(params), ret, False, list(calls), dict(gens)))
+    assert sorted(gens) == sorted(REPRESENTATIONS), name
+    _register_function(Function(name, list(parameters), return_type, False, list(calls), dict(gens)))
 
 
-def kit_fn(name, params, ret):
+def kit_function(name, parameters, return_type):
     """Registers the kit function `name` (over the kit types, KIT_TYPES): no core body, each kit writes its own."""
-    _register_fn(Fn(name, list(params), ret, False, [], None))
+    _register_function(Function(name, list(parameters), return_type, False, [], None))
 
 
-def fns_for(kit):
+def functions_for(kit):
     """The functions the kit `kit` builds (those of its areas)."""
-    return [f for f in FNS if in_kit(AREA_OF[f.name], kit)]
+    return [function for function in FUNCTIONS if in_kit(AREA_OF[function.name], kit)]
 
 
-def is_kit_fn(f):
-    return f.gen is None
+def is_kit_function(function):
+    return function.generator is None
 
 
-def is_kit_type(ty):
-    return ty in KIT_TYPES
+def is_kit_type(type_):
+    return type_ in KIT_TYPES
 
 
-def is_printer(f):
+def is_printer(function):
     """A function printing to a `sink` parameter (its public form returns the text it printed)."""
-    return any(ty == "sink" for _, ty in f.params)
+    return any(type_ == "sink" for _, type_ in function.parameters)
 
 
 # The result union of a fallible printer's public form (no core function's: a fallible function returns no text):
@@ -420,34 +431,38 @@ PRINTER_RESULT = "r_text"
 
 def fallible_printers(kit):
     """The fallible printers the kit `kit` builds (their public form returns `PRINTER_RESULT`)."""
-    return [f for f in fns_for(kit) if is_printer(f) and f.fallible]
+    return [function for function in functions_for(kit) if is_printer(function) and function.fallible]
 
 
-def gens_of(f):
+def generators_of(function):
     """{repr: gen} of the function `f`: one body for every representation, or its own per representation."""
-    return f.gen if isinstance(f.gen, dict) else {repr: f.gen for repr in REPRS}
+    return (
+        function.generator
+        if isinstance(function.generator, dict)
+        else {representation: function.generator for representation in REPRESENTATIONS}
+    )
 
 
-def fn(name, params, ret, fallible=False, calls=()):
+def function(name, parameters, return_type, fallible=False, calls=()):
     """Registers the decorated body generator as the function `name`."""
 
-    def register(gen):
-        _register_fn(Fn(name, list(params), ret, fallible, list(calls), gen))
-        return gen
+    def register(generator):
+        _register_function(Function(name, list(parameters), return_type, fallible, list(calls), generator))
+        return generator
 
     return register
 
 
 # --- bounds: jiff-core's `define_bounds!` table (bounds.rs), (name, prim, min, max) ---
 
-NANOS_PER_SEC = 1_000_000_000
-SECS_PER_MIN = 60
-SECS_PER_HOUR = 3600
-SECS_PER_CIVIL_DAY = 86400
-SECS_PER_CIVIL_WEEK = 7 * SECS_PER_CIVIL_DAY
-NANOS_PER_CIVIL_DAY = SECS_PER_CIVIL_DAY * NANOS_PER_SEC
-MICROS_PER_MILLI = 1000
-MILLIS_PER_SEC = 1000
+NANOSECONDS_PER_SECOND = 1_000_000_000
+SECONDS_PER_MINUTE = 60
+SECONDS_PER_HOUR = 3600
+SECONDS_PER_CIVIL_DAY = 86400
+SECONDS_PER_CIVIL_WEEK = 7 * SECONDS_PER_CIVIL_DAY
+NANOSECONDS_PER_CIVIL_DAY = SECONDS_PER_CIVIL_DAY * NANOSECONDS_PER_SECOND
+MICROSECONDS_PER_MILLISECOND = 1000
+MILLISECONDS_PER_SECOND = 1000
 
 I32_MIN = -(2**31)
 I32_MAX = 2**31 - 1
@@ -456,31 +471,31 @@ I64_MAX = 2**63 - 1
 
 YEAR_MIN = -9999
 YEAR_MAX = 9999
-OFFSET_TOTAL_SECONDS_MAX = 25 * SECS_PER_HOUR + 59 * 60 + 59
+OFFSET_TOTAL_SECONDS_MAX = 25 * SECONDS_PER_HOUR + 59 * 60 + 59
 UNIX_EPOCH_SECONDS_MIN = -377705116800 + OFFSET_TOTAL_SECONDS_MAX
 UNIX_EPOCH_SECONDS_MAX = 253402300799 - OFFSET_TOTAL_SECONDS_MAX
 
 
-def _next_multiple_of(n, m):
-    return -(-n // m) * m
+def _next_multiple_of(value, multiple):
+    return -(-value // multiple) * multiple
 
 
 DELTA_SECONDS_MAX = _next_multiple_of(
-    (UNIX_EPOCH_SECONDS_MAX - UNIX_EPOCH_SECONDS_MIN + 1) + OFFSET_TOTAL_SECONDS_MAX + SECS_PER_CIVIL_DAY,
-    SECS_PER_CIVIL_DAY,
+    (UNIX_EPOCH_SECONDS_MAX - UNIX_EPOCH_SECONDS_MIN + 1) + OFFSET_TOTAL_SECONDS_MAX + SECONDS_PER_CIVIL_DAY,
+    SECONDS_PER_CIVIL_DAY,
 )
-SPAN_MINUTES_MAX = DELTA_SECONDS_MAX // SECS_PER_MIN
+SPAN_MINUTES_MAX = DELTA_SECONDS_MAX // SECONDS_PER_MINUTE
 SPAN_HOURS_MAX = SPAN_MINUTES_MAX // 60
 SPAN_DAYS_MAX = SPAN_HOURS_MAX // 24
-UNIX_EPOCH_MILLIS_MIN = UNIX_EPOCH_SECONDS_MIN * MILLIS_PER_SEC
-UNIX_EPOCH_MILLIS_MAX = UNIX_EPOCH_SECONDS_MAX * MILLIS_PER_SEC
+UNIX_EPOCH_MILLIS_MIN = UNIX_EPOCH_SECONDS_MIN * MILLISECONDS_PER_SECOND
+UNIX_EPOCH_MILLIS_MAX = UNIX_EPOCH_SECONDS_MAX * MILLISECONDS_PER_SECOND
 
 # `what`: the quantity as jiff's error messages name it.
-Bound = namedtuple("Bound", ["name", "prim", "min", "max", "what"])
+Bound = namedtuple("Bound", ["name", "primitive", "min", "max", "what"])
 
 BOUNDS = [
-    Bound("civil_day_nanosecond", "i64", 0, NANOS_PER_CIVIL_DAY - 1, "nanoseconds (in one civil day)"),
-    Bound("civil_day_second", "i32", 0, SECS_PER_CIVIL_DAY - 1, "seconds (in one civil day)"),
+    Bound("civil_day_nanosecond", "i64", 0, NANOSECONDS_PER_CIVIL_DAY - 1, "nanoseconds (in one civil day)"),
+    Bound("civil_day_second", "i32", 0, SECONDS_PER_CIVIL_DAY - 1, "seconds (in one civil day)"),
     Bound("day", "i8", 1, 31, "day"),
     Bound("day_of_year", "i16", 1, 366, "day-of-year"),
     Bound("day_of_year_no_leap", "i16", 1, 365, "day-of-year (skipping Feb 29)"),
@@ -496,8 +511,8 @@ BOUNDS = [
     Bound(
         "nth_weekday",
         "i32",
-        -(DELTA_SECONDS_MAX // SECS_PER_CIVIL_WEEK),
-        DELTA_SECONDS_MAX // SECS_PER_CIVIL_WEEK,
+        -(DELTA_SECONDS_MAX // SECONDS_PER_CIVIL_WEEK),
+        DELTA_SECONDS_MAX // SECONDS_PER_CIVIL_WEEK,
         "nth weekday",
     ),
     Bound("nth_weekday_of_month", "i8", -5, 5, "nth weekday of month"),
@@ -512,14 +527,20 @@ BOUNDS = [
         "time zone offset total seconds",
     ),
     Bound("second", "i8", 0, 59, "second"),
-    Bound("subsec_nanosecond", "i32", 0, NANOS_PER_SEC - 1, "subsecond nanosecond"),
-    Bound("signed_subsec_nanosecond", "i32", -(NANOS_PER_SEC - 1), NANOS_PER_SEC - 1, "subsecond nanosecond"),
+    Bound("subsec_nanosecond", "i32", 0, NANOSECONDS_PER_SECOND - 1, "subsecond nanosecond"),
+    Bound(
+        "signed_subsec_nanosecond",
+        "i32",
+        -(NANOSECONDS_PER_SECOND - 1),
+        NANOSECONDS_PER_SECOND - 1,
+        "subsecond nanosecond",
+    ),
     Bound("timestamp_arithmetic_nanosecond", "i32", I32_MIN, I32_MAX, "nanosecond"),
     Bound(
         "unix_epoch_days",
         "i32",
-        (UNIX_EPOCH_SECONDS_MIN - OFFSET_TOTAL_SECONDS_MAX) // SECS_PER_CIVIL_DAY,
-        (UNIX_EPOCH_SECONDS_MAX + OFFSET_TOTAL_SECONDS_MAX) // SECS_PER_CIVIL_DAY,
+        (UNIX_EPOCH_SECONDS_MIN - OFFSET_TOTAL_SECONDS_MAX) // SECONDS_PER_CIVIL_DAY,
+        (UNIX_EPOCH_SECONDS_MAX + OFFSET_TOTAL_SECONDS_MAX) // SECONDS_PER_CIVIL_DAY,
         "Unix epoch days",
     ),
     Bound(
@@ -528,8 +549,8 @@ BOUNDS = [
     Bound(
         "unix_epoch_microseconds",
         "i64",
-        UNIX_EPOCH_MILLIS_MIN * MICROS_PER_MILLI,
-        UNIX_EPOCH_MILLIS_MAX * MICROS_PER_MILLI,
+        UNIX_EPOCH_MILLIS_MIN * MICROSECONDS_PER_MILLISECOND,
+        UNIX_EPOCH_MILLIS_MAX * MICROSECONDS_PER_MILLISECOND,
         "Unix timestamp microseconds",
     ),
     Bound("unix_epoch_seconds", "i64", UNIX_EPOCH_SECONDS_MIN, UNIX_EPOCH_SECONDS_MAX, "Unix timestamp seconds"),
@@ -561,10 +582,10 @@ BOUNDS = [
     Bound("fmt_padding", "i16", 0, 255, "padding"),
 ]
 
-BOUND = {b.name: b for b in BOUNDS}
+BOUND = {bound.name: bound for bound in BOUNDS}
 # The bounds' enum, a variant per bound by its name (the `bounds` error's payload: a bound's identity, not its
 # position in `BOUNDS`).
-BOUND_ENUM = enum("bound", *[b.name for b in BOUNDS])
+BOUND_ENUM = enum("bound", *[bound.name for bound in BOUNDS])
 
 
 # --- the error union ---
@@ -584,7 +605,7 @@ def error(name, payload=None):
 
 def errors_for(kit):
     """The error union's variants on the kit `kit`."""
-    return [v for v in ERROR if in_kit(ERROR_AREA[v.name], kit)]
+    return [variant for variant in ERROR if in_kit(ERROR_AREA[variant.name], kit)]
 
 
 # a quantity outside its bound; the payload is the bound (`BOUND_ENUM`)
@@ -605,9 +626,9 @@ def results():
     (after the areas' imports: every function is registered)."""
     assert _registering is _DONE
     out = []
-    for f in FNS:
-        if f.fallible and f.ret not in out:
-            out.append(f.ret)
+    for function in FUNCTIONS:
+        if function.fallible and function.return_type not in out:
+            out.append(function.return_type)
     return out
 
 
@@ -617,28 +638,28 @@ def results_for(kit):
     areas' imports)."""
     assert _registering is _DONE
     out = []
-    for f in fns_for(kit):
-        if f.fallible and f.ret not in out:
-            out.append(f.ret)
+    for function in functions_for(kit):
+        if function.fallible and function.return_type not in out:
+            out.append(function.return_type)
     return out
 
 
-def result_name(ty):
-    return "r_" + ty
+def result_name(type_):
+    return "r_" + type_
 
 
-def area_of(f):
+def area_of(function):
     """The area (`civil`, `time`, ...) whose import registered the function `f`: its cases form that area's test
     roots."""
-    return AREA_OF[f.name]
+    return AREA_OF[function.name]
 
 
-def fn_named(name):
-    return FN_OF[name]
+def function_named(name):
+    return FUNCTION_OF[name]
 
 
-def is_prim(ty):
-    return ty in PRIMS
+def is_primitive(type_):
+    return type_ in PRIMITIVES
 
 
 def struct_named(name):
@@ -652,12 +673,14 @@ def error_named(name):
 
 def types_used():
     """Every type reference a declaration uses, checked against the declared structs."""
-    refs = [ty for s in STRUCTS for _, ty in s.fields]
-    refs += [v.payload for v in ERROR if v.payload is not None]
-    refs += [ty for n in ENUMS for ty in n.payloads.values() if ty is not None]
-    refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
-    for ty in refs:
-        inner = ty
+    refs = [type_ for struct in STRUCTS for _, type_ in struct.fields]
+    refs += [variant.payload for variant in ERROR if variant.payload is not None]
+    refs += [type_ for enum in ENUMS for type_ in enum.payloads.values() if type_ is not None]
+    refs += [type_ for function in FUNCTIONS for _, type_ in function.parameters] + [
+        function.return_type for function in FUNCTIONS
+    ]
+    for type_ in refs:
+        inner = type_
         while is_option(inner) or is_list(inner) or is_ref(inner) or is_shared(inner):
             if is_ref(inner):
                 inner = ref_inner(inner)
@@ -665,25 +688,25 @@ def types_used():
                 inner = shared_inner(inner)
             else:
                 inner = option_inner(inner) if is_option(inner) else list_inner(inner)
-        assert is_prim(inner) or is_kit_type(inner) or is_enum(inner) or inner in STRUCT_OF, ty
+        assert is_primitive(inner) or is_kit_type(inner) or is_enum(inner) or inner in STRUCT_OF, type_
     return refs
 
 
-def _kit_has(kit, ty):
+def _kit_has(kit, type_):
     """Whether the type reference `ty` exists on the kit `kit`."""
-    if is_prim(ty) or is_kit_type(ty):
+    if is_primitive(type_) or is_kit_type(type_):
         return True
-    if is_ref(ty):
-        return _kit_has(kit, ref_inner(ty))
-    if is_shared(ty):
-        return _kit_has(kit, shared_inner(ty))
-    if is_option(ty):
-        return option_inner(ty) in options_for(kit) and _kit_has(kit, option_inner(ty))
-    if is_list(ty):
-        return kit == "dynamic" and list_inner(ty) in lists_for(kit) and _kit_has(kit, list_inner(ty))
-    if is_enum(ty):
-        return in_kit(ENUM_AREA[ty], kit)
-    return in_kit(STRUCT_AREA[ty], kit)
+    if is_ref(type_):
+        return _kit_has(kit, ref_inner(type_))
+    if is_shared(type_):
+        return _kit_has(kit, shared_inner(type_))
+    if is_option(type_):
+        return option_inner(type_) in options_for(kit) and _kit_has(kit, option_inner(type_))
+    if is_list(type_):
+        return kit == "dynamic" and list_inner(type_) in lists_for(kit) and _kit_has(kit, list_inner(type_))
+    if is_enum(type_):
+        return in_kit(ENUM_AREA[type_], kit)
+    return in_kit(STRUCT_AREA[type_], kit)
 
 
 def check_kits():
@@ -691,23 +714,38 @@ def check_kits():
     another area using a dynamic-only one is rejected here, not skipped by the kits), and a list type is only ever
     the dynamic kit's."""
     for kit in KITS:
-        fns = {f.name for f in fns_for(kit)}
-        for f in fns_for(kit):
-            for callee in f.calls:
-                assert callee in fns, (kit, f.name, "calls", callee, "which the kit doesn't build")
-            for ty in [t for _, t in f.params] + [f.ret]:
-                assert _kit_has(kit, ty), (kit, f.name, "uses", ty, "which the kit doesn't have")
-        for s in STRUCTS:
-            if in_kit(STRUCT_AREA[s.name], kit):
-                for _, ty in s.fields:
-                    assert _kit_has(kit, ty), (kit, s.name, "holds", ty, "which the kit doesn't have")
-        for n in enums_for(kit):
-            for ty in n.payloads.values():
-                assert ty is None or _kit_has(kit, ty), (kit, n.name, "carries", ty, "which the kit doesn't have")
-        for v in errors_for(kit):
-            assert v.payload is None or _kit_has(kit, v.payload), (kit, v.name, "carries", v.payload)
-    for ty, areas in LIST_AREAS.items():
-        assert all(kits_of_area(a) == DYNAMIC_ONLY for a in areas), ("a list outside a dynamic-only area", ty, areas)
+        names = {function.name for function in functions_for(kit)}
+        for function in functions_for(kit):
+            for callee in function.calls:
+                assert callee in names, (kit, function.name, "calls", callee, "which the kit doesn't build")
+            for type_ in [type_ for _, type_ in function.parameters] + [function.return_type]:
+                assert _kit_has(kit, type_), (kit, function.name, "uses", type_, "which the kit doesn't have")
+        for struct in STRUCTS:
+            if in_kit(STRUCT_AREA[struct.name], kit):
+                for _, type_ in struct.fields:
+                    assert _kit_has(kit, type_), (kit, struct.name, "holds", type_, "which the kit doesn't have")
+        for enum in enums_for(kit):
+            for type_ in enum.payloads.values():
+                assert type_ is None or _kit_has(kit, type_), (
+                    kit,
+                    enum.name,
+                    "carries",
+                    type_,
+                    "which the kit doesn't have",
+                )
+        for variant in errors_for(kit):
+            assert variant.payload is None or _kit_has(kit, variant.payload), (
+                kit,
+                variant.name,
+                "carries",
+                variant.payload,
+            )
+    for type_, areas in LIST_AREAS.items():
+        assert all(kits_of_area(area) == DYNAMIC_ONLY for area in areas), (
+            "a list outside a dynamic-only area",
+            type_,
+            areas,
+        )
 
 
 # The area modules, in definition order: each registers its declarations as its import runs, as the area
@@ -751,44 +789,48 @@ for _name in [
     _registering = _name
     AREAS.append(importlib.import_module("." + _name, __package__))
     _KITS_OF[_name] = getattr(AREAS[-1], "KITS", KITS)
-    assert all(k in KITS for k in _KITS_OF[_name]), (_name, _KITS_OF[_name])
+    assert all(kit in KITS for kit in _KITS_OF[_name]), (_name, _KITS_OF[_name])
 _registering = _DONE
 
 from . import table  # noqa: E402
 
-assert [a.__name__.rsplit(".", 1)[1] for a in AREAS] == table.AREAS
+assert [area.__name__.rsplit(".", 1)[1] for area in AREAS] == table.AREAS
 assert KITS == table.KITS
 # the registry's test roots (table.py can't import the areas) are made for the kits of each area
-for _a in AREAS:
-    _name = _a.__name__.rsplit(".", 1)[1]
+for _area in AREAS:
+    _name = _area.__name__.rsplit(".", 1)[1]
     assert table.kits_of(_name) == kits_of_area(_name), (_name, "table.KITS_OF differs from the area's KITS")
 # every part of an area's test roots within its size (the roots group cases by their function's area)
 for _name, _parts in table.PARTS.items():
-    _n = sum(1 for _a in AREAS for c in _a.CASES if AREA_OF[c.fn] == _name)
+    _count = sum(1 for _area_module in AREAS for case in _area_module.CASES if AREA_OF[case.function] == _name)
     # an area without cases (tested through another's) has no parts
-    assert _n == 0 if _parts == 0 else -(-_n // _parts) <= table.PART_CASES, (_name, _n, "cases: raise table.PARTS")
+    assert _count == 0 if _parts == 0 else -(-_count // _parts) <= table.PART_CASES, (
+        _name,
+        _count,
+        "cases: raise table.PARTS",
+    )
 
 types_used()
 check_kits()
 # one export namespace: every struct, enum and function name (and the unions'), each once
 _names = (
-    [s.name for s in STRUCTS]
-    + [n.name for n in ENUMS]
-    + [f.name for f in FNS]
+    [struct.name for struct in STRUCTS]
+    + [enum.name for enum in ENUMS]
+    + [function.name for function in FUNCTIONS]
     + ["e"]
-    + [result_name(t) for t in results()]
-    + ([PRINTER_RESULT] if any(is_printer(f) and f.fallible for f in FNS) else [])
+    + [result_name(type_) for type_ in results()]
+    + ([PRINTER_RESULT] if any(is_printer(function) and function.fallible for function in FUNCTIONS) else [])
 )
-assert len(_names) == len(set(_names)), sorted({n for n in _names if _names.count(n) > 1})
-for _f in FNS:
-    for _callee in _f.calls:
-        fn_named(_callee)
+assert len(_names) == len(set(_names)), sorted({name for name in _names if _names.count(name) > 1})
+for _function in FUNCTIONS:
+    for _callee in _function.calls:
+        function_named(_callee)
     # a sink and a borrow are only ever parameters
-    held = [_f.ret] + [t for s in STRUCTS for _, t in s.fields]
-    held += [t for n in ENUMS for t in n.payloads.values() if t is not None] + OPTIONS + LISTS
-    assert all(ty != "sink" and not is_ref(ty) for ty in held), _f.name
+    held = [_function.return_type] + [type_ for struct in STRUCTS for _, type_ in struct.fields]
+    held += [type_ for enum in ENUMS for type_ in enum.payloads.values() if type_ is not None] + OPTIONS + LISTS
+    assert all(type_ != "sink" and not is_ref(type_) for type_ in held), _function.name
     # a printer returns the sink's length (an i64): its public form returns the printed text (a fallible one's in
     # the result union PRINTER_RESULT)
-    assert not is_printer(_f) or _f.ret == "i64", _f.name
+    assert not is_printer(_function) or _function.return_type == "i64", _function.name
     # a fallible function's result union holds no text (its public form would need a result union of the string)
-    assert not (_f.fallible and _f.ret == "text"), _f.name
+    assert not (_function.fallible and _function.return_type == "text"), _function.name

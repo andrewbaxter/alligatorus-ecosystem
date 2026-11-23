@@ -21,18 +21,18 @@ import re
 import subprocess
 import tempfile
 
-from .spec import Case, error, fixture_of, kit_fn, list_, option, struct
+from .spec import Case, error, fixture_of, kit_function, list_, option, struct
 from .text import TEXT
 from . import zic_db
-from .zicc_lang import zfn
+from .zicc_lang import zicc_function
 
 KITS = ["dynamic"]
 
-L8 = list_("i8")
+LIST_I8 = list_("i8")
 
 # a `list(i8)` built by the compiler as a text and as bytes (the same `list(byte)` on the dynamic kit)
-kit_fn("zicc_list_text", [("l", L8)], "text")
-kit_fn("zicc_list_bytes", [("l", L8)], "bytes")
+kit_function("zicc_list_text", [("l", LIST_I8)], "text")
+kit_function("zicc_list_bytes", [("l", LIST_I8)], "bytes")
 
 
 # the TZif data of the cases' expected outputs (hex), written by the oracle (`oracle_python`)
@@ -44,8 +44,8 @@ CASES = []
 
 # --- the compiler's state (zic.c's globals) ---
 
-LI64 = list_("i64")
-LS = list_(L8)  # a list of strings (a string is a `list(i8)` of its bytes, no NUL)
+LIST_I64 = list_("i64")
+LIST_STRING = list_(LIST_I8)  # a list of strings (a string is a `list(i8)` of its bytes, no NUL)
 
 WHERE = struct("zicc_where", ("file", "i64"), ("line", "i64"), ("rfile", "i64"), ("rline", "i64"))
 # zic's `struct rule` but its per-zone scratch (`r_todo`, `r_temp`: the state's lists); a zone's UNTIL rule too
@@ -53,7 +53,7 @@ RULE = struct(
     "zicc_rule",
     ("filenum", "i64"),
     ("linenum", "i64"),
-    ("name", L8),
+    ("name", LIST_I8),
     ("loyear", "i64"),
     ("hiyear", "i64"),
     ("hiwasnum", "bool"),
@@ -66,7 +66,7 @@ RULE = struct(
     ("todisut", "bool"),
     ("isdst", "bool"),
     ("save", "i64"),
-    ("abbrvar", L8),
+    ("abbrvar", LIST_I8),
 )
 # zic's `struct zone` but its associate()-time fields (the state's `z_*` lists); `until` indexes the state's
 # `untils`/`untiltimes` (-1: no UNTIL field), `hasname` is false on a continuation line (zic's null `z_name`)
@@ -75,57 +75,57 @@ ZONE = struct(
     ("filenum", "i64"),
     ("linenum", "i64"),
     ("hasname", "bool"),
-    ("name", L8),
-    ("rule", L8),
-    ("format", L8),
+    ("name", LIST_I8),
+    ("rule", LIST_I8),
+    ("format", LIST_I8),
     ("format_specifier", "i64"),
     ("stdoff", "i64"),
     ("until", "i64"),
 )
-LINK = struct("zicc_link", ("filenum", "i64"), ("linenum", "i64"), ("target", L8), ("linkname", L8))
-LRULE = list_(RULE)
-LZONE = list_(ZONE)
-LLINK = list_(LINK)
-LBOOL = list_("bool")
+LINK = struct("zicc_link", ("filenum", "i64"), ("linenum", "i64"), ("target", LIST_I8), ("linkname", LIST_I8))
+LIST_RULE = list_(RULE)
+LIST_ZONE = list_(ZONE)
+LIST_LINK = list_(LINK)
+LIST_BOOL = list_("bool")
 
 # `n`'s scalars: 0 timecnt, 1 typecnt, 2 charcnt, 3 min_year, 4 max_year, 5 wantcont
 
 struct(
     "zicc_g",
     # zic's filenum, linenum, rfilenum, rlinenum (eats); a file number is its index in the input + 1, 0 none
-    ("loc", LI64),
-    ("n", LI64),
-    ("rules", LRULE),
-    ("r_todo", LBOOL),
-    ("r_temp", LI64),
-    ("zones", LZONE),
-    ("untils", LRULE),
-    ("untiltimes", LI64),
-    ("z_rbase", LI64),
-    ("z_nrules", LI64),
-    ("z_save", LI64),
-    ("z_isdst", LBOOL),
-    ("links", LLINK),
+    ("loc", LIST_I64),
+    ("n", LIST_I64),
+    ("rules", LIST_RULE),
+    ("r_todo", LIST_BOOL),
+    ("r_temp", LIST_I64),
+    ("zones", LIST_ZONE),
+    ("untils", LIST_RULE),
+    ("untiltimes", LIST_I64),
+    ("z_rbase", LIST_I64),
+    ("z_nrules", LIST_I64),
+    ("z_save", LIST_I64),
+    ("z_isdst", LIST_BOOL),
+    ("links", LIST_LINK),
     # attypes (kept between zones, as zic's array: a stale entry is read by outzone's do_extend)
-    ("at_at", LI64),
-    ("at_type", LI64),
-    ("at_dontmerge", LBOOL),
+    ("at_at", LIST_I64),
+    ("at_type", LIST_I64),
+    ("at_dontmerge", LIST_BOOL),
     # the time types (TZ_MAX_TYPES entries) and abbreviation characters (TZ_MAX_CHARS)
-    ("utoffs", LI64),
-    ("isdsts", LI64),
-    ("desigidx", LI64),
-    ("ttisstds", LBOOL),
-    ("ttisuts", LBOOL),
-    ("chars", LI64),
+    ("utoffs", LIST_I64),
+    ("isdsts", LIST_I64),
+    ("desigidx", LIST_I64),
+    ("ttisstds", LIST_BOOL),
+    ("ttisuts", LIST_BOOL),
+    ("chars", LIST_I64),
     # the output directory: files (name, content index into `contents`, the Link target making it or empty with
     # `f_islink` false), live entries `f_live`; directories made
-    ("f_name", LS),
-    ("f_content", LI64),
-    ("f_islink", LBOOL),
-    ("f_target", LS),
-    ("f_live", LBOOL),
-    ("contents", LS),
-    ("d_name", LS),
+    ("f_name", LIST_STRING),
+    ("f_content", LIST_I64),
+    ("f_islink", LIST_BOOL),
+    ("f_target", LIST_STRING),
+    ("f_live", LIST_BOOL),
+    ("contents", LIST_STRING),
+    ("d_name", LIST_STRING),
 )
 
 OUTPUT = struct("zicc_output", ("name", TEXT), ("tzif", "bytes"), ("link", option(TEXT)))
@@ -185,7 +185,7 @@ for _name in ["cant_create", "rename", "cant_link", "link_symbolic"]:
 
 # --- helpers: locations, overflow-checked arithmetic, strings ---
 
-zfn(
+zicc_function(
     "zicc_where_of(g: zicc_g) -> zicc_where",
     r"""
     let rf = g.loc[2];
@@ -193,7 +193,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_eats(g: zicc_g, f: i64, l: i64, rf: i64, rl: i64) -> i64",
     r"""
     // zic's eats (eat: rf 0, rl -1); the value is 0 (a statement)
@@ -202,7 +202,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_oadd(g: zicc_g, a: i64, b: i64) -> i64 !",
     r"""
     if (a < 0 ? b < -9223372036854775807 - 1 - a : 9223372036854775807 - a < b) {
@@ -212,7 +212,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_omul(g: zicc_g, a: i64, b: i64) -> i64 !",
     r"""
     let ok = b < 0
@@ -223,7 +223,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_ch(s: list_i8, i: i64) -> i64",
     r"""
     // the byte `i` of `s` (0..255), 0 past its end (the C string's NUL)
@@ -232,7 +232,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_strcmp(a: list_i8, b: list_i8) -> i64",
     r"""
     // strcmp's sign: -1, 0, 1
@@ -246,7 +246,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_strchr(s: list_i8, from: i64, c: i64) -> i64",
     r"""
     // the index of the first byte `c` at or after `from` in `s`, -1 if none
@@ -257,7 +257,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_sub(s: list_i8, start: i64, end: i64) -> list_i8",
     r"""
     let out = newlist(i8);
@@ -266,7 +266,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_append(out: list_i8, s: list_i8) -> i64",
     r"""
     // appends `s` to `out`; the value is 0 (a statement)
@@ -275,18 +275,18 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_is_space(c: i64) -> bool",
     r"""return c == ' ' || c == '\f' || c == '\n' || c == '\r' || c == '\t' || c == '\v';""",
 )
 
-zfn("zicc_is_digit(c: i64) -> bool", r"""return c >= '0' && c <= '9';""")
+zicc_function("zicc_is_digit(c: i64) -> bool", r"""return c >= '0' && c <= '9';""")
 
-zfn("zicc_is_alpha(c: i64) -> bool", r"""return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');""")
+zicc_function("zicc_is_alpha(c: i64) -> bool", r"""return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');""")
 
-zfn("zicc_lowerit(c: i64) -> i64", r"""return c >= 'A' && c <= 'Z' ? c + 32 : c;""")
+zicc_function("zicc_lowerit(c: i64) -> i64", r"""return c >= 'A' && c <= 'Z' ? c + 32 : c;""")
 
-zfn(
+zicc_function(
     "zicc_ciequal(a: list_i8, at: i64, b: list_i8) -> bool",
     r"""
     // a (from its byte `at`) equals b, ignoring ASCII case
@@ -298,7 +298,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_ciprefix(abbr: list_i8, at: i64, word: list_i8) -> bool",
     r"""
     // abbr (from its byte `at`) is an initial prefix of word, ignoring ASCII case
@@ -312,8 +312,8 @@ zfn(
 
 # zic.c's lookup tables, (word, value)
 MON_NAMES = [
-    (m, i)
-    for i, m in enumerate(
+    (month_name, i)
+    for i, month_name in enumerate(
         [
             "January",
             "February",
@@ -331,9 +331,10 @@ MON_NAMES = [
     )
 ]
 WDAY_NAMES = [
-    (d, i) for i, d in enumerate(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"])
+    (day_name, i)
+    for i, day_name in enumerate(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"])
 ]
-LASTS = [("last-" + d, i) for d, i in WDAY_NAMES]
+LASTS = [("last-" + day_name, i) for day_name, i in WDAY_NAMES]
 LC_RULE, LC_ZONE, LC_LINK = range(3)
 ZI_LINE_CODES = [("Rule", LC_RULE), ("Zone", LC_ZONE), ("Link", LC_LINK)]
 YR_MINIMUM, YR_MAXIMUM, YR_ONLY = range(3)
@@ -344,12 +345,14 @@ END_YEARS = [("maximum", YR_MAXIMUM), ("only", YR_ONLY)]
 def _byword(table, words):
     """zic's byword over the table `words` (from the byte `at` of `w`): its value, -1 when none matches (no word,
     or several inexact ones)."""
-    exact = "".join(f'if (zicc_ciequal(w, at, "{word}")) {{ return {v}; }}\n' for word, v in words)
+    exact = "".join(f'if (zicc_ciequal(w, at, "{word}")) {{ return {value}; }}\n' for word, value in words)
     inexact = "".join(
-        f'if (zicc_ciprefix(w, at, "{word}")) {{ if (found >= 0) {{ return -1; }} found = {v}; }}\n'
-        for word, v in words
+        f'if (zicc_ciprefix(w, at, "{word}")) {{ if (found >= 0) {{ return -1; }} found = {value}; }}\n'
+        for word, value in words
     )
-    zfn(f"zicc_byword_{table}(w: list_i8, at: i64) -> i64", exact + "let found = -1;\n" + inexact + "return found;")
+    zicc_function(
+        f"zicc_byword_{table}(w: list_i8, at: i64) -> i64", exact + "let found = -1;\n" + inexact + "return found;"
+    )
 
 
 _byword("mon", MON_NAMES)
@@ -359,7 +362,7 @@ _byword("line", ZI_LINE_CODES)
 _byword("begin", BEGIN_YEARS)
 _byword("end", END_YEARS)
 
-zfn(
+zicc_function(
     "zicc_byword_lasts(w: list_i8) -> i64",
     r"""
     // a word starting with "last" followed by a non-'-' is a weekday name after the "last"
@@ -371,7 +374,7 @@ zfn(
 # --- sscanf's number conversions (glibc: leading white space, a sign, decimal digits; the value saturates as
 # strtol's; `%d` stores the long's low 32 bits) ---
 
-zfn(
+zicc_function(
     "zicc_scan_end(s: list_i8, at: i64) -> i64",
     r"""
     // the index after the number sscanf's %ld reads from the byte `at` of `s`, -1 when it reads none
@@ -384,7 +387,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_scan_value(s: list_i8, at: i64) -> i64",
     r"""
     // the value of the number sscanf's %ld reads from the byte `at` of `s` (one is there): saturated
@@ -409,14 +412,14 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_scan_int(s: list_i8, at: i64) -> i64",
     r"""return wrap(wrap(zicc_scan_value(s, at), i32), i64);""",
 )
 
 # gethms's `msg`: 0 invalid UT offset, 1 invalid saved time, 2 invalid time of day
 
-zfn(
+zicc_function(
     "zicc_gethms(g: zicc_g, s: list_i8, msg: i64) -> i64 !",
     r"""
     // h, -h, hh:mm, -hh:mm, hh:mm:ss, -hh:mm:ss (seconds with a fraction) as seconds; `msg` names the error
@@ -474,7 +477,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_save_dst(field: list_i8) -> i64",
     r"""
     // getsave's suffix: 'd' 1, 's' 0, else -1
@@ -485,7 +488,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_getsave(g: zicc_g, field: list_i8) -> i64 !",
     r"""
     // getsave's save (its isdst: zicc_save_dst, else the save is nonzero)
@@ -498,7 +501,7 @@ zfn(
 
 # a rule's `dycode`: 0 DC_DOM, 1 DC_DOWGEQ, 2 DC_DOWLEQ; zic_t's limits are the bodies' literals
 
-zfn(
+zicc_function(
     "zicc_len_month(leap: bool, m: i64) -> i64",
     r"""
     // len_months[leap][m]
@@ -507,7 +510,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_scans_whole(s: list_i8) -> bool",
     r"""
     // sscanf(s, "%ld%c", ...) == 1: a number and nothing after it
@@ -515,7 +518,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_getfields(g: zicc_g, line: list_i8) -> list_list_i8 !",
     r"""
     // the line's fields: white space separated, '#' starts a comment, quotes group (and are removed), a field
@@ -551,7 +554,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_componentcheck(g: zicc_g, name: list_i8, component: i64, end: i64) -> i64 !",
     r"""
     if (end == component) {
@@ -567,7 +570,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_namecheck(g: zicc_g, name: list_i8) -> i64 !",
     r"""
     let component = 0;
@@ -582,9 +585,9 @@ zfn(
     """,
 )
 
-zfn("zicc_isleap(y: i64) -> bool", r"""return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);""")
+zicc_function("zicc_isleap(y: i64) -> bool", r"""return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);""")
 
-zfn(
+zicc_function(
     "zicc_rpytime(g: zicc_g, month: i64, dycode: i64, dom: i64, wday: i64, tod: i64, wantedy: i64) -> i64 !",
     r"""
     // the rule's time in the year `wantedy`, in seconds since 1970-01-01 00:00 local time
@@ -626,7 +629,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_rulesub(g: zicc_g, name: list_i8, save: i64, isdst: bool, abbrvar: list_i8, loyearp: list_i8, "
     "hiyearp: list_i8, typep: list_i8, monthp: list_i8, dayp: list_i8, timep: list_i8) -> zicc_rule !",
     r"""
@@ -694,7 +697,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_inrule(g: zicc_g, f: list_list_i8) -> i64 !",
     r"""
     if (len(f) != 10) { fail zicc_rule_fields(zicc_where_of(g)); }
@@ -712,7 +715,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_inzsub(g: zicc_g, f: list_list_i8, iscont: bool) -> bool !",
     r"""
     // a zone line's fields after its name (from `o`); true when an UNTIL field asks for a continuation line
@@ -760,7 +763,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_inzone(g: zicc_g, f: list_list_i8) -> bool !",
     r"""
     let nf = len(f);
@@ -774,7 +777,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_inzcont(g: zicc_g, f: list_list_i8) -> bool !",
     r"""
     let nf = len(f);
@@ -783,7 +786,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_inlink(g: zicc_g, f: list_list_i8) -> i64 !",
     r"""
     if (len(f) != 3) { fail zicc_link_fields(zicc_where_of(g)); }
@@ -795,7 +798,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_infile(g: zicc_g, t: text, fnum: i64) -> i64 !",
     r"""
     let n = text_len(t);
@@ -834,7 +837,7 @@ zfn(
 
 # --- sorting (glibc's qsort is a merge sort: stable) and associate ---
 
-zfn(
+zicc_function(
     "zicc_cmp(g: zicc_g, kind: i64, a: i64, b: i64) -> i64",
     r"""
     // the qsort comparison `kind` of the entries a and b: rcomp, qsort_linkcmp, atcomp, or the output files' names
@@ -850,7 +853,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_msort(g: zicc_g, kind: i64, n: i64) -> list_i64",
     r"""
     // the order of the entries 0..n-1 by the comparison `kind`, stable (a bottom-up merge sort)
@@ -882,7 +885,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_associate(g: zicc_g) -> i64 !",
     r"""
     let nr = len(g.rules);
@@ -921,7 +924,7 @@ zfn(
 
 # --- abbreviations and the TZ string (doabbr, stringzone) ---
 
-zfn(
+zicc_function(
     "zicc_push_dec(out: list_i8, v: i64) -> i64",
     r"""
     // appends sprintf's "%d" of v (0 or more); the value is 0 (a statement)
@@ -931,7 +934,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_abbroffset(g: zicc_g, offset: i64) -> list_i8 !",
     r"""
     // %z's expansion of the UT offset
@@ -956,7 +959,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_doabbr(g: zicc_g, format: list_i8, spec: i64, stdoff: i64, lkind: i64, letters: list_i8, isdst: bool, "
     "save: i64, doquotes: bool) -> list_i8 !",
     r"""
@@ -994,7 +997,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_stringoffset(out: list_i8, offset: i64) -> bool",
     r"""
     // appends the TZ string offset; false when it is a week or more (the TZ string is then dropped)
@@ -1019,7 +1022,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_stringrule(out: list_i8, month: i64, dycode: i64, dom: i64, wday0: i64, tod0: i64, todisut: bool, "
     "todisstd: bool, isdst: bool, save: i64, stdoff: i64) -> i64",
     r"""
@@ -1073,7 +1076,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_rule_cmp(g: zicc_g, a: i64, b: i64) -> i64",
     r"""
     // rule_cmp of the rules a and b (-1: null)
@@ -1086,7 +1089,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_stringzone(g: zicc_g, res: list_list_i8, zi: i64, cnt: i64) -> i64 !",
     r"""
     // the proleptic TZ string of the zone (res[0]: empty when there is none) and its compatibility year, negative
@@ -1176,7 +1179,7 @@ zfn(
 
 # --- time types and transitions (addabbr, addtype, addtt) ---
 
-zfn(
+zicc_function(
     "zicc_memeq(chs: list_i64, at: i64, s: list_i8, from: i64, n: i64) -> bool",
     r"""
     for cmp (let k = 0; k < n; k = k + 1) {
@@ -1186,7 +1189,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_chars_str(chs: list_i64, at: i64) -> list_i8",
     r"""
     // the NUL-terminated abbreviation at `at` of the characters `chs`
@@ -1196,7 +1199,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_addabbr(g: zicc_g, chs: list_i64, cnt: list_i64, ci: i64, abbr: list_i8) -> i64 !",
     r"""
     // the index of `abbr` in the characters `chs` (cnt[ci] of them: NUL-terminated abbreviations, none a suffix of
@@ -1225,7 +1228,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_addtype(g: zicc_g, utoff: i64, abbr: list_i8, isdst: i64, ttisstd: bool, ttisut: bool) -> i64 !",
     r"""
     if (!(-2147483647 <= utoff && utoff <= 2147483647)) { fail zicc_ut_offset_range(zicc_where_of(g)); }
@@ -1256,7 +1259,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_addtt(g: zicc_g, at: i64, ty: i64) -> i64",
     r"""
     let i = g.n[0];
@@ -1276,7 +1279,7 @@ zfn(
 # 0 starttime, 1 startttisstd, 2 startttisut, 3 defaulttype, 4 min_year, 5 max_year, 6 max_year0, 7 save, 8 startoff,
 # 9 usestart, 10 ktime
 
-zfn(
+zicc_function(
     "zicc_pick(g: zicc_g, o: list_i64, z: i64) -> i64 !",
     r"""
     // the rule (of those to do) taking effect earliest in the year: its index in the zone's rules (o[ktime]: the
@@ -1305,7 +1308,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_rule_abbr(g: zicc_g, z: i64, r: i64) -> list_i8 !",
     r"""
     // doabbr of the zone z with the rule r's letters, isdst and save
@@ -1314,7 +1317,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_outzone_years(g: zicc_g, o: list_i64, sb: list_list_i8, z: i64, useuntil: bool) -> i64 !",
     r"""
     // the transitions of the zone line z's rules
@@ -1382,7 +1385,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_outzone_line(g: zicc_g, o: list_i64, sb: list_list_i8, zi: i64, i: i64, cnt: i64) -> i64 !",
     r"""
     // the transitions and types of the zone's line i
@@ -1435,7 +1438,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_outzone(g: zicc_g, zi: i64, cnt: i64) -> list_i8 !",
     r"""
     // the TZif data of the zone of the lines zi..zi+cnt
@@ -1489,7 +1492,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_updateminmax(o: list_i64, x: i64) -> i64",
     r"""
     if (o[4] > x) { o[4] = x; }
@@ -1500,7 +1503,7 @@ zfn(
 
 # --- writezone (-b fat) ---
 
-zfn(
+zicc_function(
     "zicc_put(out: list_i8, v: i64, n: i64) -> i64",
     r"""
     // appends the low n bytes of v, big-endian; the value is 0 (a statement)
@@ -1509,7 +1512,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_writezone(g: zicc_g, name: list_i8, tzstr: list_i8, version: i64, defaulttype: i64) -> list_i8 !",
     r"""
     // the TZif data of the transitions and types made (both passes: the 32-bit data and the 64-bit data)
@@ -1572,7 +1575,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_writepass(g: zicc_g, out: list_i8, ats: list_i64, types: list_i64, pass: i64, thistimei: i64, "
     "thistimecnt: i64, rangedefault: i64, r64default: i64, version: i64) -> i64 !",
     r"""
@@ -1688,7 +1691,7 @@ zfn(
 
 # --- the output directory (open_outfile, rename_dest, mkdirs, dolink) ---
 
-zfn(
+zicc_function(
     "zicc_fs_file(g: zicc_g, name: list_i8) -> i64",
     r"""
     // the live file `name`, -1 when there is none
@@ -1699,7 +1702,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_fs_isdir(g: zicc_g, name: list_i8) -> bool",
     r"""
     for scan (let i = 0; i < len(g.d_name); i = i + 1) {
@@ -1709,7 +1712,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_fs_resolve(g: zicc_g, name: list_i8) -> i64",
     r"""
     // the lookup of `name`'s parent directories: 0 all exist, 1 one is missing (ENOENT), 2 one is a file (ENOTDIR)
@@ -1724,7 +1727,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_fs_mkdirs(g: zicc_g, name: list_i8) -> i64 !",
     r"""
     // mkdirs of name's ancestors: an existing one is no trouble, one under a file is
@@ -1741,7 +1744,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_fs_open(g: zicc_g, name: list_i8) -> i64 !",
     r"""
     // open_outfile's checks (a parent that is a file); makes the missing parents
@@ -1752,7 +1755,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_fs_place(g: zicc_g, name: list_i8, content: i64, islink: bool, target: list_i8) -> i64 !",
     r"""
     // the file `name` (its parents exist) with the content: created, or replacing a file (rename_dest); a
@@ -1769,7 +1772,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_dolink(g: zicc_g, target: list_i8, linkname: list_i8) -> i64 !",
     r"""
     // linkat(target, linkname): the target's lookup first, then the link name's
@@ -1800,7 +1803,7 @@ zfn(
 
 # --- links and the whole run ---
 
-zfn(
+zicc_function(
     "zicc_find_link(g: zicc_g, arr: list_i64, from: i64, to: i64, name: list_i8) -> bool",
     r"""
     // a link named `name` among arr[from..to] (zic's bsearch over that sorted range)
@@ -1811,7 +1814,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_make_links(g: zicc_g) -> i64 !",
     r"""
     let n = len(g.links);
@@ -1848,7 +1851,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zicc_run(g: zicc_g, files: list_text) -> list_zicc_output !",
     r"""
     for init (let i = 0; i < 256; i = i + 1) {
@@ -1885,7 +1888,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "zic_compile(files: list_text) -> list_zicc_output !",
     r"""
     // `zic -b fat` of the source files: the output files (TZif data, a link's target) sorted by name
@@ -1955,43 +1958,46 @@ ORACLE_FATAL = [
     (r"rename to .*", "rename"),
     (r"Can't link .*", "cant_link"),
 ]
-_LOC = re.compile(r'"f(\d+)", line (\d+): (.*?)(?: \(rule from "f(\d+)", line (\d+)\))?')
+_LOCATION = re.compile(r'"f(\d+)", line (\d+): (.*?)(?: \(rule from "f(\d+)", line (\d+)\))?')
 
 
 def oracle_error(line):
     """The expected `[variant, payload]` of zic's error line."""
-    m = _LOC.fullmatch(line)
-    if m:
-        (variant,) = [v for pat, v in ORACLE_ERRORS if re.fullmatch(pat, m.group(3))]
-        rf = -1 if m.group(4) is None else int(m.group(4))
-        rl = -1 if m.group(5) is None else int(m.group(5))
-        return ["zicc_" + variant, {"file": int(m.group(1)), "line": int(m.group(2)), "rfile": rf, "rline": rl}]
-    msg = line.split(": ", 1)[1]
-    (variant,) = [v for pat, v in ORACLE_FATAL if re.fullmatch(pat, msg)]
+    match = _LOCATION.fullmatch(line)
+    if match:
+        (variant,) = [variant_name for pattern, variant_name in ORACLE_ERRORS if re.fullmatch(pattern, match.group(3))]
+        rule_file = -1 if match.group(4) is None else int(match.group(4))
+        rule_line = -1 if match.group(5) is None else int(match.group(5))
+        return [
+            "zicc_" + variant,
+            {"file": int(match.group(1)), "line": int(match.group(2)), "rfile": rule_file, "rline": rule_line},
+        ]
+    message = line.split(": ", 1)[1]
+    (variant,) = [variant_name for pattern, variant_name in ORACLE_FATAL if re.fullmatch(pattern, message)]
     return ["zicc_" + variant, None]
 
 
 def _fields(line):
     """zic's getfields of a line (quotes group and are removed, `#` starts a comment, `-` is the empty field)."""
     out = []
-    cp = 0
+    position = 0
     while True:
-        while cp < len(line) and line[cp] in " \f\n\r\t\v":
-            cp += 1
-        if cp == len(line) or line[cp] == "#":
+        while position < len(line) and line[position] in " \f\n\r\t\v":
+            position += 1
+        if position == len(line) or line[position] == "#":
             return out
-        d = ""
+        field = ""
         while True:
-            if line[cp] == '"':
-                end = line.index('"', cp + 1)
-                d += line[cp + 1 : end]
-                cp = end + 1
+            if line[position] == '"':
+                end = line.index('"', position + 1)
+                field += line[position + 1 : end]
+                position = end + 1
             else:
-                d += line[cp]
-                cp += 1
-            if cp == len(line) or line[cp] == "#" or line[cp] in " \f\n\r\t\v":
+                field += line[position]
+                position += 1
+            if position == len(line) or line[position] == "#" or line[position] in " \f\n\r\t\v":
                 break
-        out.append("" if d == "-" else d)
+        out.append("" if field == "-" else field)
 
 
 def _links(files):
@@ -1999,60 +2005,68 @@ def _links(files):
     out = {}
     for text in files:
         for line in text.split("\n"):
-            f = _fields(line)
-            if len(f) == 3 and f[0] and "link".startswith(f[0].lower()):
-                out[f[2]] = f[1]
+            fields = _fields(line)
+            if len(fields) == 3 and fields[0] and "link".startswith(fields[0].lower()):
+                out[fields[2]] = fields[1]
     return out
 
 
-def _zic(zic, tmp, files):
-    """zic's output for the source texts `files` (written to `tmp` as f0, f1, ..): `{"err": [variant, payload]}` or
-    `{"ok": [[name, link target or None, TZif hex], ..]}` sorted by name."""
+def _run_zic(zic, temporary_directory, files):
+    """zic's output for the source texts `files` (written to `temporary_directory` as f0, f1, ..): `{"err": [variant,
+    payload]}` or `{"ok": [[name, link target or None, TZif hex], ..]}` sorted by name."""
     names = []
     for i, text in enumerate(files):
-        (pathlib.Path(tmp) / f"f{i}").write_bytes(text.encode())
+        (pathlib.Path(temporary_directory) / f"f{i}").write_bytes(text.encode())
         names.append(f"f{i}")
-    done = subprocess.run([str(zic), "-b", "fat", "-d", "out", *names], cwd=tmp, capture_output=True)
+    done = subprocess.run([str(zic), "-b", "fat", "-d", "out", *names], cwd=temporary_directory, capture_output=True)
     if done.returncode != 0:
-        lines = [x for x in done.stderr.decode().splitlines() if not x.startswith("warning: ")]
+        lines = [
+            message_line
+            for message_line in done.stderr.decode().splitlines()
+            if not message_line.startswith("warning: ")
+        ]
         return {"err": oracle_error(lines[0])}
-    out = pathlib.Path(tmp) / "out"
+    out = pathlib.Path(temporary_directory) / "out"
     # a Link to a directory: zic makes a symbolic link, which zic_compile refuses (zicc_link_symbolic)
-    if any(p.is_symlink() for p in out.rglob("*")):
+    if any(path.is_symlink() for path in out.rglob("*")):
         return {"err": ["zicc_link_symbolic", None]}
     links = _links(files)
     found = []
-    for p in out.rglob("*"):
-        if p.is_file():
-            name = str(p.relative_to(out))
+    for path in out.rglob("*"):
+        if path.is_file():
+            name = str(path.relative_to(out))
             link = links.get(name)
             if link is not None:
-                assert os.stat(p).st_ino == os.stat(out / link).st_ino, (name, link)
-            found.append((name.encode(), name, link, p.read_bytes().hex()))
-    return {"ok": [[n, lk, h] for _, n, lk, h in sorted(found)]}
+                assert os.stat(path).st_ino == os.stat(out / link).st_ino, (name, link)
+            found.append((name.encode(), name, link, path.read_bytes().hex()))
+    return {"ok": [[name, link, tzif_hex] for _, name, link, tzif_hex in sorted(found)]}
 
 
 def oracle_python(cases, directory):
     zic = pathlib.Path(directory).resolve() / "tz" / "zic"
     values, fixtures = [], {}
-    for c in cases:
-        (files,) = c.args
-        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
-            got = _zic(zic, tmp, files)
+    for case_ in cases:
+        (files,) = case_.arguments
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as temporary_directory:
+            got = _run_zic(zic, temporary_directory, files)
         if "ok" in got:
             got = {
                 "ok": [
-                    {"name": n, "tzif": _fixture(h, fixtures), "link": {"none": None} if lk is None else {"some": lk}}
-                    for n, lk, h in got["ok"]
+                    {
+                        "name": name,
+                        "tzif": _fixture(tzif_hex, fixtures),
+                        "link": {"none": None} if link is None else {"some": link},
+                    }
+                    for name, link, tzif_hex in got["ok"]
                 ]
             }
         values.append(got)
     # the whole database (zic_db.py), from the oracle's tz checkout (eggert/tz at zic_db.TZ_COMMIT)
-    sources = [(pathlib.Path(directory) / "tz" / f).read_text() for f in zic_db.TZ_FILES]
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
-        db = _zic(zic, tmp, sources)
+    sources = [(pathlib.Path(directory) / "tz" / file_name).read_text() for file_name in zic_db.TZ_FILES]
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as temporary_directory:
+        database = _run_zic(zic, temporary_directory, sources)
     return values, {
-        zic_db.EXPECTED: json.dumps(db["ok"], indent=0) + "\n",
+        zic_db.EXPECTED: json.dumps(database["ok"], indent=0) + "\n",
         FIXTURES_FILE: json.dumps(sorted(fixtures.values()), indent=0) + "\n",
     }
 
@@ -2167,13 +2181,13 @@ case("Rule R 1990 only - Jan 1 0 1:00 D\nZone T 0 - A 1990\n 0 R B%s\n")
 case("Rule M 1800 max - Mar 1 0 1 D\nRule M 1800 max - Oct 1 0 0 S\nZone M 0 M M%s 2100\n 0 - S\n")
 
 # EU rules: UNTIL in wall/standard/UT time during DST, zones sharing rules, a link to one
-EU = (
+EU_RULES = (
     "Rule EU 1977 1980 - Apr Sun>=1 1:00u 1:00 S\nRule EU 1977 only - Sep lastSun 1:00u 0 -\n"
     "Rule EU 1978 only - Oct 1 1:00u 0 -\nRule EU 1979 1995 - Sep lastSun 1:00u 0 -\n"
     "Rule EU 1981 max - Mar lastSun 1:00u 1:00 S\nRule EU 1996 max - Oct lastSun 1:00u 0 -\n"
 )
-case(EU + "Zone X 1 EU CE%sT 2000 Jul 1\n 2 - X 2001 Jul 1 2:00s\n 1 EU CE%sT 2002 Jul 1 2:00u\n 1 EU CE%sT\n")
-case(EU + "Zone A 1 EU CE%sT\nZone B 2 EU EE%sT\nZone C 0 EU WE%sT\nLink A D\n")
+case(EU_RULES + "Zone X 1 EU CE%sT 2000 Jul 1\n 2 - X 2001 Jul 1 2:00s\n 1 EU CE%sT 2002 Jul 1 2:00u\n 1 EU CE%sT\n")
+case(EU_RULES + "Zone A 1 EU CE%sT\nZone B 2 EU EE%sT\nZone C 0 EU WE%sT\nLink A D\n")
 # weekday rules crossing a month end, times past 24:00 and negative (POSIX TZ string extensions)
 case("Rule R 2000 max - Mar Sun>=30 2:00 1 D\nRule R 2000 max - Oct Mon<=1 2:00 0 S\nZone X 1 R X%s\n")
 case("Rule R 2000 max - Apr 1 25:00 1 D\nRule R 2000 max - Oct 1 -1:00 0 S\nZone X 1 R X%s\n")

@@ -37,31 +37,31 @@ import re
 from . import tzdb
 from .civil import DATE, ISO_WEEK_DATE, TIME
 from .fmt_temporal import ANNOTATION
-from .fmt_util import DURATION_UNITS, O_PARSED_OFFSET_KIND, PARSED_OFFSET_KIND, byte_of, int_error_of, unescape
-from .fmt_util import zfield, zseparator, zunits
+from .fmt_util import DURATION_UNITS, OPTION_PARSED_OFFSET_KIND, PARSED_OFFSET_KIND, byte_of, int_error_of, unescape
+from .fmt_util import zicc_field, zicc_separator, zicc_units
 from .round import RANK
 from .spec import BOUND, BOUND_ENUM, OFFSET_TOTAL_SECONDS_MAX, Case, enum, error, option, struct
 from .text import TEXT
 from .tz import CONFLICT, DISAMBIGUATION
 from .tzdb import BUNDLED
 from .tzdb import NONE as DB_NONE
-from .zicc_lang import zfn
+from .zicc_lang import zicc_function
 
 PARSER = struct("datetime_parser", ("offset_conflict", CONFLICT), ("disambiguation", DISAMBIGUATION))
-O_TIME = option(TIME)
-O_ANNOTATION = option(ANNOTATION)
+OPTION_TIME = option(TIME)
+OPTION_ANNOTATION = option(ANNOTATION)
 struct("temporal_parsed_date", ("date", DATE), ("pos", "i64"))
 struct("temporal_parsed_time", ("time", TIME), ("extended", "bool"), ("pos", "i64"))
 struct("temporal_parsed_civil_time", ("time", TIME), ("pos", "i64"))
 struct(
     "temporal_parsed_datetime",
     ("date", DATE),
-    ("time", O_TIME),
-    ("offset", O_PARSED_OFFSET_KIND),
-    ("time_zone", O_ANNOTATION),
+    ("time", OPTION_TIME),
+    ("offset", OPTION_PARSED_OFFSET_KIND),
+    ("time_zone", OPTION_ANNOTATION),
     ("pos", "i64"),
 )
-struct("rfc9557_parsed_annotations", ("time_zone", O_ANNOTATION), ("pos", "i64"))
+struct("rfc9557_parsed_annotations", ("time_zone", OPTION_ANNOTATION), ("pos", "i64"))
 
 # --- errors ---
 
@@ -110,22 +110,25 @@ error("rfc9557_unexpected_slash_annotation_separator")
 error("rfc9557_unsupported_annotation_critical")
 
 
-def Z(body, **subs):
+def zicc_substitute(body, **subs):
     """A zicc_lang body with its `@name@` placeholders replaced (no brace doubling as in an f-string)."""
-    for k, v in subs.items():
-        body = body.replace("@" + k + "@", v)
+    for name, value in subs.items():
+        body = body.replace("@" + name + "@", value)
     assert "@" not in body, body
     return body
 
 
 def _offset_parser(zulu, subminute):
     """The struct literal of an offset parser (jiff's `offset::Parser::new()`, its Zulu and subminute set)."""
-    t = lambda b: "true" if b else "false"  # noqa: E731
+
+    def boolean(value):
+        return "true" if value else "false"
+
     return (
         "fmt_offset_parser{zulu: "
-        + t(zulu)
+        + boolean(zulu)
         + ", require_minute: false, require_second: false, subminute: "
-        + t(subminute)
+        + boolean(subminute)
         + ", subsecond: true, colon: fmt_offset_colon::optional}"
     )
 
@@ -134,45 +137,56 @@ def _offset_parser(zulu, subminute):
 DATETIME_OFFSET = _offset_parser(True, True)
 ANNOTATION_OFFSET = _offset_parser(False, False)
 
-LEN = "let len = text_len(input);"
+LENGTH_LET = "let len = text_len(input);"
 
 
-def _byte_is(b, chars):
-    return "(" + " || ".join(b + " == '" + ch + "'" for ch in chars) + ")"
+def _byte_is(byte, chars):
+    return "(" + " || ".join(byte + " == '" + character + "'" for character in chars) + ")"
 
 
-def _in(b, lo, hi):
-    return "(" + b + " >= '" + lo + "' && " + b + " <= '" + hi + "')"
+def _in(byte, low, high):
+    return "(" + byte + " >= '" + low + "' && " + byte + " <= '" + high + "')"
 
 
-def _any(b, chars, ranges):
-    """A bool: the byte `b` is one of `chars` or within one of the ranges (two-character strings)."""
-    return "(" + " || ".join([_byte_is(b, chars)] + [_in(b, r[0], r[1]) for r in ranges]) + ")"
+def _any(byte, chars, ranges):
+    """A bool: the byte `byte` is one of `chars` or within one of the ranges (two-character strings)."""
+    return "(" + " || ".join([_byte_is(byte, chars)] + [_in(byte, range_[0], range_[1]) for range_ in ranges]) + ")"
 
 
 # --- the int fields (`parse_year`, `parse_month`, ...) ---
 
 
-def _field_fn(name, n, bound, eoi, variant, after=""):
-    """A field's step: `n` digits within the bound `bound` (spec.BOUNDS; or (min, max)), then `after`."""
-    lo, hi = (BOUND[bound].min, BOUND[bound].max) if isinstance(bound, str) else bound
-    zfn(
+def _field_function(name, count, bound, end_of_input, variant, after=""):
+    """A field's step: `count` digits within the bound `bound` (spec.BOUNDS; or (min, max)), then `after`."""
+    low, high = (BOUND[bound].min, BOUND[bound].max) if isinstance(bound, str) else bound
+    zicc_function(
         name + "(input: text, pos: i64) -> fmt_parsed_int !",
-        Z(
+        zicc_substitute(
             "@LEN@ let p = pos; @FIELD@ @AFTER@ return fmt_parsed_int{value: v, pos: p};",
-            LEN=LEN,
-            FIELD=zfield("v", n, lo, hi, "fail " + eoi + ";", lambda builder: "fail " + variant + "(" + builder + ");"),
+            LEN=LENGTH_LET,
+            FIELD=zicc_field(
+                "v",
+                count,
+                low,
+                high,
+                "fail " + end_of_input + ";",
+                lambda builder: "fail " + variant + "(" + builder + ");",
+            ),
             AFTER=after,
         ),
     )
 
 
-_field_fn("temporal_parse_month", 2, "month", "temporal_expected_two_digit_month", "temporal_parse_month_two_digit")
-_field_fn("temporal_parse_day", 2, "day", "temporal_expected_two_digit_day", "temporal_parse_day_two_digit")
-_field_fn("temporal_parse_hour", 2, "hour", "temporal_expected_two_digit_hour", "temporal_parse_hour_two_digit")
-_field_fn("temporal_parse_minute", 2, "minute", "temporal_expected_two_digit_minute", "temporal_parse_minute_two_digit")
+_field_function(
+    "temporal_parse_month", 2, "month", "temporal_expected_two_digit_month", "temporal_parse_month_two_digit"
+)
+_field_function("temporal_parse_day", 2, "day", "temporal_expected_two_digit_day", "temporal_parse_day_two_digit")
+_field_function("temporal_parse_hour", 2, "hour", "temporal_expected_two_digit_hour", "temporal_parse_hour_two_digit")
+_field_function(
+    "temporal_parse_minute", 2, "minute", "temporal_expected_two_digit_minute", "temporal_parse_minute_two_digit"
+)
 # a leap second (60) is the last second
-_field_fn(
+_field_function(
     "temporal_parse_second",
     2,
     # jiff's `LeapSecond`
@@ -183,9 +197,9 @@ _field_fn(
 )
 
 _YEAR = BOUND["year"]
-zfn(
+zicc_function(
     "temporal_parse_year(input: text, pos: i64) -> fmt_parsed_int !",
-    Z(
+    zicc_substitute(
         """
         // `parse_year`: four digits, or a sign and six
         @LEN@
@@ -200,9 +214,9 @@ zfn(
         @FOUR@
         return fmt_parsed_int{value: v, pos: p};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         SIGNED=_byte_is("text_byte(input, p)", "+-"),
-        SIX=zfield(
+        SIX=zicc_field(
             "v",
             6,
             _YEAR.min,
@@ -210,7 +224,7 @@ zfn(
             "fail temporal_expected_six_digit_year;",
             lambda builder: "fail temporal_parse_year_six_digit(" + builder + ");",
         ),
-        FOUR=zfield(
+        FOUR=zicc_field(
             "v",
             4,
             _YEAR.min,
@@ -225,7 +239,7 @@ zfn(
 def _date_separator(variant):
     """`parse_date_separator` in the context `variant`: basic (the bool local `extended` false), no `-`; extended,
     a `-`, skipped."""
-    return Z(
+    return zicc_substitute(
         """
         if (!extended) {
             if (p < len && text_byte(input, p) == '-') { fail @V@(temporal_separator_error::expected_no_separator); }
@@ -239,9 +253,9 @@ def _date_separator(variant):
     )
 
 
-zfn(
+zicc_function(
     "temporal_parse_date_spec(input: text, pos: i64) -> temporal_parsed_date !",
-    Z(
+    zicc_substitute(
         """
         // `parse_date_spec`: year, month, day, all separated by `-` or none; `Date::new`'s check
         @LEN@
@@ -258,20 +272,30 @@ zfn(
         if (dy.value > wrap(days_in_month(y, m), i64)) { fail temporal_invalid_date(date_ym{year: y, month: m}); }
         return temporal_parsed_date{date: date{year: y, month: m, day: wrap(dy.value, i8)}, pos: dy.pos};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         SEP_YEAR=_date_separator("temporal_failed_separator_after_year"),
         SEP_MONTH=_date_separator("temporal_failed_separator_after_month"),
     ),
 )
 
 
-def _time(h, m, s, ns):
-    return "time{hour: " + h + ", minute: " + m + ", second: " + s + ", subsec_nanosecond: " + ns + "}"
+def _time(hour, minute, second, nanosecond):
+    return (
+        "time{hour: "
+        + hour
+        + ", minute: "
+        + minute
+        + ", second: "
+        + second
+        + ", subsec_nanosecond: "
+        + nanosecond
+        + "}"
+    )
 
 
-zfn(
+zicc_function(
     "temporal_parse_time_spec(input: text, pos: i64) -> temporal_parsed_time !",
-    Z(
+    zicc_substitute(
         """
         // `parse_time_spec`: hour, then minute and second when they follow (separated by `:` or none), then a
         // fraction after the second
@@ -292,9 +316,9 @@ zfn(
         let ns = match f.nanos as n { some => n, none => 0i32 };
         return temporal_parsed_time{time: @HMS@, extended: extended, pos: f.pos};
         """,
-        LEN=LEN,
-        SEP_MINUTE=zseparator("has_minute"),
-        SEP_SECOND=zseparator("has_second"),
+        LEN=LENGTH_LET,
+        SEP_MINUTE=zicc_separator("has_minute"),
+        SEP_SECOND=zicc_separator("has_second"),
         H=_time("h", "0i8", "0i8", "0i32"),
         HM=_time("h", "m", "0i8", "0i32"),
         HMS=_time("h", "m", "wrap(se.value, i8)", "ns"),
@@ -303,7 +327,7 @@ zfn(
 
 # --- RFC 9557 annotations (rfc9557.rs `Parser`) ---
 
-zfn(
+zicc_function(
     "rfc9557_tz_annotation_close(input: text, pos: i64) -> i64 !",
     """
     // `parse_tz_annotation_close`: the `]` closing the time zone annotation
@@ -314,9 +338,9 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "rfc9557_parse_iana_component(input: text, pos: i64) -> i64 !",
-    Z(
+    zicc_substitute(
         """
         // `parse_tz_annotation_iana_name`: one component of an IANA name (between `/`s)
         @LEN@
@@ -327,15 +351,15 @@ zfn(
         while chars (p < len && @REST@) { p = p + 1; }
         return p;
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         LEAD=_byte_is("b", "_.") + " || " + _in("b", "A", "Z") + " || " + _in("b", "a", "z"),
         REST=_any("text_byte(input, p)", "_.+-", ["09", "AZ", "az"]),
     ),
 )
 
-zfn(
+zicc_function(
     "rfc9557_parse_annotation_value(input: text, pos: i64) -> i64 !",
-    Z(
+    zicc_substitute(
         """
         // `parse_annotation_value`: one value (between `-`s) of an annotation
         @LEN@
@@ -346,15 +370,15 @@ zfn(
         while chars (p < len && @ALNUM_P@) { p = p + 1; }
         return p;
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         ALNUM_B=" || ".join(_in("b", lo, hi) for lo, hi in ["09", "AZ", "az"]),
         ALNUM_P="(" + " || ".join(_in("text_byte(input, p)", lo, hi) for lo, hi in ["09", "AZ", "az"]) + ")",
     ),
 )
 
-zfn(
+zicc_function(
     "rfc9557_parse_annotation(input: text, pos: i64) -> i64 !",
-    Z(
+    zicc_substitute(
         """
         // `parse_annotation`: a `[`, an optional `!`, a key, `=`, values separated by `-`, `]` (the position after
         // it; unmoved when no `[` follows); a critical one is unsupported
@@ -382,15 +406,15 @@ zfn(
         if (critical) { fail rfc9557_unsupported_annotation_critical; }
         return p + 1;
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         KEY_LEAD=_in("k", "a", "z"),
         KEY_REST=_any("text_byte(input, p)", "_-", ["09", "az"]),
     ),
 )
 
-zfn(
+zicc_function(
     "rfc9557_parse_time_zone_annotation(input: text, pos: i64) -> rfc9557_parsed_annotations !",
-    Z(
+    zicc_substitute(
         """
         // `parse_time_zone_annotation`: `[`, an optional `!`, then an offset (no subminute precision) or an IANA name
         // and `]`; none when no `[` follows or the first component is a key (`=` after it)
@@ -416,12 +440,12 @@ zfn(
         let a = time_zone_annotation{kind: time_zone_annotation_kind::named(name), critical: critical};
         return rfc9557_parsed_annotations{time_zone: some(option_time_zone_annotation, a), pos: close};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         OFFSET=ANNOTATION_OFFSET,
     ),
 )
 
-zfn(
+zicc_function(
     "rfc9557_parse_annotations(input: text, pos: i64) -> rfc9557_parsed_annotations !",
     """
     // `parse_annotations` (rfc9557's `Parser::parse` when a `[` follows): the time zone annotation, then the others
@@ -438,9 +462,9 @@ zfn(
 
 # --- the datetime and time steps ---
 
-zfn(
+zicc_function(
     "temporal_parse_datetime(input: text, pos: i64) -> temporal_parsed_datetime !",
-    Z(
+    zicc_substitute(
         """
         // `parse_temporal_datetime`: a date, then (after ` `, `T` or `t`) a time and an optional offset, then the
         // annotations
@@ -459,12 +483,12 @@ zfn(
         let a = rfc9557_parse_annotations(input, p);
         return temporal_parsed_datetime{date: d.date, time: t, offset: o, time_zone: a.time_zone, pos: a.pos};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         OFFSET=DATETIME_OFFSET,
     ),
 )
 
-zfn(
+zicc_function(
     "temporal_offset_is_zulu(kind: option_fmt_parsed_offset_kind) -> bool",
     """
     // `offset.map_or(false, |o| o.is_zulu())`
@@ -474,7 +498,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "temporal_month_day_is_ok(input: text) -> bool",
     """
     // `parse_month_day(..).is_ok()`: a month, an optional `-`, a day valid in a leap year
@@ -494,7 +518,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "temporal_year_month_is_ok(input: text) -> bool",
     """
     // `parse_year_month(..).is_ok()`: a year, an optional `-`, a month (the first of the month is always a date)
@@ -511,9 +535,9 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "temporal_parse_time(input: text, pos: i64) -> temporal_parsed_civil_time !",
-    Z(
+    zicc_substitute(
         """
         // `parse_temporal_time`: a time after `T`/`t`; else the time of a full datetime; else a time unless it reads
         // as a month-day or year-month too (basic format); each with an offset (not Zulu) and annotations
@@ -546,14 +570,14 @@ zfn(
         let a = rfc9557_parse_annotations(input, o.pos);
         return temporal_parsed_civil_time{time: ts.time, pos: a.pos};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         OFFSET=DATETIME_OFFSET,
     ),
 )
 
 # --- the parser (jiff's public `DateTimeParser`) and the `FromStr` forms ---
 
-zfn(
+zicc_function(
     "datetime_parser_new() -> datetime_parser",
     """
     // `DateTimeParser::new()`
@@ -561,14 +585,14 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "datetime_parser_offset_conflict(parser: datetime_parser, strategy: offset_conflict) -> datetime_parser",
     """
     return datetime_parser{offset_conflict: strategy, disambiguation: parser.disambiguation};
     """,
 )
 
-zfn(
+zicc_function(
     "datetime_parser_disambiguation(parser: datetime_parser, strategy: disambiguation) -> datetime_parser",
     """
     return datetime_parser{offset_conflict: parser.offset_conflict, disambiguation: strategy};
@@ -578,9 +602,9 @@ zfn(
 INTO_FULL = "if (r.pos != text_len(input)) { fail fmt_into_full(text_len(input) - r.pos); }"
 NOT_ZULU = "if (temporal_offset_is_zulu(r.offset)) { fail temporal_civil_date_time_zulu; }"
 
-zfn(
+zicc_function(
     "datetime_parser_parse_date(parser: datetime_parser, input: text) -> date !",
-    Z(
+    zicc_substitute(
         """
         // `parse_date`: a full datetime's date (no Zulu offset)
         let r = temporal_parse_datetime(input, 0);
@@ -593,9 +617,9 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_datetime(parser: datetime_parser, input: text) -> datetime !",
-    Z(
+    zicc_substitute(
         """
         // `parse_datetime`: the date and time (midnight when none; no Zulu offset)
         let r = temporal_parse_datetime(input, 0);
@@ -610,9 +634,9 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_time(parser: datetime_parser, input: text) -> time !",
-    Z(
+    zicc_substitute(
         """
         // `parse_time`
         let r = temporal_parse_time(input, 0);
@@ -623,9 +647,9 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_timestamp(parser: datetime_parser, input: text) -> timestamp !",
-    Z(
+    zicc_substitute(
         """
         // `parse_timestamp`: a datetime with a time and an offset, converted
         let r = temporal_parse_datetime(input, 0);
@@ -648,16 +672,16 @@ zfn(
     ),
 )
 
-for _ty in ["date", "time", "datetime", "timestamp"]:
-    zfn(
-        _ty + "_from_str(input: text) -> " + _ty + " !",
-        "// `" + _ty + "::from_str`: the default parser's\n"
-        "return datetime_parser_parse_" + _ty + "(datetime_parser_new(), input);",
+for _type_name in ["date", "time", "datetime", "timestamp"]:
+    zicc_function(
+        _type_name + "_from_str(input: text) -> " + _type_name + " !",
+        "// `" + _type_name + "::from_str`: the default parser's\n"
+        "return datetime_parser_parse_" + _type_name + "(datetime_parser_new(), input);",
     )
 
 # --- zoned datetimes (`ParsedDateTime::to_zoned`) ---
 
-zfn(
+zicc_function(
     "temporal_offset_is_equal(parsed: offset, candidate: offset, has_subminute: bool) -> bool",
     f"""
     // `to_ambiguous_zoned`'s `is_equal`: the same seconds, or (a candidate with seconds, a parsed offset without)
@@ -678,10 +702,10 @@ _AS_GIVEN = (
     "time_zone: tz}"
 )
 
-zfn(
+zicc_function(
     "temporal_offset_conflict_resolve_with(conflict: offset_conflict, dt: datetime, given: offset, tz: time_zone, "
     "has_subminute: bool) -> ambiguous_zoned !",
-    Z(
+    zicc_substitute(
         """
         // `OffsetConflict::resolve_with` with `to_ambiguous_zoned`'s `is_equal` (tz.py's `offset_conflict_resolve`
         // compares exactly)
@@ -732,10 +756,10 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "temporal_to_ambiguous_zoned(conflict: offset_conflict, dt: datetime, parsed: option_fmt_parsed_offset_kind, "
     "tz: time_zone) -> ambiguous_zoned !",
-    Z(
+    zicc_substitute(
         """
         // `to_ambiguous_zoned` once the zone is found: without an offset the zone's; a Zulu one as UTC always; else
         // resolved
@@ -760,9 +784,9 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_zoned_with(parser: datetime_parser, db: time_zone_database, input: text) -> zoned !",
-    Z(
+    zicc_substitute(
         """
         // `parse_zoned_with`: a datetime (midnight when no time) with a time zone annotation (looked up in `db`),
         // its offset resolved against the zone (the parser's `offset_conflict`), then disambiguated
@@ -784,19 +808,19 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_zoned(parser: datetime_parser, input: text) -> zoned !",
     "// `parse_zoned`: in the default database\nreturn datetime_parser_parse_zoned_with(parser, tz_db(), input);",
 )
 
-zfn(
+zicc_function(
     "zoned_from_str(input: text) -> zoned !",
     "// `Zoned::from_str`: the default parser's\nreturn datetime_parser_parse_zoned(datetime_parser_new(), input);",
 )
 
 # --- pieces (`ParsedDateTime::to_pieces`) ---
 
-zfn(
+zicc_function(
     "temporal_offset_to_pieces_offset(kind: fmt_parsed_offset_kind) -> pieces_offset !",
     """
     // `ParsedOffset::to_pieces_offset`: a numeric offset keeps its sign (`-00:00`)
@@ -811,9 +835,9 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_pieces(parser: datetime_parser, input: text) -> pieces !",
-    Z(
+    zicc_substitute(
         """
         // `parse_pieces`: a datetime's parts as parsed
         let r = temporal_parse_datetime(input, 0);
@@ -827,7 +851,7 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "pieces_parse(input: text) -> pieces !",
     "// `Pieces::parse`: the default parser's\nreturn datetime_parser_parse_pieces(datetime_parser_new(), input);",
 )
@@ -852,9 +876,9 @@ TZ_OFFSET = (
     "subsecond: false, colon: fmt_offset_colon::optional}"
 )
 
-zfn(
+zicc_function(
     "temporal_parse_time_zone(input: text) -> temporal_parsed_time_zone !",
-    Z(
+    zicc_substitute(
         """
         // `parse_time_zone`: an offset after `+`/`-`; else the bytes up to ASCII whitespace: an IANA name without a
         // digit, else a POSIX zone when its prefix parses as one (the rest after its length unparsed), else a name
@@ -884,7 +908,7 @@ zfn(
         }
         return temporal_parsed_time_zone{kind: temporal_parsed_time_zone_kind::named(consumed), unparsed: len - p};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         OFFSET=TZ_OFFSET,
         # Rust's `is_ascii_whitespace` (no vertical tab)
         WS="(text_byte(input, p) == ' ' || text_byte(input, p) == 9i32 || text_byte(input, p) == 10i32 "
@@ -893,7 +917,7 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_time_zone_with(parser: datetime_parser, db: time_zone_database, input: text) "
     "-> time_zone !",
     """
@@ -909,7 +933,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "datetime_parser_parse_time_zone(parser: datetime_parser, input: text) -> time_zone !",
     "// `parse_time_zone`: in the default database\n"
     "return datetime_parser_parse_time_zone_with(parser, tz_db(), input);",
@@ -930,14 +954,14 @@ error("temporal_invalid_week_date", BOUND_ENUM)
 error("temporal_parse_week_number_two_digit", "fmt_int_error")
 error("temporal_parse_weekday_one_digit", "fmt_int_error")
 
-_field_fn(
+_field_function(
     "temporal_parse_week_num",
     2,
     "iso_week",
     "temporal_expected_two_digit_week_number",
     "temporal_parse_week_number_two_digit",
 )
-_field_fn(
+_field_function(
     "temporal_parse_weekday",
     1,
     "weekday_monday_one",
@@ -945,9 +969,9 @@ _field_fn(
     "temporal_parse_weekday_one_digit",
 )
 
-zfn(
+zicc_function(
     "temporal_parse_iso_week_date(input: text, pos: i64) -> temporal_parsed_iso_week_date !",
-    Z(
+    zicc_substitute(
         """
         // `parse_iso_week_date`: a year, `W`/`w`, a week number and a weekday (Monday 1), all separated by `-` or
         // none; `ISOWeekDate::new`'s checks
@@ -972,7 +996,7 @@ zfn(
         let iso = iso_week_date{year: y, week: week, weekday: weekday_from_monday_one(wrap(wd.value, i8))};
         return temporal_parsed_iso_week_date{iso: iso, pos: wd.pos};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         SEP_YEAR=_date_separator("temporal_failed_separator_after_year"),
         SEP_WEEK=_date_separator("temporal_failed_separator_after_week_number"),
         ISO_WEEK=BOUND_ENUM + "::iso_week",
@@ -981,7 +1005,7 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "iso_week_date_from_str(input: text) -> iso_week_date !",
     """
     // `ISOWeekDate::from_str`: the default parser's `parse_iso_week_date`, all input parsed
@@ -1005,24 +1029,25 @@ error("temporal_expected_time_units")
 struct("temporal_parsed_duration_units", ("units", DURATION_UNITS), ("pos", "i64"))
 
 
-def _designator(var, eoi, found, letters):
-    """zicc_lang statements binding the unit `var` of the designator at `p` (`letters`: (letter, unit) pairs, either
-    case), then `p` past it."""
+def _designator(local, end_of_input, found, letters):
+    """zicc_lang statements binding the unit local `local` of the designator at `p` (`letters`: (letter, unit) pairs,
+    either case), then `p` past it."""
     arms = " else ".join(
-        f"if (d_{var} == '{ch}' || d_{var} == '{ch.lower()}') {{ {var} = unit::{u}; }}" for ch, u in letters
+        f"if (d_{local} == '{letter}' || d_{local} == '{letter.lower()}') {{ {local} = unit::{unit}; }}"
+        for letter, unit in letters
     )
     return f"""
-    if (p >= len) {{ fail {eoi}; }}
-    let d_{var} = text_byte(input, p);
-    let {var} = unit::nanosecond;
-    {arms} else {{ fail {found}(d_{var}); }}
+    if (p >= len) {{ fail {end_of_input}; }}
+    let d_{local} = text_byte(input, p);
+    let {local} = unit::nanosecond;
+    {arms} else {{ fail {found}(d_{local}); }}
     p = p + 1;
     """
 
 
-zfn(
+zicc_function(
     "temporal_parse_duration_start(input: text) -> fmt_parsed_int !",
-    Z(
+    zicc_substitute(
         """
         // `parse_calendar_and_time`'s and `parse_time_only`'s start: an optional sign (the value: -1 or 1), then
         // `P`/`p`
@@ -1038,13 +1063,13 @@ zfn(
         if (b != 'P' && b != 'p') { fail temporal_expected_duration_designator_found_byte(b); }
         return fmt_parsed_int{value: sign, pos: p + 1};
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
     ),
 )
 
-zfn(
+zicc_function(
     "temporal_parse_date_units(input: text, pos: i64, units: fmt_duration_units) -> temporal_parsed_duration_units !",
-    Z(
+    zicc_substitute(
         """
         // `parse_date_units`: values each with a date designator (`Y`, `M`, `W`, `D`)
         @LEN@
@@ -1063,8 +1088,8 @@ zfn(
         }
         return temporal_parsed_duration_units{units: u, pos: p};
         """,
-        LEN=LEN,
-        COPY=zunits("units"),
+        LEN=LENGTH_LET,
+        COPY=zicc_units("units"),
         DESIGNATOR=_designator(
             "unit_",
             "temporal_expected_date_designator_found_end_of_input",
@@ -1074,9 +1099,9 @@ zfn(
     ),
 )
 
-zfn(
+zicc_function(
     "temporal_parse_time_units(input: text, pos: i64, units: fmt_duration_units) -> temporal_parsed_duration_units !",
-    Z(
+    zicc_substitute(
         """
         // `parse_time_units`: values each with an optional fraction and a time designator (`H`, `M`, `S`); a fraction
         // ends them
@@ -1105,8 +1130,8 @@ zfn(
         }
         return temporal_parsed_duration_units{units: u, pos: p};
         """,
-        LEN=LEN,
-        COPY=zunits("units"),
+        LEN=LENGTH_LET,
+        COPY=zicc_units("units"),
         DESIGNATOR=_designator(
             "unit_",
             "temporal_expected_time_designator_found_end_of_input",
@@ -1129,9 +1154,9 @@ _SPAN_DONE = """
     return span_@U@;
 """
 
-zfn(
+zicc_function(
     "span_parser_parse_span(input: text) -> span !",
-    Z(
+    zicc_substitute(
         """
         // `SpanParser::parse_span`: a sign, `P`, date units, then (after `T`/`t`) time units (at least one); the span,
         // then the unparsed input
@@ -1146,16 +1171,16 @@ zfn(
         }
         @DONE_DU@
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         TIME_UNITS=_TIME_UNITS_SEEN,
         DONE_TU=_SPAN_DONE.replace("@U@", "tu"),
         DONE_DU=_SPAN_DONE.replace("@U@", "du"),
     ),
 )
 
-zfn(
+zicc_function(
     "span_parser_parse_duration(input: text) -> signed_duration !",
-    Z(
+    zicc_substitute(
         """
         // `SpanParser::parse_duration`: a sign, `P`, `T`/`t`, time units (at least one); the signed duration, then
         // the unparsed input
@@ -1171,7 +1196,7 @@ zfn(
         if (tu.pos != len) { fail fmt_into_full(len - tu.pos); }
         return d;
         """,
-        LEN=LEN,
+        LEN=LENGTH_LET,
         TIME_UNITS=_TIME_UNITS_SEEN,
     ),
 )
@@ -1181,8 +1206,8 @@ zfn(
 CASES = []
 
 
-def case(fn_, *args):
-    CASES.append(Case(fn_, list(args)))
+def case(function, *args):
+    CASES.append(Case(function, list(args)))
 
 
 def parser(conflict="reject", disambiguation="compatible"):
@@ -1190,10 +1215,10 @@ def parser(conflict="reject", disambiguation="compatible"):
 
 
 case("datetime_parser_new")
-for _c in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
-    case("datetime_parser_offset_conflict", parser("prefer_offset", "later"), _c)
-for _d in ["compatible", "earlier", "later", "reject"]:
-    case("datetime_parser_disambiguation", parser("always_offset", "reject"), _d)
+for _conflict in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
+    case("datetime_parser_offset_conflict", parser("prefer_offset", "later"), _conflict)
+for _disambiguation in ["compatible", "earlier", "later", "reject"]:
+    case("datetime_parser_disambiguation", parser("always_offset", "reject"), _disambiguation)
 
 # inputs every parse form reads (each one's errors differ: a time, a Zulu offset, the unparsed input)
 INPUTS = [
@@ -1376,45 +1401,45 @@ INPUTS = [
     "x",
 ]
 
-for _i in INPUTS:
-    for _ty in ["date", "time", "datetime", "timestamp"]:
-        case(_ty + "_from_str", _i)
-for _i in ["2024-06-14T12:30:45+05:30[America/New_York]", "2024-06-14T12:30Z", "12:30", "2024-06-14x"]:
-    for _ty in ["date", "time", "datetime", "timestamp"]:
-        case("datetime_parser_parse_" + _ty, parser("always_offset", "later"), _i)
+for _input in INPUTS:
+    for _type_name in ["date", "time", "datetime", "timestamp"]:
+        case(_type_name + "_from_str", _input)
+for _input in ["2024-06-14T12:30:45+05:30[America/New_York]", "2024-06-14T12:30Z", "12:30", "2024-06-14x"]:
+    for _type_name in ["date", "time", "datetime", "timestamp"]:
+        case("datetime_parser_parse_" + _type_name, parser("always_offset", "later"), _input)
 
 # --- part 2: zoned datetimes, pieces, time zones, ISO week dates, spans ---
 
 # every parse form's inputs as a zoned datetime and as pieces
-for _i in INPUTS:
-    case("zoned_from_str", _i)
-    case("pieces_parse", _i)
+for _input in INPUTS:
+    case("zoned_from_str", _input)
+    case("pieces_parse", _input)
 
-NY_ = "[America/New_York]"
+NEW_YORK_ANNOTATION = "[America/New_York]"
 # the zoned datetimes' own inputs: offsets resolved against the zone (gaps, folds, LMT offsets with seconds rounded to
 # the minute unless the parsed offset has seconds), the zones (named, offsets, UTC, unknown), the range's ends
 ZONED_INPUTS = [
-    "2024-06-14T12:30:45-04:00" + NY_,
-    "2024-06-14T12:30:45" + NY_,
-    "2024-06-14" + NY_,
-    "2024-06-14T12:30:45Z" + NY_,
-    "2024-06-14T12:30:45+00:00" + NY_,
-    "2024-06-14T12:30:45-05:00" + NY_,
-    "2024-06-14T12:30:45-04:00:00" + NY_,
-    "2024-06-14T12:30:45-04:00:01" + NY_,
-    "2024-03-10T02:30:00-05:00" + NY_,
-    "2024-03-10T02:30:00-04:00" + NY_,
-    "2024-03-10T02:30:00" + NY_,
-    "2024-11-03T01:30:00-04:00" + NY_,
-    "2024-11-03T01:30:00-05:00" + NY_,
-    "2024-11-03T01:30:00-06:00" + NY_,
-    "2024-11-03T01:30:00" + NY_,
-    "2024-11-03T01:30:00Z" + NY_,
-    "1800-01-01T00:00-04:56" + NY_,
-    "1800-01-01T00:00-04:56:02" + NY_,
-    "1800-01-01T00:00-04:56:00" + NY_,
-    "1800-01-01T00:00-04:57" + NY_,
-    "1800-01-01T00:00-04:56:02.4" + NY_,
+    "2024-06-14T12:30:45-04:00" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30:45" + NEW_YORK_ANNOTATION,
+    "2024-06-14" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30:45Z" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30:45+00:00" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30:45-05:00" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30:45-04:00:00" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30:45-04:00:01" + NEW_YORK_ANNOTATION,
+    "2024-03-10T02:30:00-05:00" + NEW_YORK_ANNOTATION,
+    "2024-03-10T02:30:00-04:00" + NEW_YORK_ANNOTATION,
+    "2024-03-10T02:30:00" + NEW_YORK_ANNOTATION,
+    "2024-11-03T01:30:00-04:00" + NEW_YORK_ANNOTATION,
+    "2024-11-03T01:30:00-05:00" + NEW_YORK_ANNOTATION,
+    "2024-11-03T01:30:00-06:00" + NEW_YORK_ANNOTATION,
+    "2024-11-03T01:30:00" + NEW_YORK_ANNOTATION,
+    "2024-11-03T01:30:00Z" + NEW_YORK_ANNOTATION,
+    "1800-01-01T00:00-04:56" + NEW_YORK_ANNOTATION,
+    "1800-01-01T00:00-04:56:02" + NEW_YORK_ANNOTATION,
+    "1800-01-01T00:00-04:56:00" + NEW_YORK_ANNOTATION,
+    "1800-01-01T00:00-04:57" + NEW_YORK_ANNOTATION,
+    "1800-01-01T00:00-04:56:02.4" + NEW_YORK_ANNOTATION,
     "1800-01-01T00:00+05:53[Asia/Kolkata]",
     "1800-01-01T00:00+05:53:28[Asia/Kolkata]",
     "1800-01-01T00:00+05:54[Asia/Kolkata]",
@@ -1457,11 +1482,11 @@ ZONED_INPUTS = [
     "-009999-01-01T00:00:00+25:59[UTC]",
     "-009999-01-01T00:00:00+25:59[+25:59]",
     "-009999-01-01T00:00:00-25:59[-25:59]",
-    "-009999-01-01T00:00:00" + NY_,
+    "-009999-01-01T00:00:00" + NEW_YORK_ANNOTATION,
     "9999-12-31T23:59:59.999999999[UTC]",
     "9999-12-31T23:59:59-25:59[UTC]",
     "9999-12-31T23:59:59-25:59[-25:59]",
-    "9999-12-31T23:59:59" + NY_,
+    "9999-12-31T23:59:59" + NEW_YORK_ANNOTATION,
     "9999-12-31T23:59:59+25:59[+25:59]",
     # the printer's forms (round trips)
     "2024-06-14T12:30:45.123456789-04:00[America/New_York]",
@@ -1479,14 +1504,19 @@ _PARSERS = [
     parser("prefer_offset", "later"),
     parser("always_time_zone", "reject"),
 ]
-for _i in ZONED_INPUTS:
-    case("zoned_from_str", _i)
-for _i in ZONED_INPUTS[:24]:
-    for _p in _PARSERS[1:]:
-        case("datetime_parser_parse_zoned", _p, _i)
-for _i in ["2024-06-14T12:30[UTC]", "2024-06-14T12:30[+05:30]", "2024-06-14T12:30" + NY_, "2024-06-14T12:30"]:
-    for _db in [BUNDLED, DB_NONE]:
-        case("datetime_parser_parse_zoned_with", parser(), _db, _i)
+for _input in ZONED_INPUTS:
+    case("zoned_from_str", _input)
+for _input in ZONED_INPUTS[:24]:
+    for _parser in _PARSERS[1:]:
+        case("datetime_parser_parse_zoned", _parser, _input)
+for _input in [
+    "2024-06-14T12:30[UTC]",
+    "2024-06-14T12:30[+05:30]",
+    "2024-06-14T12:30" + NEW_YORK_ANNOTATION,
+    "2024-06-14T12:30",
+]:
+    for _database in [BUNDLED, DB_NONE]:
+        case("datetime_parser_parse_zoned_with", parser(), _database, _input)
 
 # the pieces' own inputs: the offsets' signs and rounding, the annotations kept as parsed
 PIECES_INPUTS = [
@@ -1506,10 +1536,10 @@ PIECES_INPUTS = [
     "2024-06-14-04:00",
     "2024-06-14T12:30:45.123456789-04:00[America/New_York]",
 ]
-for _i in PIECES_INPUTS:
-    case("pieces_parse", _i)
-for _i in PIECES_INPUTS[:4]:
-    case("datetime_parser_parse_pieces", parser("always_offset", "later"), _i)
+for _input in PIECES_INPUTS:
+    case("pieces_parse", _input)
+for _input in PIECES_INPUTS[:4]:
+    case("datetime_parser_parse_pieces", parser("always_offset", "later"), _input)
 
 # time zones: offsets, names, POSIX zones (the whitespace ending them, the input after it dropped)
 TIME_ZONE_INPUTS = [
@@ -1567,11 +1597,11 @@ TIME_ZONE_INPUTS = [
     "Europe/London",
     "Asia/Kolkata",
 ]
-for _i in TIME_ZONE_INPUTS:
-    case("datetime_parser_parse_time_zone", parser(), _i)
-for _i in ["UTC", "+05:30", "EST5", "America/New_York", "Etc/Unknown"]:
-    case("datetime_parser_parse_time_zone_with", parser(), DB_NONE, _i)
-    case("datetime_parser_parse_time_zone_with", parser(), BUNDLED, _i)
+for _input in TIME_ZONE_INPUTS:
+    case("datetime_parser_parse_time_zone", parser(), _input)
+for _input in ["UTC", "+05:30", "EST5", "America/New_York", "Etc/Unknown"]:
+    case("datetime_parser_parse_time_zone_with", parser(), DB_NONE, _input)
+    case("datetime_parser_parse_time_zone_with", parser(), BUNDLED, _input)
 
 # ISO 8601 week dates (the printer's form round trips)
 ISO_WEEK_INPUTS = [
@@ -1620,10 +1650,10 @@ ISO_WEEK_INPUTS = [
     "2024-é",
     "2024-06-14",
 ]
-for _i in ISO_WEEK_INPUTS:
-    case("iso_week_date_from_str", _i)
+for _input in ISO_WEEK_INPUTS:
+    case("iso_week_date_from_str", _input)
 
-_B = BOUND
+_BOUND = BOUND
 # spans and signed durations: every designator, sign, fraction; the units' bounds (the fallback spreading an hour
 # or smaller unit past its bound over the smaller ones); the u64 values' limits
 SPAN_INPUTS = [
@@ -1690,26 +1720,26 @@ SPAN_INPUTS = [
     "PT1Hé",
     "Pé",
     "é",
-    "P%dY" % _B["span_years"].max,
-    "P%dY" % (_B["span_years"].max + 1),
-    "P%dM" % _B["span_months"].max,
-    "P%dM" % (_B["span_months"].max + 1),
-    "P%dW" % _B["span_weeks"].max,
-    "P%dW" % (_B["span_weeks"].max + 1),
-    "P%dD" % _B["span_days"].max,
-    "P%dD" % (_B["span_days"].max + 1),
-    "PT%dH" % _B["span_hours"].max,
-    "PT%dH" % (_B["span_hours"].max + 1),
-    "-PT%dH" % (_B["span_hours"].max + 1),
-    "PT%dH59M" % (_B["span_hours"].max + 1),
-    "PT%d.5H" % (_B["span_hours"].max + 1),
-    "PT%dM" % _B["span_minutes"].max,
-    "PT%dM" % (_B["span_minutes"].max + 1),
-    "PT%dS" % _B["delta_seconds"].max,
-    "PT%dS" % (_B["delta_seconds"].max + 1),
-    "-PT%dS" % (_B["delta_seconds"].max + 1),
-    "PT%d.5S" % _B["delta_seconds"].max,
-    "PT%d.5S" % (_B["delta_seconds"].max + 1),
+    "P%dY" % _BOUND["span_years"].max,
+    "P%dY" % (_BOUND["span_years"].max + 1),
+    "P%dM" % _BOUND["span_months"].max,
+    "P%dM" % (_BOUND["span_months"].max + 1),
+    "P%dW" % _BOUND["span_weeks"].max,
+    "P%dW" % (_BOUND["span_weeks"].max + 1),
+    "P%dD" % _BOUND["span_days"].max,
+    "P%dD" % (_BOUND["span_days"].max + 1),
+    "PT%dH" % _BOUND["span_hours"].max,
+    "PT%dH" % (_BOUND["span_hours"].max + 1),
+    "-PT%dH" % (_BOUND["span_hours"].max + 1),
+    "PT%dH59M" % (_BOUND["span_hours"].max + 1),
+    "PT%d.5H" % (_BOUND["span_hours"].max + 1),
+    "PT%dM" % _BOUND["span_minutes"].max,
+    "PT%dM" % (_BOUND["span_minutes"].max + 1),
+    "PT%dS" % _BOUND["delta_seconds"].max,
+    "PT%dS" % (_BOUND["delta_seconds"].max + 1),
+    "-PT%dS" % (_BOUND["delta_seconds"].max + 1),
+    "PT%d.5S" % _BOUND["delta_seconds"].max,
+    "PT%d.5S" % (_BOUND["delta_seconds"].max + 1),
     "P19998Y19998M",
     "P19998YT1H",
     "P19999D",
@@ -1754,9 +1784,9 @@ SPAN_INPUTS = [
     "-PT2562047788015215H30M8S",
     "P1Y2M3DT4H5M6.789S",
 ]
-for _i in SPAN_INPUTS:
-    case("span_parser_parse_span", _i)
-    case("span_parser_parse_duration", _i)
+for _input in SPAN_INPUTS:
+    case("span_parser_parse_span", _input)
+    case("span_parser_parse_duration", _input)
 
 # --- the oracle (oracle.py) ---
 
@@ -1766,13 +1796,13 @@ _CONFLICTS["reject"] = "Reject"
 _DISAMBIGUATIONS = {"compatible": "Compatible", "earlier": "Earlier", "later": "Later", "reject": "Reject"}
 
 
-def _rust_parser(p):
+def _rust_parser(parser):
     return (
         FT
         + "DateTimeParser::new().offset_conflict(jiff::tz::OffsetConflict::"
-        + _CONFLICTS[p["offset_conflict"]]
+        + _CONFLICTS[parser["offset_conflict"]]
         + ").disambiguation(jiff::tz::Disambiguation::"
-        + _DISAMBIGUATIONS[p["disambiguation"]]
+        + _DISAMBIGUATIONS[parser["disambiguation"]]
         + ")"
     )
 
@@ -1927,8 +1957,8 @@ def _separator_error(text):
     if text == "expected `-` separator, but found end of input":
         return "end_of_input"
     assert text.startswith("expected `-` separator, but found `") and text.endswith("`"), text
-    (b,) = unescape(text[len("expected `-` separator, but found `") : -1])
-    return {"found_byte": b}
+    (byte,) = unescape(text[len("expected `-` separator, but found `") : -1])
+    return {"found_byte": byte}
 
 
 ORACLE.update(
@@ -1968,10 +1998,10 @@ fn fmt_parsed_tz(tz: jiff::tz::TimeZone) -> TzOut {
 """
 
 # the zones the parsed zoned datetimes and time zones find have their fat data in tzdb.py's oracle
-for _i in INPUTS + ZONED_INPUTS + TIME_ZONE_INPUTS:
-    for _name in re.findall(r"\[!?([A-Za-z_][^\]=]*)\]", _i) + ([_i] if _i in TIME_ZONE_INPUTS else []):
-        _f = tzdb._fixture(_name)
-        assert _f is None or _f[0] in tzdb._FOUND, _name
+for _input in INPUTS + ZONED_INPUTS + TIME_ZONE_INPUTS:
+    for _name in re.findall(r"\[!?([A-Za-z_][^\]=]*)\]", _input) + ([_input] if _input in TIME_ZONE_INPUTS else []):
+        _fixture_found = tzdb._fixture(_name)
+        assert _fixture_found is None or _fixture_found[0] in tzdb._FOUND, _name
 
 _FIXED.update(
     {
@@ -2059,8 +2089,8 @@ def oracle_error(text):
         return found
     for prefix, suffix, variant in _BYTES:
         if text.startswith(prefix) and text.endswith(suffix) and len(text) > len(prefix) + len(suffix):
-            (b,) = unescape(text[len(prefix) : -len(suffix)])
-            return [variant, b]
+            (byte,) = unescape(text[len(prefix) : -len(suffix)])
+            return [variant, byte]
     for prefix, variant in _INT.items():
         if text.startswith(prefix):
             return [variant, int_error_of(text[len(prefix) :])]

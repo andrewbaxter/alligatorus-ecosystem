@@ -13,14 +13,15 @@ CLOCK_MONOTONIC = 1
 LINK_CAPACITY = 256
 
 
-def _system_time(k, seconds, nanoseconds):
-    return k.builder.module_builder.as_(
-        k.builder.record(entry("seconds", seconds), entry("nanoseconds", nanoseconds)), k.body.struct("system_time")
+def _system_time(code, seconds, nanoseconds):
+    return code.builder.module_builder.as_(
+        code.builder.record(entry("seconds", seconds), entry("nanoseconds", nanoseconds)),
+        code.body.struct("system_time"),
     )
 
 
-def _imports(builder, x):
-    x.append(
+def _imports(builder, statements):
+    statements.append(
         builder.let(
             "jiff_c_localtime",
             builder.call(
@@ -33,50 +34,56 @@ def _imports(builder, x):
     )
 
 
-def _bodies(k):
-    builder = k.builder
+def _bodies(code):
+    builder = code.builder
 
     def clock(clock_id, wrap):
-        def field(i):
-            return pointer_at(builder, k.cast(k.data("ts"), "t_i64_p"), builder.number(i))
+        def field(index):
+            return pointer_at(builder, code.cast(code.data("ts"), "t_i64_p"), builder.number(index))
 
         def timespec():
-            reading = k.union("n_system_clock_reading", "timespec", _system_time(k, field(0), k.wrap(field(1), "i32")))
-            return k.block(
-                *k.fresh_bytes("ts", k.n(16, "usize")),
-                k.libc("clock_gettime", k.n(clock_id, "i32"), k.cast(k.data("ts"), "t_pv")),
-                k.leave(wrap(reading)),
+            reading = code.union(
+                "n_system_clock_reading", "timespec", _system_time(code, field(0), code.wrap(field(1), "i32"))
+            )
+            return code.block(
+                *code.fresh_bytes("ts", code.number(16, "usize")),
+                code.libc("clock_gettime", code.number(clock_id, "i32"), code.cast(code.data("ts"), "t_pv")),
+                code.leave(wrap(reading)),
             )
 
         return timespec
 
     def zone_default():
-        return k.block(k.leave(k.union("n_system_zone_default_kind", "path", k.text_dep("jiff_c_localtime"))))
+        return code.block(
+            code.leave(code.union("n_system_zone_default_kind", "path", code.text_dependency("jiff_c_localtime")))
+        )
 
     def read_link():
-        got = lambda: k.count(builder.use("got"))  # noqa: E731
-        return k.block(
-            *now_native.c_path(k, "cp"),
-            builder.let("cap", k.n(LINK_CAPACITY, "usize")),
-            builder.let("buf", builder.call(k.lo("bytes_new"), builder.tuple())),
-            builder.let("got", k.n(0, "isize")),
-            k.loop(
+        def got():
+            return code.count(builder.use("got"))
+
+        return code.block(
+            *now_native.c_string_path(code, "cp"),
+            builder.let("cap", code.number(LINK_CAPACITY, "usize")),
+            builder.let("buf", builder.call(code.lower_use("bytes_new"), builder.tuple())),
+            builder.let("got", code.number(0, "isize")),
+            code.loop(
                 "link",
                 builder.call_method(builder.use("buf"), "zeroed", builder.use("cap")),
                 builder.module_builder.set(
-                    builder.use("got"), k.libc("readlink", k.data("cp"), k.data("buf"), builder.use("cap"))
+                    builder.use("got"), code.libc("readlink", code.data("cp"), code.data("buf"), builder.use("cap"))
                 ),
-                k.if_(k.lt(builder.use("got"), k.n(0, "isize")), k.leave(k.none("bytes_buf"))),
-                k.if_(k.lt(got(), builder.use("cap")), k.brk("link")),
-                builder.module_builder.set(builder.use("cap"), k.add(builder.use("cap"), builder.use("cap"))),
+                code.if_(code.less(builder.use("got"), code.number(0, "isize")), code.leave(code.none("bytes_buf"))),
+                code.if_(code.less(got(), builder.use("cap")), code.break_("link")),
+                builder.module_builder.set(builder.use("cap"), code.add(builder.use("cap"), builder.use("cap"))),
             ),
-            *k.head("buf", got()),
-            k.leave(k.some("bytes_buf", builder.use("out"))),
+            *code.head("buf", got()),
+            code.leave(code.some("bytes_buf", builder.use("out"))),
         )
 
     return {
-        "system_clock": clock(CLOCK_REALTIME, lambda r: r),
-        "system_monotonic": clock(CLOCK_MONOTONIC, lambda r: k.some("system_clock_reading", r)),
+        "system_clock": clock(CLOCK_REALTIME, lambda reading: reading),
+        "system_monotonic": clock(CLOCK_MONOTONIC, lambda reading: code.some("system_clock_reading", reading)),
         "system_zone_default": zone_default,
         "system_read_link": read_link,
     }

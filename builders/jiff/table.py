@@ -1,7 +1,7 @@
 """The jiff test roots' module files, for the registry (which can't import the builders): one root per kit, area
-and part (the llvm kit's roots are built for Linux and WASI, registry.py: a file per triple). An area's cases are split into `PARTS[area]` parts in order (a root's module has a size limit: the JVM
-class of its root); spec.py checks the names agree with spec.AREAS and that no part holds more than `PART_CASES`
-cases."""
+and part (the llvm kit's roots are built for Linux and WASI, registry.py: a file per triple). An area's cases are
+split into `PARTS[area]` parts in order (a root's module has a size limit: the JVM class of its root); spec.py
+checks the names agree with spec.AREAS and that no part holds more than `PART_CASES` cases."""
 
 # the areas (spec.AREAS's names) and their parts
 PARTS = {
@@ -68,11 +68,13 @@ def root_file(kit, area, part):
 
 def core_entries():
     """The registry entries of the core: a module per area (core.file_of)."""
-    return [("jiff-core-" + a + ".atz", "core", (a,)) for a in AREAS]
+    return [("jiff-core-" + area + ".atz", "core", (area,)) for area in AREAS]
 
 
 def entries(kits):
     """The registry entries of the roots of `kits` (and, with the dynamic kit, the database's root)."""
-    roots = [(root_file(k, a, i), "roots", (k, a, i)) for k in kits for a in AREAS for i in range(PARTS[a])]
-    zic_db = [(ZIC_DB_ROOT, "zic_db", ())] if "dynamic" in kits else []
-    return [r for r in roots if r[2][0] in kits_of(r[2][1])] + zic_db
+    roots = [
+        (root_file(kit, area, i), "roots", (kit, area, i)) for kit in kits for area in AREAS for i in range(PARTS[area])
+    ]
+    zic_database = [(ZIC_DB_ROOT, "zic_db", ())] if "dynamic" in kits else []
+    return [root for root in roots if root[2][0] in kits_of(root[2][1])] + zic_database

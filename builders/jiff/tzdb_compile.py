@@ -11,16 +11,16 @@ link's data is its target's, so links share it; jiff-tzdb dedups its data the sa
 from .spec import list_, struct
 from .text import TEXT
 from .tzif import BYTES
-from .zicc_lang import zfn
+from .zicc_lang import zicc_function
 
 KITS = ["dynamic"]
 
-L_TEXT = list_(TEXT)
-L_BYTES = list_(BYTES)
-L_I64 = list_("i64")
-struct("tzdb_bundle", ("names", L_TEXT), ("tzifs", L_BYTES), ("index", L_I64))
+LIST_TEXT = list_(TEXT)
+LIST_BYTES = list_(BYTES)
+LIST_I64 = list_("i64")
+struct("tzdb_bundle", ("names", LIST_TEXT), ("tzifs", LIST_BYTES), ("index", LIST_I64))
 
-zfn(
+zicc_function(
     "tzdb_bundle_sorted(out: list_zicc_output) -> list_i64",
     r"""
     // the outputs' indices ordered by name, ASCII case-insensitively (a bottom-up merge sort)
@@ -46,7 +46,7 @@ zfn(
     """,
 )
 
-zfn(
+zicc_function(
     "tzdb_bundle_compile(files: list_text) -> tzdb_bundle !",
     r"""
     let out = zic_compile(files);

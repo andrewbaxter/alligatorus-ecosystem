@@ -3,4 +3,4 @@ crate; the expected results are expected.json, in case order."""
 
 from . import spec
 
-CASES = [c for area in spec.AREAS for c in area.CASES]
+CASES = [case for area in spec.AREAS for case in area.CASES]

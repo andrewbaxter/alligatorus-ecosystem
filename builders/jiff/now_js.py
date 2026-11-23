@@ -16,35 +16,39 @@ def _js(builder, name):
     return builder.field(builder.use("js"), name)
 
 
-def _fn_t(builder, params, ret):
-    return builder.call(_js(builder, "fn"), builder.record(entry("params", builder.tuple(*params)), entry("ret", ret)))
+def _function_type(builder, parameters, return_type):
+    return builder.call(
+        _js(builder, "fn"), builder.record(entry("params", builder.tuple(*parameters)), entry("ret", return_type))
+    )
 
 
-def _global(builder, x, bind, name, ty):
-    x.append(
+def _global(builder, statements, bind, name, type_):
+    statements.append(
         builder.let(
             bind,
             builder.call(
-                _js(builder, "global_fn"), builder.record(entry("name", builder.string(name)), entry("ty", ty))
+                _js(builder, "global_fn"), builder.record(entry("name", builder.string(name)), entry("ty", type_))
             ),
         )
     )
 
 
-def decls(builder, x, js_object):
+def declarations(builder, statements, js_object):
     """The declarations of node's API the bodies use (after the kit's structs and unions); `js_object` is the kit's
-    declared object type (kit_js.py: `(e, x, bind, name, fields, methods)`)."""
+    declared object type (kit_js.py: `(builder, statements, bind, name, fields, methods)`)."""
     string_or_undefined = builder.call(
         _js(builder, "union"),
         builder.record(entry("string", _js(builder, "string")), entry("undefined", _js(builder, "undefined"))),
     )
-    x.append(builder.let("now_string_or_undefined", string_or_undefined))
-    _global(builder, x, "now_date_now", "Date.now", _fn_t(builder, [], _js(builder, "number")))
-    js_object(builder, x, "now_env_t", "NodeJS_ProcessEnv", [entry("TZ", builder.use("now_string_or_undefined"))], [])
-    _global(builder, x, "now_env", "process.env", builder.use("now_env_t"))
+    statements.append(builder.let("now_string_or_undefined", string_or_undefined))
+    _global(builder, statements, "now_date_now", "Date.now", _function_type(builder, [], _js(builder, "number")))
+    js_object(
+        builder, statements, "now_env_t", "NodeJS_ProcessEnv", [entry("TZ", builder.use("now_string_or_undefined"))], []
+    )
+    _global(builder, statements, "now_env", "process.env", builder.use("now_env_t"))
     js_object(
         builder,
-        x,
+        statements,
         "now_resolved_t",
         "ResolvedDateTimeFormatOptions",
         [entry("timeZone", builder.use("now_string_or_undefined"))],
@@ -52,73 +56,73 @@ def decls(builder, x, js_object):
     )
     js_object(
         builder,
-        x,
+        statements,
         "now_dtf_t",
         "Intl_DateTimeFormat",
         [],
-        [entry("resolvedOptions", _fn_t(builder, [], builder.use("now_resolved_t")))],
+        [entry("resolvedOptions", _function_type(builder, [], builder.use("now_resolved_t")))],
     )
-    ctor = builder.call(
+    constructor = builder.call(
         _js(builder, "ctor"), builder.record(entry("params", builder.tuple()), entry("ret", builder.use("now_dtf_t")))
     )
-    _global(builder, x, "now_dtf_new", "Intl.DateTimeFormat", ctor)
-    cache_t = builder.call(
+    _global(builder, statements, "now_dtf_new", "Intl.DateTimeFormat", constructor)
+    cache_type = builder.call(
         _js(builder, "union"),
         builder.record(entry("set", builder.use("s_system_cache")), entry("undefined", _js(builder, "undefined"))),
     )
-    x.append(builder.let("now_cache_t", cache_t))
-    _global(builder, x, "now_cache", CACHE_GLOBAL, builder.use("now_cache_t"))
+    statements.append(builder.let("now_cache_t", cache_type))
+    _global(builder, statements, "now_cache", CACHE_GLOBAL, builder.use("now_cache_t"))
 
 
 def bodies(builder, body):
     """{kit function name: thunk of its body statements}."""
-    v = builder.use
+    use = builder.use
 
-    def lo(name):
-        return builder.lower(v(name))
+    def lower_use(name):
+        return builder.lower(use(name))
 
     def union(name, variant, payload=None):
-        u = body.union(name)
+        union_value = body.union(name)
         return builder.module_builder.as_(
-            builder.call(builder.field(u, variant), builder.tuple() if payload is None else payload),
-            builder.field(u, "type"),
+            builder.call(builder.field(union_value, variant), builder.tuple() if payload is None else payload),
+            builder.field(union_value, "type"),
         )
 
-    def some(ty, value):
-        return builder.call(builder.field(body.option(ty), "some"), value)
+    def some(type_, value):
+        return builder.call(builder.field(body.option(type_), "some"), value)
 
-    def none(ty):
-        return builder.call(builder.field(body.option(ty), "none"), builder.tuple())
+    def none(type_):
+        return builder.call(builder.field(body.option(type_), "none"), builder.tuple())
 
-    def encode(s):
-        return builder.call_method(builder.call(lo("enc_new"), builder.tuple()), "encode", s)
+    def encode(string):
+        return builder.call_method(builder.call(lower_use("enc_new"), builder.tuple()), "encode", string)
 
     def clock():
         return [
             builder.return_(
-                union("n_system_clock_reading", "millis", builder.call(lo("now_date_now"), builder.tuple()))
+                union("n_system_clock_reading", "millis", builder.call(lower_use("now_date_now"), builder.tuple()))
             )
         ]
 
-    def env_tz():
+    def environment_time_zone():
         tz = builder.match_of(
-            builder.field(lo("now_env"), "TZ"),
+            builder.field(lower_use("now_env"), "TZ"),
             "tz",
             None,
-            ("string", union("n_system_env_reading", "value", encode(v("tz")))),
+            ("string", union("n_system_env_reading", "value", encode(use("tz")))),
             ("undefined", union("n_system_env_reading", "unset")),
         )
         return [builder.return_(tz)]
 
     def zone_default():
         options = builder.call_method(
-            builder.call(lo("now_dtf_new"), builder.tuple()), "resolvedOptions", builder.tuple()
+            builder.call(lower_use("now_dtf_new"), builder.tuple()), "resolvedOptions", builder.tuple()
         )
         name = builder.match_of(
             builder.field(options, "timeZone"),
             "name",
             None,
-            ("string", union("n_system_zone_default_kind", "name", encode(v("name")))),
+            ("string", union("n_system_zone_default_kind", "name", encode(use("name")))),
             ("undefined", union("n_system_zone_default_kind", "none")),
         )
         return [builder.return_(name)]
@@ -126,36 +130,38 @@ def bodies(builder, body):
     def held():
         """The cell's entry as an option."""
         return builder.match_of(
-            lo("now_cache"),
+            lower_use("now_cache"),
             "held",
             None,
-            ("set", some("system_cache", v("held"))),
+            ("set", some("system_cache", use("held"))),
             ("undefined", none("system_cache")),
         )
 
     def empty():
         """The cell's `undefined`."""
-        undefined = builder.module_builder.as_(builder.tuple(), builder.lower(builder.field(v("js"), "undefined")))
-        return builder.module_builder.as_(undefined, lo("now_cache_t"))
+        undefined = builder.module_builder.as_(builder.tuple(), builder.lower(builder.field(use("js"), "undefined")))
+        return builder.module_builder.as_(undefined, lower_use("now_cache_t"))
 
     def cache_take():
         return [
             builder.let("old", held()),
-            builder.module_builder.set(lo("now_cache"), empty()),
-            builder.return_(v("old")),
+            builder.module_builder.set(lower_use("now_cache"), empty()),
+            builder.return_(use("old")),
         ]
 
     def cache_replace():
         return [
             builder.let("old", held()),
-            builder.module_builder.set(lo("now_cache"), builder.module_builder.as_(v("entry"), lo("now_cache_t"))),
-            builder.return_(v("old")),
+            builder.module_builder.set(
+                lower_use("now_cache"), builder.module_builder.as_(use("entry"), lower_use("now_cache_t"))
+            ),
+            builder.return_(use("old")),
         ]
 
     return {
         "system_clock": clock,
         "system_monotonic": lambda: [builder.return_(none("system_clock_reading"))],
-        "system_env_tz": env_tz,
+        "system_env_tz": environment_time_zone,
         "system_zone_default": zone_default,
         "system_read_link": lambda: [builder.return_(none("bytes_buf"))],
         "system_read_file": lambda: [builder.return_(none("bytes_buf"))],
