@@ -7,34 +7,34 @@ section (registered with the key the editor gives it) and keeps its entries as J
 the one truth, and a component rebuilds what it shows from the entries that changed.
 
 The store is shared state (component.shared_record: an owned record of its fields in a cell, shared by reference
-count; `st_t` an owner, `st_sref` a borrow of one; every operation takes an `st_sref` and holds the store's reader or
-writer for the call, so an operation never runs inside another): `st_new()` makes one (owned) and `st_share(st)`
-another owner of the same store (a component keeps one: the store lives while any owner does, so no drop order is
-relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A section holds its
-entries in an idmap from id to text (idmap-llvm.atz, which owns the texts and keeps the ids in ascending order, the
-iteration order), the changed ids (sorted) and an index from id to its change since the last commit (`pending`).
-`st_section(st, key)` registers a section (a constant `str` key) and is its handle (`sec_t`: handle-llvm.atz over
-its `usize` index, which nothing but `st_section` makes). `st_put(st, sec, id, text)` sets
-entry `id` to the bytes of the `bytes` buffer `text` (copied) and `st_del(st, sec, id)` removes it;
-`st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)` (a
-`usize`), `st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy; `i` a `usize` position) walk a section's
-entries in id order, and `st_next_id(st,
-sec)` is one past its largest id (1 for an empty section).
+count; `store_type` an owner, `store_shared_ref` a borrow of one; every operation takes a `store_shared_ref` and holds
+the store's reader or writer for the call, so an operation never runs inside another): `store_new()` makes one (owned)
+and `store_share(store)` another owner of the same store (a component keeps one: the store lives while any owner does,
+so no drop order is relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A
+section holds its entries in an idmap from id to text (idmap-llvm.atz, which owns the texts and keeps the ids in
+ascending order, the iteration order), the changed ids (sorted) and an index from id to its change since the last commit
+(`pending`). `store_section(store, key)` registers a section (a constant `str` key) and is its handle (`section_type`:
+handle-llvm.atz over its `usize` index, which nothing but `store_section` makes). `store_put(store, section, id, text)`
+sets entry `id` to the bytes of the `bytes` buffer `text` (copied) and `store_delete(store, section, id)` removes it;
+`store_get(store, section, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `store_count(store,
+section)` (a `usize`), `store_id_at(store, section, i)` and `store_text_at(store, section, i)` (a copy; `i` a `usize`
+position) walk a section's entries in id order, and `store_next_id(store,
+section)` is one past its largest id (1 for an empty section).
 
-Every put and delete since the last commit is one change of the document: `st_commit(st)` serializes the document
+Every put and delete since the last commit is one change of the document: `store_commit(store)` serializes the document
 and an undo level holding each changed entry before and after (`[["<section>", <id>, <before or null>, <after or
-null>], ...]`), and is true when there was anything to commit (the editor then hands `st_level_text(st)` to `doc_edit`;
-`st_doc(st)` is the serialized document, both copies). `st_level(st, text, redo)` applies a level handed back by
-undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces everything with a document's text
-(empty text: an empty document; `text` a borrowed `bytes`, both); both re-serialize the document. Sections in a document
-that no component registered are kept as they are.
+null>], ...]`), and is true when there was anything to commit (the editor then hands `store_level_text(store)` to
+`doc_edit`; `store_document(store)` is the serialized document, both copies). `store_level(store, text, redo)` applies a
+level handed back by undo (the `before`s) or redo (the `after`s), and `store_load(store, text)` replaces everything with
+a document's text (empty text: an empty document; `text` a borrowed `bytes`, both); both re-serialize the document.
+Sections in a document that no component registered are kept as they are.
 
 Every entry that a put, delete, level or load touches is listed as changed in its section until the component
-takes the list: `st_changed_count(st, sec)` (a `usize`), `st_changed_at(st, sec, i)` (`i` a `usize` position; an id,
-ascending; the entry may be gone),
-`st_changed_clear(st, sec)`."""
+takes the list: `store_changed_count(store, section)` (a `usize`), `store_changed_at(store, section, i)` (`i` a `usize`
+position; an id, ascending; the entry may be gone),
+`store_changed_clear(store, section)`."""
 
-from .component import imports, map_, record, trap, use, vec
+from .component import imports, map_, record, trap, import_names, vec
 from ..eco_mb import entry
 from . import component, editor_json, editor_types
 from .editor_json import next_event
@@ -42,60 +42,60 @@ from ..llvm.kit import library
 
 FILE = "editor-state.atz"
 
-# The exported operations over the store (StateKit: each defined as `<op>_in` over the record).
+# The exported operations over the store (StateKit: each defined as `<op>_inner` over the record).
 LOCKED = [
-    "st_section",
-    "st_put",
-    "st_del",
-    "st_count",
-    "st_id_at",
-    "st_next_id",
-    "st_commit",
-    "st_level",
-    "st_load",
-    "st_changed_count",
-    "st_changed_at",
-    "st_changed_clear",
+    "store_section",
+    "store_put",
+    "store_delete",
+    "store_count",
+    "store_id_at",
+    "store_next_id",
+    "store_commit",
+    "store_level",
+    "store_load",
+    "store_changed_count",
+    "store_changed_at",
+    "store_changed_clear",
 ]
 # The store's fields.
-ST_FIELDS = [
-    ("sections", "sections_t"),
-    ("changes", "changes_t"),
-    ("doc", "bytes_t"),
-    ("level", "bytes_t"),
-    ("extra", "extras_t"),
+STORE_FIELDS = [
+    ("sections", "sections_type"),
+    ("changes", "changes_type"),
+    ("document", "bytes_type"),
+    ("level", "bytes_type"),
+    ("extra", "extras_type"),
 ]
 
-TYPE_EXPORTS = ["st_t", "st_sref", "sec_t"]
+TYPE_EXPORTS = ["store_type", "store_shared_ref", "section_type"]
 EXPORTS = [
-    "st_new",
-    "st_share",
-    "st_section",
-    "st_put",
-    "st_del",
-    "st_get",
-    "st_count",
-    "st_id_at",
-    "st_text_at",
-    "st_next_id",
-    "st_commit",
-    "st_level",
-    "st_load",
-    "st_doc",
-    "st_level_text",
-    "st_changed_count",
-    "st_changed_at",
-    "st_changed_clear",
+    "store_new",
+    "store_share",
+    "store_section",
+    "store_put",
+    "store_delete",
+    "store_get",
+    "store_count",
+    "store_id_at",
+    "store_text_at",
+    "store_next_id",
+    "store_commit",
+    "store_level",
+    "store_load",
+    "store_document",
+    "store_level_text",
+    "store_changed_count",
+    "store_changed_at",
+    "store_changed_clear",
 ]
 
 
 def module(builder):
-    k = component.StateKit(builder, "st", LOCKED)
-    x = []
-    k.bind(x)
+    kit = component.StateKit(builder, "store", LOCKED)
+    statements = []
+    kit.bind(statements)
     imports(
         builder,
-        x,
+        statements,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
         ("map", "map-llvm.atz"),
@@ -107,252 +107,302 @@ def module(builder):
         ("types", editor_types.FILE),
         ("json", editor_json.FILE),
     )
-    use(builder, x, "types", editor_types.EXPORTS)
-    # a section's handle: its index (a `usize`) viewed as its own type (only `st_section` makes one)
-    x.append(builder.let("sec_h", builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_usize"))))
-    for f_ in ["t", "of", "raw"]:
-        x.append(builder.let("sec_" + f_, builder.field(builder.use("sec_h"), "type" if f_ == "t" else f_)))
-    x.append(builder.let("opt_sec_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("sec_t"))))
-    for f_, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("opt_sec_" + f_, builder.field(builder.use("opt_sec_r"), g)))
-    # an entry's text in a change, none when the entry is absent on that side
-    x.append(
-        builder.let("opt_bytes_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("bytes_t")))
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    # a section's handle: its index (a `usize`) viewed as its own type (only `store_section` makes one)
+    statements.append(
+        builder.let(
+            "section_handle_definition",
+            builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_usize")),
+        )
     )
-    for f_, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("opt_bytes_" + f_, builder.field(builder.use("opt_bytes_r"), g)))
+    for part in ["type", "of", "raw"]:
+        statements.append(
+            builder.let(
+                "section_" + part,
+                builder.field(builder.use("section_handle_definition"), "type" if part == "type" else part),
+            )
+        )
+    statements.append(
+        builder.let(
+            "option_section_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("section_type")),
+        )
+    )
+    for part, field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(
+            builder.let("option_section_" + part, builder.field(builder.use("option_section_definition"), field))
+        )
+    # an entry's text in a change, none when the entry is absent on that side
+    statements.append(
+        builder.let(
+            "option_bytes_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("bytes_type")),
+        )
+    )
+    for part, field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(
+            builder.let("option_bytes_" + part, builder.field(builder.use("option_bytes_definition"), field))
+        )
     record(
         builder,
-        x,
+        statements,
         "change",
         [
-            ("sec", "sec_t"),
+            ("section", "section_type"),
             ("id", "t_i32"),
-            ("before", "opt_bytes_t"),
-            ("after", "opt_bytes_t"),
+            ("before", "option_bytes_type"),
+            ("after", "option_bytes_type"),
         ],
     )
-    record(builder, x, "extra", [("key", "bytes_t"), ("value", "bytes_t")])
-    x.append(builder.let("opt_str_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("str_t"))))
-    for f in ["t", "some", "none"]:
-        x.append(builder.let("opt_str_" + f, builder.field(builder.use("opt_str_r"), "type" if f == "t" else f)))
-    vec(builder, x, "entries", "bytes_t", lib="idmap")
-    vec(builder, x, "changes", "change_t")
-    vec(builder, x, "extras", "extra_t")
+    record(builder, statements, "extra", [("key", "bytes_type"), ("value", "bytes_type")])
+    statements.append(
+        builder.let(
+            "option_string_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("string_type")),
+        )
+    )
+    for field_name in ["type", "some", "none"]:
+        statements.append(
+            builder.let(
+                "option_string_" + field_name,
+                builder.field(builder.use("option_string_definition"), "type" if field_name == "type" else field_name),
+            )
+        )
+    vec(builder, statements, "entries", "bytes_type", library="idmap")
+    vec(builder, statements, "changes", "change_type")
+    vec(builder, statements, "extras", "extra_type")
     # an entry id to the index of its change
-    map_(builder, x, "pending", "t_i32", "t_usize")
+    map_(builder, statements, "pending", "t_i32", "t_usize")
     record(
         builder,
-        x,
-        "section",
+        statements,
+        "section_record",
         [
-            ("key", "bytes_t"),
-            ("entries", "entries_t"),
-            ("changed", "ints_t"),
-            ("pending", "pending_t"),
+            ("key", "bytes_type"),
+            ("entries", "entries_type"),
+            ("changed", "integers_type"),
+            ("pending", "pending_type"),
         ],
     )
-    vec(builder, x, "sections", "section_t")
+    vec(builder, statements, "sections", "section_record_type")
     # The store: an owned record of its fields in a cell, shared (component.shared_record); the operations below
-    # are over the record (`<op>_in`), the exported ones over a borrow of an owner, holding the store's guard
-    component.shared_record(builder, x, "st", ST_FIELDS)
-    k.text(x, "st_null", "null")
-    v = builder.use
+    # are over the record (`<op>_inner`), the exported ones over a borrow of an owner, holding the store's guard
+    component.shared_record(builder, statements, "store", STORE_FIELDS)
+    kit.text(statements, "store_null", "null")
+    binding = builder.use
 
-    def J(f, *args):
-        return k.lib("json", f, *args)
+    def json_call(function, *arguments):
+        return kit.lib("json", function, *arguments)
 
-    def T(f, *args):
-        return k.lib("types", f, *args)
+    def types_call(function, *arguments):
+        return kit.lib("types", function, *arguments)
 
-    def st(name):
-        return builder.field(v("st"), name)
+    def store_field(name):
+        return builder.field(binding("store"), name)
 
-    def sec_at(i):
+    def section_at(i):
         """Section `i` (an index) of the store (a borrow of the record)."""
-        return k.m(st("sections"), "at", i)
+        return kit.m(store_field("sections"), "at", i)
 
-    def sec(h):
-        """The section of the handle `h`."""
-        return sec_at(k.call("sec_raw", h))
+    def section_of_handle(handle):
+        """The section of the handle `handle`."""
+        return section_at(kit.call("section_raw", handle))
 
-    def entries_of(s, kind="ref"):
-        """Statements binding `ents` to section `s`'s entries map (a shared borrow, or `mut`)."""
-        return [builder.let("ents", getattr(k, kind)(builder.field(sec(s), "entries"), "entries"))]
+    def entries_of(handle, kind="ref"):
+        """Statements binding `entry_map` to section `handle`'s entries map (a shared borrow, or `mut`)."""
+        return [
+            builder.let("entry_map", getattr(kit, kind)(builder.field(section_of_handle(handle), "entries"), "entries"))
+        ]
 
     def new_bytes():
-        return k.call("bytes_new", builder.tuple())
+        return kit.call("bytes_new", builder.tuple())
 
-    def bytes_copy(name, src):
-        """Statements binding `name` to a new owned buffer holding the bytes of the `str` `src`."""
-        return [builder.let(name, new_bytes()), k.m(v(name), "extend", src)]
+    def bytes_copy(name, text):
+        """Statements binding `name` to a new owned buffer holding the bytes of the `str` `text`."""
+        return [builder.let(name, new_bytes()), kit.m(binding(name), "extend", text)]
 
-    def with_text(ents, id_, use):
-        """A statement running `use(s)` with `s` the text of entry `id_` in the map `ents` as a `str` (an entry the
-        order lists is in the map: a missing one traps). The arms are statements: a handle value merged through a
-        match comes out as its representation."""
+    def with_text(entry_map, id_, run):
+        """A statement running `run(text)` with `text` the text of entry `id_` in the map `entry_map` as a `str` (an
+        entry the order lists is in the map: a missing one traps). The arms are statements: a handle value merged
+        through a match comes out as its representation."""
         return builder.match_of(
-            k.m(ents, "get", id_),
-            "pl",
+            kit.m(entry_map, "get", id_),
+            "payload",
             None,
-            entry("some", use(k.bytes_str(k.at(v("pl"), 0)))),
+            entry("some", run(kit.bytes_str(kit.at(binding("payload"), 0)))),
             entry("none", trap(builder)),
         )
 
-    def with_entry(ents, id_, use):
-        """A statement running `use(b)` with `b` the `bytes` of entry `id_` in the map `ents` (its place there; a
-        missing entry traps)."""
+    def with_entry(entry_map, id_, run):
+        """A statement running `run(entry_bytes)` with `entry_bytes` the `bytes` of entry `id_` in the map `entry_map`
+        (its place there; a missing entry traps)."""
         return builder.match_of(
-            k.m(ents, "get", id_),
-            "pl",
+            kit.m(entry_map, "get", id_),
+            "payload",
             None,
-            entry("some", use(k.at(v("pl"), 0))),
+            entry("some", run(kit.at(binding("payload"), 0))),
             entry("none", trap(builder)),
         )
 
-    def secs_count():
-        return builder.field(st("sections"), "len")
+    def section_count():
+        return builder.field(store_field("sections"), "len")
 
-    k.dep(
-        x,
-        "st_new",
+    kit.dep(
+        statements,
+        "store_new",
         [],
         [],
-        "st_t",
+        "store_type",
         builder.sequence(
-            builder.let("sections", k.call("sections_new", builder.tuple())),
-            builder.let("changes", k.call("changes_new", builder.tuple())),
-            builder.let("doc", new_bytes()),
+            builder.let("sections", kit.call("sections_new", builder.tuple())),
+            builder.let("changes", kit.call("changes_new", builder.tuple())),
+            builder.let("document", new_bytes()),
             builder.let("level", new_bytes()),
-            builder.let("extra", k.call("extras_new", builder.tuple())),
+            builder.let("extra", kit.call("extras_new", builder.tuple())),
             builder.return_(
-                component.shared_new(builder, k, "st", [(f, k.m(v(f), "move", builder.tuple())) for f, _ in ST_FIELDS])
+                component.shared_new(
+                    builder,
+                    kit,
+                    "store",
+                    [
+                        (field_name, kit.m(binding(field_name), "move", builder.tuple()))
+                        for field_name, _ in STORE_FIELDS
+                    ],
+                )
             ),
         ),
     )
-    k.dep(
-        x,
-        "st_share",
-        ["st"],
-        ["st_sref"],
-        "st_t",
-        builder.return_(builder.call(k.lo("st_clone"), v("st"))),
+    kit.dep(
+        statements,
+        "store_share",
+        ["store"],
+        ["store_shared_ref"],
+        "store_type",
+        builder.return_(builder.call(kit.lo("store_clone"), binding("store"))),
     )
-    k.dep(
-        x,
-        "st_section",
-        ["st", "key"],
-        ["st_mut", "str_t"],
-        "sec_t",
+    kit.dep(
+        statements,
+        "store_section",
+        ["store", "key"],
+        ["store_mut", "string_type"],
+        "section_type",
         builder.sequence(
-            builder.let("i", secs_count()),
-            builder.let("entries", k.call("entries_new", builder.tuple())),
-            builder.let("changed", k.call("ints_new", builder.tuple())),
-            builder.let("pending", k.call("pending_new", builder.tuple())),
+            builder.let("i", section_count()),
+            builder.let("entries", kit.call("entries_new", builder.tuple())),
+            builder.let("changed", kit.call("integers_new", builder.tuple())),
+            builder.let("pending", kit.call("pending_new", builder.tuple())),
             # the section keeps its own copy of the key: the caller's text may not outlive the store
-            builder.let("keyb", k.call("bytes_new", builder.tuple())),
-            k.m(v("keyb"), "extend", v("key")),
-            k.m(
-                st("sections"),
+            builder.let("key_bytes", kit.call("bytes_new", builder.tuple())),
+            kit.m(binding("key_bytes"), "extend", binding("key")),
+            kit.m(
+                store_field("sections"),
                 "push",
-                k.call(
-                    "section_make",
+                kit.call(
+                    "section_record_make",
                     builder.record(
-                        entry("key", k.m(v("keyb"), "move", builder.tuple())),
-                        entry("entries", k.m(v("entries"), "move", builder.tuple())),
-                        entry("changed", k.m(v("changed"), "move", builder.tuple())),
-                        entry("pending", k.m(v("pending"), "move", builder.tuple())),
+                        entry("key", kit.m(binding("key_bytes"), "move", builder.tuple())),
+                        entry("entries", kit.m(binding("entries"), "move", builder.tuple())),
+                        entry("changed", kit.m(binding("changed"), "move", builder.tuple())),
+                        entry("pending", kit.m(binding("pending"), "move", builder.tuple())),
                     ),
                 ),
             ),
-            builder.return_(k.call("sec_of", v("i"))),
+            builder.return_(kit.call("section_of", binding("i"))),
         ),
     )
 
-    def key_of(sa):
-        return k.bytes_str(builder.field(sa, "key"))
+    def key_of(section_view):
+        return kit.bytes_str(builder.field(section_view, "key"))
 
     # The index of entry `id` in the section's order (ids ascending), none when missing.
-    k.dep(
-        x,
-        "st_find",
-        ["st", "sec", "id"],
-        ["st_ref", "sec_t", "t_i32"],
-        "opt_usize_t",
-        builder.sequence(*entries_of(v("sec")), builder.return_(k.m(v("ents"), "index_of", v("id")))),
+    kit.dep(
+        statements,
+        "store_find",
+        ["store", "section", "id"],
+        ["store_ref", "section_type", "t_i32"],
+        "option_usize_type",
+        builder.sequence(
+            *entries_of(binding("section")), builder.return_(kit.m(binding("entry_map"), "index_of", binding("id")))
+        ),
     )
-    k.dep(
-        x,
-        "st_mark",
-        ["st", "sec", "id"],
-        ["st_mut", "sec_t", "t_i32"],
+    kit.dep(
+        statements,
+        "store_mark",
+        ["store", "section", "id"],
+        ["store_mut", "section_type", "t_i32"],
         "t_void",
         builder.sequence(
-            builder.let("ch", k.mut(builder.field(sec(v("sec")), "changed"), "ints")),
-            T("ints_add", v("ch"), v("id")),
+            builder.let(
+                "changed_ids", kit.mut(builder.field(section_of_handle(binding("section")), "changed"), "integers")
+            ),
+            types_call("integers_add", binding("changed_ids"), binding("id")),
         ),
     )
     # Sets entry `id` to `text` (a buffer the store takes); marks it changed.
-    k.dep(
-        x,
-        "st_set_raw",
-        ["st", "sec", "id", "text"],
-        ["st_mut", "sec_t", "t_i32", "bytes_t"],
+    kit.dep(
+        statements,
+        "store_set_raw",
+        ["store", "section", "id", "text"],
+        ["store_mut", "section_type", "t_i32", "bytes_type"],
         "t_void",
         builder.sequence(
-            k.call("st_mark", v("st"), v("sec"), v("id")),
-            *entries_of(v("sec"), "mut"),
-            k.m(v("ents"), "put", builder.tuple(v("id"), k.m(v("text"), "move", builder.tuple()))),
+            kit.call("store_mark", binding("store"), binding("section"), binding("id")),
+            *entries_of(binding("section"), "mut"),
+            kit.m(
+                binding("entry_map"),
+                "put",
+                builder.tuple(binding("id"), kit.m(binding("text"), "move", builder.tuple())),
+            ),
         ),
     )
     # Removes entry `id` (nothing for a missing one); marks it changed.
-    k.dep(
-        x,
-        "st_remove_raw",
-        ["st", "sec", "id"],
-        ["st_mut", "sec_t", "t_i32"],
+    kit.dep(
+        statements,
+        "store_remove_raw",
+        ["store", "section", "id"],
+        ["store_mut", "section_type", "t_i32"],
         "t_void",
         builder.sequence(
-            k.call("st_mark", v("st"), v("sec"), v("id")),
-            *entries_of(v("sec"), "mut"),
-            builder.sequence(builder.let("gone", k.m(v("ents"), "remove", v("id")))),
+            kit.call("store_mark", binding("store"), binding("section"), binding("id")),
+            *entries_of(binding("section"), "mut"),
+            builder.sequence(builder.let("gone", kit.m(binding("entry_map"), "remove", binding("id")))),
         ),
     )
-    k.dep(
-        x,
-        "st_get_in",
-        ["st", "sec", "id"],
-        ["st_ref", "sec_t", "t_i32"],
-        "opt_str_t",
+    kit.dep(
+        statements,
+        "store_get_inner",
+        ["store", "section", "id"],
+        ["store_ref", "section_type", "t_i32"],
+        "option_string_type",
         builder.sequence(
-            *entries_of(v("sec")),
+            *entries_of(binding("section")),
             builder.match_of(
-                k.m(v("ents"), "get", v("id")),
-                "pl",
+                kit.m(binding("entry_map"), "get", binding("id")),
+                "payload",
                 None,
                 entry(
                     "some",
-                    k.ret(k.call("opt_str_some", k.bytes_str(k.at(v("pl"), 0)))),
+                    kit.ret(kit.call("option_string_some", kit.bytes_str(kit.at(binding("payload"), 0)))),
                 ),
-                entry("none", k.ret(k.call("opt_str_none", builder.tuple()))),
+                entry("none", kit.ret(kit.call("option_string_none", builder.tuple()))),
             ),
         ),
     )
-    k.dep(
-        x,
-        "st_changes_clear",
-        ["st"],
-        ["st_mut"],
+    kit.dep(
+        statements,
+        "store_changes_clear",
+        ["store"],
+        ["store_mut"],
         "t_void",
         builder.sequence(
-            k.for_(
-                "s",
-                k.num(0, "t_usize"),
-                secs_count(),
-                "secs",
-                k.m(builder.field(sec_at(v("s")), "pending"), "clear", builder.tuple()),
+            kit.for_(
+                "section_index",
+                kit.num(0, "t_usize"),
+                section_count(),
+                "section_loop",
+                kit.m(builder.field(section_at(binding("section_index")), "pending"), "clear", builder.tuple()),
             ),
-            k.m(st("changes"), "clear", builder.tuple()),
+            kit.m(store_field("changes"), "clear", builder.tuple()),
         ),
     )
 
@@ -360,49 +410,51 @@ def module(builder):
         """Statements recording a change of entry `id` (its text before the first change since the last commit, and
         after: `after_text`, a `str` or none), then applying it (`apply`)."""
         return [
-            builder.let("found", k.call("opt_usize_none")),
-            # each borrow of the store is held in its own block, so the calls on `st` between them see no live borrow
+            builder.let("found", kit.call("option_usize_none")),
+            # each borrow of the store is held in its own block, so the calls on `store` between them see no live borrow
             builder.sequence(
-                builder.let("pending", k.ref(builder.field(sec(v("sec")), "pending"), "pending")),
+                builder.let(
+                    "pending", kit.ref(builder.field(section_of_handle(binding("section")), "pending"), "pending")
+                ),
                 builder.match_of(
-                    k.m(v("pending"), "get", v("id")),
-                    "pl",
+                    kit.m(binding("pending"), "get", binding("id")),
+                    "payload",
                     None,
                     entry(
                         "some",
                         builder.module_builder.set(
-                            v("found"),
-                            k.call("opt_usize_some", k.at(v("pl"), 0)),
+                            binding("found"),
+                            kit.call("option_usize_some", kit.at(binding("payload"), 0)),
                         ),
                     ),
                     entry("none", builder.sequence()),
                 ),
             ),
-            builder.let("at", k.num(0, "t_usize")),
+            builder.let("at", kit.num(0, "t_usize")),
             builder.match_of(
-                v("found"),
-                "f",
+                binding("found"),
+                "found_index",
                 None,
-                entry("some", builder.module_builder.set(v("at"), v("f"))),
+                entry("some", builder.module_builder.set(binding("at"), binding("found_index"))),
                 entry(
                     "none",
                     builder.sequence(
                         # The text before the first change (none when the entry is new) goes into the new change
                         # record.
-                        builder.let("old", k.call("opt_bytes_none")),
+                        builder.let("old", kit.call("option_bytes_none")),
                         builder.match_of(
-                            k.call("st_get_in", v("st"), v("sec"), v("id")),
-                            "o",
+                            kit.call("store_get_inner", binding("store"), binding("section"), binding("id")),
+                            "before_text",
                             None,
                             entry(
                                 "some",
                                 builder.sequence(
-                                    *bytes_copy("ob", v("o")),
+                                    *bytes_copy("before_bytes", binding("before_text")),
                                     builder.module_builder.set(
-                                        v("old"),
-                                        k.call(
-                                            "opt_bytes_some",
-                                            k.m(v("ob"), "move", builder.tuple()),
+                                        binding("old"),
+                                        kit.call(
+                                            "option_bytes_some",
+                                            kit.m(binding("before_bytes"), "move", builder.tuple()),
                                         ),
                                     ),
                                 ),
@@ -410,423 +462,474 @@ def module(builder):
                             entry("none", builder.sequence()),
                         ),
                         builder.sequence(
-                            builder.let("chs", k.mut(st("changes"), "changes")),
-                            k.m(
-                                v("chs"),
+                            builder.let("change_list", kit.mut(store_field("changes"), "changes")),
+                            kit.m(
+                                binding("change_list"),
                                 "push",
-                                k.call(
+                                kit.call(
                                     "change_make",
                                     builder.record(
-                                        entry("sec", v("sec")),
-                                        entry("id", v("id")),
-                                        entry("before", v("old")),
-                                        entry("after", k.call("opt_bytes_none")),
+                                        entry("section", binding("section")),
+                                        entry("id", binding("id")),
+                                        entry("before", binding("old")),
+                                        entry("after", kit.call("option_bytes_none")),
                                     ),
                                 ),
                             ),
                             builder.module_builder.set(
-                                v("at"), k.sub(builder.field(v("chs"), "len"), builder.number(1))
+                                binding("at"), kit.sub(builder.field(binding("change_list"), "len"), builder.number(1))
                             ),
                         ),
                         builder.sequence(
                             builder.let(
                                 "pending",
-                                k.mut(builder.field(sec(v("sec")), "pending"), "pending"),
+                                kit.mut(builder.field(section_of_handle(binding("section")), "pending"), "pending"),
                             ),
-                            k.m(v("pending"), "put", builder.tuple(v("id"), v("at"))),
+                            kit.m(binding("pending"), "put", builder.tuple(binding("id"), binding("at"))),
                         ),
                     ),
                 ),
             ),
             builder.sequence(
-                builder.let("chs", k.mut(st("changes"), "changes")),
-                builder.let("c3", k.mut(k.m(v("chs"), "at", v("at")), "change")),
+                builder.let("change_list", kit.mut(store_field("changes"), "changes")),
+                builder.let("current_change", kit.mut(kit.m(binding("change_list"), "at", binding("at")), "change")),
                 *(
                     [
-                        *bytes_copy("ab", after_text),
-                        k.set(
-                            builder.field(v("c3"), "after"),
-                            k.call("opt_bytes_some", k.m(v("ab"), "move", builder.tuple())),
+                        *bytes_copy("after_bytes", after_text),
+                        kit.set(
+                            builder.field(binding("current_change"), "after"),
+                            kit.call("option_bytes_some", kit.m(binding("after_bytes"), "move", builder.tuple())),
                         ),
                     ]
                     if after_text is not None
-                    else [k.set(builder.field(v("c3"), "after"), k.call("opt_bytes_none"))]
+                    else [kit.set(builder.field(binding("current_change"), "after"), kit.call("option_bytes_none"))]
                 ),
             ),
             apply,
         ]
 
     # Records a change of entry `id`, then sets it to `text` (taken).
-    k.dep(
-        x,
-        "st_change",
-        ["st", "sec", "id", "text"],
-        ["st_mut", "sec_t", "t_i32", "bytes_t"],
+    kit.dep(
+        statements,
+        "store_change",
+        ["store", "section", "id", "text"],
+        ["store_mut", "section_type", "t_i32", "bytes_type"],
         "t_void",
         builder.sequence(
             *change_recorded(
-                k.bytes_str(v("text")),
-                k.call(
-                    "st_set_raw",
-                    v("st"),
-                    v("sec"),
-                    v("id"),
-                    k.m(v("text"), "move", builder.tuple()),
+                kit.bytes_str(binding("text")),
+                kit.call(
+                    "store_set_raw",
+                    binding("store"),
+                    binding("section"),
+                    binding("id"),
+                    kit.m(binding("text"), "move", builder.tuple()),
                 ),
             )
         ),
     )
     # Records a change of entry `id`, then removes it.
-    k.dep(
-        x,
-        "st_change_del",
-        ["st", "sec", "id"],
-        ["st_mut", "sec_t", "t_i32"],
-        "t_void",
-        builder.sequence(*change_recorded(None, k.call("st_remove_raw", v("st"), v("sec"), v("id")))),
-    )
-    k.dep(
-        x,
-        "st_put",
-        ["st", "sec", "id", "text"],
-        ["st_mut", "sec_t", "t_i32", "bytes_ref"],
+    kit.dep(
+        statements,
+        "store_change_delete",
+        ["store", "section", "id"],
+        ["store_mut", "section_type", "t_i32"],
         "t_void",
         builder.sequence(
-            *bytes_copy("copy", k.bytes_str(v("text"))),
-            k.call("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", builder.tuple())),
+            *change_recorded(None, kit.call("store_remove_raw", binding("store"), binding("section"), binding("id")))
         ),
     )
-    k.dep(
-        x,
-        "st_del",
-        ["st", "sec", "id"],
-        ["st_mut", "sec_t", "t_i32"],
+    kit.dep(
+        statements,
+        "store_put",
+        ["store", "section", "id", "text"],
+        ["store_mut", "section_type", "t_i32", "bytes_ref"],
+        "t_void",
+        builder.sequence(
+            *bytes_copy("copy", kit.bytes_str(binding("text"))),
+            kit.call(
+                "store_change",
+                binding("store"),
+                binding("section"),
+                binding("id"),
+                kit.m(binding("copy"), "move", builder.tuple()),
+            ),
+        ),
+    )
+    kit.dep(
+        statements,
+        "store_delete",
+        ["store", "section", "id"],
+        ["store_mut", "section_type", "t_i32"],
         "t_void",
         builder.sequence(
             builder.match_of(
-                k.call("st_find", v("st"), v("sec"), v("id")),
+                kit.call("store_find", binding("store"), binding("section"), binding("id")),
                 "_",
                 None,
-                entry("none", k.ret()),
+                entry("none", kit.ret()),
                 entry("some", builder.sequence()),
             ),
-            k.call("st_change_del", v("st"), v("sec"), v("id")),
+            kit.call("store_change_delete", binding("store"), binding("section"), binding("id")),
         ),
     )
-    k.dep(
-        x,
-        "st_count",
-        ["st", "sec"],
-        ["st_ref", "sec_t"],
+    kit.dep(
+        statements,
+        "store_count",
+        ["store", "section"],
+        ["store_ref", "section_type"],
         "t_usize",
-        builder.return_(k.val(builder.field(builder.field(sec(v("sec")), "entries"), "len"), "t_usize")),
-    )
-    k.dep(
-        x,
-        "st_id_at",
-        ["st", "sec", "i"],
-        ["st_ref", "sec_t", "t_usize"],
-        "t_i32",
-        builder.return_(k.m(builder.field(sec(v("sec")), "entries"), "id_at", v("i"))),
-    )
-    k.dep(
-        x,
-        "st_text_at_in",
-        ["st", "sec", "i"],
-        ["st_ref", "sec_t", "t_usize"],
-        "str_t",
-        builder.sequence(
-            *entries_of(v("sec")),
-            with_text(v("ents"), k.m(v("ents"), "id_at", v("i")), lambda s_: k.ret(s_)),
+        builder.return_(
+            kit.val(builder.field(builder.field(section_of_handle(binding("section")), "entries"), "len"), "t_usize")
         ),
     )
-    k.dep(
-        x,
-        "st_next_id",
-        ["st", "sec"],
-        ["st_ref", "sec_t"],
+    kit.dep(
+        statements,
+        "store_id_at",
+        ["store", "section", "i"],
+        ["store_ref", "section_type", "t_usize"],
+        "t_i32",
+        builder.return_(kit.m(builder.field(section_of_handle(binding("section")), "entries"), "id_at", binding("i"))),
+    )
+    kit.dep(
+        statements,
+        "store_text_at_inner",
+        ["store", "section", "i"],
+        ["store_ref", "section_type", "t_usize"],
+        "string_type",
+        builder.sequence(
+            *entries_of(binding("section")),
+            with_text(
+                binding("entry_map"), kit.m(binding("entry_map"), "id_at", binding("i")), lambda text: kit.ret(text)
+            ),
+        ),
+    )
+    kit.dep(
+        statements,
+        "store_next_id",
+        ["store", "section"],
+        ["store_ref", "section_type"],
         "t_i32",
         builder.sequence(
-            *entries_of(v("sec")),
-            builder.let("n", builder.field(v("ents"), "len")),
-            k.if_(k.eq(v("n"), builder.number(0)), k.ret(k.i32(1))),
-            builder.return_(k.add(k.m(v("ents"), "id_at", k.sub(v("n"), builder.number(1))), builder.number(1))),
+            *entries_of(binding("section")),
+            builder.let("count", builder.field(binding("entry_map"), "len")),
+            kit.if_(kit.eq(binding("count"), builder.number(0)), kit.ret(kit.i32(1))),
+            builder.return_(
+                kit.add(
+                    kit.m(binding("entry_map"), "id_at", kit.sub(binding("count"), builder.number(1))),
+                    builder.number(1),
+                )
+            ),
         ),
     )
 
-    def W(piece, *args):
-        return J("jw_" + piece, v("w"), *args)
+    def write_piece(piece, *arguments):
+        return json_call("json_writer_" + piece, binding("writer"), *arguments)
 
-    k.dep(
-        x,
-        "st_serialize",
-        ["st"],
-        ["st_mut"],
+    kit.dep(
+        statements,
+        "store_serialize",
+        ["store"],
+        ["store_mut"],
         "t_void",
         builder.sequence(
-            builder.let("w", J("jw_new", new_bytes())),
-            W("object_begin"),
-            k.for_(
-                "s",
-                k.num(0, "t_usize"),
-                secs_count(),
-                "secs",
-                builder.let("sa", k.ref(sec_at(v("s")), "section")),
-                W("key", key_of(v("sa"))),
-                W("object_begin"),
-                builder.let("ents", k.ref(builder.field(v("sa"), "entries"), "entries")),
-                k.for_(
+            builder.let("writer", json_call("json_writer_new", new_bytes())),
+            write_piece("object_begin"),
+            kit.for_(
+                "section_index",
+                kit.num(0, "t_usize"),
+                section_count(),
+                "section_loop",
+                builder.let("current_section", kit.ref(section_at(binding("section_index")), "section_record")),
+                write_piece("key", key_of(binding("current_section"))),
+                write_piece("object_begin"),
+                builder.let("entry_map", kit.ref(builder.field(binding("current_section"), "entries"), "entries")),
+                kit.for_(
                     "i",
-                    k.num(0, "t_usize"),
-                    builder.field(v("ents"), "len"),
-                    "ents",
-                    builder.let("id", k.m(v("ents"), "id_at", v("i"))),
-                    J("jw_key_int", v("w"), v("id")),
-                    with_entry(v("ents"), v("id"), lambda b_: J("jw_text", v("w"), b_)),
+                    kit.num(0, "t_usize"),
+                    builder.field(binding("entry_map"), "len"),
+                    "entry_map",
+                    builder.let("id", kit.m(binding("entry_map"), "id_at", binding("i"))),
+                    json_call("json_writer_key_int", binding("writer"), binding("id")),
+                    with_entry(
+                        binding("entry_map"),
+                        binding("id"),
+                        lambda entry_bytes: json_call("json_writer_text", binding("writer"), entry_bytes),
+                    ),
                 ),
-                W("object_end"),
+                write_piece("object_end"),
             ),
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                builder.field(st("extra"), "len"),
+                kit.num(0, "t_usize"),
+                builder.field(store_field("extra"), "len"),
                 "extra",
-                builder.let("ex", k.ref(k.m(st("extra"), "at", v("j")), "extra")),
-                W("key", k.bytes_str(builder.field(v("ex"), "key"))),
-                J("jw_text", v("w"), builder.field(v("ex"), "value")),
+                builder.let("extra_section", kit.ref(kit.m(store_field("extra"), "at", binding("j")), "extra")),
+                write_piece("key", kit.bytes_str(builder.field(binding("extra_section"), "key"))),
+                json_call("json_writer_text", binding("writer"), builder.field(binding("extra_section"), "value")),
             ),
-            W("object_end"),
-            k.set(st("doc"), J("jw_into", v("w"))),
+            write_piece("object_end"),
+            kit.set(store_field("document"), json_call("json_writer_into", binding("writer"))),
         ),
     )
-    k.dep(
-        x,
-        "st_commit",
-        ["st"],
-        ["st_mut"],
+    kit.dep(
+        statements,
+        "store_commit",
+        ["store"],
+        ["store_mut"],
         "t_bool",
         builder.sequence(
-            k.if_(k.eq(builder.field(st("changes"), "len"), builder.number(0)), k.ret(k.b(False))),
+            kit.if_(kit.eq(builder.field(store_field("changes"), "len"), builder.number(0)), kit.ret(kit.b(False))),
             # the borrows end with this block (the level's text its value), before the store is cleared and serialized
             builder.let(
-                "lv",
+                "level_text",
                 builder.module_builder.labeled(
-                    "lv",
+                    "level_text",
                     builder.sequence(
-                        builder.let("w", J("jw_new", new_bytes())),
-                        builder.let("chs", k.ref(st("changes"), "changes")),
-                        W("array_begin"),
-                        k.for_(
+                        builder.let("writer", json_call("json_writer_new", new_bytes())),
+                        builder.let("change_list", kit.ref(store_field("changes"), "changes")),
+                        write_piece("array_begin"),
+                        kit.for_(
                             "i",
-                            k.num(0, "t_usize"),
-                            builder.field(v("chs"), "len"),
-                            "chs",
-                            builder.let("c", k.ref(k.m(v("chs"), "at", v("i")), "change")),
-                            builder.let("sa", k.ref(sec(builder.field(v("c"), "sec")), "section")),
-                            W("array_begin"),
-                            W("string", key_of(v("sa"))),
-                            W("int", builder.field(v("c"), "id")),
+                            kit.num(0, "t_usize"),
+                            builder.field(binding("change_list"), "len"),
+                            "change_list",
+                            builder.let(
+                                "recorded_change", kit.ref(kit.m(binding("change_list"), "at", binding("i")), "change")
+                            ),
+                            builder.let(
+                                "current_section",
+                                kit.ref(
+                                    section_of_handle(builder.field(binding("recorded_change"), "section")),
+                                    "section_record",
+                                ),
+                            ),
+                            write_piece("array_begin"),
+                            write_piece("string", key_of(binding("current_section"))),
+                            write_piece("int", builder.field(binding("recorded_change"), "id")),
                             *[
                                 builder.match_of(
-                                    builder.field(v("c"), side),
-                                    "t",
+                                    builder.field(binding("recorded_change"), side),
+                                    "entry_text",
                                     None,
-                                    entry("some", J("jw_text", v("w"), v("t"))),
-                                    entry("none", W("null")),
+                                    entry(
+                                        "some", json_call("json_writer_text", binding("writer"), binding("entry_text"))
+                                    ),
+                                    entry("none", write_piece("null")),
                                 )
                                 for side in ["before", "after"]
                             ],
-                            W("array_end"),
+                            write_piece("array_end"),
                         ),
-                        W("array_end"),
-                        builder.module_builder.return_to("lv", J("jw_into", v("w"))),
+                        write_piece("array_end"),
+                        builder.module_builder.return_to(
+                            "level_text", json_call("json_writer_into", binding("writer"))
+                        ),
                     ),
                 ),
             ),
-            k.set(st("level"), k.m(v("lv"), "move", builder.tuple())),
-            k.call("st_changes_clear", v("st")),
-            k.call("st_serialize", v("st")),
-            builder.return_(k.b(True)),
+            kit.set(store_field("level"), kit.m(binding("level_text"), "move", builder.tuple())),
+            kit.call("store_changes_clear", binding("store")),
+            kit.call("store_serialize", binding("store")),
+            builder.return_(kit.b(True)),
         ),
     )
     # The index of the registered section whose key is `key`, none for an unknown key.
-    k.dep(
-        x,
-        "st_section_of",
-        ["st", "key"],
-        ["st_ref", "str_t"],
-        "opt_sec_t",
+    kit.dep(
+        statements,
+        "store_section_of",
+        ["store", "key"],
+        ["store_ref", "string_type"],
+        "option_section_type",
         builder.sequence(
-            k.for_(
-                "s",
-                k.num(0, "t_usize"),
-                secs_count(),
-                "secs",
-                k.if_(
-                    T("str_eq", v("key"), key_of(sec_at(v("s")))),
-                    k.ret(k.call("opt_sec_some", k.call("sec_of", v("s")))),
+            kit.for_(
+                "section_index",
+                kit.num(0, "t_usize"),
+                section_count(),
+                "section_loop",
+                kit.if_(
+                    types_call("string_equal", binding("key"), key_of(section_at(binding("section_index")))),
+                    kit.ret(kit.call("option_section_some", kit.call("section_of", binding("section_index")))),
                 ),
             ),
-            builder.return_(k.call("opt_sec_none")),
+            builder.return_(kit.call("option_section_none")),
         ),
     )
 
-    def ev():
-        return next_event(k, builder, v("p"))
+    def next_parser_event():
+        return next_event(kit, builder, binding("parser"))
 
     def expect(kind, *then):
         """The parser's next event must be `kind` (anything else: a malformed text, a trap); `then` follows."""
-        return builder.match_of(ev(), "ev", trap(builder), entry(kind, builder.sequence(*then)))
+        return builder.match_of(next_parser_event(), "event", trap(builder), entry(kind, builder.sequence(*then)))
 
-    k.dep(
-        x,
-        "st_level",
-        ["st", "text", "redo"],
-        ["st_mut", "bytes_ref", "t_bool"],
+    kit.dep(
+        statements,
+        "store_level",
+        ["store", "text", "redo"],
+        ["store_mut", "bytes_ref", "t_bool"],
         "t_void",
         builder.sequence(
             # a level replaces the document: edits pending since the last commit are discarded, not recorded over it
-            k.call("st_changes_clear", v("st")),
-            builder.let("p", J("jp_new", v("text"))),
+            kit.call("store_changes_clear", binding("store")),
+            builder.let("parser", json_call("json_parser_new", binding("text"))),
             expect("array_begin"),
-            k.loop(
-                "chs",
+            kit.loop(
+                "change_list",
                 builder.match_of(
-                    ev(),
-                    "ev",
+                    next_parser_event(),
+                    "event",
                     trap(builder),
-                    entry("array_end", k.brk("chs")),
+                    entry("array_end", kit.brk("change_list")),
                     entry(
                         "array_begin",
                         builder.sequence(
-                            builder.let("sec", k.call("opt_sec_none")),
+                            builder.let("section", kit.call("option_section_none")),
                             expect(
                                 "string",
-                                builder.module_builder.set(v("sec"), k.call("st_section_of", v("st"), v("ev"))),
+                                builder.module_builder.set(
+                                    binding("section"), kit.call("store_section_of", binding("store"), binding("event"))
+                                ),
                             ),
-                            builder.let("id", k.i32(0)),
-                            expect("number", builder.module_builder.set(v("id"), J("jr_int", v("ev")))),
+                            builder.let("id", kit.i32(0)),
+                            expect(
+                                "number",
+                                builder.module_builder.set(binding("id"), json_call("json_read_int", binding("event"))),
+                            ),
                             # before, then after: the side the direction wants is kept (empty: null, the entry
                             # absent)
-                            builder.let("val", new_bytes()),
-                            k.if_else(
-                                k.not_(v("redo")),
+                            builder.let("entry_value", new_bytes()),
+                            kit.if_else(
+                                kit.not_(binding("redo")),
                                 builder.sequence(
-                                    builder.module_builder.set(v("val"), J("jp_value_or_null", v("p"))),
-                                    J("jp_skip", v("p")),
+                                    builder.module_builder.set(
+                                        binding("entry_value"),
+                                        json_call("json_parser_value_or_null", binding("parser")),
+                                    ),
+                                    json_call("json_parser_skip", binding("parser")),
                                 ),
                                 builder.sequence(
-                                    J("jp_skip", v("p")),
-                                    builder.module_builder.set(v("val"), J("jp_value_or_null", v("p"))),
+                                    json_call("json_parser_skip", binding("parser")),
+                                    builder.module_builder.set(
+                                        binding("entry_value"),
+                                        json_call("json_parser_value_or_null", binding("parser")),
+                                    ),
                                 ),
                             ),
-                            builder.let("has", k.gt(builder.field(v("val"), "len"), builder.number(0))),
+                            builder.let(
+                                "has_value", kit.gt(builder.field(binding("entry_value"), "len"), builder.number(0))
+                            ),
                             expect("array_end"),
                             # a change of a section nobody registered is not applied
                             builder.match_of(
-                                v("sec"),
-                                "s",
+                                binding("section"),
+                                "registered_section",
                                 None,
                                 entry(
                                     "some",
-                                    k.if_else(
-                                        v("has"),
-                                        k.call(
-                                            "st_set_raw",
-                                            v("st"),
-                                            v("s"),
-                                            v("id"),
-                                            k.m(v("val"), "move", builder.tuple()),
+                                    kit.if_else(
+                                        binding("has_value"),
+                                        kit.call(
+                                            "store_set_raw",
+                                            binding("store"),
+                                            binding("registered_section"),
+                                            binding("id"),
+                                            kit.m(binding("entry_value"), "move", builder.tuple()),
                                         ),
                                         builder.sequence(
-                                            k.call(
-                                                "st_remove_raw",
-                                                v("st"),
-                                                v("s"),
-                                                v("id"),
+                                            kit.call(
+                                                "store_remove_raw",
+                                                binding("store"),
+                                                binding("registered_section"),
+                                                binding("id"),
                                             ),
-                                            k.m(v("val"), "drop", builder.tuple()),
+                                            kit.m(binding("entry_value"), "drop", builder.tuple()),
                                         ),
                                     ),
                                 ),
-                                entry("none", k.m(v("val"), "drop", builder.tuple())),
+                                entry("none", kit.m(binding("entry_value"), "drop", builder.tuple())),
                             ),
                         ),
                     ),
                 ),
             ),
-            k.call("st_serialize", v("st")),
+            kit.call("store_serialize", binding("store")),
         ),
     )
-    k.dep(
-        x,
-        "st_load",
-        ["st", "text"],
-        ["st_mut", "bytes_ref"],
+    kit.dep(
+        statements,
+        "store_load",
+        ["store", "text"],
+        ["store_mut", "bytes_ref"],
         "t_void",
         builder.sequence(
             # Every entry there was is changed (it may be gone).
-            k.for_(
-                "s",
-                k.num(0, "t_usize"),
-                secs_count(),
+            kit.for_(
+                "section_index",
+                kit.num(0, "t_usize"),
+                section_count(),
                 "clear",
-                builder.let("sh", k.call("sec_of", v("s"))),
-                k.loop(
+                builder.let("section_handle", kit.call("section_of", binding("section_index"))),
+                kit.loop(
                     "drop",
-                    builder.let("n", k.call("st_count", v("st"), v("sh"))),
-                    k.if_(k.eq(v("n"), builder.number(0)), k.brk("drop")),
-                    k.call(
-                        "st_remove_raw",
-                        v("st"),
-                        v("sh"),
-                        k.call("st_id_at", v("st"), v("sh"), k.sub(v("n"), builder.number(1))),
+                    builder.let("count", kit.call("store_count", binding("store"), binding("section_handle"))),
+                    kit.if_(kit.eq(binding("count"), builder.number(0)), kit.brk("drop")),
+                    kit.call(
+                        "store_remove_raw",
+                        binding("store"),
+                        binding("section_handle"),
+                        kit.call(
+                            "store_id_at",
+                            binding("store"),
+                            binding("section_handle"),
+                            kit.sub(binding("count"), builder.number(1)),
+                        ),
                     ),
                 ),
             ),
-            k.m(st("extra"), "clear", builder.tuple()),
-            k.call("st_changes_clear", v("st")),
+            kit.m(store_field("extra"), "clear", builder.tuple()),
+            kit.call("store_changes_clear", binding("store")),
             # an empty text is the empty document
-            k.if_(
-                k.eq(builder.field(v("text"), "len"), builder.number(0)),
-                k.call("st_serialize", v("st")),
-                k.ret(),
+            kit.if_(
+                kit.eq(builder.field(binding("text"), "len"), builder.number(0)),
+                kit.call("store_serialize", binding("store")),
+                kit.ret(),
             ),
-            builder.let("p", J("jp_new", v("text"))),
+            builder.let("parser", json_call("json_parser_new", binding("text"))),
             expect("object_begin"),
-            k.loop(
-                "secs",
+            kit.loop(
+                "section_loop",
                 builder.match_of(
-                    ev(),
-                    "ev",
+                    next_parser_event(),
+                    "event",
                     trap(builder),
-                    entry("object_end", k.brk("secs")),
+                    entry("object_end", kit.brk("section_loop")),
                     entry(
                         "key",
                         builder.sequence(
                             builder.match_of(
-                                k.call("st_section_of", v("st"), v("ev")),
-                                "sec",
+                                kit.call("store_section_of", binding("store"), binding("event")),
+                                "section",
                                 None,
                                 entry(
                                     "none",
                                     # a section nobody registered: kept as it is
                                     builder.sequence(
-                                        *bytes_copy("ka", v("ev")),
-                                        builder.let("va", J("jp_value", v("p"))),
-                                        k.m(
-                                            st("extra"),
+                                        *bytes_copy("extra_key", binding("event")),
+                                        builder.let("extra_value", json_call("json_parser_value", binding("parser"))),
+                                        kit.m(
+                                            store_field("extra"),
                                             "push",
-                                            k.call(
+                                            kit.call(
                                                 "extra_make",
                                                 builder.record(
                                                     entry(
                                                         "key",
-                                                        k.m(v("ka"), "move", builder.tuple()),
+                                                        kit.m(binding("extra_key"), "move", builder.tuple()),
                                                     ),
                                                     entry(
                                                         "value",
-                                                        k.m(v("va"), "move", builder.tuple()),
+                                                        kit.m(binding("extra_value"), "move", builder.tuple()),
                                                     ),
                                                 ),
                                             ),
@@ -837,25 +940,28 @@ def module(builder):
                                     "some",
                                     builder.sequence(
                                         expect("object_begin"),
-                                        k.loop(
-                                            "ents",
+                                        kit.loop(
+                                            "entry_map",
                                             builder.match_of(
-                                                ev(),
-                                                "ev",
+                                                next_parser_event(),
+                                                "event",
                                                 trap(builder),
-                                                entry("object_end", k.brk("ents")),
+                                                entry("object_end", kit.brk("entry_map")),
                                                 entry(
                                                     "key",
                                                     builder.sequence(
-                                                        builder.let("id", J("jr_int", v("ev"))),
-                                                        builder.let("ev_text", J("jp_value", v("p"))),
-                                                        k.call(
-                                                            "st_set_raw",
-                                                            v("st"),
-                                                            v("sec"),
-                                                            v("id"),
-                                                            k.m(
-                                                                v("ev_text"),
+                                                        builder.let("id", json_call("json_read_int", binding("event"))),
+                                                        builder.let(
+                                                            "loaded_text",
+                                                            json_call("json_parser_value", binding("parser")),
+                                                        ),
+                                                        kit.call(
+                                                            "store_set_raw",
+                                                            binding("store"),
+                                                            binding("section"),
+                                                            binding("id"),
+                                                            kit.m(
+                                                                binding("loaded_text"),
                                                                 "move",
                                                                 builder.tuple(),
                                                             ),
@@ -871,90 +977,114 @@ def module(builder):
                     ),
                 ),
             ),
-            k.call("st_serialize", v("st")),
+            kit.call("store_serialize", binding("store")),
         ),
     )
-    k.dep(x, "st_doc_in", ["st"], ["st_ref"], "str_t", builder.return_(k.bytes_str(st("doc"))))
-    k.dep(x, "st_level_text_in", ["st"], ["st_ref"], "str_t", builder.return_(k.bytes_str(st("level"))))
-    k.dep(
-        x,
-        "st_changed_count",
-        ["st", "sec"],
-        ["st_ref", "sec_t"],
+    kit.dep(
+        statements,
+        "store_document_inner",
+        ["store"],
+        ["store_ref"],
+        "string_type",
+        builder.return_(kit.bytes_str(store_field("document"))),
+    )
+    kit.dep(
+        statements,
+        "store_level_text_inner",
+        ["store"],
+        ["store_ref"],
+        "string_type",
+        builder.return_(kit.bytes_str(store_field("level"))),
+    )
+    kit.dep(
+        statements,
+        "store_changed_count",
+        ["store", "section"],
+        ["store_ref", "section_type"],
         "t_usize",
-        builder.return_(k.val(builder.field(builder.field(sec(v("sec")), "changed"), "len"), "t_usize")),
+        builder.return_(
+            kit.val(builder.field(builder.field(section_of_handle(binding("section")), "changed"), "len"), "t_usize")
+        ),
     )
-    k.dep(
-        x,
-        "st_changed_at",
-        ["st", "sec", "i"],
-        ["st_ref", "sec_t", "t_usize"],
+    kit.dep(
+        statements,
+        "store_changed_at",
+        ["store", "section", "i"],
+        ["store_ref", "section_type", "t_usize"],
         "t_i32",
-        builder.return_(k.val(k.m(builder.field(sec(v("sec")), "changed"), "at", v("i")), "t_i32")),
+        builder.return_(
+            kit.val(kit.m(builder.field(section_of_handle(binding("section")), "changed"), "at", binding("i")), "t_i32")
+        ),
     )
-    k.dep(
-        x,
-        "st_changed_clear",
-        ["st", "sec"],
-        ["st_mut", "sec_t"],
+    kit.dep(
+        statements,
+        "store_changed_clear",
+        ["store", "section"],
+        ["store_mut", "section_type"],
         "t_void",
-        k.m(builder.field(sec(v("sec")), "changed"), "clear", builder.tuple()),
+        kit.m(builder.field(section_of_handle(binding("section")), "changed"), "clear", builder.tuple()),
     )
     # The exported operations over a borrow of an owner, each holding the store's guard for the call (StateKit).
-    k.finish(x)
+    kit.finish(statements)
 
     # The texts leave the store as owned copies (a view into it would outlive the guard and dangle once the entry
     # changes).
-    def copied(name, params, types, ret, value):
-        k.dep(
-            x,
+    def copied(name, parameters, types, return_type, value):
+        kit.dep(
+            statements,
             name,
-            [params[0] + "_o"] + params[1:],
-            ["st_sref"] + types[1:],
-            ret,
-            component.locked(builder, k, "st", v(params[0] + "_o"), "st", "ref", value, True),
+            [parameters[0] + "_owner"] + parameters[1:],
+            ["store_shared_ref"] + types[1:],
+            return_type,
+            component.locked(builder, kit, "store", binding(parameters[0] + "_owner"), "store", "ref", value, True),
         )
 
     copied(
-        "st_get",
-        ["st", "sec", "id"],
-        ["st_ref", "sec_t", "t_i32"],
-        "opt_bytes_t",
+        "store_get",
+        ["store", "section", "id"],
+        ["store_ref", "section_type", "t_i32"],
+        "option_bytes_type",
         builder.module_builder.labeled(
-            "__g",
+            "__entry_copy",
             builder.match_of(
-                k.call("st_get_in", v("st"), v("sec"), v("id")),
-                "t",
+                kit.call("store_get_inner", binding("store"), binding("section"), binding("id")),
+                "entry_text",
                 None,
                 entry(
                     "some",
                     builder.sequence(
-                        *bytes_copy("c", v("t")),
+                        *bytes_copy("text_copy", binding("entry_text")),
                         builder.module_builder.return_to(
-                            "__g", k.call("opt_bytes_some", k.m(v("c"), "move", builder.tuple()))
+                            "__entry_copy",
+                            kit.call("option_bytes_some", kit.m(binding("text_copy"), "move", builder.tuple())),
                         ),
                     ),
                 ),
-                entry("none", builder.module_builder.return_to("__g", k.call("opt_bytes_none"))),
+                entry("none", builder.module_builder.return_to("__entry_copy", kit.call("option_bytes_none"))),
             ),
         ),
     )
-    for name, params, types in [
-        ("st_text_at", ["st", "sec", "i"], ["st_ref", "sec_t", "t_usize"]),
-        ("st_doc", ["st"], ["st_ref"]),
-        ("st_level_text", ["st"], ["st_ref"]),
+    for name, parameters, types in [
+        ("store_text_at", ["store", "section", "i"], ["store_ref", "section_type", "t_usize"]),
+        ("store_document", ["store"], ["store_ref"]),
+        ("store_level_text", ["store"], ["store_ref"]),
     ]:
         copied(
             name,
-            params,
+            parameters,
             types,
-            "bytes_t",
+            "bytes_type",
             builder.module_builder.labeled(
-                "__c",
+                "__text_copy",
                 builder.sequence(
-                    *bytes_copy("c", k.call(name + "_in", *[v(pn) for pn in params])),
-                    builder.module_builder.return_to("__c", k.m(v("c"), "move", builder.tuple())),
+                    *bytes_copy(
+                        "text_copy",
+                        kit.call(name + "_inner", *[binding(parameter_name) for parameter_name in parameters]),
+                    ),
+                    builder.module_builder.return_to(
+                        "__text_copy", kit.m(binding("text_copy"), "move", builder.tuple())
+                    ),
                 ),
             ),
         )
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

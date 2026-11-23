@@ -1,26 +1,27 @@
-"""raster-tiles.atz: a painted image (llvm target; dependencies, typed with the ecosystem's libraries): `w` x `h`
-pixels of wet ink (four f32 each, raster-color.atz's models; `color` a model value, borrowed) over a world rectangle,
-held as tiles of TILE x TILE pixels (edge tiles smaller) that are allocated when first painted on and redrawn when
-painted on; an absent tile is paper.
+"""raster-tiles.atz: a painted image (llvm target; dependencies, typed with the ecosystem's libraries): `width` x
+`height` pixels of wet ink (four f32 each, raster-color.atz's models; `color` a model value, borrowed) over a world
+rectangle, held as tiles of TILE x TILE pixels (edge tiles smaller) that are allocated when first painted on and redrawn
+when painted on; an absent tile is paper.
 
-An image is an owned record (`img_t`; `img_ref`/`img_mut` its borrow types, which the `rt_*` take):
-`rt_new(w, h, x0, y0, mmpp)` makes one whose top-left pixel corner is at world (x0, y0) mm, `mmpp` mm per pixel
-(owned: dropping it frees the tiles); its fields `w`, `h`, `x0`, `y0`, `mmpp` read it back. A pixel's tile is
-`rt_tile_at(img, x, y)` (a tile index, row by row) and `rt_local(img, x, y)` its index in that tile's pixels (both
-`usize`: the image's dimensions and pixel coordinates are i32 geometry, its tile and pixel positions `usize`s;
-`to_index`/`to_coord` in the builders convert between them); `rt_data(img, i)` is tile `i`'s pixels (an `f32s` of
-`rt_tile_w * rt_tile_h * 4`), allocated zeroed when absent; `rt_has(img, i)` whether it is allocated and `rt_used(img)`
-how many are (a `usize`). `rt_mark(img, x0, y0, x1, y1)` makes the allocated tiles over a pixel rectangle (inclusive)
-dirty: each tile keeps the rectangle (tile pixels, inclusive: `drect_t`, a record x0, y0, x1, y1 of i32) painted on
-since its last redraw. Tiles: `rt_tiles(img)` is their count (a `usize`), `rt_dirty(img, i)` /
-`rt_clean(img, i)` (an absent tile is never dirty), `rt_tile_w(img, i)` and `rt_tile_h(img, i)`,
-`rt_tile_rect(img, i)` (its world rectangle: `rect_t`, a record x0, y0, x1, y1 of f64), `rt_tile_rgba(img, i, color,
-out)`
-(the dirty rectangle's pixels, the whole tile when absent or never redrawn, as opaque RGBA8 rows over white into
-the emptied `bytes` `out`; yields that rectangle). `rt_rgb8_row(img, color, y, out)` writes row `y` as RGB8 the
-same way (paper where no tile is)."""
+An image is an owned record (`image_type`; `image_ref`/`image_mut` its borrow types, which the `image_*` take):
+`image_new(width, height, x0, y0, millimeters_per_pixel)` makes one whose top-left pixel corner is at world (x0, y0) mm,
+`millimeters_per_pixel` mm per pixel (owned: dropping it frees the tiles); its fields `width`, `height`, `x0`, `y0`,
+`millimeters_per_pixel` read it back. A pixel's tile is `image_tile_at(image, x, y)` (a tile index, row by row) and
+`image_local_index(image, x, y)` its index in that tile's pixels (both `usize`: the image's dimensions and pixel
+coordinates are i32 geometry, its tile and pixel positions `usize`s; `to_index`/`to_coordinate` in the builders convert
+between them); `image_tile_data(image, i)` is tile `i`'s pixels (an `f32s` of `image_tile_width * image_tile_height *
+4`), allocated zeroed when absent; `image_tile_allocated(image, i)` whether it is allocated and
+`image_allocated_count(image)` how many are (a `usize`). `image_mark(image, x0, y0, x1, y1)` makes the allocated tiles
+over a pixel rectangle (inclusive) dirty: each tile keeps the rectangle (tile pixels, inclusive: `pixel_rectangle_type`,
+a record x0, y0, x1, y1 of i32) painted on since its last redraw. Tiles: `image_tile_count(image)` is their count (a
+`usize`), `image_tile_dirty(image, i)` / `image_tile_clean(image, i)` (an absent tile is never dirty),
+`image_tile_width(image, i)` and `image_tile_height(image, i)`, `image_tile_rectangle(image, i)` (its world rectangle:
+`rectangle_type`, a record x0, y0, x1, y1 of f64), `image_tile_rgba(image, i, color, out)` (the dirty rectangle's
+pixels, the whole tile when absent or never redrawn, as opaque RGBA8 rows over white into the emptied `bytes` `out`;
+yields that rectangle). `image_rgb8_row(image, color, y, out)` writes row `y` as RGB8 the same way (paper where no tile
+is)."""
 
-from .component import imports, record, use, vec
+from .component import imports, record, import_names, vec
 from ..eco_mb import entry
 from . import component, editor_types, raster_color
 from ..llvm.kit import Kit, library
@@ -29,52 +30,52 @@ FILE = "raster-tiles.atz"
 TILE = 256
 
 
-def to_index(k, val):
-    """Builders: `val`, a non-negative i32 offset of pixels or tiles inside an image (every caller clips its pixel
+def to_index(kit, value):
+    """Builders: `value`, a non-negative i32 offset of pixels or tiles inside an image (every caller clips its pixel
     coordinates to the image first), as the `usize` position of a tile or of a pixel's values: the one conversion from
     the image's i32 geometry to positions, a `wrap` (lossless for a non-negative i32 at both pointer widths)."""
-    return k.wrap(val, "t_usize")
+    return kit.wrap(value, "t_usize")
 
 
-def to_coord(k, i):
+def to_coordinate(kit, i):
     """Builders: the tile position `i` (a `usize` below the tile count, which fits an i32 as the image's pixel count
     does) as an i32 for the image's geometry: a `wrap`."""
-    return k.wrap(i, "t_i32")
+    return kit.wrap(i, "t_i32")
 
 
 TYPE_EXPORTS = [
-    "img_t",
-    "img_ref",
-    "img_mut",
-    "rect_t",
-    "drect_t",
+    "image_type",
+    "image_ref",
+    "image_mut",
+    "rectangle_type",
+    "pixel_rectangle_type",
 ]
 EXPORTS = [
-    "rt_new",
-    "rt_tile_at",
-    "rt_local",
-    "rt_data",
-    "rt_has",
-    "rt_used",
-    "rt_mark",
-    "rt_tiles",
-    "rt_dirty",
-    "rt_clean",
-    "rt_tile_w",
-    "rt_tile_h",
-    "rt_tile_rect",
-    "rt_tile_rgba",
-    "rt_rgb8_row",
+    "image_new",
+    "image_tile_at",
+    "image_local_index",
+    "image_tile_data",
+    "image_tile_allocated",
+    "image_allocated_count",
+    "image_mark",
+    "image_tile_count",
+    "image_tile_dirty",
+    "image_tile_clean",
+    "image_tile_width",
+    "image_tile_height",
+    "image_tile_rectangle",
+    "image_tile_rgba",
+    "image_rgb8_row",
 ]
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
     imports(
         builder,
-        x,
+        statements,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
         ("option", "option-llvm.atz"),
@@ -82,93 +83,109 @@ def module(builder):
         ("color", raster_color.FILE),
         ("lifetimes", "lifetimes.atz"),
     )
-    use(builder, x, "types", editor_types.EXPORTS)
-    for name, elem in [("rect_t", "t_f64"), ("drect_t", "t_i32")]:
-        x.append(
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    for name, element in [("rectangle_type", "t_f64"), ("pixel_rectangle_type", "t_i32")]:
+        statements.append(
             builder.let(
                 name,
                 builder.call(
                     builder.field(builder.use("llvm"), "record"),
-                    builder.record(*[entry(f, builder.use(elem)) for f in editor_types.RECT_FIELDS]),
+                    builder.record(*[entry(field, builder.use(element)) for field in editor_types.RECTANGLE_FIELDS]),
                 ),
             )
         )
-    x.append(
-        builder.let("drect_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("drect_t")))
+    statements.append(
+        builder.let(
+            "pixel_rectangle_option_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("pixel_rectangle_type")),
+        )
     )
-    for f in ["t", "some", "none"]:
-        x.append(builder.let("drect_opt_" + f, builder.field(builder.use("drect_opt_r"), "type" if f == "t" else f)))
+    for field in ["type", "some", "none"]:
+        statements.append(
+            builder.let(
+                "pixel_rectangle_option_" + field,
+                builder.field(builder.use("pixel_rectangle_option_definition"), "type" if field == "type" else field),
+            )
+        )
     # a tile: its pixels and the rectangle painted on since its last redraw
-    record(builder, x, "tile", [("data", "f32s_t"), ("dirty", "drect_opt_t")])
-    x.append(
-        builder.let("tile_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("tile_t")))
+    record(builder, statements, "tile", [("data", "f32s_type"), ("dirty", "pixel_rectangle_option_type")])
+    statements.append(
+        builder.let(
+            "tile_option_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("tile_type")),
+        )
     )
-    for f in ["t", "some", "none"]:
-        x.append(builder.let("tile_opt_" + f, builder.field(builder.use("tile_opt_r"), "type" if f == "t" else f)))
-    vec(builder, x, "tiles", "tile_opt_t")
+    for field in ["type", "some", "none"]:
+        statements.append(
+            builder.let(
+                "tile_option_" + field,
+                builder.field(builder.use("tile_option_definition"), "type" if field == "type" else field),
+            )
+        )
+    vec(builder, statements, "tiles", "tile_option_type")
     record(
         builder,
-        x,
-        "img",
+        statements,
+        "image",
         [
-            ("w", "t_i32"),
-            ("h", "t_i32"),
-            ("tx", "t_i32"),
-            ("ty", "t_i32"),
+            ("width", "t_i32"),
+            ("height", "t_i32"),
+            ("tile_columns", "t_i32"),
+            ("tile_rows", "t_i32"),
             ("x0", "t_f64"),
             ("y0", "t_f64"),
-            ("mmpp", "t_f64"),
-            ("tiles", "tiles_t"),
+            ("millimeters_per_pixel", "t_f64"),
+            ("tiles", "tiles_type"),
             ("used", "t_usize"),
-            ("paper", "f32s_t"),
+            ("paper", "f32s_type"),
         ],
     )
-    use(builder, x, "color", ["color_ref"])
-    v = builder.use
+    import_names(builder, statements, "color", ["color_ref"])
+    use = builder.use
 
-    def C(fn, *args):
-        return k.lib("color", fn, *args)
+    def color_call(function, *arguments):
+        return kit.lib("color", function, *arguments)
 
-    def g(name):
-        return builder.field(v("img"), name)
+    def image_field(name):
+        return builder.field(use("image"), name)
 
-    def f32(val):
-        return builder.module_builder.as_(builder.number(val), k.lo("t_f32"))
+    def f32(value):
+        return builder.module_builder.as_(builder.number(value), kit.lo("t_f32"))
 
-    k.dep(
-        x,
-        "rt_new",
-        ["w", "h", "x0", "y0", "mmpp"],
+    kit.dep(
+        statements,
+        "image_new",
+        ["width", "height", "x0", "y0", "millimeters_per_pixel"],
         ["t_i32", "t_i32", "t_f64", "t_f64", "t_f64"],
-        "img_t",
+        "image_type",
         builder.sequence(
-            builder.let("tx", k.div(k.add(v("w"), builder.number(TILE - 1)), builder.number(TILE))),
-            builder.let("ty", k.div(k.add(v("h"), builder.number(TILE - 1)), builder.number(TILE))),
-            builder.let("tiles", k.call("tiles_new", builder.tuple())),
-            k.for_(
+            builder.let("tile_columns", kit.div(kit.add(use("width"), builder.number(TILE - 1)), builder.number(TILE))),
+            builder.let("tile_rows", kit.div(kit.add(use("height"), builder.number(TILE - 1)), builder.number(TILE))),
+            builder.let("tiles", kit.call("tiles_new", builder.tuple())),
+            kit.for_(
                 "i",
                 0,
-                k.mul(v("tx"), v("ty")),
+                kit.mul(use("tile_columns"), use("tile_rows")),
                 "tiles",
-                k.m(v("tiles"), "push", k.call("tile_opt_none", builder.tuple())),
+                kit.m(use("tiles"), "push", kit.call("tile_option_none", builder.tuple())),
             ),
             # one unpainted pixel: what an absent tile shows
-            builder.let("paper", k.call("f32s_new", builder.tuple())),
-            k.for_("i", 0, builder.number(4), "paper", k.m(v("paper"), "push", f32(0))),
+            builder.let("paper", kit.call("f32s_new", builder.tuple())),
+            kit.for_("i", 0, builder.number(4), "paper", kit.m(use("paper"), "push", f32(0))),
             builder.return_(
-                k.call(
-                    "img_make",
+                kit.call(
+                    "image_make",
                     builder.record(
-                        entry("w", v("w")),
-                        entry("h", v("h")),
-                        entry("tx", v("tx")),
-                        entry("ty", v("ty")),
-                        entry("x0", v("x0")),
-                        entry("y0", v("y0")),
-                        entry("mmpp", v("mmpp")),
-                        entry("tiles", k.m(v("tiles"), "move", builder.tuple())),
-                        entry("used", k.num(0, "t_usize")),
-                        entry("paper", k.m(v("paper"), "move", builder.tuple())),
+                        entry("width", use("width")),
+                        entry("height", use("height")),
+                        entry("tile_columns", use("tile_columns")),
+                        entry("tile_rows", use("tile_rows")),
+                        entry("x0", use("x0")),
+                        entry("y0", use("y0")),
+                        entry("millimeters_per_pixel", use("millimeters_per_pixel")),
+                        entry("tiles", kit.m(use("tiles"), "move", builder.tuple())),
+                        entry("used", kit.num(0, "t_usize")),
+                        entry("paper", kit.m(use("paper"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -176,80 +193,86 @@ def module(builder):
     )
 
     def tile_x(i):
-        return k.mul(k.rem(to_coord(k, i), g("tx")), builder.number(TILE))
+        return kit.mul(kit.rem(to_coordinate(kit, i), image_field("tile_columns")), builder.number(TILE))
 
     def tile_y(i):
-        return k.mul(k.div(to_coord(k, i), g("tx")), builder.number(TILE))
+        return kit.mul(kit.div(to_coordinate(kit, i), image_field("tile_columns")), builder.number(TILE))
 
-    def drect(x0, y0, x1, y1):
-        return k.make("drect_t", x0=x0, y0=y0, x1=x1, y1=y1)
+    def pixel_rectangle(x0, y0, x1, y1):
+        return kit.make("pixel_rectangle_type", x0=x0, y0=y0, x1=x1, y1=y1)
 
-    def imin(a, b):
-        return k.if_else(k.lt(a, b), a, b)
+    def integer_minimum(left, right):
+        return kit.if_else(kit.lt(left, right), left, right)
 
-    def imax(a, b):
-        return k.if_else(k.gt(a, b), a, b)
+    def integer_maximum(left, right):
+        return kit.if_else(kit.gt(left, right), left, right)
 
-    k.dep(
-        x,
-        "rt_tile_w",
-        ["img", "i"],
-        ["img_ref", "t_usize"],
+    kit.dep(
+        statements,
+        "image_tile_width",
+        ["image", "i"],
+        ["image_ref", "t_usize"],
         "t_i32",
         builder.return_(
-            k.if_else(
-                k.gt(k.add(tile_x(v("i")), builder.number(TILE)), g("w")),
-                k.sub(g("w"), tile_x(v("i"))),
-                k.i32(TILE),
+            kit.if_else(
+                kit.gt(kit.add(tile_x(use("i")), builder.number(TILE)), image_field("width")),
+                kit.sub(image_field("width"), tile_x(use("i"))),
+                kit.i32(TILE),
             )
         ),
     )
-    k.dep(
-        x,
-        "rt_tile_h",
-        ["img", "i"],
-        ["img_ref", "t_usize"],
+    kit.dep(
+        statements,
+        "image_tile_height",
+        ["image", "i"],
+        ["image_ref", "t_usize"],
         "t_i32",
         builder.return_(
-            k.if_else(
-                k.gt(k.add(tile_y(v("i")), builder.number(TILE)), g("h")),
-                k.sub(g("h"), tile_y(v("i"))),
-                k.i32(TILE),
+            kit.if_else(
+                kit.gt(kit.add(tile_y(use("i")), builder.number(TILE)), image_field("height")),
+                kit.sub(image_field("height"), tile_y(use("i"))),
+                kit.i32(TILE),
             )
         ),
     )
-    k.dep(
-        x,
-        "rt_tile_at",
-        ["img", "x", "y"],
-        ["img_ref", "t_i32", "t_i32"],
+    kit.dep(
+        statements,
+        "image_tile_at",
+        ["image", "x", "y"],
+        ["image_ref", "t_i32", "t_i32"],
         "t_usize",
         builder.return_(
-            to_index(k, k.add(k.mul(k.div(v("y"), builder.number(TILE)), g("tx")), k.div(v("x"), builder.number(TILE))))
+            to_index(
+                kit,
+                kit.add(
+                    kit.mul(kit.div(use("y"), builder.number(TILE)), image_field("tile_columns")),
+                    kit.div(use("x"), builder.number(TILE)),
+                ),
+            )
         ),
     )
-    k.dep(
-        x,
-        "rt_local",
-        ["img", "x", "y"],
-        ["img_ref", "t_i32", "t_i32"],
+    kit.dep(
+        statements,
+        "image_local_index",
+        ["image", "x", "y"],
+        ["image_ref", "t_i32", "t_i32"],
         "t_usize",
         builder.sequence(
             builder.let(
-                "tw",
-                k.call(
-                    "rt_tile_w",
-                    v("img"),
-                    k.call("rt_tile_at", v("img"), v("x"), v("y")),
+                "tile_width",
+                kit.call(
+                    "image_tile_width",
+                    use("image"),
+                    kit.call("image_tile_at", use("image"), use("x"), use("y")),
                 ),
             ),
             builder.return_(
                 to_index(
-                    k,
-                    k.mul(
-                        k.add(
-                            k.mul(k.rem(v("y"), builder.number(TILE)), v("tw")),
-                            k.rem(v("x"), builder.number(TILE)),
+                    kit,
+                    kit.mul(
+                        kit.add(
+                            kit.mul(kit.rem(use("y"), builder.number(TILE)), use("tile_width")),
+                            kit.rem(use("x"), builder.number(TILE)),
                         ),
                         builder.number(4),
                     ),
@@ -257,58 +280,69 @@ def module(builder):
             ),
         ),
     )
-    k.dep(
-        x,
-        "rt_has",
-        ["img", "i"],
-        ["img_ref", "t_usize"],
+    kit.dep(
+        statements,
+        "image_tile_allocated",
+        ["image", "i"],
+        ["image_ref", "t_usize"],
         "t_bool",
         builder.return_(
             builder.match_of(
-                k.m(g("tiles"), "at", v("i")),
+                kit.m(image_field("tiles"), "at", use("i")),
                 "_",
                 None,
-                entry("some", k.b(True)),
-                entry("none", k.b(False)),
+                entry("some", kit.b(True)),
+                entry("none", kit.b(False)),
             )
         ),
     )
-    k.dep(x, "rt_used", ["img"], ["img_ref"], "t_usize", builder.return_(k.val(g("used"), "t_usize")))
+    kit.dep(
+        statements,
+        "image_allocated_count",
+        ["image"],
+        ["image_ref"],
+        "t_usize",
+        builder.return_(kit.val(image_field("used"), "t_usize")),
+    )
     # Tile `i`'s pixels, allocated zeroed (unpainted) when absent.
-    # its result borrows the image (lifetimes.atz's `func`: reached from `img`, held as long as the caller holds it)
-    k.ldep(
-        x,
-        "rt_data",
-        ["img", "i"],
-        ["img_mut", "t_usize"],
+    # its result borrows the image (lifetimes.atz's `func`: reached from `image`, held as long as the caller holds it)
+    kit.ldep(
+        statements,
+        "image_tile_data",
+        ["image", "i"],
+        ["image_mut", "t_usize"],
         "f32s_mut",
         builder.sequence(
-            k.if_(
-                k.not_(k.call("rt_has", v("img"), v("i"))),
-                builder.let("tw", k.call("rt_tile_w", v("img"), v("i"))),
-                builder.let("th", k.call("rt_tile_h", v("img"), v("i"))),
-                builder.let("data", k.call("f32s_new", builder.tuple())),
-                k.m(v("data"), "zeroed", to_index(k, k.mul(k.mul(v("tw"), v("th")), builder.number(4)))),
-                k.set(g("used"), k.add(g("used"), builder.number(1))),
+            kit.if_(
+                kit.not_(kit.call("image_tile_allocated", use("image"), use("i"))),
+                builder.let("tile_width", kit.call("image_tile_width", use("image"), use("i"))),
+                builder.let("tile_height", kit.call("image_tile_height", use("image"), use("i"))),
+                builder.let("data", kit.call("f32s_new", builder.tuple())),
+                kit.m(
+                    use("data"),
+                    "zeroed",
+                    to_index(kit, kit.mul(kit.mul(use("tile_width"), use("tile_height")), builder.number(4))),
+                ),
+                kit.set(image_field("used"), kit.add(image_field("used"), builder.number(1))),
                 builder.sequence(
-                    builder.let("tiles", k.mut(g("tiles"), "tiles")),
-                    k.set(
-                        k.m(v("tiles"), "at", v("i")),
-                        k.call(
-                            "tile_opt_some",
-                            k.call(
+                    builder.let("tiles", kit.mut(image_field("tiles"), "tiles")),
+                    kit.set(
+                        kit.m(use("tiles"), "at", use("i")),
+                        kit.call(
+                            "tile_option_some",
+                            kit.call(
                                 "tile_make",
                                 builder.record(
-                                    entry("data", k.m(v("data"), "move", builder.tuple())),
+                                    entry("data", kit.m(use("data"), "move", builder.tuple())),
                                     entry(
                                         "dirty",
-                                        k.call(
-                                            "drect_opt_some",
-                                            drect(
-                                                k.i32(0),
-                                                k.i32(0),
-                                                k.sub(v("tw"), builder.number(1)),
-                                                k.sub(v("th"), builder.number(1)),
+                                        kit.call(
+                                            "pixel_rectangle_option_some",
+                                            pixel_rectangle(
+                                                kit.i32(0),
+                                                kit.i32(0),
+                                                kit.sub(use("tile_width"), builder.number(1)),
+                                                kit.sub(use("tile_height"), builder.number(1)),
                                             ),
                                         ),
                                     ),
@@ -318,69 +352,89 @@ def module(builder):
                     ),
                 ),
             ),
-            builder.let("tiles", k.mut(g("tiles"), "tiles")),
+            builder.let("tiles", kit.mut(image_field("tiles"), "tiles")),
             builder.match_of(
-                k.m(v("tiles"), "at", v("i")),
-                "t",
+                kit.m(use("tiles"), "at", use("i")),
+                "present_tile",
                 None,
-                entry("some", k.ret(k.mut(builder.field(v("t"), "data"), "f32s"))),
+                entry("some", kit.ret(kit.mut(builder.field(use("present_tile"), "data"), "f32s"))),
                 entry("none", component.trap(builder)),
             ),
         ),
     )
 
-    def clamp_i(val, lo, hi):
-        return k.if_else(k.lt(val, lo), lo, k.if_else(k.gt(val, hi), hi, val))
+    def integer_clamp(value, low, high):
+        return kit.if_else(kit.lt(value, low), low, kit.if_else(kit.gt(value, high), high, value))
 
     # The dirty rectangle of tile `i` grown by the pixel rectangle (image pixels, inclusive) when the tile is
     # allocated.
-    k.dep(
-        x,
-        "rt_mark_tile",
-        ["img", "i", "x0", "y0", "x1", "y1"],
-        ["img_mut", "t_usize"] + ["t_i32"] * 4,
+    kit.dep(
+        statements,
+        "image_mark_tile",
+        ["image", "i", "x0", "y0", "x1", "y1"],
+        ["image_mut", "t_usize"] + ["t_i32"] * 4,
         "t_void",
         builder.sequence(
-            builder.let("ox", tile_x(v("i"))),
-            builder.let("oy", tile_y(v("i"))),
-            builder.let("tw", k.call("rt_tile_w", v("img"), v("i"))),
-            builder.let("th", k.call("rt_tile_h", v("img"), v("i"))),
-            builder.let("a", clamp_i(k.sub(v("x0"), v("ox")), k.i32(0), k.sub(v("tw"), builder.number(1)))),
-            builder.let("b", clamp_i(k.sub(v("y0"), v("oy")), k.i32(0), k.sub(v("th"), builder.number(1)))),
-            builder.let("c", clamp_i(k.sub(v("x1"), v("ox")), k.i32(0), k.sub(v("tw"), builder.number(1)))),
-            builder.let("d", clamp_i(k.sub(v("y1"), v("oy")), k.i32(0), k.sub(v("th"), builder.number(1)))),
+            builder.let("origin_x", tile_x(use("i"))),
+            builder.let("origin_y", tile_y(use("i"))),
+            builder.let("tile_width", kit.call("image_tile_width", use("image"), use("i"))),
+            builder.let("tile_height", kit.call("image_tile_height", use("image"), use("i"))),
+            builder.let(
+                "local_x0",
+                integer_clamp(
+                    kit.sub(use("x0"), use("origin_x")), kit.i32(0), kit.sub(use("tile_width"), builder.number(1))
+                ),
+            ),
+            builder.let(
+                "local_y0",
+                integer_clamp(
+                    kit.sub(use("y0"), use("origin_y")), kit.i32(0), kit.sub(use("tile_height"), builder.number(1))
+                ),
+            ),
+            builder.let(
+                "local_x1",
+                integer_clamp(
+                    kit.sub(use("x1"), use("origin_x")), kit.i32(0), kit.sub(use("tile_width"), builder.number(1))
+                ),
+            ),
+            builder.let(
+                "local_y1",
+                integer_clamp(
+                    kit.sub(use("y1"), use("origin_y")), kit.i32(0), kit.sub(use("tile_height"), builder.number(1))
+                ),
+            ),
             builder.match_of(
-                k.m(g("tiles"), "at", v("i")),
-                "t",
+                kit.m(image_field("tiles"), "at", use("i")),
+                "present_tile",
                 None,
                 entry(
                     "some",
                     builder.match_of(
-                        builder.field(v("t"), "dirty"),
-                        "r",
+                        builder.field(use("present_tile"), "dirty"),
+                        "rectangle",
                         None,
                         entry(
                             "some",
-                            k.set(
-                                builder.field(v("t"), "dirty"),
-                                k.call(
-                                    "drect_opt_some",
-                                    drect(
-                                        imin(v("a"), builder.field(v("r"), "x0")),
-                                        imin(v("b"), builder.field(v("r"), "y0")),
-                                        imax(v("c"), builder.field(v("r"), "x1")),
-                                        imax(v("d"), builder.field(v("r"), "y1")),
+                            kit.set(
+                                builder.field(use("present_tile"), "dirty"),
+                                kit.call(
+                                    "pixel_rectangle_option_some",
+                                    pixel_rectangle(
+                                        integer_minimum(use("local_x0"), builder.field(use("rectangle"), "x0")),
+                                        integer_minimum(use("local_y0"), builder.field(use("rectangle"), "y0")),
+                                        integer_maximum(use("local_x1"), builder.field(use("rectangle"), "x1")),
+                                        integer_maximum(use("local_y1"), builder.field(use("rectangle"), "y1")),
                                     ),
                                 ),
                             ),
                         ),
                         entry(
                             "none",
-                            k.set(
-                                builder.field(v("t"), "dirty"),
-                                k.call(
-                                    "drect_opt_some",
-                                    drect(v("a"), v("b"), v("c"), v("d")),
+                            kit.set(
+                                builder.field(use("present_tile"), "dirty"),
+                                kit.call(
+                                    "pixel_rectangle_option_some",
+                                    pixel_rectangle(use("local_x0"), use("local_y0"), use("local_x1"), use("local_y1")),
                                 ),
                             ),
                         ),
@@ -390,252 +444,295 @@ def module(builder):
             ),
         ),
     )
-    k.dep(
-        x,
-        "rt_mark",
-        ["img", "x0", "y0", "x1", "y1"],
-        ["img_mut"] + ["t_i32"] * 4,
+    kit.dep(
+        statements,
+        "image_mark",
+        ["image", "x0", "y0", "x1", "y1"],
+        ["image_mut"] + ["t_i32"] * 4,
         "t_void",
         builder.sequence(
             # an empty rectangle (inclusive bounds crossed) marks nothing
-            k.if_(k.or_(k.lt(v("x1"), v("x0")), k.lt(v("y1"), v("y0"))), k.ret()),
+            kit.if_(kit.or_(kit.lt(use("x1"), use("x0")), kit.lt(use("y1"), use("y0"))), kit.ret()),
             builder.let(
-                "ta",
-                clamp_i(k.div(v("x0"), builder.number(TILE)), k.i32(0), k.sub(g("tx"), builder.number(1))),
+                "first_column",
+                integer_clamp(
+                    kit.div(use("x0"), builder.number(TILE)),
+                    kit.i32(0),
+                    kit.sub(image_field("tile_columns"), builder.number(1)),
+                ),
             ),
             builder.let(
-                "tb",
-                clamp_i(k.div(v("x1"), builder.number(TILE)), k.i32(0), k.sub(g("tx"), builder.number(1))),
+                "last_column",
+                integer_clamp(
+                    kit.div(use("x1"), builder.number(TILE)),
+                    kit.i32(0),
+                    kit.sub(image_field("tile_columns"), builder.number(1)),
+                ),
             ),
             builder.let(
-                "tc",
-                clamp_i(k.div(v("y0"), builder.number(TILE)), k.i32(0), k.sub(g("ty"), builder.number(1))),
+                "first_row",
+                integer_clamp(
+                    kit.div(use("y0"), builder.number(TILE)),
+                    kit.i32(0),
+                    kit.sub(image_field("tile_rows"), builder.number(1)),
+                ),
             ),
             builder.let(
-                "td",
-                clamp_i(k.div(v("y1"), builder.number(TILE)), k.i32(0), k.sub(g("ty"), builder.number(1))),
+                "last_row",
+                integer_clamp(
+                    kit.div(use("y1"), builder.number(TILE)),
+                    kit.i32(0),
+                    kit.sub(image_field("tile_rows"), builder.number(1)),
+                ),
             ),
-            k.for_(
+            kit.for_(
                 "j",
-                v("tc"),
-                k.add(v("td"), builder.number(1)),
+                use("first_row"),
+                kit.add(use("last_row"), builder.number(1)),
                 "rows",
-                k.for_(
+                kit.for_(
                     "i",
-                    v("ta"),
-                    k.add(v("tb"), builder.number(1)),
-                    "cols",
-                    k.call(
-                        "rt_mark_tile",
-                        v("img"),
-                        to_index(k, k.add(k.mul(v("j"), g("tx")), v("i"))),
-                        v("x0"),
-                        v("y0"),
-                        v("x1"),
-                        v("y1"),
+                    use("first_column"),
+                    kit.add(use("last_column"), builder.number(1)),
+                    "columns",
+                    kit.call(
+                        "image_mark_tile",
+                        use("image"),
+                        to_index(kit, kit.add(kit.mul(use("j"), image_field("tile_columns")), use("i"))),
+                        use("x0"),
+                        use("y0"),
+                        use("x1"),
+                        use("y1"),
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "rt_tiles",
-        ["img"],
-        ["img_ref"],
+    kit.dep(
+        statements,
+        "image_tile_count",
+        ["image"],
+        ["image_ref"],
         "t_usize",
-        builder.return_(k.val(builder.field(g("tiles"), "len"), "t_usize")),
+        builder.return_(kit.val(builder.field(image_field("tiles"), "len"), "t_usize")),
     )
-    k.dep(
-        x,
-        "rt_dirty",
-        ["img", "i"],
-        ["img_ref", "t_usize"],
+    kit.dep(
+        statements,
+        "image_tile_dirty",
+        ["image", "i"],
+        ["image_ref", "t_usize"],
         "t_bool",
         builder.return_(
             builder.match_of(
-                k.m(g("tiles"), "at", v("i")),
-                "t",
+                kit.m(image_field("tiles"), "at", use("i")),
+                "present_tile",
                 None,
                 entry(
                     "some",
                     builder.match_of(
-                        builder.field(v("t"), "dirty"),
+                        builder.field(use("present_tile"), "dirty"),
                         "_",
                         None,
-                        entry("some", k.b(True)),
-                        entry("none", k.b(False)),
+                        entry("some", kit.b(True)),
+                        entry("none", kit.b(False)),
                     ),
                 ),
-                entry("none", k.b(False)),
+                entry("none", kit.b(False)),
             )
         ),
     )
-    k.dep(
-        x,
-        "rt_clean",
-        ["img", "i"],
-        ["img_mut", "t_usize"],
+    kit.dep(
+        statements,
+        "image_tile_clean",
+        ["image", "i"],
+        ["image_mut", "t_usize"],
         "t_void",
         builder.match_of(
-            k.m(g("tiles"), "at", v("i")),
-            "t",
+            kit.m(image_field("tiles"), "at", use("i")),
+            "present_tile",
             None,
-            entry("some", k.set(builder.field(v("t"), "dirty"), k.call("drect_opt_none", builder.tuple()))),
+            entry(
+                "some",
+                kit.set(
+                    builder.field(use("present_tile"), "dirty"),
+                    kit.call("pixel_rectangle_option_none", builder.tuple()),
+                ),
+            ),
             entry("none", builder.sequence()),
         ),
     )
-    k.dep(
-        x,
-        "rt_tile_rect",
-        ["img", "i"],
-        ["img_ref", "t_usize"],
-        "rect_t",
+    kit.dep(
+        statements,
+        "image_tile_rectangle",
+        ["image", "i"],
+        ["image_ref", "t_usize"],
+        "rectangle_type",
         builder.return_(
-            k.make(
-                "rect_t",
-                x0=k.add(g("x0"), k.mul(k.to_f64(tile_x(v("i"))), g("mmpp"))),
-                y0=k.add(g("y0"), k.mul(k.to_f64(tile_y(v("i"))), g("mmpp"))),
-                x1=k.add(
-                    g("x0"),
-                    k.mul(
-                        k.to_f64(k.add(tile_x(v("i")), k.call("rt_tile_w", v("img"), v("i")))),
-                        g("mmpp"),
+            kit.make(
+                "rectangle_type",
+                x0=kit.add(
+                    image_field("x0"), kit.mul(kit.to_f64(tile_x(use("i"))), image_field("millimeters_per_pixel"))
+                ),
+                y0=kit.add(
+                    image_field("y0"), kit.mul(kit.to_f64(tile_y(use("i"))), image_field("millimeters_per_pixel"))
+                ),
+                x1=kit.add(
+                    image_field("x0"),
+                    kit.mul(
+                        kit.to_f64(kit.add(tile_x(use("i")), kit.call("image_tile_width", use("image"), use("i")))),
+                        image_field("millimeters_per_pixel"),
                     ),
                 ),
-                y1=k.add(
-                    g("y0"),
-                    k.mul(
-                        k.to_f64(k.add(tile_y(v("i")), k.call("rt_tile_h", v("img"), v("i")))),
-                        g("mmpp"),
+                y1=kit.add(
+                    image_field("y0"),
+                    kit.mul(
+                        kit.to_f64(kit.add(tile_y(use("i")), kit.call("image_tile_height", use("image"), use("i")))),
+                        image_field("millimeters_per_pixel"),
                     ),
                 ),
             )
         ),
     )
 
-    def push_rgb(out, data, px_index, alpha):
-        """Pushes a pixel's display bytes (and 255 when `alpha`) from `data` (an `f32s` borrow) at `px_index` (a
+    def push_rgb(out, data, pixel_index, alpha):
+        """Pushes a pixel's display bytes (and 255 when `alpha`) from `data` (an `f32s` borrow) at `pixel_index` (a
         `usize`)."""
         return builder.sequence(
-            builder.let("rgb", k.m(v("color"), "rgb", builder.tuple(data, px_index))),
+            builder.let("rgb", kit.m(use("color"), "rgb", builder.tuple(data, pixel_index))),
             *[
-                k.m(out, "push", C("rc_srgb", builder.module_builder.field(v("rgb"), builder.number(c))))
-                for c in range(3)
+                kit.m(
+                    out,
+                    "push",
+                    color_call("color_srgb", builder.module_builder.field(use("rgb"), builder.number(channel))),
+                )
+                for channel in range(3)
             ],
-            *([k.m(out, "push", builder.module_builder.as_(builder.number(255), k.lo("t_u8")))] if alpha else []),
+            *([kit.m(out, "push", builder.module_builder.as_(builder.number(255), kit.lo("t_u8")))] if alpha else []),
         )
 
     def with_tile(i, present, absent):
         """Statement: `present` with `data` a shared borrow of tile `i`'s pixels, else `absent`."""
         return builder.match_of(
-            k.m(g("tiles"), "at", i),
-            "t",
+            kit.m(image_field("tiles"), "at", i),
+            "present_tile",
             None,
             entry(
                 "some",
-                builder.sequence(builder.let("data", k.ref(builder.field(v("t"), "data"), "f32s")), present),
+                builder.sequence(
+                    builder.let("data", kit.ref(builder.field(use("present_tile"), "data"), "f32s")), present
+                ),
             ),
             entry("none", absent),
         )
 
-    k.dep(
-        x,
-        "rt_tile_rgba",
-        ["img", "i", "color", "out"],
-        ["img_ref", "t_usize", "color_ref", "bytes_mut"],
-        "drect_t",
+    kit.dep(
+        statements,
+        "image_tile_rgba",
+        ["image", "i", "color", "out"],
+        ["image_ref", "t_usize", "color_ref", "bytes_mut"],
+        "pixel_rectangle_type",
         builder.sequence(
-            k.m(v("out"), "clear", builder.tuple()),
-            builder.let("tw", k.call("rt_tile_w", v("img"), v("i"))),
-            builder.let("th", k.call("rt_tile_h", v("img"), v("i"))),
+            kit.m(use("out"), "clear", builder.tuple()),
+            builder.let("tile_width", kit.call("image_tile_width", use("image"), use("i"))),
+            builder.let("tile_height", kit.call("image_tile_height", use("image"), use("i"))),
             builder.let(
                 "full",
-                drect(k.i32(0), k.i32(0), k.sub(v("tw"), builder.number(1)), k.sub(v("th"), builder.number(1))),
+                pixel_rectangle(
+                    kit.i32(0),
+                    kit.i32(0),
+                    kit.sub(use("tile_width"), builder.number(1)),
+                    kit.sub(use("tile_height"), builder.number(1)),
+                ),
             ),
             builder.match_of(
-                k.m(g("tiles"), "at", v("i")),
-                "t",
+                kit.m(image_field("tiles"), "at", use("i")),
+                "present_tile",
                 None,
                 entry(
                     "some",
                     builder.sequence(
-                        builder.let("data", k.ref(builder.field(v("t"), "data"), "f32s")),
+                        builder.let("data", kit.ref(builder.field(use("present_tile"), "data"), "f32s")),
                         builder.let(
-                            "r",
+                            "rectangle",
                             builder.match_of(
-                                builder.field(v("t"), "dirty"),
-                                "d",
+                                builder.field(use("present_tile"), "dirty"),
+                                "dirty_rectangle",
                                 None,
-                                entry("some", v("d")),
-                                entry("none", v("full")),
+                                entry("some", use("dirty_rectangle")),
+                                entry("none", use("full")),
                             ),
                         ),
-                        k.for_(
-                            "yy",
-                            builder.field(v("r"), "y0"),
-                            k.add(builder.field(v("r"), "y1"), builder.number(1)),
+                        kit.for_(
+                            "pixel_row",
+                            builder.field(use("rectangle"), "y0"),
+                            kit.add(builder.field(use("rectangle"), "y1"), builder.number(1)),
                             "rows",
-                            k.for_(
-                                "xx",
-                                builder.field(v("r"), "x0"),
-                                k.add(builder.field(v("r"), "x1"), builder.number(1)),
-                                "cols",
+                            kit.for_(
+                                "pixel_column",
+                                builder.field(use("rectangle"), "x0"),
+                                kit.add(builder.field(use("rectangle"), "x1"), builder.number(1)),
+                                "columns",
                                 push_rgb(
-                                    v("out"),
-                                    v("data"),
-                                    to_index(k, k.mul(k.add(k.mul(v("yy"), v("tw")), v("xx")), builder.number(4))),
+                                    use("out"),
+                                    use("data"),
+                                    to_index(
+                                        kit,
+                                        kit.mul(
+                                            kit.add(kit.mul(use("pixel_row"), use("tile_width")), use("pixel_column")),
+                                            builder.number(4),
+                                        ),
+                                    ),
                                     True,
                                 ),
                             ),
                         ),
-                        k.ret(v("r")),
+                        kit.ret(use("rectangle")),
                     ),
                 ),
                 entry(
                     "none",
                     builder.sequence(
-                        builder.let("paper", k.ref(g("paper"), "f32s")),
-                        k.for_(
-                            "q",
+                        builder.let("paper", kit.ref(image_field("paper"), "f32s")),
+                        kit.for_(
+                            "pixel",
                             0,
-                            k.mul(v("tw"), v("th")),
+                            kit.mul(use("tile_width"), use("tile_height")),
                             "pixels",
-                            push_rgb(v("out"), v("paper"), k.num(0, "t_usize"), True),
+                            push_rgb(use("out"), use("paper"), kit.num(0, "t_usize"), True),
                         ),
-                        k.ret(v("full")),
+                        kit.ret(use("full")),
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "rt_rgb8_row",
-        ["img", "color", "y", "out"],
-        ["img_ref", "color_ref", "t_i32", "bytes_mut"],
+    kit.dep(
+        statements,
+        "image_rgb8_row",
+        ["image", "color", "y", "out"],
+        ["image_ref", "color_ref", "t_i32", "bytes_mut"],
         "t_void",
         builder.sequence(
-            k.m(v("out"), "clear", builder.tuple()),
-            k.for_(
-                "xx",
+            kit.m(use("out"), "clear", builder.tuple()),
+            kit.for_(
+                "pixel_column",
                 0,
-                g("w"),
-                "cols",
+                image_field("width"),
+                "columns",
                 with_tile(
-                    k.call("rt_tile_at", v("img"), v("xx"), v("y")),
+                    kit.call("image_tile_at", use("image"), use("pixel_column"), use("y")),
                     push_rgb(
-                        v("out"),
-                        v("data"),
-                        k.call("rt_local", v("img"), v("xx"), v("y")),
+                        use("out"),
+                        use("data"),
+                        kit.call("image_local_index", use("image"), use("pixel_column"), use("y")),
                         False,
                     ),
                     builder.sequence(
-                        builder.let("paper", k.ref(g("paper"), "f32s")),
-                        push_rgb(v("out"), v("paper"), k.num(0, "t_usize"), False),
+                        builder.let("paper", kit.ref(image_field("paper"), "f32s")),
+                        push_rgb(use("out"), use("paper"), kit.num(0, "t_usize"), False),
                     ),
                 ),
             ),
         ),
     )
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

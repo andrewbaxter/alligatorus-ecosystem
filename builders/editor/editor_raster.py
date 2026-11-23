@@ -8,28 +8,29 @@ b], [r, g, b], [r, g, b]], "b": [radius, bristles, bristle, deposit, pickup, rel
 through over the strokes, the brush (raster-brush.atz's fields) and the PNG's path (from the ide's directory).
 
 Every change upstream or of the settings starts the painting over at full resolution once nothing has changed for
-DEBOUNCE_MS: the image covers the strokes and the brush's reach; the painting runs a few milliseconds each frame
-(abandoned for a fresh one when something changes on the way), and the painted tiles show as they are done. When
+DEBOUNCE_MILLISECONDS: the image covers the strokes and the brush's reach; the painting runs a few milliseconds each
+frame (abandoned for a fresh one when something changes on the way), and the painted tiles show as they are done. When
 it is done the PNG is ready.
 
-The layer is two owned records. Its state (`rs_t`: component.shared_record, a record in a cell shared by reference
-count; `rs_sref` a borrow of an owner, which the exported `rs_*` take, each holding the state's guard for the call;
-`rs_png`/`rs_path` are copies) owns its image, job, textures, buffers, settings and the controls'
-elements (owned dups the handlers read and set). The component (`rsc_t`, what `rs_new(st, key, cp, cv, ctx,
-cty, parent, changed)` makes with its controls in `parent` and yields; `cp`, `cv`, `ctx`, `cty`: the splines'
-pressure, speed and tilt channel slots, options) owns the controls and one owner of the state (`state`); each control's
-closure owns
-another share of the state, so none holds a bare pointer, and the component's drop removes the controls before the
-state's last owner goes. A change writes the settings and then calls the editor's callable `changed` (editor-ui.atz
-`ev_cb`, owned; shared apart from the state, called with it released) with the event. `rs_sync(rs)` follows the
-document. Each
-frame `rs_frame(rs, ed, cv)` paints (editor-spline.atz's splines; the tiles shown on the canvas `cv`) and is true when
-a PNG is ready: `rs_png(rs)` and `rs_path(rs)` (`str` views; the editor writes it, then calls `rs_written(rs,
-status)`). `rs_draw(rs, cv, alpha)` shows the image."""
+The layer is two owned records. Its state (`raster_type`: component.shared_record, a record in a cell shared by
+reference count; `raster_shared_ref` a borrow of an owner, which the exported `raster_*` take, each holding the state's
+guard for the call; `raster_png`/`raster_path` are copies) owns its image, job, textures, buffers, settings and the
+controls' elements (owned duplicates the handlers read and set). The component (`raster_component_type`, what
+`raster_new(store, key, channel_pressure, channel_speed, channel_tilt_x, channel_tilt_y, parent, changed)` makes with
+its controls in `parent` and yields; `channel_pressure`, `channel_speed`, `channel_tilt_x`, `channel_tilt_y`: the
+splines' pressure, speed and tilt channel slots, options) owns the controls and one owner of the state (`state`); each
+control's closure owns another share of the state, so none holds a bare pointer, and the component's drop removes the
+controls before the state's last owner goes. A change writes the settings and then calls the editor's callable `changed`
+(editor-ui.atz `event_callable`, owned; shared apart from the state, called with it released) with the event.
+`raster_sync(raster)` follows the document. Each
+frame `raster_frame(raster, spline_editor, canvas_state)` paints (editor-spline.atz's splines; the tiles shown on the
+canvas `canvas_state`) and is true when a PNG is ready: `raster_png(raster)` and `raster_path(raster)` (`str` views; the
+editor writes it, then calls `raster_written(raster, status)`). `raster_draw(raster, canvas_state, alpha)` shows the
+image."""
 
 from ..collections import closure as closure_lib
 from ..eco_mb import entry
-from .component import constant, imports, record, trap, use, vec, with_entry
+from .component import constant, imports, record, trap, import_names, vec, with_entry
 from .editor_json import expect, read_array, read_object, written
 from . import (
     component,
@@ -48,13 +49,13 @@ from . import (
 )
 from ..numeric import text_llvm
 from ..llvm.kit import library
-from .raster_brush import BRUSH_FIELDS, BRUSH_INTS
+from .raster_brush import BRUSH_FIELDS, BRUSH_INTEGERS
 from .raster_tiles import TILE
-from .vector_spline import CTRL_COLUMNS, sample_channel_at
+from .vector_spline import CONTROL_COLUMNS, sample_channel_at
 
 FILE = "editor-raster.atz"
-DEBOUNCE_MS = 300.0
-SLICE_MS = 10.0
+DEBOUNCE_MILLISECONDS = 300.0
+SLICE_MILLISECONDS = 10.0
 # Dabs per brush step within a slice.
 SLICE_DABS = 32
 # The largest image, in tiles (TILE x TILE pixels; about 40 megapixels).
@@ -90,100 +91,100 @@ BRUSH_CONTROLS = [
     ("dry_from", "Dries from (mm/s)", 10, 2000, 10),
     ("dry_to", "Dry at (mm/s)", 10, 4000, 10),
 ]
-# The colour models (raster-color.atz's `cmodel`), in the select's order; `t_<model>` names each, `v_<model>` is its
-# document name.
+# The colour models (raster-color.atz's `color_model`), in the select's order; `text_<model>` names each,
+# `value_<model>` is its document name.
 MODELS = ["rgb", "km"]
 # The painting's phases (the union `painting`).
 PHASES = ["idle", "waiting", "active"]
 
 TEXTS = {
-    "t_dpi": "Resolution (dpi)",
-    "t_model": "Ink mixing",
-    "t_rgb": "RGB (paint over)",
-    "t_km": "Pigment (Kubelka-Munk)",
-    "t_ink0": "First ink",
-    "t_ink1": "Middle ink",
-    "t_ink2": "Last ink",
-    "t_out": "Output file",
-    "t_div": "div",
-    "c_status": "ed_status",
-    "s_waiting": "Waiting for changes to settle",
-    "s_painting": "Painting ",
-    "s_percent": "%",
-    "s_ready": "Painted; saving",
-    "s_saved": "Saved ",
-    "s_failed": "Saving failed: ",
-    "s_large": "The image would be too large at this resolution",
-    "s_empty": "Nothing to paint",
-    "k_dpi": "dpi",
-    "k_model": "model",
-    "v_rgb": "rgb",
-    "v_km": "km",
-    "k_c": "c",
-    "k_b": "b",
-    "k_b_radius": "radius",
-    "k_b_bristles": "bristles",
-    "k_b_bristle": "bristle",
-    "k_b_deposit": "deposit",
-    "k_b_pickup": "pickup",
-    "k_b_reload": "reload",
-    "k_b_dry_from": "dry_from",
-    "k_b_dry_to": "dry_to",
-    "k_b_tilt": "tilt",
-    "k_b_seed": "seed",
-    "k_out": "out",
-    "d_out": DEFAULTS["out"],
-    **{"l_" + field: label for field, label, *_ in BRUSH_CONTROLS},
+    "text_dpi": "Resolution (dpi)",
+    "text_model": "Ink mixing",
+    "text_rgb": "RGB (paint over)",
+    "text_km": "Pigment (Kubelka-Munk)",
+    "text_ink0": "First ink",
+    "text_ink1": "Middle ink",
+    "text_ink2": "Last ink",
+    "text_output": "Output file",
+    "text_div": "div",
+    "class_status": "ed_status",
+    "status_waiting": "Waiting for changes to settle",
+    "status_painting": "Painting ",
+    "status_percent": "%",
+    "status_ready": "Painted; saving",
+    "status_saved": "Saved ",
+    "status_failed": "Saving failed: ",
+    "status_large": "The image would be too large at this resolution",
+    "status_empty": "Nothing to paint",
+    "key_dpi": "dpi",
+    "key_model": "model",
+    "value_rgb": "rgb",
+    "value_km": "km",
+    "key_inks": "c",
+    "key_brush": "b",
+    "key_brush_radius": "radius",
+    "key_brush_bristles": "bristles",
+    "key_brush_bristle": "bristle",
+    "key_brush_deposit": "deposit",
+    "key_brush_pickup": "pickup",
+    "key_brush_reload": "reload",
+    "key_brush_dry_from": "dry_from",
+    "key_brush_dry_to": "dry_to",
+    "key_brush_tilt": "tilt",
+    "key_brush_seed": "seed",
+    "key_output": "out",
+    "default_output": DEFAULTS["out"],
+    **{"label_" + field: label for field, label, *_ in BRUSH_CONTROLS},
 }
 UI_TYPES = [
     "node_raw",
     "node_ref",
-    "listener_t",
+    "listener_type",
     "input_raw",
     "input_ref",
     "select_raw",
     "select_ref",
-    "input_t",
-    "select_t",
-    "el_t",
-    "inputw_t",
-    "selectw_t",
-    "ev_cb_t",
-    "rgb_t",
+    "input_type",
+    "select_type",
+    "element_type",
+    "input_widget_type",
+    "select_widget_type",
+    "event_callable_type",
+    "rgb_type",
 ]
 
-TYPE_EXPORTS = ["rs_t", "rs_sref", "rsc_t"]
+TYPE_EXPORTS = ["raster_type", "raster_shared_ref", "raster_component_type"]
 EXPORTS = [
-    "rs_new",
-    "rs_sync",
-    "rs_frame",
-    "rs_png",
-    "rs_path",
-    "rs_written",
-    "rs_draw",
+    "raster_new",
+    "raster_sync",
+    "raster_frame",
+    "raster_png",
+    "raster_path",
+    "raster_written",
+    "raster_draw",
 ]
 
 
 LIB_TYPES = [
-    ("canvas", ["cv_sref", "tex_t", "tex_raw"]),
-    ("edit", ["ed_sref", "ed_ref", "ed_rguard", "eff_ref"]),
+    ("canvas", ["canvas_shared_ref", "texture_type", "texture_raw"]),
+    ("edit", ["spline_editor_shared_ref", "spline_editor_ref", "spline_editor_read_guard", "effective_spline_ref"]),
     (
         "spline",
         [
-            "samples_t",
+            "samples_type",
             "samples_ref",
-            "segs_ref",
+            "segments_ref",
             "spline_ref",
         ],
     ),
-    ("tiles", ["img_t", "img_ref", "img_mut", "rect_t"]),
+    ("tiles", ["image_type", "image_ref", "image_mut", "rectangle_type"]),
     (
         "brush",
         [
-            "brush_t",
-            "job_t",
-            "dab_t",
-            "dabs_t",
+            "brush_type",
+            "job_type",
+            "dab_type",
+            "dabs_type",
             "dabs_mut",
             "job_mut",
         ],
@@ -191,27 +192,27 @@ LIB_TYPES = [
     (
         "color",
         [
-            "color_t",
-            "cmodel_t",
-            "cmodel_rgb",
-            "cmodel_km",
-            "cmodel_of_index",
-            "rgbs_t",
+            "color_type",
+            "color_model_type",
+            "color_model_rgb",
+            "color_model_km",
+            "color_model_of_index",
+            "rgbs_type",
             "rgbs_new",
         ],
     ),
-    ("state", ["st_t", "st_sref", "sec_t"]),
+    ("state", ["store_type", "store_shared_ref", "section_type"]),
 ]
 
 
 def module(builder):
-    k = component.StateKit(builder, "rs", [n for n in EXPORTS if n != "rs_new"])
-    x = []
-    k.bind(x)
-    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    kit = component.StateKit(builder, "raster", [item for item in EXPORTS if item != "raster_new"])
+    statements = []
+    kit.bind(statements)
+    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     imports(
         builder,
-        x,
+        statements,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
         ("option", "option-llvm.atz"),
@@ -231,104 +232,112 @@ def module(builder):
         ("closure", closure_lib.FILE),
         ("shared", "shared-llvm.atz"),
         ("cell", "cell-llvm.atz"),
-        ("mem", editor_mem.FILE),
+        ("memory", editor_mem.FILE),
         ("webidl", "webidl-llvm.atz"),
         ("union", "union-llvm.atz"),
     )
     # the checked downcast to an input (a new handle; none when the object is not one)
-    x.append(
+    statements.append(
         builder.let(
-            "h_as_input",
+            "host_as_input",
             builder.call(
                 builder.field(builder.use("webidl"), "cast"),
                 builder.record(entry("iface", builder.string("HTMLInputElement")), entry("member", builder.string(""))),
             ),
         )
     )
-    use(builder, x, "types", editor_types.EXPORTS)
-    use(builder, x, "ui", UI_TYPES)
-    for lib, ns in LIB_TYPES:
-        use(builder, x, lib, ns)
-    for name, elem in [
-        ("texs", "tex_t"),
-        ("inputws", "inputw_t"),
-        ("inels", "input_t"),
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    import_names(builder, statements, "ui", UI_TYPES)
+    for library_caller, names in LIB_TYPES:
+        import_names(builder, statements, library_caller, names)
+    for name, element in [
+        ("textures", "texture_type"),
+        ("input_widgets", "input_widget_type"),
+        ("input_elements", "input_type"),
     ]:
-        vec(builder, x, name, elem)
-    for name, elem in [("tex_opt", "tex_t")]:
-        x.append(
-            builder.let(name + "_r", builder.call(builder.field(builder.use("option"), "type"), builder.use(elem)))
+        vec(builder, statements, name, element)
+    for name, element in [("texture_option", "texture_type")]:
+        statements.append(
+            builder.let(
+                name + "_definition", builder.call(builder.field(builder.use("option"), "type"), builder.use(element))
+            )
         )
-        for f in ["t", "some", "none"]:
-            x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_r"), "type" if f == "t" else f)))
-    # The painting's state (`painting_t`): idle, waiting for the debounce, or active: the image and the job of the
-    # painting under way (`paint_t`, owned), `done` once every dab is painted (the PNG is written, the picture shown).
-    record(builder, x, "paint", [("img", "img_t"), ("job", "job_t"), ("done", "t_bool")])
-    x.append(
+        for f64 in ["type", "some", "none"]:
+            statements.append(
+                builder.let(
+                    name + "_" + f64, builder.field(builder.use(name + "_definition"), "type" if f64 == "type" else f64)
+                )
+            )
+    # The painting's state (`painting_type`): idle, waiting for the debounce, or active: the image and the job of the
+    # painting under way (`paint_type`, owned), `done` once every dab is painted (the PNG is written, the picture
+    # shown).
+    record(builder, statements, "paint", [("image", "image_type"), ("job", "job_type"), ("done", "t_bool")])
+    statements.append(
         builder.let(
-            "painting_d",
+            "painting_declaration",
             builder.call(
-                builder.field(builder.use("union"), "declare"), builder.tuple(*[builder.string(n) for n in PHASES])
+                builder.field(builder.use("union"), "declare"),
+                builder.tuple(*[builder.string(item) for item in PHASES]),
             ),
         )
     )
-    x.append(
+    statements.append(
         builder.let(
             "painting",
             builder.call(
                 builder.field(builder.use("union"), "impl"),
                 builder.record(
-                    entry("union", builder.field(builder.use("painting_d"), "raw")),
+                    entry("union", builder.field(builder.use("painting_declaration"), "raw")),
                     entry(
                         "payloads",
                         builder.record(
                             entry("idle", builder.field(builder.use("llvm"), "unit")),
                             entry("waiting", builder.field(builder.use("llvm"), "unit")),
-                            entry("active", builder.use("paint_t")),
+                            entry("active", builder.use("paint_type")),
                         ),
                     ),
                 ),
             ),
         )
     )
-    x.append(builder.let("painting_t", builder.field(builder.use("painting"), "type")))
-    for n in PHASES:
-        x.append(
+    statements.append(builder.let("painting_type", builder.field(builder.use("painting"), "type")))
+    for phase in PHASES:
+        statements.append(
             builder.let(
-                "painting_" + n,
-                builder.call_method(builder.field(builder.use("painting"), "make"), "get", builder.string(n)),
+                "painting_" + phase,
+                builder.call_method(builder.field(builder.use("painting"), "make"), "get", builder.string(phase)),
             )
         )
     component.shared_record(
         builder,
-        x,
-        "rs",
+        statements,
+        "raster",
         [
-            ("st", "st_t"),
-            ("sec", "sec_t"),
-            ("painting", "painting_t"),
-            ("seen", "opt_i32_t"),
-            ("model", "cmodel_t"),
-            ("texs", "texs_t"),
-            ("paper", "tex_opt_t"),
-            ("tilebuf", "bytes_t"),
-            ("png", "bytes_t"),
-            ("path", "bytes_t"),
-            ("stops", "rgbs_t"),
-            ("brush", "brush_t"),
-            ("buf", "bytes_t"),
-            ("status", "el_t"),
-            # the controls' elements (owned dups the handlers read and set): the dpi and path inputs, the model select
-            # (one), the inks, the brush
-            ("dpi_in", "input_t"),
-            ("out_in", "input_t"),
-            ("model_sel", "select_t"),
-            ("ink_els", "inels_t"),
-            ("brush_els", "inels_t"),
-            ("ch_p", "opt_usize_t"),
-            ("ch_v", "opt_usize_t"),
-            ("ch_tx", "opt_usize_t"),
-            ("ch_ty", "opt_usize_t"),
+            ("store", "store_type"),
+            ("section", "section_type"),
+            ("painting", "painting_type"),
+            ("seen", "option_i32_type"),
+            ("model", "color_model_type"),
+            ("textures", "textures_type"),
+            ("paper", "texture_option_type"),
+            ("tile_buffer", "bytes_type"),
+            ("png", "bytes_type"),
+            ("path", "bytes_type"),
+            ("stops", "rgbs_type"),
+            ("brush", "brush_type"),
+            ("buffer", "bytes_type"),
+            ("status", "element_type"),
+            # the controls' elements (owned duplicates the handlers read and set): the dpi and path inputs, the model
+            # select (one), the inks, the brush
+            ("dpi_input", "input_type"),
+            ("output_textbox", "input_type"),
+            ("model_select", "select_type"),
+            ("ink_elements", "input_elements_type"),
+            ("brush_elements", "input_elements_type"),
+            ("channel_pressure", "option_usize_type"),
+            ("channel_speed", "option_usize_type"),
+            ("channel_tilt_x", "option_usize_type"),
+            ("channel_tilt_y", "option_usize_type"),
             ("total", "t_usize"),
             ("done", "t_usize"),
             ("dpi", "t_f64"),
@@ -337,48 +346,63 @@ def module(builder):
     )
     # the editor's callable, shared apart from the state: the change closure calls it with the state released (the
     # editor then reads the layer again)
-    component.shared_cell(builder, x, "chg", "ev_cb_t")
+    component.shared_cell(builder, statements, "change", "event_callable_type")
     # the component: the controls (dropped first, in order: the dpi range, the output path textbox, the model
     # select, the three ink colours and the brush ranges of `BRUSH_CONTROLS`), the state's owner and the editor's
     # callable
     record(
         builder,
-        x,
-        "rsc",
+        statements,
+        "raster_component",
         [
-            ("dpi_l", "listener_t"),
-            ("out_l", "listener_t"),
-            ("model_l", "listener_t"),
-            ("inks", "inputws_t"),
-            ("brush_ranges", "inputws_t"),
-            ("state", "rs_t"),
-            ("chg", "chg_t"),
+            ("dpi_listener", "listener_type"),
+            ("output_listener", "listener_type"),
+            ("model_listener", "listener_type"),
+            ("inks", "input_widgets_type"),
+            ("brush_ranges", "input_widgets_type"),
+            ("state", "raster_type"),
+            ("change", "change_type"),
         ],
     )
-    # the controls as `rs_new` makes them under the state's writer
-    x.append(
+    # the controls as `raster_new` makes them under the state's writer
+    statements.append(
         builder.let(
-            "rsctl_t",
+            "raster_controls_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    *[entry(n, builder.use("listener_t")) for n in ["dpi_l", "out_l", "model_l"]],
-                    *[entry(n, builder.use("inputws_t")) for n in ["inks", "brush_ranges"]],
+                    *[
+                        entry(item, builder.use("listener_type"))
+                        for item in ["dpi_listener", "output_listener", "model_listener"]
+                    ],
+                    *[entry(item, builder.use("input_widgets_type")) for item in ["inks", "brush_ranges"]],
                 ),
             ),
         )
     )
     for name, text in TEXTS.items():
-        k.text(x, name, text)
-    v = builder.use
-    f = k.f64
+        kit.text(statements, name, text)
+    use = builder.use
+    f64 = kit.f64
 
-    def lib(name):
-        return lambda fn, *args: k.lib(name, fn, *args)
+    def library_caller(name):
+        return lambda function, *arguments: kit.lib(name, function, *arguments)
 
-    J, S, U, C, ED, SP, T, B, P, CO, TX = (
-        lib(n)
-        for n in [
+    (
+        json_call,
+        state_call,
+        ui_call,
+        canvas_call,
+        edit_call,
+        spline_call,
+        tiles_call,
+        brush_call,
+        png_call,
+        color_call,
+        text_call,
+    ) = (
+        library_caller(item)
+        for item in [
             "json",
             "state",
             "ui",
@@ -393,56 +417,56 @@ def module(builder):
         ]
     )
 
-    def ts(name):
-        return k.sconst(name)
+    def text_string(name):
+        return kit.sconst(name)
 
-    def rs(name):
-        return builder.field(v("rs"), name)
+    def state_field(name):
+        return builder.field(use("raster"), name)
 
-    def setv(name, val):
-        return builder.module_builder.set(v(name), val)
+    def assign(name, value):
+        return builder.module_builder.set(use(name), value)
 
-    def bfield(name):
-        return builder.field(rs("brush"), name)
+    def brush_field(name):
+        return builder.field(state_field("brush"), name)
 
-    def brush_value(name, val):
-        """The brush field `name`'s constant `val` as its type."""
-        return k.i32(val) if name in BRUSH_INTS else f(val)
+    def brush_value(name, value):
+        """The brush field `name`'s constant `value` as its type."""
+        return kit.i32(value) if name in BRUSH_INTEGERS else f64(value)
 
-    def brush_num(name):
+    def brush_number(name):
         """The brush field `name` as a number (the controls and the document hold numbers)."""
-        return k.to_f64(bfield(name)) if name in BRUSH_INTS else bfield(name)
+        return kit.to_f64(brush_field(name)) if name in BRUSH_INTEGERS else brush_field(name)
 
-    def brush_from_num(name, val):
-        return k.trunc(val) if name in BRUSH_INTS else val
+    def brush_from_number(name, value):
+        return kit.trunc(value) if name in BRUSH_INTEGERS else value
 
     def stop(i):
-        """Stop `i`'s place (an `rgb_t`)."""
-        return k.m(rs("stops"), "at", i)
+        """Stop `i`'s place (an `rgb_type`)."""
+        return kit.m(state_field("stops"), "at", i)
 
-    def ink_rgb(r, g, b):
-        return builder.module_builder.as_(builder.tuple(r, g, b), k.lo("rgb_t"))
+    def ink_rgb(red, green, blue):
+        return builder.module_builder.as_(builder.tuple(red, green, blue), kit.lo("rgb_type"))
 
-    def widget_el(elem, pre):
-        """A control's element (an owned dup the state keeps), as a reference to `pre`'s handle type."""
-        return builder.module_builder.as_(elem, k.lo(pre + "_ref"))
+    def widget_element(element, prefix):
+        """A control's element (an owned duplicate the state keeps), as a reference to `prefix`'s handle type."""
+        return builder.module_builder.as_(element, kit.lo(prefix + "_ref"))
 
     def dpi_widget():
-        return widget_el(rs("dpi_in"), "input")
+        return widget_element(state_field("dpi_input"), "input")
 
-    def out_widget():
-        return widget_el(rs("out_in"), "input")
+    def output_widget():
+        return widget_element(state_field("output_textbox"), "input")
 
     def set_phase(name):
         """Statement: the painting enters the payload-less phase `name` (what it held drops)."""
-        return k.set(rs("painting"), k.call("painting_" + name, builder.tuple()))
+        return kit.set(state_field("painting"), kit.call("painting_" + name, builder.tuple()))
 
     def with_active(*body_):
-        """A statement running `body_` with `pa` the active painting (its `img`, `job`, `done`), in the other phases
-        nothing."""
+        """A statement running `body_` with `active_painting` the active painting (its `image`, `job`, `done`), in the
+        other phases nothing."""
         return builder.match_of(
-            rs("painting"),
-            "pa",
+            state_field("painting"),
+            "active_painting",
             None,
             entry("active", builder.sequence(*body_)),
             entry("idle", builder.sequence()),
@@ -452,208 +476,227 @@ def module(builder):
     def is_done():
         """Whether the painting is active and done."""
         return builder.match_of(
-            rs("painting"),
-            "pa",
+            state_field("painting"),
+            "active_painting",
             None,
-            entry("active", builder.module_builder.as_(builder.field(v("pa"), "done"), k.lo("t_bool"))),
-            entry("idle", k.b(False)),
-            entry("waiting", k.b(False)),
+            entry(
+                "active", builder.module_builder.as_(builder.field(use("active_painting"), "done"), kit.lo("t_bool"))
+            ),
+            entry("idle", kit.b(False)),
+            entry("waiting", kit.b(False)),
         )
 
     def model_index(model):
         """The model's position in its select: its index in the enumeration."""
-        return builder.module_builder.as_(model, k.lo("t_i32"))
+        return builder.module_builder.as_(model, kit.lo("t_i32"))
 
     def model_at(index):
         """The model at a select position (the select's options are the enumeration's variants, in order)."""
         return builder.match_of(
-            k.call("cmodel_of_index", index),
-            "__m",
+            kit.call("color_model_of_index", index),
+            "__model",
             None,
-            entry("some", v("__m")),
+            entry("some", use("__model")),
             entry("none", trap(builder)),
         )
 
     def model_name(model):
-        return builder.match_of(model, "_", None, *[entry(m, ts("v_" + m)) for m in MODELS])
+        return builder.match_of(
+            model, "_", None, *[entry(model_variant, text_string("value_" + model_variant)) for model_variant in MODELS]
+        )
 
     def model_of_name(name):
         """The model a document names; an unknown name traps."""
-        known = k.b(False)
-        for m in MODELS:
-            known = k.or_(known, k.lib("types", "str_eq", name, ts("v_" + m)))
-        out = constant(builder, k, "cmodel", MODELS[-1])
-        for m in reversed(MODELS[:-1]):
-            out = k.if_else(
-                k.lib("types", "str_eq", name, ts("v_" + m)),
-                constant(builder, k, "cmodel", m),
+        known = kit.b(False)
+        for model_variant in MODELS:
+            known = kit.or_(known, kit.lib("types", "string_equal", name, text_string("value_" + model_variant)))
+        out = constant(builder, kit, "color_model", MODELS[-1])
+        for model_variant in reversed(MODELS[:-1]):
+            out = kit.if_else(
+                kit.lib("types", "string_equal", name, text_string("value_" + model_variant)),
+                constant(builder, kit, "color_model", model_variant),
                 out,
             )
-        return builder.sequence(k.if_(k.not_(known), trap(builder)), k.set(rs("model"), out))
+        return builder.sequence(kit.if_(kit.not_(known), trap(builder)), kit.set(state_field("model"), out))
 
     def model_widget():
-        return widget_el(rs("model_sel"), "select")
+        return widget_element(state_field("model_select"), "select")
 
     def ink_widget(i):
-        return widget_el(k.m(rs("ink_els"), "at", builder.number(i)), "input")
+        return widget_element(kit.m(state_field("ink_elements"), "at", builder.number(i)), "input")
 
     def brush_widget(i):
-        return widget_el(k.m(rs("brush_els"), "at", builder.number(i)), "input")
+        return widget_element(kit.m(state_field("brush_elements"), "at", builder.number(i)), "input")
 
     def status(*parts):
         """The status line: the texts and `str` `parts` (a text name, or ("str", expr))."""
         out = [
-            builder.let("sbuf", k.mut(rs("buf"), "bytes")),
-            k.m(v("sbuf"), "clear", builder.tuple()),
+            builder.let("status_buffer", kit.mut(state_field("buffer"), "bytes")),
+            kit.m(use("status_buffer"), "clear", builder.tuple()),
         ]
         for part in parts:
             if isinstance(part, tuple):
-                out.append(k.m(v("sbuf"), "extend", part[1]))
+                out.append(kit.m(use("status_buffer"), "extend", part[1]))
             else:
-                out.append(k.m(v("sbuf"), "extend", ts(part)))
-        out.append(U("text", rs("status"), k.bytes_str(v("sbuf"))))
+                out.append(kit.m(use("status_buffer"), "extend", text_string(part)))
+        out.append(ui_call("text", state_field("status"), kit.bytes_str(use("status_buffer"))))
         return builder.sequence(*out)
 
-    def with_eff(i, *body_):
-        """A statement running `body_` with `eff` a shared borrow of the spline editor's edit record `i` (the spline
-        editor's reader held)."""
+    def with_effective_spline(i, *body_):
+        """A statement running `body_` with `effective_spline` a shared borrow of the spline editor's edit record `i`
+        (the spline editor's reader held)."""
         return builder.sequence(
-            *component.guarded(builder, k, "ed", v("ed"), "edr", "ref"),
+            *component.guarded(builder, kit, "spline_editor", use("spline_editor"), "spline_editor_state", "ref"),
             with_entry(
                 builder,
-                k,
-                builder.field(v("edr"), "effs"),
-                ED("ed_id", v("ed"), v("i")),
-                "eff",
+                kit,
+                builder.field(use("spline_editor_state"), "effective_splines"),
+                edit_call("spline_editor_id", use("spline_editor"), use("i")),
+                "effective_spline",
                 "ref",
-                "eff",
+                "effective_spline",
                 *body_,
             ),
         )
 
-    k.dep(
-        x,
-        "rs_defaults",
-        ["rs"],
-        ["rs_mut"],
+    kit.dep(
+        statements,
+        "raster_defaults",
+        ["raster"],
+        ["raster_mut"],
         "t_void",
         builder.sequence(
-            k.set(rs("dpi"), f(DEFAULTS["dpi"])),
-            k.set(rs("model"), constant(builder, k, "cmodel", DEFAULTS["model"])),
-            *[k.set(stop(builder.number(i)), ink_rgb(*[f(c) for c in rgb])) for i, rgb in enumerate(DEFAULTS["c"])],
-            *[k.set(bfield(name), brush_value(name, DEFAULTS["b"][name])) for name in BRUSH_FIELDS],
-            builder.let("path", k.mut(rs("path"), "bytes")),
-            k.m(v("path"), "clear", builder.tuple()),
-            k.m(v("path"), "extend", ts("d_out")),
+            kit.set(state_field("dpi"), f64(DEFAULTS["dpi"])),
+            kit.set(state_field("model"), constant(builder, kit, "color_model", DEFAULTS["model"])),
+            *[
+                kit.set(stop(builder.number(i)), ink_rgb(*[f64(channel) for channel in rgb]))
+                for i, rgb in enumerate(DEFAULTS["c"])
+            ],
+            *[kit.set(brush_field(name), brush_value(name, DEFAULTS["b"][name])) for name in BRUSH_FIELDS],
+            builder.let("path", kit.mut(state_field("path"), "bytes")),
+            kit.m(use("path"), "clear", builder.tuple()),
+            kit.m(use("path"), "extend", text_string("default_output")),
         ),
     )
 
     def rgb_of_stop(i):
-        """Stop `i` (an `rgb_t`)."""
+        """Stop `i` (an `rgb_type`)."""
         return stop(builder.number(i))
 
     # The controls show the settings.
-    k.dep(
-        x,
-        "rs_show",
-        ["rs"],
-        ["rs_ref"],
+    kit.dep(
+        statements,
+        "raster_show",
+        ["raster"],
+        ["raster_ref"],
         "t_void",
         builder.sequence(
-            U("set_value", dpi_widget(), rs("dpi")),
-            U("set_selected", model_widget(), model_index(rs("model"))),
-            *[U("color_set", ink_widget(i), rgb_of_stop(i)) for i in range(3)],
-            *[U("set_value", brush_widget(i), brush_num(field)) for i, (field, *_) in enumerate(BRUSH_CONTROLS)],
-            U("textbox_set", out_widget(), k.bytes_str(rs("path"))),
-        ),
-    )
-    k.dep(
-        x,
-        "rs_on_change",
-        ["rs"],
-        ["rs_mut"],
-        "t_void",
-        builder.sequence(
-            k.set(rs("dpi"), U("value", dpi_widget())),
-            k.set(rs("model"), model_at(U("selected", model_widget()))),
-            *[k.set(stop(builder.number(i)), U("color_get", ink_widget(i))) for i in range(3)],
+            ui_call("set_value", dpi_widget(), state_field("dpi")),
+            ui_call("set_selected", model_widget(), model_index(state_field("model"))),
+            *[ui_call("color_set", ink_widget(i), rgb_of_stop(i)) for i in range(3)],
             *[
-                k.set(bfield(field), brush_from_num(field, U("value", brush_widget(i))))
+                ui_call("set_value", brush_widget(i), brush_number(field))
                 for i, (field, *_) in enumerate(BRUSH_CONTROLS)
             ],
-            builder.let("path", k.mut(rs("path"), "bytes")),
-            k.m(v("path"), "clear", builder.tuple()),
+            ui_call("textbox_set", output_widget(), kit.bytes_str(state_field("path"))),
+        ),
+    )
+    kit.dep(
+        statements,
+        "raster_on_change",
+        ["raster"],
+        ["raster_mut"],
+        "t_void",
+        builder.sequence(
+            kit.set(state_field("dpi"), ui_call("value", dpi_widget())),
+            kit.set(state_field("model"), model_at(ui_call("selected", model_widget()))),
+            *[kit.set(stop(builder.number(i)), ui_call("color_get", ink_widget(i))) for i in range(3)],
+            *[
+                kit.set(brush_field(field), brush_from_number(field, ui_call("value", brush_widget(i))))
+                for i, (field, *_) in enumerate(BRUSH_CONTROLS)
+            ],
+            builder.let("path", kit.mut(state_field("path"), "bytes")),
+            kit.m(use("path"), "clear", builder.tuple()),
             builder.sequence(
-                builder.let("got", U("textbox_get", out_widget())),
-                k.m(v("path"), "extend", k.bytes_str(v("got"))),
+                builder.let("got", ui_call("textbox_get", output_widget())),
+                kit.m(use("path"), "extend", kit.bytes_str(use("got"))),
             ),
             # the settings' entry
-            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
-            J("jw_object_begin", v("w")),
-            J("jw_key", v("w"), ts("k_dpi")),
-            J("jw_num", v("w"), rs("dpi")),
-            J("jw_key", v("w"), ts("k_model")),
-            J("jw_string", v("w"), model_name(rs("model"))),
-            J("jw_key", v("w"), ts("k_c")),
-            J("jw_array_begin", v("w")),
+            builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("json_writer_object_begin", use("writer")),
+            json_call("json_writer_key", use("writer"), text_string("key_dpi")),
+            json_call("json_writer_f64", use("writer"), state_field("dpi")),
+            json_call("json_writer_key", use("writer"), text_string("key_model")),
+            json_call("json_writer_string", use("writer"), model_name(state_field("model"))),
+            json_call("json_writer_key", use("writer"), text_string("key_inks")),
+            json_call("json_writer_array_begin", use("writer")),
             *[
                 builder.sequence(
-                    J("jw_array_begin", v("w")),
+                    json_call("json_writer_array_begin", use("writer")),
                     *[
-                        J("jw_num", v("w"), builder.module_builder.field(stop(builder.number(i)), builder.number(c)))
-                        for c in range(3)
+                        json_call(
+                            "json_writer_f64",
+                            use("writer"),
+                            builder.module_builder.field(stop(builder.number(i)), builder.number(channel)),
+                        )
+                        for channel in range(3)
                     ],
-                    J("jw_array_end", v("w")),
+                    json_call("json_writer_array_end", use("writer")),
                 )
                 for i in range(3)
             ],
-            J("jw_array_end", v("w")),
-            J("jw_key", v("w"), ts("k_b")),
-            J("jw_object_begin", v("w")),
+            json_call("json_writer_array_end", use("writer")),
+            json_call("json_writer_key", use("writer"), text_string("key_brush")),
+            json_call("json_writer_object_begin", use("writer")),
             *[
-                stmt
+                statement
                 for field in BRUSH_FIELDS
-                for stmt in [
-                    J("jw_key", v("w"), ts("k_b_" + field)),
-                    J("jw_num", v("w"), brush_num(field)),
+                for statement in [
+                    json_call("json_writer_key", use("writer"), text_string("key_brush_" + field)),
+                    json_call("json_writer_f64", use("writer"), brush_number(field)),
                 ]
             ],
-            J("jw_object_end", v("w")),
-            J("jw_key", v("w"), ts("k_out")),
-            J("jw_string", v("w"), k.bytes_str(v("path"))),
-            J("jw_object_end", v("w")),
-            S("st_put", rs("st"), rs("sec"), k.i32(0), written(builder, v("w"))),
+            json_call("json_writer_object_end", use("writer")),
+            json_call("json_writer_key", use("writer"), text_string("key_output")),
+            json_call("json_writer_string", use("writer"), kit.bytes_str(use("path"))),
+            json_call("json_writer_object_end", use("writer")),
+            state_call(
+                "store_put", state_field("store"), state_field("section"), kit.i32(0), written(builder, use("writer"))
+            ),
         ),
     )
-    # The controls' closure (editor-ui's `ev_cb`): owns a share of the layer's state and of the editor's callable,
-    # writes the settings (the state's writer held), then the editor's `changed` with the event (the state released:
-    # the editor reads the layer again).
-    cap = builder.field(builder.use("self"), "rs")
-    x.append(
+    # The controls' closure (editor-ui's `event_callable`): owns a share of the layer's state and of the editor's
+    # callable, writes the settings (the state's writer held), then the editor's `changed` with the event (the state
+    # released: the editor reads the layer again).
+    captured_state = builder.field(builder.use("self"), "raster")
+    statements.append(
         builder.let(
             "change_make",
             builder.field(
                 builder.call(
                     builder.field(builder.use("closure"), "new"),
                     builder.record(
-                        entry("callable", builder.use("ev_cb_t")),
+                        entry("callable", builder.use("event_callable_type")),
                         entry(
                             "capture",
-                            builder.record(entry("rs", builder.use("rs_t")), entry("chg", builder.use("chg_t"))),
+                            builder.record(
+                                entry("raster", builder.use("raster_type")), entry("change", builder.use("change_type"))
+                            ),
                         ),
                         entry(
                             "body",
                             builder.stage(
                                 builder.sequence(
                                     builder.sequence(
-                                        *component.guarded(builder, k, "rs", cap, "rs"), k.call("rs_on_change", v("rs"))
+                                        *component.guarded(builder, kit, "raster", captured_state, "raster"),
+                                        kit.call("raster_on_change", use("raster")),
                                     ),
                                     component.notify(
                                         builder,
-                                        k,
-                                        "chg",
-                                        builder.field(builder.use("self"), "chg"),
-                                        k.m(builder.use("arg"), "move", builder.tuple()),
+                                        kit,
+                                        "change",
+                                        builder.field(builder.use("self"), "change"),
+                                        kit.m(builder.use("arg"), "move", builder.tuple()),
                                     ),
                                 )
                             ),
@@ -665,106 +708,111 @@ def module(builder):
         )
     )
 
-    def change_cb():
+    def change_callable():
         """An owned closure of the one change handler, owning a share of the state."""
-        return component.notifying_closure(builder, k, "change_make", "rs")
+        return component.notifying_closure(builder, kit, "change_make", "raster")
 
-    def control(widgets, els, name, make):
+    def control(widgets, elements, name, make):
         """Statements making the control `name` (`make`, an owned widget, one of a uniform set), pushed into the
-        component's `widgets` vec, and an owned dup of its element into the state's `els` (the element's cast to its
-        own interface).
+        component's `widgets` vec, and an owned duplicate of its element into the state's `elements` (the element's cast
+        to its own interface).
         """
         return [
             builder.let(name, make),
             builder.match_of(
-                k.call("h_as_input", builder.field(v(name), "el")),
-                "dup",
+                kit.call("host_as_input", builder.field(use(name), "element")),
+                "duplicate",
                 None,
-                entry("some", k.m(els, "push", k.m(v("dup"), "move", builder.tuple()))),
+                entry("some", kit.m(elements, "push", kit.m(use("duplicate"), "move", builder.tuple()))),
                 entry("none", trap(builder)),
             ),
-            k.m(widgets, "push", k.m(v(name), "move", builder.tuple())),
+            kit.m(widgets, "push", kit.m(use(name), "move", builder.tuple())),
         ]
 
-    k.dep(
-        x,
-        "rs_new",
-        ["st", "key", "cp", "cv", "ctx", "cty", "parent", "changed"],
+    kit.dep(
+        statements,
+        "raster_new",
+        ["store", "key", "channel_pressure", "channel_speed", "channel_tilt_x", "channel_tilt_y", "parent", "changed"],
         [
-            "st_sref",
-            "str_t",
-            "opt_usize_t",
-            "opt_usize_t",
-            "opt_usize_t",
-            "opt_usize_t",
+            "store_shared_ref",
+            "string_type",
+            "option_usize_type",
+            "option_usize_type",
+            "option_usize_type",
+            "option_usize_type",
             "node_ref",
-            "ev_cb_t",
+            "event_callable_type",
         ],
-        "rsc_t",
+        "raster_component_type",
         builder.sequence(
-            builder.let("stops", k.call("rgbs_new", builder.tuple())),
-            k.for_(
+            builder.let("stops", kit.call("rgbs_new", builder.tuple())),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
+                kit.num(0, "t_usize"),
                 builder.number(3),
                 "stops",
-                k.m(v("stops"), "push", ink_rgb(f(0), f(0), f(0))),
+                kit.m(use("stops"), "push", ink_rgb(f64(0), f64(0), f64(0))),
             ),
             builder.let(
                 "brush",
-                B(
+                brush_call(
                     "brush_make",
                     builder.record(*[entry(name, brush_value(name, DEFAULTS["b"][name])) for name in BRUSH_FIELDS]),
                 ),
             ),
-            builder.let("status", U("el", v("parent"), ts("t_div"), ts("c_status"))),
-            builder.let("sec", S("st_section", v("st"), v("key"))),
-            # the named controls' elements, the state's fields: the resolution, the output path, the ink model
-            builder.let("dpi_row", U("row", v("parent"), ts("t_dpi"))),
             builder.let(
-                "dpi_in",
-                U("input_range", v("dpi_row"), f(50), f(600), f(1), f(DEFAULTS["dpi"])),
+                "status", ui_call("element", use("parent"), text_string("text_div"), text_string("class_status"))
             ),
-            builder.let("out_row", U("row", v("parent"), ts("t_out"))),
-            builder.let("out_in", U("input_text", v("out_row"))),
-            builder.let("model_sel", U("select_el", v("parent"), ts("t_model"))),
-            *[U("option", v("model_sel"), ts("t_" + m)) for m in MODELS],
-            builder.let("chg_o", component.shared_value(builder, k, "chg", k.m(v("changed"), "move", builder.tuple()))),
+            builder.let("section", state_call("store_section", use("store"), use("key"))),
+            # the named controls' elements, the state's fields: the resolution, the output path, the ink model
+            builder.let("dpi_row", ui_call("row", use("parent"), text_string("text_dpi"))),
             builder.let(
-                "rs_o",
+                "dpi_input",
+                ui_call("input_range", use("dpi_row"), f64(50), f64(600), f64(1), f64(DEFAULTS["dpi"])),
+            ),
+            builder.let("output_row", ui_call("row", use("parent"), text_string("text_output"))),
+            builder.let("output_textbox", ui_call("input_text", use("output_row"))),
+            builder.let("model_select", ui_call("select_element", use("parent"), text_string("text_model"))),
+            *[ui_call("option", use("model_select"), text_string("text_" + model_variant)) for model_variant in MODELS],
+            builder.let(
+                "change_owner",
+                component.shared_value(builder, kit, "change", kit.m(use("changed"), "move", builder.tuple())),
+            ),
+            builder.let(
+                "raster_owner",
                 component.shared_new(
                     builder,
-                    k,
-                    "rs",
+                    kit,
+                    "raster",
                     [
                         # the component is an owner of the shared store
-                        ("st", S("st_share", v("st"))),
-                        ("sec", v("sec")),
-                        ("painting", k.call("painting_idle", builder.tuple())),
-                        ("seen", k.call("opt_i32_none")),
-                        ("model", constant(builder, k, "cmodel", DEFAULTS["model"])),
-                        ("texs", k.call("texs_new", builder.tuple())),
-                        ("paper", k.call("tex_opt_none", builder.tuple())),
-                        ("tilebuf", k.call("bytes_new", builder.tuple())),
-                        ("png", k.call("bytes_new", builder.tuple())),
-                        ("path", k.call("bytes_new", builder.tuple())),
-                        ("stops", k.m(v("stops"), "move", builder.tuple())),
-                        ("brush", k.m(v("brush"), "move", builder.tuple())),
-                        ("buf", k.call("bytes_new", builder.tuple())),
-                        ("status", k.m(v("status"), "move", builder.tuple())),
-                        ("dpi_in", k.m(v("dpi_in"), "move", builder.tuple())),
-                        ("out_in", k.m(v("out_in"), "move", builder.tuple())),
-                        ("model_sel", k.m(v("model_sel"), "move", builder.tuple())),
-                        ("ink_els", k.call("inels_new", builder.tuple())),
-                        ("brush_els", k.call("inels_new", builder.tuple())),
-                        ("ch_p", v("cp")),
-                        ("ch_v", v("cv")),
-                        ("ch_tx", v("ctx")),
-                        ("ch_ty", v("cty")),
-                        ("total", k.num(0, "t_usize")),
-                        ("done", k.num(0, "t_usize")),
-                        ("dpi", f(DEFAULTS["dpi"])),
-                        ("changed_at", f(0)),
+                        ("store", state_call("store_share", use("store"))),
+                        ("section", use("section")),
+                        ("painting", kit.call("painting_idle", builder.tuple())),
+                        ("seen", kit.call("option_i32_none")),
+                        ("model", constant(builder, kit, "color_model", DEFAULTS["model"])),
+                        ("textures", kit.call("textures_new", builder.tuple())),
+                        ("paper", kit.call("texture_option_none", builder.tuple())),
+                        ("tile_buffer", kit.call("bytes_new", builder.tuple())),
+                        ("png", kit.call("bytes_new", builder.tuple())),
+                        ("path", kit.call("bytes_new", builder.tuple())),
+                        ("stops", kit.m(use("stops"), "move", builder.tuple())),
+                        ("brush", kit.m(use("brush"), "move", builder.tuple())),
+                        ("buffer", kit.call("bytes_new", builder.tuple())),
+                        ("status", kit.m(use("status"), "move", builder.tuple())),
+                        ("dpi_input", kit.m(use("dpi_input"), "move", builder.tuple())),
+                        ("output_textbox", kit.m(use("output_textbox"), "move", builder.tuple())),
+                        ("model_select", kit.m(use("model_select"), "move", builder.tuple())),
+                        ("ink_elements", kit.call("input_elements_new", builder.tuple())),
+                        ("brush_elements", kit.call("input_elements_new", builder.tuple())),
+                        ("channel_pressure", use("channel_pressure")),
+                        ("channel_speed", use("channel_speed")),
+                        ("channel_tilt_x", use("channel_tilt_x")),
+                        ("channel_tilt_y", use("channel_tilt_y")),
+                        ("total", kit.num(0, "t_usize")),
+                        ("done", kit.num(0, "t_usize")),
+                        ("dpi", f64(DEFAULTS["dpi"])),
+                        ("changed_at", f64(0)),
                     ],
                 ),
             ),
@@ -772,234 +820,250 @@ def module(builder):
             # sets (the inks, the brush ranges) are widget vecs with dups of their elements in the state; then the
             # component record once (the state reached under its writer, which ends with the block)
             builder.let(
-                "ctl",
+                "controls",
                 component.made_under(
                     builder,
-                    k,
-                    "rs",
-                    v("rs_o"),
-                    "rs",
-                    "rsctl_t",
-                    ["dpi_l", "out_l", "model_l", "inks", "brush_ranges"],
-                    builder.let("dpi_l", U("listen_input", rs("dpi_in"), change_cb())),
-                    builder.let("out_l", U("listen_change", rs("out_in"), change_cb())),
-                    builder.let("model_l", U("listen_change", rs("model_sel"), change_cb())),
-                    builder.let("inks", k.call("inputws_new", builder.tuple())),
+                    kit,
+                    "raster",
+                    use("raster_owner"),
+                    "raster",
+                    "raster_controls_type",
+                    ["dpi_listener", "output_listener", "model_listener", "inks", "brush_ranges"],
+                    builder.let("dpi_listener", ui_call("listen_input", state_field("dpi_input"), change_callable())),
+                    builder.let(
+                        "output_listener", ui_call("listen_change", state_field("output_textbox"), change_callable())
+                    ),
+                    builder.let(
+                        "model_listener", ui_call("listen_change", state_field("model_select"), change_callable())
+                    ),
+                    builder.let("inks", kit.call("input_widgets_new", builder.tuple())),
                     *[
-                        stmt
+                        statement
                         for i in range(3)
-                        for stmt in control(
-                            v("inks"),
-                            rs("ink_els"),
-                            "ink_w",
-                            U("color", v("parent"), ts("t_ink%d" % i), change_cb()),
+                        for statement in control(
+                            use("inks"),
+                            state_field("ink_elements"),
+                            "ink_widget",
+                            ui_call("color", use("parent"), text_string("text_ink%d" % i), change_callable()),
                         )
                     ],
-                    builder.let("brush_ranges", k.call("inputws_new", builder.tuple())),
+                    builder.let("brush_ranges", kit.call("input_widgets_new", builder.tuple())),
                     *[
-                        stmt
-                        for (field, _, lo, hi, step), dflt in zip(
+                        statement
+                        for (field, _, minimum, maximum, step), default in zip(
                             BRUSH_CONTROLS,
                             [DEFAULTS["b"][field] for field, *_ in BRUSH_CONTROLS],
                         )
-                        for stmt in control(
-                            v("brush_ranges"),
-                            rs("brush_els"),
-                            "brush_w",
-                            U(
+                        for statement in control(
+                            use("brush_ranges"),
+                            state_field("brush_elements"),
+                            "brush_widget",
+                            ui_call(
                                 "range",
-                                v("parent"),
-                                ts("l_" + field),
-                                f(lo),
-                                f(hi),
-                                f(step),
-                                f(dflt),
-                                change_cb(),
+                                use("parent"),
+                                text_string("label_" + field),
+                                f64(minimum),
+                                f64(maximum),
+                                f64(step),
+                                f64(default),
+                                change_callable(),
                             ),
                         )
                     ],
-                    k.call("rs_defaults", v("rs")),
-                    k.call("rs_show", v("rs")),
+                    kit.call("raster_defaults", use("raster")),
+                    kit.call("raster_show", use("raster")),
                 ),
             ),
             builder.return_(
-                k.call(
-                    "rsc_make",
+                kit.call(
+                    "raster_component_make",
                     builder.record(
                         *[
-                            entry(c, builder.field(v("ctl"), c))
-                            for c in [
-                                "dpi_l",
-                                "out_l",
-                                "model_l",
+                            entry(part, builder.field(use("controls"), part))
+                            for part in [
+                                "dpi_listener",
+                                "output_listener",
+                                "model_listener",
                                 "inks",
                                 "brush_ranges",
                             ]
                         ],
-                        entry("state", k.m(v("rs_o"), "move", builder.tuple())),
-                        entry("chg", k.m(v("chg_o"), "move", builder.tuple())),
+                        entry("state", kit.m(use("raster_owner"), "move", builder.tuple())),
+                        entry("change", kit.m(use("change_owner"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
 
-    # The samples of a stroke as the brush's dabs: the channels in the slots the editor gave (`rs.ch_*`; none: a
-    # default), the geometry as it is.
-    def chan(slot, j, default):
+    # The samples of a stroke as the brush's dabs: the channels in the slots the editor gave (`raster.channel_*`; none:
+    # a default), the geometry as it is.
+    def sample_channel(slot, j, default):
         return builder.match_of(
             slot,
-            "__s",
+            "__slot",
             None,
             entry(
-                "some", builder.module_builder.as_(sample_channel_at(k, builder, v("smp"), j, v("__s")), k.lo("t_f64"))
+                "some",
+                builder.module_builder.as_(
+                    sample_channel_at(kit, builder, use("stroke_samples"), j, use("__slot")), kit.lo("t_f64")
+                ),
             ),
-            entry("none", f(default)),
+            entry("none", f64(default)),
         )
 
-    def smpf(j, name):
-        return builder.field(k.m(v("smp"), "at", j), name)
+    def sample_field(j, name):
+        return builder.field(kit.m(use("stroke_samples"), "at", j), name)
 
-    k.dep(
-        x,
-        "rs_dabs",
-        ["rs", "smp", "dabs"],
-        ["rs_ref", "samples_ref", "dabs_mut"],
+    kit.dep(
+        statements,
+        "raster_dabs",
+        ["raster", "stroke_samples", "dabs"],
+        ["raster_ref", "samples_ref", "dabs_mut"],
         "t_void",
-        k.for_(
+        kit.for_(
             "j",
-            k.num(0, "t_usize"),
-            builder.field(v("smp"), "len"),
+            kit.num(0, "t_usize"),
+            builder.field(use("stroke_samples"), "len"),
             "samples",
-            k.m(
-                v("dabs"),
+            kit.m(
+                use("dabs"),
                 "push",
                 builder.module_builder.as_(
                     builder.record(
-                        entry("x", smpf(v("j"), "x")),
-                        entry("y", smpf(v("j"), "y")),
-                        entry("dx", smpf(v("j"), "tx")),
-                        entry("dy", smpf(v("j"), "ty")),
-                        entry("pressure", chan(rs("ch_p"), v("j"), 1.0)),
-                        entry("speed", chan(rs("ch_v"), v("j"), 0.0)),
-                        entry("tilt_x", chan(rs("ch_tx"), v("j"), 0.0)),
-                        entry("tilt_y", chan(rs("ch_ty"), v("j"), 0.0)),
-                        entry("t", smpf(v("j"), "t")),
+                        entry("x", sample_field(use("j"), "x")),
+                        entry("y", sample_field(use("j"), "y")),
+                        entry("direction_x", sample_field(use("j"), "tangent_x")),
+                        entry("direction_y", sample_field(use("j"), "tangent_y")),
+                        entry("pressure", sample_channel(state_field("channel_pressure"), use("j"), 1.0)),
+                        entry("speed", sample_channel(state_field("channel_speed"), use("j"), 0.0)),
+                        entry("tilt_x", sample_channel(state_field("channel_tilt_x"), use("j"), 0.0)),
+                        entry("tilt_y", sample_channel(state_field("channel_tilt_y"), use("j"), 0.0)),
+                        entry("time", sample_field(use("j"), "t")),
                     ),
-                    k.lo("dab_t"),
+                    kit.lo("dab_type"),
                 ),
             ),
         ),
     )
 
     def waiting():
-        return builder.sequence(set_phase("waiting"), k.set(rs("changed_at"), U("now")), status("s_waiting"))
+        return builder.sequence(
+            set_phase("waiting"), kit.set(state_field("changed_at"), ui_call("now")), status("status_waiting")
+        )
 
-    k.dep(
-        x,
-        "rs_sync",
-        ["rs"],
-        ["rs_mut"],
+    kit.dep(
+        statements,
+        "raster_sync",
+        ["raster"],
+        ["raster_mut"],
         "t_void",
         builder.sequence(
-            k.if_(k.eq(S("st_changed_count", rs("st"), rs("sec")), builder.number(0)), k.ret()),
-            S("st_changed_clear", rs("st"), rs("sec")),
-            k.call("rs_defaults", v("rs")),
+            kit.if_(
+                kit.eq(
+                    state_call("store_changed_count", state_field("store"), state_field("section")), builder.number(0)
+                ),
+                kit.ret(),
+            ),
+            state_call("store_changed_clear", state_field("store"), state_field("section")),
+            kit.call("raster_defaults", use("raster")),
             builder.match_of(
-                S("st_get", rs("st"), rs("sec"), k.i32(0)),
+                state_call("store_get", state_field("store"), state_field("section"), kit.i32(0)),
                 "text",
                 None,
                 entry(
                     "some",
                     builder.sequence(
-                        builder.let("p", J("jp_new", v("text"))),
-                        builder.let("path", k.mut(rs("path"), "bytes")),
+                        builder.let("parser", json_call("json_parser_new", use("text"))),
+                        builder.let("path", kit.mut(state_field("path"), "bytes")),
                         *read_object(
-                            k,
+                            kit,
                             builder,
-                            J,
-                            v("p"),
+                            json_call,
+                            use("parser"),
                             [
                                 (
-                                    ts("k_dpi"),
+                                    text_string("key_dpi"),
                                     [
                                         expect(
-                                            k,
+                                            kit,
                                             builder,
-                                            v("p"),
+                                            use("parser"),
                                             "number",
-                                            k.set(rs("dpi"), J("jr_num", v("ev"))),
+                                            kit.set(state_field("dpi"), json_call("json_read_f64", use("event"))),
                                         )
                                     ],
                                 ),
                                 (
-                                    ts("k_model"),
+                                    text_string("key_model"),
                                     [
                                         expect(
-                                            k,
+                                            kit,
                                             builder,
-                                            v("p"),
+                                            use("parser"),
                                             "string",
-                                            model_of_name(v("ev")),
+                                            model_of_name(use("event")),
                                         )
                                     ],
                                 ),
                                 # the inks: the first three stops, each an array of three numbers
                                 (
-                                    ts("k_c"),
+                                    text_string("key_inks"),
                                     [
-                                        builder.let("i", k.num(0, "t_usize")),
-                                        *[builder.let("c%d" % c, f(0)) for c in range(3)],
+                                        builder.let("i", kit.num(0, "t_usize")),
+                                        *[builder.let("channel_%d" % part, f64(0)) for part in range(3)],
                                         *read_array(
-                                            k,
+                                            kit,
                                             builder,
-                                            v("p"),
+                                            use("parser"),
                                             "inks",
                                             "array_begin",
                                             *[
                                                 expect(
-                                                    k,
+                                                    kit,
                                                     builder,
-                                                    v("p"),
+                                                    use("parser"),
                                                     "number",
-                                                    setv("c%d" % c, J("jr_num", v("ev"))),
+                                                    assign(
+                                                        "channel_%d" % part, json_call("json_read_f64", use("event"))
+                                                    ),
                                                 )
-                                                for c in range(3)
+                                                for part in range(3)
                                             ],
-                                            expect(k, builder, v("p"), "array_end"),
-                                            k.if_(
-                                                k.lt(v("i"), builder.number(3)),
-                                                k.set(
-                                                    stop(v("i")),
-                                                    ink_rgb(v("c0"), v("c1"), v("c2")),
+                                            expect(kit, builder, use("parser"), "array_end"),
+                                            kit.if_(
+                                                kit.lt(use("i"), builder.number(3)),
+                                                kit.set(
+                                                    stop(use("i")),
+                                                    ink_rgb(use("channel_0"), use("channel_1"), use("channel_2")),
                                                 ),
                                             ),
-                                            setv("i", k.add(v("i"), builder.number(1))),
+                                            assign("i", kit.add(use("i"), builder.number(1))),
                                         ),
                                     ],
                                 ),
                                 # the brush's fields, by name
                                 (
-                                    ts("k_b"),
+                                    text_string("key_brush"),
                                     read_object(
-                                        k,
+                                        kit,
                                         builder,
-                                        J,
-                                        v("p"),
+                                        json_call,
+                                        use("parser"),
                                         [
                                             (
-                                                ts("k_b_" + field),
+                                                text_string("key_brush_" + field),
                                                 [
                                                     expect(
-                                                        k,
+                                                        kit,
                                                         builder,
-                                                        v("p"),
+                                                        use("parser"),
                                                         "number",
-                                                        k.set(
-                                                            bfield(field),
-                                                            brush_from_num(
+                                                        kit.set(
+                                                            brush_field(field),
+                                                            brush_from_number(
                                                                 field,
-                                                                J("jr_num", v("ev")),
+                                                                json_call("json_read_f64", use("event")),
                                                             ),
                                                         ),
                                                     )
@@ -1010,15 +1074,15 @@ def module(builder):
                                     ),
                                 ),
                                 (
-                                    ts("k_out"),
+                                    text_string("key_output"),
                                     [
                                         expect(
-                                            k,
+                                            kit,
                                             builder,
-                                            v("p"),
+                                            use("parser"),
                                             "string",
-                                            k.m(v("path"), "clear", builder.tuple()),
-                                            k.m(v("path"), "extend", v("ev")),
+                                            kit.m(use("path"), "clear", builder.tuple()),
+                                            kit.m(use("path"), "extend", use("event")),
                                         )
                                     ],
                                 ),
@@ -1028,70 +1092,74 @@ def module(builder):
                 ),
                 entry("none", builder.sequence()),
             ),
-            k.call("rs_show", v("rs")),
+            kit.call("raster_show", use("raster")),
             waiting(),
         ),
     )
 
-    def segs_col(name, s):
+    def segment_column(name, segment_index):
         """The control point coordinate `name` of segment `s`."""
-        return builder.field(k.m(v("segs"), "at", s), name)
+        return builder.field(kit.m(use("segments"), "at", segment_index), name)
 
     # Starts painting: the image over the strokes and the brush's reach, the strokes sampled a dab apart.
-    k.dep(
-        x,
-        "rs_start",
-        ["rs", "ed"],
-        ["rs_mut", "ed_sref"],
+    kit.dep(
+        statements,
+        "raster_start",
+        ["raster", "spline_editor"],
+        ["raster_mut", "spline_editor_shared_ref"],
         "t_void",
         builder.sequence(
-            k.if_(
-                k.eq(ED("ed_count", v("ed")), builder.number(0)),
+            kit.if_(
+                kit.eq(edit_call("spline_editor_count", use("spline_editor")), builder.number(0)),
                 set_phase("idle"),
-                status("s_empty"),
-                k.ret(),
+                status("status_empty"),
+                kit.ret(),
             ),
-            builder.let("x0", f(1e300)),
-            builder.let("y0", f(1e300)),
-            builder.let("x1", f(-1e300)),
-            builder.let("y1", f(-1e300)),
-            k.for_(
+            builder.let("x0", f64(1e300)),
+            builder.let("y0", f64(1e300)),
+            builder.let("x1", f64(-1e300)),
+            builder.let("y1", f64(-1e300)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                ED("ed_count", v("ed")),
+                kit.num(0, "t_usize"),
+                edit_call("spline_editor_count", use("spline_editor")),
                 "strokes",
-                with_eff(
-                    v("i"),
-                    builder.let("segs", k.ref(builder.field(v("eff"), "segs"), "segs")),
-                    k.for_(
-                        "s",
-                        k.num(0, "t_usize"),
-                        builder.field(v("segs"), "len"),
-                        "segs",
+                with_effective_spline(
+                    use("i"),
+                    builder.let("segments", kit.ref(builder.field(use("effective_spline"), "segments"), "segments")),
+                    kit.for_(
+                        "segment_index",
+                        kit.num(0, "t_usize"),
+                        builder.field(use("segments"), "len"),
+                        "segments",
                         *[
-                            stmt
-                            for q in range(4)
-                            for stmt in [
-                                setv(
+                            statement
+                            for point in range(4)
+                            for statement in [
+                                assign(
                                     "x0",
-                                    k.fmin(v("x0"), segs_col(CTRL_COLUMNS[2 * q], v("s"))),
-                                ),
-                                setv(
-                                    "x1",
-                                    k.fmax(v("x1"), segs_col(CTRL_COLUMNS[2 * q], v("s"))),
-                                ),
-                                setv(
-                                    "y0",
-                                    k.fmin(
-                                        v("y0"),
-                                        segs_col(CTRL_COLUMNS[2 * q + 1], v("s")),
+                                    kit.fmin(
+                                        use("x0"), segment_column(CONTROL_COLUMNS[2 * point], use("segment_index"))
                                     ),
                                 ),
-                                setv(
+                                assign(
+                                    "x1",
+                                    kit.fmax(
+                                        use("x1"), segment_column(CONTROL_COLUMNS[2 * point], use("segment_index"))
+                                    ),
+                                ),
+                                assign(
+                                    "y0",
+                                    kit.fmin(
+                                        use("y0"),
+                                        segment_column(CONTROL_COLUMNS[2 * point + 1], use("segment_index")),
+                                    ),
+                                ),
+                                assign(
                                     "y1",
-                                    k.fmax(
-                                        v("y1"),
-                                        segs_col(CTRL_COLUMNS[2 * q + 1], v("s")),
+                                    kit.fmax(
+                                        use("y1"),
+                                        segment_column(CONTROL_COLUMNS[2 * point + 1], use("segment_index")),
                                     ),
                                 ),
                             ]
@@ -1099,74 +1167,92 @@ def module(builder):
                     ),
                 ),
             ),
-            k.if_(
-                k.gt(v("x0"), v("x1")),
+            kit.if_(
+                kit.gt(use("x0"), use("x1")),
                 set_phase("idle"),
-                status("s_empty"),
-                k.ret(),
+                status("status_empty"),
+                kit.ret(),
             ),
-            builder.let("pad", B("br_reach", rs("brush"))),
-            setv("x0", k.sub(v("x0"), v("pad"))),
-            setv("y0", k.sub(v("y0"), v("pad"))),
-            setv("x1", k.add(v("x1"), v("pad"))),
-            setv("y1", k.add(v("y1"), v("pad"))),
-            builder.let("mmpp", k.div(builder.number(25.4), k.fmax(rs("dpi"), builder.number(1)))),
-            builder.let("w", k.trunc(k.ceil(k.div(k.sub(v("x1"), v("x0")), v("mmpp"))))),
-            builder.let("h", k.trunc(k.ceil(k.div(k.sub(v("y1"), v("y0")), v("mmpp"))))),
-            k.if_(
-                k.gt(
-                    k.mul(
-                        k.div(k.add(v("w"), builder.number(TILE - 1)), builder.number(TILE)),
-                        k.div(k.add(v("h"), builder.number(TILE - 1)), builder.number(TILE)),
+            builder.let("padding", brush_call("brush_reach", state_field("brush"))),
+            assign("x0", kit.sub(use("x0"), use("padding"))),
+            assign("y0", kit.sub(use("y0"), use("padding"))),
+            assign("x1", kit.add(use("x1"), use("padding"))),
+            assign("y1", kit.add(use("y1"), use("padding"))),
+            builder.let(
+                "millimeters_per_pixel", kit.div(builder.number(25.4), kit.fmax(state_field("dpi"), builder.number(1)))
+            ),
+            builder.let(
+                "width", kit.trunc(kit.ceil(kit.div(kit.sub(use("x1"), use("x0")), use("millimeters_per_pixel"))))
+            ),
+            builder.let(
+                "height", kit.trunc(kit.ceil(kit.div(kit.sub(use("y1"), use("y0")), use("millimeters_per_pixel"))))
+            ),
+            kit.if_(
+                kit.gt(
+                    kit.mul(
+                        kit.div(kit.add(use("width"), builder.number(TILE - 1)), builder.number(TILE)),
+                        kit.div(kit.add(use("height"), builder.number(TILE - 1)), builder.number(TILE)),
                     ),
                     builder.number(MAX_TILES),
                 ),
                 set_phase("idle"),
-                status("s_large"),
-                k.ret(),
+                status("status_large"),
+                kit.ret(),
             ),
             # the new image and the new job, the strokes sampled into the job, then the active painting over them (the
             # old painting drops with its strokes)
-            builder.let("img", T("rt_new", v("w"), v("h"), v("x0"), v("y0"), v("mmpp"))),
             builder.let(
-                "job",
-                B("br_new", CO("rc_model", rs("model")), rs("brush"), rs("stops")),
-            ),
-            builder.let("spacing", B("br_spacing", rs("brush"), v("mmpp"))),
-            k.set(rs("total"), builder.number(0)),
-            k.set(rs("done"), builder.number(0)),
-            k.for_(
-                "i",
-                k.num(0, "t_usize"),
-                ED("ed_count", v("ed")),
-                "sample",
-                with_eff(
-                    v("i"),
-                    builder.let("smp", SP("samples_new")),
-                    SP(
-                        "sp_sample",
-                        builder.field(v("eff"), "sp"),
-                        builder.field(v("eff"), "segs"),
-                        v("spacing"),
-                        v("smp"),
-                    ),
-                    k.set(rs("total"), k.add(rs("total"), builder.field(v("smp"), "len"))),
-                    builder.let("dabs", B("dabs_new", builder.tuple())),
-                    k.call("rs_dabs", v("rs"), v("smp"), v("dabs")),
-                    B("br_stroke", v("job"), k.m(v("dabs"), "move", builder.tuple())),
+                "image",
+                tiles_call(
+                    "image_new", use("width"), use("height"), use("x0"), use("y0"), use("millimeters_per_pixel")
                 ),
             ),
-            B("br_start", v("job")),
-            k.set(
-                rs("painting"),
-                k.call(
+            builder.let(
+                "job",
+                brush_call(
+                    "brush_new",
+                    color_call("color_new", state_field("model")),
+                    state_field("brush"),
+                    state_field("stops"),
+                ),
+            ),
+            builder.let("spacing", brush_call("brush_spacing", state_field("brush"), use("millimeters_per_pixel"))),
+            kit.set(state_field("total"), builder.number(0)),
+            kit.set(state_field("done"), builder.number(0)),
+            kit.for_(
+                "i",
+                kit.num(0, "t_usize"),
+                edit_call("spline_editor_count", use("spline_editor")),
+                "sample",
+                with_effective_spline(
+                    use("i"),
+                    builder.let("stroke_samples", spline_call("samples_new")),
+                    spline_call(
+                        "spline_sample",
+                        builder.field(use("effective_spline"), "spline"),
+                        builder.field(use("effective_spline"), "segments"),
+                        use("spacing"),
+                        use("stroke_samples"),
+                    ),
+                    kit.set(
+                        state_field("total"), kit.add(state_field("total"), builder.field(use("stroke_samples"), "len"))
+                    ),
+                    builder.let("dabs", brush_call("dabs_new", builder.tuple())),
+                    kit.call("raster_dabs", use("raster"), use("stroke_samples"), use("dabs")),
+                    brush_call("brush_stroke", use("job"), kit.m(use("dabs"), "move", builder.tuple())),
+                ),
+            ),
+            brush_call("brush_start", use("job")),
+            kit.set(
+                state_field("painting"),
+                kit.call(
                     "painting_active",
-                    k.call(
+                    kit.call(
                         "paint_make",
                         builder.record(
-                            entry("img", k.m(v("img"), "move", builder.tuple())),
-                            entry("job", k.m(v("job"), "move", builder.tuple())),
-                            entry("done", k.b(False)),
+                            entry("image", kit.m(use("image"), "move", builder.tuple())),
+                            entry("job", kit.m(use("job"), "move", builder.tuple())),
+                            entry("done", kit.b(False)),
                         ),
                     ),
                 ),
@@ -1174,49 +1260,59 @@ def module(builder):
         ),
     )
     # The paper texture: one opaque white pixel.
-    k.dep(
-        x,
-        "tex_new_paper",
-        ["cv", "buf"],
-        ["cv_sref", "bytes_mut"],
-        "tex_t",
+    kit.dep(
+        statements,
+        "texture_new_paper",
+        ["canvas_state", "buffer"],
+        ["canvas_shared_ref", "bytes_mut"],
+        "texture_type",
         builder.sequence(
-            k.m(v("buf"), "clear", builder.tuple()),
-            *[k.m(v("buf"), "push", builder.module_builder.as_(builder.number(255), k.lo("t_u8"))) for _ in range(4)],
-            builder.let("tex", C("cv_tex_new", v("cv"))),
-            C("cv_tex_set", v("cv"), v("tex"), builder.number(1), builder.number(1), v("buf")),
-            builder.return_(k.m(v("tex"), "move", builder.tuple())),
+            kit.m(use("buffer"), "clear", builder.tuple()),
+            *[
+                kit.m(use("buffer"), "push", builder.module_builder.as_(builder.number(255), kit.lo("t_u8")))
+                for _ in range(4)
+            ],
+            builder.let("texture", canvas_call("canvas_texture_new", use("canvas_state"))),
+            canvas_call(
+                "canvas_texture_set",
+                use("canvas_state"),
+                use("texture"),
+                builder.number(1),
+                builder.number(1),
+                use("buffer"),
+            ),
+            builder.return_(kit.m(use("texture"), "move", builder.tuple())),
         ),
     )
     # The painted tiles to their textures (each dirty tile's painted rectangle only; a tile not yet uploaded, or
     # painted all over, whole), until `deadline` (editor-ui's `now`): whether every tile is uploaded.
-    k.dep(
-        x,
-        "rs_upload",
-        ["rs", "cv", "deadline"],
-        ["rs_mut", "cv_sref", "t_f64"],
+    kit.dep(
+        statements,
+        "raster_upload",
+        ["raster", "canvas_state", "deadline"],
+        ["raster_mut", "canvas_shared_ref", "t_f64"],
         "t_bool",
         builder.match_of(
-            rs("painting"),
-            "pa",
+            state_field("painting"),
+            "active_painting",
             None,
-            entry("idle", k.ret(k.b(True))),
-            entry("waiting", k.ret(k.b(True))),
+            entry("idle", kit.ret(kit.b(True))),
+            entry("waiting", kit.ret(kit.b(True))),
             entry(
                 "active",
                 builder.sequence(
-                    builder.let("img", k.mut(builder.field(v("pa"), "img"), "img")),
-                    builder.let("n", T("rt_tiles", v("img"))),
-                    builder.let("texs", k.mut(rs("texs"), "texs")),
-                    k.loop(
-                        "texs",
-                        k.if_(k.ge(builder.field(v("texs"), "len"), v("n")), k.brk("texs")),
-                        k.m(v("texs"), "push", C("cv_tex_new", v("cv"))),
+                    builder.let("image", kit.mut(builder.field(use("active_painting"), "image"), "image")),
+                    builder.let("tile_count", tiles_call("image_tile_count", use("image"))),
+                    builder.let("textures", kit.mut(state_field("textures"), "textures")),
+                    kit.loop(
+                        "textures",
+                        kit.if_(kit.ge(builder.field(use("textures"), "len"), use("tile_count")), kit.brk("textures")),
+                        kit.m(use("textures"), "push", canvas_call("canvas_texture_new", use("canvas_state"))),
                     ),
-                    builder.let("tilebuf", k.mut(rs("tilebuf"), "bytes")),
+                    builder.let("tile_buffer", kit.mut(state_field("tile_buffer"), "bytes")),
                     # the paper: one white pixel, stretched over the absent tiles
                     builder.match_of(
-                        rs("paper"),
+                        state_field("paper"),
                         "_",
                         None,
                         entry("some", builder.sequence()),
@@ -1225,100 +1321,115 @@ def module(builder):
                             builder.sequence(
                                 builder.let(
                                     "white",
-                                    k.call("tex_new_paper", v("cv"), v("tilebuf")),
+                                    kit.call("texture_new_paper", use("canvas_state"), use("tile_buffer")),
                                 ),
-                                k.set(
-                                    rs("paper"),
-                                    k.call("tex_opt_some", k.m(v("white"), "move", builder.tuple())),
+                                kit.set(
+                                    state_field("paper"),
+                                    kit.call("texture_option_some", kit.m(use("white"), "move", builder.tuple())),
                                 ),
                             ),
                         ),
                     ),
-                    builder.let("color", CO("rc_model", rs("model"))),
-                    k.for_(
+                    builder.let("color", color_call("color_new", state_field("model"))),
+                    kit.for_(
                         "i",
-                        k.num(0, "t_usize"),
-                        v("n"),
+                        kit.num(0, "t_usize"),
+                        use("tile_count"),
                         "tiles",
-                        k.if_(k.not_(T("rt_dirty", v("img"), v("i"))), k.cont("tiles")),
-                        k.if_(k.ge(U("now"), v("deadline")), k.ret(k.b(False))),
-                        builder.let("tw", T("rt_tile_w", v("img"), v("i"))),
-                        builder.let("th", T("rt_tile_h", v("img"), v("i"))),
+                        kit.if_(kit.not_(tiles_call("image_tile_dirty", use("image"), use("i"))), kit.cont("tiles")),
+                        kit.if_(kit.ge(ui_call("now"), use("deadline")), kit.ret(kit.b(False))),
+                        builder.let("tile_width", tiles_call("image_tile_width", use("image"), use("i"))),
+                        builder.let("tile_height", tiles_call("image_tile_height", use("image"), use("i"))),
                         builder.let(
-                            "r",
-                            T(
-                                "rt_tile_rgba",
-                                v("img"),
-                                v("i"),
-                                v("color"),
-                                v("tilebuf"),
+                            "dirty_rectangle",
+                            tiles_call(
+                                "image_tile_rgba",
+                                use("image"),
+                                use("i"),
+                                use("color"),
+                                use("tile_buffer"),
                             ),
                         ),
-                        T("rt_clean", v("img"), v("i")),
+                        tiles_call("image_tile_clean", use("image"), use("i")),
                         builder.let(
-                            "rw",
-                            k.add(k.sub(builder.field(v("r"), "x1"), builder.field(v("r"), "x0")), builder.number(1)),
-                        ),
-                        builder.let(
-                            "rh",
-                            k.add(k.sub(builder.field(v("r"), "y1"), builder.field(v("r"), "y0")), builder.number(1)),
-                        ),
-                        k.if_else(
-                            k.and_(k.eq(v("rw"), v("tw")), k.eq(v("rh"), v("th"))),
-                            C(
-                                "cv_tex_set",
-                                v("cv"),
-                                k.m(v("texs"), "at", v("i")),
-                                v("tw"),
-                                v("th"),
-                                v("tilebuf"),
+                            "rectangle_width",
+                            kit.add(
+                                kit.sub(
+                                    builder.field(use("dirty_rectangle"), "x1"),
+                                    builder.field(use("dirty_rectangle"), "x0"),
+                                ),
+                                builder.number(1),
                             ),
-                            C(
-                                "cv_tex_sub",
-                                v("cv"),
-                                k.m(v("texs"), "at", v("i")),
-                                builder.field(v("r"), "x0"),
-                                builder.field(v("r"), "y0"),
-                                v("rw"),
-                                v("rh"),
-                                v("tilebuf"),
+                        ),
+                        builder.let(
+                            "rectangle_height",
+                            kit.add(
+                                kit.sub(
+                                    builder.field(use("dirty_rectangle"), "y1"),
+                                    builder.field(use("dirty_rectangle"), "y0"),
+                                ),
+                                builder.number(1),
+                            ),
+                        ),
+                        kit.if_else(
+                            kit.and_(
+                                kit.eq(use("rectangle_width"), use("tile_width")),
+                                kit.eq(use("rectangle_height"), use("tile_height")),
+                            ),
+                            canvas_call(
+                                "canvas_texture_set",
+                                use("canvas_state"),
+                                kit.m(use("textures"), "at", use("i")),
+                                use("tile_width"),
+                                use("tile_height"),
+                                use("tile_buffer"),
+                            ),
+                            canvas_call(
+                                "canvas_texture_sub_image",
+                                use("canvas_state"),
+                                kit.m(use("textures"), "at", use("i")),
+                                builder.field(use("dirty_rectangle"), "x0"),
+                                builder.field(use("dirty_rectangle"), "y0"),
+                                use("rectangle_width"),
+                                use("rectangle_height"),
+                                use("tile_buffer"),
                             ),
                         ),
                     ),
-                    k.ret(k.b(True)),
+                    kit.ret(kit.b(True)),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "rs_frame",
-        ["rs", "ed", "cv"],
-        ["rs_mut", "ed_sref", "cv_sref"],
+    kit.dep(
+        statements,
+        "raster_frame",
+        ["raster", "spline_editor", "canvas_state"],
+        ["raster_mut", "spline_editor_shared_ref", "canvas_shared_ref"],
         "t_bool",
         builder.sequence(
-            builder.let("now", U("now")),
-            builder.let("ver", ED("ed_version", v("ed"))),
-            k.if_(
+            builder.let("now", ui_call("now")),
+            builder.let("version", edit_call("spline_editor_version", use("spline_editor"))),
+            kit.if_(
                 builder.match_of(
-                    rs("seen"),
+                    state_field("seen"),
                     "seen",
                     None,
-                    entry("some", k.ne(v("ver"), v("seen"))),
-                    entry("none", k.b(True)),
+                    entry("some", kit.ne(use("version"), use("seen"))),
+                    entry("none", kit.b(True)),
                 ),
-                k.set(rs("seen"), k.call("opt_i32_some", v("ver"))),
+                kit.set(state_field("seen"), kit.call("option_i32_some", use("version"))),
                 waiting(),
             ),
             builder.match_of(
-                rs("painting"),
-                "pa",
+                state_field("painting"),
+                "active_painting",
                 None,
                 entry(
                     "waiting",
-                    k.if_(
-                        k.ge(k.sub(v("now"), rs("changed_at")), builder.number(DEBOUNCE_MS)),
-                        k.call("rs_start", v("rs"), v("ed")),
+                    kit.if_(
+                        kit.ge(kit.sub(use("now"), state_field("changed_at")), builder.number(DEBOUNCE_MILLISECONDS)),
+                        kit.call("raster_start", use("raster"), use("spline_editor")),
                     ),
                 ),
                 entry("idle", builder.sequence()),
@@ -1326,180 +1437,208 @@ def module(builder):
             ),
             # the debounce and the painting go on over frames: ask for the next; a done painting has nothing to do
             builder.match_of(
-                rs("painting"),
-                "pa",
+                state_field("painting"),
+                "active_painting",
                 None,
-                entry("idle", k.ret(k.b(False))),
-                entry("waiting", builder.sequence(U("invalidate"), k.ret(k.b(False)))),
-                entry("active", k.if_(builder.field(v("pa"), "done"), k.ret(k.b(False)))),
+                entry("idle", kit.ret(kit.b(False))),
+                entry("waiting", builder.sequence(ui_call("invalidate"), kit.ret(kit.b(False)))),
+                entry("active", kit.if_(builder.field(use("active_painting"), "done"), kit.ret(kit.b(False)))),
             ),
-            U("invalidate"),
-            builder.let("finished", k.b(False)),
+            ui_call("invalidate"),
+            builder.let("finished", kit.b(False)),
             with_active(
-                builder.let("img", k.mut(builder.field(v("pa"), "img"), "img")),
-                builder.let("job", k.mut(builder.field(v("pa"), "job"), "job")),
+                builder.let("image", kit.mut(builder.field(use("active_painting"), "image"), "image")),
+                builder.let("job", kit.mut(builder.field(use("active_painting"), "job"), "job")),
                 builder.sequence(
-                    k.loop(
+                    kit.loop(
                         "slice",
-                        builder.let("did", B("br_step", v("job"), v("img"), builder.number(SLICE_DABS))),
-                        k.set(rs("done"), k.add(rs("done"), v("did"))),
-                        k.if_(
-                            k.lt(v("did"), builder.number(SLICE_DABS)),
-                            setv("finished", k.b(True)),
-                            k.brk("slice"),
+                        builder.let(
+                            "painted", brush_call("brush_step", use("job"), use("image"), builder.number(SLICE_DABS))
                         ),
-                        k.if_(
-                            k.ge(k.sub(U("now"), v("now")), builder.number(SLICE_MS)),
-                            k.brk("slice"),
+                        kit.set(state_field("done"), kit.add(state_field("done"), use("painted"))),
+                        kit.if_(
+                            kit.lt(use("painted"), builder.number(SLICE_DABS)),
+                            assign("finished", kit.b(True)),
+                            kit.brk("slice"),
+                        ),
+                        kit.if_(
+                            kit.ge(kit.sub(ui_call("now"), use("now")), builder.number(SLICE_MILLISECONDS)),
+                            kit.brk("slice"),
                         ),
                     ),
                 ),
             ),
             # the uploads share the frame's budget; what is left stays dirty for the next frame
-            k.if_(
-                k.not_(k.call("rs_upload", v("rs"), v("cv"), k.add(v("now"), builder.number(SLICE_MS)))),
-                U("invalidate"),
+            kit.if_(
+                kit.not_(
+                    kit.call(
+                        "raster_upload",
+                        use("raster"),
+                        use("canvas_state"),
+                        kit.add(use("now"), builder.number(SLICE_MILLISECONDS)),
+                    )
+                ),
+                ui_call("invalidate"),
             ),
-            builder.let("png", k.mut(rs("png"), "bytes")),
-            k.if_(
-                k.not_(v("finished")),
-                # the percentage's digits (text-llvm.atz; `status` builds its text in the state's `buf`): the dab
+            builder.let("png", kit.mut(state_field("png"), "bytes")),
+            kit.if_(
+                kit.not_(use("finished")),
+                # the percentage's digits (text-llvm.atz; `status` builds its text in the state's `buffer`): the dab
                 # counts are `usize`s, the percentage below 100 a number for the text (`wrap` to i32: it fits)
-                builder.let("pb", k.call("bytes_new", builder.tuple())),
+                builder.let("percent_buffer", kit.call("bytes_new", builder.tuple())),
                 builder.let(
-                    "pct_n",
-                    k.if_else(
-                        k.gt(rs("total"), builder.number(0)),
-                        k.div(k.mul(rs("done"), builder.number(100)), rs("total")),
-                        k.num(0, "t_usize"),
+                    "percent_value",
+                    kit.if_else(
+                        kit.gt(state_field("total"), builder.number(0)),
+                        kit.div(kit.mul(state_field("done"), builder.number(100)), state_field("total")),
+                        kit.num(0, "t_usize"),
                     ),
                 ),
-                builder.let("pct", TX("int_text", k.mut(v("pb"), "bytes"), k.wrap(v("pct_n"), "t_i32"))),
-                status("s_painting", ("str", v("pct")), "s_percent"),
-                k.ret(k.b(False)),
+                builder.let(
+                    "percent_text",
+                    text_call(
+                        "int_text", kit.mut(use("percent_buffer"), "bytes"), kit.wrap(use("percent_value"), "t_i32")
+                    ),
+                ),
+                status("status_painting", ("str", use("percent_text")), "status_percent"),
+                kit.ret(kit.b(False)),
             ),
             # done: the PNG
-            k.m(v("png"), "clear", builder.tuple()),
+            kit.m(use("png"), "clear", builder.tuple()),
             with_active(
-                builder.let("img", k.ref(builder.field(v("pa"), "img"), "img")),
-                builder.let("color", CO("rc_model", rs("model"))),
+                builder.let("image", kit.ref(builder.field(use("active_painting"), "image"), "image")),
+                builder.let("color", color_call("color_new", state_field("model"))),
                 builder.let(
-                    "pw",
-                    P(
+                    "png_writer",
+                    png_call(
                         "png_begin",
-                        v("png"),
-                        builder.field(v("img"), "w"),
-                        builder.field(v("img"), "h"),
-                        rs("dpi"),
+                        use("png"),
+                        builder.field(use("image"), "width"),
+                        builder.field(use("image"), "height"),
+                        state_field("dpi"),
                     ),
                 ),
-                builder.let("rowbuf", k.call("bytes_new", builder.tuple())),
-                k.for_(
+                builder.let("row_buffer", kit.call("bytes_new", builder.tuple())),
+                kit.for_(
                     "y",
                     0,
-                    builder.field(v("img"), "h"),
+                    builder.field(use("image"), "height"),
                     "rows",
-                    T("rt_rgb8_row", v("img"), v("color"), v("y"), v("rowbuf")),
-                    P("png_row", v("pw"), v("png"), k.bytes_str(v("rowbuf"))),
+                    tiles_call("image_rgb8_row", use("image"), use("color"), use("y"), use("row_buffer")),
+                    png_call("png_row", use("png_writer"), use("png"), kit.bytes_str(use("row_buffer"))),
                 ),
-                P("png_end", k.m(v("pw"), "move", builder.tuple()), v("png")),
-                k.set(builder.field(v("pa"), "done"), k.b(True)),
+                png_call("png_end", kit.m(use("png_writer"), "move", builder.tuple()), use("png")),
+                kit.set(builder.field(use("active_painting"), "done"), kit.b(True)),
             ),
-            status("s_ready"),
-            builder.return_(k.b(True)),
+            status("status_ready"),
+            builder.return_(kit.b(True)),
         ),
     )
     # the PNG and its path leave as owned copies (a view would outlive the state's guard)
-    for name, field in [("rs_png", "png"), ("rs_path", "path")]:
-        k.dep(
-            x,
+    for name, field in [("raster_png", "png"), ("raster_path", "path")]:
+        kit.dep(
+            statements,
             name,
-            ["rs"],
-            ["rs_ref"],
-            "bytes_t",
+            ["raster"],
+            ["raster_ref"],
+            "bytes_type",
             builder.sequence(
-                builder.let("c", k.call("bytes_new", builder.tuple())),
-                k.m(v("c"), "extend", k.bytes_str(rs(field))),
-                builder.return_(k.m(v("c"), "move", builder.tuple())),
+                builder.let("copy", kit.call("bytes_new", builder.tuple())),
+                kit.m(use("copy"), "extend", kit.bytes_str(state_field(field))),
+                builder.return_(kit.m(use("copy"), "move", builder.tuple())),
             ),
         )
-    k.dep(
-        x,
-        "rs_written",
-        ["rs", "ok"],
-        ["rs_mut", "t_bool"],
+    kit.dep(
+        statements,
+        "raster_written",
+        ["raster", "ok"],
+        ["raster_mut", "t_bool"],
         "t_void",
         builder.sequence(
-            k.if_(is_done(), set_phase("idle")),
-            k.if_else(
-                v("ok"),
-                status("s_saved", ("str", k.bytes_str(rs("path")))),
-                status("s_failed", ("str", k.bytes_str(rs("path")))),
+            kit.if_(is_done(), set_phase("idle")),
+            kit.if_else(
+                use("ok"),
+                status("status_saved", ("str", kit.bytes_str(state_field("path")))),
+                status("status_failed", ("str", kit.bytes_str(state_field("path")))),
             ),
         ),
     )
-    k.dep(
-        x,
-        "rs_draw",
-        ["rs", "cv", "alpha"],
-        ["rs_ref", "cv_sref", "t_f64"],
+    kit.dep(
+        statements,
+        "raster_draw",
+        ["raster", "canvas_state", "alpha"],
+        ["raster_ref", "canvas_shared_ref", "t_f64"],
         "t_void",
         builder.match_of(
-            rs("painting"),
-            "pa",
+            state_field("painting"),
+            "active_painting",
             None,
             entry("idle", builder.sequence()),
             entry("waiting", builder.sequence()),
             entry(
                 "active",
                 builder.sequence(
-                    builder.let("img", k.ref(builder.field(v("pa"), "img"), "img")),
-                    builder.let("n", T("rt_tiles", v("img"))),
-                    builder.let("texs", k.ref(rs("texs"), "texs")),
-                    builder.let("view", C("cv_view", v("cv"))),
+                    builder.let("image", kit.ref(builder.field(use("active_painting"), "image"), "image")),
+                    builder.let("tile_count", tiles_call("image_tile_count", use("image"))),
+                    builder.let("textures", kit.ref(state_field("textures"), "textures")),
+                    builder.let("view", canvas_call("canvas_view", use("canvas_state"))),
                     # nothing to draw until the textures are made; tiles outside the view are skipped
-                    k.if_(
-                        k.ge(builder.field(v("texs"), "len"), v("n")),
-                        k.for_(
+                    kit.if_(
+                        kit.ge(builder.field(use("textures"), "len"), use("tile_count")),
+                        kit.for_(
                             "i",
-                            k.num(0, "t_usize"),
-                            v("n"),
+                            kit.num(0, "t_usize"),
+                            use("tile_count"),
                             "tiles",
-                            builder.let("r", T("rt_tile_rect", v("img"), v("i"))),
-                            k.if_(
-                                k.or_(
-                                    k.or_(
-                                        k.lt(builder.field(v("r"), "x1"), builder.field(v("view"), "x0")),
-                                        k.gt(builder.field(v("r"), "x0"), builder.field(v("view"), "x1")),
+                            builder.let("tile_rectangle", tiles_call("image_tile_rectangle", use("image"), use("i"))),
+                            kit.if_(
+                                kit.or_(
+                                    kit.or_(
+                                        kit.lt(
+                                            builder.field(use("tile_rectangle"), "x1"), builder.field(use("view"), "x0")
+                                        ),
+                                        kit.gt(
+                                            builder.field(use("tile_rectangle"), "x0"), builder.field(use("view"), "x1")
+                                        ),
                                     ),
-                                    k.or_(
-                                        k.lt(builder.field(v("r"), "y1"), builder.field(v("view"), "y0")),
-                                        k.gt(builder.field(v("r"), "y0"), builder.field(v("view"), "y1")),
+                                    kit.or_(
+                                        kit.lt(
+                                            builder.field(use("tile_rectangle"), "y1"), builder.field(use("view"), "y0")
+                                        ),
+                                        kit.gt(
+                                            builder.field(use("tile_rectangle"), "y0"), builder.field(use("view"), "y1")
+                                        ),
                                     ),
                                 ),
-                                k.cont("tiles"),
+                                kit.cont("tiles"),
                             ),
-                            k.if_else(
-                                T("rt_has", v("img"), v("i")),
-                                C(
-                                    "cv_image",
-                                    v("cv"),
-                                    k.m(v("texs"), "at", v("i")),
-                                    *[builder.field(v("r"), f) for f in editor_types.RECT_FIELDS],
-                                    v("alpha"),
+                            kit.if_else(
+                                tiles_call("image_tile_allocated", use("image"), use("i")),
+                                canvas_call(
+                                    "canvas_image",
+                                    use("canvas_state"),
+                                    kit.m(use("textures"), "at", use("i")),
+                                    *[
+                                        builder.field(use("tile_rectangle"), field_name)
+                                        for field_name in editor_types.RECTANGLE_FIELDS
+                                    ],
+                                    use("alpha"),
                                 ),
                                 builder.match_of(
-                                    rs("paper"),
+                                    state_field("paper"),
                                     "paper",
                                     None,
                                     entry(
                                         "some",
-                                        C(
-                                            "cv_image",
-                                            v("cv"),
-                                            v("paper"),
-                                            *[builder.field(v("r"), f) for f in editor_types.RECT_FIELDS],
-                                            v("alpha"),
+                                        canvas_call(
+                                            "canvas_image",
+                                            use("canvas_state"),
+                                            use("paper"),
+                                            *[
+                                                builder.field(use("tile_rectangle"), field_name)
+                                                for field_name in editor_types.RECTANGLE_FIELDS
+                                            ],
+                                            use("alpha"),
                                         ),
                                     ),
                                     entry("none", builder.sequence()),
@@ -1511,5 +1650,5 @@ def module(builder):
             ),
         ),
     )
-    k.finish(x)
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    kit.finish(statements)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

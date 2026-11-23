@@ -8,7 +8,7 @@ from . import editor_layers
 from .app import App
 from .editor_json import written
 
-LAYERS = [(1, "n_a"), (2, "n_b"), (3, "n_c")]
+LAYERS = [(1, "name_a"), (2, "name_b"), (3, "name_c")]
 CHURN = 50
 
 
@@ -19,33 +19,33 @@ def module(builder):
         "1",
         [("layers", editor_layers.FILE), ("webidl", "webidl-llvm.atz")],
         [
-            ("b_move", "button_t"),
-            ("b_remove", "button_t"),
-            ("b_churn", "button_t"),
-            ("ll", "layers.llc_t"),
+            ("move_button", "button_type"),
+            ("remove_button", "button_type"),
+            ("churn_button", "button_type"),
+            ("layers_component", "layers.layers_component_type"),
         ],
     )
-    k = app.k
-    v = builder.use
+    kit = app.kit
+    use = builder.use
     for name, text in [
-        ("s_div", "div"),
-        ("s_side", "ed_side"),
-        ("k_layers", "layers"),
-        ("s_move", "Move C first"),
-        ("s_remove", "Remove B"),
-        ("s_churn", "Churn"),
-        ("n_x", "X"),
-        ("n_a", "A"),
-        ("n_b", "B"),
-        ("n_c", "C"),
+        ("text_div", "div"),
+        ("class_side", "ed_side"),
+        ("key_layers", "layers"),
+        ("text_move", "Move C first"),
+        ("text_remove", "Remove B"),
+        ("text_churn", "Churn"),
+        ("name_churn", "X"),
+        ("name_a", "A"),
+        ("name_b", "B"),
+        ("name_c", "C"),
     ]:
         app.text(name, text)
 
-    def LL(f, *args):
-        return k.lib("layers", f, app.g("ll"), *args)
+    def layers_operation(function, *arguments):
+        return kit.lib("layers", function, app.field("layers_component"), *arguments)
 
     app.let(
-        "h_count",
+        "host_handle_count",
         builder.call(
             builder.field(builder.use("webidl"), "intrinsic"),
             builder.record(entry("iface", builder.string("")), entry("member", builder.string("handle_count"))),
@@ -53,65 +53,71 @@ def module(builder):
     )
 
     start = builder.sequence(
-        builder.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
+        builder.let("side", app.ui_call("element", use("root"), app.string("text_div"), app.string("class_side"))),
         builder.let(
-            "b_move",
-            app.ui("button", v("side"), app.s("s_move"), app.handler("on_move")),
+            "move_button",
+            app.ui_call("button", use("side"), app.string("text_move"), app.handler("on_move")),
         ),
         builder.let(
-            "b_remove",
-            app.ui("button", v("side"), app.s("s_remove"), app.handler("on_remove")),
+            "remove_button",
+            app.ui_call("button", use("side"), app.string("text_remove"), app.handler("on_remove")),
         ),
         builder.let(
-            "b_churn",
-            app.ui("button", v("side"), app.s("s_churn"), app.handler("on_churn")),
+            "churn_button",
+            app.ui_call("button", use("side"), app.string("text_churn"), app.handler("on_churn")),
         ),
         builder.let(
-            "ll",
-            k.lib(
+            "layers_component",
+            kit.lib(
                 "layers",
-                "ll_new",
-                v("st"),
-                app.s("k_layers"),
-                v("side"),
+                "layers_new",
+                use("store"),
+                app.string("key_layers"),
+                use("side"),
                 app.handler("on_layer"),
             ),
         ),
-        *[k.lib("layers", "ll_add", v("ll"), builder.number(id_), app.s(name)) for id_, name in LAYERS],
+        *[
+            kit.lib("layers", "layers_add", use("layers_component"), builder.number(layer_id), app.string(name))
+            for layer_id, name in LAYERS
+        ],
     )
-    fields = {name: k.m(v(name), "move", builder.tuple()) for name in ["b_move", "b_remove", "b_churn", "ll"]}
+    fields = {
+        name: kit.m(use(name), "move", builder.tuple())
+        for name in ["move_button", "remove_button", "churn_button", "layers_component"]
+    }
     app.event("on_layer", app.commit())
-    app.event("on_move", LL("ll_move", builder.number(3), builder.number(0)))
-    app.event("on_remove", builder.sequence(LL("ll_remove", builder.number(2)), app.commit()))
+    app.event("on_move", layers_operation("layers_move", builder.number(3), builder.number(0)))
+    app.event("on_remove", builder.sequence(layers_operation("layers_remove", builder.number(2)), app.commit()))
     # a layer made and dropped CHURN times leaves no handle behind: the difference is logged
     app.event(
         "on_churn",
         builder.sequence(
-            builder.let("before", k.call("h_count")),
-            k.for_(
+            builder.let("before", kit.call("host_handle_count")),
+            kit.for_(
                 "i",
                 0,
                 builder.number(CHURN),
                 "churn",
-                LL("ll_add", builder.number(9), app.s("n_x")),
-                LL("ll_remove", builder.number(9)),
+                layers_operation("layers_add", builder.number(9), app.string("name_churn")),
+                layers_operation("layers_remove", builder.number(9)),
             ),
-            builder.let("after", k.call("h_count")),
+            builder.let("after", kit.call("host_handle_count")),
             builder.sequence(
-                builder.let("w", k.lib("json", "jw_new", k.call("bytes_new", builder.tuple()))),
-                k.lib(
+                builder.let("writer", kit.lib("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))),
+                kit.lib(
                     "json",
-                    "jw_int",
-                    v("w"),
-                    k.sub(
-                        k.m(v("after"), "wrap", k.lo("t_i32")),
-                        k.m(v("before"), "wrap", k.lo("t_i32")),
+                    "json_writer_int",
+                    use("writer"),
+                    kit.sub(
+                        kit.m(use("after"), "wrap", kit.lo("t_i32")),
+                        kit.m(use("before"), "wrap", kit.lo("t_i32")),
                     ),
                 ),
-                builder.let("buf", written(builder, v("w"))),
-                k.call("log", *k.sargs(k.bytes_str(v("buf")))),
+                builder.let("buffer", written(builder, use("writer"))),
+                kit.call("log", *kit.sargs(kit.bytes_str(use("buffer")))),
             ),
         ),
     )
     app.frame(builder.sequence())
-    return app.finish(start, fields, LL("ll_sync"), builder.sequence(), builder.sequence())
+    return app.finish(start, fields, layers_operation("layers_sync"), builder.sequence(), builder.sequence())

@@ -7,47 +7,49 @@ neutral grey, and the grid and vector layers draw by inverting what is under the
 they show over the background, the paper and any ink alike. World coordinates are millimetres, y down; the view has
 a center (the world point at the middle of the area) and a scale (CSS pixels per millimetre).
 
-A canvas is two owned records. Its state (`cv_t`: component.shared_record, a record in a cell shared by reference
-count; `cv_sref` a borrow of an owner, which the exported `cv_*` take, each holding the state's guard for the call)
-holds its elements, contexts, WebGL program and uniform locations and its view. Its child is shared apart (`chd`):
-a pointer closure computes the pointer record under the state's writer and calls the child with the state released,
-since the child reaches the canvas again. The component (`cvc_t`, what `cv_new(parent, fit, child)` makes in `parent`, a
-node, and
+A canvas is two owned records. Its state (`canvas_type`: component.shared_record, a record in a cell shared by reference
+count; `canvas_shared_ref` a borrow of an owner, which the exported `canvas_*` take, each holding the state's guard for
+the call) holds its elements, contexts, WebGL program and uniform locations and its view. Its child is shared apart
+(`child`): a pointer closure computes the pointer record under the state's writer and calls the child with the state
+released, since the child reaches the canvas again. The component (`canvas_component_type`, what `canvas_new(parent,
+fit, child)` makes in `parent`, a node, and
 yields) holds its listeners, toolbar buttons and the `ResizeObserver` on its area, and one owner of the state
 (`state`): every closure the canvas registers owns another, so the state lives while any of them does and none holds
 a bare pointer; dropping the component removes the listeners, disconnects the observer, drops the state's last
 owner (releasing the elements) and frees both records. The toolbar: recentering and toggling the grid are handled
-by closures the canvas owns, fitting by the editor's callable `fit` (editor-ui.atz `ev_cb`, owned: the editor knows
-the extent, and calls `cv_fit`). The canvas listens
+by closures the canvas owns, fitting by the editor's callable `fit` (editor-ui.atz `event_callable`, owned: the editor
+knows the extent, and calls `canvas_fit`). The canvas listens
 on its top element: panning (the middle or right button) and zooming (the wheel) are its own, the context menu is
-suppressed, and every other pointer event goes to the `child` (an owned `cv_child` interface value, iface-llvm.atz:
+suppressed, and every other pointer event goes to the `child` (an owned `canvas_child` interface value, iface-llvm.atz:
 `down(p)`, `move(p)`, `up(p)`, `dblclick(p)`, each with the pointer record the canvas reads from the event, editor-types
-`pointer_t`; a double click's is a `MouseEvent`'s, without pen readings; a move's coalesced events each give one).
+`pointer_type`; a double click's is a `MouseEvent`'s, without pen readings; a move's coalesced events each give one).
 The listeners are typed (editor-ui's `listen_<event>`): each closure takes its event's interface, so no event is
 cast, but for a move's coalesced events (any handles: borrowed as the `PointerEvent`s they are).
 
 The area's size follows its element through the observer (the device pixel ratio is read each frame). Each frame:
-`cv_begin(cv)` sizes the canvases to the area, clears, draws the grid and the origin, and sets the vector canvas to
-world coordinates. Then layers draw: raster layers with `cv_image(cv, tex, x0,
+`canvas_begin(canvas)` sizes the canvases to the area, clears, draws the grid and the origin, and sets the vector canvas
+to world coordinates. Then layers draw: raster layers with `canvas_image(canvas, texture, x0,
 y0, x1, y1, alpha)` (a texture over a world rectangle, premultiplied RGBA, mipmapped), vector layers with
-`cv_style(cv, alpha, width)` (`width` in CSS pixels whatever the zoom) and `cv_line`, `cv_circle(cv, x, y, r,
-fill)` (`fill` a bool: filled, else stroked), `cv_move`/`cv_line_to`/`cv_stroke` (a path). Textures
-(`WebGLTexture` handles: `tex_t`, `tex_raw`): `cv_tex_new(cv)` (owned),
-`cv_tex_set(cv, tex, w, h, px)` (RGBA8 rows, top row first: `px` a borrowed `bytes` of exactly `w * h * 4` bytes,
-any other length traps) and `cv_tex_sub(cv, tex, x, y, w, h, px)` (a rectangle at (x, y) replaced, `px` the same).
+`canvas_style(canvas, alpha, width)` (`width` in CSS pixels whatever the zoom) and `canvas_line`, `canvas_circle(canvas,
+x, y, radius, fill)` (`fill` a bool: filled, else stroked), `canvas_move`/`canvas_line_to`/`canvas_stroke` (a path).
+Textures (`WebGLTexture` handles: `texture_type`, `texture_raw`): `canvas_texture_new(canvas)` (owned),
+`canvas_texture_set(canvas, texture, image_width, image_height, pixels)` (RGBA8 rows, top row first: `pixels` a borrowed
+`bytes` of exactly `image_width * image_height * 4` bytes, any other length traps) and `canvas_texture_sub_image(canvas,
+texture, x, y, image_width, image_height, pixels)` (a rectangle at (x, y) replaced, `pixels` the same).
 
-The view: `cv_wx(cv, ev)` and `cv_wy(cv, ev)` are a pointer event's world position; `cv_scale(cv)`; `cv_fit(cv,
-rect)` fits an extent (`rect_opt_t`: an option of `rect_t`, `(x0, y0, x1, y1)`; a component's `*_extent` yields
-one; measuring the area first, so it works before the first frame; none, or an empty rectangle: the origin in the
-middle, 1 CSS pixel per CSS pixel's worth of millimetres: 96 dpi). The grid's step is 1, 2 or 5 times a power of
-ten millimetres, the smallest at least 24 CSS pixels.
+The view: `canvas_world_x(canvas, event)` and `canvas_world_y(canvas, event)` are a pointer event's world position;
+`canvas_scale(canvas)`; `canvas_fit(canvas, rectangle)` fits an extent (`rectangle_option_type`: an option of
+`rectangle_type`, `(x0, y0, x1, y1)`; a component's `*_extent` yields one; measuring the area first, so it works before
+the first frame; none, or an empty rectangle: the origin in the middle, 1 CSS pixel per CSS pixel's worth of
+millimetres: 96 dpi). The grid's step is 1, 2 or 5 times a power of ten millimetres, the smallest at least 24 CSS
+pixels.
 """
 
 from .. import target_mb as tm
 
 from ..collections import closure as closure_lib, iface as iface_lib
 from ..eco_mb import entry
-from .component import constant, record, trap, use
+from .component import constant, record, trap, import_names
 from . import component, editor_mem, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import library
@@ -56,156 +58,157 @@ FILE = "editor-canvas.atz"
 SHADERS_FILE = "editor-canvas-shaders.atz"
 
 # The default options: a neutral grey, millimetres (a CSS pixel is 1/96 inch), the layers blended by difference.
-MM_PER_PX = 25.4 / 96
+MILLIMETERS_PER_PIXEL = 25.4 / 96
 GREY = 200 / 255
 
 
-def default_opts(builder, k, opts_t):
-    """The canvas's default options as a literal of `opts_t` (the `cv_opts_t` type, lowered), in a staged body."""
+def default_options(builder, kit, options_type):
+    """The canvas's default options as a literal of `options_type` (the `canvas_options_type` type, lowered), in a
+    staged body."""
     return builder.module_builder.as_(
         builder.record(
             builder.entry(
                 "background",
                 builder.module_builder.as_(
                     builder.tuple(builder.number(GREY), builder.number(GREY), builder.number(GREY), builder.number(1)),
-                    k.lo("rgba_t"),
+                    kit.lo("rgba_type"),
                 ),
             ),
-            builder.entry("units", builder.number(MM_PER_PX)),
-            builder.entry("blend", builder.call(k.lo("cblend_difference"), builder.tuple())),
+            builder.entry("units", builder.number(MILLIMETERS_PER_PIXEL)),
+            builder.entry("blend", builder.call(kit.lo("canvas_blend_difference"), builder.tuple())),
         ),
-        opts_t,
+        options_type,
     )
 
 
 # The record: (field, type binding); the owned handles first, then the view.
 # The state's DOM and GL objects, made (and bound under their field names) before the state record.
 MADE_FIELDS = [
-    ("el", "el_t"),
-    ("c_grid", "canvas_t"),
-    ("c_gl", "canvas_t"),
-    ("c_over", "canvas_t"),
-    ("x_grid", "ctx2d_t"),
-    ("x_over", "ctx2d_t"),
-    ("gl", "gl_t"),
-    ("prog", "prog_t"),
-    ("u_rect", "uloc_t"),
-    ("u_alpha", "uloc_t"),
+    ("element", "element_type"),
+    ("grid_canvas", "canvas_element_type"),
+    ("gl_canvas", "canvas_element_type"),
+    ("overlay_canvas", "canvas_element_type"),
+    ("grid_context", "context_2d_type"),
+    ("overlay_context", "context_2d_type"),
+    ("gl", "gl_type"),
+    ("program", "program_type"),
+    ("rectangle_uniform", "uniform_location_type"),
+    ("alpha_uniform", "uniform_location_type"),
 ]
 FIELDS = MADE_FIELDS + [
     ("grid_on", "t_bool"),
     ("panning", "t_bool"),
-    ("pw", "t_i32"),
-    ("ph", "t_i32"),
-    ("w", "t_f64"),
-    ("h", "t_f64"),
-    ("dpr", "t_f64"),
-    ("cx", "t_f64"),
-    ("cy", "t_f64"),
+    ("device_width", "t_i32"),
+    ("device_height", "t_i32"),
+    ("area_width", "t_f64"),
+    ("area_height", "t_f64"),
+    ("device_pixel_ratio", "t_f64"),
+    ("center_x", "t_f64"),
+    ("center_y", "t_f64"),
     ("scale", "t_f64"),
     ("pan_x", "t_f64"),
     ("pan_y", "t_f64"),
-    ("unit_px", "t_f64"),
+    ("unit_scale", "t_f64"),
 ]
 # The component: its controls (dropped first, in order: the pointer listeners, the toolbar's recenter, fit and grid
 # buttons, the resize observer) and the state's owner.
 COMPONENT_FIELDS = [
-    ("listeners", "listeners_t"),
-    ("recenter", "button_t"),
-    ("fit", "button_t"),
-    ("grid", "button_t"),
-    ("resize", "resize_t"),
-    ("state", "cv_t"),
+    ("listeners", "listeners_type"),
+    ("recenter", "button_type"),
+    ("fit", "button_type"),
+    ("grid", "button_type"),
+    ("resize", "resize_type"),
+    ("state", "canvas_type"),
 ]
 HOOKS = [
-    ("h_context", "op", "HTMLCanvasElement", "getContext"),
+    ("host_context", "op", "HTMLCanvasElement", "getContext"),
     # the checked downcasts: a new handle of the interface (none when the object is not one)
-    ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
-    ("h_as_ctx2d", "cast", "CanvasRenderingContext2D", ""),
-    ("h_as_gl", "cast", "WebGL2RenderingContext", ""),
+    ("host_as_canvas_element", "cast", "HTMLCanvasElement", ""),
+    ("host_as_context_2d", "cast", "CanvasRenderingContext2D", ""),
+    ("host_as_gl", "cast", "WebGL2RenderingContext", ""),
     # the borrow cast of a coalesced event (any handle, a sequence's element) to the `PointerEvent` it is: a borrow of
     # the same handle (none when the object is not one); the listeners' events are typed (editor-ui's `listen_*`)
-    ("h_ref_pev", "cast_ref", "PointerEvent", ""),
-    ("h_set_w", "set", "HTMLCanvasElement", "width"),
-    ("h_set_h", "set", "HTMLCanvasElement", "height"),
-    ("h_client_w", "get", "Element", "clientWidth"),
-    ("h_client_h", "get", "Element", "clientHeight"),
-    ("h_dpr", "get", "Window", "devicePixelRatio"),
-    ("h_capture", "op", "Element", "setPointerCapture"),
-    ("h_button", "get", "MouseEvent", "button"),
-    ("h_client_x", "get", "MouseEvent", "clientX#0"),
-    ("h_client_y", "get", "MouseEvent", "clientY#0"),
-    ("h_offset_x", "get", "MouseEvent", "offsetX"),
-    ("h_offset_y", "get", "MouseEvent", "offsetY"),
-    ("h_pointer_id", "get", "PointerEvent", "pointerId"),
-    ("h_pressure", "get", "PointerEvent", "pressure"),
-    ("h_tilt_x", "get", "PointerEvent", "tiltX"),
-    ("h_tilt_y", "get", "PointerEvent", "tiltY"),
-    ("h_twist", "get", "PointerEvent", "twist"),
-    ("h_tangential", "get", "PointerEvent", "tangentialPressure"),
-    ("h_altitude", "get", "PointerEvent", "altitudeAngle"),
-    ("h_azimuth", "get", "PointerEvent", "azimuthAngle"),
-    ("h_width", "get", "PointerEvent", "width"),
-    ("h_height", "get", "PointerEvent", "height"),
-    ("h_coalesced", "op", "PointerEvent", "getCoalescedEvents"),
-    ("h_shift", "get", "MouseEvent", "shiftKey"),
-    ("h_ctrl", "get", "MouseEvent", "ctrlKey"),
-    ("h_alt", "get", "MouseEvent", "altKey"),
-    ("h_time", "get", "Event", "timeStamp"),
-    ("h_seq_len", "intrinsic", "", "seq_len"),
-    ("h_seq_get", "intrinsic", "", "seq_get"),
-    ("h_delta_y", "get", "WheelEvent", "deltaY"),
-    ("h_delta_mode", "get", "WheelEvent", "deltaMode"),
-    ("h_ro_new", "ctor", "ResizeObserver", ""),
-    ("h_ro_observe", "op", "ResizeObserver", "observe"),
-    ("h_ro_cb", "callback", "ResizeObserverCallback", ""),
-    ("x_set_transform", "op", "CanvasRenderingContext2D", "setTransform#0"),
-    ("x_reset", "op", "CanvasRenderingContext2D", "resetTransform"),
-    ("x_clear", "op", "CanvasRenderingContext2D", "clearRect"),
-    ("x_begin", "op", "CanvasRenderingContext2D", "beginPath"),
-    ("x_move", "op", "CanvasRenderingContext2D", "moveTo"),
-    ("x_line", "op", "CanvasRenderingContext2D", "lineTo"),
-    ("x_arc", "op", "CanvasRenderingContext2D", "arc"),
-    ("x_stroke", "op", "CanvasRenderingContext2D", "stroke#0"),
-    ("x_fill", "op", "CanvasRenderingContext2D", "fill#0"),
-    ("x_line_width", "set", "CanvasRenderingContext2D", "lineWidth"),
-    ("x_stroke_style", "set", "CanvasRenderingContext2D", "strokeStyle"),
-    ("x_fill_style", "set", "CanvasRenderingContext2D", "fillStyle"),
-    ("x_alpha", "set", "CanvasRenderingContext2D", "globalAlpha"),
-    ("x_composite", "set", "CanvasRenderingContext2D", "globalCompositeOperation"),
-    ("x_rect", "op", "CanvasRenderingContext2D", "rect"),
-    ("x_close", "op", "CanvasRenderingContext2D", "closePath"),
-    ("x_font", "set", "CanvasRenderingContext2D", "font"),
-    ("x_fill_text", "op", "CanvasRenderingContext2D", "fillText"),
-    ("h_set_attr", "op", "Element", "setAttribute"),
-    ("x_cap", "set", "CanvasRenderingContext2D", "lineCap"),
-    ("x_join", "set", "CanvasRenderingContext2D", "lineJoin"),
-    ("g_viewport", "op", "WebGL2RenderingContext", "viewport"),
-    ("g_clear_color", "op", "WebGL2RenderingContext", "clearColor"),
-    ("g_clear", "op", "WebGL2RenderingContext", "clear"),
-    ("g_create_shader", "op", "WebGL2RenderingContext", "createShader"),
-    ("g_shader_source", "op", "WebGL2RenderingContext", "shaderSource"),
-    ("g_compile_shader", "op", "WebGL2RenderingContext", "compileShader"),
-    ("g_create_program", "op", "WebGL2RenderingContext", "createProgram"),
-    ("g_attach", "op", "WebGL2RenderingContext", "attachShader"),
-    ("g_link", "op", "WebGL2RenderingContext", "linkProgram"),
-    ("g_use", "op", "WebGL2RenderingContext", "useProgram"),
-    ("g_uniform_loc", "op", "WebGL2RenderingContext", "getUniformLocation"),
-    ("g_uniform4f", "op", "WebGL2RenderingContext", "uniform4f"),
-    ("g_uniform1f", "op", "WebGL2RenderingContext", "uniform1f"),
-    ("g_uniform1i", "op", "WebGL2RenderingContext", "uniform1i"),
-    ("g_enable", "op", "WebGL2RenderingContext", "enable"),
-    ("g_blend", "op", "WebGL2RenderingContext", "blendFunc"),
-    ("g_create_tex", "op", "WebGL2RenderingContext", "createTexture"),
-    ("g_bind_tex", "op", "WebGL2RenderingContext", "bindTexture"),
-    ("g_tex_param", "op", "WebGL2RenderingContext", "texParameteri"),
-    ("g_tex_image", "op", "WebGL2RenderingContext", "texImage2D#0"),
-    ("g_tex_sub", "op", "WebGL2RenderingContext", "texSubImage2D#0"),
-    ("g_mipmap", "op", "WebGL2RenderingContext", "generateMipmap"),
-    ("g_draw", "op", "WebGL2RenderingContext", "drawArrays"),
+    ("host_ref_pointer_event", "cast_ref", "PointerEvent", ""),
+    ("host_set_width", "set", "HTMLCanvasElement", "width"),
+    ("host_set_height", "set", "HTMLCanvasElement", "height"),
+    ("host_client_width", "get", "Element", "clientWidth"),
+    ("host_client_height", "get", "Element", "clientHeight"),
+    ("host_device_pixel_ratio", "get", "Window", "devicePixelRatio"),
+    ("host_capture", "op", "Element", "setPointerCapture"),
+    ("host_button", "get", "MouseEvent", "button"),
+    ("host_client_x", "get", "MouseEvent", "clientX#0"),
+    ("host_client_y", "get", "MouseEvent", "clientY#0"),
+    ("host_offset_x", "get", "MouseEvent", "offsetX"),
+    ("host_offset_y", "get", "MouseEvent", "offsetY"),
+    ("host_pointer_id", "get", "PointerEvent", "pointerId"),
+    ("host_pressure", "get", "PointerEvent", "pressure"),
+    ("host_tilt_x", "get", "PointerEvent", "tiltX"),
+    ("host_tilt_y", "get", "PointerEvent", "tiltY"),
+    ("host_twist", "get", "PointerEvent", "twist"),
+    ("host_tangential", "get", "PointerEvent", "tangentialPressure"),
+    ("host_altitude", "get", "PointerEvent", "altitudeAngle"),
+    ("host_azimuth", "get", "PointerEvent", "azimuthAngle"),
+    ("host_width", "get", "PointerEvent", "width"),
+    ("host_height", "get", "PointerEvent", "height"),
+    ("host_coalesced", "op", "PointerEvent", "getCoalescedEvents"),
+    ("host_shift", "get", "MouseEvent", "shiftKey"),
+    ("host_control", "get", "MouseEvent", "ctrlKey"),
+    ("host_alt", "get", "MouseEvent", "altKey"),
+    ("host_time", "get", "Event", "timeStamp"),
+    ("host_sequence_length", "intrinsic", "", "seq_len"),
+    ("host_sequence_get", "intrinsic", "", "seq_get"),
+    ("host_delta_y", "get", "WheelEvent", "deltaY"),
+    ("host_delta_mode", "get", "WheelEvent", "deltaMode"),
+    ("host_resize_observer_new", "ctor", "ResizeObserver", ""),
+    ("host_resize_observer_observe", "op", "ResizeObserver", "observe"),
+    ("host_resize_observer_callback", "callback", "ResizeObserverCallback", ""),
+    ("context_set_transform", "op", "CanvasRenderingContext2D", "setTransform#0"),
+    ("context_reset", "op", "CanvasRenderingContext2D", "resetTransform"),
+    ("context_clear", "op", "CanvasRenderingContext2D", "clearRect"),
+    ("context_begin", "op", "CanvasRenderingContext2D", "beginPath"),
+    ("context_move", "op", "CanvasRenderingContext2D", "moveTo"),
+    ("context_line", "op", "CanvasRenderingContext2D", "lineTo"),
+    ("context_arc", "op", "CanvasRenderingContext2D", "arc"),
+    ("context_stroke", "op", "CanvasRenderingContext2D", "stroke#0"),
+    ("context_fill", "op", "CanvasRenderingContext2D", "fill#0"),
+    ("context_line_width", "set", "CanvasRenderingContext2D", "lineWidth"),
+    ("context_stroke_style", "set", "CanvasRenderingContext2D", "strokeStyle"),
+    ("context_fill_style", "set", "CanvasRenderingContext2D", "fillStyle"),
+    ("context_alpha", "set", "CanvasRenderingContext2D", "globalAlpha"),
+    ("context_composite", "set", "CanvasRenderingContext2D", "globalCompositeOperation"),
+    ("context_rectangle", "op", "CanvasRenderingContext2D", "rect"),
+    ("context_close", "op", "CanvasRenderingContext2D", "closePath"),
+    ("context_font", "set", "CanvasRenderingContext2D", "font"),
+    ("context_fill_text", "op", "CanvasRenderingContext2D", "fillText"),
+    ("host_set_attribute", "op", "Element", "setAttribute"),
+    ("context_line_cap", "set", "CanvasRenderingContext2D", "lineCap"),
+    ("context_line_join", "set", "CanvasRenderingContext2D", "lineJoin"),
+    ("gl_viewport", "op", "WebGL2RenderingContext", "viewport"),
+    ("gl_clear_color", "op", "WebGL2RenderingContext", "clearColor"),
+    ("gl_clear", "op", "WebGL2RenderingContext", "clear"),
+    ("gl_create_shader", "op", "WebGL2RenderingContext", "createShader"),
+    ("gl_shader_source", "op", "WebGL2RenderingContext", "shaderSource"),
+    ("gl_compile_shader", "op", "WebGL2RenderingContext", "compileShader"),
+    ("gl_create_program", "op", "WebGL2RenderingContext", "createProgram"),
+    ("gl_attach", "op", "WebGL2RenderingContext", "attachShader"),
+    ("gl_link", "op", "WebGL2RenderingContext", "linkProgram"),
+    ("gl_use", "op", "WebGL2RenderingContext", "useProgram"),
+    ("gl_uniform_location", "op", "WebGL2RenderingContext", "getUniformLocation"),
+    ("gl_uniform4f", "op", "WebGL2RenderingContext", "uniform4f"),
+    ("gl_uniform1f", "op", "WebGL2RenderingContext", "uniform1f"),
+    ("gl_uniform1i", "op", "WebGL2RenderingContext", "uniform1i"),
+    ("gl_enable", "op", "WebGL2RenderingContext", "enable"),
+    ("gl_blend", "op", "WebGL2RenderingContext", "blendFunc"),
+    ("gl_create_texture", "op", "WebGL2RenderingContext", "createTexture"),
+    ("gl_bind_texture", "op", "WebGL2RenderingContext", "bindTexture"),
+    ("gl_texture_parameter", "op", "WebGL2RenderingContext", "texParameteri"),
+    ("gl_texture_image", "op", "WebGL2RenderingContext", "texImage2D#0"),
+    ("gl_texture_sub_image", "op", "WebGL2RenderingContext", "texSubImage2D#0"),
+    ("gl_mipmap", "op", "WebGL2RenderingContext", "generateMipmap"),
+    ("gl_draw", "op", "WebGL2RenderingContext", "drawArrays"),
 ]
 
-CONSTS = [
+CONSTANTS = [
     "VERTEX_SHADER",
     "FRAGMENT_SHADER",
     "TEXTURE_2D",
@@ -226,73 +229,73 @@ CONSTS = [
 ]
 
 TEXTS = {
-    "t_empty": "",
-    "t_div": "div",
-    "t_canvas": "canvas",
-    "t_2d": "2d",
-    "t_webgl2": "webgl2",
-    "t_round": "round",
-    "t_white": "#fff",
-    "t_source_over": "source-over",
-    "t_difference": "difference",
-    "t_style": "style",
-    "t_background": "background: ",
-    "t_blend_css": "mix-blend-mode: difference",
-    "t_font": "12px sans-serif",
-    "t_u_rect": "u_rect",
-    "t_u_alpha": "u_alpha",
-    "t_u_tex": "u_tex",
-    "c_canvas": "ed_canvas",
-    "c_toolbar": "ed_toolbar",
-    "t_css": """
+    "text_empty": "",
+    "text_div": "div",
+    "text_canvas": "canvas",
+    "text_2d": "2d",
+    "text_webgl2": "webgl2",
+    "text_round": "round",
+    "text_white": "#fff",
+    "text_source_over": "source-over",
+    "text_difference": "difference",
+    "text_style": "style",
+    "text_background": "background: ",
+    "text_blend_css": "mix-blend-mode: difference",
+    "text_font": "12px sans-serif",
+    "text_u_rect": "u_rect",
+    "text_u_alpha": "u_alpha",
+    "text_u_tex": "u_tex",
+    "class_canvas": "ed_canvas",
+    "class_toolbar": "ed_toolbar",
+    "text_css": """
 .ed_canvas { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; touch-action: none;
   isolation: isolate; }
 .ed_canvas > canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .ed_toolbar { position: absolute; left: var(--merman-spacing-panel); top: var(--merman-spacing-panel);
   display: flex; gap: var(--merman-spacing-inline_gap); }
 """,
-    "t_recenter": "Recenter",
-    "t_fit": "Fit",
-    "t_grid": "Grid",
+    "text_recenter": "Recenter",
+    "text_fit": "Fit",
+    "text_grid": "Grid",
 }
 
 
 # The handle types bound: (binding prefix, interface; None: `handle_any()`).
 HANDLES = [
-    ("canvas", "HTMLCanvasElement"),
-    ("ctx2d", "CanvasRenderingContext2D"),
+    ("canvas_element", "HTMLCanvasElement"),
+    ("context_2d", "CanvasRenderingContext2D"),
     ("gl", "WebGL2RenderingContext"),
-    ("prog", "WebGLProgram"),
+    ("program", "WebGLProgram"),
     ("shader", "WebGLShader"),
-    ("tex", "WebGLTexture"),
-    ("uloc", "WebGLUniformLocation"),
-    ("ro", "ResizeObserver"),
-    ("ro_fn", "ResizeObserverCallback"),
+    ("texture", "WebGLTexture"),
+    ("uniform_location", "WebGLUniformLocation"),
+    ("resize_observer", "ResizeObserver"),
+    ("resize_observer_callback", "ResizeObserverCallback"),
     ("any", None),
 ]
 UI_TYPES = [
-    "el_t",
-    "el_raw",
-    "el_ref",
+    "element_type",
+    "element_raw",
+    "element_ref",
     "node_raw",
     "node_ref",
     "target_raw",
-    "event_t",
+    "event_type",
     "event_raw",
     "event_ref",
     "mouse_ref",
-    "pev_ref",
+    "pointer_event_ref",
     "wheel_ref",
-    "button_t",
-    "str_t",
+    "button_type",
+    "string_type",
     "str_of",
-    "ev_cb_t",
-    "mouse_cb_t",
-    "pev_cb_t",
-    "wheel_cb_t",
-    "listener_t",
+    "event_callable_type",
+    "mouse_callable_type",
+    "pointer_event_callable_type",
+    "wheel_callable_type",
+    "listener_type",
 ]
-VEC_TYPES = [("listeners", "listener_t")]
+VEC_TYPES = [("listeners", "listener_type")]
 # The event each pointer closure (`<name>_make`) listens for on the top canvas (editor-ui's `listen_<event>`).
 LISTENED = {
     "down": "pointerdown",
@@ -301,129 +304,145 @@ LISTENED = {
     "cancel": "pointercancel",
     "dblclick": "dblclick",
     "wheel": "wheel",
-    "ctxmenu": "contextmenu",
+    "context_menu": "contextmenu",
 }
 # The callable of each closure the canvas registers (editor-ui's): the interface of the event it listens for.
 CLOSURE_CALLABLES = {
-    "recenter_make": "ev_cb_t",
-    "grid_make": "ev_cb_t",
-    "down_make": "pev_cb_t",
-    "move_make": "pev_cb_t",
-    "up_make": "pev_cb_t",
-    "cancel_make": "pev_cb_t",
-    "dblclick_make": "mouse_cb_t",
-    "wheel_make": "wheel_cb_t",
-    "ctxmenu_make": "pev_cb_t",
+    "recenter_make": "event_callable_type",
+    "grid_make": "event_callable_type",
+    "down_make": "pointer_event_callable_type",
+    "move_make": "pointer_event_callable_type",
+    "up_make": "pointer_event_callable_type",
+    "cancel_make": "pointer_event_callable_type",
+    "dblclick_make": "mouse_callable_type",
+    "wheel_make": "wheel_callable_type",
+    "context_menu_make": "pointer_event_callable_type",
 }
-# The child interface's methods, each taking the pointer record (editor-types `pointer_t`) the canvas read from
+# The child interface's methods, each taking the pointer record (editor-types `pointer_type`) the canvas read from
 # the event: a child never sees the DOM.
 CHILD_METHODS = ["down", "move", "up", "dblclick"]
 TYPE_EXPORTS = [
-    "cv_t",
-    "cv_sref",
-    "cvc_t",
-    "tex_t",
-    "tex_raw",
-    "cv_child_t",
-    "cv_opts_t",
+    "canvas_type",
+    "canvas_shared_ref",
+    "canvas_component_type",
+    "texture_type",
+    "texture_raw",
+    "canvas_child_type",
+    "canvas_options_type",
 ] + [
-    "rect_t",
-    "rect_opt_t",
-    "rect_opt_some",
-    "rect_opt_none",
+    "rectangle_type",
+    "rectangle_option_type",
+    "rectangle_option_some",
+    "rectangle_option_none",
 ]
 EXPORTS = [
-    "cv_new",
-    "cv_begin",
-    "cv_image",
-    "cv_tex_new",
-    "cv_tex_set",
-    "cv_tex_sub",
-    "cv_style",
-    "cv_line",
-    "cv_rect",
-    "cv_polygon",
-    "cv_text",
-    "cv_circle",
-    "cv_move",
-    "cv_line_to",
-    "cv_stroke",
-    "cv_view",
-    "cv_scale",
-    "cv_fit",
+    "canvas_new",
+    "canvas_begin",
+    "canvas_image",
+    "canvas_texture_new",
+    "canvas_texture_set",
+    "canvas_texture_sub_image",
+    "canvas_style",
+    "canvas_line",
+    "canvas_rectangle",
+    "canvas_polygon",
+    "canvas_text",
+    "canvas_circle",
+    "canvas_move",
+    "canvas_line_to",
+    "canvas_stroke",
+    "canvas_view",
+    "canvas_scale",
+    "canvas_fit",
 ]
 
 
 def module(builder):
-    k = component.StateKit(builder, "cv", [n for n in EXPORTS if n != "cv_new"])
+    kit = component.StateKit(builder, "canvas", [name for name in EXPORTS if name != "canvas_new"])
     # Level one: the handle types, the editor-ui types, the WebGL constants.
-    x = []
-    k.bind(x)
-    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    x.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
-    x.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    x.append(builder.let("ui", builder.import_local("ui", editor_ui.FILE)))
-    for n in UI_TYPES:
-        x.append(builder.let(n, builder.field(builder.use("ui"), n)))
+    statements = []
+    kit.bind(statements)
+    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    statements.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    statements.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    statements.append(builder.let("ui", builder.import_local("ui", editor_ui.FILE)))
+    for type_name in UI_TYPES:
+        statements.append(builder.let(type_name, builder.field(builder.use("ui"), type_name)))
     # the pointer event kinds
-    x.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
-    use(
+    statements.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
+    import_names(
         builder,
-        x,
+        statements,
         "types",
-        ["pkind_t", "pkind_down", "pkind_move", "pkind_up", "pkind_cancel", "pointer_t"]
+        [
+            "pointer_kind_type",
+            "pointer_kind_down",
+            "pointer_kind_move",
+            "pointer_kind_up",
+            "pointer_kind_cancel",
+            "pointer_type",
+        ]
         + [
-            "rgb_t",
-            "rgba_t",
-            "cblend_t",
-            "cblend_normal",
-            "cblend_difference",
+            "rgb_type",
+            "rgba_type",
+            "canvas_blend_type",
+            "canvas_blend_normal",
+            "canvas_blend_difference",
             "f64s_ref",
         ]
-        + ["bytes_t", "bytes_ref", "bytes_mut", "bytes_new", "opt_f64_some", "opt_f64_none"],
+        + ["bytes_type", "bytes_ref", "bytes_mut", "bytes_new", "option_f64_some", "option_f64_none"],
     )
     # the canvas's options: its background, the world units per CSS pixel at scale 1 and the blend of the grid and
     # vector layers over the picture
-    x.append(
+    statements.append(
         builder.let(
-            "cv_opts_t",
+            "canvas_options_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    entry("background", builder.use("rgba_t")),
+                    entry("background", builder.use("rgba_type")),
                     entry("units", builder.use("t_f64")),
-                    entry("blend", builder.use("cblend_t")),
+                    entry("blend", builder.use("canvas_blend_type")),
                 ),
             ),
         )
     )
     # the listeners' vec (made before the closures capture the state)
-    x.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    for name, elem in VEC_TYPES:
-        x.append(builder.let(name + "_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use(elem))))
-        for f in ["t", "new", "ref", "mut"]:
-            x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_r"), "type" if f == "t" else f)))
+    statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    for name, element in VEC_TYPES:
+        statements.append(
+            builder.let(
+                name + "_definition", builder.call(builder.field(builder.use("vec"), "type"), builder.use(element))
+            )
+        )
+        for part in ["type", "new", "ref", "mut"]:
+            statements.append(
+                builder.let(
+                    name + "_" + part,
+                    builder.field(builder.use(name + "_definition"), "type" if part == "type" else part),
+                )
+            )
     # the child interface
-    x.append(builder.let("iface", builder.import_local("iface", iface_lib.FILE)))
-    x.append(
+    statements.append(builder.let("interface", builder.import_local("interface", iface_lib.FILE)))
+    statements.append(
         builder.let(
-            "cv_child_r",
+            "canvas_child_definition",
             builder.call(
-                builder.field(builder.use("iface"), "declare"),
+                builder.field(builder.use("interface"), "declare"),
                 builder.record(
                     entry(
                         "methods",
                         builder.record(
                             *[
                                 entry(
-                                    m,
+                                    method,
                                     builder.record(
-                                        entry("arg", builder.use("pointer_t")),
+                                        entry("arg", builder.use("pointer_type")),
                                         entry("ret", builder.use("t_void")),
                                         entry("self", builder.string("mut")),
                                     ),
                                 )
-                                for m in CHILD_METHODS
+                                for method in CHILD_METHODS
                             ]
                         ),
                     )
@@ -431,57 +450,73 @@ def module(builder):
             ),
         )
     )
-    for f in ["t", "ref", "mut"]:
-        x.append(builder.let("cv_child_" + f, builder.field(builder.use("cv_child_r"), f if f != "t" else "type")))
-    for pre, iface in HANDLES:
-        x.append(
+    for part in ["type", "ref", "mut"]:
+        statements.append(
             builder.let(
-                "h_" + pre,
+                "canvas_child_" + part,
+                builder.field(builder.use("canvas_child_definition"), part if part != "type" else "type"),
+            )
+        )
+    for prefix, interface in HANDLES:
+        statements.append(
+            builder.let(
+                "handle_" + prefix,
                 (
                     builder.call(builder.field(builder.use("webidl"), "handle_any"), builder.tuple())
-                    if iface is None
-                    else builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(iface))
+                    if interface is None
+                    else builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(interface))
                 ),
             )
         )
-        for f in editor_ui.HANDLE_FIELDS:
-            x.append(builder.let(pre + "_" + f, builder.field(builder.use("h_" + pre), "type" if f == "t" else f)))
-    editor_ui.hook_options(builder, x)
+        for part in editor_ui.HANDLE_FIELDS:
+            statements.append(
+                builder.let(
+                    prefix + "_" + part,
+                    builder.field(builder.use("handle_" + prefix), "type" if part == "type" else part),
+                )
+            )
+    editor_ui.hook_options(builder, statements)
     # the resize callback's argument: the observer's entries and the observer (owned handles, released unused)
-    x.append(builder.let("ro_args_t", k.tuple_t(["any_t", "ro_t"])))
-    for c in CONSTS:
-        x.append(
+    statements.append(builder.let("resize_arguments_type", kit.tuple_t(["any_type", "resize_observer_type"])))
+    for state_field in CONSTANTS:
+        statements.append(
             builder.let(
-                "k_" + c,
+                "constant_" + state_field,
                 builder.call(
                     builder.field(builder.use("webidl"), "const"),
                     builder.record(
-                        entry("iface", builder.string("WebGL2RenderingContext")), entry("member", builder.string(c))
+                        entry("iface", builder.string("WebGL2RenderingContext")),
+                        entry("member", builder.string(state_field)),
                     ),
                 ),
             )
         )
 
     # The resize callback's callable (closure-llvm.atz) over the argument tuple.
-    x.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
-    x.append(
+    statements.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
+    statements.append(
         builder.let(
-            "ro_cb_r",
+            "resize_callable_definition",
             builder.call(
                 builder.field(builder.use("closure"), "callable"),
-                builder.record(entry("arg", builder.use("ro_args_t")), entry("ret", builder.use("t_void"))),
+                builder.record(entry("arg", builder.use("resize_arguments_type")), entry("ret", builder.use("t_void"))),
             ),
         )
     )
-    for f in ["t", "ref", "mut"]:
-        x.append(builder.let("ro_cb_" + f, builder.field(builder.use("ro_cb_r"), f if f != "t" else "type")))
+    for part in ["type", "ref", "mut"]:
+        statements.append(
+            builder.let(
+                "resize_callable_" + part,
+                builder.field(builder.use("resize_callable_definition"), part if part != "type" else "type"),
+            )
+        )
 
     # The resize observer's record (the observer and its callback's function, which owns the closure) and the
     # dependency disconnecting the observer, which the record's destroy runs before releasing them.
-    x.append(builder.let("record", builder.import_local("record", component.RECORD_FILE)))
-    x.append(
+    statements.append(builder.let("record", builder.import_local("record", component.RECORD_FILE)))
+    statements.append(
         builder.let(
-            "h_ro_disconnect",
+            "host_resize_observer_disconnect",
             builder.call(
                 builder.field(builder.use("webidl"), "op"),
                 builder.record(
@@ -490,78 +525,95 @@ def module(builder):
             ),
         )
     )
-    x.append(
+    statements.append(
         builder.let(
-            "rorec_s",
+            "resize_struct",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    entry("ro", builder.use("ro_t")),
-                    entry("fn", builder.use("ro_fn_t")),
+                    entry("resize_observer", builder.use("resize_observer_type")),
+                    entry("function", builder.use("resize_observer_callback_type")),
                 ),
             ),
         )
     )
-    x.append(builder.let("rorec_r", builder.call(builder.field(builder.use("record"), "over"), builder.use("rorec_s"))))
-    x.append(builder.let("rorec_raw", builder.field(builder.use("rorec_r"), "raw")))
-    k.dep(
-        x,
-        "ro_stop",
-        ["r"],
-        ["rorec_raw"],
+    statements.append(
+        builder.let(
+            "resize_layout", builder.call(builder.field(builder.use("record"), "over"), builder.use("resize_struct"))
+        )
+    )
+    statements.append(builder.let("resize_raw", builder.field(builder.use("resize_layout"), "raw")))
+    kit.dep(
+        statements,
+        "resize_stop",
+        ["observer_record"],
+        ["resize_raw"],
         "t_void",
         builder.sequence(
-            builder.call(builder.lower(builder.use("h_ro_disconnect")), builder.field(builder.use("r"), "ro"))
+            builder.call(
+                builder.lower(builder.use("host_resize_observer_disconnect")),
+                builder.field(builder.use("observer_record"), "resize_observer"),
+            )
         ),
     )
 
     # The owned resize record type over the struct and the dependency.
-    x.append(
+    statements.append(
         builder.let(
-            "resize_r",
+            "resize_definition",
             builder.call(
                 builder.field(builder.use("record"), "owning"),
-                builder.record(entry("struct", builder.use("rorec_s")), entry("drop", builder.use("ro_stop"))),
+                builder.record(
+                    entry("struct", builder.use("resize_struct")), entry("drop", builder.use("resize_stop"))
+                ),
             ),
         )
     )
-    x.append(builder.let("resize_t", builder.field(builder.use("resize_r"), "type")))
-    x.append(builder.let("rorec_new", builder.field(builder.use("resize_r"), "new")))
+    statements.append(builder.let("resize_type", builder.field(builder.use("resize_definition"), "type")))
+    statements.append(builder.let("resize_new", builder.field(builder.use("resize_definition"), "new")))
 
     # The record, the hooks and the dependencies.
     # an extent: a world rectangle, or none
-    x.append(
+    statements.append(
         builder.let(
-            "rect_t",
+            "rectangle_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(*[entry(f, builder.use("t_f64")) for f in editor_types.RECT_FIELDS]),
+                builder.record(*[entry(field, builder.use("t_f64")) for field in editor_types.RECTANGLE_FIELDS]),
             ),
         )
     )
-    x.append(
-        builder.let("rect_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("rect_t")))
+    statements.append(
+        builder.let(
+            "rectangle_option_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("rectangle_type")),
+        )
     )
-    for f in ["t", "some", "none"]:
-        x.append(builder.let("rect_opt_" + f, builder.field(builder.use("rect_opt_r"), "type" if f == "t" else f)))
-    x.append(builder.let("math", builder.import_local("math", math_llvm.FILE)))
-    for bind, kind, iface, member in HOOKS:
-        x.append(
+    for part in ["type", "some", "none"]:
+        statements.append(
+            builder.let(
+                "rectangle_option_" + part,
+                builder.field(builder.use("rectangle_option_definition"), "type" if part == "type" else part),
+            )
+        )
+    statements.append(builder.let("math", builder.import_local("math", math_llvm.FILE)))
+    for bind, kind, interface, member in HOOKS:
+        statements.append(
             builder.let(
                 bind,
                 builder.call(
                     builder.field(builder.use("webidl"), kind),
-                    builder.record(entry("iface", builder.string(iface)), entry("member", builder.string(member))),
+                    builder.record(entry("iface", builder.string(interface)), entry("member", builder.string(member))),
                 ),
             )
         )
     for name, text in TEXTS.items():
-        k.text(x, name, text)
-    x.append(builder.let("shaders", builder.import_local("shaders", SHADERS_FILE)))
-    for name in ["vs_text", "fs_text"]:
-        x.append(
+        kit.text(statements, name, text)
+    statements.append(builder.let("shaders", builder.import_local("shaders", SHADERS_FILE)))
+    for name in ["vertex_shader_text", "fragment_shader_text"]:
+        statements.append(
             builder.let(
-                "c_" + name,
+                "c_string_" + name,
                 builder.call(
                     builder.field(builder.use("llvm"), "cstr_dep"),
                     builder.record(
@@ -570,1025 +622,1212 @@ def module(builder):
                 ),
             )
         )
-    x.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
-    x.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
-    x.append(builder.let("mem", builder.import_local("mem", editor_mem.FILE)))
-    component.shared_record(builder, x, "cv", FIELDS)
+    statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
+    statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    statements.append(builder.let("memory", builder.import_local("memory", editor_mem.FILE)))
+    component.shared_record(builder, statements, "canvas", FIELDS)
     # the child, shared apart from the state: a pointer closure computes the pointer record under the state's guard,
     # then calls the child with the state released (the child reaches the canvas again)
-    component.shared_cell(builder, x, "chd", "cv_child_t")
-    x.append(
-        builder.let("opt_ptr_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("pointer_t")))
+    component.shared_cell(builder, statements, "child", "canvas_child_type")
+    statements.append(
+        builder.let(
+            "option_pointer_definition",
+            builder.call(builder.field(builder.use("option"), "type"), builder.use("pointer_type")),
+        )
     )
-    for f_, g_ in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("opt_ptr_" + f_, builder.field(builder.use("opt_ptr_r"), g_)))
-    record(builder, x, "cvc", COMPONENT_FIELDS)
-    v = builder.use
+    for option_part, option_field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(
+            builder.let(
+                "option_pointer_" + option_part, builder.field(builder.use("option_pointer_definition"), option_field)
+            )
+        )
+    record(builder, statements, "canvas_component", COMPONENT_FIELDS)
+    use = builder.use
 
-    def M(f, *args):
-        return k.lib("math", f, *args)
+    def math_call(function, *arguments):
+        return kit.lib("math", function, *arguments)
 
-    def U(f, *args):
-        return k.lib("ui", f, *args)
+    def ui_call(function, *arguments):
+        return kit.lib("ui", function, *arguments)
 
     def share():
-        """Another owner of the canvas's state, for a closure it registers (cv_new)."""
-        return component.share(builder, k, "cv", v("cv_o"))
+        """Another owner of the canvas's state, for a closure it registers (canvas_new)."""
+        return component.share(builder, kit, "canvas", use("canvas_owner"))
 
-    def c(name):
-        return builder.field(v("cv"), name)
+    def state_field(name):
+        return builder.field(use("canvas"), name)
 
-    def ts(name):
-        return k.sconst(name)
+    def text_string(name):
+        return kit.sconst(name)
 
-    def t(name):
-        return k.sargs(ts(name))
+    def text_arguments(name):
+        return kit.sargs(text_string(name))
 
-    def K(cname):
-        return k.lo("k_" + cname)
+    def webgl_constant(constant_name):
+        return kit.lo("constant_" + constant_name)
 
     def gl():
-        return c("gl")
+        return state_field("gl")
 
-    def cx(name):
-        return c(name)
+    def state_context(name):
+        return state_field(name)
 
-    def f64(i):
-        return builder.module_builder.as_(i, k.lo("t_f64"))
+    def f64(value):
+        return builder.module_builder.as_(value, kit.lo("t_f64"))
 
-    def cast_ret(opt):
-        """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
+    def return_payload(option):
+        """Returns the payload of the option `option`, a downcast that holds here (none traps)."""
         return builder.match_of(
-            opt,
-            "c",
+            option,
+            "payload",
             None,
-            entry("some", k.ret(k.m(v("c"), "move", builder.tuple()))),
+            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         )
 
     # a canvas element (`createElement` yields an `Element`: the canvas is its cast)
-    k.dep(
-        x,
-        "cv_canvas",
+    kit.dep(
+        statements,
+        "canvas_element_new",
         ["parent"],
         ["node_ref"],
-        "canvas_t",
+        "canvas_element_type",
         builder.sequence(
-            builder.let("el", U("el", v("parent"), ts("t_canvas"), k.sconst("t_empty"))),
-            cast_ret(k.call("h_as_canvas", v("el"))),
+            builder.let(
+                "element", ui_call("element", use("parent"), text_string("text_canvas"), kit.sconst("text_empty"))
+            ),
+            return_payload(kit.call("host_as_canvas_element", use("element"))),
         ),
     )
 
     # The nullable results the canvas needs are never null here (a fresh canvas gives its contexts, a live WebGL
     # context its shaders and uniform locations): a missing one traps.
-    k.dep(
-        x,
-        "cv_context",
-        ["canvas", "kind", "len"],
-        ["canvas_ref", "t_pu8", "t_usize"],
-        "any_t",
+    kit.dep(
+        statements,
+        "canvas_context",
+        ["canvas_element", "kind", "length"],
+        ["canvas_element_ref", "t_pu8", "t_usize"],
+        "any_type",
         builder.match_of(
-            k.call("h_context", v("canvas"), v("kind"), v("len"), k.call("any_none")),
-            "c",
+            kit.call("host_context", use("canvas_element"), use("kind"), use("length"), kit.call("any_none")),
+            "payload",
             None,
-            entry("some", k.ret(k.m(v("c"), "move", builder.tuple()))),
+            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         ),
     )
-    k.dep(
-        x,
-        "cv_shader",
+    kit.dep(
+        statements,
+        "canvas_shader",
         ["gl", "kind"],
         ["gl_ref", "t_u32"],
-        "shader_t",
+        "shader_type",
         builder.match_of(
-            k.call("g_create_shader", v("gl"), v("kind")),
-            "s",
+            kit.call("gl_create_shader", use("gl"), use("kind")),
+            "payload",
             None,
-            entry("some", k.ret(k.m(v("s"), "move", builder.tuple()))),
+            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         ),
     )
-    k.dep(
-        x,
-        "cv_uloc",
-        ["gl", "prog", "name", "len"],
-        ["gl_ref", "prog_ref", "t_pu8", "t_usize"],
-        "uloc_t",
+    kit.dep(
+        statements,
+        "canvas_uniform_location",
+        ["gl", "program", "name", "length"],
+        ["gl_ref", "program_ref", "t_pu8", "t_usize"],
+        "uniform_location_type",
         builder.match_of(
-            k.call("g_uniform_loc", v("gl"), v("prog"), v("name"), v("len")),
-            "u",
+            kit.call("gl_uniform_location", use("gl"), use("program"), use("name"), use("length")),
+            "payload",
             None,
-            entry("some", k.ret(k.m(v("u"), "move", builder.tuple()))),
+            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         ),
     )
 
     # The canvas's context of a kind as its interface's handle (`getContext` yields any handle: the context's cast).
-    for name, ret, hook in [("cv_ctx2d", "ctx2d_t", "h_as_ctx2d"), ("cv_gl", "gl_t", "h_as_gl")]:
-        k.dep(
-            x,
+    for name, return_type, hook in [
+        ("canvas_context_2d", "context_2d_type", "host_as_context_2d"),
+        ("canvas_context_gl", "gl_type", "host_as_gl"),
+    ]:
+        kit.dep(
+            statements,
             name,
-            ["canvas", "kind", "len"],
-            ["canvas_ref", "t_pu8", "t_usize"],
-            ret,
+            ["canvas_element", "kind", "length"],
+            ["canvas_element_ref", "t_pu8", "t_usize"],
+            return_type,
             builder.sequence(
-                builder.let("any", k.call("cv_context", v("canvas"), v("kind"), v("len"))),
-                cast_ret(k.call(hook, v("any"))),
+                builder.let("any", kit.call("canvas_context", use("canvas_element"), use("kind"), use("length"))),
+                return_payload(kit.call(hook, use("any"))),
             ),
         )
 
-    def context(canvas, kind, dep):
-        """The canvas's context of `kind` by the dependency `dep` (`cv_ctx2d`, `cv_gl`)."""
-        return k.call(dep, canvas, *t(kind))
+    def context(canvas, kind, dependency):
+        """The canvas's context of `kind` by the dependency `dependency` (`canvas_context_2d`, `canvas_context_gl`)."""
+        return kit.call(dependency, canvas, *text_arguments(kind))
 
-    def shader(glv, prog, kind, text):
-        """Statements compiling a shader and attaching it to `prog` (the shader handle released after)."""
+    def shader(gl_context, program, kind, text):
+        """Statements compiling a shader and attaching it to `program` (the shader handle released after)."""
         return [
-            builder.let("sh", k.call("cv_shader", glv, K(kind))),
-            k.call("g_shader_source", glv, v("sh"), k.cstr(text), k.clen(text)),
-            k.call("g_compile_shader", glv, v("sh")),
-            k.call("g_attach", glv, prog, v("sh")),
+            builder.let("compiled_shader", kit.call("canvas_shader", gl_context, webgl_constant(kind))),
+            kit.call("gl_shader_source", gl_context, use("compiled_shader"), kit.cstr(text), kit.clen(text)),
+            kit.call("gl_compile_shader", gl_context, use("compiled_shader")),
+            kit.call("gl_attach", gl_context, program, use("compiled_shader")),
         ]
 
-    k.dep(x, "cv_scale", ["cv"], ["cv_ref"], "t_f64", builder.return_(k.val(c("scale"), "t_f64")))
-    # The area captures the pointer of `ev` (a child's drag goes on outside the area).
+    kit.dep(
+        statements,
+        "canvas_scale",
+        ["canvas"],
+        ["canvas_ref"],
+        "t_f64",
+        builder.return_(kit.val(state_field("scale"), "t_f64")),
+    )
+    # The area captures the pointer of `event` (a child's drag goes on outside the area).
 
     # world to CSS pixels of the area
-    def sx(wx):
-        return k.add(k.mul(k.sub(wx, c("cx")), c("scale")), k.mul(c("w"), builder.number(0.5)))
-
-    def sy(wy):
-        return k.add(k.mul(k.sub(wy, c("cy")), c("scale")), k.mul(c("h"), builder.number(0.5)))
-
-    def wx_of(px):
-        return k.add(c("cx"), k.div(k.sub(px, k.mul(c("w"), builder.number(0.5))), c("scale")))
-
-    def wy_of(py):
-        return k.add(c("cy"), k.div(k.sub(py, k.mul(c("h"), builder.number(0.5))), c("scale")))
-
-    def set_world(ctx):
-        """The 2D context drawing in world coordinates."""
-        d = k.mul(c("scale"), c("dpr"))
-        return k.call(
-            "x_set_transform",
-            cx(ctx),
-            d,
-            k.f64(0),
-            k.f64(0),
-            d,
-            k.mul(k.sub(k.mul(c("w"), builder.number(0.5)), k.mul(c("cx"), c("scale"))), c("dpr")),
-            k.mul(k.sub(k.mul(c("h"), builder.number(0.5)), k.mul(c("cy"), c("scale"))), c("dpr")),
+    def area_x(world_x):
+        return kit.add(
+            kit.mul(kit.sub(world_x, state_field("center_x")), state_field("scale")),
+            kit.mul(state_field("area_width"), builder.number(0.5)),
         )
 
-    def white(ctx):
+    def area_y(world_y):
+        return kit.add(
+            kit.mul(kit.sub(world_y, state_field("center_y")), state_field("scale")),
+            kit.mul(state_field("area_height"), builder.number(0.5)),
+        )
+
+    def world_x_of(pixel_x):
+        return kit.add(
+            state_field("center_x"),
+            kit.div(kit.sub(pixel_x, kit.mul(state_field("area_width"), builder.number(0.5))), state_field("scale")),
+        )
+
+    def world_y_of(pixel_y):
+        return kit.add(
+            state_field("center_y"),
+            kit.div(kit.sub(pixel_y, kit.mul(state_field("area_height"), builder.number(0.5))), state_field("scale")),
+        )
+
+    def set_world(context_name):
+        """The 2D context drawing in world coordinates."""
+        device_scale = kit.mul(state_field("scale"), state_field("device_pixel_ratio"))
+        return kit.call(
+            "context_set_transform",
+            state_context(context_name),
+            device_scale,
+            kit.f64(0),
+            kit.f64(0),
+            device_scale,
+            kit.mul(
+                kit.sub(
+                    kit.mul(state_field("area_width"), builder.number(0.5)),
+                    kit.mul(state_field("center_x"), state_field("scale")),
+                ),
+                state_field("device_pixel_ratio"),
+            ),
+            kit.mul(
+                kit.sub(
+                    kit.mul(state_field("area_height"), builder.number(0.5)),
+                    kit.mul(state_field("center_y"), state_field("scale")),
+                ),
+                state_field("device_pixel_ratio"),
+            ),
+        )
+
+    def white(context_name):
         return [
-            k.call("x_stroke_style", cx(ctx), *t("t_white")),
-            k.call("x_fill_style", cx(ctx), *t("t_white")),
+            kit.call("context_stroke_style", state_context(context_name), *text_arguments("text_white")),
+            kit.call("context_fill_style", state_context(context_name), *text_arguments("text_white")),
         ]
 
     # The grid: lines every 1, 2 or 5 times a power of ten millimetres, at least 24 CSS pixels apart; the origin's
     # axes stronger.
-    k.dep(
-        x,
-        "cv_grid_draw",
-        ["cv"],
-        ["cv_mut"],
+    kit.dep(
+        statements,
+        "canvas_grid_draw",
+        ["canvas"],
+        ["canvas_mut"],
         "t_void",
         builder.sequence(
             # the step: down to a power of ten under 24 pixels, then up through 1, 2, 5 to the first at or over
-            builder.let("step", k.f64(1)),
-            k.loop(
+            builder.let("step", kit.f64(1)),
+            kit.loop(
                 "down",
-                k.if_(k.lt(k.mul(v("step"), c("scale")), builder.number(24)), k.brk("down")),
-                builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(0.1))),
+                kit.if_(kit.lt(kit.mul(use("step"), state_field("scale")), builder.number(24)), kit.brk("down")),
+                builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(0.1))),
             ),
-            k.loop(
+            kit.loop(
                 "pick",
-                k.if_(k.ge(k.mul(v("step"), c("scale")), builder.number(24)), k.brk("pick")),
-                k.if_else(
-                    k.lt(k.mul(k.mul(v("step"), builder.number(2)), c("scale")), builder.number(24)),
-                    k.if_else(
-                        k.lt(k.mul(k.mul(v("step"), builder.number(5)), c("scale")), builder.number(24)),
-                        builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(10))),
-                        builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(5))),
+                kit.if_(kit.ge(kit.mul(use("step"), state_field("scale")), builder.number(24)), kit.brk("pick")),
+                kit.if_else(
+                    kit.lt(kit.mul(kit.mul(use("step"), builder.number(2)), state_field("scale")), builder.number(24)),
+                    kit.if_else(
+                        kit.lt(
+                            kit.mul(kit.mul(use("step"), builder.number(5)), state_field("scale")), builder.number(24)
+                        ),
+                        builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(10))),
+                        builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(5))),
                     ),
-                    builder.module_builder.set(v("step"), k.mul(v("step"), builder.number(2))),
+                    builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(2))),
                 ),
             ),
-            set_world("x_grid"),
-            *white("x_grid"),
-            k.call("x_alpha", cx("x_grid"), k.f64(0.25)),
-            k.call("x_line_width", cx("x_grid"), k.div(builder.number(1), c("scale"))),
-            builder.let("x0", wx_of(k.f64(0))),
-            builder.let("x1", wx_of(c("w"))),
-            builder.let("y0", wy_of(k.f64(0))),
-            builder.let("y1", wy_of(c("h"))),
-            k.call("x_begin", cx("x_grid")),
-            builder.let("gx", k.mul(k.floor(k.div(v("x0"), v("step"))), v("step"))),
-            k.loop(
-                "vert",
-                k.if_(k.gt(v("gx"), v("x1")), k.brk("vert")),
-                k.call("x_move", cx("x_grid"), v("gx"), v("y0")),
-                k.call("x_line", cx("x_grid"), v("gx"), v("y1")),
-                builder.module_builder.set(v("gx"), k.add(v("gx"), v("step"))),
+            set_world("grid_context"),
+            *white("grid_context"),
+            kit.call("context_alpha", state_context("grid_context"), kit.f64(0.25)),
+            kit.call(
+                "context_line_width", state_context("grid_context"), kit.div(builder.number(1), state_field("scale"))
             ),
-            builder.let("gy", k.mul(k.floor(k.div(v("y0"), v("step"))), v("step"))),
-            k.loop(
-                "horiz",
-                k.if_(k.gt(v("gy"), v("y1")), k.brk("horiz")),
-                k.call("x_move", cx("x_grid"), v("x0"), v("gy")),
-                k.call("x_line", cx("x_grid"), v("x1"), v("gy")),
-                builder.module_builder.set(v("gy"), k.add(v("gy"), v("step"))),
+            builder.let("x0", world_x_of(kit.f64(0))),
+            builder.let("x1", world_x_of(state_field("area_width"))),
+            builder.let("y0", world_y_of(kit.f64(0))),
+            builder.let("y1", world_y_of(state_field("area_height"))),
+            kit.call("context_begin", state_context("grid_context")),
+            builder.let("grid_x", kit.mul(kit.floor(kit.div(use("x0"), use("step"))), use("step"))),
+            kit.loop(
+                "vertical",
+                kit.if_(kit.gt(use("grid_x"), use("x1")), kit.brk("vertical")),
+                kit.call("context_move", state_context("grid_context"), use("grid_x"), use("y0")),
+                kit.call("context_line", state_context("grid_context"), use("grid_x"), use("y1")),
+                builder.module_builder.set(use("grid_x"), kit.add(use("grid_x"), use("step"))),
             ),
-            k.call("x_stroke", cx("x_grid")),
-            k.call("x_alpha", cx("x_grid"), k.f64(0.6)),
-            k.call("x_begin", cx("x_grid")),
-            k.call("x_move", cx("x_grid"), k.f64(0), v("y0")),
-            k.call("x_line", cx("x_grid"), k.f64(0), v("y1")),
-            k.call("x_move", cx("x_grid"), v("x0"), k.f64(0)),
-            k.call("x_line", cx("x_grid"), v("x1"), k.f64(0)),
-            k.call("x_stroke", cx("x_grid")),
-            k.call("x_alpha", cx("x_grid"), k.f64(1)),
+            builder.let("grid_y", kit.mul(kit.floor(kit.div(use("y0"), use("step"))), use("step"))),
+            kit.loop(
+                "horizontal",
+                kit.if_(kit.gt(use("grid_y"), use("y1")), kit.brk("horizontal")),
+                kit.call("context_move", state_context("grid_context"), use("x0"), use("grid_y")),
+                kit.call("context_line", state_context("grid_context"), use("x1"), use("grid_y")),
+                builder.module_builder.set(use("grid_y"), kit.add(use("grid_y"), use("step"))),
+            ),
+            kit.call("context_stroke", state_context("grid_context")),
+            kit.call("context_alpha", state_context("grid_context"), kit.f64(0.6)),
+            kit.call("context_begin", state_context("grid_context")),
+            kit.call("context_move", state_context("grid_context"), kit.f64(0), use("y0")),
+            kit.call("context_line", state_context("grid_context"), kit.f64(0), use("y1")),
+            kit.call("context_move", state_context("grid_context"), use("x0"), kit.f64(0)),
+            kit.call("context_line", state_context("grid_context"), use("x1"), kit.f64(0)),
+            kit.call("context_stroke", state_context("grid_context")),
+            kit.call("context_alpha", state_context("grid_context"), kit.f64(1)),
         ),
     )
     # The area's CSS size and the device pixel ratio, as they are now (the observer's callback, and a fit before the
     # first observation).
-    k.dep(
-        x,
-        "cv_measure",
-        ["cv"],
-        ["cv_mut"],
+    kit.dep(
+        statements,
+        "canvas_measure",
+        ["canvas"],
+        ["canvas_mut"],
         "t_void",
         builder.sequence(
             builder.let(
-                "win", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
+                "window", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
             ),
-            k.set(c("dpr"), k.call("h_dpr", v("win"))),
-            k.set(c("w"), f64(k.call("h_client_w", c("el")))),
-            k.set(c("h"), f64(k.call("h_client_h", c("el")))),
+            kit.set(state_field("device_pixel_ratio"), kit.call("host_device_pixel_ratio", use("window"))),
+            kit.set(state_field("area_width"), f64(kit.call("host_client_width", state_field("element")))),
+            kit.set(state_field("area_height"), f64(kit.call("host_client_height", state_field("element")))),
         ),
     )
-    k.dep(
-        x,
-        "cv_begin",
-        ["cv"],
-        ["cv_mut"],
+    kit.dep(
+        statements,
+        "canvas_begin",
+        ["canvas"],
+        ["canvas_mut"],
         "t_void",
         builder.sequence(
             builder.let(
-                "win", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
+                "window", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
             ),
-            k.set(c("dpr"), k.call("h_dpr", v("win"))),
-            builder.let("pw", k.trunc(k.ceil(k.mul(c("w"), c("dpr"))))),
-            builder.let("ph", k.trunc(k.ceil(k.mul(c("h"), c("dpr"))))),
-            k.if_(
-                k.or_(k.ne(v("pw"), c("pw")), k.ne(v("ph"), c("ph"))),
-                k.set(c("pw"), v("pw")),
-                k.set(c("ph"), v("ph")),
+            kit.set(state_field("device_pixel_ratio"), kit.call("host_device_pixel_ratio", use("window"))),
+            builder.let(
+                "device_width",
+                kit.trunc(kit.ceil(kit.mul(state_field("area_width"), state_field("device_pixel_ratio")))),
+            ),
+            builder.let(
+                "device_height",
+                kit.trunc(kit.ceil(kit.mul(state_field("area_height"), state_field("device_pixel_ratio")))),
+            ),
+            kit.if_(
+                kit.or_(
+                    kit.ne(use("device_width"), state_field("device_width")),
+                    kit.ne(use("device_height"), state_field("device_height")),
+                ),
+                kit.set(state_field("device_width"), use("device_width")),
+                kit.set(state_field("device_height"), use("device_height")),
                 *[
                     builder.sequence(
-                        k.call("h_set_w", c(cn), k.m(v("pw"), "wrap", k.lo("t_u32"))),
-                        k.call("h_set_h", c(cn), k.m(v("ph"), "wrap", k.lo("t_u32"))),
+                        kit.call(
+                            "host_set_width",
+                            state_field(canvas_name),
+                            kit.m(use("device_width"), "wrap", kit.lo("t_u32")),
+                        ),
+                        kit.call(
+                            "host_set_height",
+                            state_field(canvas_name),
+                            kit.m(use("device_height"), "wrap", kit.lo("t_u32")),
+                        ),
                     )
-                    for cn in ["c_grid", "c_gl", "c_over"]
+                    for canvas_name in ["grid_canvas", "gl_canvas", "overlay_canvas"]
                 ],
-                k.call("x_cap", cx("x_over"), *t("t_round")),
-                k.call("x_join", cx("x_over"), *t("t_round")),
+                kit.call("context_line_cap", state_context("overlay_context"), *text_arguments("text_round")),
+                kit.call("context_line_join", state_context("overlay_context"), *text_arguments("text_round")),
             ),
             *[
                 builder.sequence(
-                    k.call("x_reset", cx(ctx)),
-                    k.call(
-                        "x_clear",
-                        cx(ctx),
-                        k.f64(0),
-                        k.f64(0),
-                        f64(c("pw")),
-                        f64(c("ph")),
+                    kit.call("context_reset", state_context(context_name)),
+                    kit.call(
+                        "context_clear",
+                        state_context(context_name),
+                        kit.f64(0),
+                        kit.f64(0),
+                        f64(state_field("device_width")),
+                        f64(state_field("device_height")),
                     ),
                 )
-                for ctx in ["x_grid", "x_over"]
+                for context_name in ["grid_context", "overlay_context"]
             ],
-            k.call("g_viewport", gl(), builder.number(0), builder.number(0), c("pw"), c("ph")),
-            k.call("g_clear_color", gl(), builder.number(0), builder.number(0), builder.number(0), builder.number(0)),
-            k.call("g_clear", gl(), K("COLOR_BUFFER_BIT")),
-            k.if_(c("grid_on"), k.call("cv_grid_draw", v("cv"))),
-            set_world("x_over"),
+            kit.call(
+                "gl_viewport",
+                gl(),
+                builder.number(0),
+                builder.number(0),
+                state_field("device_width"),
+                state_field("device_height"),
+            ),
+            kit.call(
+                "gl_clear_color", gl(), builder.number(0), builder.number(0), builder.number(0), builder.number(0)
+            ),
+            kit.call("gl_clear", gl(), webgl_constant("COLOR_BUFFER_BIT")),
+            kit.if_(state_field("grid_on"), kit.call("canvas_grid_draw", use("canvas"))),
+            set_world("overlay_context"),
         ),
     )
 
-    def hex_push(buf, channel):
+    def hex_push(buffer, channel):
         """Pushes the channel (0..1) as two hex digits."""
-        return U(
+        return ui_call(
             "hex_byte",
-            buf,
-            k.trunc(k.add(k.mul(M("m_clamp", channel, k.f64(0), k.f64(1)), builder.number(255)), builder.number(0.5))),
+            buffer,
+            kit.trunc(
+                kit.add(
+                    kit.mul(math_call("m_clamp", channel, kit.f64(0), kit.f64(1)), builder.number(255)),
+                    builder.number(0.5),
+                )
+            ),
         )
 
     # A colour as CSS text (`#rrggbb` for three channels, `#rrggbbaa` for four) in a byte buffer.
-    k.dep(
-        x,
-        "cv_css",
-        ["buf", "r", "g", "b", "a"],
+    kit.dep(
+        statements,
+        "canvas_css",
+        ["buffer", "red", "green", "blue", "opacity"],
         ["bytes_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
-            k.m(v("buf"), "push", builder.module_builder.as_(builder.number(35), k.lo("t_u8"))),
-            hex_push(v("buf"), v("r")),
-            hex_push(v("buf"), v("g")),
-            hex_push(v("buf"), v("b")),
-            k.if_(k.lt(v("a"), k.f64(1)), hex_push(v("buf"), v("a"))),
+            kit.m(use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lo("t_u8"))),
+            hex_push(use("buffer"), use("red")),
+            hex_push(use("buffer"), use("green")),
+            hex_push(use("buffer"), use("blue")),
+            kit.if_(kit.lt(use("opacity"), kit.f64(1)), hex_push(use("buffer"), use("opacity"))),
         ),
     )
     # The vector layer's style for what follows: the colour (stroke and fill), the line width in world units and
     # the blend of the drawing over the layer.
-    k.dep(
-        x,
-        "cv_style",
-        ["cv", "color", "width", "blend"],
-        ["cv_mut", "rgba_t", "t_f64", "cblend_t"],
+    kit.dep(
+        statements,
+        "canvas_style",
+        ["canvas", "color", "width", "blend"],
+        ["canvas_mut", "rgba_type", "t_f64", "canvas_blend_type"],
         "t_void",
         builder.sequence(
-            builder.let("buf", k.call("bytes_new", builder.tuple())),
-            k.call(
-                "cv_css", v("buf"), *[builder.module_builder.field(v("color"), builder.number(i)) for i in range(4)]
+            builder.let("buffer", kit.call("bytes_new", builder.tuple())),
+            kit.call(
+                "canvas_css",
+                use("buffer"),
+                *[builder.module_builder.field(use("color"), builder.number(i)) for i in range(4)],
             ),
-            k.call(
-                "x_stroke_style",
-                cx("x_over"),
-                *k.sargs(k.bytes_str(v("buf"))),
+            kit.call(
+                "context_stroke_style",
+                state_context("overlay_context"),
+                *kit.sargs(kit.bytes_str(use("buffer"))),
             ),
-            k.call(
-                "x_fill_style",
-                cx("x_over"),
-                *k.sargs(k.bytes_str(v("buf"))),
+            kit.call(
+                "context_fill_style",
+                state_context("overlay_context"),
+                *kit.sargs(kit.bytes_str(use("buffer"))),
             ),
-            k.call("x_alpha", cx("x_over"), k.f64(1)),
-            k.call("x_line_width", cx("x_over"), k.div(v("width"), c("scale"))),
+            kit.call("context_alpha", state_context("overlay_context"), kit.f64(1)),
+            kit.call(
+                "context_line_width", state_context("overlay_context"), kit.div(use("width"), state_field("scale"))
+            ),
             builder.match_of(
-                v("blend"),
+                use("blend"),
                 "_",
                 None,
-                entry("normal", k.call("x_composite", cx("x_over"), *t("t_source_over"))),
+                entry(
+                    "normal",
+                    kit.call(
+                        "context_composite", state_context("overlay_context"), *text_arguments("text_source_over")
+                    ),
+                ),
                 entry(
                     "difference",
-                    k.call("x_composite", cx("x_over"), *t("t_difference")),
+                    kit.call("context_composite", state_context("overlay_context"), *text_arguments("text_difference")),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "cv_rect",
-        ["cv", "x0", "y0", "x1", "y1", "fill"],
-        ["cv_mut", "t_f64", "t_f64", "t_f64", "t_f64", "t_bool"],
+    kit.dep(
+        statements,
+        "canvas_rectangle",
+        ["canvas", "x0", "y0", "x1", "y1", "fill"],
+        ["canvas_mut", "t_f64", "t_f64", "t_f64", "t_f64", "t_bool"],
         "t_void",
         builder.sequence(
-            k.call("x_begin", cx("x_over")),
-            k.call(
-                "x_rect",
-                cx("x_over"),
-                v("x0"),
-                v("y0"),
-                k.sub(v("x1"), v("x0")),
-                k.sub(v("y1"), v("y0")),
+            kit.call("context_begin", state_context("overlay_context")),
+            kit.call(
+                "context_rectangle",
+                state_context("overlay_context"),
+                use("x0"),
+                use("y0"),
+                kit.sub(use("x1"), use("x0")),
+                kit.sub(use("y1"), use("y0")),
             ),
-            k.if_else(
-                v("fill"),
-                k.call("x_fill", cx("x_over"), k.call("opt_bytes_none")),
-                k.call("x_stroke", cx("x_over")),
+            kit.if_else(
+                use("fill"),
+                kit.call("context_fill", state_context("overlay_context"), kit.call("option_bytes_none")),
+                kit.call("context_stroke", state_context("overlay_context")),
             ),
         ),
     )
     # A polygon over `pts` (x, y pairs; fewer than two points draw nothing), closed.
-    k.dep(
-        x,
-        "cv_polygon",
-        ["cv", "pts", "fill"],
-        ["cv_mut", "f64s_ref", "t_bool"],
+    kit.dep(
+        statements,
+        "canvas_polygon",
+        ["canvas", "coordinates", "fill"],
+        ["canvas_mut", "f64s_ref", "t_bool"],
         "t_void",
         builder.sequence(
-            builder.let("n", k.div(builder.field(v("pts"), "len"), builder.number(2))),
-            k.if_(k.lt(v("n"), builder.number(2)), k.ret()),
-            k.call("x_begin", cx("x_over")),
-            k.call(
-                "x_move",
-                cx("x_over"),
-                k.m(v("pts"), "at", builder.number(0)),
-                k.m(v("pts"), "at", builder.number(1)),
+            builder.let("count", kit.div(builder.field(use("coordinates"), "len"), builder.number(2))),
+            kit.if_(kit.lt(use("count"), builder.number(2)), kit.ret()),
+            kit.call("context_begin", state_context("overlay_context")),
+            kit.call(
+                "context_move",
+                state_context("overlay_context"),
+                kit.m(use("coordinates"), "at", builder.number(0)),
+                kit.m(use("coordinates"), "at", builder.number(1)),
             ),
-            k.for_(
+            kit.for_(
                 "i",
-                k.num(1, "t_usize"),
-                v("n"),
+                kit.num(1, "t_usize"),
+                use("count"),
                 "points",
-                k.call(
-                    "x_line",
-                    cx("x_over"),
-                    k.m(v("pts"), "at", k.mul(v("i"), builder.number(2))),
-                    k.m(v("pts"), "at", k.add(k.mul(v("i"), builder.number(2)), builder.number(1))),
+                kit.call(
+                    "context_line",
+                    state_context("overlay_context"),
+                    kit.m(use("coordinates"), "at", kit.mul(use("i"), builder.number(2))),
+                    kit.m(use("coordinates"), "at", kit.add(kit.mul(use("i"), builder.number(2)), builder.number(1))),
                 ),
             ),
-            k.call("x_close", cx("x_over")),
-            k.if_else(
-                v("fill"),
-                k.call("x_fill", cx("x_over"), k.call("opt_bytes_none")),
-                k.call("x_stroke", cx("x_over")),
+            kit.call("context_close", state_context("overlay_context")),
+            kit.if_else(
+                use("fill"),
+                kit.call("context_fill", state_context("overlay_context"), kit.call("option_bytes_none")),
+                kit.call("context_stroke", state_context("overlay_context")),
             ),
         ),
     )
     # Text at a world position, in device pixels (unscaled: the transform is reset for it, then restored).
-    k.dep(
-        x,
-        "cv_text",
-        ["cv", "x", "y", "text"],
-        ["cv_mut", "t_f64", "t_f64", "str_t"],
+    kit.dep(
+        statements,
+        "canvas_text",
+        ["canvas", "x", "y", "text"],
+        ["canvas_mut", "t_f64", "t_f64", "string_type"],
         "t_void",
         builder.sequence(
             builder.let(
-                "px",
-                k.add(k.mul(k.sub(v("x"), c("cx")), c("scale")), k.mul(c("w"), builder.number(0.5))),
+                "pixel_x",
+                kit.add(
+                    kit.mul(kit.sub(use("x"), state_field("center_x")), state_field("scale")),
+                    kit.mul(state_field("area_width"), builder.number(0.5)),
+                ),
             ),
             builder.let(
-                "py",
-                k.add(k.mul(k.sub(v("y"), c("cy")), c("scale")), k.mul(c("h"), builder.number(0.5))),
+                "pixel_y",
+                kit.add(
+                    kit.mul(kit.sub(use("y"), state_field("center_y")), state_field("scale")),
+                    kit.mul(state_field("area_height"), builder.number(0.5)),
+                ),
             ),
-            k.call("x_reset", cx("x_over")),
-            k.call(
-                "x_set_transform",
-                cx("x_over"),
-                c("dpr"),
-                k.f64(0),
-                k.f64(0),
-                c("dpr"),
-                k.f64(0),
-                k.f64(0),
+            kit.call("context_reset", state_context("overlay_context")),
+            kit.call(
+                "context_set_transform",
+                state_context("overlay_context"),
+                state_field("device_pixel_ratio"),
+                kit.f64(0),
+                kit.f64(0),
+                state_field("device_pixel_ratio"),
+                kit.f64(0),
+                kit.f64(0),
             ),
-            k.call("x_font", cx("x_over"), *t("t_font")),
-            k.call(
-                "x_fill_text",
-                cx("x_over"),
-                *k.sargs(v("text")),
-                v("px"),
-                v("py"),
-                k.call("opt_f64_none"),
+            kit.call("context_font", state_context("overlay_context"), *text_arguments("text_font")),
+            kit.call(
+                "context_fill_text",
+                state_context("overlay_context"),
+                *kit.sargs(use("text")),
+                use("pixel_x"),
+                use("pixel_y"),
+                kit.call("option_f64_none"),
             ),
-            set_world("x_over"),
+            set_world("overlay_context"),
         ),
     )
-    k.dep(
-        x,
-        "cv_line",
-        ["cv", "x0", "y0", "x1", "y1"],
-        ["cv_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
+    kit.dep(
+        statements,
+        "canvas_line",
+        ["canvas", "x0", "y0", "x1", "y1"],
+        ["canvas_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
-            k.call("x_begin", cx("x_over")),
-            k.call("x_move", cx("x_over"), v("x0"), v("y0")),
-            k.call("x_line", cx("x_over"), v("x1"), v("y1")),
-            k.call("x_stroke", cx("x_over")),
+            kit.call("context_begin", state_context("overlay_context")),
+            kit.call("context_move", state_context("overlay_context"), use("x0"), use("y0")),
+            kit.call("context_line", state_context("overlay_context"), use("x1"), use("y1")),
+            kit.call("context_stroke", state_context("overlay_context")),
         ),
     )
-    k.dep(
-        x,
-        "cv_circle",
-        ["cv", "x", "y", "r", "fill"],
-        ["cv_mut", "t_f64", "t_f64", "t_f64", "t_bool"],
+    kit.dep(
+        statements,
+        "canvas_circle",
+        ["canvas", "x", "y", "radius", "fill"],
+        ["canvas_mut", "t_f64", "t_f64", "t_f64", "t_bool"],
         "t_void",
         builder.sequence(
-            k.call("x_begin", cx("x_over")),
-            k.call(
-                "x_arc",
-                cx("x_over"),
-                v("x"),
-                v("y"),
-                v("r"),
-                k.f64(0),
-                k.f64(6.283185307179586),
-                k.call("opt_bool_none"),
+            kit.call("context_begin", state_context("overlay_context")),
+            kit.call(
+                "context_arc",
+                state_context("overlay_context"),
+                use("x"),
+                use("y"),
+                use("radius"),
+                kit.f64(0),
+                kit.f64(6.283185307179586),
+                kit.call("option_bool_none"),
             ),
-            k.if_else(
-                v("fill"),
-                k.call("x_fill", cx("x_over"), k.call("opt_bytes_none")),
-                k.call("x_stroke", cx("x_over")),
+            kit.if_else(
+                use("fill"),
+                kit.call("context_fill", state_context("overlay_context"), kit.call("option_bytes_none")),
+                kit.call("context_stroke", state_context("overlay_context")),
             ),
         ),
     )
-    # A path: `cv_move` starts it at a point, `cv_line_to` extends it, `cv_stroke` strokes it.
-    k.dep(
-        x,
-        "cv_move",
-        ["cv", "x", "y"],
-        ["cv_mut", "t_f64", "t_f64"],
+    # A path: `canvas_move` starts it at a point, `canvas_line_to` extends it, `canvas_stroke` strokes it.
+    kit.dep(
+        statements,
+        "canvas_move",
+        ["canvas", "x", "y"],
+        ["canvas_mut", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
-            k.call("x_begin", cx("x_over")),
-            k.call("x_move", cx("x_over"), v("x"), v("y")),
+            kit.call("context_begin", state_context("overlay_context")),
+            kit.call("context_move", state_context("overlay_context"), use("x"), use("y")),
         ),
     )
-    k.dep(
-        x,
-        "cv_line_to",
-        ["cv", "x", "y"],
-        ["cv_mut", "t_f64", "t_f64"],
+    kit.dep(
+        statements,
+        "canvas_line_to",
+        ["canvas", "x", "y"],
+        ["canvas_mut", "t_f64", "t_f64"],
         "t_void",
-        k.call("x_line", cx("x_over"), v("x"), v("y")),
+        kit.call("context_line", state_context("overlay_context"), use("x"), use("y")),
     )
-    k.dep(x, "cv_stroke", ["cv"], ["cv_mut"], "t_void", k.call("x_stroke", cx("x_over")))
-    k.dep(
-        x,
-        "cv_tex_new",
-        ["cv"],
-        ["cv_mut"],
-        "tex_t",
+    kit.dep(
+        statements,
+        "canvas_stroke",
+        ["canvas"],
+        ["canvas_mut"],
+        "t_void",
+        kit.call("context_stroke", state_context("overlay_context")),
+    )
+    kit.dep(
+        statements,
+        "canvas_texture_new",
+        ["canvas"],
+        ["canvas_mut"],
+        "texture_type",
         builder.sequence(
-            builder.let("tex", k.call("g_create_tex", gl())),
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
-            k.call(
-                "g_tex_param",
+            builder.let("texture", kit.call("gl_create_texture", gl())),
+            kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
+            kit.call(
+                "gl_texture_parameter",
                 gl(),
-                K("TEXTURE_2D"),
-                K("TEXTURE_MIN_FILTER"),
-                K("LINEAR_MIPMAP_LINEAR"),
+                webgl_constant("TEXTURE_2D"),
+                webgl_constant("TEXTURE_MIN_FILTER"),
+                webgl_constant("LINEAR_MIPMAP_LINEAR"),
             ),
-            k.call(
-                "g_tex_param",
+            kit.call(
+                "gl_texture_parameter",
                 gl(),
-                K("TEXTURE_2D"),
-                K("TEXTURE_MAG_FILTER"),
-                K("LINEAR"),
+                webgl_constant("TEXTURE_2D"),
+                webgl_constant("TEXTURE_MAG_FILTER"),
+                webgl_constant("LINEAR"),
             ),
-            k.call(
-                "g_tex_param",
+            kit.call(
+                "gl_texture_parameter",
                 gl(),
-                K("TEXTURE_2D"),
-                K("TEXTURE_WRAP_S"),
-                K("CLAMP_TO_EDGE"),
+                webgl_constant("TEXTURE_2D"),
+                webgl_constant("TEXTURE_WRAP_S"),
+                webgl_constant("CLAMP_TO_EDGE"),
             ),
-            k.call(
-                "g_tex_param",
+            kit.call(
+                "gl_texture_parameter",
                 gl(),
-                K("TEXTURE_2D"),
-                K("TEXTURE_WRAP_T"),
-                K("CLAMP_TO_EDGE"),
+                webgl_constant("TEXTURE_2D"),
+                webgl_constant("TEXTURE_WRAP_T"),
+                webgl_constant("CLAMP_TO_EDGE"),
             ),
-            builder.return_(k.m(v("tex"), "move", builder.tuple())),
+            builder.return_(kit.m(use("texture"), "move", builder.tuple())),
         ),
     )
 
-    def px_checked():
-        """Statements binding `n` to the byte length (a `usize`) of `w` by `h` RGBA8 pixels (GL's i32 dimensions: a
-        negative one traps, the rest `wrap` losslessly); `px` holding another traps (the GL call reads exactly `n`
-        bytes from it)."""
+    def pixels_checked():
+        """Statements binding `byte_count` to the byte length (a `usize`) of `image_width` by `image_height` RGBA8
+        pixels (GL's i32 dimensions: a negative one traps, the rest `wrap` losslessly); `pixels` holding another traps
+        (the GL call reads exactly `byte_count` bytes from it)."""
         return [
-            k.if_(k.or_(k.lt(v("w"), builder.number(0)), k.lt(v("h"), builder.number(0))), trap(builder)),
-            builder.let("n", k.mul(k.mul(k.wrap(v("w"), "t_usize"), k.wrap(v("h"), "t_usize")), builder.number(4))),
-            k.if_(k.ne(builder.field(v("px"), "len"), v("n")), trap(builder)),
+            kit.if_(
+                kit.or_(kit.lt(use("image_width"), builder.number(0)), kit.lt(use("image_height"), builder.number(0))),
+                trap(builder),
+            ),
+            builder.let(
+                "byte_count",
+                kit.mul(
+                    kit.mul(kit.wrap(use("image_width"), "t_usize"), kit.wrap(use("image_height"), "t_usize")),
+                    builder.number(4),
+                ),
+            ),
+            kit.if_(kit.ne(builder.field(use("pixels"), "len"), use("byte_count")), trap(builder)),
         ]
 
-    k.dep(
-        x,
-        "cv_tex_set",
-        ["cv", "tex", "w", "h", "px"],
-        ["cv_mut", "tex_ref", "t_i32", "t_i32", "bytes_ref"],
+    kit.dep(
+        statements,
+        "canvas_texture_set",
+        ["canvas", "texture", "image_width", "image_height", "pixels"],
+        ["canvas_mut", "texture_ref", "t_i32", "t_i32", "bytes_ref"],
         "t_void",
         builder.sequence(
-            *px_checked(),
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
-            k.call(
-                "g_tex_image",
+            *pixels_checked(),
+            kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
+            kit.call(
+                "gl_texture_image",
                 gl(),
-                K("TEXTURE_2D"),
+                webgl_constant("TEXTURE_2D"),
                 builder.number(0),
-                K("RGBA"),
-                v("w"),
-                v("h"),
+                webgl_constant("RGBA"),
+                use("image_width"),
+                use("image_height"),
                 builder.number(0),
-                K("RGBA"),
-                K("UNSIGNED_BYTE"),
-                k.call(
-                    "opt_bytes_some",
-                    builder.tuple(builder.field(k.bytes_str(v("px")), "data"), v("n")),
+                webgl_constant("RGBA"),
+                webgl_constant("UNSIGNED_BYTE"),
+                kit.call(
+                    "option_bytes_some",
+                    builder.tuple(builder.field(kit.bytes_str(use("pixels")), "data"), use("byte_count")),
                 ),
             ),
-            k.call("g_mipmap", gl(), K("TEXTURE_2D")),
+            kit.call("gl_mipmap", gl(), webgl_constant("TEXTURE_2D")),
         ),
     )
 
-    # A rectangle of a texture's pixels replaced (RGBA8 rows, `w` wide), at (x, y) of a texture `cv_tex_set` filled.
-    k.dep(
-        x,
-        "cv_tex_sub",
-        ["cv", "tex", "x", "y", "w", "h", "px"],
-        ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_i32", "t_i32", "bytes_ref"],
+    # A rectangle of a texture's pixels replaced (RGBA8 rows, `image_width` wide), at (x, y) of a texture
+    # `canvas_texture_set` filled.
+    kit.dep(
+        statements,
+        "canvas_texture_sub_image",
+        ["canvas", "texture", "x", "y", "image_width", "image_height", "pixels"],
+        ["canvas_mut", "texture_ref", "t_i32", "t_i32", "t_i32", "t_i32", "bytes_ref"],
         "t_void",
         builder.sequence(
-            *px_checked(),
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
-            k.call(
-                "g_tex_sub",
+            *pixels_checked(),
+            kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
+            kit.call(
+                "gl_texture_sub_image",
                 gl(),
-                K("TEXTURE_2D"),
+                webgl_constant("TEXTURE_2D"),
                 builder.number(0),
-                v("x"),
-                v("y"),
-                v("w"),
-                v("h"),
-                K("RGBA"),
-                K("UNSIGNED_BYTE"),
-                k.call(
-                    "opt_bytes_some",
-                    builder.tuple(builder.field(k.bytes_str(v("px")), "data"), v("n")),
+                use("x"),
+                use("y"),
+                use("image_width"),
+                use("image_height"),
+                webgl_constant("RGBA"),
+                webgl_constant("UNSIGNED_BYTE"),
+                kit.call(
+                    "option_bytes_some",
+                    builder.tuple(builder.field(kit.bytes_str(use("pixels")), "data"), use("byte_count")),
                 ),
             ),
-            k.call("g_mipmap", gl(), K("TEXTURE_2D")),
+            kit.call("gl_mipmap", gl(), webgl_constant("TEXTURE_2D")),
         ),
     )
 
-    def clip_x(wx):
-        return k.sub(k.mul(k.div(sx(wx), c("w")), builder.number(2)), builder.number(1))
+    def clip_x(world_x):
+        return kit.sub(
+            kit.mul(kit.div(area_x(world_x), state_field("area_width")), builder.number(2)), builder.number(1)
+        )
 
-    def clip_y(wy):
-        return k.sub(builder.number(1), k.mul(k.div(sy(wy), c("h")), builder.number(2)))
+    def clip_y(world_y):
+        return kit.sub(
+            builder.number(1), kit.mul(kit.div(area_y(world_y), state_field("area_height")), builder.number(2))
+        )
 
-    def f32(val):
-        return k.m(val, "to_float", k.lo("t_f32"))
+    def f32(value):
+        return kit.m(value, "to_float", kit.lo("t_f32"))
 
-    k.dep(
-        x,
-        "cv_image",
-        ["cv", "tex", "x0", "y0", "x1", "y1", "alpha"],
-        ["cv_mut", "tex_ref", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
+    kit.dep(
+        statements,
+        "canvas_image",
+        ["canvas", "texture", "x0", "y0", "x1", "y1", "alpha"],
+        ["canvas_mut", "texture_ref", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
-            k.call(
-                "g_uniform4f",
+            kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
+            kit.call(
+                "gl_uniform4f",
                 gl(),
-                k.call("uloc_some", c("u_rect")),
-                f32(clip_x(v("x0"))),
-                f32(clip_y(v("y0"))),
-                f32(clip_x(v("x1"))),
-                f32(clip_y(v("y1"))),
+                kit.call("uniform_location_some", state_field("rectangle_uniform")),
+                f32(clip_x(use("x0"))),
+                f32(clip_y(use("y0"))),
+                f32(clip_x(use("x1"))),
+                f32(clip_y(use("y1"))),
             ),
-            k.call("g_uniform1f", gl(), k.call("uloc_some", c("u_alpha")), f32(v("alpha"))),
-            k.call("g_draw", gl(), K("TRIANGLE_STRIP"), builder.number(0), builder.number(4)),
+            kit.call(
+                "gl_uniform1f", gl(), kit.call("uniform_location_some", state_field("alpha_uniform")), f32(use("alpha"))
+            ),
+            kit.call("gl_draw", gl(), webgl_constant("TRIANGLE_STRIP"), builder.number(0), builder.number(4)),
         ),
     )
 
-    # The pointer record of the event `ev` as a `kind` event: the child's view of it (world and device positions,
+    # The pointer record of the event `event` as a `kind` event: the child's view of it (world and device positions,
     # button, stylus channels, time, modifiers).
-    def given(val):
-        """A double attribute `val` the DOM gave as an option: none when it is NaN (an attribute the device or the
+    def given(value):
+        """A double attribute `value` the DOM gave as an option: none when it is NaN (an attribute the device or the
         browser does not have). A valued block: the attribute is read once, then the option is the block's return.
         """
         return tm.body(
             builder,
-            builder.let("raw", val),
+            builder.let("raw", value),
             tm.return_method(
                 builder,
-                k.if_else(
-                    k.ne(v("raw"), v("raw")),
-                    k.call("opt_f64_none", builder.tuple()),
-                    k.call("opt_f64_some", v("raw")),
+                kit.if_else(
+                    kit.ne(use("raw"), use("raw")),
+                    kit.call("option_f64_none", builder.tuple()),
+                    kit.call("option_f64_some", use("raw")),
                 ),
             ),
         )
 
-    def pointer_record(me, pe):
-        """The pointer record of the event `me` (a `MouseEvent` borrow) as a `kind` event, its pen readings from `pe`
-        (a `PointerEvent` borrow of the same event; None: a mouse event has none)."""
+    def pointer_record(mouse_event, pointer_event):
+        """The pointer record of the event `mouse_event` (a `MouseEvent` borrow) as a `kind` event, its pen readings
+        from `pointer_event` (a `PointerEvent` borrow of the same event; None: a mouse event has none)."""
 
-        def pen(f):
-            return f(pe) if pe is not None else k.call("opt_f64_none", builder.tuple())
+        def pen(reader):
+            return reader(pointer_event) if pointer_event is not None else kit.call("option_f64_none", builder.tuple())
 
         return builder.return_(
             builder.module_builder.as_(
                 builder.record(
-                    entry("kind", v("kind")),
-                    entry("x", wx_of(v("ox"))),
-                    entry("y", wy_of(v("oy"))),
-                    entry("px", v("ox")),
-                    entry("py", v("oy")),
-                    entry("button", builder.module_builder.as_(k.call("h_button", me), k.lo("t_i32"))),
-                    entry("pressure", pen(lambda pe: given(f64(k.call("h_pressure", pe))))),
-                    entry("tilt_x", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_x", pe))))),
-                    entry("tilt_y", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_y", pe))))),
-                    entry("twist", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_twist", pe))))),
-                    entry("tangential", pen(lambda pe: given(f64(k.call("h_tangential", pe))))),
-                    entry("altitude", pen(lambda pe: given(k.call("h_altitude", pe)))),
-                    entry("azimuth", pen(lambda pe: given(k.call("h_azimuth", pe)))),
-                    entry("width", pen(lambda pe: given(k.call("h_width", pe)))),
-                    entry("height", pen(lambda pe: given(k.call("h_height", pe)))),
-                    entry("time", k.call("h_time", me)),
-                    entry("shift", k.call("h_shift", me)),
-                    entry("ctrl", k.call("h_ctrl", me)),
-                    entry("alt", k.call("h_alt", me)),
+                    entry("kind", use("kind")),
+                    entry("x", world_x_of(use("offset_x"))),
+                    entry("y", world_y_of(use("offset_y"))),
+                    entry("px", use("offset_x")),
+                    entry("py", use("offset_y")),
+                    entry("button", builder.module_builder.as_(kit.call("host_button", mouse_event), kit.lo("t_i32"))),
+                    entry("pressure", pen(lambda pointer_event: given(f64(kit.call("host_pressure", pointer_event))))),
+                    entry(
+                        "tilt_x",
+                        pen(
+                            lambda pointer_event: kit.call(
+                                "option_f64_some", kit.to_f64(kit.call("host_tilt_x", pointer_event))
+                            )
+                        ),
+                    ),
+                    entry(
+                        "tilt_y",
+                        pen(
+                            lambda pointer_event: kit.call(
+                                "option_f64_some", kit.to_f64(kit.call("host_tilt_y", pointer_event))
+                            )
+                        ),
+                    ),
+                    entry(
+                        "twist",
+                        pen(
+                            lambda pointer_event: kit.call(
+                                "option_f64_some", kit.to_f64(kit.call("host_twist", pointer_event))
+                            )
+                        ),
+                    ),
+                    entry(
+                        "tangential", pen(lambda pointer_event: given(f64(kit.call("host_tangential", pointer_event))))
+                    ),
+                    entry("altitude", pen(lambda pointer_event: given(kit.call("host_altitude", pointer_event)))),
+                    entry("azimuth", pen(lambda pointer_event: given(kit.call("host_azimuth", pointer_event)))),
+                    entry("width", pen(lambda pointer_event: given(kit.call("host_width", pointer_event)))),
+                    entry("height", pen(lambda pointer_event: given(kit.call("host_height", pointer_event)))),
+                    entry("time", kit.call("host_time", mouse_event)),
+                    entry("shift", kit.call("host_shift", mouse_event)),
+                    entry("control", kit.call("host_control", mouse_event)),
+                    entry("alt", kit.call("host_alt", mouse_event)),
                 ),
-                k.lo("pointer_t"),
+                kit.lo("pointer_type"),
             )
         )
 
-    # a pointer event's record (`cv_event`) and a mouse event's (`cv_event_mouse`, a double click: no pen readings)
-    for name, ref, pen_of in [("cv_event", "pev_ref", v("ev")), ("cv_event_mouse", "mouse_ref", None)]:
-        k.dep(
-            x,
+    # a pointer event's record (`canvas_event`) and a mouse event's (`canvas_event_mouse`, a double click: no pen
+    # readings)
+    for name, event_type, pen_event in [
+        ("canvas_event", "pointer_event_ref", use("event")),
+        ("canvas_event_mouse", "mouse_ref", None),
+    ]:
+        kit.dep(
+            statements,
             name,
-            ["cv", "ev", "kind"],
-            ["cv_ref", ref, "pkind_t"],
-            "pointer_t",
+            ["canvas", "event", "kind"],
+            ["canvas_ref", event_type, "pointer_kind_type"],
+            "pointer_type",
             builder.sequence(
-                builder.let("ox", k.call("h_offset_x", v("ev"))),
-                builder.let("oy", k.call("h_offset_y", v("ev"))),
-                pointer_record(v("ev"), pen_of),
+                builder.let("offset_x", kit.call("host_offset_x", use("event"))),
+                builder.let("offset_y", kit.call("host_offset_y", use("event"))),
+                pointer_record(use("event"), pen_event),
             ),
         )
     # The visible world rectangle.
-    k.dep(
-        x,
-        "cv_view",
-        ["cv"],
-        ["cv_ref"],
-        "rect_t",
+    kit.dep(
+        statements,
+        "canvas_view",
+        ["canvas"],
+        ["canvas_ref"],
+        "rectangle_type",
         builder.return_(
-            k.make(
-                "rect_t",
-                x0=wx_of(k.f64(0)),
-                y0=wy_of(k.f64(0)),
-                x1=wx_of(c("w")),
-                y1=wy_of(c("h")),
+            kit.make(
+                "rectangle_type",
+                x0=world_x_of(kit.f64(0)),
+                y0=world_y_of(kit.f64(0)),
+                x1=world_x_of(state_field("area_width")),
+                y1=world_y_of(state_field("area_height")),
             )
         ),
     )
-    k.dep(
-        x,
-        "cv_pointer",
-        ["cv", "ev", "kind"],
-        ["cv_mut", "pev_ref", "pkind_t"],
+    kit.dep(
+        statements,
+        "canvas_pointer",
+        ["canvas", "event", "kind"],
+        ["canvas_mut", "pointer_event_ref", "pointer_kind_type"],
         "t_bool",
         builder.sequence(
-            builder.let("px", f64(k.call("h_client_x", v("ev")))),
-            builder.let("py", f64(k.call("h_client_y", v("ev")))),
-            k.if_(
-                k.eq(v("kind"), constant(builder, k, "pkind", "down")),
-                builder.let("button", builder.module_builder.as_(k.call("h_button", v("ev")), k.lo("t_i32"))),
-                k.if_(
-                    k.and_(k.ne(v("button"), builder.number(1)), k.ne(v("button"), builder.number(2))),
-                    k.ret(k.b(False)),
+            builder.let("client_x", f64(kit.call("host_client_x", use("event")))),
+            builder.let("client_y", f64(kit.call("host_client_y", use("event")))),
+            kit.if_(
+                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "down")),
+                builder.let(
+                    "button", builder.module_builder.as_(kit.call("host_button", use("event")), kit.lo("t_i32"))
                 ),
-                k.set(c("panning"), k.b(True)),
-                k.set(c("pan_x"), v("px")),
-                k.set(c("pan_y"), v("py")),
-                k.call("h_capture", c("c_over"), k.call("h_pointer_id", v("ev"))),
-                U("prevent", v("ev")),
-                k.ret(k.b(True)),
+                kit.if_(
+                    kit.and_(kit.ne(use("button"), builder.number(1)), kit.ne(use("button"), builder.number(2))),
+                    kit.ret(kit.b(False)),
+                ),
+                kit.set(state_field("panning"), kit.b(True)),
+                kit.set(state_field("pan_x"), use("client_x")),
+                kit.set(state_field("pan_y"), use("client_y")),
+                kit.call("host_capture", state_field("overlay_canvas"), kit.call("host_pointer_id", use("event"))),
+                ui_call("prevent", use("event")),
+                kit.ret(kit.b(True)),
             ),
-            k.if_(k.not_(c("panning")), k.ret(k.b(False))),
+            kit.if_(kit.not_(state_field("panning")), kit.ret(kit.b(False))),
             # a cancelled pointer ends the pan where it is (the event's position means nothing)
-            k.if_(
-                k.eq(v("kind"), constant(builder, k, "pkind", "cancel")),
-                k.set(c("panning"), k.b(False)),
-                k.ret(k.b(True)),
+            kit.if_(
+                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "cancel")),
+                kit.set(state_field("panning"), kit.b(False)),
+                kit.ret(kit.b(True)),
             ),
-            k.set(c("cx"), k.sub(c("cx"), k.div(k.sub(v("px"), c("pan_x")), c("scale")))),
-            k.set(c("cy"), k.sub(c("cy"), k.div(k.sub(v("py"), c("pan_y")), c("scale")))),
-            k.set(c("pan_x"), v("px")),
-            k.set(c("pan_y"), v("py")),
-            k.if_(
-                k.eq(v("kind"), constant(builder, k, "pkind", "up")),
-                k.set(c("panning"), k.b(False)),
+            kit.set(
+                state_field("center_x"),
+                kit.sub(
+                    state_field("center_x"),
+                    kit.div(kit.sub(use("client_x"), state_field("pan_x")), state_field("scale")),
+                ),
             ),
-            builder.return_(k.b(True)),
+            kit.set(
+                state_field("center_y"),
+                kit.sub(
+                    state_field("center_y"),
+                    kit.div(kit.sub(use("client_y"), state_field("pan_y")), state_field("scale")),
+                ),
+            ),
+            kit.set(state_field("pan_x"), use("client_x")),
+            kit.set(state_field("pan_y"), use("client_y")),
+            kit.if_(
+                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "up")),
+                kit.set(state_field("panning"), kit.b(False)),
+            ),
+            builder.return_(kit.b(True)),
         ),
     )
-    k.dep(
-        x,
-        "cv_wheel",
-        ["cv", "ev"],
-        ["cv_mut", "wheel_ref"],
+    kit.dep(
+        statements,
+        "canvas_wheel",
+        ["canvas", "event"],
+        ["canvas_mut", "wheel_ref"],
         "t_void",
         builder.sequence(
-            U("prevent", v("ev")),
-            builder.let("dy", k.call("h_delta_y", v("ev"))),
+            ui_call("prevent", use("event")),
+            builder.let("delta_y", kit.call("host_delta_y", use("event"))),
             # lines and pages as about 16 and 400 pixels
-            builder.let("mode", k.m(k.call("h_delta_mode", v("ev")), "wrap", k.lo("t_i32"))),
-            k.if_(
-                k.eq(v("mode"), builder.number(1)),
-                builder.module_builder.set(v("dy"), k.mul(v("dy"), builder.number(16))),
+            builder.let("mode", kit.m(kit.call("host_delta_mode", use("event")), "wrap", kit.lo("t_i32"))),
+            kit.if_(
+                kit.eq(use("mode"), builder.number(1)),
+                builder.module_builder.set(use("delta_y"), kit.mul(use("delta_y"), builder.number(16))),
             ),
-            k.if_(
-                k.eq(v("mode"), builder.number(2)),
-                builder.module_builder.set(v("dy"), k.mul(v("dy"), builder.number(400))),
+            kit.if_(
+                kit.eq(use("mode"), builder.number(2)),
+                builder.module_builder.set(use("delta_y"), kit.mul(use("delta_y"), builder.number(400))),
             ),
-            builder.let("ox", k.call("h_offset_x", v("ev"))),
-            builder.let("oy", k.call("h_offset_y", v("ev"))),
-            builder.let("wx", wx_of(v("ox"))),
-            builder.let("wy", wy_of(v("oy"))),
-            builder.let("f", M("m_exp", k.mul(v("dy"), builder.number(-0.0015)))),
-            k.set(
-                c("scale"),
-                M("m_clamp", k.mul(c("scale"), v("f")), k.f64(0.01), k.f64(10000)),
+            builder.let("offset_x", kit.call("host_offset_x", use("event"))),
+            builder.let("offset_y", kit.call("host_offset_y", use("event"))),
+            builder.let("world_x", world_x_of(use("offset_x"))),
+            builder.let("world_y", world_y_of(use("offset_y"))),
+            builder.let("factor", math_call("m_exp", kit.mul(use("delta_y"), builder.number(-0.0015)))),
+            kit.set(
+                state_field("scale"),
+                math_call("m_clamp", kit.mul(state_field("scale"), use("factor")), kit.f64(0.01), kit.f64(10000)),
             ),
-            k.set(
-                c("cx"),
-                k.sub(v("wx"), k.div(k.sub(v("ox"), k.mul(c("w"), builder.number(0.5))), c("scale"))),
+            kit.set(
+                state_field("center_x"),
+                kit.sub(
+                    use("world_x"),
+                    kit.div(
+                        kit.sub(use("offset_x"), kit.mul(state_field("area_width"), builder.number(0.5))),
+                        state_field("scale"),
+                    ),
+                ),
             ),
-            k.set(
-                c("cy"),
-                k.sub(v("wy"), k.div(k.sub(v("oy"), k.mul(c("h"), builder.number(0.5))), c("scale"))),
+            kit.set(
+                state_field("center_y"),
+                kit.sub(
+                    use("world_y"),
+                    kit.div(
+                        kit.sub(use("offset_y"), kit.mul(state_field("area_height"), builder.number(0.5))),
+                        state_field("scale"),
+                    ),
+                ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "cv_recenter",
-        ["cv"],
-        ["cv_mut"],
+    kit.dep(
+        statements,
+        "canvas_recenter",
+        ["canvas"],
+        ["canvas_mut"],
         "t_void",
         builder.sequence(
-            k.set(c("cx"), k.f64(0)),
-            k.set(c("cy"), k.f64(0)),
-            k.set(c("scale"), c("unit_px")),
+            kit.set(state_field("center_x"), kit.f64(0)),
+            kit.set(state_field("center_y"), kit.f64(0)),
+            kit.set(state_field("scale"), state_field("unit_scale")),
         ),
     )
-    k.dep(
-        x,
-        "cv_fit",
-        ["cv", "rect"],
-        ["cv_mut", "rect_opt_t"],
+    kit.dep(
+        statements,
+        "canvas_fit",
+        ["canvas", "rectangle"],
+        ["canvas_mut", "rectangle_option_type"],
         "t_void",
         builder.sequence(
-            builder.let("x0", k.f64(0)),
-            builder.let("y0", k.f64(0)),
-            builder.let("x1", k.f64(0)),
-            builder.let("y1", k.f64(0)),
+            builder.let("x0", kit.f64(0)),
+            builder.let("y0", kit.f64(0)),
+            builder.let("x1", kit.f64(0)),
+            builder.let("y1", kit.f64(0)),
             builder.match_of(
-                v("rect"),
-                "r",
+                use("rectangle"),
+                "extent",
                 None,
                 entry(
                     "some",
                     builder.sequence(
-                        *[builder.module_builder.set(v(n), builder.field(v("r"), n)) for n in editor_types.RECT_FIELDS]
+                        *[
+                            builder.module_builder.set(use(name), builder.field(use("extent"), name))
+                            for name in editor_types.RECTANGLE_FIELDS
+                        ]
                     ),
                 ),
                 entry("none", builder.sequence()),
             ),
-            k.if_(
-                k.or_(k.le(v("x1"), v("x0")), k.le(v("y1"), v("y0"))),
-                k.call("cv_recenter", v("cv")),
-                k.ret(),
+            kit.if_(
+                kit.or_(kit.le(use("x1"), use("x0")), kit.le(use("y1"), use("y0"))),
+                kit.call("canvas_recenter", use("canvas")),
+                kit.ret(),
             ),
-            k.call("cv_measure", v("cv")),
-            k.set(c("cx"), k.mul(k.add(v("x0"), v("x1")), builder.number(0.5))),
-            k.set(c("cy"), k.mul(k.add(v("y0"), v("y1")), builder.number(0.5))),
-            k.set(
-                c("scale"),
-                k.mul(
-                    k.fmin(
-                        k.div(c("w"), k.sub(v("x1"), v("x0"))),
-                        k.div(c("h"), k.sub(v("y1"), v("y0"))),
+            kit.call("canvas_measure", use("canvas")),
+            kit.set(state_field("center_x"), kit.mul(kit.add(use("x0"), use("x1")), builder.number(0.5))),
+            kit.set(state_field("center_y"), kit.mul(kit.add(use("y0"), use("y1")), builder.number(0.5))),
+            kit.set(
+                state_field("scale"),
+                kit.mul(
+                    kit.fmin(
+                        kit.div(state_field("area_width"), kit.sub(use("x1"), use("x0"))),
+                        kit.div(state_field("area_height"), kit.sub(use("y1"), use("y0"))),
                     ),
                     builder.number(0.9),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "cv_grid",
-        ["cv"],
-        ["cv_mut"],
+    kit.dep(
+        statements,
+        "canvas_grid",
+        ["canvas"],
+        ["canvas_mut"],
         "t_void",
-        k.set(c("grid_on"), k.not_(c("grid_on"))),
+        kit.set(state_field("grid_on"), kit.not_(state_field("grid_on"))),
     )
-    # The canvas's closures (editor-ui's `ev_cb`), each owning a share of its state (the pointer ones a share of the
-    # child too): the toolbar's change its view; the listeners' pan (`cv_pointer`, else the child gets the event),
-    # zoom, suppress the context menu and pass double clicks on. Each holds the state's writer for its own work only:
-    # the child is called with it released. The event is released after.
-    cap = builder.field(builder.use("self"), "cv")
+    # The canvas's closures (editor-ui's `event_callable`), each owning a share of its state (the pointer ones a share
+    # of the child too): the toolbar's change its view; the listeners' pan (`canvas_pointer`, else the child gets the
+    # event), zoom, suppress the context menu and pass double clicks on. Each holds the state's writer for its own work
+    # only: the child is called with it released. The event is released after.
+    captured_state = builder.field(builder.use("self"), "canvas")
 
-    def with_cv(*stmts):
-        """`stmts` with `cv` the state's record (its writer held until they end)."""
-        return builder.sequence(*component.guarded(builder, k, "cv", cap, "cv"), *stmts)
+    def with_canvas(*statements):
+        """`statements` with `canvas` the state's record (its writer held until they end)."""
+        return builder.sequence(*component.guarded(builder, kit, "canvas", captured_state, "canvas"), *statements)
 
-    def pointer_of(ev, kind, panned=None, record="cv_event"):
-        """Statements leaving the block `__ph` with none when the canvas takes the event for its own pan (`panned` the
-        kind it checks, when given), and the option of the pointer record of the event `ev` as a `kind` event
-        (`record`: `cv_event` of a pointer event, `cv_event_mouse` of a mouse event); both over the state's record
-        `cv` (its guard held by the caller)."""
-        stmts = []
+    def pointer_of(event, kind, panned=None, record="canvas_event"):
+        """Statements leaving the block `__pointer_block` with none when the canvas takes the event for its own pan
+        (`panned` the kind it checks, when given), and the option of the pointer record of the event `event` as a `kind`
+        event (`record`: `canvas_event` of a pointer event, `canvas_event_mouse` of a mouse event); both over the
+        state's record `canvas` (its guard held by the caller)."""
+        statements = []
         if panned is not None:
-            stmts.append(
-                k.if_(
-                    k.call("cv_pointer", v("cv"), builder.use("arg"), constant(builder, k, "pkind", panned)),
-                    builder.module_builder.return_to("__ph", k.call("opt_ptr_none")),
+            statements.append(
+                kit.if_(
+                    kit.call(
+                        "canvas_pointer",
+                        use("canvas"),
+                        builder.use("arg"),
+                        constant(builder, kit, "pointer_kind", panned),
+                    ),
+                    builder.module_builder.return_to("__pointer_block", kit.call("option_pointer_none")),
                 )
             )
-        return stmts, k.call("opt_ptr_some", k.call(record, v("cv"), ev, constant(builder, k, "pkind", kind)))
+        return statements, kit.call(
+            "option_pointer_some", kit.call(record, use("canvas"), event, constant(builder, kit, "pointer_kind", kind))
+        )
 
-    def to_child(method, opt):
-        """The child's `method` with the pointer record `opt` holds (nothing for none), the child's writer held."""
+    def to_child(method, option):
+        """The child's `method` with the pointer record `option` holds (nothing for none), the child's writer held."""
         return builder.match_of(
-            opt,
-            "__p",
+            option,
+            "__pointer",
             None,
             entry(
                 "some",
                 builder.sequence(
                     builder.let(
-                        "__cg",
-                        k.call(
-                            "chd_wguard",
+                        "__child_guard",
+                        kit.call(
+                            "child_write_guard",
                             builder.call(
-                                builder.field(builder.field(builder.use("self"), "chd"), "get"), builder.tuple()
+                                builder.field(builder.field(builder.use("self"), "child"), "get"), builder.tuple()
                             ),
                         ),
                     ),
                     builder.call(
-                        builder.field(builder.call(builder.field(v("__cg"), "get"), builder.tuple()), method), v("__p")
+                        builder.field(
+                            builder.call(builder.field(use("__child_guard"), "get"), builder.tuple()), method
+                        ),
+                        use("__pointer"),
                     ),
                 ),
             ),
             entry("none", builder.sequence()),
         )
 
-    def phased(method, kind, panned=None, before=(), record="cv_event"):
+    def phased(method, kind, panned=None, before=(), record="canvas_event"):
         """The pointer record computed under the state's guard (`before` statements there first), then the child's
         `method` with the state released."""
-        stmts, value = pointer_of(builder.use("arg"), kind, panned, record)
+        statements, value = pointer_of(builder.use("arg"), kind, panned, record)
         return builder.sequence(
             builder.let(
-                "__pr",
+                "__pointer_record",
                 builder.module_builder.labeled(
-                    "__ph",
+                    "__pointer_block",
                     builder.sequence(
-                        *component.guarded(builder, k, "cv", cap, "cv"),
-                        *stmts,
+                        *component.guarded(builder, kit, "canvas", captured_state, "canvas"),
+                        *statements,
                         *before,
-                        builder.module_builder.return_to("__ph", value),
+                        builder.module_builder.return_to("__pointer_block", value),
                     ),
                 ),
             ),
-            to_child(method, v("__pr")),
+            to_child(method, use("__pointer_record")),
         )
 
     def coalesced():
         """The child's `move` once per coalesced event of the move `arg` (the event itself when it carries none),
         unless the canvas took the move for its pan."""
 
-        def one(ev):
-            _, value = pointer_of(ev, "move")
+        def one(event):
+            _, value = pointer_of(event, "move")
             return builder.sequence(
                 builder.let(
-                    "__pr",
+                    "__pointer_record",
                     builder.module_builder.labeled(
-                        "__ph",
+                        "__pointer_block",
                         builder.sequence(
-                            *component.guarded(builder, k, "cv", cap, "cv"),
-                            builder.module_builder.return_to("__ph", value),
+                            *component.guarded(builder, kit, "canvas", captured_state, "canvas"),
+                            builder.module_builder.return_to("__pointer_block", value),
                         ),
                     ),
                 ),
-                to_child("move", v("__pr")),
+                to_child("move", use("__pointer_record")),
             )
 
         return builder.sequence(
             builder.let(
                 "__panned",
                 builder.module_builder.labeled(
-                    "__pp",
+                    "__pan_block",
                     builder.sequence(
-                        *component.guarded(builder, k, "cv", cap, "cv"),
+                        *component.guarded(builder, kit, "canvas", captured_state, "canvas"),
                         builder.module_builder.return_to(
-                            "__pp",
-                            k.call("cv_pointer", v("cv"), builder.use("arg"), constant(builder, k, "pkind", "move")),
+                            "__pan_block",
+                            kit.call(
+                                "canvas_pointer",
+                                use("canvas"),
+                                builder.use("arg"),
+                                constant(builder, kit, "pointer_kind", "move"),
+                            ),
                         ),
                     ),
                 ),
             ),
-            k.if_(
-                k.not_(v("__panned")),
-                builder.let("seq", k.call("h_coalesced", builder.use("arg"))),
+            kit.if_(
+                kit.not_(use("__panned")),
+                builder.let("sequence", kit.call("host_coalesced", builder.use("arg"))),
                 # the hooks' u32 count and index are wasm32's `usize`
-                builder.let("n", k.call("h_seq_len", v("seq"))),
-                k.if_else(
-                    k.eq(v("n"), builder.number(0)),
+                builder.let("count", kit.call("host_sequence_length", use("sequence"))),
+                kit.if_else(
+                    kit.eq(use("count"), builder.number(0)),
                     one(builder.use("arg")),
-                    k.for_(
+                    kit.for_(
                         "i",
-                        k.num(0, "t_usize"),
-                        v("n"),
+                        kit.num(0, "t_usize"),
+                        use("count"),
                         "coalesced",
-                        builder.let("one", k.call("h_seq_get", v("seq"), v("i"))),
+                        builder.let("coalesced_handle", kit.call("host_sequence_get", use("sequence"), use("i"))),
                         # a sequence's element is any handle: borrowed as the PointerEvent the spec's
                         # `getCoalescedEvents` yields (none traps)
                         builder.match_of(
-                            k.call("h_ref_pev", v("one")),
-                            "one_ev",
+                            kit.call("host_ref_pointer_event", use("coalesced_handle")),
+                            "coalesced_event",
                             None,
-                            entry("some", one(v("one_ev"))),
+                            entry("some", one(use("coalesced_event"))),
                             entry("none", trap(builder)),
                         ),
                     ),
@@ -1599,8 +1838,8 @@ def module(builder):
     # (closure, body, whether it shares the child); the callable is the closure's event's (`CLOSURE_CALLABLES`: a
     # pointer event's, a double click's mouse event, a wheel event; a toolbar button's click an `Event`)
     closures = [
-        ("recenter_make", with_cv(k.call("cv_recenter", v("cv"))), False),
-        ("grid_make", with_cv(k.call("cv_grid", v("cv"))), False),
+        ("recenter_make", with_canvas(kit.call("canvas_recenter", use("canvas"))), False),
+        ("grid_make", with_canvas(kit.call("canvas_grid", use("canvas"))), False),
         # a press the child gets captures the pointer, so its moves and release reach the child too
         (
             "down_make",
@@ -1608,7 +1847,13 @@ def module(builder):
                 "down",
                 "down",
                 "down",
-                [k.call("h_capture", builder.field(v("cv"), "c_over"), k.call("h_pointer_id", builder.use("arg")))],
+                [
+                    kit.call(
+                        "host_capture",
+                        builder.field(use("canvas"), "overlay_canvas"),
+                        kit.call("host_pointer_id", builder.use("arg")),
+                    )
+                ],
             ),
             True,
         ),
@@ -1616,14 +1861,16 @@ def module(builder):
         ("up_make", phased("up", "up", "up"), True),
         # a cancelled pointer (the browser took it: a gesture, a lost capture) ends what it was doing, as a release
         ("cancel_make", phased("up", "up", "cancel"), True),
-        ("dblclick_make", phased("dblclick", "down", record="cv_event_mouse"), True),
-        ("wheel_make", with_cv(k.call("cv_wheel", v("cv"), builder.use("arg"))), False),
-        ("ctxmenu_make", U("prevent", builder.use("arg")), False),
+        ("dblclick_make", phased("dblclick", "down", record="canvas_event_mouse"), True),
+        ("wheel_make", with_canvas(kit.call("canvas_wheel", use("canvas"), builder.use("arg"))), False),
+        ("context_menu_make", ui_call("prevent", builder.use("arg")), False),
     ]
     POINTER = {name for name, _, child in closures if child}
-    for name, body_, child in closures:
-        capture = [entry("cv", builder.use("cv_t"))] + ([entry("chd", builder.use("chd_t"))] if child else [])
-        x.append(
+    for name, body, child in closures:
+        capture = [entry("canvas", builder.use("canvas_type"))] + (
+            [entry("child", builder.use("child_type"))] if child else []
+        )
+        statements.append(
             builder.let(
                 name,
                 builder.field(
@@ -1632,7 +1879,7 @@ def module(builder):
                         builder.record(
                             entry("callable", builder.use(CLOSURE_CALLABLES[name])),
                             entry("capture", builder.record(*capture)),
-                            entry("body", builder.stage(body_)),
+                            entry("body", builder.stage(body)),
                         ),
                     ),
                     "make",
@@ -1642,18 +1889,22 @@ def module(builder):
 
     # The observer's callback: the area's size followed and a frame asked for (its arguments, two handles, are
     # released unused).
-    x.append(
+    statements.append(
         builder.let(
             "resize_make",
             builder.field(
                 builder.call(
                     builder.field(builder.use("closure"), "new"),
                     builder.record(
-                        entry("callable", builder.use("ro_cb_t")),
-                        entry("capture", builder.record(entry("cv", builder.use("cv_t")))),
+                        entry("callable", builder.use("resize_callable_type")),
+                        entry("capture", builder.record(entry("canvas", builder.use("canvas_type")))),
                         entry(
                             "body",
-                            builder.stage(builder.sequence(with_cv(k.call("cv_measure", v("cv"))), U("invalidate"))),
+                            builder.stage(
+                                builder.sequence(
+                                    with_canvas(kit.call("canvas_measure", use("canvas"))), ui_call("invalidate")
+                                )
+                            ),
                         ),
                     ),
                 ),
@@ -1664,156 +1915,196 @@ def module(builder):
 
     def closure(name):
         """An owned closure owning a share of the canvas's state (and of its child, for a pointer closure)."""
-        captures = [entry("cv", share())]
+        captures = [entry("canvas", share())]
         if name in POINTER:
-            captures.append(entry("chd", component.share(builder, k, "chd", v("chd_o"))))
-        return component.closure(builder, k, name, builder.record(*captures))
+            captures.append(entry("child", component.share(builder, kit, "child", use("child_owner"))))
+        return component.closure(builder, kit, name, builder.record(*captures))
 
-    k.dep(
-        x,
-        "cv_new",
-        ["parent", "fit", "child", "opts"],
-        ["node_ref", "ev_cb_t", "cv_child_t", "cv_opts_t"],
-        "cvc_t",
+    kit.dep(
+        statements,
+        "canvas_new",
+        ["parent", "fit", "child", "options"],
+        ["node_ref", "event_callable_type", "canvas_child_type", "canvas_options_type"],
+        "canvas_component_type",
         builder.sequence(
-            U("style", v("parent"), ts("t_css")),
-            builder.let("el", U("el", v("parent"), ts("t_div"), ts("c_canvas"))),
+            ui_call("style", use("parent"), text_string("text_css")),
+            builder.let(
+                "element", ui_call("element", use("parent"), text_string("text_div"), text_string("class_canvas"))
+            ),
             # the background as an inline style
             builder.sequence(
-                builder.let("css", k.call("bytes_new", builder.tuple())),
+                builder.let("css", kit.call("bytes_new", builder.tuple())),
                 *[
-                    k.m(v("css"), "push", builder.module_builder.as_(builder.number(b), k.lo("t_u8")))
-                    for b in b"background: "
+                    kit.m(use("css"), "push", builder.module_builder.as_(builder.number(byte), kit.lo("t_u8")))
+                    for byte in b"background: "
                 ],
-                k.call(
-                    "cv_css",
-                    v("css"),
+                kit.call(
+                    "canvas_css",
+                    use("css"),
                     *[
-                        builder.module_builder.field(builder.field(v("opts"), "background"), builder.number(i))
+                        builder.module_builder.field(builder.field(use("options"), "background"), builder.number(i))
                         for i in range(4)
                     ],
                 ),
-                k.call(
-                    "h_set_attr",
-                    v("el"),
-                    *t("t_style"),
-                    *k.sargs(k.bytes_str(v("css"))),
+                kit.call(
+                    "host_set_attribute",
+                    use("element"),
+                    *text_arguments("text_style"),
+                    *kit.sargs(kit.bytes_str(use("css"))),
                 ),
             ),
-            *[builder.let(cn, k.call("cv_canvas", v("el"))) for cn in ["c_grid", "c_gl", "c_over"]],
+            *[
+                builder.let(canvas_name, kit.call("canvas_element_new", use("element")))
+                for canvas_name in ["grid_canvas", "gl_canvas", "overlay_canvas"]
+            ],
             # the grid and vector layers blend over the picture as the options say
             builder.match_of(
-                builder.field(v("opts"), "blend"),
+                builder.field(use("options"), "blend"),
                 "_",
                 None,
                 entry("normal", builder.sequence()),
                 entry(
                     "difference",
                     builder.sequence(
-                        *[k.call("h_set_attr", v(cn), *t("t_style"), *t("t_blend_css")) for cn in ["c_grid", "c_over"]]
+                        *[
+                            kit.call(
+                                "host_set_attribute",
+                                use(canvas_name),
+                                *text_arguments("text_style"),
+                                *text_arguments("text_blend_css"),
+                            )
+                            for canvas_name in ["grid_canvas", "overlay_canvas"]
+                        ]
                     ),
                 ),
             ),
-            builder.let("bar", U("el", v("el"), ts("t_div"), ts("c_toolbar"))),
-            builder.let("x_grid", context(v("c_grid"), "t_2d", "cv_ctx2d")),
-            builder.let("x_over", context(v("c_over"), "t_2d", "cv_ctx2d")),
-            builder.let("gl", context(v("c_gl"), "t_webgl2", "cv_gl")),
-            k.call("x_cap", v("x_over"), *t("t_round")),
-            k.call("x_join", v("x_over"), *t("t_round")),
-            # The tile program.
-            builder.let("prog", k.call("g_create_program", v("gl"))),
-            *shader(v("gl"), v("prog"), "VERTEX_SHADER", "c_vs_text"),
-            *shader(v("gl"), v("prog"), "FRAGMENT_SHADER", "c_fs_text"),
-            k.call("g_link", v("gl"), v("prog")),
-            k.call("g_use", v("gl"), k.call("prog_some", v("prog"))),
-            builder.let("u_rect", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_rect"))),
-            builder.let("u_alpha", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_alpha"))),
-            # the sampler reads texture unit 0, where `cv_image` binds the texture
-            builder.let("u_tex", k.call("cv_uloc", v("gl"), v("prog"), *t("t_u_tex"))),
-            k.call("g_uniform1i", v("gl"), k.call("uloc_some", v("u_tex")), k.i32(0)),
-            k.call("g_enable", v("gl"), K("BLEND")),
-            k.call("g_blend", v("gl"), K("ONE"), K("ONE_MINUS_SRC_ALPHA")),
-            builder.let("chd_o", component.shared_value(builder, k, "chd", k.m(v("child"), "move", builder.tuple()))),
             builder.let(
-                "cv_o",
+                "toolbar", ui_call("element", use("element"), text_string("text_div"), text_string("class_toolbar"))
+            ),
+            builder.let("grid_context", context(use("grid_canvas"), "text_2d", "canvas_context_2d")),
+            builder.let("overlay_context", context(use("overlay_canvas"), "text_2d", "canvas_context_2d")),
+            builder.let("gl", context(use("gl_canvas"), "text_webgl2", "canvas_context_gl")),
+            kit.call("context_line_cap", use("overlay_context"), *text_arguments("text_round")),
+            kit.call("context_line_join", use("overlay_context"), *text_arguments("text_round")),
+            # The tile program.
+            builder.let("program", kit.call("gl_create_program", use("gl"))),
+            *shader(use("gl"), use("program"), "VERTEX_SHADER", "c_string_vertex_shader_text"),
+            *shader(use("gl"), use("program"), "FRAGMENT_SHADER", "c_string_fragment_shader_text"),
+            kit.call("gl_link", use("gl"), use("program")),
+            kit.call("gl_use", use("gl"), kit.call("program_some", use("program"))),
+            builder.let(
+                "rectangle_uniform",
+                kit.call("canvas_uniform_location", use("gl"), use("program"), *text_arguments("text_u_rect")),
+            ),
+            builder.let(
+                "alpha_uniform",
+                kit.call("canvas_uniform_location", use("gl"), use("program"), *text_arguments("text_u_alpha")),
+            ),
+            # the sampler reads texture unit 0, where `canvas_image` binds the texture
+            builder.let(
+                "texture_uniform",
+                kit.call("canvas_uniform_location", use("gl"), use("program"), *text_arguments("text_u_tex")),
+            ),
+            kit.call("gl_uniform1i", use("gl"), kit.call("uniform_location_some", use("texture_uniform")), kit.i32(0)),
+            kit.call("gl_enable", use("gl"), webgl_constant("BLEND")),
+            kit.call("gl_blend", use("gl"), webgl_constant("ONE"), webgl_constant("ONE_MINUS_SRC_ALPHA")),
+            builder.let(
+                "child_owner",
+                component.shared_value(builder, kit, "child", kit.m(use("child"), "move", builder.tuple())),
+            ),
+            builder.let(
+                "canvas_owner",
                 component.shared_new(
                     builder,
-                    k,
-                    "cv",
+                    kit,
+                    "canvas",
                     [
-                        *[(f, k.m(v(f), "move", builder.tuple())) for f, _ in MADE_FIELDS],
-                        ("grid_on", k.b(True)),
-                        ("panning", k.b(False)),
-                        ("pw", k.i32(0)),
-                        ("ph", k.i32(0)),
-                        ("w", k.f64(0)),
-                        ("h", k.f64(0)),
-                        ("dpr", k.f64(1)),
-                        ("cx", k.f64(0)),
-                        ("cy", k.f64(0)),
-                        ("scale", k.div(builder.number(1), builder.field(v("opts"), "units"))),
-                        ("pan_x", k.f64(0)),
-                        ("pan_y", k.f64(0)),
-                        ("unit_px", k.div(builder.number(1), builder.field(v("opts"), "units"))),
+                        *[(field, kit.m(use(field), "move", builder.tuple())) for field, _ in MADE_FIELDS],
+                        ("grid_on", kit.b(True)),
+                        ("panning", kit.b(False)),
+                        ("device_width", kit.i32(0)),
+                        ("device_height", kit.i32(0)),
+                        ("area_width", kit.f64(0)),
+                        ("area_height", kit.f64(0)),
+                        ("device_pixel_ratio", kit.f64(1)),
+                        ("center_x", kit.f64(0)),
+                        ("center_y", kit.f64(0)),
+                        ("scale", kit.div(builder.number(1), builder.field(use("options"), "units"))),
+                        ("pan_x", kit.f64(0)),
+                        ("pan_y", kit.f64(0)),
+                        ("unit_scale", kit.div(builder.number(1), builder.field(use("options"), "units"))),
                     ],
                 ),
             ),
             # the listeners and the toolbar's buttons over closures sharing the state (the area and the element
             # reached under the state's guard, released before the record is made)
-            builder.let("listeners", k.call("listeners_new", builder.tuple())),
+            builder.let("listeners", kit.call("listeners_new", builder.tuple())),
             builder.sequence(
-                *component.guarded(builder, k, "cv", v("cv_o"), "cv"),
+                *component.guarded(builder, kit, "canvas", use("canvas_owner"), "canvas"),
                 *[
-                    k.m(
-                        v("listeners"),
+                    kit.m(
+                        use("listeners"),
                         "push",
-                        U("listen_" + LISTENED[ev], c("c_over"), closure(ev + "_make")),
+                        ui_call("listen_" + LISTENED[event], state_field("overlay_canvas"), closure(event + "_make")),
                     )
-                    for ev in LISTENED
+                    for event in LISTENED
                 ],
             ),
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
-            builder.let("rcb", builder.call(k.lo("resize_make"), builder.record(entry("cv", share())))),
             builder.let(
-                "rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", k.m(v("rcb"), "move", builder.tuple())))
+                "resize_closure", builder.call(kit.lo("resize_make"), builder.record(entry("canvas", share())))
             ),
-            builder.let("ro", k.call("h_ro_new", v("rfn"))),
+            builder.let(
+                "resize_callback",
+                kit.call(
+                    "host_resize_observer_callback",
+                    kit.lib("closure", "callback_of", kit.m(use("resize_closure"), "move", builder.tuple())),
+                ),
+            ),
+            builder.let("resize_observer", kit.call("host_resize_observer_new", use("resize_callback"))),
             builder.sequence(
-                *component.guarded(builder, k, "cv", v("cv_o"), "cv"),
-                k.call("h_ro_observe", v("ro"), c("el"), k.call("any_none")),
+                *component.guarded(builder, kit, "canvas", use("canvas_owner"), "canvas"),
+                kit.call(
+                    "host_resize_observer_observe", use("resize_observer"), state_field("element"), kit.call("any_none")
+                ),
             ),
             builder.let(
-                "rrec",
-                k.call(
-                    "rorec_new",
+                "resize_record",
+                kit.call(
+                    "resize_new",
                     builder.record(
-                        entry("ro", k.m(v("ro"), "move", builder.tuple())),
-                        entry("fn", k.m(v("rfn"), "move", builder.tuple())),
+                        entry("resize_observer", kit.m(use("resize_observer"), "move", builder.tuple())),
+                        entry("function", kit.m(use("resize_callback"), "move", builder.tuple())),
                     ),
                 ),
             ),
             # the toolbar's buttons (`fit` is the editor's callable, taken owned), then the component record once
             builder.let(
-                "recenter_b",
-                U("button", v("bar"), ts("t_recenter"), closure("recenter_make")),
+                "recenter_button",
+                ui_call("button", use("toolbar"), text_string("text_recenter"), closure("recenter_make")),
             ),
             builder.let(
-                "fit_b",
-                U("button", v("bar"), ts("t_fit"), k.m(v("fit"), "move", builder.tuple())),
+                "fit_button",
+                ui_call("button", use("toolbar"), text_string("text_fit"), kit.m(use("fit"), "move", builder.tuple())),
             ),
-            builder.let("grid_b", U("button", v("bar"), ts("t_grid"), closure("grid_make"))),
+            builder.let(
+                "grid_button", ui_call("button", use("toolbar"), text_string("text_grid"), closure("grid_make"))
+            ),
             builder.return_(
-                k.call(
-                    "cvc_make",
+                kit.call(
+                    "canvas_component_make",
                     builder.record(
-                        entry("listeners", k.m(v("listeners"), "move", builder.tuple())),
-                        *[entry(c, k.m(v(c + "_b"), "move", builder.tuple())) for c in ["recenter", "fit", "grid"]],
-                        entry("resize", k.m(v("rrec"), "move", builder.tuple())),
-                        entry("state", k.m(v("cv_o"), "move", builder.tuple())),
+                        entry("listeners", kit.m(use("listeners"), "move", builder.tuple())),
+                        *[
+                            entry(button, kit.m(use(button + "_button"), "move", builder.tuple()))
+                            for button in ["recenter", "fit", "grid"]
+                        ],
+                        entry("resize", kit.m(use("resize_record"), "move", builder.tuple())),
+                        entry("state", kit.m(use("canvas_owner"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
-    k.finish(x)
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    kit.finish(statements)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

@@ -1,23 +1,24 @@
 """raster-color.atz: how ink mixes, in two swappable models behind one interface (llvm target; dependencies, typed with
 the ecosystem's libraries).
 
-Wet ink, on the paper or in a bristle, is an `ink_t`, a record of three channels `c0, c1, c2` and an `amount`
-(f64) whose meaning is the model's: RGB
+Wet ink, on the paper or in a bristle, is an `ink_type`, a record of three channels `channel_0, channel_1, channel_2`
+and an `amount` (f64) whose meaning is the model's: RGB
 premultiplied linear red, green, blue and coverage, mixing by painting over; Kubelka-Munk (three bands) the pigments'
 absorption (K, scattering taken as 1) of red, green and blue summed by concentration, and the amount, so mixed inks
 absorb what each absorbs (blue and yellow make green). Paper pixels are four f32 values of the same, in an `f32s`
 (editor-types.atz) at a pixel's index (its first value's).
 
-A model is a `color` interface value (iface-llvm.atz: `color_t` owned, `color_ref` borrowed): `rc_model(model)`
-makes one (owned) for the model `model` (a `cmodel`: `rgb` or `km`, Kubelka-Munk; both implementations are
+A model is a `color` interface value (iface-llvm.atz: `color_type` owned, `color_ref` borrowed): `color_new(model)`
+makes one (owned) for the model `model` (a `color_model`: `rgb` or `km`, Kubelka-Munk; both implementations are
 stateless). Its
-methods: `ink((lr, lg, lb))` is one unit of ink of a linear RGB color; `deposit((data, i, ink, amount))` puts
-`amount` (0..1) of the ink `ink` (an amount-weighted mixture: its fourth value is its amount) on the pixel at `i` (a
-`usize` position) of `data`; `take((data, i, frac, ink))` takes the fraction `frac` of the pixel's ink and is `ink` plus
-it; `rgb((data, i))` is the pixel over white paper as linear RGB (`rgb_t`, three f64). Model-free: `rc_mix(dst, src,
-frac)` is `dst` moved the fraction `frac` toward `src` (a reservoir refilled); `rc_srgb(c)` encodes a linear value for
-display (a `u8`, rounded); `rc_gradient(stops, t)` is the linear RGB color at `t` (0..1) of the evenly spaced sRGB stops
-`stops` (`rgbs_t`: a vec of `rgb_t`, at least one), interpolated in linear light.
+methods: `ink((linear_red, linear_green, linear_blue))` is one unit of ink of a linear RGB color; `deposit((data, i,
+ink, amount))` puts `amount` (0..1) of the ink `ink` (an amount-weighted mixture: its fourth value is its amount) on the
+pixel at `i` (a `usize` position) of `data`; `take((data, i, fraction, ink))` takes the fraction `fraction` of the
+pixel's ink and is `ink` plus it; `rgb((data, i))` is the pixel over white paper as linear RGB (`rgb_type`, three f64).
+Model-free: `color_mix(held, refill, fraction)` is `held` moved the fraction `fraction` toward `refill` (a reservoir
+refilled); `color_srgb(channel)` encodes a linear value for display (a `u8`, rounded); `color_gradient(stops, position)`
+is the linear RGB color at `position` (0..1) of the evenly spaced sRGB stops `stops` (`rgbs_type`: a vec of `rgb_type`,
+at least one), interpolated in linear light.
 """
 
 import math
@@ -33,106 +34,113 @@ FILE = "raster-color.atz"
 # The paper's reflectance (a little below white, so its absorption is finite).
 PAPER = 0.97
 # The sRGB encoder's table size (entries over 0..1).
-LUT_N = 4096
+SRGB_TABLE_SIZE = 4096
 
 
 def _srgb_table():
-    """The sRGB encoder's table: entry i the standard curve's encoding of i / LUT_N as a byte, rounded."""
+    """The sRGB encoder's table: entry i the standard curve's encoding of i / SRGB_TABLE_SIZE as a byte, rounded."""
     out = []
-    for i in range(LUT_N + 1):
-        c = i / LUT_N
-        s = c * 12.92 if c <= 0.0031308 else 1.055 * math.pow(c, 1 / 2.4) - 0.055
-        out.append(math.floor(s * 255 + 0.5))
+    for i in range(SRGB_TABLE_SIZE + 1):
+        linear = i / SRGB_TABLE_SIZE
+        encoded = linear * 12.92 if linear <= 0.0031308 else 1.055 * math.pow(linear, 1 / 2.4) - 0.055
+        out.append(math.floor(encoded * 255 + 0.5))
     return out
 
 
 # The interface's methods: (name, argument type binding, result type binding).
 METHODS = [
-    ("ink", "rgb_t", "ink_t"),
-    ("deposit", "deposit_args_t", "t_void"),
-    ("take", "take_args_t", "ink_t"),
-    ("rgb", "rgb_args_t", "rgb_t"),
+    ("ink", "rgb_type", "ink_type"),
+    ("deposit", "deposit_arguments_type", "t_void"),
+    ("take", "take_arguments_type", "ink_type"),
+    ("rgb", "rgb_arguments_type", "rgb_type"),
 ]
 
 TYPE_EXPORTS = (
     [
-        "ink_t",
-        "rgb_t",
-        "color_t",
+        "ink_type",
+        "rgb_type",
+        "color_type",
         "color_ref",
-        "cmodel_t",
-        "cmodel_rgb",
-        "cmodel_km",
+        "color_model_type",
+        "color_model_rgb",
+        "color_model_km",
     ]
-    + ["cmodel_of_index"]
-    + ["rgbs_" + f for f in component.VEC_PARTS]
+    + ["color_model_of_index"]
+    + ["rgbs_" + part for part in component.VEC_PARTS]
 )
-EXPORTS = ["rc_model", "rc_mix", "rc_srgb", "rc_gradient"]
+EXPORTS = ["color_new", "color_mix", "color_srgb", "color_gradient"]
 
 
 def module(builder):
-    k = Kit(builder)
+    kit = Kit(builder)
 
-    def _types(x):
-        x.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
-        x.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
+    def _types(statements):
+        statements.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
+        statements.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
         # the color model: RGB (paint over) or Kubelka-Munk (pigment)
-        component.enum(builder, x, "cmodel", ["rgb", "km"])
-        for n in [
+        component.enum(builder, statements, "color_model", ["rgb", "km"])
+        for name in [
             "f64s_ref",
             "f32s_ref",
             "f32s_mut",
-            "bytes_t",
+            "bytes_type",
             "bytes_new",
         ]:
-            x.append(builder.let(n, builder.field(builder.use("types"), n)))
-        x.append(
+            statements.append(builder.let(name, builder.field(builder.use("types"), name)))
+        statements.append(
             builder.let(
-                "ink_t",
+                "ink_type",
                 builder.call(
                     builder.field(builder.use("llvm"), "record"),
-                    builder.record(*[entry(f, builder.use("t_f64")) for f in ["c0", "c1", "c2", "amount"]]),
+                    builder.record(
+                        *[
+                            entry(part, builder.use("t_f64"))
+                            for part in ["channel_0", "channel_1", "channel_2", "amount"]
+                        ]
+                    ),
                 ),
             )
         )
-        x.append(builder.let("rgb_t", builder.field(builder.use("types"), "rgb_t")))
-        x.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-        component.vec(builder, x, "rgbs", "rgb_t")
-        x.append(builder.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_usize", "ink_t", "t_f64"])))
-        x.append(builder.let("take_args_t", k.tuple_t(["f32s_mut", "t_usize", "t_f64", "ink_t"])))
-        x.append(builder.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_usize"])))
+        statements.append(builder.let("rgb_type", builder.field(builder.use("types"), "rgb_type")))
+        statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+        component.vec(builder, statements, "rgbs", "rgb_type")
+        statements.append(
+            builder.let("deposit_arguments_type", kit.tuple_t(["f32s_mut", "t_usize", "ink_type", "t_f64"]))
+        )
+        statements.append(builder.let("take_arguments_type", kit.tuple_t(["f32s_mut", "t_usize", "t_f64", "ink_type"])))
+        statements.append(builder.let("rgb_arguments_type", kit.tuple_t(["f32s_ref", "t_usize"])))
         return [
             "f64s_ref",
             "t_pv",
-            "ink_t",
-            "rgb_t",
-            *["rgbs_" + f for f in component.VEC_PARTS],
-            "deposit_args_t",
-            "take_args_t",
-            "rgb_args_t",
+            "ink_type",
+            "rgb_type",
+            *["rgbs_" + part for part in component.VEC_PARTS],
+            "deposit_arguments_type",
+            "take_arguments_type",
+            "rgb_arguments_type",
         ]
 
-    def _model(x):
-        x.append(builder.let("iface", builder.import_local("iface", iface_lib.FILE)))
-        x.append(
+    def _model(statements):
+        statements.append(builder.let("interface", builder.import_local("interface", iface_lib.FILE)))
+        statements.append(
             builder.let(
-                "color_r",
+                "color_definition",
                 builder.call(
-                    builder.field(builder.use("iface"), "declare"),
+                    builder.field(builder.use("interface"), "declare"),
                     builder.record(
                         entry(
                             "methods",
                             builder.record(
                                 *[
                                     entry(
-                                        m,
+                                        method,
                                         builder.record(
-                                            entry("arg", builder.use(arg)),
-                                            entry("ret", builder.use(ret)),
+                                            entry("arg", builder.use(argument)),
+                                            entry("ret", builder.use(result)),
                                             entry("self", builder.string("shared")),
                                         ),
                                     )
-                                    for m, arg, ret in METHODS
+                                    for method, argument, result in METHODS
                                 ]
                             ),
                         )
@@ -140,263 +148,342 @@ def module(builder):
                 ),
             )
         )
-        for f in ["t", "ref", "mut"]:
-            x.append(builder.let("color_" + f, builder.field(builder.use("color_r"), "type" if f == "t" else f)))
-        return ["color_t", "color_ref"]
+        for part in ["type", "ref", "mut"]:
+            statements.append(
+                builder.let(
+                    "color_" + part, builder.field(builder.use("color_definition"), "type" if part == "type" else part)
+                )
+            )
+        return ["color_type", "color_ref"]
 
-    def _methods(x):
-        x.append(builder.let("math", builder.import_local("math", math_llvm.FILE)))
-        x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-        v = builder.use
-        f = k.f64
+    def _methods(statements):
+        statements.append(builder.let("math", builder.import_local("math", math_llvm.FILE)))
+        statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+        use = builder.use
+        f64 = kit.f64
 
-        def M(fn, *args):
-            return k.lib("math", fn, *args)
+        def math_call(function, *arguments):
+            return kit.lib("math", function, *arguments)
 
-        def ink(c0, c1, c2, amount):
+        def ink(channel_0, channel_1, channel_2, amount):
             return builder.module_builder.as_(
-                builder.record(entry("c0", c0), entry("c1", c1), entry("c2", c2), entry("amount", amount)),
-                k.lo("ink_t"),
+                builder.record(
+                    entry("channel_0", channel_0),
+                    entry("channel_1", channel_1),
+                    entry("channel_2", channel_2),
+                    entry("amount", amount),
+                ),
+                kit.lo("ink_type"),
             )
 
-        def inkf(val, c):
-            """Channel `c` (0..2) of the ink `val`, or its amount (3)."""
-            return builder.field(val, "amount" if c == 3 else "c%d" % c)
+        def ink_channel(value, channel):
+            """Channel `channel` (0..2) of the ink `value`, or its amount (3)."""
+            return builder.field(value, "amount" if channel == 3 else "channel_%d" % channel)
 
-        def rgb(*vals):
-            return builder.module_builder.as_(builder.tuple(*vals), k.lo("rgb_t"))
+        def rgb(*values):
+            return builder.module_builder.as_(builder.tuple(*values), kit.lo("rgb_type"))
 
-        def fld(tup, i):
-            return builder.module_builder.field(tup, builder.number(i))
+        def tuple_item(tuple_value, i):
+            return builder.module_builder.field(tuple_value, builder.number(i))
 
-        def px(i):
+        def pixel_value(i):
             """The paper value `i` from the pixel's index (f32), as f64."""
-            return k.m(k.m(v("data"), "at", k.add(v("i"), builder.number(i))), "to_float", k.lo("t_f64"))
+            return kit.m(kit.m(use("data"), "at", kit.add(use("i"), builder.number(i))), "to_float", kit.lo("t_f64"))
 
-        def set_px(i, val):
-            return k.set(
-                k.m(v("data"), "at", k.add(v("i"), builder.number(i))),
-                k.m(val, "to_float", k.lo("t_f32")),
+        def set_pixel_value(i, value):
+            return kit.set(
+                kit.m(use("data"), "at", kit.add(use("i"), builder.number(i))),
+                kit.m(value, "to_float", kit.lo("t_f32")),
             )
 
         # sRGB decoding and encoding (the standard curve).
-        k.dep(
-            x,
-            "rc_linear",
-            ["c"],
+        kit.dep(
+            statements,
+            "color_linear",
+            ["channel"],
             ["t_f64"],
             "t_f64",
             builder.sequence(
-                k.if_(k.le(v("c"), builder.number(0.04045)), k.ret(k.div(v("c"), builder.number(12.92)))),
+                kit.if_(
+                    kit.le(use("channel"), builder.number(0.04045)),
+                    kit.ret(kit.div(use("channel"), builder.number(12.92))),
+                ),
                 builder.return_(
-                    M("m_pow", k.div(k.add(v("c"), builder.number(0.055)), builder.number(1.055)), k.f64(2.4))
+                    math_call(
+                        "m_pow",
+                        kit.div(kit.add(use("channel"), builder.number(0.055)), builder.number(1.055)),
+                        kit.f64(2.4),
+                    )
                 ),
             ),
         )
-        # The encoder's table: LUT_N + 1 entries over 0..1 (`_srgb_table`, constant data), read with linear
+        # The encoder's table: SRGB_TABLE_SIZE + 1 entries over 0..1 (`_srgb_table`, constant data), read with linear
         # interpolation (within 1/512 of the exact curve).
-        x.append(
+        statements.append(
             builder.let(
                 "srgb_table",
                 builder.call(
                     builder.field(builder.use("llvm"), "data_dep"),
                     builder.record(
-                        entry("name", builder.string("rc_srgb_table")),
+                        entry("name", builder.string("color_srgb_table")),
                         entry("elem", builder.use("t_u8")),
-                        entry("values", builder.tuple(*[builder.number(b) for b in _srgb_table()])),
+                        entry("values", builder.tuple(*[builder.number(byte) for byte in _srgb_table()])),
                     ),
                 ),
             )
         )
 
-        def lut_f64(table, i):
-            return k.m(k.at(table, i), "to_float", k.lo("t_f64"))
+        def table_f64(table, i):
+            return kit.m(kit.at(table, i), "to_float", kit.lo("t_f64"))
 
-        k.dep(
-            x,
-            "rc_srgb",
-            ["c"],
+        kit.dep(
+            statements,
+            "color_srgb",
+            ["channel"],
             ["t_f64"],
             "t_u8",
             builder.sequence(
-                builder.let("l", builder.call(k.lo("srgb_table"), builder.tuple())),
-                builder.let("t", k.mul(M("m_clamp", v("c"), f(0), f(1)), builder.number(LUT_N))),
-                # the table position (`t` is clamped non-negative)
-                builder.let("i", k.m(k.floor(v("t")), "trunc", k.lo("t_usize"))),
-                k.if_(k.ge(v("i"), builder.number(LUT_N)), k.ret(k.at(v("l"), builder.number(LUT_N)))),
-                builder.let("a", lut_f64(v("l"), v("i"))),
-                builder.let("b", lut_f64(v("l"), k.add(v("i"), builder.number(1)))),
-                builder.let("s", k.add(v("a"), k.mul(k.sub(v("b"), v("a")), k.sub(v("t"), k.to_f64(v("i")))))),
-                builder.return_(k.m(k.trunc(k.floor(k.add(v("s"), builder.number(0.5)))), "wrap", k.lo("t_u8"))),
+                builder.let("encoder_table", builder.call(kit.lo("srgb_table"), builder.tuple())),
+                builder.let(
+                    "table_position",
+                    kit.mul(math_call("m_clamp", use("channel"), f64(0), f64(1)), builder.number(SRGB_TABLE_SIZE)),
+                ),
+                # the table position (`table_position` is clamped non-negative)
+                builder.let("i", kit.m(kit.floor(use("table_position")), "trunc", kit.lo("t_usize"))),
+                kit.if_(
+                    kit.ge(use("i"), builder.number(SRGB_TABLE_SIZE)),
+                    kit.ret(kit.at(use("encoder_table"), builder.number(SRGB_TABLE_SIZE))),
+                ),
+                builder.let("lower", table_f64(use("encoder_table"), use("i"))),
+                builder.let("upper", table_f64(use("encoder_table"), kit.add(use("i"), builder.number(1)))),
+                builder.let(
+                    "encoded",
+                    kit.add(
+                        use("lower"),
+                        kit.mul(
+                            kit.sub(use("upper"), use("lower")), kit.sub(use("table_position"), kit.to_f64(use("i")))
+                        ),
+                    ),
+                ),
+                builder.return_(
+                    kit.m(kit.trunc(kit.floor(kit.add(use("encoded"), builder.number(0.5)))), "wrap", kit.lo("t_u8"))
+                ),
             ),
         )
 
-        def ks(r):
+        def kubelka_munk_ratio(reflectance):
             """Kubelka-Munk absorption over scattering of a reflectance (kept within 0.001..0.999)."""
-            rr = M("m_clamp", r, f(0.001), f(0.999))
-            return k.div(
-                k.mul(k.sub(builder.number(1), rr), k.sub(builder.number(1), rr)), k.mul(builder.number(2), rr)
+            clamped = math_call("m_clamp", reflectance, f64(0.001), f64(0.999))
+            return kit.div(
+                kit.mul(kit.sub(builder.number(1), clamped), kit.sub(builder.number(1), clamped)),
+                kit.mul(builder.number(2), clamped),
             )
 
         # The two models' methods: dependencies over the model handle and the method's argument tuple.
-        def method(name, args_t, ret, names, *body_):
-            k.dep(
-                x,
+        def method(name, arguments_type, result_type, names, *body):
+            kit.dep(
+                statements,
                 name,
-                ["self", "args"],
-                ["t_pv", args_t],
-                ret,
+                ["self", "arguments"],
+                ["t_pv", arguments_type],
+                result_type,
                 builder.sequence(
                     *[
-                        builder.let(n, builder.module_builder.field(v("args"), builder.number(i)))
-                        for i, n in enumerate(names)
+                        builder.let(binding_name, builder.module_builder.field(use("arguments"), builder.number(i)))
+                        for i, binding_name in enumerate(names)
                     ],
-                    *body_,
+                    *body,
                 ),
             )
 
         method(
             "rgb_ink",
-            "rgb_t",
-            "ink_t",
-            ["lr", "lg", "lb"],
-            builder.return_(ink(v("lr"), v("lg"), v("lb"), f(1))),
+            "rgb_type",
+            "ink_type",
+            ["linear_red", "linear_green", "linear_blue"],
+            builder.return_(ink(use("linear_red"), use("linear_green"), use("linear_blue"), f64(1))),
         )
         method(
             "km_ink",
-            "rgb_t",
-            "ink_t",
-            ["lr", "lg", "lb"],
-            builder.return_(ink(ks(v("lr")), ks(v("lg")), ks(v("lb")), f(1))),
+            "rgb_type",
+            "ink_type",
+            ["linear_red", "linear_green", "linear_blue"],
+            builder.return_(
+                ink(
+                    kubelka_munk_ratio(use("linear_red")),
+                    kubelka_munk_ratio(use("linear_green")),
+                    kubelka_munk_ratio(use("linear_blue")),
+                    f64(1),
+                )
+            ),
         )
         # painting over: the ink's color at coverage `amount` over what is there
         method(
             "rgb_deposit",
-            "deposit_args_t",
+            "deposit_arguments_type",
             "t_void",
             ["data", "i", "ink", "amount"],
-            builder.let("have", inkf(v("ink"), 3)),
-            k.if_(k.le(v("have"), builder.number(1e-12)), k.ret()),
-            builder.let("a", M("m_clamp", v("amount"), f(0), f(1))),
+            builder.let("have", ink_channel(use("ink"), 3)),
+            kit.if_(kit.le(use("have"), builder.number(1e-12)), kit.ret()),
+            builder.let("clamped_amount", math_call("m_clamp", use("amount"), f64(0), f64(1))),
             *[
-                set_px(
-                    c,
-                    k.add(
-                        k.mul(k.div(inkf(v("ink"), c), v("have")), v("a")),
-                        k.mul(px(c), k.sub(builder.number(1), v("a"))),
+                set_pixel_value(
+                    channel,
+                    kit.add(
+                        kit.mul(kit.div(ink_channel(use("ink"), channel), use("have")), use("clamped_amount")),
+                        kit.mul(pixel_value(channel), kit.sub(builder.number(1), use("clamped_amount"))),
                     ),
                 )
-                for c in range(3)
+                for channel in range(3)
             ],
-            set_px(3, k.add(v("a"), k.mul(px(3), k.sub(builder.number(1), v("a"))))),
+            set_pixel_value(
+                3,
+                kit.add(
+                    use("clamped_amount"), kit.mul(pixel_value(3), kit.sub(builder.number(1), use("clamped_amount")))
+                ),
+            ),
         )
         # pigment adds to pigment
         method(
             "km_deposit",
-            "deposit_args_t",
+            "deposit_arguments_type",
             "t_void",
             ["data", "i", "ink", "amount"],
-            builder.let("have", inkf(v("ink"), 3)),
-            k.if_(k.le(v("have"), builder.number(1e-12)), k.ret()),
+            builder.let("have", ink_channel(use("ink"), 3)),
+            kit.if_(kit.le(use("have"), builder.number(1e-12)), kit.ret()),
             *[
-                set_px(
-                    c,
-                    k.add(px(c), k.mul(k.div(inkf(v("ink"), c), v("have")), v("amount"))),
+                set_pixel_value(
+                    channel,
+                    kit.add(
+                        pixel_value(channel),
+                        kit.mul(kit.div(ink_channel(use("ink"), channel), use("have")), use("amount")),
+                    ),
                 )
-                for c in range(3)
+                for channel in range(3)
             ],
-            set_px(3, k.add(px(3), v("amount"))),
+            set_pixel_value(3, kit.add(pixel_value(3), use("amount"))),
         )
         # taking is the same in both models: a fraction of each value
         method(
-            "rc_take_m",
-            "take_args_t",
-            "ink_t",
-            ["data", "i", "frac", "ink"],
-            *[builder.let("t%d" % c, k.mul(px(c), v("frac"))) for c in range(4)],
-            *[set_px(c, k.sub(px(c), v("t%d" % c))) for c in range(4)],
-            builder.return_(ink(*[k.add(inkf(v("ink"), c), v("t%d" % c)) for c in range(4)])),
+            "color_take",
+            "take_arguments_type",
+            "ink_type",
+            ["data", "i", "fraction", "ink"],
+            *[
+                builder.let("taken_%d" % channel, kit.mul(pixel_value(channel), use("fraction")))
+                for channel in range(4)
+            ],
+            *[
+                set_pixel_value(channel, kit.sub(pixel_value(channel), use("taken_%d" % channel)))
+                for channel in range(4)
+            ],
+            builder.return_(
+                ink(*[kit.add(ink_channel(use("ink"), channel), use("taken_%d" % channel)) for channel in range(4)])
+            ),
         )
         # premultiplied color over white
         method(
             "rgb_rgb",
-            "rgb_args_t",
-            "rgb_t",
+            "rgb_arguments_type",
+            "rgb_type",
             ["data", "i"],
-            builder.return_(rgb(*[k.add(px(c), k.sub(builder.number(1), px(3))) for c in range(3)])),
+            builder.return_(
+                rgb(
+                    *[kit.add(pixel_value(channel), kit.sub(builder.number(1), pixel_value(3))) for channel in range(3)]
+                )
+            ),
         )
-        paper_k = ((1 - PAPER) ** 2) / (2 * PAPER)
+        paper_ratio = ((1 - PAPER) ** 2) / (2 * PAPER)
         method(
             "km_rgb",
-            "rgb_args_t",
-            "rgb_t",
+            "rgb_arguments_type",
+            "rgb_type",
             ["data", "i"],
-            *[builder.let("q%d" % c, k.add(builder.number(paper_k), px(c))) for c in range(3)],
+            *[
+                builder.let("ratio_%d" % channel, kit.add(builder.number(paper_ratio), pixel_value(channel)))
+                for channel in range(3)
+            ],
             builder.return_(
                 rgb(
                     *[
-                        k.sub(
-                            k.add(builder.number(1), v("q%d" % c)),
-                            k.sqrt(
-                                k.add(
-                                    k.mul(v("q%d" % c), v("q%d" % c)),
-                                    k.mul(builder.number(2), v("q%d" % c)),
+                        kit.sub(
+                            kit.add(builder.number(1), use("ratio_%d" % channel)),
+                            kit.sqrt(
+                                kit.add(
+                                    kit.mul(use("ratio_%d" % channel), use("ratio_%d" % channel)),
+                                    kit.mul(builder.number(2), use("ratio_%d" % channel)),
                                 )
                             ),
                         )
-                        for c in range(3)
+                        for channel in range(3)
                     ]
                 )
             ),
         )
-        k.dep(
-            x,
-            "rc_mix",
-            ["dst", "src", "frac"],
-            ["ink_t", "ink_t", "t_f64"],
-            "ink_t",
-            builder.return_(ink(*[M("m_lerp", inkf(v("dst"), c), inkf(v("src"), c), v("frac")) for c in range(4)])),
+        kit.dep(
+            statements,
+            "color_mix",
+            ["held", "refill", "fraction"],
+            ["ink_type", "ink_type", "t_f64"],
+            "ink_type",
+            builder.return_(
+                ink(
+                    *[
+                        math_call(
+                            "m_lerp",
+                            ink_channel(use("held"), channel),
+                            ink_channel(use("refill"), channel),
+                            use("fraction"),
+                        )
+                        for channel in range(4)
+                    ]
+                )
+            ),
         )
-        k.dep(
-            x,
-            "rc_gradient",
-            ["stops", "t"],
+        kit.dep(
+            statements,
+            "color_gradient",
+            ["stops", "position"],
             ["rgbs_ref", "t_f64"],
-            "rgb_t",
+            "rgb_type",
             builder.sequence(
-                builder.let("n", k.num(builder.field(v("stops"), "len"), "t_usize")),
-                k.if_(k.eq(v("n"), builder.number(0)), trap(builder)),
-                k.if_(
-                    k.eq(v("n"), builder.number(1)),
-                    builder.let("only", k.m(v("stops"), "at", builder.number(0))),
-                    k.ret(rgb(*[k.call("rc_linear", fld(v("only"), c)) for c in range(3)])),
+                builder.let("stop_count", kit.num(builder.field(use("stops"), "len"), "t_usize")),
+                kit.if_(kit.eq(use("stop_count"), builder.number(0)), trap(builder)),
+                kit.if_(
+                    kit.eq(use("stop_count"), builder.number(1)),
+                    builder.let("only", kit.m(use("stops"), "at", builder.number(0))),
+                    kit.ret(rgb(*[kit.call("color_linear", tuple_item(use("only"), channel)) for channel in range(3)])),
                 ),
                 builder.let(
-                    "pos",
-                    k.mul(
-                        M("m_clamp", v("t"), f(0), f(1)),
-                        k.to_f64(k.sub(v("n"), builder.number(1))),
+                    "stop_position",
+                    kit.mul(
+                        math_call("m_clamp", use("position"), f64(0), f64(1)),
+                        kit.to_f64(kit.sub(use("stop_count"), builder.number(1))),
                     ),
                 ),
                 builder.let(
-                    "i0",
-                    k.m(
-                        k.fmin(k.floor(v("pos")), k.to_f64(k.sub(v("n"), builder.number(2)))), "trunc", k.lo("t_usize")
+                    "lower_index",
+                    kit.m(
+                        kit.fmin(
+                            kit.floor(use("stop_position")), kit.to_f64(kit.sub(use("stop_count"), builder.number(2)))
+                        ),
+                        "trunc",
+                        kit.lo("t_usize"),
                     ),
                 ),
-                builder.let("fr", k.sub(v("pos"), k.to_f64(v("i0")))),
-                builder.let("a", k.m(v("stops"), "at", v("i0"))),
-                builder.let("b", k.m(v("stops"), "at", k.add(v("i0"), builder.number(1)))),
+                builder.let("stop_fraction", kit.sub(use("stop_position"), kit.to_f64(use("lower_index")))),
+                builder.let("lower", kit.m(use("stops"), "at", use("lower_index"))),
+                builder.let("upper", kit.m(use("stops"), "at", kit.add(use("lower_index"), builder.number(1)))),
                 builder.return_(
                     rgb(
                         *[
-                            M(
+                            math_call(
                                 "m_lerp",
-                                k.call("rc_linear", fld(v("a"), c)),
-                                k.call("rc_linear", fld(v("b"), c)),
-                                v("fr"),
+                                kit.call("color_linear", tuple_item(use("lower"), channel)),
+                                kit.call("color_linear", tuple_item(use("upper"), channel)),
+                                use("stop_fraction"),
                             )
-                            for c in range(3)
+                            for channel in range(3)
                         ]
                     )
                 ),
@@ -407,34 +494,34 @@ def module(builder):
             "km_ink",
             "rgb_deposit",
             "km_deposit",
-            "rc_take_m",
+            "color_take",
             "rgb_rgb",
             "km_rgb",
-            "rc_mix",
-            "rc_srgb",
-            "rc_linear",
-            "rc_gradient",
+            "color_mix",
+            "color_srgb",
+            "color_linear",
+            "color_gradient",
         ]
 
-    def _impls(x):
-        for pre in ["rgb", "km"]:
-            x.append(
+    def _impls(statements):
+        for model_name in ["rgb", "km"]:
+            statements.append(
                 builder.let(
-                    pre + "_up",
+                    model_name + "_upcast",
                     builder.field(
                         builder.call(
-                            builder.field(builder.use("iface"), "impl"),
+                            builder.field(builder.use("interface"), "impl"),
                             builder.record(
-                                entry("iface", builder.use("color_t")),
+                                entry("iface", builder.use("color_type")),
                                 # a model is stateless: implemented over the null pointer, owning nothing
                                 entry("self", builder.use("t_pv")),
                                 entry(
                                     "methods",
                                     builder.record(
-                                        entry("ink", builder.use(pre + "_ink")),
-                                        entry("deposit", builder.use(pre + "_deposit")),
-                                        entry("take", builder.use("rc_take_m")),
-                                        entry("rgb", builder.use(pre + "_rgb")),
+                                        entry("ink", builder.use(model_name + "_ink")),
+                                        entry("deposit", builder.use(model_name + "_deposit")),
+                                        entry("take", builder.use("color_take")),
+                                        entry("rgb", builder.use(model_name + "_rgb")),
                                     ),
                                 ),
                             ),
@@ -443,27 +530,27 @@ def module(builder):
                     ),
                 )
             )
-        v = builder.use
-        k.dep(
-            x,
-            "rc_model",
+        use = builder.use
+        kit.dep(
+            statements,
+            "color_new",
             ["model"],
-            ["cmodel_t"],
-            "color_t",
+            ["color_model_type"],
+            "color_type",
             builder.return_(
                 builder.match_of(
-                    v("model"),
+                    use("model"),
                     "_",
                     None,
-                    entry("rgb", k.call("rgb_up", k.null())),
-                    entry("km", k.call("km_up", k.null())),
+                    entry("rgb", kit.call("rgb_upcast", kit.null())),
+                    entry("km", kit.call("km_upcast", kit.null())),
                 )
             ),
         )
-        return ["rc_model"]
+        return ["color_new"]
 
-    x = []
-    k.bind(x)
+    statements = []
+    kit.bind(statements)
     for section in [_types, _model, _methods, _impls]:
-        section(x)
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+        section(statements)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

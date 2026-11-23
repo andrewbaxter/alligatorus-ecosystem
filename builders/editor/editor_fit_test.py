@@ -22,110 +22,114 @@ RAW = [
 
 
 def module(builder):
-    def checks(k):
-        v = builder.use
+    def checks(kit):
+        use = builder.use
 
-        def S(f, *args):
-            return k.lib("spline", f, *args)
+        def spline_call(function, *arguments):
+            return kit.lib("spline", function, *arguments)
 
-        def F(f, *args):
-            return k.lib("fit", f, *args)
+        def fit_call(function, *arguments):
+            return kit.lib("fit", function, *arguments)
 
-        def near(a, b, tol):
-            return k.le(k.fabs(k.sub(a, b)), builder.number(tol))
+        def near(actual, expected, tolerance):
+            return kit.le(kit.fabs(kit.sub(actual, expected)), builder.number(tolerance))
 
-        def col(vec_, name, i):
-            """The field `name` of element `i` of the vec `vec_` (samples)."""
-            return builder.field(k.m(vec_, "at", i), name)
+        def field_of(elements, name, i):
+            """The field `name` of element `i` of the vec `elements` (samples)."""
+            return builder.field(kit.m(elements, "at", i), name)
 
-        def nat(sp, name, i):
+        def node_field(spline, name, i):
             return builder.field(
                 builder.module_builder.as_(
-                    k.m(builder.field(sp, "nodes"), "at", i),
+                    kit.m(builder.field(spline, "nodes"), "at", i),
                     builder.lower(builder.field(builder.use("spline"), "node_mut")),
                 ),
                 name,
             )
 
-        def count(vec_):
-            return builder.field(vec_, "len")
+        def count(elements):
+            return builder.field(elements, "len")
 
-        out = [builder.let("segs", S("segs_new")), builder.let("smp", S("samples_new"))]
+        out = [builder.let("segments", spline_call("segments_new")), builder.let("samples", spline_call("samples_new"))]
         # fitting the quarter circle: few nodes, ends near the ends, the curve near the circle, pressure kept and the
         # speed (channel 1, computed into the track: a quarter of a 100 mm circle per second)
-        out.append(builder.let("track", F("track_new")))
-        for i, (t, x, y, pr) in enumerate(RAW):
+        out.append(builder.let("track", fit_call("track_new")))
+        for i, (time, x, y, pressure) in enumerate(RAW):
             if i == 0:
                 speed = 0
             else:
-                tp, xp, yp, _ = RAW[i - 1]
-                speed = math.hypot(x - xp, y - yp) * 1000 / (t - tp)
+                time_before, x_before, y_before, _ = RAW[i - 1]
+                speed = math.hypot(x - x_before, y - y_before) * 1000 / (time - time_before)
             if i == 0:
-                speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - t)
+                speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - time)
             out += [
-                builder.let("cs", k.call("f64s_new", builder.tuple())),
-                *[k.m(v("cs"), "push", k.f64(val)) for val in [pr, speed]],
-                k.m(
-                    v("track"),
+                builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
+                *[kit.m(use("channel_values"), "push", kit.f64(value)) for value in [pressure, speed]],
+                kit.m(
+                    use("track"),
                     "push",
                     builder.call(
-                        builder.lower(builder.field(builder.use("fit"), "tsample_make")),
+                        builder.lower(builder.field(builder.use("fit"), "track_sample_make")),
                         builder.record(
-                            builder.entry("t", k.f64(t)),
-                            builder.entry("x", k.f64(x)),
-                            builder.entry("y", k.f64(y)),
-                            builder.entry("c", k.m(v("cs"), "move", builder.tuple())),
+                            builder.entry("t", kit.f64(time)),
+                            builder.entry("x", kit.f64(x)),
+                            builder.entry("y", kit.f64(y)),
+                            builder.entry("channels", kit.m(use("channel_values"), "move", builder.tuple())),
                         ),
                     ),
                 ),
             ]
         out += [
-            builder.let("fit", S("sp_new", builder.number(2))),
-            F("fit_spline", v("track"), builder.number(2), k.f64(0.5), v("fit")),
-            k.check(k.ge(S("sp_count", v("fit")), builder.number(3))),
-            k.check(k.le(S("sp_count", v("fit")), builder.number(20))),
-            k.check(near(nat(v("fit"), "x", builder.number(0)), builder.number(50), 1.0)),
-            k.check(near(nat(v("fit"), "y", builder.number(0)), builder.number(0), 1.0)),
-            S("sp_prepare", v("fit"), v("segs")),
-            k.check(near(S("sp_length", v("segs")), builder.number(math.pi * 25), 2.0)),
-            S("sp_sample", v("fit"), v("segs"), k.f64(2), v("smp")),
-            builder.let("worst", k.f64(0)),
-            k.for_(
+            builder.let("fitted", spline_call("spline_new", builder.number(2))),
+            fit_call("fit_spline", use("track"), builder.number(2), kit.f64(0.5), use("fitted")),
+            kit.check(kit.ge(spline_call("spline_count", use("fitted")), builder.number(3))),
+            kit.check(kit.le(spline_call("spline_count", use("fitted")), builder.number(20))),
+            kit.check(near(node_field(use("fitted"), "x", builder.number(0)), builder.number(50), 1.0)),
+            kit.check(near(node_field(use("fitted"), "y", builder.number(0)), builder.number(0), 1.0)),
+            spline_call("spline_prepare", use("fitted"), use("segments")),
+            kit.check(near(spline_call("spline_length", use("segments")), builder.number(math.pi * 25), 2.0)),
+            spline_call("spline_sample", use("fitted"), use("segments"), kit.f64(2), use("samples")),
+            builder.let("worst", kit.f64(0)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                count(v("smp")),
+                kit.num(0, "t_usize"),
+                count(use("samples")),
                 "circle",
                 builder.let(
-                    "off",
-                    k.fabs(
-                        k.sub(
-                            k.lib(
+                    "offset",
+                    kit.fabs(
+                        kit.sub(
+                            kit.lib(
                                 "math",
                                 "m_hypot",
-                                col(v("smp"), "x", v("i")),
-                                col(v("smp"), "y", v("i")),
+                                field_of(use("samples"), "x", use("i")),
+                                field_of(use("samples"), "y", use("i")),
                             ),
                             builder.number(50),
                         )
                     ),
                 ),
-                k.if_(k.gt(v("off"), v("worst")), builder.module_builder.set(v("worst"), v("off"))),
+                kit.if_(kit.gt(use("offset"), use("worst")), builder.module_builder.set(use("worst"), use("offset"))),
             ),
-            k.check(k.lt(v("worst"), builder.number(0.3))),
-            builder.let("mid", k.div(count(v("smp")), builder.number(2))),
-            k.check(
-                near(sample_channel_at(k, builder, v("smp"), v("mid"), builder.number(0)), builder.number(0.5), 0.1)
-            ),
-            k.check(
+            kit.check(kit.lt(use("worst"), builder.number(0.3))),
+            builder.let("mid", kit.div(count(use("samples")), builder.number(2))),
+            kit.check(
                 near(
-                    sample_channel_at(k, builder, v("smp"), v("mid"), builder.number(1)),
+                    sample_channel_at(kit, builder, use("samples"), use("mid"), builder.number(0)),
+                    builder.number(0.5),
+                    0.1,
+                )
+            ),
+            kit.check(
+                near(
+                    sample_channel_at(kit, builder, use("samples"), use("mid"), builder.number(1)),
                     builder.number(math.pi * 25),
                     3.0,
                 )
             ),
-            k.check(
+            kit.check(
                 near(
-                    track_channel_at(k, builder, v("track"), builder.number(50), builder.number(0)),
+                    track_channel_at(kit, builder, use("track"), builder.number(50), builder.number(0)),
                     builder.number(0.5),
                     1e-9,
                 )

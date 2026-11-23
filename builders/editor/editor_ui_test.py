@@ -16,138 +16,159 @@ def module(builder):
         "1",
         [],
         [
-            ("sec", "state.sec_t"),
-            ("btn", "button_t"),
-            ("rng", "inputw_t"),
-            ("sel", "selectw_t"),
-            ("chk", "inputw_t"),
-            ("txt", "inputw_t"),
+            ("section", "state.section_type"),
+            ("bump_button", "button_type"),
+            ("size_range", "input_widget_type"),
+            ("kind_select", "select_widget_type"),
+            ("checkbox", "input_widget_type"),
+            ("name_textbox", "input_widget_type"),
         ],
     )
-    k = app.k
-    v = builder.use
+    kit = app.kit
+    use = builder.use
     for name, text in [
-        ("s_div", "div"),
-        ("s_side", "ed_side"),
-        ("s_t", "t"),
-        ("s_bump", "Bump"),
-        ("s_size", "Size"),
-        ("s_kind", "Kind"),
-        ("s_a", "alpha"),
-        ("s_b", "beta"),
-        ("s_on", "On"),
-        ("s_name", "Name"),
+        ("text_div", "div"),
+        ("class_side", "ed_side"),
+        ("text_section", "t"),
+        ("text_bump", "Bump"),
+        ("text_size", "Size"),
+        ("text_kind", "Kind"),
+        ("text_alpha", "alpha"),
+        ("text_beta", "beta"),
+        ("text_on", "On"),
+        ("text_name", "Name"),
     ]:
         app.text(name, text)
 
-    def S(f, *args):
-        return k.lib("state", f, *args)
+    def state_call(function, *arguments):
+        return kit.lib("state", function, *arguments)
 
-    def J(f, *args):
-        return k.lib("json", f, *args)
+    def json_call(function, *arguments):
+        return kit.lib("json", function, *arguments)
 
-    def put(id_, piece, value):
-        """Writes the entry `id_` as the writer's `piece` of `value` and commits."""
+    def put(entry_id, piece, value):
+        """Writes the entry `entry_id` as the writer's `piece` of `value` and commits."""
         return builder.sequence(
-            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
-            J("jw_" + piece, v("w"), value),
-            S("st_put", app.st(), app.g("sec"), builder.number(id_), written(builder, v("w"))),
+            builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("json_writer_" + piece, use("writer"), value),
+            state_call(
+                "store_put",
+                app.store(),
+                app.field("section"),
+                builder.number(entry_id),
+                written(builder, use("writer")),
+            ),
             app.commit(),
         )
 
-    def entry_view(id_, some, none):
-        """`some(text)` (a `str` view of the entry's copy) when the entry `id_` exists, else `none`."""
+    def entry_view(entry_id, some, none):
+        """`some(text)` (a `str` view of the entry's copy) when the entry `entry_id` exists, else `none`."""
         return builder.match_of(
-            S("st_get", app.st(), app.g("sec"), builder.number(id_)),
+            state_call("store_get", app.store(), app.field("section"), builder.number(entry_id)),
             "text",
             None,
-            entry("some", some(k.bytes_str(v("text")))),
+            entry("some", some(kit.bytes_str(use("text")))),
             entry("none", none),
         )
 
-    def widget_el(name):
+    def widget_element(name):
         """A widget's element (a borrow)."""
-        return builder.field(app.g(name), "el")
+        return builder.field(app.field(name), "element")
 
     start = builder.sequence(
-        builder.let("sec", S("st_section", v("st"), app.s("s_t"))),
-        builder.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
-        builder.let("btn", app.ui("button", v("side"), app.s("s_bump"), app.handler("on_bump"))),
+        builder.let("section", state_call("store_section", use("store"), app.string("text_section"))),
+        builder.let("side", app.ui_call("element", use("root"), app.string("text_div"), app.string("class_side"))),
+        builder.let("bump_button", app.ui_call("button", use("side"), app.string("text_bump"), app.handler("on_bump"))),
         builder.let(
-            "rng",
-            app.ui(
+            "size_range",
+            app.ui_call(
                 "range",
-                v("side"),
-                app.s("s_size"),
-                k.f64(0),
-                k.f64(10),
-                k.f64(0.5),
-                k.f64(2),
+                use("side"),
+                app.string("text_size"),
+                kit.f64(0),
+                kit.f64(10),
+                kit.f64(0.5),
+                kit.f64(2),
                 app.handler("on_size"),
             ),
         ),
-        builder.let("sel", app.ui("select", v("side"), app.s("s_kind"), app.handler("on_kind"))),
-        app.ui("option", builder.field(v("sel"), "el"), app.s("s_a")),
-        app.ui("option", builder.field(v("sel"), "el"), app.s("s_b")),
+        builder.let("kind_select", app.ui_call("select", use("side"), app.string("text_kind"), app.handler("on_kind"))),
+        app.ui_call("option", builder.field(use("kind_select"), "element"), app.string("text_alpha")),
+        app.ui_call("option", builder.field(use("kind_select"), "element"), app.string("text_beta")),
         builder.let(
-            "chk",
-            app.ui("check", v("side"), app.s("s_on"), k.b(False), app.handler("on_on")),
+            "checkbox",
+            app.ui_call("check", use("side"), app.string("text_on"), kit.b(False), app.handler("on_on")),
         ),
-        builder.let("txt", app.ui("textbox", v("side"), app.s("s_name"), app.handler("on_name"))),
+        builder.let(
+            "name_textbox", app.ui_call("textbox", use("side"), app.string("text_name"), app.handler("on_name"))
+        ),
     )
     fields = {
-        "sec": v("sec"),
-        **{w: k.m(v(w), "move", builder.tuple()) for w in ["btn", "rng", "sel", "chk", "txt"]},
+        "section": use("section"),
+        **{
+            widget: kit.m(use(widget), "move", builder.tuple())
+            for widget in ["bump_button", "size_range", "kind_select", "checkbox", "name_textbox"]
+        },
     }
     app.event(
         "on_bump",
         builder.sequence(
-            builder.let("n", entry_view(1, lambda t: J("jr_int", t), k.i32(0))),
-            put(1, "int", k.add(v("n"), builder.number(1))),
+            builder.let("count", entry_view(1, lambda entry_text: json_call("json_read_int", entry_text), kit.i32(0))),
+            put(1, "int", kit.add(use("count"), builder.number(1))),
         ),
     )
-    app.event("on_size", put(2, "num", app.ui("value", widget_el("rng"))))
-    app.event("on_kind", put(3, "int", app.ui("selected", widget_el("sel"))))
-    app.event("on_on", put(4, "bool", app.ui("checked", widget_el("chk"))))
+    app.event("on_size", put(2, "f64", app.ui_call("value", widget_element("size_range"))))
+    app.event("on_kind", put(3, "int", app.ui_call("selected", widget_element("kind_select"))))
+    app.event("on_on", put(4, "bool", app.ui_call("checked", widget_element("checkbox"))))
     app.event(
         "on_name",
         builder.sequence(
-            builder.let("raw", app.ui("textbox_get", widget_el("txt"))),
-            put(5, "string", k.bytes_str(v("raw"))),
+            builder.let("raw", app.ui_call("textbox_get", widget_element("name_textbox"))),
+            put(5, "string", kit.bytes_str(use("raw"))),
         ),
     )
     app.frame(builder.sequence())
     sync = builder.sequence(
-        k.for_(
+        kit.for_(
             "i",
-            k.num(0, "t_usize"),
-            S("st_changed_count", app.st(), app.g("sec")),
+            kit.num(0, "t_usize"),
+            state_call("store_changed_count", app.store(), app.field("section")),
             "changed",
-            builder.let("id", S("st_changed_at", app.st(), app.g("sec"), v("i"))),
+            builder.let("id", state_call("store_changed_at", app.store(), app.field("section"), use("i"))),
             builder.match_of(
-                S("st_get", app.st(), app.g("sec"), v("id")),
+                state_call("store_get", app.store(), app.field("section"), use("id")),
                 "text",
                 None,
                 entry(
                     "some",
                     builder.sequence(
-                        k.if_(
-                            k.eq(v("id"), builder.number(2)),
-                            app.ui("set_value", widget_el("rng"), J("jr_num", k.bytes_str(v("text")))),
+                        kit.if_(
+                            kit.eq(use("id"), builder.number(2)),
+                            app.ui_call(
+                                "set_value",
+                                widget_element("size_range"),
+                                json_call("json_read_f64", kit.bytes_str(use("text"))),
+                            ),
                         ),
-                        k.if_(
-                            k.eq(v("id"), builder.number(3)),
-                            app.ui("set_selected", widget_el("sel"), J("jr_int", k.bytes_str(v("text")))),
+                        kit.if_(
+                            kit.eq(use("id"), builder.number(3)),
+                            app.ui_call(
+                                "set_selected",
+                                widget_element("kind_select"),
+                                json_call("json_read_int", kit.bytes_str(use("text"))),
+                            ),
                         ),
-                        k.if_(
-                            k.eq(v("id"), builder.number(4)),
-                            app.ui("set_checked", widget_el("chk"), J("jr_bool", v("text"))),
+                        kit.if_(
+                            kit.eq(use("id"), builder.number(4)),
+                            app.ui_call(
+                                "set_checked", widget_element("checkbox"), json_call("json_read_bool", use("text"))
+                            ),
                         ),
                     ),
                 ),
                 entry("none", builder.sequence()),
             ),
         ),
-        S("st_changed_clear", app.st(), app.g("sec")),
+        state_call("store_changed_clear", app.store(), app.field("section")),
     )
     return app.finish(start, fields, sync, builder.sequence(), builder.sequence())

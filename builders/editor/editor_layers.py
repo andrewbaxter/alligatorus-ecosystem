@@ -6,27 +6,27 @@ row selects its layer, and the selected layer's properties (an element the layer
 the list. Visibility and opacity are entries of the document's section the list registers (entry: the layer's id,
 `{"v": true|false, "o": opacity}`), so they are undone like everything else; the selection is the view's.
 
-The list is two owned records. Its state (`ll_t`: component.shared_record, a record in a cell shared by reference
+The list is two owned records. Its state (`layers_type`: component.shared_record, a record in a cell shared by reference
 count; the operations reach its record under its guard) holds its elements, the rows' elements and values and the
-selection; the editor's callable is shared apart (`chg`), called by a row's closure with the state released (the
-editor then reads the list again). The component (`llc_t`, what `ll_new(st, key, parent, changed)` makes in `parent` (a
-node;
-the properties under it), its section under `key`, taking the editor's callable `changed` (editor-ui.atz `ev_cb`,
-owned), called with the event after a row changes the document (the editor commits)) holds the rows' listeners and
-one owner of the state: every row listener's closure owns another, so the state lives while any does and none holds
-a bare pointer; dropping the component removes the listeners first, then drops the state's last owner. The `ll_*`
-take the component (`llc_ref`/`llc_mut`). `ll_add(ll, id, name)` adds a layer at the end (the first added is
-selected): its row's listeners are closures sharing the state and capturing the id, so a row knows which layer it is.
-`ll_remove(ll, id)` removes a layer, its row and its entry (the selection moves to the first layer);
-`ll_move(ll, id, to)` moves a layer's row to position `to` (a `usize`; past the last traps). `ll_props(ll, id)` is
-another owned handle of the element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`,
-`ll_opacity(ll, id)`, `ll_selected(ll)` (an option).
-`ll_sync(ll)` follows the document."""
+selection; the editor's callable is shared apart (`change`), called by a row's closure with the state released (the
+editor then reads the list again). The component (`layers_component_type`, what `layers_new(store, key, parent,
+changed)` makes in `parent` (a node;
+the properties under it), its section under `key`, taking the editor's callable `changed` (editor-ui.atz
+`event_callable`, owned), called with the event after a row changes the document (the editor commits)) holds the rows'
+listeners and one owner of the state: every row listener's closure owns another, so the state lives while any does and
+none holds a bare pointer; dropping the component removes the listeners first, then drops the state's last owner. The
+`layers_*` take the component (`layers_component_ref`/`layers_component_mut`). `layers_add(layers, id, name)` adds a
+layer at the end (the first added is selected): its row's listeners are closures sharing the state and capturing the id,
+so a row knows which layer it is. `layers_remove(layers, id)` removes a layer, its row and its entry (the selection
+moves to the first layer); `layers_move(layers, id, to)` moves a layer's row to position `to` (a `usize`; past the last
+traps). `layers_properties(layers, id)` is another owned handle of the element for the layer's properties (the element
+goes with the layer); `layers_visible(layers, id)`, `layers_opacity(layers, id)`, `layers_selected(layers)` (an option).
+`layers_sync(layers)` follows the document."""
 
 from ..collections import closure as closure_lib
 from ..eco_mb import entry
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
-from .component import imports, record, trap, use, vec
+from .component import imports, record, trap, import_names, vec
 from .editor_json import expect, read_object, written
 from ..llvm.kit import Kit, library
 
@@ -42,82 +42,82 @@ CSS = """
 """
 
 TEXTS = {
-    "t_css": CSS,
-    "t_div": "div",
-    "t_span": "span",
-    "c_section": "ed_section",
-    "c_heading": "ed_heading",
-    "c_layer": "ed_layer",
-    "c_layer_sel": "ed_layer ed_layer_selected",
-    "c_name": "ed_layer_name",
-    "t_layers": "Layers",
-    "k_v": "v",
-    "k_o": "o",
+    "text_css": CSS,
+    "text_div": "div",
+    "text_span": "span",
+    "class_section": "ed_section",
+    "class_heading": "ed_heading",
+    "class_layer": "ed_layer",
+    "class_layer_selected": "ed_layer ed_layer_selected",
+    "class_name": "ed_layer_name",
+    "text_layers": "Layers",
+    "key_visible": "v",
+    "key_opacity": "o",
 }
 # The editor-ui names the module binds.
 UI_TYPES = [
-    "el_t",
-    "el_raw",
+    "element_type",
+    "element_raw",
     "node_raw",
     "node_ref",
-    "input_t",
+    "input_type",
     "input_raw",
     "input_ref",
     "event_raw",
-    "listener_t",
-    "ev_cb_t",
+    "listener_type",
+    "event_callable_type",
 ]
 # The row's record (in the state): the elements and the entry's values.
 ROW_FIELDS = [
-    ("row", "el_t"),
-    ("check", "input_t"),
-    ("range", "input_t"),
-    ("props", "el_t"),
+    ("row", "element_type"),
+    ("check", "input_type"),
+    ("range", "input_type"),
+    ("properties", "element_type"),
     ("visible", "t_bool"),
     ("opacity", "t_f64"),
     ("id", "t_i32"),
 ]
 # The row's listeners (in the component; each owns its closure, a share of the state), by the layer's id.
-ROWL_FIELDS = [
-    ("l_sel", "listener_t"),
-    ("l_check", "listener_t"),
-    ("l_range", "listener_t"),
+LISTENER_ROW_FIELDS = [
+    ("select_listener", "listener_type"),
+    ("check_listener", "listener_type"),
+    ("range_listener", "listener_type"),
     ("id", "t_i32"),
 ]
 # The state: the elements, the rows and the selection.
 STATE_FIELDS = [
-    ("st", "st_t"),
-    ("sec", "sec_t"),
-    ("list", "el_t"),
-    ("props", "el_t"),
-    ("rows", "rows_t"),
-    ("selected", "opt_i32_t"),
+    ("store", "store_type"),
+    ("section", "section_type"),
+    ("list", "element_type"),
+    ("properties", "element_type"),
+    ("rows", "rows_type"),
+    ("selected", "option_i32_type"),
 ]
 # The component: the rows' listeners (dropped first), the state's owner and the editor's callable (shared apart from
 # the state: a row's closure calls it with the state released, since the editor then reads the list again).
-COMPONENT_FIELDS = [("rowls", "rowls_t"), ("state", "ll_t"), ("chg", "chg_t")]
+COMPONENT_FIELDS = [("listener_rows", "listener_rows_type"), ("state", "layers_type"), ("change", "change_type")]
 
-TYPE_EXPORTS = ["ll_t", "llc_t"]
+TYPE_EXPORTS = ["layers_type", "layers_component_type"]
 EXPORTS = [
-    "ll_new",
-    "ll_add",
-    "ll_remove",
-    "ll_move",
-    "ll_props",
-    "ll_visible",
-    "ll_opacity",
-    "ll_selected",
-    "ll_sync",
+    "layers_new",
+    "layers_add",
+    "layers_remove",
+    "layers_move",
+    "layers_properties",
+    "layers_visible",
+    "layers_opacity",
+    "layers_selected",
+    "layers_sync",
 ]
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
     imports(
         builder,
-        x,
+        statements,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
@@ -126,116 +126,124 @@ def module(builder):
         ("json", editor_json.FILE),
         ("closure", closure_lib.FILE),
     )
-    use(builder, x, "types", editor_types.EXPORTS)
-    use(builder, x, "ui", UI_TYPES)
-    use(builder, x, "state", ["st_t", "st_sref", "sec_t"])
-    record(builder, x, "row", ROW_FIELDS)
-    vec(builder, x, "rows", "row_t")
-    record(builder, x, "rowl", ROWL_FIELDS)
-    vec(builder, x, "rowls", "rowl_t")
-    x.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
-    x.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
-    x.append(builder.let("mem", builder.import_local("mem", editor_mem.FILE)))
-    component.shared_record(builder, x, "ll", STATE_FIELDS)
-    component.shared_cell(builder, x, "chg", "ev_cb_t")
-    record(builder, x, "llc", COMPONENT_FIELDS)
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    import_names(builder, statements, "ui", UI_TYPES)
+    import_names(builder, statements, "state", ["store_type", "store_shared_ref", "section_type"])
+    record(builder, statements, "row", ROW_FIELDS)
+    vec(builder, statements, "rows", "row_type")
+    record(builder, statements, "listener_row", LISTENER_ROW_FIELDS)
+    vec(builder, statements, "listener_rows", "listener_row_type")
+    statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
+    statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    statements.append(builder.let("memory", builder.import_local("memory", editor_mem.FILE)))
+    component.shared_record(builder, statements, "layers", STATE_FIELDS)
+    component.shared_cell(builder, statements, "change", "event_callable_type")
+    record(builder, statements, "layers_component", COMPONENT_FIELDS)
     for name, text in TEXTS.items():
-        k.text(x, name, text)
-    v = builder.use
-    f = k.f64
+        kit.text(statements, name, text)
+    use = builder.use
+    f64 = kit.f64
 
-    def J(fn, *args):
-        return k.lib("json", fn, *args)
+    def json_call(function, *arguments):
+        return kit.lib("json", function, *arguments)
 
-    def S(fn, *args):
-        return k.lib("state", fn, *args)
+    def state_call(function, *arguments):
+        return kit.lib("state", function, *arguments)
 
-    def U(fn, *args):
-        return k.lib("ui", fn, *args)
+    def ui_call(function, *arguments):
+        return kit.lib("ui", function, *arguments)
 
-    def ts(name):
-        return k.sconst(name)
+    def text_string(name):
+        return kit.sconst(name)
 
-    def ll(name):
-        return builder.field(v("ll"), name)
+    def layers_field(name):
+        return builder.field(use("layers"), name)
 
     def over(kind, *body_):
-        """Statements of an operation over the component `llc`: `ll` bound to its state's record (`kind`: ref or mut,
-        the state's reader or writer held), then `body_`."""
+        """Statements of an operation over the component `layers_component`: `layers` bound to its state's record
+        (`kind`: ref or mut, the state's reader or writer held), then `body_`."""
         return builder.sequence(
-            *component.guarded(builder, k, "ll", builder.field(v("llc"), "state"), "ll", kind), *body_
+            *component.guarded(builder, kit, "layers", builder.field(use("layers_component"), "state"), "layers", kind),
+            *body_,
         )
 
     def row_at(i, kind="ref"):
-        """Statements binding `r` to a borrow (`kind`: ref or mut) of row `i`."""
-        return [builder.let("r", getattr(k, kind)(k.m(ll("rows"), "at", i), "row"))]
+        """Statements binding `current_row` to a borrow (`kind`: ref or mut) of row `i`."""
+        return [builder.let("current_row", getattr(kit, kind)(kit.m(layers_field("rows"), "at", i), "row"))]
 
     def with_row(id_, kind, *body_):
-        """A statement running `body_` with `r` a borrow (`kind`: ref or mut) of layer `id_`'s row (a missing layer
-        traps)."""
-        return found(id_, "ri", *row_at(v("ri"), kind), *body_)
+        """A statement running `body_` with `current_row` a borrow (`kind`: ref or mut) of layer `id_`'s row (a missing
+        layer traps)."""
+        return found(id_, "row_index", *row_at(use("row_index"), kind), *body_)
 
-    def rf(name):
-        return builder.field(v("r"), name)
+    def row_field(name):
+        return builder.field(use("current_row"), name)
 
-    def sel_is(id_):
+    def is_selected(id_):
         """Whether layer `id_` is the selected one."""
         return builder.match_of(
-            ll("selected"),
-            "__s",
+            layers_field("selected"),
+            "__selected",
             None,
-            entry("some", k.eq(id_, v("__s"))),
-            entry("none", k.b(False)),
+            entry("some", kit.eq(id_, use("__selected"))),
+            entry("none", kit.b(False)),
         )
 
     def found(id_, bind, *body_):
         """A statement running `body_` with `bind` the position of layer `id_`'s row; a missing layer traps."""
         return builder.match_of(
-            k.call("ll_find", v("ll"), id_),
+            kit.call("layers_find", use("layers"), id_),
             bind,
             None,
             entry("some", builder.sequence(*body_)),
             entry("none", trap(builder)),
         )
 
-    k.dep(
-        x,
-        "ll_new",
-        ["st", "key", "parent", "changed"],
-        ["st_sref", "str_t", "node_ref", "ev_cb_t"],
-        "llc_t",
+    kit.dep(
+        statements,
+        "layers_new",
+        ["store", "key", "parent", "changed"],
+        ["store_shared_ref", "string_type", "node_ref", "event_callable_type"],
+        "layers_component_type",
         builder.sequence(
-            U("style", v("parent"), ts("t_css")),
-            builder.let("list", U("el", v("parent"), ts("t_div"), ts("c_section"))),
-            builder.let("head", U("el", v("list"), ts("t_div"), ts("c_heading"))),
-            U("text", v("head"), ts("t_layers")),
-            builder.let("props", U("el", v("parent"), ts("t_div"), ts("c_section"))),
-            builder.let("sec", S("st_section", v("st"), v("key"))),
+            ui_call("style", use("parent"), text_string("text_css")),
             builder.let(
-                "ll",
+                "list", ui_call("element", use("parent"), text_string("text_div"), text_string("class_section"))
+            ),
+            builder.let("head", ui_call("element", use("list"), text_string("text_div"), text_string("class_heading"))),
+            ui_call("text", use("head"), text_string("text_layers")),
+            builder.let(
+                "properties", ui_call("element", use("parent"), text_string("text_div"), text_string("class_section"))
+            ),
+            builder.let("section", state_call("store_section", use("store"), use("key"))),
+            builder.let(
+                "layers",
                 component.shared_new(
                     builder,
-                    k,
-                    "ll",
+                    kit,
+                    "layers",
                     [
                         # the component is an owner of the shared store
-                        ("st", S("st_share", v("st"))),
-                        ("sec", v("sec")),
-                        ("list", k.m(v("list"), "move", builder.tuple())),
-                        ("props", k.m(v("props"), "move", builder.tuple())),
-                        ("rows", k.call("rows_new", builder.tuple())),
-                        ("selected", k.call("opt_i32_none")),
+                        ("store", state_call("store_share", use("store"))),
+                        ("section", use("section")),
+                        ("list", kit.m(use("list"), "move", builder.tuple())),
+                        ("properties", kit.m(use("properties"), "move", builder.tuple())),
+                        ("rows", kit.call("rows_new", builder.tuple())),
+                        ("selected", kit.call("option_i32_none")),
                     ],
                 ),
             ),
             builder.return_(
-                k.call(
-                    "llc_make",
+                kit.call(
+                    "layers_component_make",
                     builder.record(
-                        entry("rowls", k.call("rowls_new", builder.tuple())),
-                        entry("state", k.m(v("ll"), "move", builder.tuple())),
+                        entry("listener_rows", kit.call("listener_rows_new", builder.tuple())),
+                        entry("state", kit.m(use("layers"), "move", builder.tuple())),
                         entry(
-                            "chg", component.shared_value(builder, k, "chg", k.m(v("changed"), "move", builder.tuple()))
+                            "change",
+                            component.shared_value(
+                                builder, kit, "change", kit.m(use("changed"), "move", builder.tuple())
+                            ),
                         ),
                     ),
                 )
@@ -243,136 +251,142 @@ def module(builder):
         ),
     )
     # The position of layer `id`'s row, none for an unknown id.
-    k.dep(
-        x,
-        "ll_find",
-        ["ll", "id"],
-        ["ll_ref", "t_i32"],
-        "opt_usize_t",
+    kit.dep(
+        statements,
+        "layers_find",
+        ["layers", "id"],
+        ["layers_ref", "t_i32"],
+        "option_usize_type",
         builder.sequence(
-            k.for_(
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                builder.field(ll("rows"), "len"),
+                kit.num(0, "t_usize"),
+                builder.field(layers_field("rows"), "len"),
                 "rows",
-                *row_at(v("i")),
-                k.if_(k.eq(rf("id"), v("id")), k.ret(k.call("opt_usize_some", v("i")))),
+                *row_at(use("i")),
+                kit.if_(kit.eq(row_field("id"), use("id")), kit.ret(kit.call("option_usize_some", use("i")))),
             ),
-            builder.return_(k.call("opt_usize_none")),
+            builder.return_(kit.call("option_usize_none")),
         ),
     )
     # The rows' look and the properties shown: the selected layer's.
-    k.dep(
-        x,
-        "ll_show",
-        ["ll"],
-        ["ll_ref"],
+    kit.dep(
+        statements,
+        "layers_show",
+        ["layers"],
+        ["layers_ref"],
         "t_void",
-        k.for_(
+        kit.for_(
             "i",
-            k.num(0, "t_usize"),
-            builder.field(ll("rows"), "len"),
+            kit.num(0, "t_usize"),
+            builder.field(layers_field("rows"), "len"),
             "rows",
-            *row_at(v("i")),
-            k.if_else(
-                sel_is(rf("id")),
-                U("class", rf("row"), ts("c_layer_sel")),
-                U("class", rf("row"), ts("c_layer")),
+            *row_at(use("i")),
+            kit.if_else(
+                is_selected(row_field("id")),
+                ui_call("class", row_field("row"), text_string("class_layer_selected")),
+                ui_call("class", row_field("row"), text_string("class_layer")),
             ),
-            U("hide", rf("props"), k.not_(sel_is(rf("id")))),
+            ui_call("hide", row_field("properties"), kit.not_(is_selected(row_field("id")))),
         ),
     )
 
     # Writes layer `id`'s entry from its row.
-    k.dep(
-        x,
-        "ll_put",
-        ["ll", "id"],
-        ["ll_mut", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_put",
+        ["layers", "id"],
+        ["layers_mut", "t_i32"],
         "t_void",
         with_row(
-            v("id"),
+            use("id"),
             "ref",
-            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
-            J("jw_object_begin", v("w")),
-            J("jw_key", v("w"), ts("k_v")),
-            J("jw_bool", v("w"), rf("visible")),
-            J("jw_key", v("w"), ts("k_o")),
-            J("jw_num", v("w"), rf("opacity")),
-            J("jw_object_end", v("w")),
-            S("st_put", ll("st"), ll("sec"), v("id"), written(builder, v("w"))),
+            builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("json_writer_object_begin", use("writer")),
+            json_call("json_writer_key", use("writer"), text_string("key_visible")),
+            json_call("json_writer_bool", use("writer"), row_field("visible")),
+            json_call("json_writer_key", use("writer"), text_string("key_opacity")),
+            json_call("json_writer_f64", use("writer"), row_field("opacity")),
+            json_call("json_writer_object_end", use("writer")),
+            state_call(
+                "store_put", layers_field("store"), layers_field("section"), use("id"), written(builder, use("writer"))
+            ),
         ),
     )
     # The rows' handlers: layer `id`'s row changed its visibility or opacity (written to the document), or was
     # clicked (selected).
-    k.dep(
-        x,
-        "ll_on_visible",
-        ["ll", "id"],
-        ["ll_mut", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_on_visible",
+        ["layers", "id"],
+        ["layers_mut", "t_i32"],
         "t_void",
         builder.sequence(
-            with_row(v("id"), "mut", k.set(rf("visible"), U("checked", rf("check")))),
-            k.call("ll_put", v("ll"), v("id")),
+            with_row(use("id"), "mut", kit.set(row_field("visible"), ui_call("checked", row_field("check")))),
+            kit.call("layers_put", use("layers"), use("id")),
         ),
     )
-    k.dep(
-        x,
-        "ll_on_opacity",
-        ["ll", "id"],
-        ["ll_mut", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_on_opacity",
+        ["layers", "id"],
+        ["layers_mut", "t_i32"],
         "t_void",
         builder.sequence(
-            with_row(v("id"), "mut", k.set(rf("opacity"), U("value", rf("range")))),
-            k.call("ll_put", v("ll"), v("id")),
+            with_row(use("id"), "mut", kit.set(row_field("opacity"), ui_call("value", row_field("range")))),
+            kit.call("layers_put", use("layers"), use("id")),
         ),
     )
-    k.dep(
-        x,
-        "ll_select",
-        ["ll", "id"],
-        ["ll_mut", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_select",
+        ["layers", "id"],
+        ["layers_mut", "t_i32"],
         "t_void",
         builder.sequence(
-            k.set(ll("selected"), k.call("opt_i32_some", v("id"))),
-            k.call("ll_show", v("ll")),
+            kit.set(layers_field("selected"), kit.call("option_i32_some", use("id"))),
+            kit.call("layers_show", use("layers")),
         ),
     )
-    # The rows' closures (editor-ui's `ev_cb`): each captures the list, its layer's id and the editor's callable,
-    # runs the handler (the state's writer held) and, after a change of the document, the editor's `changed` with
-    # the event (the state released: the editor reads the list again).
-    for name, handler, notify in [
-        ("sel_make", "ll_select", False),
-        ("check_make", "ll_on_visible", True),
-        ("range_make", "ll_on_opacity", True),
+    # The rows' closures (editor-ui's `event_callable`): each captures the list, its layer's id and the editor's
+    # callable, runs the handler (the state's writer held) and, after a change of the document, the editor's `changed`
+    # with the event (the state released: the editor reads the list again).
+    for name, handler, notifies in [
+        ("select_make", "layers_select", False),
+        ("check_make", "layers_on_visible", True),
+        ("range_make", "layers_on_opacity", True),
     ]:
-        cap = builder.use("self")
+        capture = builder.use("self")
         steps = [
             builder.sequence(
-                *component.guarded(builder, k, "ll", builder.field(cap, "ll"), "ll"),
-                k.call(handler, v("ll"), builder.field(cap, "id")),
+                *component.guarded(builder, kit, "layers", builder.field(capture, "layers"), "layers"),
+                kit.call(handler, use("layers"), builder.field(capture, "id")),
             )
         ]
-        if notify:
+        if notifies:
             steps.append(
                 component.notify(
-                    builder, k, "chg", builder.field(cap, "chg"), k.m(builder.use("arg"), "move", builder.tuple())
+                    builder,
+                    kit,
+                    "change",
+                    builder.field(capture, "change"),
+                    kit.m(builder.use("arg"), "move", builder.tuple()),
                 )
             )
-        x.append(
+        statements.append(
             builder.let(
                 name,
                 builder.field(
                     builder.call(
                         builder.field(builder.use("closure"), "new"),
                         builder.record(
-                            entry("callable", builder.use("ev_cb_t")),
+                            entry("callable", builder.use("event_callable_type")),
                             entry(
                                 "capture",
                                 builder.record(
-                                    entry("ll", builder.use("ll_t")),
+                                    entry("layers", builder.use("layers_type")),
                                     entry("id", builder.use("t_i32")),
-                                    entry("chg", builder.use("chg_t")),
+                                    entry("change", builder.use("change_type")),
                                 ),
                             ),
                             entry("body", builder.stage(builder.sequence(*steps))),
@@ -385,279 +399,322 @@ def module(builder):
 
     def row_closure(name):
         """A row's closure (owned, for its listener) owning a share of the state and of the editor's callable and
-        capturing the layer's id: `lo(name)({ll, id, chg})` (in an operation over the component `llc`)."""
+        capturing the layer's id: `lo(name)({layers, id, change})` (in an operation over the component
+        `layers_component`).
+        """
         return builder.call(
-            k.lo(name),
+            kit.lo(name),
             builder.record(
-                entry("ll", component.share(builder, k, "ll", builder.field(v("llc"), "state"))),
-                entry("id", v("id")),
-                entry("chg", component.share(builder, k, "chg", builder.field(v("llc"), "chg"))),
+                entry(
+                    "layers", component.share(builder, kit, "layers", builder.field(use("layers_component"), "state"))
+                ),
+                entry("id", use("id")),
+                entry(
+                    "change", component.share(builder, kit, "change", builder.field(use("layers_component"), "change"))
+                ),
             ),
         )
 
-    k.dep(
-        x,
-        "ll_add",
-        ["llc", "id", "name"],
-        ["llc_mut", "t_i32", "str_t"],
+    kit.dep(
+        statements,
+        "layers_add",
+        ["layers_component", "id", "name"],
+        ["layers_component_mut", "t_i32", "string_type"],
         "t_void",
         builder.sequence(
-            # the row's listeners come out of the block holding the state's writer (it borrows through `llc`), then
-            # go to the component
+            # the row's listeners come out of the block holding the state's writer (it borrows through
+            # `layers_component`), then go to the component
             builder.let(
-                "rowl",
+                "listener_row",
                 builder.module_builder.labeled(
                     "__add",
                     over(
                         "mut",
-                        k.if_(k.eq(v("id"), builder.number(0)), trap(builder)),
+                        kit.if_(kit.eq(use("id"), builder.number(0)), trap(builder)),
                         builder.match_of(
-                            k.call("ll_find", v("ll"), v("id")),
+                            kit.call("layers_find", use("layers"), use("id")),
                             "_",
                             None,
                             entry("some", trap(builder)),
                             entry("none", builder.sequence()),
                         ),
-                        builder.let("row", U("el", ll("list"), ts("t_div"), ts("c_layer"))),
-                        builder.let("l_sel", U("listen_click", v("row"), row_closure("sel_make"))),
-                        builder.let("check", U("input_check", v("row"), k.b(True))),
                         builder.let(
-                            "l_check",
-                            U("listen_change", v("check"), row_closure("check_make")),
+                            "row",
+                            ui_call(
+                                "element", layers_field("list"), text_string("text_div"), text_string("class_layer")
+                            ),
                         ),
-                        builder.let("label", U("el", v("row"), ts("t_span"), ts("c_name"))),
-                        U("text", v("label"), v("name")),
-                        builder.let("range", U("input_range", v("row"), f(0), f(1), f(0.05), f(1))),
+                        builder.let("select_listener", ui_call("listen_click", use("row"), row_closure("select_make"))),
+                        builder.let("check", ui_call("input_check", use("row"), kit.b(True))),
                         builder.let(
-                            "l_range",
-                            U("listen_input", v("range"), row_closure("range_make")),
+                            "check_listener",
+                            ui_call("listen_change", use("check"), row_closure("check_make")),
                         ),
-                        builder.let("props", U("el", ll("props"), ts("t_div"), ts("c_section"))),
-                        k.m(
-                            ll("rows"),
+                        builder.let(
+                            "label", ui_call("element", use("row"), text_string("text_span"), text_string("class_name"))
+                        ),
+                        ui_call("text", use("label"), use("name")),
+                        builder.let("range", ui_call("input_range", use("row"), f64(0), f64(1), f64(0.05), f64(1))),
+                        builder.let(
+                            "range_listener",
+                            ui_call("listen_input", use("range"), row_closure("range_make")),
+                        ),
+                        builder.let(
+                            "properties",
+                            ui_call(
+                                "element",
+                                layers_field("properties"),
+                                text_string("text_div"),
+                                text_string("class_section"),
+                            ),
+                        ),
+                        kit.m(
+                            layers_field("rows"),
                             "push",
-                            k.call(
+                            kit.call(
                                 "row_make",
                                 builder.record(
                                     *[
-                                        entry(name, k.m(v(name), "move", builder.tuple()))
-                                        for name in ["row", "check", "range", "props"]
+                                        entry(name, kit.m(use(name), "move", builder.tuple()))
+                                        for name in ["row", "check", "range", "properties"]
                                     ],
-                                    entry("visible", k.b(True)),
-                                    entry("opacity", f(1)),
-                                    entry("id", v("id")),
+                                    entry("visible", kit.b(True)),
+                                    entry("opacity", f64(1)),
+                                    entry("id", use("id")),
                                 ),
                             ),
                         ),
                         builder.match_of(
-                            ll("selected"),
+                            layers_field("selected"),
                             "_",
                             None,
-                            entry("none", k.set(ll("selected"), k.call("opt_i32_some", v("id")))),
+                            entry("none", kit.set(layers_field("selected"), kit.call("option_i32_some", use("id")))),
                             entry("some", builder.sequence()),
                         ),
-                        k.call("ll_show", v("ll")),
+                        kit.call("layers_show", use("layers")),
                         builder.module_builder.return_to(
                             "__add",
-                            k.call(
-                                "rowl_make",
+                            kit.call(
+                                "listener_row_make",
                                 builder.record(
                                     *[
-                                        entry(name, k.m(v(name), "move", builder.tuple()))
-                                        for name in ["l_sel", "l_check", "l_range"]
+                                        entry(name, kit.m(use(name), "move", builder.tuple()))
+                                        for name in ["select_listener", "check_listener", "range_listener"]
                                     ],
-                                    entry("id", v("id")),
+                                    entry("id", use("id")),
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-            k.m(builder.field(v("llc"), "rowls"), "push", v("rowl")),
+            kit.m(builder.field(use("layers_component"), "listener_rows"), "push", use("listener_row")),
         ),
     )
-    k.dep(
-        x,
-        "ll_remove",
-        ["llc", "id"],
-        ["llc_mut", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_remove",
+        ["layers_component", "id"],
+        ["layers_component_mut", "t_i32"],
         "t_void",
         builder.sequence(
-            # the row's listeners, by the id (before the state's writer is taken: it borrows through `llc`)
-            k.for_(
+            # the row's listeners, by the id (before the state's writer is taken: it borrows through `layers_component`)
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                builder.field(builder.field(v("llc"), "rowls"), "len"),
-                "rowls",
-                k.if_(
-                    k.eq(
-                        builder.field(k.m(builder.field(v("llc"), "rowls"), "at", v("j")), "id"),
-                        v("id"),
+                kit.num(0, "t_usize"),
+                builder.field(builder.field(use("layers_component"), "listener_rows"), "len"),
+                "listener_rows",
+                kit.if_(
+                    kit.eq(
+                        builder.field(
+                            kit.m(builder.field(use("layers_component"), "listener_rows"), "at", use("j")), "id"
+                        ),
+                        use("id"),
                     ),
-                    builder.sequence(builder.let("gone", k.m(builder.field(v("llc"), "rowls"), "remove", v("j")))),
-                    k.brk("rowls"),
+                    builder.sequence(
+                        builder.let(
+                            "gone", kit.m(builder.field(use("layers_component"), "listener_rows"), "remove", use("j"))
+                        )
+                    ),
+                    kit.brk("listener_rows"),
                 ),
             ),
             over(
                 "mut",
                 found(
-                    v("id"),
+                    use("id"),
                     "i",
-                    builder.sequence(*row_at(v("i")), U("remove", rf("row")), U("remove", rf("props"))),
-                    builder.sequence(builder.let("gone", k.m(ll("rows"), "remove", v("i")))),
+                    builder.sequence(
+                        *row_at(use("i")),
+                        ui_call("remove", row_field("row")),
+                        ui_call("remove", row_field("properties")),
+                    ),
+                    builder.sequence(builder.let("gone", kit.m(layers_field("rows"), "remove", use("i")))),
                 ),
-                S("st_del", ll("st"), ll("sec"), v("id")),
-                k.if_(
-                    sel_is(v("id")),
-                    k.if_else(
-                        k.gt(builder.field(ll("rows"), "len"), builder.number(0)),
-                        k.set(
-                            ll("selected"),
-                            k.call("opt_i32_some", builder.field(k.m(ll("rows"), "at", builder.number(0)), "id")),
+                state_call("store_delete", layers_field("store"), layers_field("section"), use("id")),
+                kit.if_(
+                    is_selected(use("id")),
+                    kit.if_else(
+                        kit.gt(builder.field(layers_field("rows"), "len"), builder.number(0)),
+                        kit.set(
+                            layers_field("selected"),
+                            kit.call(
+                                "option_i32_some",
+                                builder.field(kit.m(layers_field("rows"), "at", builder.number(0)), "id"),
+                            ),
                         ),
-                        k.set(ll("selected"), k.call("opt_i32_none")),
+                        kit.set(layers_field("selected"), kit.call("option_i32_none")),
                     ),
                 ),
-                k.call("ll_show", v("ll")),
+                kit.call("layers_show", use("layers")),
             ),
         ),
     )
-    k.dep(
-        x,
-        "ll_move",
-        ["llc", "id", "to"],
-        ["llc_mut", "t_i32", "t_usize"],
+    kit.dep(
+        statements,
+        "layers_move",
+        ["layers_component", "id", "to"],
+        ["layers_component_mut", "t_i32", "t_usize"],
         "t_void",
         over(
             "mut",
             found(
-                v("id"),
+                use("id"),
                 "i",
-                k.if_(
-                    k.ge(v("to"), builder.field(ll("rows"), "len")),
+                kit.if_(
+                    kit.ge(use("to"), builder.field(layers_field("rows"), "len")),
                     trap(builder),
                 ),
-                builder.let("moved", k.m(ll("rows"), "remove", v("i"))),
-                k.m(
-                    ll("rows"),
+                builder.let("moved", kit.m(layers_field("rows"), "remove", use("i"))),
+                kit.m(
+                    layers_field("rows"),
                     "insert",
-                    builder.tuple(v("to"), k.m(v("moved"), "move", builder.tuple())),
+                    builder.tuple(use("to"), kit.m(use("moved"), "move", builder.tuple())),
                 ),
-                *row_at(v("to")),
-                k.if_else(
-                    k.lt(k.add(v("to"), builder.number(1)), builder.field(ll("rows"), "len")),
-                    U(
+                *row_at(use("to")),
+                kit.if_else(
+                    kit.lt(kit.add(use("to"), builder.number(1)), builder.field(layers_field("rows"), "len")),
+                    ui_call(
                         "insert_before",
-                        ll("list"),
-                        rf("row"),
-                        builder.field(k.m(ll("rows"), "at", k.add(v("to"), builder.number(1))), "row"),
+                        layers_field("list"),
+                        row_field("row"),
+                        builder.field(kit.m(layers_field("rows"), "at", kit.add(use("to"), builder.number(1))), "row"),
                     ),
-                    U("append", ll("list"), rf("row")),
+                    ui_call("append", layers_field("list"), row_field("row")),
                 ),
             ),
         ),
     )
     # The properties element of layer `id`, another owned handle of it, for a component to build its controls in (the
     # element goes with the layer; the handle is the caller's).
-    k.dep(
-        x,
-        "ll_props",
-        ["llc", "id"],
-        ["llc_ref", "t_i32"],
-        "el_t",
+    kit.dep(
+        statements,
+        "layers_properties",
+        ["layers_component", "id"],
+        ["layers_component_ref", "t_i32"],
+        "element_type",
         over(
             "ref",
             found(
-                v("id"),
-                "ri",
-                k.ret(U("dup", builder.field(k.m(ll("rows"), "at", v("ri")), "props"))),
+                use("id"),
+                "row_index",
+                kit.ret(
+                    ui_call(
+                        "duplicate", builder.field(kit.m(layers_field("rows"), "at", use("row_index")), "properties")
+                    )
+                ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "ll_visible",
-        ["llc", "id"],
-        ["llc_ref", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_visible",
+        ["layers_component", "id"],
+        ["layers_component_ref", "t_i32"],
         "t_bool",
-        over("ref", with_row(v("id"), "ref", k.ret(k.val(rf("visible"), "t_bool")))),
+        over("ref", with_row(use("id"), "ref", kit.ret(kit.val(row_field("visible"), "t_bool")))),
     )
-    k.dep(
-        x,
-        "ll_opacity",
-        ["llc", "id"],
-        ["llc_ref", "t_i32"],
+    kit.dep(
+        statements,
+        "layers_opacity",
+        ["layers_component", "id"],
+        ["layers_component_ref", "t_i32"],
         "t_f64",
-        over("ref", with_row(v("id"), "ref", k.ret(k.val(rf("opacity"), "t_f64")))),
+        over("ref", with_row(use("id"), "ref", kit.ret(kit.val(row_field("opacity"), "t_f64")))),
     )
-    k.dep(
-        x,
-        "ll_selected",
-        ["llc"],
-        ["llc_ref"],
-        "opt_i32_t",
-        over("ref", builder.return_(k.val(ll("selected"), "opt_i32_t"))),
+    kit.dep(
+        statements,
+        "layers_selected",
+        ["layers_component"],
+        ["layers_component_ref"],
+        "option_i32_type",
+        over("ref", builder.return_(kit.val(layers_field("selected"), "option_i32_type"))),
     )
-    k.dep(
-        x,
-        "ll_sync",
-        ["llc"],
-        ["llc_mut"],
+    kit.dep(
+        statements,
+        "layers_sync",
+        ["layers_component"],
+        ["layers_component_mut"],
         "t_void",
         over(
             "mut",
-            k.for_(
-                "c",
-                k.num(0, "t_usize"),
-                S("st_changed_count", ll("st"), ll("sec")),
+            kit.for_(
+                "changed_index",
+                kit.num(0, "t_usize"),
+                state_call("store_changed_count", layers_field("store"), layers_field("section")),
                 "changed",
-                builder.let("id", S("st_changed_at", ll("st"), ll("sec"), v("c"))),
+                builder.let(
+                    "id",
+                    state_call(
+                        "store_changed_at", layers_field("store"), layers_field("section"), use("changed_index")
+                    ),
+                ),
                 builder.match_of(
-                    k.call("ll_find", v("ll"), v("id")),
+                    kit.call("layers_find", use("layers"), use("id")),
                     "i",
                     None,
-                    entry("none", k.cont("changed")),
+                    entry("none", kit.cont("changed")),
                     entry(
                         "some",
                         builder.sequence(
-                            *row_at(v("i"), "mut"),
+                            *row_at(use("i"), "mut"),
                             builder.match_of(
-                                S("st_get", ll("st"), ll("sec"), v("id")),
+                                state_call("store_get", layers_field("store"), layers_field("section"), use("id")),
                                 "text",
                                 None,
                                 entry(
                                     "some",
                                     builder.sequence(
-                                        builder.let("p", J("jp_new", v("text"))),
+                                        builder.let("parser", json_call("json_parser_new", use("text"))),
                                         *read_object(
-                                            k,
+                                            kit,
                                             builder,
-                                            J,
-                                            v("p"),
+                                            json_call,
+                                            use("parser"),
                                             [
                                                 (
-                                                    ts("k_v"),
+                                                    text_string("key_visible"),
                                                     [
                                                         expect(
-                                                            k,
+                                                            kit,
                                                             builder,
-                                                            v("p"),
+                                                            use("parser"),
                                                             "bool",
-                                                            k.set(rf("visible"), v("ev")),
+                                                            kit.set(row_field("visible"), use("event")),
                                                         )
                                                     ],
                                                 ),
                                                 (
-                                                    ts("k_o"),
+                                                    text_string("key_opacity"),
                                                     [
                                                         expect(
-                                                            k,
+                                                            kit,
                                                             builder,
-                                                            v("p"),
+                                                            use("parser"),
                                                             "number",
-                                                            k.set(
-                                                                rf("opacity"),
-                                                                J("jr_num", v("ev")),
+                                                            kit.set(
+                                                                row_field("opacity"),
+                                                                json_call("json_read_f64", use("event")),
                                                             ),
                                                         )
                                                     ],
@@ -669,18 +726,18 @@ def module(builder):
                                 entry(
                                     "none",
                                     builder.sequence(
-                                        k.set(rf("visible"), k.b(True)),
-                                        k.set(rf("opacity"), f(1)),
+                                        kit.set(row_field("visible"), kit.b(True)),
+                                        kit.set(row_field("opacity"), f64(1)),
                                     ),
                                 ),
                             ),
-                            U("set_checked", rf("check"), rf("visible")),
-                            U("set_value", rf("range"), rf("opacity")),
+                            ui_call("set_checked", row_field("check"), row_field("visible")),
+                            ui_call("set_value", row_field("range"), row_field("opacity")),
                         ),
                     ),
                 ),
             ),
-            S("st_changed_clear", ll("st"), ll("sec")),
+            state_call("store_changed_clear", layers_field("store"), layers_field("section")),
         ),
     )
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

@@ -1,5 +1,6 @@
-"""editor-canvas-shaders.atz: editor-canvas.atz's tile shaders as GLSL ES 3.00 text (`vs_text`, `fs_text`, and their
-UTF-8 lengths), made at compile time (glsl-es-3.00.atz needs its declarations at a module's top level).
+"""editor-canvas-shaders.atz: editor-canvas.atz's tile shaders as GLSL ES 3.00 text (`vertex_shader_text`,
+`fragment_shader_text`, and their UTF-8 lengths), made at compile time (glsl-es-3.00.atz needs its declarations at a
+module's top level).
 """
 
 from ..eco_mb import entry
@@ -8,26 +9,28 @@ from ..eco_mb import entry
 def module(builder):
     """The vertex shader makes a strip over `u_rect` (clip space x0, y0, x1, y1) from the vertex index; the fragment
     shader samples `u_tex` scaled by `u_alpha` (premultiplied alpha)."""
-    x = []
+    statements = []
 
-    def g(name):
+    def glsl_type(name):
         return builder.lower(builder.field(builder.use("glsl"), name))
 
-    def fn(name, *args):
+    def builtin_call(name, *arguments):
         return builder.call(
             builder.lower(builder.field(builder.use("glsl"), "builtins", name)),
-            args[0] if len(args) == 1 else builder.tuple(*args),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
-    x.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    statements.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
     # The shader modules and the entry point's type are constants made in a lowered setup.
-    gs = []
-    gs.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
-    gs.append(builder.let("vs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
-    gs.append(builder.let("fs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
-    gs.append(
+    setup = []
+    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    setup.append(builder.let("vertex_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
+    setup.append(
+        builder.let("fragment_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple()))
+    )
+    setup.append(
         builder.let(
-            "main_t",
+            "main_type",
             builder.call(
                 builder.field(builder.use("glsl"), "fn"),
                 builder.record(
@@ -37,100 +40,122 @@ def module(builder):
             ),
         )
     )
-    gs.append(
+    setup.append(
         builder.return_(
             builder.record(
-                entry("vs", builder.use("vs")), entry("fs", builder.use("fs")), entry("main_t", builder.use("main_t"))
+                entry("vertex_shader", builder.use("vertex_shader")),
+                entry("fragment_shader", builder.use("fragment_shader")),
+                entry("main_type", builder.use("main_type")),
             )
         )
     )
-    x.append(builder.let("gsh", builder.lower(builder.module_builder.sequence(gs))))
-    for n in ["vs", "fs", "main_t"]:
-        x.append(builder.let(n, builder.field(builder.use("gsh"), n)))
-    for gv in ["gl_VertexID", "gl_Position"]:
-        x.append(
+    statements.append(builder.let("glsl_shaders", builder.lower(builder.module_builder.sequence(setup))))
+    for field_name in ["vertex_shader", "fragment_shader", "main_type"]:
+        statements.append(builder.let(field_name, builder.field(builder.use("glsl_shaders"), field_name)))
+    for builtin_variable in ["gl_VertexID", "gl_Position"]:
+        statements.append(
             builder.let(
-                gv,
+                builtin_variable,
                 builder.call(
-                    builder.field(builder.use("glsl"), "gl_fn"), builder.record(entry("name", builder.string(gv)))
+                    builder.field(builder.use("glsl"), "gl_fn"),
+                    builder.record(entry("name", builder.string(builtin_variable))),
                 ),
             )
         )
-    for name, kind, mod, ty_ in [
-        ("u_rect", "uniform_fn", "vs", "vec4"),
-        ("v_uv_out", "out_fn", "vs", "vec2"),
-        ("v_uv", "in_fn", "fs", "vec2"),
-        ("u_alpha", "uniform_fn", "fs", "float"),
-        ("u_tex", "uniform_fn", "fs", "sampler2D"),
-        ("color", "out_fn", "fs", "vec4"),
+    for name, kind, shader, type_ in [
+        ("u_rect", "uniform_fn", "vertex_shader", "vec4"),
+        ("v_uv_out", "out_fn", "vertex_shader", "vec2"),
+        ("v_uv", "in_fn", "fragment_shader", "vec2"),
+        ("u_alpha", "uniform_fn", "fragment_shader", "float"),
+        ("u_tex", "uniform_fn", "fragment_shader", "sampler2D"),
+        ("color", "out_fn", "fragment_shader", "vec4"),
     ]:
         glsl_name = "v_uv" if name == "v_uv_out" else name
-        x.append(
+        statements.append(
             builder.let(
                 name,
                 builder.call(
                     builder.field(builder.use("glsl"), kind),
                     builder.record(
-                        entry("mod", builder.use(mod)),
+                        entry("mod", builder.use(shader)),
                         entry("name", builder.string(glsl_name)),
-                        entry("ty", builder.field(builder.use("glsl"), ty_)),
+                        entry("ty", builder.field(builder.use("glsl"), type_)),
                     ),
                 ),
             )
         )
-    id_ = builder.lower(builder.use("gl_VertexID"))
-    rect = builder.lower(builder.use("u_rect"))
+    vertex_id = builder.lower(builder.use("gl_VertexID"))
+    rectangle = builder.lower(builder.use("u_rect"))
     vertex = builder.sequence(
         builder.let(
-            "fx",
+            "corner_x",
             builder.call(
-                builder.field(builder.module_builder.operator_and(id_, builder.number(1)), "to_float"), g("float")
+                builder.field(builder.module_builder.operator_and(vertex_id, builder.number(1)), "to_float"),
+                glsl_type("float"),
             ),
         ),
         builder.let(
-            "fy",
+            "corner_y",
             builder.call(
-                builder.field(builder.module_builder.operator_shr(id_, builder.number(1)), "to_float"), g("float")
+                builder.field(builder.module_builder.operator_shr(vertex_id, builder.number(1)), "to_float"),
+                glsl_type("float"),
             ),
         ),
         builder.module_builder.set(
             builder.lower(builder.use("v_uv_out")),
-            builder.module_builder.as_(builder.tuple(builder.use("fx"), builder.use("fy")), g("vec2")),
+            builder.module_builder.as_(
+                builder.tuple(builder.use("corner_x"), builder.use("corner_y")), glsl_type("vec2")
+            ),
         ),
         builder.module_builder.set(
             builder.lower(builder.use("gl_Position")),
             builder.module_builder.as_(
                 builder.tuple(
-                    fn("mix", builder.field(rect, "x"), builder.field(rect, "z"), builder.use("fx")),
-                    fn("mix", builder.field(rect, "y"), builder.field(rect, "w"), builder.use("fy")),
+                    builtin_call(
+                        "mix", builder.field(rectangle, "x"), builder.field(rectangle, "z"), builder.use("corner_x")
+                    ),
+                    builtin_call(
+                        "mix", builder.field(rectangle, "y"), builder.field(rectangle, "w"), builder.use("corner_y")
+                    ),
                     builder.number(0),
                     builder.number(1),
                 ),
-                g("vec4"),
+                glsl_type("vec4"),
             ),
         ),
     )
     fragment = builder.module_builder.set(
         builder.lower(builder.use("color")),
         builder.module_builder.operator_mul(
-            fn("texture", builder.lower(builder.use("u_tex")), builder.lower(builder.use("v_uv"))),
+            builtin_call("texture", builder.lower(builder.use("u_tex")), builder.lower(builder.use("v_uv"))),
             builder.lower(builder.use("u_alpha")),
         ),
     )
-    for mod, body_ in [("vs", vertex), ("fs", fragment)]:
-        x.append(
+    for shader, body in [("vertex_shader", vertex), ("fragment_shader", fragment)]:
+        statements.append(
             builder.call(
                 builder.field(builder.use("glsl"), "export_fn"),
                 builder.record(
-                    entry("mod", builder.use(mod)),
+                    entry("mod", builder.use(shader)),
                     entry("name", builder.string("main")),
                     entry("params", builder.tuple()),
-                    entry("ty", builder.use("main_t")),
-                    entry("body", builder.stage(body_)),
+                    entry("ty", builder.use("main_type")),
+                    entry("body", builder.stage(body)),
                 ),
             )
         )
-    for mod, name in [("vs", "vs_text"), ("fs", "fs_text")]:
-        x.append(builder.let(name, builder.field(builder.call_method_no_argument(builder.use(mod), "render"), "glsl")))
-    x.append(builder.return_(builder.record(*[entry(n, builder.use(n)) for n in ["vs_text", "fs_text"]])))
-    return x
+    for shader, name in [("vertex_shader", "vertex_shader_text"), ("fragment_shader", "fragment_shader_text")]:
+        statements.append(
+            builder.let(name, builder.field(builder.call_method_no_argument(builder.use(shader), "render"), "glsl"))
+        )
+    statements.append(
+        builder.return_(
+            builder.record(
+                *[
+                    entry(field_name, builder.use(field_name))
+                    for field_name in ["vertex_shader_text", "fragment_shader_text"]
+                ]
+            )
+        )
+    )
+    return statements
