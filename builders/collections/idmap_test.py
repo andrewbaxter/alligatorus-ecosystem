@@ -1,4 +1,4 @@
-"""idmap-test-llvm.atz: an llvm app (built for Linux and WASI, a file per triple) exercising idmap-llvm.atz (`fail N`
+"""idmap-test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising idmap-llvm.atz (`fail N`
 printed per failed check) with i32 values and with owned values (vec(i32)), through owners, borrows and a record field
 (an idmap stored in a record's layout); its exit status is the number of failed checks."""
 

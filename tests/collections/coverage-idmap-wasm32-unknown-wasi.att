@@ -1,0 +1,6 @@
+{
+  "module": "../../code/collections/coverage-idmap-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

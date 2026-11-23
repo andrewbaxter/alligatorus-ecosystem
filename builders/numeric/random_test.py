@@ -1,4 +1,4 @@
-"""random-test-llvm.atz: an llvm app (built for Linux and WASI, a file per triple) printing random-llvm.atz's first
+"""random-test.atz: an llvm app (built for Linux and WASI, a file per triple) printing random-llvm.atz's first
 three states after the seed 1 (one per line, the text library's `int_text`) and `ok` when each state's `r_unit` lies
 in [0, 1)."""
 

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/leveled-arr-test-err-floor.atz",
+  "mode": "build_fail"
+}

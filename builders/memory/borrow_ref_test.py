@@ -11,7 +11,7 @@ number of the first check that failed:
    new block (its mark read back), which drops once at the end of its scope (count 2: no block destroyed twice);
 8. a record owned through a lifetime set (`lifetimes.own`), a field assigned, read through a level reference `L0` to it
    (a level reference is the address of the owner's place; it is a shared borrow: nothing is assigned through it,
-   memory/leveled-test-err-set-llvm).
+   memory/leveled-test-err-set).
 """
 
 from .. import target_mb as tm

@@ -1,4 +1,0 @@
-{
-  "module": "../../code/memory/leveled-struct-test-err-floor-llvm.atz",
-  "mode": "build_fail"
-}

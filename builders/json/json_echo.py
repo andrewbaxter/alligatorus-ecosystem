@@ -1,5 +1,5 @@
-"""json-echo-libc.atz: an llvm app reading a json document from stdin and writing it back out compactly
-(built for Linux and WASI: json-echo-libc-x86_64-unknown-linux-gnu.atz, json-echo-libc-wasm32-unknown-wasi.atz).
+"""json-echo.atz: an llvm app reading a json document from stdin and writing it back out compactly
+(built for Linux and WASI: json-echo-x86_64-unknown-linux-gnu.atz, json-echo-wasm32-unknown-wasi.atz).
 
 The app is a reader of stdin and a sink to stdout as target functions (libc's getchar and putchar), a parser and a
 writer of json-llvm.atz over them, and a loop matching each event of the document into the writer. A malformed

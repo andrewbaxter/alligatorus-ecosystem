@@ -1,0 +1,13 @@
+{
+  "module": "../../code/jiff/jiff-llvm-test-now-x86_64-unknown-linux-gnu.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "jiff-now.py",
+    "x86_64-unknown-linux-gnu"
+  ],
+  "timeout": 600000
+}

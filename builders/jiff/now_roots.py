@@ -1,19 +1,23 @@
-"""jiff-<target>-test-now.atz (llvm, wasm32, js): the now area's check apps. Each prints `system_report`'s lines
-(now.py: the platform's system time zone, clocks and `now`) to stdout and exits 0; tests/jiff/jiff-now.py runs the
-built app under each `TZ` case and compares the lines with the oracle's (now.py `oracle_python`; the unset `TZ`
+"""jiff-<kit>-test-now.atz (table.NOW_ROOTS: llvm, js): the now area's check apps. Each prints `system_report`'s
+lines (now.py: the platform's system time zone, clocks and `now`) to stdout and exits 0; tests/jiff/jiff-now.py runs
+the built app under each `TZ` case and compares the lines with the oracle's (now.py `oracle_python`; the unset `TZ`
 case's computed by the check on the machine it runs on).
 
-The module giving `system_report` (`now_file`, registry.py) is the platform's now area:
+The module giving `system_report` is the platform's now area:
 
-- llvm: a Linux app (jiff-now-linux.atz) whose `main` writes the report with libc's `write`;
-- wasm32: the same app for wasm32 (registry.py: it imports the kit's build for it) on WASI (jiff-now-wasi.atz), a
-  command run by wasmtime;
+- llvm: an app whose `main` writes the report with libc's `write`, built for Linux and for WASI (registry.py: a file
+  per triple, each importing the kit's build for it) over the triple's now area (`NOW_FILES`: jiff-now-linux.atz,
+  jiff-now-wasi.atz; the WASI one a command run by wasmtime);
 - js: a node app (jiff-js.atz) writing it with `process.stdout.write`."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
+from ..registry import TRIPLE_LINUX, TRIPLE_WASI
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import kit_native
+
+# The now area of each hosted triple.
+NOW_FILES = {TRIPLE_LINUX: "jiff-now-linux.atz", TRIPLE_WASI: "jiff-now-wasi.atz"}
 
 
 def _native(e, now_file):
@@ -95,7 +99,7 @@ def _js(e, now_file):
     return x
 
 
-def module(e, target, now_file):
-    if target == "js":
-        return _js(e, now_file)
-    return _native(e, now_file)
+def module(e, kit):
+    if kit == "js":
+        return _js(e, "jiff-js.atz")
+    return _native(e, NOW_FILES[e.triple])

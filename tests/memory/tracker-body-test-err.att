@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/tracker-body-test-err.atz",
+  "mode": "build_fail"
+}

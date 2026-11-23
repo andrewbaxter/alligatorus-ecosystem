@@ -2,5 +2,8 @@
   "module": "../../code/synth/synth-midi-sine-ir.atz",
   "mode": "build",
   "log": "synth.ll",
-  "check": ["sh", "synth-midi-sine-ir.sh"]
+  "check": [
+    "sh",
+    "synth-midi-sine-ir.sh"
+  ]
 }

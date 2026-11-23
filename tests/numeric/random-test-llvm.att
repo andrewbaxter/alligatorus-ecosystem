@@ -1,5 +1,0 @@
-{
-  "module": "../../code/numeric/random-test-llvm-x86_64-unknown-linux-gnu.atz",
-  "mode": "run",
-  "stdout": "1015568748\n1586005467\n-2129264258\nok\n"
-}

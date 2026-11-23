@@ -1,0 +1,5 @@
+{
+  "module": "../../code/jiff/jiff-llvm-test-zoned_arith-3-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

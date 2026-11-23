@@ -46,6 +46,7 @@ import pathlib
 import subprocess
 import tempfile
 
+from ..registry import TRIPLE_LINUX, TRIPLE_WASI
 from .spec import I64_MAX, I64_MIN, NANOS_PER_SEC, enum, error, fn, kit_fn, option, struct
 from .system import SYSTEM_TIME
 from .text import SINK, TEXT
@@ -623,13 +624,14 @@ CASES = []
 
 
 # The check apps' runs (tests/jiff/jiff-now.py): each set `TZ` value (`{dir}` is the scratch directory the check
-# makes, holding NOW_FILES), its expected report per target from jiff itself (the second oracle, `oracle_python`: a
-# Rust program of the real crate run under each value on this Unix machine) by the target's rule: llvm reads as jiff
-# on Unix does (its own run); `("as", value)`: the target reads the value as jiff on Unix reads `value` (wasm32 has no
-# links: it reads the link's file); `("lossy",)`: js decodes the environment's bytes lossily as node does;
-# `("err", variant)`: jiff's error on that target, the system zone then unknown (js has no file system); `("skip",)`:
-# no run (wasmtime passes text only). An unset `TZ` reads the machine's own zone, which the check computes where it
-# runs (jiff-now.py `unset_expect`) from the oracle's report of every database zone (`_now_zones`).
+# makes, holding NOW_FILES), its expected report per target (`NOW_TARGETS`: the llvm kit's triples and js) from jiff
+# itself (the second oracle, `oracle_python`: a Rust program of the real crate run under each value on this Unix
+# machine) by the target's rule: Linux reads as jiff on Unix does (its own run); `("as", value)`: the target reads
+# the value as jiff on Unix reads `value` (WASI has no links: it reads the link's file); `("lossy",)`: js decodes
+# the environment's bytes lossily as node does; `("err", variant)`: jiff's error on that target, the system zone
+# then unknown (js has no file system); `("skip",)`: no run (wasmtime passes text only). An unset `TZ` reads the
+# machine's own zone, which the check computes where it runs (jiff-now.py `unset_expect`) from the oracle's report
+# of every database zone (`_now_zones`).
 ENV_AS_TZIF = ("err", "tz_system_failed_env_tz_as_tzif")
 NOW_TZ = [
     ("empty", "", {}),
@@ -643,17 +645,17 @@ NOW_TZ = [
     ("missing_path", ":/nonexistent/zone/file", {}),
     ("file", "{dir}/unnamed", {"js": ENV_AS_TZIF}),
     ("colon_file", ":{dir}/unnamed", {"js": ENV_AS_TZIF}),
-    ("link_zoneinfo", "{dir}/link", {"wasm32": ("as", "{dir}/unnamed"), "js": ENV_AS_TZIF}),
+    ("link_zoneinfo", "{dir}/link", {TRIPLE_WASI: ("as", "{dir}/unnamed"), "js": ENV_AS_TZIF}),
     ("link_file", "{dir}/link_unnamed", {"js": ENV_AS_TZIF}),
-    ("bad_utf8", b"\xff", {"wasm32": ("skip",), "js": ("lossy",)}),
-    ("colon_bad_utf8", b":\xff", {"wasm32": ("skip",), "js": ("lossy",)}),
+    ("bad_utf8", b"\xff", {TRIPLE_WASI: ("skip",), "js": ("lossy",)}),
+    ("colon_bad_utf8", b":\xff", {TRIPLE_WASI: ("skip",), "js": ("lossy",)}),
 ]
 # The scratch directory: the TZif data of America/New_York (tz.py's `fat_new_york`) as `unnamed` and as
 # `zoneinfo/Asia/Tokyo` (so a link read by name gives Tokyo, by its file New York), and two relative links to them
 # (wasi follows a link only inside the preopened directory).
 NOW_FILES = {"unnamed": "fat_new_york", "zoneinfo/Asia/Tokyo": "fat_new_york"}
 NOW_LINKS = {"link": "zoneinfo/Asia/Tokyo", "link_unnamed": "unnamed"}
-NOW_TARGETS = ["llvm", "wasm32", "js"]
+NOW_TARGETS = [TRIPLE_LINUX, TRIPLE_WASI, "js"]
 NOW_EXPECTED = "tests/jiff/jiff-now-expected.json"
 # jiff's error texts (error/tz/system.rs; the context `FailedEnvTz` wraps the first two), by variant
 _ERROR_TEXTS = [

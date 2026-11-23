@@ -1,0 +1,5 @@
+{
+  "module": "../../code/jiff/jiff-llvm-test-fmt_friendly-4-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

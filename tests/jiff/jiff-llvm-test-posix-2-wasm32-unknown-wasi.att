@@ -1,0 +1,5 @@
+{
+  "module": "../../code/jiff/jiff-llvm-test-posix-2-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

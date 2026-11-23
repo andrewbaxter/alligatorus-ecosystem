@@ -1,4 +1,4 @@
-"""text-test-llvm.atz: an llvm app (built for Linux and WASI, a file per triple) printing text-llvm.atz's
+"""text-test.atz: an llvm app (built for Linux and WASI, a file per triple) printing text-llvm.atz's
 results, one per line: `int_text` of 0, 7, -7 and the i32 extremes, then `int_parse` of "42", "-9", "", "-", "1x",
 "007", "2147483648", "-2147483648" and "-2147483649" (the value's text, or `none`: out of range is none)."""
 
