@@ -123,6 +123,8 @@ SYS_IMPORTERS = (
         ("web", "webidl_hooks"),
         ("pipewire", "pipewire"),
         ("uv", "executor"),
+        # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
+        ("uv", "executor_cancel_test"),
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
