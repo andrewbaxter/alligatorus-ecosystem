@@ -1,6 +1,6 @@
 """The glsl target's statements and their control flow: labeled exits, loops and the function body layout.
 
-A function body is a flat list of `ginst`s, by `kind`:
+A function body is a flat list of `glsl_instruction`s, by `kind`:
 
 - `s`: a statement (`text`); `writes` names the variables it assigns.
 - `decl`: a variable declaration (`text`), of the variable `label` with the type `value`.
@@ -8,9 +8,9 @@ A function body is a flat list of `ginst`s, by `kind`:
 - `exit`: leaves the labeled block `label`, storing `value` (an expression) into its result variable first.
 - `land`: where the labeled block `label` ends; `value` is its result's type, declared as the variable `label`.
 
-GLSL has no labels, only `break`, `continue` and `return`, so a function body's exits are laid out (`h_resolve`) by
+GLSL has no labels, only `break`, `continue` and `return`, so a function body's exits are laid out (`host_resolve`) by
 where their block lands. A valued return site's stub (the compiler lands each site on its own, converting its value
-to the block's type there, then exits the block) is folded into the site first (`h_flow_fold`): the site's exit
+to the block's type there, then exits the block) is folded into the site first (`host_flow_fold`): the site's exit
 becomes the stub's statements and exit. An exit landing where control falls through anyway is its store; one to the
 innermost enclosing loop's label is `break`, to the label at the end of that loop's body `continue`, and to a label
 landing at the end of the function the function's return. Any other block gets its body outlined into a synthetic
@@ -46,31 +46,31 @@ from ..target_mb import (
 TARGET = "glsl"
 
 
-def _opt_str_t(builder):
+def _option_string_type(builder):
     return builder.call(builder.module_builder.types_option(), string_type(builder))
 
 
-def insts_t(builder):
-    return builder.list_type(object_type(builder, "ginst"))
+def instructions_type(builder):
+    return builder.list_type(object_type(builder, "glsl_instruction"))
 
 
-def insts_lt(builder):
+def instructions_lowered_type(builder):
     """The statement list type in staged code."""
-    return builder.list_type(lowered_object_type(builder, "ginst"))
+    return builder.list_type(lowered_object_type(builder, "glsl_instruction"))
 
 
-def insts_new(builder):
-    return builder.list_new(lowered_object_type(builder, "ginst"))
+def instructions_new(builder):
+    return builder.list_new(lowered_object_type(builder, "glsl_instruction"))
 
 
-def _str_list(builder):
+def _string_list(builder):
     return builder.list_new(string_type(builder))
 
 
-def _ginst(builder, kind, text, label, value, writes):
+def _instruction_new(builder, kind, text, label, value, writes):
     return construct(
         builder,
-        "ginst",
+        "glsl_instruction",
         builder.entry("kind", builder.string_constant(kind)),
         builder.entry("text", text),
         builder.entry("label", label),
@@ -83,262 +83,302 @@ def _none(builder):
     return builder.option_none(string_type(builder))
 
 
-def _some(builder, v):
-    return builder.option_some(string_type(builder), v)
+def _some(builder, value):
+    return builder.option_some(string_type(builder), value)
 
 
-def inst(builder, text):
+def statement_instruction(builder, text):
     """A statement assigning no variable."""
-    return _ginst(builder, "s", text, _none(builder), _none(builder), _str_list(builder))
+    return _instruction_new(builder, "s", text, _none(builder), _none(builder), _string_list(builder))
 
 
-def inst_writes(builder, text, writes):
+def statement_instruction_writes(builder, text, writes):
     """A statement assigning the variables `writes` (a list of names)."""
-    return _ginst(builder, "s", text, _none(builder), _none(builder), writes)
+    return _instruction_new(builder, "s", text, _none(builder), _none(builder), writes)
 
 
-def decl_inst(builder, ir, name, init=None):
-    """The declaration of the variable `name` of the type `ir` (its glsl spelling), initialized to `init`."""
+def declaration_instruction(builder, type_text, name, initial=None):
+    """The declaration of the variable `name` of the type `type_text` (its glsl spelling), initialized to `initial`."""
     text = (
-        builder.concatenate(ir, builder.string(" "), name, builder.string(";"))
-        if init is None
-        else builder.concatenate(ir, builder.string(" "), name, builder.string(" = "), init, builder.string(";"))
+        builder.concatenate(type_text, builder.string(" "), name, builder.string(";"))
+        if initial is None
+        else builder.concatenate(
+            type_text, builder.string(" "), name, builder.string(" = "), initial, builder.string(";")
+        )
     )
-    return _ginst(builder, "decl", text, _some(builder, name), _some(builder, ir), _str_list(builder))
+    return _instruction_new(
+        builder, "decl", text, _some(builder, name), _some(builder, type_text), _string_list(builder)
+    )
 
 
-def ctl_inst(builder, kind, text):
+def control_instruction(builder, kind, text):
     """A block structure statement: `if`, `else`, `loop` or `close`."""
     assert kind in ("if", "else", "loop", "close"), kind
-    return _ginst(
+    return _instruction_new(
         builder,
         kind,
         builder.string_constant(text) if isinstance(text, str) else text,
         _none(builder),
         _none(builder),
-        _str_list(builder),
+        _string_list(builder),
     )
 
 
-def exit_inst(builder, label, value):
+def exit_instruction(builder, label, value):
     """An exit of the block `label` storing `value` (an option of the expression)."""
-    return _ginst(builder, "exit", builder.string_constant(""), _some(builder, label), value, _str_list(builder))
+    return _instruction_new(
+        builder, "exit", builder.string_constant(""), _some(builder, label), value, _string_list(builder)
+    )
 
 
-def land_inst(builder, label, ty_ir):
-    """The landing of the block `label`, its result of the type `ty_ir` (an option of its glsl spelling)."""
-    return _ginst(builder, "land", builder.string_constant(""), _some(builder, label), ty_ir, _str_list(builder))
+def land_instruction(builder, label, type_text):
+    """The landing of the block `label`, its result of the type `type_text` (an option of its glsl spelling)."""
+    return _instruction_new(
+        builder, "land", builder.string_constant(""), _some(builder, label), type_text, _string_list(builder)
+    )
 
 
-def _m(builder, recv, name):
-    return builder.call_method(recv, name, builder.tuple())
+def _call_method_no_argument(builder, receiver, name):
+    return builder.call_method(receiver, name, builder.tuple())
 
 
-def _kind_is(builder, x, *kinds):
-    out = builder.equal(_m(builder, x, "kind"), builder.string(kinds[0]))
-    for k in kinds[1:]:
-        out = or_bool(builder, out, builder.equal(_m(builder, x, "kind"), builder.string(k)))
+def _kind_is(builder, instruction, *kinds):
+    out = builder.equal(_call_method_no_argument(builder, instruction, "kind"), builder.string(kinds[0]))
+    for kind in kinds[1:]:
+        out = or_bool(
+            builder, out, builder.equal(_call_method_no_argument(builder, instruction, "kind"), builder.string(kind))
+        )
     return out
 
 
-def _lbl(builder, x):
-    return builder.field(_m(builder, x, "label"), "value")
+def _label(builder, instruction):
+    return builder.field(_call_method_no_argument(builder, instruction, "label"), "value")
 
 
-def _get(builder, lst, i):
-    return builder.call_method(lst, "get", i)
+def _get(builder, list_, index):
+    return builder.call_method(list_, "get", index)
 
 
-def _lset(builder, lst, i, v):
-    return builder.call_method(lst, "set", builder.tuple(i, v))
+def _list_set(builder, list_, index, value):
+    return builder.call_method(list_, "set", builder.tuple(index, value))
 
 
-def _cell(builder, name, init):
-    return builder.let(name, builder.record(builder.entry("v", init)))
+def _cell(builder, name, initial):
+    return builder.let(name, builder.record(builder.entry("v", initial)))
 
 
-def _c(builder, name):
+def _cell_value(builder, name):
     return builder.field(builder.use(name), "v")
 
 
-def _cset(builder, name, v):
-    return builder.module_builder.set(_c(builder, name), v)
+def _cell_set(builder, name, value):
+    return builder.module_builder.set(_cell_value(builder, name), value)
 
 
-def _int(builder, n):
-    return builder.int_of(n)
+def _int(builder, value):
+    return builder.int_of(value)
 
 
-def _add(builder, x, n):
-    return builder.module_builder.operator_add(x, _int(builder, n))
+def _add(builder, operand, amount):
+    return builder.module_builder.operator_add(operand, _int(builder, amount))
 
 
-def _info_t(builder):
-    il = builder.list_type(int_type(builder))
+def _structure_type(builder):
+    integer_list = builder.list_type(int_type(builder))
     return builder.record(
-        builder.entry("close", il), builder.entry("open", il), builder.entry("loop", il), builder.entry("region", il)
+        builder.entry("close", integer_list),
+        builder.entry("open", integer_list),
+        builder.entry("loop", integer_list),
+        builder.entry("region", integer_list),
     )
 
 
-def _walk_t(builder):
+def _walk_type(builder):
     return builder.record(
         builder.entry("stop", int_type(builder)), builder.entry("lands", builder.list_type(string_type(builder)))
     )
 
 
-def _info(builder, insts):
-    return host_call(builder, "h_flow_info", insts)
+def _structure(builder, instructions):
+    return host_call(builder, "host_flow_structure", instructions)
 
 
-def _walk(builder, insts, info, from_):
+def _walk(builder, instructions, structure, from_):
     return host_call_record(
-        builder, "h_flow_walk", builder.entry("insts", insts), builder.entry("info", info), builder.entry("from", from_)
+        builder,
+        "host_flow_walk",
+        builder.entry("instructions", instructions),
+        builder.entry("structure", structure),
+        builder.entry("from", from_),
     )
 
 
-def _has(builder, lst, s):
-    return host_call_record(builder, "h_flow_has", builder.entry("list", lst), builder.entry("s", s))
+def _has(builder, list_, string):
+    return host_call_record(builder, "host_flow_has", builder.entry("list", list_), builder.entry("string", string))
 
 
-def _exit_kind(builder, insts, info, at):
+def _exit_kind(builder, instructions, structure, at):
     return host_call_record(
-        builder, "h_flow_exit_kind", builder.entry("insts", insts), builder.entry("info", info), builder.entry("at", at)
+        builder,
+        "host_flow_exit_kind",
+        builder.entry("instructions", instructions),
+        builder.entry("structure", structure),
+        builder.entry("at", at),
     )
 
 
-def _lower(builder, insts, end):
-    return host_call_record(builder, "h_flow_lower", builder.entry("insts", insts), builder.entry("end", end))
+def _lay_out_exits(builder, instructions, end):
+    return host_call_record(
+        builder, "host_flow_lay_out_exits", builder.entry("instructions", instructions), builder.entry("end", end)
+    )
 
 
-def _end_t(builder):
-    return builder.call(builder.module_builder.types_option(), insts_t(builder))
+def _end_type(builder):
+    return builder.call(builder.module_builder.types_option(), instructions_type(builder))
 
 
-def _for_index(builder, lst, elem, idx, *stmts):
-    """`foreach elem in lst` with the cell `idx` counting from 0 (bound before)."""
+def _for_index(builder, list_, element, index, *statements):
+    """`foreach element in list_` with the cell `index` counting from 0 (bound before)."""
     return builder.sequence(
-        _cell(builder, idx, _int(builder, 0)),
-        builder.foreach(lst, elem, builder.sequence(*stmts, builder.increment(_c(builder, idx)))),
+        _cell(builder, index, _int(builder, 0)),
+        builder.foreach(list_, element, builder.sequence(*statements, builder.increment(_cell_value(builder, index)))),
     )
 
 
-def _alpha(builder, n):
-    def rng(lo, hi):
+def _alphabetic(builder, character):
+    def between(low, high):
         return and_bool(
             builder,
-            builder.module_builder.operator_ge(n, number(builder, ord(lo))),
-            builder.module_builder.operator_le(n, number(builder, ord(hi))),
+            builder.module_builder.operator_ge(character, number(builder, ord(low))),
+            builder.module_builder.operator_le(character, number(builder, ord(high))),
         )
 
-    return or_bool(builder, or_bool(builder, rng("a", "z"), rng("A", "Z")), builder.equal(n, number(builder, ord("_"))))
-
-
-def _digit(builder, n):
-    return and_bool(
+    return or_bool(
         builder,
-        builder.module_builder.operator_ge(n, number(builder, ord("0"))),
-        builder.module_builder.operator_le(n, number(builder, ord("9"))),
+        or_bool(builder, between("a", "z"), between("A", "Z")),
+        builder.equal(character, number(builder, ord("_"))),
     )
 
 
-def def_flow(builder, x, fn_def):
-    """The control flow host functions (`fn_def` defines one of the target's host functions)."""
-    il_t = builder.list_type(int_type(builder))
-    fn_def(builder, x, "h_flow_ids", string_type(builder), builder.list_type(string_type(builder)))
-    fn_def(
+def _digit(builder, character):
+    return and_bool(
         builder,
-        x,
-        "h_flow_has",
+        builder.module_builder.operator_ge(character, number(builder, ord("0"))),
+        builder.module_builder.operator_le(character, number(builder, ord("9"))),
+    )
+
+
+def define_flow(builder, out, function_definition):
+    """The control flow host functions (`function_definition` defines one of the target's host functions)."""
+    integer_list_type = builder.list_type(int_type(builder))
+    function_definition(
+        builder, out, "host_flow_identifiers", string_type(builder), builder.list_type(string_type(builder))
+    )
+    function_definition(
+        builder,
+        out,
+        "host_flow_has",
         builder.record(
-            builder.entry("list", builder.list_type(string_type(builder))), builder.entry("s", string_type(builder))
+            builder.entry("list", builder.list_type(string_type(builder))),
+            builder.entry("string", string_type(builder)),
         ),
         builder.module_builder.types_bool(),
     )
-    fn_def(builder, x, "h_flow_info", insts_t(builder), _info_t(builder))
-    fn_def(
+    function_definition(builder, out, "host_flow_structure", instructions_type(builder), _structure_type(builder))
+    function_definition(
         builder,
-        x,
-        "h_flow_walk",
+        out,
+        "host_flow_walk",
         builder.record(
-            builder.entry("insts", insts_t(builder)),
-            builder.entry("info", _info_t(builder)),
+            builder.entry("instructions", instructions_type(builder)),
+            builder.entry("structure", _structure_type(builder)),
             builder.entry("from", int_type(builder)),
         ),
-        _walk_t(builder),
+        _walk_type(builder),
     )
-    fn_def(
+    function_definition(
         builder,
-        x,
-        "h_flow_land_at",
-        builder.record(builder.entry("insts", insts_t(builder)), builder.entry("label", string_type(builder))),
+        out,
+        "host_flow_land_at",
+        builder.record(
+            builder.entry("instructions", instructions_type(builder)), builder.entry("label", string_type(builder))
+        ),
         int_type(builder),
     )
-    fn_def(
+    function_definition(
         builder,
-        x,
-        "h_flow_exit_kind",
+        out,
+        "host_flow_exit_kind",
         builder.record(
-            builder.entry("insts", insts_t(builder)),
-            builder.entry("info", _info_t(builder)),
+            builder.entry("instructions", instructions_type(builder)),
+            builder.entry("structure", _structure_type(builder)),
             builder.entry("at", int_type(builder)),
         ),
         string_type(builder),
     )
-    fn_def(
+    function_definition(
         builder,
-        x,
-        "h_flow_lower",
-        builder.record(builder.entry("insts", insts_t(builder)), builder.entry("end", _end_t(builder))),
-        insts_t(builder),
-    )
-    fn_def(builder, x, "h_flow_indent", int_type(builder), string_type(builder))
-    fn_def(builder, x, "h_flow_render", insts_t(builder), builder.list_type(string_type(builder)))
-    fn_def(builder, x, "h_flow_fold", insts_t(builder), insts_t(builder))
-    fn_def(builder, x, "h_flow_slots", insts_t(builder), insts_t(builder))
-    fn_def(builder, x, "h_flow_needs_outline", insts_t(builder), int_type(builder))
-    mod_t = object_type(builder, "gmod")
-    fn_def(
-        builder,
-        x,
-        "h_flow_outline",
+        out,
+        "host_flow_lay_out_exits",
         builder.record(
-            builder.entry("mod", mod_t),
-            builder.entry("insts", insts_t(builder)),
-            builder.entry("params", insts_t(builder)),
+            builder.entry("instructions", instructions_type(builder)), builder.entry("end", _end_type(builder))
+        ),
+        instructions_type(builder),
+    )
+    function_definition(builder, out, "host_flow_indent", int_type(builder), string_type(builder))
+    function_definition(
+        builder, out, "host_flow_render", instructions_type(builder), builder.list_type(string_type(builder))
+    )
+    function_definition(builder, out, "host_flow_fold", instructions_type(builder), instructions_type(builder))
+    function_definition(builder, out, "host_flow_slots", instructions_type(builder), instructions_type(builder))
+    function_definition(builder, out, "host_flow_needs_outline", instructions_type(builder), int_type(builder))
+    module_type = object_type(builder, "glsl_module")
+    function_definition(
+        builder,
+        out,
+        "host_flow_outline",
+        builder.record(
+            builder.entry("mod", module_type),
+            builder.entry("instructions", instructions_type(builder)),
+            builder.entry("params", instructions_type(builder)),
             builder.entry("at", int_type(builder)),
         ),
-        insts_t(builder),
+        instructions_type(builder),
     )
-    fn_def(
+    function_definition(
         builder,
-        x,
-        "h_resolve",
+        out,
+        "host_resolve",
         builder.record(
-            builder.entry("mod", mod_t),
-            builder.entry("insts", insts_t(builder)),
-            builder.entry("params", insts_t(builder)),
-            builder.entry("end", _end_t(builder)),
+            builder.entry("mod", module_type),
+            builder.entry("instructions", instructions_type(builder)),
+            builder.entry("params", instructions_type(builder)),
+            builder.entry("end", _end_type(builder)),
         ),
-        insts_t(builder),
+        instructions_type(builder),
     )
 
     # The identifiers of a statement's text, but member names (after `.`): the variables it reads or writes.
-    n = builder.module_builder.as_(builder.use("b"), int_type(builder))
+    character = builder.module_builder.as_(builder.use("byte"), int_type(builder))
     finish = builder.if_only(
-        builder.not_(builder.field(builder.use("st"), "member")),
-        push(builder, builder.use("out"), host_call(builder, "h_utf8", builder.field(builder.use("st"), "cur"))),
+        builder.not_(builder.field(builder.use("state"), "member")),
+        push(
+            builder,
+            builder.use("out"),
+            host_call(builder, "host_string_from_utf8", builder.field(builder.use("state"), "current")),
+        ),
     )
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_ids",
+        out,
+        "host_flow_identifiers",
         body(
             builder,
-            builder.let("out", _str_list(builder)),
+            builder.let("out", _string_list(builder)),
             builder.let(
-                "st",
+                "state",
                 builder.record(
-                    builder.entry("cur", builder.list_new(builder.module_builder.types_byte())),
+                    builder.entry("current", builder.list_new(builder.module_builder.types_byte())),
                     builder.entry("mode", _int(builder, 0)),
                     builder.entry("member", tm.bool_false(builder)),
                     builder.entry("dot", tm.bool_false(builder)),
@@ -346,19 +386,21 @@ def def_flow(builder, x, fn_def):
             ),
             builder.foreach(
                 builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
-                "b",
+                "byte",
                 builder.sequence(
-                    builder.let("al", _alpha(builder, n)),
-                    builder.let("dg", _digit(builder, n)),
+                    builder.let("alphabetic", _alphabetic(builder, character)),
+                    builder.let("digit", _digit(builder, character)),
                     # an identifier: continues over letters and digits
                     builder.if_only(
-                        builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 1)),
+                        builder.equal(builder.field(builder.use("state"), "mode"), number(builder, 1)),
                         builder.if_else(
-                            or_bool(builder, builder.use("al"), builder.use("dg")),
-                            push(builder, builder.field(builder.use("st"), "cur"), builder.use("b")),
+                            or_bool(builder, builder.use("alphabetic"), builder.use("digit")),
+                            push(builder, builder.field(builder.use("state"), "current"), builder.use("byte")),
                             builder.sequence(
                                 finish,
-                                builder.module_builder.set(builder.field(builder.use("st"), "mode"), _int(builder, 0)),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("state"), "mode"), _int(builder, 0)
+                                ),
                             ),
                         ),
                     ),
@@ -366,53 +408,56 @@ def def_flow(builder, x, fn_def):
                     builder.if_only(
                         and_bool(
                             builder,
-                            builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 2)),
+                            builder.equal(builder.field(builder.use("state"), "mode"), number(builder, 2)),
                             builder.not_(
                                 or_bool(
                                     builder,
-                                    or_bool(builder, builder.use("al"), builder.use("dg")),
-                                    builder.equal(n, number(builder, ord("."))),
+                                    or_bool(builder, builder.use("alphabetic"), builder.use("digit")),
+                                    builder.equal(character, number(builder, ord("."))),
                                 )
                             ),
                         ),
-                        builder.module_builder.set(builder.field(builder.use("st"), "mode"), _int(builder, 0)),
+                        builder.module_builder.set(builder.field(builder.use("state"), "mode"), _int(builder, 0)),
                     ),
                     builder.if_only(
-                        builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 0)),
+                        builder.equal(builder.field(builder.use("state"), "mode"), number(builder, 0)),
                         builder.if_else(
-                            builder.use("al"),
+                            builder.use("alphabetic"),
                             builder.sequence(
-                                builder.module_builder.set(builder.field(builder.use("st"), "mode"), _int(builder, 1)),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("st"), "cur"),
-                                    builder.list_new(builder.module_builder.types_byte(), builder.use("b")),
+                                    builder.field(builder.use("state"), "mode"), _int(builder, 1)
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("st"), "member"), builder.field(builder.use("st"), "dot")
+                                    builder.field(builder.use("state"), "current"),
+                                    builder.list_new(builder.module_builder.types_byte(), builder.use("byte")),
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("st"), "dot"), tm.bool_false(builder)
+                                    builder.field(builder.use("state"), "member"),
+                                    builder.field(builder.use("state"), "dot"),
+                                ),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("state"), "dot"), tm.bool_false(builder)
                                 ),
                             ),
                             builder.if_else(
-                                builder.use("dg"),
+                                builder.use("digit"),
                                 builder.sequence(
                                     builder.module_builder.set(
-                                        builder.field(builder.use("st"), "mode"), _int(builder, 2)
+                                        builder.field(builder.use("state"), "mode"), _int(builder, 2)
                                     ),
                                     builder.module_builder.set(
-                                        builder.field(builder.use("st"), "dot"), tm.bool_false(builder)
+                                        builder.field(builder.use("state"), "dot"), tm.bool_false(builder)
                                     ),
                                 ),
                                 builder.if_else(
-                                    builder.equal(n, number(builder, ord("."))),
+                                    builder.equal(character, number(builder, ord("."))),
                                     builder.module_builder.set(
-                                        builder.field(builder.use("st"), "dot"), tm.bool_true(builder)
+                                        builder.field(builder.use("state"), "dot"), tm.bool_true(builder)
                                     ),
                                     builder.if_only(
-                                        builder.not_(builder.equal(n, number(builder, ord(" ")))),
+                                        builder.not_(builder.equal(character, number(builder, ord(" ")))),
                                         builder.module_builder.set(
-                                            builder.field(builder.use("st"), "dot"), tm.bool_false(builder)
+                                            builder.field(builder.use("state"), "dot"), tm.bool_false(builder)
                                         ),
                                     ),
                                 ),
@@ -421,21 +466,21 @@ def def_flow(builder, x, fn_def):
                     ),
                 ),
             ),
-            builder.if_only(builder.equal(builder.field(builder.use("st"), "mode"), number(builder, 1)), finish),
+            builder.if_only(builder.equal(builder.field(builder.use("state"), "mode"), number(builder, 1)), finish),
             builder.return_(builder.use("out")),
         ),
     )
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_has",
+        out,
+        "host_flow_has",
         body(
             builder,
             builder.foreach(
                 argument(builder, "list"),
-                "s0",
+                "element",
                 builder.if_only(
-                    builder.equal(builder.use("s0"), argument(builder, "s")),
+                    builder.equal(builder.use("element"), argument(builder, "string")),
                     return_method(builder, tm.bool_true(builder)),
                 ),
             ),
@@ -446,22 +491,31 @@ def def_flow(builder, x, fn_def):
     # Per statement: `close` (of an `if`, `loop` or `else`: its block's `close`), `open` (of a `close`: its block's
     # `if` or `loop`), `loop` (the innermost loop enclosing it, -1 for none) and `region` (the first statement of
     # the innermost block enclosing it).
-    def stack_put(lst, v):
+    def stack_put(list_name, value):
         return builder.if_else(
-            builder.module_builder.operator_lt(_c(builder, "d"), _c(builder, "sn")),
-            _lset(builder, builder.use(lst), _c(builder, "d"), v),
-            push(builder, builder.use(lst), v),
+            builder.module_builder.operator_lt(_cell_value(builder, "depth"), _cell_value(builder, "stack_length")),
+            _list_set(builder, builder.use(list_name), _cell_value(builder, "depth"), value),
+            push(builder, builder.use(list_name), value),
         )
 
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_info",
+        out,
+        "host_flow_structure",
         body(
             builder,
             *[
                 builder.let(name, builder.list_new(int_type(builder)))
-                for name in ["close", "open", "lp", "rg", "so", "se", "sl", "sr"]
+                for name in [
+                    "close",
+                    "open",
+                    "loops",
+                    "regions",
+                    "stack_open",
+                    "stack_else",
+                    "stack_loop",
+                    "stack_region",
+                ]
             ],
             builder.foreach(
                 builder.use("arg"),
@@ -471,59 +525,79 @@ def def_flow(builder, x, fn_def):
                     push(builder, builder.use("open"), _int(builder, -1)),
                 ),
             ),
-            _cell(builder, "d", _int(builder, 0)),
-            _cell(builder, "sn", _int(builder, 0)),
-            _cell(builder, "cl", _int(builder, -1)),
-            _cell(builder, "cr", _int(builder, 0)),
+            _cell(builder, "depth", _int(builder, 0)),
+            _cell(builder, "stack_length", _int(builder, 0)),
+            _cell(builder, "current_loop", _int(builder, -1)),
+            _cell(builder, "current_region", _int(builder, 0)),
             _for_index(
                 builder,
                 builder.use("arg"),
-                "x0",
+                "instruction",
                 "i",
                 builder.if_only(
-                    _kind_is(builder, builder.use("x0"), "else"),
+                    _kind_is(builder, builder.use("instruction"), "else"),
                     builder.sequence(
-                        _lset(
+                        _list_set(
                             builder,
-                            builder.use("se"),
-                            builder.module_builder.operator_sub(_c(builder, "d"), _int(builder, 1)),
-                            _c(builder, "i"),
+                            builder.use("stack_else"),
+                            builder.module_builder.operator_sub(_cell_value(builder, "depth"), _int(builder, 1)),
+                            _cell_value(builder, "i"),
                         ),
-                        _cset(builder, "cr", _add(builder, _c(builder, "i"), 1)),
+                        _cell_set(builder, "current_region", _add(builder, _cell_value(builder, "i"), 1)),
                     ),
                 ),
                 builder.if_only(
-                    _kind_is(builder, builder.use("x0"), "close"),
+                    _kind_is(builder, builder.use("instruction"), "close"),
                     builder.sequence(
-                        _cset(builder, "d", builder.module_builder.operator_sub(_c(builder, "d"), _int(builder, 1))),
-                        builder.let("o", _get(builder, builder.use("so"), _c(builder, "d"))),
-                        _lset(builder, builder.use("close"), builder.use("o"), _c(builder, "i")),
-                        _lset(builder, builder.use("open"), _c(builder, "i"), builder.use("o")),
-                        builder.let("el", _get(builder, builder.use("se"), _c(builder, "d"))),
-                        builder.if_only(
-                            builder.module_builder.operator_ge(builder.use("el"), number(builder, 0)),
-                            _lset(builder, builder.use("close"), builder.use("el"), _c(builder, "i")),
+                        _cell_set(
+                            builder,
+                            "depth",
+                            builder.module_builder.operator_sub(_cell_value(builder, "depth"), _int(builder, 1)),
                         ),
-                        _cset(builder, "cl", _get(builder, builder.use("sl"), _c(builder, "d"))),
-                        _cset(builder, "cr", _get(builder, builder.use("sr"), _c(builder, "d"))),
+                        builder.let(
+                            "open_index", _get(builder, builder.use("stack_open"), _cell_value(builder, "depth"))
+                        ),
+                        _list_set(builder, builder.use("close"), builder.use("open_index"), _cell_value(builder, "i")),
+                        _list_set(builder, builder.use("open"), _cell_value(builder, "i"), builder.use("open_index")),
+                        builder.let(
+                            "else_index", _get(builder, builder.use("stack_else"), _cell_value(builder, "depth"))
+                        ),
+                        builder.if_only(
+                            builder.module_builder.operator_ge(builder.use("else_index"), number(builder, 0)),
+                            _list_set(
+                                builder, builder.use("close"), builder.use("else_index"), _cell_value(builder, "i")
+                            ),
+                        ),
+                        _cell_set(
+                            builder,
+                            "current_loop",
+                            _get(builder, builder.use("stack_loop"), _cell_value(builder, "depth")),
+                        ),
+                        _cell_set(
+                            builder,
+                            "current_region",
+                            _get(builder, builder.use("stack_region"), _cell_value(builder, "depth")),
+                        ),
                     ),
                 ),
-                push(builder, builder.use("lp"), _c(builder, "cl")),
-                push(builder, builder.use("rg"), _c(builder, "cr")),
+                push(builder, builder.use("loops"), _cell_value(builder, "current_loop")),
+                push(builder, builder.use("regions"), _cell_value(builder, "current_region")),
                 builder.if_only(
-                    _kind_is(builder, builder.use("x0"), "if", "loop"),
+                    _kind_is(builder, builder.use("instruction"), "if", "loop"),
                     builder.sequence(
-                        stack_put("so", _c(builder, "i")),
-                        stack_put("se", _int(builder, -1)),
-                        stack_put("sl", _c(builder, "cl")),
-                        stack_put("sr", _c(builder, "cr")),
+                        stack_put("stack_open", _cell_value(builder, "i")),
+                        stack_put("stack_else", _int(builder, -1)),
+                        stack_put("stack_loop", _cell_value(builder, "current_loop")),
+                        stack_put("stack_region", _cell_value(builder, "current_region")),
                         builder.if_only(
-                            builder.equal(_c(builder, "d"), _c(builder, "sn")), builder.increment(_c(builder, "sn"))
+                            builder.equal(_cell_value(builder, "depth"), _cell_value(builder, "stack_length")),
+                            builder.increment(_cell_value(builder, "stack_length")),
                         ),
-                        builder.increment(_c(builder, "d")),
-                        _cset(builder, "cr", _add(builder, _c(builder, "i"), 1)),
+                        builder.increment(_cell_value(builder, "depth")),
+                        _cell_set(builder, "current_region", _add(builder, _cell_value(builder, "i"), 1)),
                         builder.if_only(
-                            _kind_is(builder, builder.use("x0"), "loop"), _cset(builder, "cl", _c(builder, "i"))
+                            _kind_is(builder, builder.use("instruction"), "loop"),
+                            _cell_set(builder, "current_loop", _cell_value(builder, "i")),
                         ),
                     ),
                 ),
@@ -532,8 +606,8 @@ def def_flow(builder, x, fn_def):
                 builder.record(
                     builder.entry("close", builder.use("close")),
                     builder.entry("open", builder.use("open")),
-                    builder.entry("loop", builder.use("lp")),
-                    builder.entry("region", builder.use("rg")),
+                    builder.entry("loop", builder.use("loops")),
+                    builder.entry("region", builder.use("regions")),
                 )
             ),
         ),
@@ -543,56 +617,68 @@ def def_flow(builder, x, fn_def):
     # branches, not loop bodies) and the statement it stops at (the count at the body's end).
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_walk",
+        out,
+        "host_flow_walk",
         body(
             builder,
-            count_let(builder, "nw"),
-            count_loop(builder, "nw", argument(builder, "insts")),
-            builder.let("lands", _str_list(builder)),
+            count_let(builder, "length"),
+            count_loop(builder, "length", argument(builder, "instructions")),
+            builder.let("lands", _string_list(builder)),
             _cell(builder, "i", argument(builder, "from")),
             builder.module_builder.labeled(
-                "w",
+                "walk",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
-                            builder.module_builder.operator_ge(_c(builder, "i"), _c(builder, "nw")),
-                            builder.module_builder.return_label("w"),
+                            builder.module_builder.operator_ge(
+                                _cell_value(builder, "i"), _cell_value(builder, "length")
+                            ),
+                            builder.module_builder.return_label("walk"),
                         ),
-                        builder.let("x0", _get(builder, argument(builder, "insts"), _c(builder, "i"))),
+                        builder.let(
+                            "instruction", _get(builder, argument(builder, "instructions"), _cell_value(builder, "i"))
+                        ),
                         builder.if_else(
-                            _kind_is(builder, builder.use("x0"), "land"),
+                            _kind_is(builder, builder.use("instruction"), "land"),
                             builder.sequence(
-                                push(builder, builder.use("lands"), _lbl(builder, builder.use("x0"))),
-                                builder.increment(_c(builder, "i")),
+                                push(builder, builder.use("lands"), _label(builder, builder.use("instruction"))),
+                                builder.increment(_cell_value(builder, "i")),
                             ),
                             builder.if_else(
-                                _kind_is(builder, builder.use("x0"), "close"),
+                                _kind_is(builder, builder.use("instruction"), "close"),
                                 builder.if_else(
                                     _kind_is(
                                         builder,
                                         _get(
                                             builder,
-                                            argument(builder, "insts"),
-                                            _get(builder, argument(builder, "info", "open"), _c(builder, "i")),
+                                            argument(builder, "instructions"),
+                                            _get(
+                                                builder,
+                                                argument(builder, "structure", "open"),
+                                                _cell_value(builder, "i"),
+                                            ),
                                         ),
                                         "loop",
                                     ),
-                                    builder.module_builder.return_label("w"),
-                                    builder.increment(_c(builder, "i")),
+                                    builder.module_builder.return_label("walk"),
+                                    builder.increment(_cell_value(builder, "i")),
                                 ),
                                 builder.if_else(
-                                    _kind_is(builder, builder.use("x0"), "else"),
-                                    _cset(
+                                    _kind_is(builder, builder.use("instruction"), "else"),
+                                    _cell_set(
                                         builder,
                                         "i",
                                         _add(
                                             builder,
-                                            _get(builder, argument(builder, "info", "close"), _c(builder, "i")),
+                                            _get(
+                                                builder,
+                                                argument(builder, "structure", "close"),
+                                                _cell_value(builder, "i"),
+                                            ),
                                             1,
                                         ),
                                     ),
-                                    builder.module_builder.return_label("w"),
+                                    builder.module_builder.return_label("walk"),
                                 ),
                             ),
                         ),
@@ -600,28 +686,30 @@ def def_flow(builder, x, fn_def):
                 ),
             ),
             builder.return_(
-                builder.record(builder.entry("stop", _c(builder, "i")), builder.entry("lands", builder.use("lands")))
+                builder.record(
+                    builder.entry("stop", _cell_value(builder, "i")), builder.entry("lands", builder.use("lands"))
+                )
             ),
         ),
     )
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_land_at",
+        out,
+        "host_flow_land_at",
         body(
             builder,
             _for_index(
                 builder,
-                argument(builder, "insts"),
-                "x0",
+                argument(builder, "instructions"),
+                "instruction",
                 "i",
                 builder.if_only(
                     and_bool(
                         builder,
-                        _kind_is(builder, builder.use("x0"), "land"),
-                        builder.equal(_lbl(builder, builder.use("x0")), argument(builder, "label")),
+                        _kind_is(builder, builder.use("instruction"), "land"),
+                        builder.equal(_label(builder, builder.use("instruction")), argument(builder, "label")),
                     ),
-                    return_method(builder, _c(builder, "i")),
+                    return_method(builder, _cell_value(builder, "i")),
                 ),
             ),
             builder.return_(_int(builder, -1)),
@@ -630,52 +718,65 @@ def def_flow(builder, x, fn_def):
 
     # How the exit at `at` is laid out: `tail` (control reaches its landing anyway), `break`, `continue`, `end` (its
     # block lands at the end of the body), `foreign` (it lands outside the body) or `outline`.
-    insts = argument(builder, "insts")
-    info = argument(builder, "info")
+    instructions = argument(builder, "instructions")
+    structure = argument(builder, "structure")
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_exit_kind",
+        out,
+        "host_flow_exit_kind",
         body(
             builder,
-            count_let(builder, "nk"),
-            count_loop(builder, "nk", insts),
-            builder.let("k", _lbl(builder, _get(builder, insts, argument(builder, "at")))),
+            count_let(builder, "length"),
+            count_loop(builder, "length", instructions),
+            builder.let("label", _label(builder, _get(builder, instructions, argument(builder, "at")))),
             builder.if_only(
                 _has(
                     builder,
-                    builder.field(_walk(builder, insts, info, _add(builder, argument(builder, "at"), 1)), "lands"),
-                    builder.use("k"),
+                    builder.field(
+                        _walk(builder, instructions, structure, _add(builder, argument(builder, "at"), 1)), "lands"
+                    ),
+                    builder.use("label"),
                 ),
                 return_method(builder, builder.string_constant("tail")),
             ),
             builder.let(
-                "p",
+                "land_index",
                 host_call_record(
-                    builder, "h_flow_land_at", builder.entry("insts", insts), builder.entry("label", builder.use("k"))
+                    builder,
+                    "host_flow_land_at",
+                    builder.entry("instructions", instructions),
+                    builder.entry("label", builder.use("label")),
                 ),
             ),
             builder.if_only(
-                builder.module_builder.operator_lt(builder.use("p"), number(builder, 0)),
+                builder.module_builder.operator_lt(builder.use("land_index"), number(builder, 0)),
                 return_method(builder, builder.string_constant("foreign")),
             ),
-            builder.let("lp", _get(builder, builder.field(info, "loop"), argument(builder, "at"))),
+            builder.let("loop_index", _get(builder, builder.field(structure, "loop"), argument(builder, "at"))),
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("lp"), number(builder, 0)),
+                builder.module_builder.operator_ge(builder.use("loop_index"), number(builder, 0)),
                 builder.sequence(
-                    builder.let("lc", _get(builder, builder.field(info, "close"), builder.use("lp"))),
+                    builder.let(
+                        "loop_close", _get(builder, builder.field(structure, "close"), builder.use("loop_index"))
+                    ),
                     builder.if_only(
                         _has(
                             builder,
-                            builder.field(_walk(builder, insts, info, _add(builder, builder.use("lc"), 1)), "lands"),
-                            builder.use("k"),
+                            builder.field(
+                                _walk(builder, instructions, structure, _add(builder, builder.use("loop_close"), 1)),
+                                "lands",
+                            ),
+                            builder.use("label"),
                         ),
                         return_method(builder, builder.string_constant("break")),
                     ),
                     builder.if_only(
                         builder.equal(
-                            builder.field(_walk(builder, insts, info, _add(builder, builder.use("p"), 1)), "stop"),
-                            builder.use("lc"),
+                            builder.field(
+                                _walk(builder, instructions, structure, _add(builder, builder.use("land_index"), 1)),
+                                "stop",
+                            ),
+                            builder.use("loop_close"),
                         ),
                         return_method(builder, builder.string_constant("continue")),
                     ),
@@ -683,8 +784,10 @@ def def_flow(builder, x, fn_def):
             ),
             builder.if_only(
                 builder.equal(
-                    builder.field(_walk(builder, insts, info, _add(builder, builder.use("p"), 1)), "stop"),
-                    _c(builder, "nk"),
+                    builder.field(
+                        _walk(builder, instructions, structure, _add(builder, builder.use("land_index"), 1)), "stop"
+                    ),
+                    _cell_value(builder, "length"),
                 ),
                 return_method(builder, builder.string_constant("end")),
             ),
@@ -696,57 +799,75 @@ def def_flow(builder, x, fn_def):
     # `end`) and its landings dropped.
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_lower",
+        out,
+        "host_flow_lay_out_exits",
         body(
             builder,
-            builder.let("info", _info(builder, insts)),
-            builder.let("out", insts_new(builder)),
+            builder.let("structure", _structure(builder, instructions)),
+            builder.let("out", instructions_new(builder)),
             _for_index(
                 builder,
-                insts,
-                "x0",
+                instructions,
+                "instruction",
                 "i",
                 builder.if_else(
-                    _kind_is(builder, builder.use("x0"), "exit"),
+                    _kind_is(builder, builder.use("instruction"), "exit"),
                     builder.sequence(
-                        builder.let("k", _lbl(builder, builder.use("x0"))),
+                        builder.let("label", _label(builder, builder.use("instruction"))),
                         builder.if_only(
-                            builder.field(_m(builder, builder.use("x0"), "value"), "is_some"),
+                            builder.field(
+                                _call_method_no_argument(builder, builder.use("instruction"), "value"), "is_some"
+                            ),
                             push(
                                 builder,
                                 builder.use("out"),
-                                inst_writes(
+                                statement_instruction_writes(
                                     builder,
                                     builder.concatenate(
-                                        builder.use("k"),
+                                        builder.use("label"),
                                         builder.string(" = "),
-                                        builder.field(_m(builder, builder.use("x0"), "value"), "value"),
+                                        builder.field(
+                                            _call_method_no_argument(builder, builder.use("instruction"), "value"),
+                                            "value",
+                                        ),
                                         builder.string(";"),
                                     ),
-                                    builder.list_new(string_type(builder), builder.use("k")),
+                                    builder.list_new(string_type(builder), builder.use("label")),
                                 ),
                             ),
                         ),
-                        builder.let("ek", _exit_kind(builder, insts, builder.use("info"), _c(builder, "i"))),
-                        builder.if_only(
-                            builder.equal(builder.use("ek"), builder.string("break")),
-                            push(builder, builder.use("out"), inst(builder, builder.string_constant("break;"))),
+                        builder.let(
+                            "exit_kind",
+                            _exit_kind(builder, instructions, builder.use("structure"), _cell_value(builder, "i")),
                         ),
                         builder.if_only(
-                            builder.equal(builder.use("ek"), builder.string("continue")),
-                            push(builder, builder.use("out"), inst(builder, builder.string_constant("continue;"))),
+                            builder.equal(builder.use("exit_kind"), builder.string("break")),
+                            push(
+                                builder,
+                                builder.use("out"),
+                                statement_instruction(builder, builder.string_constant("break;")),
+                            ),
                         ),
                         builder.if_only(
-                            builder.equal(builder.use("ek"), builder.string("end")),
+                            builder.equal(builder.use("exit_kind"), builder.string("continue")),
+                            push(
+                                builder,
+                                builder.use("out"),
+                                statement_instruction(builder, builder.string_constant("continue;")),
+                            ),
+                        ),
+                        builder.if_only(
+                            builder.equal(builder.use("exit_kind"), builder.string("end")),
                             builder.match_of(
                                 argument(builder, "end"),
-                                "en",
+                                "end_instructions",
                                 None,
                                 builder.entry(
                                     "some",
                                     builder.foreach(
-                                        builder.use("en"), "y0", push(builder, builder.use("out"), builder.use("y0"))
+                                        builder.use("end_instructions"),
+                                        "end_instruction",
+                                        push(builder, builder.use("out"), builder.use("end_instruction")),
                                     ),
                                 ),
                                 builder.entry(
@@ -760,15 +881,15 @@ def def_flow(builder, x, fn_def):
                         builder.if_only(
                             or_bool(
                                 builder,
-                                builder.equal(builder.use("ek"), builder.string("outline")),
-                                builder.equal(builder.use("ek"), builder.string("foreign")),
+                                builder.equal(builder.use("exit_kind"), builder.string("outline")),
+                                builder.equal(builder.use("exit_kind"), builder.string("foreign")),
                             ),
                             builder.module_builder.panic(builder.string("glsl: a labeled exit is left unresolved")),
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(_kind_is(builder, builder.use("x0"), "land")),
-                        push(builder, builder.use("out"), builder.use("x0")),
+                        builder.not_(_kind_is(builder, builder.use("instruction"), "land")),
+                        push(builder, builder.use("out"), builder.use("instruction")),
                     ),
                 ),
             ),
@@ -777,55 +898,62 @@ def def_flow(builder, x, fn_def):
     )
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_indent",
+        out,
+        "host_flow_indent",
         body(
             builder,
-            _cell(builder, "s0", builder.string_constant("")),
-            _cell(builder, "k", _int(builder, 0)),
+            _cell(builder, "indent", builder.string_constant("")),
+            _cell(builder, "level", _int(builder, 0)),
             builder.module_builder.labeled(
-                "w",
+                "repeat",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
-                            builder.module_builder.operator_ge(_c(builder, "k"), builder.use("arg")),
-                            builder.module_builder.return_label("w"),
+                            builder.module_builder.operator_ge(_cell_value(builder, "level"), builder.use("arg")),
+                            builder.module_builder.return_label("repeat"),
                         ),
-                        _cset(builder, "s0", builder.concatenate(_c(builder, "s0"), builder.string("  "))),
-                        builder.increment(_c(builder, "k")),
+                        _cell_set(
+                            builder, "indent", builder.concatenate(_cell_value(builder, "indent"), builder.string("  "))
+                        ),
+                        builder.increment(_cell_value(builder, "level")),
                     )
                 ),
             ),
-            builder.return_(_c(builder, "s0")),
+            builder.return_(_cell_value(builder, "indent")),
         ),
     )
     # The lines of a laid out body, indented one level deeper than the function.
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_render",
+        out,
+        "host_flow_render",
         body(
             builder,
-            builder.let("out", _str_list(builder)),
-            _cell(builder, "d", _int(builder, 1)),
+            builder.let("out", _string_list(builder)),
+            _cell(builder, "depth", _int(builder, 1)),
             builder.foreach(
                 builder.use("arg"),
-                "x0",
+                "instruction",
                 builder.sequence(
                     builder.if_only(
-                        _kind_is(builder, builder.use("x0"), "close", "else"),
-                        _cset(builder, "d", builder.module_builder.operator_sub(_c(builder, "d"), _int(builder, 1))),
+                        _kind_is(builder, builder.use("instruction"), "close", "else"),
+                        _cell_set(
+                            builder,
+                            "depth",
+                            builder.module_builder.operator_sub(_cell_value(builder, "depth"), _int(builder, 1)),
+                        ),
                     ),
                     push(
                         builder,
                         builder.use("out"),
                         builder.concatenate(
-                            host_call(builder, "h_flow_indent", _c(builder, "d")),
-                            _m(builder, builder.use("x0"), "text"),
+                            host_call(builder, "host_flow_indent", _cell_value(builder, "depth")),
+                            _call_method_no_argument(builder, builder.use("instruction"), "text"),
                         ),
                     ),
                     builder.if_only(
-                        _kind_is(builder, builder.use("x0"), "if", "loop", "else"), builder.increment(_c(builder, "d"))
+                        _kind_is(builder, builder.use("instruction"), "if", "loop", "else"),
+                        builder.increment(_cell_value(builder, "depth")),
                     ),
                 ),
             ),
@@ -840,17 +968,17 @@ def def_flow(builder, x, fn_def):
     # type). The body's exits then all leave to block landings, which the layout below reaches by structure.
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_fold",
+        out,
+        "host_flow_fold",
         body(
             builder,
-            _cell(builder, "cur", builder.use("arg")),
+            _cell(builder, "current", builder.use("arg")),
             builder.module_builder.labeled(
-                "f",
+                "search",
                 builder.module_builder.loop(
                     builder.sequence(
-                        count_let(builder, "nf"),
-                        count_loop(builder, "nf", _c(builder, "cur")),
+                        count_let(builder, "length"),
+                        count_loop(builder, "length", _cell_value(builder, "current")),
                         builder.let(
                             "fold",
                             builder.record(
@@ -861,8 +989,8 @@ def def_flow(builder, x, fn_def):
                         ),
                         _for_index(
                             builder,
-                            _c(builder, "cur"),
-                            "x0",
+                            _cell_value(builder, "current"),
+                            "instruction",
                             "j",
                             builder.if_only(
                                 and_bool(
@@ -870,90 +998,111 @@ def def_flow(builder, x, fn_def):
                                     builder.module_builder.operator_lt(
                                         builder.field(builder.use("fold"), "land"), _int(builder, 0)
                                     ),
-                                    _kind_is(builder, builder.use("x0"), "land"),
+                                    _kind_is(builder, builder.use("instruction"), "land"),
                                 ),
                                 builder.sequence(
                                     # the region: statements up to the first other instruction
-                                    _cell(builder, "m", _add(builder, _c(builder, "j"), 1)),
+                                    _cell(builder, "region_end", _add(builder, _cell_value(builder, "j"), 1)),
                                     builder.module_builder.labeled(
-                                        "r",
+                                        "region",
                                         builder.module_builder.loop(
                                             builder.sequence(
                                                 builder.if_only(
                                                     builder.module_builder.operator_ge(
-                                                        _c(builder, "m"), _c(builder, "nf")
+                                                        _cell_value(builder, "region_end"),
+                                                        _cell_value(builder, "length"),
                                                     ),
-                                                    builder.module_builder.return_label("r"),
+                                                    builder.module_builder.return_label("region"),
                                                 ),
                                                 builder.if_only(
                                                     builder.not_(
                                                         _kind_is(
                                                             builder,
-                                                            _get(builder, _c(builder, "cur"), _c(builder, "m")),
+                                                            _get(
+                                                                builder,
+                                                                _cell_value(builder, "current"),
+                                                                _cell_value(builder, "region_end"),
+                                                            ),
                                                             "s",
                                                             "decl",
                                                         )
                                                     ),
-                                                    builder.module_builder.return_label("r"),
+                                                    builder.module_builder.return_label("region"),
                                                 ),
-                                                builder.increment(_c(builder, "m")),
+                                                builder.increment(_cell_value(builder, "region_end")),
                                             )
                                         ),
                                     ),
                                     builder.if_only(
                                         and_bool(
                                             builder,
-                                            builder.module_builder.operator_lt(_c(builder, "m"), _c(builder, "nf")),
+                                            builder.module_builder.operator_lt(
+                                                _cell_value(builder, "region_end"), _cell_value(builder, "length")
+                                            ),
                                             and_bool(
                                                 builder,
                                                 _kind_is(
-                                                    builder, _get(builder, _c(builder, "cur"), _c(builder, "m")), "exit"
+                                                    builder,
+                                                    _get(
+                                                        builder,
+                                                        _cell_value(builder, "current"),
+                                                        _cell_value(builder, "region_end"),
+                                                    ),
+                                                    "exit",
                                                 ),
                                                 builder.not_(
                                                     builder.equal(
-                                                        _lbl(
-                                                            builder, _get(builder, _c(builder, "cur"), _c(builder, "m"))
+                                                        _label(
+                                                            builder,
+                                                            _get(
+                                                                builder,
+                                                                _cell_value(builder, "current"),
+                                                                _cell_value(builder, "region_end"),
+                                                            ),
                                                         ),
-                                                        _lbl(builder, builder.use("x0")),
+                                                        _label(builder, builder.use("instruction")),
                                                     )
                                                 ),
                                             ),
                                         ),
                                         builder.sequence(
                                             # the exits to the landing: one
-                                            _cell(builder, "n", _int(builder, 0)),
+                                            _cell(builder, "exit_count", _int(builder, 0)),
                                             _cell(builder, "site", _int(builder, -1)),
                                             _for_index(
                                                 builder,
-                                                _c(builder, "cur"),
-                                                "y0",
+                                                _cell_value(builder, "current"),
+                                                "other_instruction",
                                                 "i",
                                                 builder.if_only(
                                                     and_bool(
                                                         builder,
-                                                        _kind_is(builder, builder.use("y0"), "exit"),
+                                                        _kind_is(builder, builder.use("other_instruction"), "exit"),
                                                         builder.equal(
-                                                            _lbl(builder, builder.use("y0")),
-                                                            _lbl(builder, builder.use("x0")),
+                                                            _label(builder, builder.use("other_instruction")),
+                                                            _label(builder, builder.use("instruction")),
                                                         ),
                                                     ),
                                                     builder.sequence(
-                                                        builder.increment(_c(builder, "n")),
-                                                        _cset(builder, "site", _c(builder, "i")),
+                                                        builder.increment(_cell_value(builder, "exit_count")),
+                                                        _cell_set(builder, "site", _cell_value(builder, "i")),
                                                     ),
                                                 ),
                                             ),
                                             builder.if_only(
-                                                builder.equal(_c(builder, "n"), _int(builder, 1)),
+                                                builder.equal(_cell_value(builder, "exit_count"), _int(builder, 1)),
                                                 builder.sequence(
                                                     builder.module_builder.set(
-                                                        builder.field(builder.use("fold"), "land"), _c(builder, "j")
+                                                        builder.field(builder.use("fold"), "land"),
+                                                        _cell_value(builder, "j"),
                                                     ),
                                                     builder.module_builder.set(
-                                                        builder.field(builder.use("fold"), "site"), _c(builder, "site")
+                                                        builder.field(builder.use("fold"), "site"),
+                                                        _cell_value(builder, "site"),
                                                     ),
                                                     builder.module_builder.set(
-                                                        builder.field(builder.use("fold"), "end"), _c(builder, "m")
+                                                        builder.field(builder.use("fold"), "end"),
+                                                        _cell_value(builder, "region_end"),
                                                     ),
                                                 ),
                                             ),
@@ -966,53 +1115,79 @@ def def_flow(builder, x, fn_def):
                             builder.module_builder.operator_lt(
                                 builder.field(builder.use("fold"), "land"), _int(builder, 0)
                             ),
-                            builder.module_builder.return_label("f"),
+                            builder.module_builder.return_label("search"),
                         ),
                         builder.let(
-                            "ld", _get(builder, _c(builder, "cur"), builder.field(builder.use("fold"), "land"))
+                            "land_instruction",
+                            _get(builder, _cell_value(builder, "current"), builder.field(builder.use("fold"), "land")),
                         ),
                         builder.let(
-                            "ex", _get(builder, _c(builder, "cur"), builder.field(builder.use("fold"), "site"))
+                            "site_instruction",
+                            _get(builder, _cell_value(builder, "current"), builder.field(builder.use("fold"), "site")),
                         ),
-                        builder.let("out", insts_new(builder)),
+                        builder.let("out", instructions_new(builder)),
                         _for_index(
                             builder,
-                            _c(builder, "cur"),
-                            "z0",
-                            "q",
+                            _cell_value(builder, "current"),
+                            "instruction",
+                            "position",
                             builder.if_else(
-                                builder.equal(_c(builder, "q"), builder.field(builder.use("fold"), "site")),
+                                builder.equal(
+                                    _cell_value(builder, "position"), builder.field(builder.use("fold"), "site")
+                                ),
                                 builder.sequence(
                                     builder.if_only(
-                                        builder.field(_m(builder, builder.use("ld"), "value"), "is_some"),
+                                        builder.field(
+                                            _call_method_no_argument(builder, builder.use("land_instruction"), "value"),
+                                            "is_some",
+                                        ),
                                         push(
                                             builder,
                                             builder.use("out"),
-                                            decl_inst(
+                                            declaration_instruction(
                                                 builder,
-                                                builder.field(_m(builder, builder.use("ld"), "value"), "value"),
-                                                _lbl(builder, builder.use("ld")),
-                                                builder.field(_m(builder, builder.use("ex"), "value"), "value"),
+                                                builder.field(
+                                                    _call_method_no_argument(
+                                                        builder, builder.use("land_instruction"), "value"
+                                                    ),
+                                                    "value",
+                                                ),
+                                                _label(builder, builder.use("land_instruction")),
+                                                builder.field(
+                                                    _call_method_no_argument(
+                                                        builder, builder.use("site_instruction"), "value"
+                                                    ),
+                                                    "value",
+                                                ),
                                             ),
                                         ),
                                     ),
-                                    _cell(builder, "w", _add(builder, builder.field(builder.use("fold"), "land"), 1)),
+                                    _cell(
+                                        builder,
+                                        "copy_index",
+                                        _add(builder, builder.field(builder.use("fold"), "land"), 1),
+                                    ),
                                     builder.module_builder.labeled(
-                                        "c",
+                                        "copy",
                                         builder.module_builder.loop(
                                             builder.sequence(
                                                 builder.if_only(
                                                     builder.module_builder.operator_gt(
-                                                        _c(builder, "w"), builder.field(builder.use("fold"), "end")
+                                                        _cell_value(builder, "copy_index"),
+                                                        builder.field(builder.use("fold"), "end"),
                                                     ),
-                                                    builder.module_builder.return_label("c"),
+                                                    builder.module_builder.return_label("copy"),
                                                 ),
                                                 push(
                                                     builder,
                                                     builder.use("out"),
-                                                    _get(builder, _c(builder, "cur"), _c(builder, "w")),
+                                                    _get(
+                                                        builder,
+                                                        _cell_value(builder, "current"),
+                                                        _cell_value(builder, "copy_index"),
+                                                    ),
                                                 ),
-                                                builder.increment(_c(builder, "w")),
+                                                builder.increment(_cell_value(builder, "copy_index")),
                                             )
                                         ),
                                     ),
@@ -1021,67 +1196,75 @@ def def_flow(builder, x, fn_def):
                                     or_bool(
                                         builder,
                                         builder.module_builder.operator_lt(
-                                            _c(builder, "q"), builder.field(builder.use("fold"), "land")
+                                            _cell_value(builder, "position"), builder.field(builder.use("fold"), "land")
                                         ),
                                         builder.module_builder.operator_gt(
-                                            _c(builder, "q"), builder.field(builder.use("fold"), "end")
+                                            _cell_value(builder, "position"), builder.field(builder.use("fold"), "end")
                                         ),
                                     ),
-                                    push(builder, builder.use("out"), builder.use("z0")),
+                                    push(builder, builder.use("out"), builder.use("instruction")),
                                 ),
                             ),
                         ),
-                        _cset(builder, "cur", builder.use("out")),
+                        _cell_set(builder, "current", builder.use("out")),
                     )
                 ),
             ),
-            builder.return_(_c(builder, "cur")),
+            builder.return_(_cell_value(builder, "current")),
         ),
     )
     # A valued block's result variable, declared where the innermost block enclosing its landing begins.
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_slots",
+        out,
+        "host_flow_slots",
         body(
             builder,
-            builder.let("info", _info(builder, builder.use("arg"))),
-            builder.let("out", insts_new(builder)),
+            builder.let("structure", _structure(builder, builder.use("arg"))),
+            builder.let("out", instructions_new(builder)),
             _for_index(
                 builder,
                 builder.use("arg"),
-                "x0",
+                "instruction",
                 "i",
                 _for_index(
                     builder,
                     builder.use("arg"),
-                    "y0",
+                    "landing",
                     "j",
                     builder.if_only(
                         and_bool(
                             builder,
-                            _kind_is(builder, builder.use("y0"), "land"),
+                            _kind_is(builder, builder.use("landing"), "land"),
                             and_bool(
                                 builder,
-                                builder.field(_m(builder, builder.use("y0"), "value"), "is_some"),
+                                builder.field(
+                                    _call_method_no_argument(builder, builder.use("landing"), "value"), "is_some"
+                                ),
                                 builder.equal(
-                                    _get(builder, builder.field(builder.use("info"), "region"), _c(builder, "j")),
-                                    _c(builder, "i"),
+                                    _get(
+                                        builder,
+                                        builder.field(builder.use("structure"), "region"),
+                                        _cell_value(builder, "j"),
+                                    ),
+                                    _cell_value(builder, "i"),
                                 ),
                             ),
                         ),
                         push(
                             builder,
                             builder.use("out"),
-                            decl_inst(
+                            declaration_instruction(
                                 builder,
-                                builder.field(_m(builder, builder.use("y0"), "value"), "value"),
-                                _lbl(builder, builder.use("y0")),
+                                builder.field(
+                                    _call_method_no_argument(builder, builder.use("landing"), "value"), "value"
+                                ),
+                                _label(builder, builder.use("landing")),
                             ),
                         ),
                     ),
                 ),
-                push(builder, builder.use("out"), builder.use("x0")),
+                push(builder, builder.use("out"), builder.use("instruction")),
             ),
             builder.return_(builder.use("out")),
         ),
@@ -1090,37 +1273,45 @@ def def_flow(builder, x, fn_def):
     # for none.
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_needs_outline",
+        out,
+        "host_flow_needs_outline",
         body(
             builder,
-            builder.let("info", _info(builder, builder.use("arg"))),
+            builder.let("structure", _structure(builder, builder.use("arg"))),
             _for_index(
                 builder,
                 builder.use("arg"),
-                "y0",
+                "landing",
                 "j",
                 builder.if_only(
-                    _kind_is(builder, builder.use("y0"), "land"),
+                    _kind_is(builder, builder.use("landing"), "land"),
                     _for_index(
                         builder,
                         builder.use("arg"),
-                        "x0",
+                        "instruction",
                         "i",
                         builder.if_only(
                             and_bool(
                                 builder,
-                                _kind_is(builder, builder.use("x0"), "exit"),
+                                _kind_is(builder, builder.use("instruction"), "exit"),
                                 and_bool(
                                     builder,
-                                    builder.equal(_lbl(builder, builder.use("x0")), _lbl(builder, builder.use("y0"))),
                                     builder.equal(
-                                        _exit_kind(builder, builder.use("arg"), builder.use("info"), _c(builder, "i")),
+                                        _label(builder, builder.use("instruction")),
+                                        _label(builder, builder.use("landing")),
+                                    ),
+                                    builder.equal(
+                                        _exit_kind(
+                                            builder,
+                                            builder.use("arg"),
+                                            builder.use("structure"),
+                                            _cell_value(builder, "i"),
+                                        ),
                                         builder.string("outline"),
                                     ),
                                 ),
                             ),
-                            return_method(builder, _c(builder, "j")),
+                            return_method(builder, _cell_value(builder, "j")),
                         ),
                     ),
                 ),
@@ -1128,74 +1319,82 @@ def def_flow(builder, x, fn_def):
             builder.return_(_int(builder, -1)),
         ),
     )
-    _def_outline(builder, x)
+    _define_outline(builder, out)
     tm.function_implementation(
         builder,
-        x,
-        "h_resolve",
+        out,
+        "host_resolve",
         body(
             builder,
             _cell(
                 builder,
-                "cur",
-                host_call(builder, "h_flow_slots", host_call(builder, "h_flow_fold", argument(builder, "insts"))),
+                "current",
+                host_call(
+                    builder, "host_flow_slots", host_call(builder, "host_flow_fold", argument(builder, "instructions"))
+                ),
             ),
             builder.module_builder.labeled(
-                "o",
+                "outline",
                 builder.module_builder.loop(
                     builder.sequence(
-                        builder.let("p", host_call(builder, "h_flow_needs_outline", _c(builder, "cur"))),
-                        builder.if_only(
-                            builder.module_builder.operator_lt(builder.use("p"), number(builder, 0)),
-                            builder.module_builder.return_label("o"),
+                        builder.let(
+                            "land_index", host_call(builder, "host_flow_needs_outline", _cell_value(builder, "current"))
                         ),
-                        _cset(
+                        builder.if_only(
+                            builder.module_builder.operator_lt(builder.use("land_index"), number(builder, 0)),
+                            builder.module_builder.return_label("outline"),
+                        ),
+                        _cell_set(
                             builder,
-                            "cur",
+                            "current",
                             host_call_record(
                                 builder,
-                                "h_flow_outline",
+                                "host_flow_outline",
                                 builder.entry("mod", argument(builder, "mod")),
-                                builder.entry("insts", _c(builder, "cur")),
+                                builder.entry("instructions", _cell_value(builder, "current")),
                                 builder.entry("params", argument(builder, "params")),
-                                builder.entry("at", builder.use("p")),
+                                builder.entry("at", builder.use("land_index")),
                             ),
                         ),
                     )
                 ),
             ),
-            builder.return_(_lower(builder, _c(builder, "cur"), argument(builder, "end"))),
+            builder.return_(_lay_out_exits(builder, _cell_value(builder, "current"), argument(builder, "end"))),
         ),
     )
-    return il_t
+    return integer_list_type
 
 
-def _def_outline(builder, x):
-    insts = argument(builder, "insts")
+def _define_outline(builder, out):
+    instructions = argument(builder, "instructions")
     at = argument(builder, "at")
-    k = builder.use("k")
+    label = builder.use("label")
 
-    def in_range(i):
+    def in_range(index):
         return and_bool(
-            builder, builder.module_builder.operator_ge(i, _c(builder, "s")), builder.module_builder.operator_lt(i, at)
+            builder,
+            builder.module_builder.operator_ge(index, _cell_value(builder, "start")),
+            builder.module_builder.operator_lt(index, at),
         )
 
-    def ret_text(v):
-        return inst(builder, builder.concatenate(builder.string("return "), v, builder.string(";")))
+    def return_statement(value):
+        return statement_instruction(
+            builder, builder.concatenate(builder.string("return "), value, builder.string(";"))
+        )
 
-    def store(x0, name):
-        """The store of the exit `x0`'s value into the variable `name`, when it has one."""
+    def store(exit_statement, name):
+        """The store of the exit `exit_statement`'s value into the variable `name`, when it has one."""
         return builder.if_only(
-            builder.field(_m(builder, x0, "value"), "is_some"),
+            builder.field(_call_method_no_argument(builder, exit_statement, "value"), "is_some"),
             push(
                 builder,
-                builder.use("bd"),
-                inst_writes(
+                builder.use("body_instructions"),
+                statement_instruction_writes(
                     builder,
                     builder.concatenate(
                         name,
                         builder.string(" = "),
-                        builder.field(_m(builder, x0, "value"), "value"),
+                        builder.field(_call_method_no_argument(builder, exit_statement, "value"), "value"),
                         builder.string(";"),
                     ),
                     builder.list_new(string_type(builder), name),
@@ -1205,194 +1404,240 @@ def _def_outline(builder, x):
 
     tm.function_implementation(
         builder,
-        x,
-        "h_flow_outline",
+        out,
+        "host_flow_outline",
         body(
             builder,
-            builder.let("info", _info(builder, insts)),
-            builder.let("land", _get(builder, insts, at)),
-            builder.let("k", _lbl(builder, builder.use("land"))),
+            builder.let("structure", _structure(builder, instructions)),
+            builder.let("land", _get(builder, instructions, at)),
+            builder.let("label", _label(builder, builder.use("land"))),
             # The body starts at the first statement of the landing's block holding an exit to it.
-            _cell(builder, "s", _int(builder, -1)),
-            _cell(builder, "i", _get(builder, builder.field(builder.use("info"), "region"), at)),
+            _cell(builder, "start", _int(builder, -1)),
+            _cell(builder, "i", _get(builder, builder.field(builder.use("structure"), "region"), at)),
             builder.module_builder.labeled(
-                "f",
+                "search",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.let(
                             "last",
                             builder.if_else(
-                                _kind_is(builder, _get(builder, insts, _c(builder, "i")), "if", "loop"),
-                                _get(builder, builder.field(builder.use("info"), "close"), _c(builder, "i")),
-                                _c(builder, "i"),
+                                _kind_is(builder, _get(builder, instructions, _cell_value(builder, "i")), "if", "loop"),
+                                _get(
+                                    builder, builder.field(builder.use("structure"), "close"), _cell_value(builder, "i")
+                                ),
+                                _cell_value(builder, "i"),
                             ),
                         ),
                         _for_index(
                             builder,
-                            insts,
-                            "x0",
+                            instructions,
+                            "instruction",
                             "j",
                             builder.if_only(
                                 and_bool(
                                     builder,
                                     and_bool(
                                         builder,
-                                        builder.module_builder.operator_ge(_c(builder, "j"), _c(builder, "i")),
-                                        builder.module_builder.operator_le(_c(builder, "j"), builder.use("last")),
+                                        builder.module_builder.operator_ge(
+                                            _cell_value(builder, "j"), _cell_value(builder, "i")
+                                        ),
+                                        builder.module_builder.operator_le(
+                                            _cell_value(builder, "j"), builder.use("last")
+                                        ),
                                     ),
                                     and_bool(
                                         builder,
-                                        _kind_is(builder, builder.use("x0"), "exit"),
-                                        builder.equal(_lbl(builder, builder.use("x0")), k),
+                                        _kind_is(builder, builder.use("instruction"), "exit"),
+                                        builder.equal(_label(builder, builder.use("instruction")), label),
                                     ),
                                 ),
-                                _cset(builder, "s", _c(builder, "i")),
+                                _cell_set(builder, "start", _cell_value(builder, "i")),
                             ),
                         ),
                         builder.if_only(
-                            builder.module_builder.operator_ge(_c(builder, "s"), number(builder, 0)),
-                            builder.module_builder.return_label("f"),
+                            builder.module_builder.operator_ge(_cell_value(builder, "start"), number(builder, 0)),
+                            builder.module_builder.return_label("search"),
                         ),
-                        _cset(builder, "i", _add(builder, builder.use("last"), 1)),
+                        _cell_set(builder, "i", _add(builder, builder.use("last"), 1)),
                     )
                 ),
             ),
             # The blocks landing inside the body, and the ones its exits leave to outside it.
-            builder.let("inner", _str_list(builder)),
-            builder.let("foreign", _str_list(builder)),
+            builder.let("inner", _string_list(builder)),
+            builder.let("foreign", _string_list(builder)),
             _for_index(
                 builder,
-                insts,
-                "x0",
-                "j",
-                builder.if_only(
-                    and_bool(builder, in_range(_c(builder, "j")), _kind_is(builder, builder.use("x0"), "land")),
-                    push(builder, builder.use("inner"), _lbl(builder, builder.use("x0"))),
-                ),
-            ),
-            _for_index(
-                builder,
-                insts,
-                "x0",
+                instructions,
+                "instruction",
                 "j",
                 builder.if_only(
                     and_bool(
                         builder,
-                        and_bool(builder, in_range(_c(builder, "j")), _kind_is(builder, builder.use("x0"), "exit")),
+                        in_range(_cell_value(builder, "j")),
+                        _kind_is(builder, builder.use("instruction"), "land"),
+                    ),
+                    push(builder, builder.use("inner"), _label(builder, builder.use("instruction"))),
+                ),
+            ),
+            _for_index(
+                builder,
+                instructions,
+                "instruction",
+                "j",
+                builder.if_only(
+                    and_bool(
+                        builder,
                         and_bool(
                             builder,
-                            builder.not_(builder.equal(_lbl(builder, builder.use("x0")), k)),
+                            in_range(_cell_value(builder, "j")),
+                            _kind_is(builder, builder.use("instruction"), "exit"),
+                        ),
+                        and_bool(
+                            builder,
+                            builder.not_(builder.equal(_label(builder, builder.use("instruction")), label)),
                             and_bool(
                                 builder,
-                                builder.not_(_has(builder, builder.use("inner"), _lbl(builder, builder.use("x0")))),
-                                builder.not_(_has(builder, builder.use("foreign"), _lbl(builder, builder.use("x0")))),
+                                builder.not_(
+                                    _has(builder, builder.use("inner"), _label(builder, builder.use("instruction")))
+                                ),
+                                builder.not_(
+                                    _has(builder, builder.use("foreign"), _label(builder, builder.use("instruction")))
+                                ),
                             ),
                         ),
                     ),
-                    push(builder, builder.use("foreign"), _lbl(builder, builder.use("x0"))),
+                    push(builder, builder.use("foreign"), _label(builder, builder.use("instruction"))),
                 ),
             ),
-            count_let(builder, "nf"),
-            count_loop(builder, "nf", builder.use("foreign")),
-            builder.let("multi", builder.module_builder.operator_gt(_c(builder, "nf"), number(builder, 0))),
-            builder.let("valued", builder.field(_m(builder, builder.use("land"), "value"), "is_some")),
+            count_let(builder, "foreign_count"),
+            count_loop(builder, "foreign_count", builder.use("foreign")),
             builder.let(
-                "rty",
+                "multiple",
+                builder.module_builder.operator_gt(_cell_value(builder, "foreign_count"), number(builder, 0)),
+            ),
+            builder.let(
+                "valued", builder.field(_call_method_no_argument(builder, builder.use("land"), "value"), "is_some")
+            ),
+            builder.let(
+                "return_type",
                 builder.if_else(
-                    builder.use("multi"),
+                    builder.use("multiple"),
                     builder.string_constant("int"),
                     builder.if_else(
                         builder.use("valued"),
-                        builder.field(_m(builder, builder.use("land"), "value"), "value"),
+                        builder.field(_call_method_no_argument(builder, builder.use("land"), "value"), "value"),
                         builder.string_constant("void"),
                     ),
                 ),
             ),
-            builder.let("gname", builder.call_method(argument(builder, "mod"), "mint", builder.string("blk"))),
+            builder.let(
+                "function_name", builder.call_method(argument(builder, "mod"), "mint", builder.string("block"))
+            ),
             # The function's body: its own exits return its value (or 0, the caller branching on the label it
             # left by), the others store theirs and return their label's index.
-            builder.let("bd", insts_new(builder)),
+            builder.let("body_instructions", instructions_new(builder)),
             _for_index(
                 builder,
-                insts,
-                "x0",
+                instructions,
+                "instruction",
                 "j",
                 builder.if_only(
-                    in_range(_c(builder, "j")),
+                    in_range(_cell_value(builder, "j")),
                     builder.if_else(
                         and_bool(
                             builder,
-                            _kind_is(builder, builder.use("x0"), "exit"),
-                            builder.equal(_lbl(builder, builder.use("x0")), k),
+                            _kind_is(builder, builder.use("instruction"), "exit"),
+                            builder.equal(_label(builder, builder.use("instruction")), label),
                         ),
                         builder.if_else(
-                            builder.use("multi"),
+                            builder.use("multiple"),
                             builder.sequence(
-                                store(builder.use("x0"), k),
-                                push(builder, builder.use("bd"), ret_text(builder.string_constant("0"))),
+                                store(builder.use("instruction"), label),
+                                push(
+                                    builder,
+                                    builder.use("body_instructions"),
+                                    return_statement(builder.string_constant("0")),
+                                ),
                             ),
                             builder.if_else(
                                 builder.use("valued"),
                                 push(
                                     builder,
-                                    builder.use("bd"),
-                                    ret_text(builder.field(_m(builder, builder.use("x0"), "value"), "value")),
+                                    builder.use("body_instructions"),
+                                    return_statement(
+                                        builder.field(
+                                            _call_method_no_argument(builder, builder.use("instruction"), "value"),
+                                            "value",
+                                        )
+                                    ),
                                 ),
-                                push(builder, builder.use("bd"), inst(builder, builder.string_constant("return;"))),
+                                push(
+                                    builder,
+                                    builder.use("body_instructions"),
+                                    statement_instruction(builder, builder.string_constant("return;")),
+                                ),
                             ),
                         ),
                         builder.if_else(
                             and_bool(
                                 builder,
-                                _kind_is(builder, builder.use("x0"), "exit"),
-                                _has(builder, builder.use("foreign"), _lbl(builder, builder.use("x0"))),
+                                _kind_is(builder, builder.use("instruction"), "exit"),
+                                _has(builder, builder.use("foreign"), _label(builder, builder.use("instruction"))),
                             ),
                             builder.sequence(
-                                store(builder.use("x0"), _lbl(builder, builder.use("x0"))),
+                                store(builder.use("instruction"), _label(builder, builder.use("instruction"))),
                                 _for_index(
                                     builder,
                                     builder.use("foreign"),
-                                    "f0",
-                                    "fi",
+                                    "foreign_label",
+                                    "foreign_index",
                                     builder.if_only(
-                                        builder.equal(builder.use("f0"), _lbl(builder, builder.use("x0"))),
+                                        builder.equal(
+                                            builder.use("foreign_label"), _label(builder, builder.use("instruction"))
+                                        ),
                                         push(
                                             builder,
-                                            builder.use("bd"),
-                                            ret_text(to_string(builder, _add(builder, _c(builder, "fi"), 1))),
+                                            builder.use("body_instructions"),
+                                            return_statement(
+                                                to_string(
+                                                    builder, _add(builder, _cell_value(builder, "foreign_index"), 1)
+                                                )
+                                            ),
                                         ),
                                     ),
                                 ),
                             ),
-                            push(builder, builder.use("bd"), builder.use("x0")),
+                            push(builder, builder.use("body_instructions"), builder.use("instruction")),
                         ),
                     ),
                 ),
             ),
             builder.if_only(
-                builder.use("multi"), push(builder, builder.use("bd"), ret_text(builder.string_constant("0")))
+                builder.use("multiple"),
+                push(builder, builder.use("body_instructions"), return_statement(builder.string_constant("0"))),
             ),
             builder.let(
-                "fbody",
-                _lower(
+                "function_body",
+                _lay_out_exits(
                     builder,
-                    builder.use("bd"),
+                    builder.use("body_instructions"),
                     builder.if_else(
-                        builder.use("multi"),
+                        builder.use("multiple"),
                         builder.option_some(
-                            insts_lt(builder),
+                            instructions_lowered_type(builder),
                             builder.list_new(
-                                lowered_object_type(builder, "ginst"), ret_text(builder.string_constant("0"))
+                                lowered_object_type(builder, "glsl_instruction"),
+                                return_statement(builder.string_constant("0")),
                             ),
                         ),
                         builder.if_else(
                             builder.use("valued"),
-                            builder.option_none(insts_lt(builder)),
+                            builder.option_none(instructions_lowered_type(builder)),
                             builder.option_some(
-                                insts_lt(builder),
+                                instructions_lowered_type(builder),
                                 builder.list_new(
-                                    lowered_object_type(builder, "ginst"),
-                                    inst(builder, builder.string_constant("return;")),
+                                    lowered_object_type(builder, "glsl_instruction"),
+                                    statement_instruction(builder, builder.string_constant("return;")),
                                 ),
                             ),
                         ),
@@ -1401,180 +1646,211 @@ def _def_outline(builder, x):
             ),
             # Its parameters: the enclosing function's parameters and the locals declared outside the body, which
             # the body reads (`in`) or writes (`inout`).
-            builder.let("reads", _str_list(builder)),
-            builder.let("writes", _str_list(builder)),
+            builder.let("reads", _string_list(builder)),
+            builder.let("writes", _string_list(builder)),
             builder.foreach(
-                builder.use("fbody"),
-                "y0",
+                builder.use("function_body"),
+                "body_instruction",
                 builder.sequence(
                     builder.foreach(
-                        host_call(builder, "h_flow_ids", _m(builder, builder.use("y0"), "text")),
+                        host_call(
+                            builder,
+                            "host_flow_identifiers",
+                            _call_method_no_argument(builder, builder.use("body_instruction"), "text"),
+                        ),
                         "id",
                         push(builder, builder.use("reads"), builder.use("id")),
                     ),
                     builder.foreach(
-                        _m(builder, builder.use("y0"), "writes"),
+                        _call_method_no_argument(builder, builder.use("body_instruction"), "writes"),
                         "id",
                         push(builder, builder.use("writes"), builder.use("id")),
                     ),
                 ),
             ),
-            builder.let("cands", insts_new(builder)),
-            builder.foreach(argument(builder, "params"), "y0", push(builder, builder.use("cands"), builder.use("y0"))),
+            builder.let("candidates", instructions_new(builder)),
+            builder.foreach(
+                argument(builder, "params"),
+                "parameter",
+                push(builder, builder.use("candidates"), builder.use("parameter")),
+            ),
             _for_index(
                 builder,
-                insts,
-                "x0",
+                instructions,
+                "instruction",
                 "j",
                 builder.if_only(
                     and_bool(
-                        builder, builder.not_(in_range(_c(builder, "j"))), _kind_is(builder, builder.use("x0"), "decl")
+                        builder,
+                        builder.not_(in_range(_cell_value(builder, "j"))),
+                        _kind_is(builder, builder.use("instruction"), "decl"),
                     ),
-                    push(builder, builder.use("cands"), builder.use("x0")),
+                    push(builder, builder.use("candidates"), builder.use("instruction")),
                 ),
             ),
-            builder.let("sig", _str_list(builder)),
-            builder.let("args", _str_list(builder)),
-            builder.let("inouts", _str_list(builder)),
+            builder.let("signature", _string_list(builder)),
+            builder.let("call_arguments", _string_list(builder)),
+            builder.let("inout_variables", _string_list(builder)),
             builder.foreach(
-                builder.use("cands"),
-                "c0",
+                builder.use("candidates"),
+                "candidate",
                 builder.sequence(
-                    builder.let("cn", _lbl(builder, builder.use("c0"))),
-                    builder.let("cty", builder.field(_m(builder, builder.use("c0"), "value"), "value")),
+                    builder.let("candidate_name", _label(builder, builder.use("candidate"))),
+                    builder.let(
+                        "candidate_type",
+                        builder.field(_call_method_no_argument(builder, builder.use("candidate"), "value"), "value"),
+                    ),
                     builder.if_else(
-                        _has(builder, builder.use("writes"), builder.use("cn")),
+                        _has(builder, builder.use("writes"), builder.use("candidate_name")),
                         builder.sequence(
                             push(
                                 builder,
-                                builder.use("sig"),
+                                builder.use("signature"),
                                 builder.concatenate(
-                                    builder.string("inout "), builder.use("cty"), builder.string(" "), builder.use("cn")
+                                    builder.string("inout "),
+                                    builder.use("candidate_type"),
+                                    builder.string(" "),
+                                    builder.use("candidate_name"),
                                 ),
                             ),
-                            push(builder, builder.use("args"), builder.use("cn")),
-                            push(builder, builder.use("inouts"), builder.use("cn")),
+                            push(builder, builder.use("call_arguments"), builder.use("candidate_name")),
+                            push(builder, builder.use("inout_variables"), builder.use("candidate_name")),
                         ),
                         builder.if_only(
-                            _has(builder, builder.use("reads"), builder.use("cn")),
+                            _has(builder, builder.use("reads"), builder.use("candidate_name")),
                             builder.sequence(
                                 push(
                                     builder,
-                                    builder.use("sig"),
+                                    builder.use("signature"),
                                     builder.concatenate(
                                         builder.string("in "),
-                                        builder.use("cty"),
+                                        builder.use("candidate_type"),
                                         builder.string(" "),
-                                        builder.use("cn"),
+                                        builder.use("candidate_name"),
                                     ),
                                 ),
-                                push(builder, builder.use("args"), builder.use("cn")),
+                                push(builder, builder.use("call_arguments"), builder.use("candidate_name")),
                             ),
                         ),
                     ),
                 ),
             ),
-            builder.let("all", _str_list(builder)),
+            builder.let("lines", _string_list(builder)),
             push(
                 builder,
-                builder.use("all"),
+                builder.use("lines"),
                 builder.concatenate(
-                    builder.use("rty"),
+                    builder.use("return_type"),
                     builder.string(" "),
-                    builder.use("gname"),
+                    builder.use("function_name"),
                     builder.string("("),
-                    builder.join(builder.use("sig"), ", "),
+                    builder.join(builder.use("signature"), ", "),
                     builder.string(") {"),
                 ),
             ),
             builder.foreach(
-                host_call(builder, "h_flow_render", builder.use("fbody")),
-                "l0",
-                push(builder, builder.use("all"), builder.use("l0")),
+                host_call(builder, "host_flow_render", builder.use("function_body")),
+                "line",
+                push(builder, builder.use("lines"), builder.use("line")),
             ),
-            push(builder, builder.use("all"), builder.string("}")),
-            builder.call_method(argument(builder, "mod"), "func_text", builder.join(builder.use("all"), "\n")),
+            push(builder, builder.use("lines"), builder.string("}")),
+            builder.call_method(argument(builder, "mod"), "function_text", builder.join(builder.use("lines"), "\n")),
             # The call replacing the body.
             builder.let(
                 "call",
                 builder.concatenate(
-                    builder.use("gname"),
+                    builder.use("function_name"),
                     builder.string("("),
-                    builder.join(builder.use("args"), ", "),
+                    builder.join(builder.use("call_arguments"), ", "),
                     builder.string(")"),
                 ),
             ),
-            builder.let("rep", insts_new(builder)),
+            builder.let("replacement", instructions_new(builder)),
             builder.if_else(
-                builder.use("multi"),
+                builder.use("multiple"),
                 builder.sequence(
-                    builder.let("w", builder.call_method(argument(builder, "mod"), "fresh", builder.tuple())),
+                    builder.let(
+                        "left_variable", builder.call_method(argument(builder, "mod"), "fresh", builder.tuple())
+                    ),
                     push(
                         builder,
-                        builder.use("rep"),
-                        _decl_writes(builder, builder.use("w"), builder.use("call"), builder.use("inouts")),
+                        builder.use("replacement"),
+                        _declaration_writes(
+                            builder, builder.use("left_variable"), builder.use("call"), builder.use("inout_variables")
+                        ),
                     ),
                     _for_index(
                         builder,
                         builder.use("foreign"),
-                        "f0",
-                        "fi",
+                        "foreign_label",
+                        "foreign_index",
                         push(
                             builder,
-                            builder.use("rep"),
-                            ctl_inst(
+                            builder.use("replacement"),
+                            control_instruction(
                                 builder,
                                 "if",
                                 builder.concatenate(
                                     builder.string("if ("),
-                                    builder.use("w"),
+                                    builder.use("left_variable"),
                                     builder.string(" == "),
-                                    to_string(builder, _add(builder, _c(builder, "fi"), 1)),
+                                    to_string(builder, _add(builder, _cell_value(builder, "foreign_index"), 1)),
                                     builder.string(") {"),
                                 ),
                             ),
                         ),
-                        push(builder, builder.use("rep"), exit_inst(builder, builder.use("f0"), _none(builder))),
-                        push(builder, builder.use("rep"), ctl_inst(builder, "close", "}")),
+                        push(
+                            builder,
+                            builder.use("replacement"),
+                            exit_instruction(builder, builder.use("foreign_label"), _none(builder)),
+                        ),
+                        push(builder, builder.use("replacement"), control_instruction(builder, "close", "}")),
                     ),
                 ),
                 builder.if_else(
                     builder.use("valued"),
                     builder.sequence(
-                        push(builder, builder.use("inouts"), k),
+                        push(builder, builder.use("inout_variables"), label),
                         push(
                             builder,
-                            builder.use("rep"),
-                            inst_writes(
+                            builder.use("replacement"),
+                            statement_instruction_writes(
                                 builder,
-                                builder.concatenate(k, builder.string(" = "), builder.use("call"), builder.string(";")),
-                                builder.use("inouts"),
+                                builder.concatenate(
+                                    label, builder.string(" = "), builder.use("call"), builder.string(";")
+                                ),
+                                builder.use("inout_variables"),
                             ),
                         ),
                     ),
                     push(
                         builder,
-                        builder.use("rep"),
-                        inst_writes(
+                        builder.use("replacement"),
+                        statement_instruction_writes(
                             builder,
                             builder.concatenate(builder.use("call"), builder.string(";")),
-                            builder.use("inouts"),
+                            builder.use("inout_variables"),
                         ),
                     ),
                 ),
             ),
-            builder.let("out", insts_new(builder)),
+            builder.let("out", instructions_new(builder)),
             _for_index(
                 builder,
-                insts,
-                "x0",
+                instructions,
+                "instruction",
                 "j",
                 builder.if_only(
-                    builder.equal(_c(builder, "j"), _c(builder, "s")),
-                    builder.foreach(builder.use("rep"), "y0", push(builder, builder.use("out"), builder.use("y0"))),
+                    builder.equal(_cell_value(builder, "j"), _cell_value(builder, "start")),
+                    builder.foreach(
+                        builder.use("replacement"),
+                        "replacement_instruction",
+                        push(builder, builder.use("out"), builder.use("replacement_instruction")),
+                    ),
                 ),
                 builder.if_only(
-                    builder.not_(in_range(_c(builder, "j"))), push(builder, builder.use("out"), builder.use("x0"))
+                    builder.not_(in_range(_cell_value(builder, "j"))),
+                    push(builder, builder.use("out"), builder.use("instruction")),
                 ),
             ),
             builder.return_(builder.use("out")),
@@ -1582,9 +1858,9 @@ def _def_outline(builder, x):
     )
 
 
-def _decl_writes(builder, name, call, writes):
+def _declaration_writes(builder, name, call, writes):
     """`int name = call;`, the call assigning `writes` (its `inout` arguments)."""
-    return _ginst(
+    return _instruction_new(
         builder,
         "decl",
         builder.concatenate(builder.string("int "), name, builder.string(" = "), call, builder.string(";")),

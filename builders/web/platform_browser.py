@@ -22,8 +22,8 @@ The module has no entry (the loader calls `__wasm_call_ctors`, the static constr
 (`__indirect_function_table`: the host calls callbacks through it). A library the render declares (`libs`) reaches
 the link as `-l` with no search path: the browser has no host library, so a module declaring one fails to link.
 
-The whole module is one ABI, LLVM's wasm multivalue ABI (`MV_ABI`, `experimental-mv`, the only ABI under which LLVM
-lowers an aggregate return to multivalue): the app's IR, the C runtime's llvm code (crt.ll through `llc
+The whole module is one ABI, LLVM's wasm multivalue ABI (`MULTIVALUE_ABI`, `experimental-mv`, the only ABI under which
+LLVM lowers an aggregate return to multivalue): the app's IR, the C runtime's llvm code (crt.ll through `llc
 -target-abi`) and its C (musl and dlmalloc through clang's cc1 option `-target-abi`, `-Xclang`) are all compiled
 under it, so an aggregate crosses any boundary inside the module the same way, and an export to the host (a webidl
 hook's option pair) returns several wasm results, an iterable in JS, instead of writing it to linear memory through
@@ -42,7 +42,7 @@ from ..platform import driver
 from ..core import srcmap_wasm
 from ..llvm.llvm_ir import render_t
 from . import crt_browser, webidl_hooks
-from .webidl_js import h_members, jsc
+from .webidl_js import host_members, js_constant_call
 from ..target_mb import argument, errors_type, module_must, parameter_field, string_type, eval_type
 
 HTML = """<!doctype html>
@@ -66,17 +66,17 @@ CC = "clang"
 ENTRY = "_start"
 
 # The ABI the module is compiled under (the module's doc): LLVM's wasm multivalue ABI.
-MV_ABI = "experimental-mv"
+MULTIVALUE_ABI = "experimental-mv"
 
 # The build (`sh -c`, its arguments the driver, then the link's libraries; the target, `_target`, in the
 # environment): the C runtime's objects (crt/build.sh, under the ABI), app.ll's object (`{app}`: the layer's compile
-# of the app's IR, `APP_CC` by the driver, the ABI through `-Xclang`, a cc1 option), then them linked into
+# of the app's IR, `APP_COMPILE` by the driver, the ABI through `-Xclang`, a cc1 option), then them linked into
 # linked.wasm.
-APP_CC = f'"$cc" $TARGET -Xclang -target-abi -Xclang {MV_ABI} -c app.ll -o app.o'
+APP_COMPILE = f'"$cc" $TARGET -Xclang -target-abi -Xclang {MULTIVALUE_ABI} -c app.ll -o app.o'
 LINK = f"""set -eu
 cc="$1"
 shift
-sh crt/build.sh "$cc" {MV_ABI} $TARGET
+sh crt/build.sh "$cc" {MULTIVALUE_ABI} $TARGET
 {{app}}
 wasm-ld --no-entry --export-table --export=__wasm_call_ctors app.o crt/obj/*.o "$@" -o linked.wasm
 """
@@ -86,65 +86,85 @@ MAP = "main.wasm.map"
 FRAMES = "frames.json"
 
 
-def _bytes_t(builder):
+def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _jfn(builder, params, ret):
-    """A function type over host type values (`js.h_fn`: the runtime's types are not constants here)."""
-    return jsc(
+def _js_function_type(builder, parameters, return_type):
+    """A function type over host type values (`js.h_fn`: the dynamic types are not constants here)."""
+    return js_constant_call(
         builder,
         "h_fn",
-        builder.entry("params", builder.list_new(eval_type(builder), *params)),
-        builder.entry("ret", ret),
+        builder.entry("params", builder.list_new(eval_type(builder), *parameters)),
+        builder.entry("ret", return_type),
         builder.entry("throws", builder.option_none(eval_type(builder))),
     )
 
 
-def _declare(builder, body, start_params):
+def _declare(builder, body, start_parameters):
     """The browser API the loader uses, declared: `fetch`, `WebAssembly.instantiateStreaming` and what its promise
-    yields (the instance, the runtime's type, and its exports the loader uses, declared here on the runtime's exports
-    type: `_start`, the function table, and the static constructors `__wasm_call_ctors`), and the imports object."""
+    yields (the instance, the webidl dynamic support's type, and its exports the loader uses, declared here on the
+    webidl dynamic support's exports type: `_start`, the function table, and the static constructors
+    `__wasm_call_ctors`), and the imports object."""
     objects = [
-        ("response_p", "Promise<Response>"),
-        ("source_t", "WebAssembly.WebAssemblyInstantiatedSource"),
-        ("done_p", "Promise<undefined>"),
-        ("source_p", "Promise<WebAssembly.WebAssemblyInstantiatedSource>"),
-        ("webidl_t", "Imports.webidl"),
-        ("imports_t", "Imports"),
+        ("response_promise", "Promise<Response>"),
+        ("source_type", "WebAssembly.WebAssemblyInstantiatedSource"),
+        ("done_promise", "Promise<undefined>"),
+        ("source_promise", "Promise<WebAssembly.WebAssemblyInstantiatedSource>"),
+        ("webidl_type", "Imports.webidl"),
+        ("imports_type", "Imports"),
     ]
     for name, js_name in objects:
-        body.append(builder.let(name, jsc(builder, "object", builder.entry("name", builder.string(js_name)))))
-    for name in ["exports_t", "instance_t"]:
-        body.append(builder.let(name, builder.field(builder.use("rt"), name)))
+        body.append(
+            builder.let(name, js_constant_call(builder, "object", builder.entry("name", builder.string(js_name))))
+        )
+    for name in ["exports_type", "instance_type"]:
+        body.append(builder.let(name, builder.field(builder.use("webidl_dynamic"), name)))
     string = builder.lower(builder.field(builder.use("js"), "string"))
     void = builder.lower(builder.field(builder.use("js"), "void"))
-    for obj, fields, methods in [
+    for object_name, fields, methods in [
         (
-            "exports_t",
+            "exports_type",
             [(TABLE, builder.lower(builder.field(builder.use("js"), "any")))],
-            [("_start", _jfn(builder, start_params, void)), ("__wasm_call_ctors", _jfn(builder, [], void))],
+            [
+                ("_start", _js_function_type(builder, start_parameters, void)),
+                ("__wasm_call_ctors", _js_function_type(builder, [], void)),
+            ],
         ),
-        ("source_t", [("instance", builder.use("instance_t"))], []),
+        ("source_type", [("instance", builder.use("instance_type"))], []),
         (
-            "source_p",
+            "source_promise",
             [],
-            [("then", _jfn(builder, [_jfn(builder, [builder.use("source_t")], void)], builder.use("done_p")))],
+            [
+                (
+                    "then",
+                    _js_function_type(
+                        builder,
+                        [_js_function_type(builder, [builder.use("source_type")], void)],
+                        builder.use("done_promise"),
+                    ),
+                )
+            ],
         ),
-        ("imports_t", [("webidl", builder.use("webidl_t"))], []),
+        ("imports_type", [("webidl", builder.use("webidl_type"))], []),
     ]:
-        body.append(h_members(builder, builder.use(obj), fields, methods))
-    for g, js_name, ty_ in [
+        body.append(host_members(builder, builder.use(object_name), fields, methods))
+    for global_name, js_name, type_ in [
         (
             "WebAssembly_instantiate",
             "WebAssembly.instantiateStreaming",
-            _jfn(builder, [builder.use("response_p"), builder.use("imports_t")], builder.use("source_p")),
+            _js_function_type(
+                builder, [builder.use("response_promise"), builder.use("imports_type")], builder.use("source_promise")
+            ),
         ),
-        ("fetch", "fetch", _jfn(builder, [string], builder.use("response_p"))),
+        ("fetch", "fetch", _js_function_type(builder, [string], builder.use("response_promise"))),
     ]:
         body.append(
             builder.let(
-                g, jsc(builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", ty_))
+                global_name,
+                js_constant_call(
+                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)
+                ),
             )
         )
 
@@ -154,21 +174,23 @@ def _target(triple):
     return ["--target=" + triple, "-O2"]
 
 
-def _exec_files(builder, body, triple, app_compile):
-    """Runs `LINK` (the app's IR compiled by `app_compile`) over `arg` and the C runtime (`crt`) into `r`, the run
+def _run_link(builder, body, triple, app_compile):
+    """Runs `LINK` (the app's IR compiled by `app_compile`) over `arg` and the C runtime (`crt`) into `run`, the run
     whose dir holds linked.wasm."""
     link = LINK.format(app=app_compile)
     body.append(
         builder.let(
-            "args",
+            "arguments",
             builder.string_list(builder.string("-c"), builder.string(link), builder.string("sh"), builder.string(CC)),
         )
     )
     body.append(
         builder.foreach(
             builder.field(builder.use("arg"), "libs"),
-            "l",
-            tm.push(builder, builder.use("args"), builder.concatenate(builder.string("-l"), builder.use("l"))),
+            "library",
+            tm.push(
+                builder, builder.use("arguments"), builder.concatenate(builder.string("-l"), builder.use("library"))
+            ),
         )
     )
     body.append(
@@ -176,7 +198,7 @@ def _exec_files(builder, body, triple, app_compile):
             "files",
             builder.map_new(
                 builder.module_builder.types_string(),
-                _bytes_t(builder),
+                _bytes_type(builder),
                 builder.entry(
                     "app.ll",
                     builder.call(
@@ -199,22 +221,22 @@ def _exec_files(builder, body, triple, app_compile):
     body.append(
         builder.foreach(
             builder.lower(builder.field(builder.use("crt"), "files")),
-            "f",
+            "file",
             builder.call_method(
                 builder.use("files"),
                 "put",
-                builder.tuple(builder.field(builder.use("f"), "key"), builder.field(builder.use("f"), "value")),
+                builder.tuple(builder.field(builder.use("file"), "key"), builder.field(builder.use("file"), "value")),
             ),
         )
     )
     body.append(
         builder.let(
-            "r",
+            "run",
             builder.call(
                 builder.module_builder.builtin("exec"),
                 builder.record(
                     builder.entry("command", builder.string("sh")),
-                    builder.entry("args", builder.use("args")),
+                    builder.entry("args", builder.use("arguments")),
                     builder.entry(
                         "env",
                         builder.map_new(
@@ -236,29 +258,29 @@ def _exec_files(builder, body, triple, app_compile):
 def _assemble(builder, body, triple, app_compile):
     """Assembles the module (`arg`) into `wasm_bytes` and its map `wasm_map`: the linked module read back and handed
     to srcmap-wasm.atz."""
-    _exec_files(builder, body, triple, app_compile)
+    _run_link(builder, body, triple, app_compile)
     body.append(
         builder.let(
-            "linked_f",
+            "linked_file",
             builder.call_method(
-                builder.call_method_no_argument(builder.use("r"), "dir"), "open", builder.string("linked.wasm")
+                builder.call_method_no_argument(builder.use("run"), "dir"), "open", builder.string("linked.wasm")
             ),
         )
     )
     linked = builder.call_method(
-        builder.use("linked_f"),
+        builder.use("linked_file"),
         "read",
         builder.record(
             builder.entry("offset", builder.int_of(0)),
-            builder.entry("len", builder.field(builder.use("linked_f"), "len")),
+            builder.entry("len", builder.field(builder.use("linked_file"), "len")),
         ),
     )
-    sw = builder.use("srcmap_wasm")
+    srcmap_module = builder.use("srcmap_wasm")
     body.append(
         builder.let(
             "built",
             builder.call(
-                builder.lower(builder.field(sw, "build")),
+                builder.lower(builder.field(srcmap_module, "build")),
                 builder.module_builder.as_(
                     builder.record(
                         builder.entry(
@@ -268,14 +290,14 @@ def _assemble(builder, body, triple, app_compile):
                         builder.entry("source", builder.string(FRAMES)),
                         builder.entry("url", builder.string(MAP)),
                     ),
-                    builder.lower(builder.field(sw, "input_t")),
+                    builder.lower(builder.field(srcmap_module, "input_t")),
                 ),
             ),
         )
     )
     body.append(
         builder.let(
-            "wasm_bytes", builder.module_builder.as_(builder.field(builder.use("built"), "wasm"), _bytes_t(builder))
+            "wasm_bytes", builder.module_builder.as_(builder.field(builder.use("built"), "wasm"), _bytes_type(builder))
         )
     )
     body.append(
@@ -286,31 +308,33 @@ def _assemble(builder, body, triple, app_compile):
 
 
 def _module(builder, body):
-    """The js module `m` with the webidl runtime `rt`."""
-    body.append(builder.let("m", builder.call(builder.lower(builder.field(builder.use("js"), "new")), builder.tuple())))
+    """The js module `js_module` with the webidl dynamic support `webidl_dynamic`."""
+    body.append(
+        builder.let("js_module", builder.call(builder.lower(builder.field(builder.use("js"), "new")), builder.tuple()))
+    )
     body.append(
         builder.let(
-            "rt",
+            "webidl_dynamic",
             builder.call(
-                builder.lower(builder.field(builder.use("webidl"), "runtime")),
-                builder.record(builder.entry("mod", builder.use("m"))),
+                builder.lower(builder.field(builder.use("webidl"), "dynamic")),
+                builder.record(builder.entry("mod", builder.use("js_module"))),
             ),
         )
     )
 
 
-def _set_key(builder, obj, key, value):
-    """A statement in the js module `m`, as the eresult of its run: `obj[key] = value` for the host string `key` (an
-    import name is not an identifier path: `Reflect.set`, the runtime's, over the `any` values)."""
+def _set_key(builder, object, key, value):
+    """A statement in the js module `js_module`, as the eresult of its run: `object[key] = value` for the host string
+    `key` (an import name is not an identifier path: `Reflect.set`, the dynamic support's, over the `any` values)."""
     return builder.call_method(
-        builder.use("m"),
+        builder.use("js_module"),
         "run",
         builder.stage(
             builder.sequence(
                 builder.call(
-                    builder.lower(builder.field(builder.use("rt"), "reflect_set")),
+                    builder.lower(builder.field(builder.use("webidl_dynamic"), "reflect_set")),
                     builder.tuple(
-                        builder.module_builder.as_(obj, builder.lower(builder.use("any"))),
+                        builder.module_builder.as_(object, builder.lower(builder.use("any"))),
                         builder.module_builder.as_(builder.lower(key), builder.lower(builder.use("string"))),
                         builder.module_builder.as_(value, builder.lower(builder.use("any"))),
                     ),
@@ -326,20 +350,22 @@ def _glue(builder, body):
     (llvm-wasm32.atz `host_imports`), each a function `define` makes, stored under the import's name."""
     body.append(
         builder.let(
-            "imports_n",
+            "imports_name",
             builder.call_method(
-                builder.call_method_no_argument(builder.use("m"), "m"), "variable", builder.string("imports")
+                builder.call_method_no_argument(builder.use("js_module"), "module"),
+                "variable",
+                builder.string("imports"),
             ),
         )
     )
     body.append(
         builder.let(
             "imports",
-            jsc(
+            js_constant_call(
                 builder,
                 "global_fn",
-                builder.entry("name", builder.use("imports_n")),
-                builder.entry("ty", builder.use("imports_t")),
+                builder.entry("name", builder.use("imports_name")),
+                builder.entry("ty", builder.use("imports_type")),
             ),
         )
     )
@@ -349,7 +375,7 @@ def _glue(builder, body):
         tm.module_must(
             builder,
             builder.call_method(
-                builder.use("m"),
+                builder.use("js_module"),
                 "run",
                 builder.stage(
                     builder.module_builder.set(
@@ -365,9 +391,9 @@ def _glue(builder, body):
             builder.call(
                 builder.lower(builder.field(builder.use("webidl"), "define")),
                 builder.record(
-                    builder.entry("mod", builder.use("m")),
+                    builder.entry("mod", builder.use("js_module")),
                     builder.entry("name", parameter_field(builder, "name")),
-                    builder.entry("rt", builder.use("rt")),
+                    builder.entry("dynamic", builder.use("webidl_dynamic")),
                 ),
             ),
         ),
@@ -378,13 +404,15 @@ def _glue(builder, body):
                 parameter_field(builder, "name"),
                 builder.lower(builder.use("hook")),
             ),
-            "__r",
+            "__result",
             builder.sequence(),
-            builder.foreach(builder.use("__r"), "__ce", builder.push(builder.use("__gic"), builder.use("__ce"))),
+            builder.foreach(
+                builder.use("__result"), "__error", builder.push(builder.use("__glue_errors"), builder.use("__error"))
+            ),
         ),
     )
     # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
-    body.append(tm.gather_let(builder, "__gic"))
+    body.append(tm.gather_let(builder, "__glue_errors"))
     body.append(
         builder.foreach(
             builder.call(
@@ -399,8 +427,8 @@ def _glue(builder, body):
     )
     body.append(
         builder.if_only(
-            builder.not_(builder.equal(builder.field(builder.use("__gic"), "len"), builder.int_of(0))),
-            builder.module_builder.throw_(builder.use("__gic")),
+            builder.not_(builder.equal(builder.field(builder.use("__glue_errors"), "len"), builder.int_of(0))),
+            builder.module_builder.throw_(builder.use("__glue_errors")),
         )
     )
 
@@ -438,36 +466,36 @@ def _dir(builder, html):
     ]
     return builder.call(
         builder.module_builder.builtin("dir"),
-        builder.map_new(builder.module_builder.types_string(), _bytes_t(builder), *entries),
+        builder.map_new(builder.module_builder.types_string(), _bytes_type(builder), *entries),
     )
 
 
-def _ready(builder, name, params, ptys, before, start_arg):
-    """The function run once the wasm module is instantiated (`r`, the instantiated source): the runtime's
-    `instance` and `table` set, the module's `__wasm_call_ctors` (its static constructors), `before` (statements
-    over the parameters), then `_start` with `start_arg`.
+def _ready(builder, name, parameters, parameter_types, before, start_argument):
+    """The function run once the wasm module is instantiated (`source`, the instantiated source): the webidl dynamic
+    support's `instance` and `table` set, the module's `__wasm_call_ctors` (its static constructors), `before`
+    (statements over the parameters), then `_start` with `start_arg`.
     """
     void = builder.lower(builder.field(builder.use("js"), "void"))
-    instance = builder.lower(builder.field(builder.use("rt"), "instance"))
+    instance = builder.lower(builder.field(builder.use("webidl_dynamic"), "instance"))
     return builder.call(
         builder.lower(builder.field(builder.use("js"), "func_fn")),
         builder.record(
-            builder.entry("mod", builder.use("m")),
+            builder.entry("mod", builder.use("js_module")),
             builder.entry("name", builder.string(name)),
-            builder.entry("params", builder.tuple(*[builder.string(pn) for pn in params])),
-            builder.entry("ty", _jfn(builder, ptys + [builder.use("source_t")], void)),
+            builder.entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
+            builder.entry("ty", _js_function_type(builder, parameter_types + [builder.use("source_type")], void)),
             builder.entry(
                 "body",
                 builder.stage(
                     builder.sequence(
-                        builder.module_builder.set(instance, builder.field(builder.use("r"), "instance")),
+                        builder.module_builder.set(instance, builder.field(builder.use("source"), "instance")),
                         builder.module_builder.set(
-                            builder.lower(builder.field(builder.use("rt"), "table")),
+                            builder.lower(builder.field(builder.use("webidl_dynamic"), "table")),
                             builder.field(instance, "exports", TABLE),
                         ),
                         builder.call(builder.field(instance, "exports", "__wasm_call_ctors"), builder.tuple()),
                         *before,
-                        builder.call(builder.field(instance, "exports", "_start"), start_arg),
+                        builder.call(builder.field(instance, "exports", "_start"), start_argument),
                     )
                 ),
             ),
@@ -475,14 +503,14 @@ def _ready(builder, name, params, ptys, before, start_arg):
     )
 
 
-def _arg_t(builder, *extra):
+def _argument_type(builder, *extra):
     """What `build` takes: the llvm module's render (and the fields `extra`)."""
     return render_t(builder, builder.field(builder.use("target"), "meta_t"), *extra)
 
 
 def layer(builder, triple, crt_file, app_compile):
     """The layer linking the C runtime `crt_file` (crt-browser.atz or the heap check's), the app's IR compiled by
-    the build.sh line `app_compile` (`APP_CC`)."""
+    the build.sh line `app_compile` (`APP_COMPILE`)."""
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
     top.append(builder.let("target", builder.import_local("llvm", "llvm-ir-22.atz")))
@@ -492,14 +520,14 @@ def layer(builder, triple, crt_file, app_compile):
     top.append(builder.let("crt", builder.import_local("crt", crt_file)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    fn_fields = [
+    function_fields = [
         builder.entry("mod", builder.field(builder.use("target"), "mod_t")),
         builder.entry("params", builder.list_type(string_type(builder))),
         builder.entry("ty", eval_type(builder)),
         builder.entry("body", builder.module_builder.types_expr()),
     ]
     tm.function_definition(
-        builder, top, "web", "main_fn", builder.record(*fn_fields), builder.module_builder.eval_value()
+        builder, top, "web", "main_fn", builder.record(*function_fields), builder.module_builder.eval_value()
     )
     tm.function_module_throws(builder, "main_fn")
     tm.function_implementation(
@@ -514,7 +542,7 @@ def layer(builder, triple, crt_file, app_compile):
                     builder.record(
                         builder.entry("mod", argument(builder, "mod")),
                         builder.entry("name", builder.string(ENTRY)),
-                        *[builder.entry(k, argument(builder, k)) for k, _ in fn_fields[1:]],
+                        *[builder.entry(key, argument(builder, key)) for key, _ in function_fields[1:]],
                     ),
                 )
             ),
@@ -526,12 +554,12 @@ def layer(builder, triple, crt_file, app_compile):
     _declare(builder, body, [])
     _assemble(builder, body, triple, app_compile)
     _glue(builder, body)
-    body.append(builder.let("ready", _ready(builder, "ready", ["r"], [], [], builder.tuple())))
+    body.append(builder.let("ready", _ready(builder, "ready", ["source"], [], [], builder.tuple())))
     body.append(
         tm.module_must(
             builder,
             builder.call_method(
-                builder.use("m"),
+                builder.use("js_module"),
                 "run",
                 builder.stage(
                     builder.call(
@@ -557,7 +585,7 @@ def layer(builder, triple, crt_file, app_compile):
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"),
+                    builder.use("js_module"),
                     "render",
                     builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
                 ),
@@ -568,7 +596,7 @@ def layer(builder, triple, crt_file, app_compile):
     top.append(
         builder.function_implementation(
             builder.use("build_b"),
-            _arg_t(builder),
+            _argument_type(builder),
             builder.option_type_some(builder.module_builder.builtin("types", "dir")),
             # a definition function: the js module's compile errors are thrown to the module's top level
             builder.option_type_some(errors_type(builder)),
@@ -576,101 +604,115 @@ def layer(builder, triple, crt_file, app_compile):
         )
     )
     top.append(builder.let("module_build_b", builder.define_function(builder.use("d"), "module_build")))
-    mbody = []
-    _module(builder, mbody)
-    _declare(builder, mbody, [builder.lower(builder.field(builder.use("js"), "number"))])
-    _assemble(builder, mbody, triple, app_compile)
-    _glue(builder, mbody)
+    module_body = []
+    _module(builder, module_body)
+    _declare(builder, module_body, [builder.lower(builder.field(builder.use("js"), "number"))])
+    _assemble(builder, module_body, triple, app_compile)
+    _glue(builder, module_body)
     # `start({root, host, wasm})`: `host.imports` become the imports of the module `host_module`, the wasm at the
     # URL `wasm` is instantiated, then `ready` (bound to the options: `host.attach(instance)`, then `_start` with an
     # owned handle of `root`) runs; the promise settles once `_start` returns.
     string = builder.lower(builder.field(builder.use("js"), "string"))
     void = builder.lower(builder.field(builder.use("js"), "void"))
-    mbody.append(builder.let("null_t", builder.lower(builder.field(builder.use("js"), "null"))))
-    mbody.append(builder.let("host_t", jsc(builder, "object", builder.entry("name", builder.string("StartHost")))))
-    mbody.append(builder.let("opts_t", jsc(builder, "object", builder.entry("name", builder.string("StartOptions")))))
-    for obj, fields, methods in [
+    module_body.append(builder.let("null_type", builder.lower(builder.field(builder.use("js"), "null"))))
+    module_body.append(
+        builder.let(
+            "host_type", js_constant_call(builder, "object", builder.entry("name", builder.string("StartHost")))
+        )
+    )
+    module_body.append(
+        builder.let(
+            "options_type", js_constant_call(builder, "object", builder.entry("name", builder.string("StartOptions")))
+        )
+    )
+    for object_name, fields, methods in [
         (
-            "host_t",
+            "host_type",
             [("imports", builder.use("any"))],
-            [("attach", _jfn(builder, [builder.use("instance_t")], void))],
+            [("attach", _js_function_type(builder, [builder.use("instance_type")], void))],
         ),
         (
-            "opts_t",
-            [("root", builder.use("any")), ("host", builder.use("host_t")), ("wasm", string)],
+            "options_type",
+            [("root", builder.use("any")), ("host", builder.use("host_type")), ("wasm", string)],
             [],
         ),
     ]:
-        mbody.append(h_members(builder, builder.use(obj), fields, methods))
-    instance = builder.lower(builder.field(builder.use("rt"), "instance"))
-    mbody.append(
+        module_body.append(host_members(builder, builder.use(object_name), fields, methods))
+    instance = builder.lower(builder.field(builder.use("webidl_dynamic"), "instance"))
+    module_body.append(
         builder.let(
             "ready",
             _ready(
                 builder,
                 "ready",
-                ["opts", "r"],
-                [builder.use("opts_t")],
+                ["options", "source"],
+                [builder.use("options_type")],
                 [
                     builder.sequence(
-                        builder.call(builder.field(builder.use("opts"), "host", "attach"), instance), builder.sequence()
+                        builder.call(builder.field(builder.use("options"), "host", "attach"), instance),
+                        builder.sequence(),
                     ),
                 ],
                 builder.call(
-                    builder.lower(builder.field(builder.use("rt"), "h_new")), builder.field(builder.use("opts"), "root")
+                    builder.lower(builder.field(builder.use("webidl_dynamic"), "handle_new")),
+                    builder.field(builder.use("options"), "root"),
                 ),
             ),
         )
     )
-    mbody.append(
+    module_body.append(
         builder.let(
-            "ready_t",
-            _jfn(builder, [builder.use("opts_t"), builder.use("source_t")], void),
+            "ready_type",
+            _js_function_type(builder, [builder.use("options_type"), builder.use("source_type")], void),
         )
     )
-    mbody.append(
+    module_body.append(
         builder.let(
             "bind_call",
-            jsc(
+            js_constant_call(
                 builder,
                 "global_fn",
                 builder.entry("name", builder.string("Function.prototype.bind.call")),
                 builder.entry(
                     "ty",
-                    _jfn(
+                    _js_function_type(
                         builder,
                         [
-                            builder.use("ready_t"),
-                            builder.use("null_t"),
-                            builder.use("opts_t"),
+                            builder.use("ready_type"),
+                            builder.use("null_type"),
+                            builder.use("options_type"),
                         ],
-                        _jfn(builder, [builder.use("source_t")], void),
+                        _js_function_type(builder, [builder.use("source_type")], void),
                     ),
                 ),
             ),
         )
     )
-    mbody.append(
+    module_body.append(
         builder.let(
-            "start_n",
+            "start_name",
             module_must(
                 builder,
                 builder.call_method(
-                    builder.call_method_no_argument(builder.use("m"), "m"),
-                    "func",
+                    builder.call_method_no_argument(builder.use("js_module"), "module"),
+                    "function",
                     builder.record(
                         builder.entry("name", builder.string("start")),
-                        builder.entry("params", builder.string_list(builder.string("opts"))),
-                        builder.entry("ty", _jfn(builder, [builder.use("opts_t")], builder.use("done_p"))),
+                        builder.entry("params", builder.string_list(builder.string("options"))),
+                        builder.entry(
+                            "ty", _js_function_type(builder, [builder.use("options_type")], builder.use("done_promise"))
+                        ),
                         builder.entry(
                             "body",
                             builder.stage(
                                 builder.module_builder.labeled(
-                                    "f",
+                                    "start_body",
                                     builder.sequence(
                                         builder.sequence(
                                             builder.call(
-                                                builder.lower(builder.field(builder.use("rt"), "reflect_set")),
+                                                builder.lower(
+                                                    builder.field(builder.use("webidl_dynamic"), "reflect_set")
+                                                ),
                                                 builder.tuple(
                                                     builder.module_builder.as_(
                                                         builder.lower(builder.use("imports")),
@@ -685,13 +727,13 @@ def layer(builder, triple, crt_file, app_compile):
                                                         ),
                                                         builder.lower(builder.use("string")),
                                                     ),
-                                                    builder.field(builder.use("opts"), "host", "imports"),
+                                                    builder.field(builder.use("options"), "host", "imports"),
                                                 ),
                                             ),
                                             builder.sequence(),
                                         ),
                                         builder.module_builder.return_to(
-                                            "f",
+                                            "start_body",
                                             builder.call(
                                                 builder.field(
                                                     builder.call(
@@ -699,7 +741,7 @@ def layer(builder, triple, crt_file, app_compile):
                                                         builder.tuple(
                                                             builder.call(
                                                                 builder.lower(builder.use("fetch")),
-                                                                builder.field(builder.use("opts"), "wasm"),
+                                                                builder.field(builder.use("options"), "wasm"),
                                                             ),
                                                             builder.lower(builder.use("imports")),
                                                         ),
@@ -712,9 +754,9 @@ def layer(builder, triple, crt_file, app_compile):
                                                         builder.lower(builder.use("ready")),
                                                         builder.module_builder.as_(
                                                             builder.tuple(),
-                                                            builder.lower(builder.use("null_t")),
+                                                            builder.lower(builder.use("null_type")),
                                                         ),
-                                                        builder.use("opts"),
+                                                        builder.use("options"),
                                                     ),
                                                 ),
                                             ),
@@ -728,35 +770,37 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         )
     )
-    mbody.append(
+    module_body.append(
         builder.call_method(
-            builder.use("m"),
+            builder.use("js_module"),
             "export",
-            builder.record(builder.entry("name", builder.use("start_n")), builder.entry("as", builder.string("start"))),
+            builder.record(
+                builder.entry("name", builder.use("start_name")), builder.entry("as", builder.string("start"))
+            ),
         )
     )
-    mbody.append(
+    module_body.append(
         builder.let(
             "out",
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"),
+                    builder.use("js_module"),
                     "render",
                     builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
                 ),
             ),
         )
     )
-    mbody.append(builder.return_(_dir(builder, False)))
+    module_body.append(builder.return_(_dir(builder, False)))
     top.append(
         builder.function_implementation(
             builder.use("module_build_b"),
-            _arg_t(builder, builder.entry("host_module", builder.module_builder.types_string())),
+            _argument_type(builder, builder.entry("host_module", builder.module_builder.types_string())),
             builder.option_type_some(builder.module_builder.builtin("types", "dir")),
             # the js module's compile errors (the `start` function's) are thrown to the module's top level
             builder.option_type_some(errors_type(builder)),
-            builder.stage(builder.module_builder.sequence(mbody)),
+            builder.stage(builder.module_builder.sequence(module_body)),
         )
     )
     top.append(builder.finish(builder.use("d")))
@@ -773,4 +817,4 @@ def layer(builder, triple, crt_file, app_compile):
 
 
 def module(builder, triple):
-    return layer(builder, triple, crt_browser.FILE, APP_CC)
+    return layer(builder, triple, crt_browser.FILE, APP_COMPILE)

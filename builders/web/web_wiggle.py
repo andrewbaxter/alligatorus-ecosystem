@@ -1,29 +1,29 @@
 """web-wiggle.atz: a WebGL2 demo on the llvm target (wasm32, browser) drawing a wiggling square via glsl shaders and
-a std140 uniform block (webgl-uniforms.atz: `llvm_fn` lays the block out in memory, `glsl_fn` declares it in the
+a std140 uniform block (webgl-uniforms.atz: `llvm_block` lays the block out in memory, `glsl_block` declares it in the
 fragment shader). The frame callback is a closure (closure-llvm.atz) without captures, owned by its callback handle
 (`callback_of` moves it in); the window, context and callback handles live in the one global, a static block holding
 an option of the owned state record (none until `_start` sets it; the page keeps it for its lifetime)."""
 
 from ..target_mb import int_as
-from ..collections import closure as closure_lib
-from ..collections import record as record_lib
+from ..collections import closure as closure_library
+from ..collections import record as record_library
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 
-BLOCK = "u"
-SIZE_CM = 3.0
+BLOCK = "uniforms"
+SIZE_CENTIMETERS = 3.0
 
 
-def _g(builder, name):
+def _glsl_member(builder, name):
     return builder.lower(builder.field(builder.use("glsl"), name))
 
 
-def _fn(builder, name, arg):
-    return builder.call(builder.lower(builder.field(builder.use("glsl"), "builtins", name)), arg)
+def _glsl_builtin(builder, name, argument):
+    return builder.call(builder.lower(builder.field(builder.use("glsl"), "builtins", name)), argument)
 
 
-def _fn_tup(builder, name, *args):
-    return builder.call(builder.lower(builder.field(builder.use("glsl"), "builtins", name)), builder.tuple(*args))
+def _glsl_builtin_tuple(builder, name, *arguments):
+    return builder.call(builder.lower(builder.field(builder.use("glsl"), "builtins", name)), builder.tuple(*arguments))
 
 
 def block_fields(builder):
@@ -36,11 +36,13 @@ def block_fields(builder):
 def shader_setup(builder):
     setup = []
     setup.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
-    setup.append(builder.let("vs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
-    setup.append(builder.let("fs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
+    setup.append(builder.let("vertex_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
+    setup.append(
+        builder.let("fragment_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple()))
+    )
     setup.append(
         builder.let(
-            "main_t",
+            "main_type",
             builder.call(
                 builder.field(builder.use("glsl"), "fn"),
                 builder.record(
@@ -54,35 +56,35 @@ def shader_setup(builder):
 
 
 def shaders(builder, out):
-    id_ = builder.lower(builder.use("gl_VertexID"))
+    vertex_id = builder.lower(builder.use("gl_VertexID"))
     vertex_body = builder.stage(
         builder.sequence(
             builder.let(
-                "x",
+                "vertex_x",
                 builder.module_builder.operator_sub(
                     builder.call(
                         builder.field(
                             builder.module_builder.operator_shl(
-                                builder.module_builder.operator_and(id_, builder.number(1)), builder.number(2)
+                                builder.module_builder.operator_and(vertex_id, builder.number(1)), builder.number(2)
                             ),
                             "to_float",
                         ),
-                        _g(builder, "float"),
+                        _glsl_member(builder, "float"),
                     ),
                     builder.number(1),
                 ),
             ),
             builder.let(
-                "y",
+                "vertex_y",
                 builder.module_builder.operator_sub(
                     builder.call(
                         builder.field(
                             builder.module_builder.operator_shl(
-                                builder.module_builder.operator_and(id_, builder.number(2)), builder.number(1)
+                                builder.module_builder.operator_and(vertex_id, builder.number(2)), builder.number(1)
                             ),
                             "to_float",
                         ),
-                        _g(builder, "float"),
+                        _glsl_member(builder, "float"),
                     ),
                     builder.number(1),
                 ),
@@ -90,125 +92,149 @@ def shaders(builder, out):
             builder.module_builder.set(
                 builder.lower(builder.use("gl_Position")),
                 builder.module_builder.as_(
-                    builder.tuple(builder.use("x"), builder.use("y"), builder.number(0), builder.number(1)),
-                    _g(builder, "vec4"),
+                    builder.tuple(
+                        builder.use("vertex_x"), builder.use("vertex_y"), builder.number(0), builder.number(1)
+                    ),
+                    _glsl_member(builder, "vec4"),
                 ),
             ),
         )
     )
-    u = builder.lower(builder.use("u"))
-    frag = builder.lower(builder.use("gl_FragCoord"))
-    qx = builder.field(builder.use("q"), "x")
-    qy = builder.field(builder.use("q"), "y")
+    shader_block = builder.lower(builder.use("shader_block"))
+    fragment_coordinate = builder.lower(builder.use("gl_FragCoord"))
+    on_square_x = builder.field(builder.use("on_square"), "x")
+    on_square_y = builder.field(builder.use("on_square"), "y")
     half = builder.number(0.5)
-    s_top = builder.module_builder.operator_mul(builder.module_builder.operator_add(qx, builder.number(1)), half)
-    s_right = builder.module_builder.operator_add(
+    perimeter_top = builder.module_builder.operator_mul(
+        builder.module_builder.operator_add(on_square_x, builder.number(1)), half
+    )
+    perimeter_right = builder.module_builder.operator_add(
         builder.module_builder.operator_mul(
-            builder.module_builder.operator_add(builder.module_builder.operator_neg(qy), builder.number(1)), half
+            builder.module_builder.operator_add(builder.module_builder.operator_neg(on_square_y), builder.number(1)),
+            half,
         ),
         builder.number(1),
     )
-    s_bottom = builder.module_builder.operator_add(
+    perimeter_bottom = builder.module_builder.operator_add(
         builder.module_builder.operator_mul(
-            builder.module_builder.operator_add(builder.module_builder.operator_neg(qx), builder.number(1)), half
+            builder.module_builder.operator_add(builder.module_builder.operator_neg(on_square_x), builder.number(1)),
+            half,
         ),
         builder.number(2),
     )
-    s_left = builder.module_builder.operator_add(
-        builder.module_builder.operator_mul(builder.module_builder.operator_add(qy, builder.number(1)), half),
+    perimeter_left = builder.module_builder.operator_add(
+        builder.module_builder.operator_mul(builder.module_builder.operator_add(on_square_y, builder.number(1)), half),
         builder.number(3),
     )
     fragment_body = builder.stage(
         builder.sequence(
             builder.let(
-                "p",
+                "position",
                 builder.module_builder.operator_sub(
                     builder.module_builder.operator_mul(
-                        builder.module_builder.operator_div(builder.field(frag, "xy"), builder.field(u, "resolution")),
+                        builder.module_builder.operator_div(
+                            builder.field(fragment_coordinate, "xy"), builder.field(shader_block, "resolution")
+                        ),
                         builder.number(2),
                     ),
                     builder.number(1),
                 ),
             ),
-            builder.let("a", _fn(builder, "abs", builder.use("p"))),
+            builder.let("magnitude", _glsl_builtin(builder, "abs", builder.use("position"))),
             builder.let(
-                "d", _fn_tup(builder, "max", builder.field(builder.use("a"), "x"), builder.field(builder.use("a"), "y"))
+                "square_distance",
+                _glsl_builtin_tuple(
+                    builder,
+                    "max",
+                    builder.field(builder.use("magnitude"), "x"),
+                    builder.field(builder.use("magnitude"), "y"),
+                ),
             ),
-            builder.let("q", builder.module_builder.operator_div(builder.use("p"), builder.use("d"))),
             builder.let(
-                "s",
+                "on_square",
+                builder.module_builder.operator_div(builder.use("position"), builder.use("square_distance")),
+            ),
+            builder.let(
+                "perimeter",
                 builder.if_else(
                     builder.module_builder.operator_ge(
-                        builder.field(builder.use("a"), "y"), builder.field(builder.use("a"), "x")
+                        builder.field(builder.use("magnitude"), "y"), builder.field(builder.use("magnitude"), "x")
                     ),
                     builder.if_else(
-                        builder.module_builder.operator_gt(builder.field(builder.use("p"), "y"), builder.number(0)),
-                        s_top,
-                        s_bottom,
+                        builder.module_builder.operator_gt(
+                            builder.field(builder.use("position"), "y"), builder.number(0)
+                        ),
+                        perimeter_top,
+                        perimeter_bottom,
                     ),
                     builder.if_else(
-                        builder.module_builder.operator_gt(builder.field(builder.use("p"), "x"), builder.number(0)),
-                        s_right,
-                        s_left,
+                        builder.module_builder.operator_gt(
+                            builder.field(builder.use("position"), "x"), builder.number(0)
+                        ),
+                        perimeter_right,
+                        perimeter_left,
                     ),
                 ),
             ),
             builder.let(
                 "wave",
                 builder.module_builder.operator_mul(
-                    _fn(
+                    _glsl_builtin(
                         builder,
                         "sin",
                         builder.module_builder.operator_sub(
-                            builder.module_builder.operator_mul(builder.use("s"), builder.number(6.283185307179586)),
-                            builder.module_builder.operator_mul(builder.field(u, "time"), builder.number(3)),
+                            builder.module_builder.operator_mul(
+                                builder.use("perimeter"), builder.number(6.283185307179586)
+                            ),
+                            builder.module_builder.operator_mul(builder.field(shader_block, "time"), builder.number(3)),
                         ),
                     ),
                     builder.number(0.05),
                 ),
             ),
             builder.let(
-                "dist",
+                "edge_distance",
                 builder.module_builder.operator_sub(
-                    builder.use("d"), builder.module_builder.operator_add(builder.use("wave"), builder.number(0.6))
+                    builder.use("square_distance"),
+                    builder.module_builder.operator_add(builder.use("wave"), builder.number(0.6)),
                 ),
             ),
-            builder.let("aa", _fn(builder, "fwidth", builder.use("dist"))),
+            builder.let("antialias_width", _glsl_builtin(builder, "fwidth", builder.use("edge_distance"))),
             builder.let(
-                "cov",
-                _fn_tup(
+                "coverage",
+                _glsl_builtin_tuple(
                     builder,
                     "smoothstep",
-                    builder.module_builder.operator_neg(builder.use("aa")),
-                    builder.use("aa"),
-                    builder.use("dist"),
+                    builder.module_builder.operator_neg(builder.use("antialias_width")),
+                    builder.use("antialias_width"),
+                    builder.use("edge_distance"),
                 ),
             ),
             builder.module_builder.set(
                 builder.lower(builder.use("color")),
                 builder.module_builder.as_(
                     builder.tuple(
-                        _fn_tup(
+                        _glsl_builtin_tuple(
                             builder,
                             "mix",
-                            builder.module_builder.as_(builder.number(0), _g(builder, "vec3")),
-                            builder.module_builder.as_(builder.number(0.5), _g(builder, "vec3")),
-                            builder.use("cov"),
+                            builder.module_builder.as_(builder.number(0), _glsl_member(builder, "vec3")),
+                            builder.module_builder.as_(builder.number(0.5), _glsl_member(builder, "vec3")),
+                            builder.use("coverage"),
                         ),
                         builder.number(1),
                     ),
-                    _g(builder, "vec4"),
+                    _glsl_member(builder, "vec4"),
                 ),
             ),
         )
     )
-    for gv in ["gl_VertexID", "gl_Position", "gl_FragCoord"]:
+    for builtin_name in ["gl_VertexID", "gl_Position", "gl_FragCoord"]:
         out.append(
             builder.let(
-                gv,
+                builtin_name,
                 builder.call(
                     builder.field(builder.use("glsl"), "gl_fn"),
-                    builder.record(builder.entry("name", builder.string(gv))),
+                    builder.record(builder.entry("name", builder.string(builtin_name))),
                 ),
             )
         )
@@ -218,7 +244,7 @@ def shaders(builder, out):
             builder.call(
                 builder.field(builder.use("glsl"), "out_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("fs")),
+                    builder.entry("mod", builder.use("fragment_shader")),
                     builder.entry("name", builder.string("color")),
                     builder.entry("ty", builder.field(builder.use("glsl"), "vec4")),
                 ),
@@ -229,10 +255,10 @@ def shaders(builder, out):
         builder.call(
             builder.field(builder.use("glsl"), "export_fn"),
             builder.record(
-                builder.entry("mod", builder.use("vs")),
+                builder.entry("mod", builder.use("vertex_shader")),
                 builder.entry("name", builder.string("main")),
                 builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use("main_t")),
+                builder.entry("ty", builder.use("main_type")),
                 builder.entry("body", vertex_body),
             ),
         )
@@ -241,10 +267,10 @@ def shaders(builder, out):
         builder.call(
             builder.field(builder.use("glsl"), "export_fn"),
             builder.record(
-                builder.entry("mod", builder.use("fs")),
+                builder.entry("mod", builder.use("fragment_shader")),
                 builder.entry("name", builder.string("main")),
                 builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use("main_t")),
+                builder.entry("ty", builder.use("main_type")),
                 builder.entry("body", fragment_body),
             ),
         )
@@ -252,99 +278,99 @@ def shaders(builder, out):
 
 
 BODY_STYLE = "margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#808080"
-CANVAS_STYLE = "width:" + str(int(SIZE_CM)) + "cm;height:" + str(int(SIZE_CM)) + "cm"
+CANVAS_STYLE = "width:" + str(int(SIZE_CENTIMETERS)) + "cm;height:" + str(int(SIZE_CENTIMETERS)) + "cm"
 
 TEXTS = [
-    ("s_canvas", "canvas"),
-    ("s_style", "style"),
-    ("s_body_style", BODY_STYLE),
-    ("s_canvas_style", CANVAS_STYLE),
-    ("s_webgl2", "webgl2"),
-    ("s_block", BLOCK + "_block"),
+    ("text_canvas", "canvas"),
+    ("text_style", "style"),
+    ("text_body_style", BODY_STYLE),
+    ("text_canvas_style", CANVAS_STYLE),
+    ("text_webgl2", "webgl2"),
+    ("text_block", BLOCK + "_block"),
 ]
 
 HANDLES = [
-    ("prog_h", "WebGLProgram"),
-    ("buf_h", "WebGLBuffer"),
-    ("win_h", "Window"),
-    ("gl_h", "WebGL2RenderingContext"),
-    ("cb_h", "FrameRequestCallback"),
+    ("program_handle", "WebGLProgram"),
+    ("buffer_handle", "WebGLBuffer"),
+    ("window_handle", "Window"),
+    ("gl_handle", "WebGL2RenderingContext"),
+    ("callback_handle", "FrameRequestCallback"),
 ]
 
 # The state's fields: the window, the context and the frame callback's handle, by their handle types.
-STATE = [("win", "win_h"), ("gl", "gl_h"), ("cb", "cb_h")]
+STATE = [("window", "window_handle"), ("gl", "gl_handle"), ("callback", "callback_handle")]
 
 HOOKS = [
-    ("h_document", "get", "Window", "document"),
-    ("h_body", "get", "Document", "body"),
-    ("h_create", "op", "Document", "createElement"),
-    ("h_set_attr", "op", "Element", "setAttribute"),
-    ("h_append", "op", "Node", "appendChild"),
-    ("h_dpr", "get", "Window", "devicePixelRatio"),
-    ("h_client_width", "get", "Element", "clientWidth"),
-    ("h_width", "set", "HTMLCanvasElement", "width"),
-    ("h_height", "set", "HTMLCanvasElement", "height"),
-    ("h_get_context", "op", "HTMLCanvasElement", "getContext"),
+    ("hook_document", "get", "Window", "document"),
+    ("hook_body", "get", "Document", "body"),
+    ("hook_create", "op", "Document", "createElement"),
+    ("hook_set_attribute", "op", "Element", "setAttribute"),
+    ("hook_append", "op", "Node", "appendChild"),
+    ("hook_device_pixel_ratio", "get", "Window", "devicePixelRatio"),
+    ("hook_client_width", "get", "Element", "clientWidth"),
+    ("hook_width", "set", "HTMLCanvasElement", "width"),
+    ("hook_height", "set", "HTMLCanvasElement", "height"),
+    ("hook_get_context", "op", "HTMLCanvasElement", "getContext"),
     # the context `getContext` yields (any handle: a union) as the WebGL2 context it is, checked by the JS side
-    ("h_as_gl", "cast", "WebGL2RenderingContext", ""),
-    ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
-    ("h_raf", "op", "Window", "requestAnimationFrame"),
-    ("h_frame_cb", "callback", "FrameRequestCallback", ""),
-    ("h_create_shader", "op", "WebGL2RenderingContext", "createShader"),
-    ("h_shader_source", "op", "WebGL2RenderingContext", "shaderSource"),
-    ("h_compile_shader", "op", "WebGL2RenderingContext", "compileShader"),
-    ("h_create_program", "op", "WebGL2RenderingContext", "createProgram"),
-    ("h_attach", "op", "WebGL2RenderingContext", "attachShader"),
-    ("h_link", "op", "WebGL2RenderingContext", "linkProgram"),
-    ("h_use_program", "op", "WebGL2RenderingContext", "useProgram"),
-    ("h_create_buffer", "op", "WebGL2RenderingContext", "createBuffer"),
-    ("h_bind_buffer", "op", "WebGL2RenderingContext", "bindBuffer"),
-    ("h_bind_buffer_base", "op", "WebGL2RenderingContext", "bindBufferBase"),
-    ("h_block_index", "op", "WebGL2RenderingContext", "getUniformBlockIndex"),
-    ("h_block_binding", "op", "WebGL2RenderingContext", "uniformBlockBinding"),
-    ("h_viewport", "op", "WebGL2RenderingContext", "viewport"),
-    ("h_buffer_data", "op", "WebGL2RenderingContext", "bufferData#1"),
-    ("h_draw_arrays", "op", "WebGL2RenderingContext", "drawArrays"),
-    ("c_vertex", "const", "WebGL2RenderingContext", "VERTEX_SHADER"),
-    ("c_fragment", "const", "WebGL2RenderingContext", "FRAGMENT_SHADER"),
-    ("c_uniform_buffer", "const", "WebGL2RenderingContext", "UNIFORM_BUFFER"),
-    ("c_dynamic_draw", "const", "WebGL2RenderingContext", "DYNAMIC_DRAW"),
-    ("c_triangles", "const", "WebGL2RenderingContext", "TRIANGLES"),
+    ("hook_as_gl", "cast", "WebGL2RenderingContext", ""),
+    ("hook_as_canvas", "cast", "HTMLCanvasElement", ""),
+    ("hook_request_animation_frame", "op", "Window", "requestAnimationFrame"),
+    ("hook_frame_callback", "callback", "FrameRequestCallback", ""),
+    ("hook_create_shader", "op", "WebGL2RenderingContext", "createShader"),
+    ("hook_shader_source", "op", "WebGL2RenderingContext", "shaderSource"),
+    ("hook_compile_shader", "op", "WebGL2RenderingContext", "compileShader"),
+    ("hook_create_program", "op", "WebGL2RenderingContext", "createProgram"),
+    ("hook_attach", "op", "WebGL2RenderingContext", "attachShader"),
+    ("hook_link", "op", "WebGL2RenderingContext", "linkProgram"),
+    ("hook_use_program", "op", "WebGL2RenderingContext", "useProgram"),
+    ("hook_create_buffer", "op", "WebGL2RenderingContext", "createBuffer"),
+    ("hook_bind_buffer", "op", "WebGL2RenderingContext", "bindBuffer"),
+    ("hook_bind_buffer_base", "op", "WebGL2RenderingContext", "bindBufferBase"),
+    ("hook_block_index", "op", "WebGL2RenderingContext", "getUniformBlockIndex"),
+    ("hook_block_binding", "op", "WebGL2RenderingContext", "uniformBlockBinding"),
+    ("hook_viewport", "op", "WebGL2RenderingContext", "viewport"),
+    ("hook_buffer_data", "op", "WebGL2RenderingContext", "bufferData#1"),
+    ("hook_draw_arrays", "op", "WebGL2RenderingContext", "drawArrays"),
+    ("constant_vertex_shader", "const", "WebGL2RenderingContext", "VERTEX_SHADER"),
+    ("constant_fragment_shader", "const", "WebGL2RenderingContext", "FRAGMENT_SHADER"),
+    ("constant_uniform_buffer", "const", "WebGL2RenderingContext", "UNIFORM_BUFFER"),
+    ("constant_dynamic_draw", "const", "WebGL2RenderingContext", "DYNAMIC_DRAW"),
+    ("constant_triangles", "const", "WebGL2RenderingContext", "TRIANGLES"),
 ]
 
 
 def _byte_count(builder, text):
     return builder.sequence(
-        builder.let("__n", builder.record(builder.entry("v", builder.int_of(0)))),
+        builder.let("__count", builder.record(builder.entry("value", builder.int_of(0)))),
         builder.foreach(
             builder.call(builder.module_builder.eval_str_utf8(), text),
             "_",
-            builder.increment(builder.field(builder.use("__n"), "v")),
+            builder.increment(builder.field(builder.use("__count"), "value")),
         ),
-        builder.return_(builder.field(builder.use("__n"), "v")),
+        builder.return_(builder.field(builder.use("__count"), "value")),
     )
 
 
 def module(builder):
     top = []
-    k = Kit(builder)
-    k.bind(top)
-    v = builder.use
-    top.append(builder.let("m", builder.call(k.llvm("new"), builder.tuple())))
-    top.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
-    top.append(builder.let("record", builder.import_local("record", record_lib.FILE)))
+    kit = Kit(builder)
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("closure", builder.import_local("closure", closure_library.FILE)))
+    top.append(builder.let("record", builder.import_local("record", record_library.FILE)))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
     top.append(platform_let(builder))
     top.append(builder.let("uniforms", builder.import_local("uniforms", "webgl-uniforms.atz")))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    top.append(builder.let("start_fn_t", k.fn_t([], "t_void")))
+    top.append(builder.let("start_function_type", kit.fn_t([], "t_void")))
     top.append(
         builder.let(
-            "frame_cb_t",
+            "frame_callback_type",
             builder.field(
                 builder.call(
-                    builder.field(v("closure"), "callable"),
-                    builder.record(builder.entry("arg", v("t_f64")), builder.entry("ret", v("t_void"))),
+                    builder.field(use("closure"), "callable"),
+                    builder.record(builder.entry("arg", use("t_f64")), builder.entry("ret", use("t_void"))),
                 ),
                 "type",
             ),
@@ -353,21 +379,24 @@ def module(builder):
     # the options of the hooks' optional arguments: a text, any handle
     top.append(
         builder.let(
-            "opt_bytes", builder.call(builder.field(v("option"), "type"), builder.field(v("webidl"), "bytes_t"))
+            "option_bytes", builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_t"))
         )
     )
-    top.append(builder.let("any_h", builder.call(builder.field(v("webidl"), "handle_any"), builder.tuple())))
-    for name, iface in HANDLES:
-        top.append(builder.let(name, builder.call(builder.field(v("webidl"), "handle"), builder.string(iface))))
+    top.append(builder.let("any_handle", builder.call(builder.field(use("webidl"), "handle_any"), builder.tuple())))
+    for name, interface in HANDLES:
+        top.append(builder.let(name, builder.call(builder.field(use("webidl"), "handle"), builder.string(interface))))
     top.extend(shader_setup(builder))
-    for bind, fn, mod in [("u", "glsl_fn", "fs"), ("ub", "llvm_fn", "m")]:
+    for bind, function, module_ in [
+        ("shader_block", "glsl_block", "fragment_shader"),
+        ("memory_block", "llvm_block", "llvm_module"),
+    ]:
         top.append(
             builder.let(
                 bind,
                 builder.call(
-                    builder.field(v("uniforms"), fn),
+                    builder.field(use("uniforms"), function),
                     builder.record(
-                        builder.entry("mod", v(mod)),
+                        builder.entry("mod", use(module_)),
                         builder.entry("name", builder.string(BLOCK)),
                         builder.entry("fields", block_fields(builder)),
                     ),
@@ -375,68 +404,80 @@ def module(builder):
             )
         )
     shaders(builder, top)
-    for name, shader in [("v", "vs"), ("f", "fs")]:
+    for name, shader in [("vertex_", "vertex_shader"), ("fragment_", "fragment_shader")]:
         top.append(
-            builder.let(name + "text", builder.field(builder.call_method_no_argument(v(shader), "render"), "glsl"))
+            builder.let(name + "text", builder.field(builder.call_method_no_argument(use(shader), "render"), "glsl"))
         )
         top.append(
             builder.let(
-                name + "src",
+                name + "source",
                 builder.call(
-                    k.llvm("cstr_dep"),
+                    kit.llvm("cstr_dep"),
                     builder.record(
-                        builder.entry("name", builder.string(name + "src")), builder.entry("text", v(name + "text"))
+                        builder.entry("name", builder.string(name + "source")),
+                        builder.entry("text", use(name + "text")),
                     ),
                 ),
             )
         )
-        top.append(builder.let(name + "len", _byte_count(builder, v(name + "text"))))
+        top.append(builder.let(name + "length", _byte_count(builder, use(name + "text"))))
     for bind, text in TEXTS:
-        k.text(top, bind, text)
+        kit.text(top, bind, text)
     # The state: the window, the context and the frame callback's handle, owned; the global holds an option of it.
     top.append(
         builder.let(
-            "st_r",
+            "state_record",
             builder.call(
-                builder.field(v("record"), "type"),
+                builder.field(use("record"), "type"),
                 builder.record(
                     builder.entry(
-                        "fields", builder.record(*[builder.entry(f, builder.field(v(h), "type")) for f, h in STATE])
+                        "fields",
+                        builder.record(
+                            *[builder.entry(field, builder.field(use(handle), "type")) for field, handle in STATE]
+                        ),
                     )
                 ),
             ),
         )
     )
-    top.append(builder.let("st_new", builder.field(v("st_r"), "new")))
-    top.append(
-        builder.let("st_opt", builder.call(builder.field(v("option"), "type"), builder.field(v("st_r"), "type")))
-    )
+    top.append(builder.let("state_new", builder.field(use("state_record"), "new")))
     top.append(
         builder.let(
-            "cell_s",
-            builder.call(k.llvm("record"), builder.record(builder.entry("st", builder.field(v("st_opt"), "type")))),
+            "state_option",
+            builder.call(builder.field(use("option"), "type"), builder.field(use("state_record"), "type")),
         )
     )
     top.append(
-        builder.let("cell_raw", builder.field(builder.call(builder.field(v("record"), "over"), v("cell_s")), "raw"))
+        builder.let(
+            "cell_struct",
+            builder.call(
+                kit.llvm("record"), builder.record(builder.entry("state", builder.field(use("state_option"), "type")))
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "cell_raw", builder.field(builder.call(builder.field(use("record"), "over"), use("cell_struct")), "raw")
+        )
     )
     top.append(
         builder.let(
             "cell",
             builder.call(
-                k.llvm("alloc_dep"),
-                builder.record(builder.entry("name", builder.string("cell")), builder.entry("ty", v("cell_s"))),
+                kit.llvm("alloc_dep"),
+                builder.record(builder.entry("name", builder.string("cell")), builder.entry("ty", use("cell_struct"))),
             ),
         )
     )
-    for bind, kind, iface, member in HOOKS:
+    for bind, kind, interface, member in HOOKS:
         top.append(
             builder.let(
                 bind,
                 builder.call(
-                    builder.field(v("webidl"), kind),
+                    builder.field(use("webidl"), kind),
                     builder.record(
-                        builder.entry("iface", builder.string(iface)), builder.entry("member", builder.string(member))
+                        builder.entry("iface", builder.string(interface)),
+                        builder.entry("member", builder.string(member)),
                     ),
                 ),
             )
@@ -444,117 +485,148 @@ def module(builder):
 
     def text(name):
         """The text dependency `name` as a hook's text argument: (ptr(u8), its byte count)."""
-        return [k.cstr(name), builder.number(len(dict(TEXTS)[name].encode()))]
+        return [kit.cstr(name), builder.number(len(dict(TEXTS)[name].encode()))]
 
     def cell():
         """The global's place: the option of the state."""
-        return builder.field(builder.module_builder.as_(k.gptr("cell"), k.lo("cell_raw")), "st")
+        return builder.field(builder.module_builder.as_(kit.gptr("cell"), kit.lo("cell_raw")), "state")
 
-    def must(opt, name, *rest):
-        """`rest` with `name` bound to the payload of the option `opt` (a nullable result that is never null here;
+    def must(option, name, *rest):
+        """`rest` with `name` bound to the payload of the option `option` (a nullable result that is never null here;
         none traps)."""
         return builder.match_of(
-            opt,
+            option,
             name,
             None,
             builder.entry("some", builder.sequence(*rest)),
-            builder.entry("none", builder.call(k.lof("llvm", "trap"), builder.tuple())),
+            builder.entry("none", builder.call(kit.lof("llvm", "trap"), builder.tuple())),
         )
 
-    px = v("px")
-    ub = builder.lower(v("ub"))
+    pixels = use("pixels")
+    memory_block = builder.lower(use("memory_block"))
     start = builder.sequence(
-        builder.let("win", builder.call(k.lof("webidl", "global"), builder.tuple())),
-        builder.let("doc", k.call("h_document", v("win"))),
+        builder.let("window", builder.call(kit.lof("webidl", "global"), builder.tuple())),
+        builder.let("document", kit.call("hook_document", use("window"))),
         must(
-            k.call("h_body", v("doc")),
+            kit.call("hook_body", use("document")),
             "body",
-            k.call("h_set_attr", v("body"), *text("s_style"), *text("s_body_style")),
+            kit.call("hook_set_attribute", use("body"), *text("text_style"), *text("text_body_style")),
             # `createElement` yields an `Element`: the canvas's handle is its cast
-            builder.let("el", k.call("h_create", v("doc"), *text("s_canvas"), k.none("opt_bytes"))),
+            builder.let(
+                "element", kit.call("hook_create", use("document"), *text("text_canvas"), kit.none("option_bytes"))
+            ),
             must(
-                k.call("h_as_canvas", v("el")),
+                kit.call("hook_as_canvas", use("element")),
                 "canvas",
-                k.call("h_set_attr", v("canvas"), *text("s_style"), *text("s_canvas_style")),
-                k.call("h_append", v("body"), v("canvas")),
-                builder.let("dpr", k.call("h_dpr", v("win"))),
-                builder.let("cw", k.call("h_client_width", v("canvas"))),
-                builder.let("px", k.trunc(k.mul(k.to_f64(v("cw")), v("dpr")))),
-                k.call("h_width", v("canvas"), int_as(builder, px, k.lo("t_u32"))),
-                k.call("h_height", v("canvas"), int_as(builder, px, k.lo("t_u32"))),
+                kit.call("hook_set_attribute", use("canvas"), *text("text_style"), *text("text_canvas_style")),
+                kit.call("hook_append", use("body"), use("canvas")),
+                builder.let("device_pixel_ratio", kit.call("hook_device_pixel_ratio", use("window"))),
+                builder.let("client_width", kit.call("hook_client_width", use("canvas"))),
+                builder.let("pixels", kit.trunc(kit.mul(kit.to_f64(use("client_width")), use("device_pixel_ratio")))),
+                kit.call("hook_width", use("canvas"), int_as(builder, pixels, kit.lo("t_u32"))),
+                kit.call("hook_height", use("canvas"), int_as(builder, pixels, kit.lo("t_u32"))),
                 must(
-                    k.call("h_get_context", v("canvas"), *text("s_webgl2"), k.none("any_h")),
-                    "gl0",
+                    kit.call("hook_get_context", use("canvas"), *text("text_webgl2"), kit.none("any_handle")),
+                    "context",
                     must(
-                        k.call("h_as_gl", v("gl0")),
+                        kit.call("hook_as_gl", use("context")),
                         "gl",
                         must(
-                            k.call("h_create_shader", v("gl"), k.lo("c_vertex")),
-                            "vsh",
-                            k.call("h_shader_source", v("gl"), v("vsh"), k.cstr("vsrc"), builder.lower(v("vlen"))),
-                            k.call("h_compile_shader", v("gl"), v("vsh")),
+                            kit.call("hook_create_shader", use("gl"), kit.lo("constant_vertex_shader")),
+                            "vertex_shader_handle",
+                            kit.call(
+                                "hook_shader_source",
+                                use("gl"),
+                                use("vertex_shader_handle"),
+                                kit.cstr("vertex_source"),
+                                builder.lower(use("vertex_length")),
+                            ),
+                            kit.call("hook_compile_shader", use("gl"), use("vertex_shader_handle")),
                             must(
-                                k.call("h_create_shader", v("gl"), k.lo("c_fragment")),
-                                "fsh",
-                                k.call("h_shader_source", v("gl"), v("fsh"), k.cstr("fsrc"), builder.lower(v("flen"))),
-                                k.call("h_compile_shader", v("gl"), v("fsh")),
-                                builder.let("prog", k.call("h_create_program", v("gl"))),
-                                k.call("h_attach", v("gl"), v("prog"), v("vsh")),
-                                k.call("h_attach", v("gl"), v("prog"), v("fsh")),
-                                k.call("h_link", v("gl"), v("prog")),
-                                k.call("h_use_program", v("gl"), k.some("prog_h", v("prog"))),
-                                builder.let("buf", k.call("h_create_buffer", v("gl"))),
-                                k.call("h_bind_buffer", v("gl"), k.lo("c_uniform_buffer"), k.some("buf_h", v("buf"))),
-                                k.call(
-                                    "h_bind_buffer_base",
-                                    v("gl"),
-                                    k.lo("c_uniform_buffer"),
-                                    builder.number(0),
-                                    k.some("buf_h", v("buf")),
+                                kit.call("hook_create_shader", use("gl"), kit.lo("constant_fragment_shader")),
+                                "fragment_shader_handle",
+                                kit.call(
+                                    "hook_shader_source",
+                                    use("gl"),
+                                    use("fragment_shader_handle"),
+                                    kit.cstr("fragment_source"),
+                                    builder.lower(use("fragment_length")),
                                 ),
-                                builder.let("idx", k.call("h_block_index", v("gl"), v("prog"), *text("s_block"))),
-                                k.call("h_block_binding", v("gl"), v("prog"), v("idx"), builder.number(0)),
-                                k.call("h_viewport", v("gl"), builder.number(0), builder.number(0), px, px),
+                                kit.call("hook_compile_shader", use("gl"), use("fragment_shader_handle")),
+                                builder.let("program", kit.call("hook_create_program", use("gl"))),
+                                kit.call("hook_attach", use("gl"), use("program"), use("vertex_shader_handle")),
+                                kit.call("hook_attach", use("gl"), use("program"), use("fragment_shader_handle")),
+                                kit.call("hook_link", use("gl"), use("program")),
+                                kit.call("hook_use_program", use("gl"), kit.some("program_handle", use("program"))),
+                                builder.let("buffer", kit.call("hook_create_buffer", use("gl"))),
+                                kit.call(
+                                    "hook_bind_buffer",
+                                    use("gl"),
+                                    kit.lo("constant_uniform_buffer"),
+                                    kit.some("buffer_handle", use("buffer")),
+                                ),
+                                kit.call(
+                                    "hook_bind_buffer_base",
+                                    use("gl"),
+                                    kit.lo("constant_uniform_buffer"),
+                                    builder.number(0),
+                                    kit.some("buffer_handle", use("buffer")),
+                                ),
+                                builder.let(
+                                    "block_index",
+                                    kit.call("hook_block_index", use("gl"), use("program"), *text("text_block")),
+                                ),
+                                kit.call(
+                                    "hook_block_binding",
+                                    use("gl"),
+                                    use("program"),
+                                    use("block_index"),
+                                    builder.number(0),
+                                ),
+                                kit.call(
+                                    "hook_viewport", use("gl"), builder.number(0), builder.number(0), pixels, pixels
+                                ),
                                 builder.module_builder.set(
-                                    builder.field(ub, "resolution"),
+                                    builder.field(memory_block, "resolution"),
                                     builder.tuple(
-                                        builder.call(builder.field(px, "to_float"), k.lo("t_f32")),
-                                        builder.call(builder.field(px, "to_float"), k.lo("t_f32")),
+                                        builder.call(builder.field(pixels, "to_float"), kit.lo("t_f32")),
+                                        builder.call(builder.field(pixels, "to_float"), kit.lo("t_f32")),
                                     ),
                                 ),
                                 # The frame closure moves into the callback's handle; the handle, the window and the
                                 # context outlive `_start`: they move into the state the global holds.
-                                builder.let("frame", builder.call(k.lo("frame_make"), builder.record())),
+                                builder.let("frame", builder.call(kit.lo("frame_make"), builder.record())),
                                 builder.let(
-                                    "cb",
-                                    k.call(
-                                        "h_frame_cb",
+                                    "callback",
+                                    kit.call(
+                                        "hook_frame_callback",
                                         builder.call(
-                                            k.lof("closure", "callback_of"),
-                                            builder.call(builder.field(v("frame"), "move"), builder.tuple()),
+                                            kit.lof("closure", "callback_of"),
+                                            builder.call(builder.field(use("frame"), "move"), builder.tuple()),
                                         ),
                                     ),
                                 ),
-                                k.call("h_raf", v("win"), v("cb")),
+                                kit.call("hook_request_animation_frame", use("window"), use("callback")),
                                 builder.let(
-                                    "st",
+                                    "state",
                                     builder.call(
-                                        k.lo("st_new"),
+                                        kit.lo("state_new"),
                                         builder.record(
                                             *[
                                                 builder.entry(
-                                                    f, builder.call(builder.field(v(f), "move"), builder.tuple())
+                                                    field,
+                                                    builder.call(builder.field(use(field), "move"), builder.tuple()),
                                                 )
-                                                for f, _ in STATE
+                                                for field, _ in STATE
                                             ]
                                         ),
                                     ),
                                 ),
-                                k.set(
+                                kit.set(
                                     cell(),
                                     builder.call(
-                                        k.lof("st_opt", "some"),
-                                        builder.call(builder.field(v("st"), "move"), builder.tuple()),
+                                        kit.lof("state_option", "some"),
+                                        builder.call(builder.field(use("state"), "move"), builder.tuple()),
                                     ),
                                 ),
                             ),
@@ -566,38 +638,45 @@ def module(builder):
     )
     frame = builder.sequence(
         builder.module_builder.set(
-            builder.field(ub, "time"),
-            builder.call(builder.field(k.mul(v("arg"), builder.number(0.001)), "to_float"), k.lo("t_f32")),
+            builder.field(memory_block, "time"),
+            builder.call(builder.field(kit.mul(use("arg"), builder.number(0.001)), "to_float"), kit.lo("t_f32")),
         ),
         # the state, borrowed from the global (set before the first frame runs)
         builder.match_of(
             cell(),
-            "st",
+            "state",
             None,
             builder.entry(
                 "some",
                 builder.sequence(
-                    k.call(
-                        "h_buffer_data",
-                        builder.field(v("st"), "gl"),
-                        k.lo("c_uniform_buffer"),
-                        k.some(
-                            "opt_bytes",
-                            builder.tuple(k.cast(builder.field(ub, "ptr"), "t_pu8"), builder.field(ub, "size")),
+                    kit.call(
+                        "hook_buffer_data",
+                        builder.field(use("state"), "gl"),
+                        kit.lo("constant_uniform_buffer"),
+                        kit.some(
+                            "option_bytes",
+                            builder.tuple(
+                                kit.cast(builder.field(memory_block, "pointer"), "t_pu8"),
+                                builder.field(memory_block, "size"),
+                            ),
                         ),
-                        k.lo("c_dynamic_draw"),
+                        kit.lo("constant_dynamic_draw"),
                     ),
-                    k.call(
-                        "h_draw_arrays",
-                        builder.field(v("st"), "gl"),
-                        k.lo("c_triangles"),
+                    kit.call(
+                        "hook_draw_arrays",
+                        builder.field(use("state"), "gl"),
+                        kit.lo("constant_triangles"),
                         builder.number(0),
                         builder.number(3),
                     ),
-                    k.call("h_raf", builder.field(v("st"), "win"), builder.field(v("st"), "cb")),
+                    kit.call(
+                        "hook_request_animation_frame",
+                        builder.field(use("state"), "window"),
+                        builder.field(use("state"), "callback"),
+                    ),
                 ),
             ),
-            builder.entry("none", builder.call(k.lof("llvm", "trap"), builder.tuple())),
+            builder.entry("none", builder.call(kit.lof("llvm", "trap"), builder.tuple())),
         ),
     )
     # the frame: a closure without captures (the window and callback handles are in the global's state)
@@ -606,9 +685,9 @@ def module(builder):
             "frame_make",
             builder.field(
                 builder.call(
-                    builder.field(v("closure"), "new"),
+                    builder.field(use("closure"), "new"),
                     builder.record(
-                        builder.entry("callable", v("frame_cb_t")),
+                        builder.entry("callable", use("frame_callback_type")),
                         builder.entry("capture", builder.record()),
                         builder.entry("body", builder.stage(frame)),
                     ),
@@ -621,12 +700,12 @@ def module(builder):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                builder.entry("mod", v("m")),
+                builder.entry("mod", use("llvm_module")),
                 builder.entry("params", builder.tuple()),
-                builder.entry("ty", v("start_fn_t")),
+                builder.entry("ty", use("start_function_type")),
                 builder.entry("body", builder.stage(start)),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("m")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

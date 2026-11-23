@@ -16,7 +16,7 @@ from . import crt_browser_heapcheck, platform_browser
 # The app's IR compiled by `opt` and `llc` (platform_browser.LINK's `{app}`).
 APP_HEAPCHECK = (
     "opt " + " ".join(heapcheck.OPT_ARGS) + " app.ll -o app.bc\n"
-    f"llc -O2 -filetype=obj -target-abi={platform_browser.MV_ABI} app.bc -o app.o"
+    f"llc -O2 -filetype=obj -target-abi={platform_browser.MULTIVALUE_ABI} app.bc -o app.o"
 )
 
 

@@ -6,7 +6,7 @@ unbounded BigInts), their conversions, bool and string operators, a typed functi
 from .. import target_mb as tm
 
 
-def _bytes_t(builder):
+def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
@@ -18,39 +18,39 @@ def _js(builder, name):
     return builder.lower(builder.field(builder.use("js"), name))
 
 
-def _n(builder, kind, v):
-    """The constant `v` as a js `kind` number."""
-    return builder.module_builder.as_(builder.number(v), _js(builder, kind))
+def _number(builder, kind, value):
+    """The constant `value` as a js `kind` number."""
+    return builder.module_builder.as_(builder.number(value), _js(builder, kind))
 
 
-def _s(builder, text):
+def _js_string(builder, text):
     return builder.module_builder.as_(builder.string(text), _js(builder, "string"))
 
 
-def _str(builder, kind, v):
-    """`String(v)` for a `kind` value (`String` is declared once per parameter type)."""
-    return builder.call(builder.lower(builder.use("str_" + kind)), v)
+def _to_string(builder, kind, value):
+    """`String(value)` for a `kind` value (`String` is declared once per parameter type)."""
+    return builder.call(builder.lower(builder.use("to_string_" + kind)), value)
 
 
 def _log(builder, label, text):
     return builder.call(
-        builder.lower(builder.use("log")), builder.module_builder.operator_add(_s(builder, label + " "), text)
+        builder.lower(builder.use("log")), builder.module_builder.operator_add(_js_string(builder, label + " "), text)
     )
 
 
-def _fn(builder, params, ret):
+def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret)),
+        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
     )
 
 
 def module(builder):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
+    top.append(builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
 
-    def jt(name):
+    def js_field(name):
         return builder.field(builder.use("js"), name)
 
     top.append(
@@ -60,7 +60,7 @@ def module(builder):
                 builder.field(builder.use("js"), "global_fn"),
                 builder.record(
                     builder.entry("name", builder.string("console.log")),
-                    builder.entry("ty", _fn(builder, [jt("string")], jt("void"))),
+                    builder.entry("ty", _function_type(builder, [js_field("string")], js_field("void"))),
                 ),
             ),
         )
@@ -68,47 +68,49 @@ def module(builder):
     for kind in ["number", "bigint", "bool"]:
         top.append(
             builder.let(
-                "str_" + kind,
+                "to_string_" + kind,
                 builder.call(
                     builder.field(builder.use("js"), "global_fn"),
                     builder.record(
                         builder.entry("name", builder.string("String")),
-                        builder.entry("ty", _fn(builder, [jt(kind)], jt("string"))),
+                        builder.entry("ty", _function_type(builder, [js_field(kind)], js_field("string"))),
                     ),
                 ),
             )
         )
-    # `clamp(a, lo, hi)`: a typed function with two early returns.
+    # `clamp(value, low, high)`: a typed function with two early returns.
     top.append(
         builder.let(
             "clamp",
             builder.call(
                 builder.field(builder.use("js"), "func_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("m")),
+                    builder.entry("mod", builder.use("js_module")),
                     builder.entry("name", builder.string("clamp")),
                     builder.entry(
-                        "params", builder.tuple(builder.string("a"), builder.string("lo"), builder.string("hi"))
+                        "params", builder.tuple(builder.string("value"), builder.string("low"), builder.string("high"))
                     ),
                     builder.entry(
                         "ty",
-                        _fn(builder, [jt("number"), jt("number"), jt("number")], jt("number")),
+                        _function_type(
+                            builder, [js_field("number"), js_field("number"), js_field("number")], js_field("number")
+                        ),
                     ),
                     builder.entry(
                         "body",
                         builder.stage(
                             builder.module_builder.labeled(
-                                "f",
+                                "clamp_body",
                                 builder.sequence(
                                     builder.if_only(
-                                        builder.module_builder.operator_lt(builder.use("a"), builder.use("lo")),
-                                        builder.module_builder.return_to("f", builder.use("lo")),
+                                        builder.module_builder.operator_lt(builder.use("value"), builder.use("low")),
+                                        builder.module_builder.return_to("clamp_body", builder.use("low")),
                                     ),
                                     builder.if_only(
-                                        builder.module_builder.operator_gt(builder.use("a"), builder.use("hi")),
-                                        builder.module_builder.return_to("f", builder.use("hi")),
+                                        builder.module_builder.operator_gt(builder.use("value"), builder.use("high")),
+                                        builder.module_builder.return_to("clamp_body", builder.use("high")),
                                     ),
-                                    builder.module_builder.return_to("f", builder.use("a")),
+                                    builder.module_builder.return_to("clamp_body", builder.use("value")),
                                 ),
                             )
                         ),
@@ -118,58 +120,91 @@ def module(builder):
         )
     )
     add = builder.module_builder.operator_add
-    mb = builder.module_builder
+    module_builder = builder.module_builder
     staged = builder.sequence(
-        builder.let("n7", _n(builder, "number", 7)),
-        _log(builder, "number div", _str(builder, "number", mb.operator_div(builder.use("n7"), builder.number(2)))),
+        builder.let("seven", _number(builder, "number", 7)),
+        _log(
+            builder,
+            "number div",
+            _to_string(builder, "number", module_builder.operator_div(builder.use("seven"), builder.number(2))),
+        ),
         _log(
             builder,
             "number mod",
-            _str(builder, "number", mb.operator_mod(mb.operator_neg(builder.use("n7")), builder.number(2))),
+            _to_string(
+                builder,
+                "number",
+                module_builder.operator_mod(module_builder.operator_neg(builder.use("seven")), builder.number(2)),
+            ),
         ),
-        _log(builder, "number big", _str(builder, "number", add(_n(builder, "number", 2147483647), builder.number(1)))),
+        _log(
+            builder,
+            "number big",
+            _to_string(builder, "number", add(_number(builder, "number", 2147483647), builder.number(1))),
+        ),
         _log(
             builder,
             "number ushr",
-            _str(builder, "number", mb.operator_ushr(_n(builder, "number", -1), builder.number(28))),
+            _to_string(
+                builder, "number", module_builder.operator_ushr(_number(builder, "number", -1), builder.number(28))
+            ),
         ),
         _log(
             builder,
             "number shl",
-            _str(builder, "number", mb.operator_shl(_n(builder, "number", 1), builder.number(31))),
+            _to_string(
+                builder, "number", module_builder.operator_shl(_number(builder, "number", 1), builder.number(31))
+            ),
         ),
-        _log(builder, "number and", _str(builder, "number", mb.operator_and(builder.use("n7"), builder.number(3)))),
-        builder.let("b32", _n(builder, "bigint", 4294967296)),
-        _log(builder, "bigint mul", _str(builder, "bigint", mb.operator_mul(builder.use("b32"), builder.use("b32")))),
+        _log(
+            builder,
+            "number and",
+            _to_string(builder, "number", module_builder.operator_and(builder.use("seven"), builder.number(3))),
+        ),
+        builder.let("two_to_the_32", _number(builder, "bigint", 4294967296)),
+        _log(
+            builder,
+            "bigint mul",
+            _to_string(
+                builder,
+                "bigint",
+                module_builder.operator_mul(builder.use("two_to_the_32"), builder.use("two_to_the_32")),
+            ),
+        ),
         _log(
             builder,
             "bigint div",
-            _str(builder, "bigint", mb.operator_div(_n(builder, "bigint", 7), builder.number(2))),
+            _to_string(
+                builder, "bigint", module_builder.operator_div(_number(builder, "bigint", 7), builder.number(2))
+            ),
         ),
         _log(
             builder,
             "bigint mod",
-            _str(builder, "bigint", mb.operator_mod(_n(builder, "bigint", -7), builder.number(2))),
+            _to_string(
+                builder, "bigint", module_builder.operator_mod(_number(builder, "bigint", -7), builder.number(2))
+            ),
         ),
         _log(
             builder,
             "trunc",
-            _str(
+            _to_string(
                 builder,
                 "bigint",
-                mb.operator_mul(
-                    builder.call(builder.field(builder.use("n7"), "trunc"), _js(builder, "bigint")), builder.number(3)
+                module_builder.operator_mul(
+                    builder.call(builder.field(builder.use("seven"), "trunc"), _js(builder, "bigint")),
+                    builder.number(3),
                 ),
             ),
         ),
         _log(
             builder,
             "to_float",
-            _str(
+            _to_string(
                 builder,
                 "number",
-                mb.operator_div(
-                    builder.call(builder.field(_n(builder, "bigint", 5), "to_float"), _js(builder, "number")),
+                module_builder.operator_div(
+                    builder.call(builder.field(_number(builder, "bigint", 5), "to_float"), _js(builder, "number")),
                     builder.number(2),
                 ),
             ),
@@ -177,21 +212,27 @@ def module(builder):
         _log(
             builder,
             "bool",
-            _str(
+            _to_string(
                 builder,
                 "bool",
-                mb.operator_and(
-                    mb.operator_lt(_n(builder, "number", 1), builder.number(2)),
-                    builder.not_(mb.operator_eq(_n(builder, "number", 3), builder.number(4))),
+                module_builder.operator_and(
+                    module_builder.operator_lt(_number(builder, "number", 1), builder.number(2)),
+                    builder.not_(module_builder.operator_eq(_number(builder, "number", 3), builder.number(4))),
                 ),
             ),
         ),
-        _log(builder, "string lt", _str(builder, "bool", mb.operator_lt(_s(builder, "ab"), _s(builder, "b")))),
-        _log(builder, "string add", add(_s(builder, "a"), _s(builder, "b"))),
+        _log(
+            builder,
+            "string lt",
+            _to_string(
+                builder, "bool", module_builder.operator_lt(_js_string(builder, "ab"), _js_string(builder, "b"))
+            ),
+        ),
+        _log(builder, "string add", add(_js_string(builder, "a"), _js_string(builder, "b"))),
         _log(
             builder,
             "clamp",
-            _str(
+            _to_string(
                 builder,
                 "number",
                 builder.call(
@@ -201,21 +242,24 @@ def module(builder):
             ),
         ),
         builder.let(
-            "lo",
-            mb.if_of(
-                [(mb.operator_lt(builder.use("n7"), builder.number(3)), builder.use("n7"))], _n(builder, "number", 3)
+            "if_result",
+            module_builder.if_of(
+                [(module_builder.operator_lt(builder.use("seven"), builder.number(3)), builder.use("seven"))],
+                _number(builder, "number", 3),
             ),
         ),
-        _log(builder, "if", _str(builder, "number", builder.use("lo"))),
+        _log(builder, "if", _to_string(builder, "number", builder.use("if_result"))),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(staged))))
+    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
     top.append(
         builder.let(
             "out",
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )
@@ -226,7 +270,7 @@ def module(builder):
                 builder.module_builder.builtin("dir"),
                 builder.map_new(
                     builder.module_builder.types_string(),
-                    _bytes_t(builder),
+                    _bytes_type(builder),
                     builder.entry(
                         "main.js",
                         _utf8(

@@ -11,32 +11,34 @@ BYTES = [1, 2, 250]
 INTS = [-5, 70000, 2147483647, -2147483648]
 
 
-def _jsf(builder, name):
+def _js_field(builder, name):
     return builder.field(builder.use("js"), name)
 
 
-def _def(builder, kind, *fields):
-    return builder.call(_jsf(builder, kind), builder.record(*fields))
+def _js_define(builder, kind, *fields):
+    return builder.call(_js_field(builder, kind), builder.record(*fields))
 
 
-def _fn(builder, params, ret):
-    return _def(builder, "fn", builder.entry("params", builder.tuple(*params)), builder.entry("ret", ret))
+def _function_type(builder, parameters, return_type):
+    return _js_define(
+        builder, "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)
+    )
 
 
-def _dep(builder, top, bind, params, ty_, code):
+def _function_dependency(builder, top, bind, parameters, type_, code):
     """The function dependency `bind` (declared, then given the staged body `code`)."""
-    declared = _def(
+    declared = _js_define(
         builder,
         "func_declare",
         builder.entry("name", builder.string(bind)),
-        builder.entry("params", builder.tuple(*[builder.string(n) for n in params])),
-        builder.entry("ty", ty_),
+        builder.entry("params", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+        builder.entry("ty", type_),
     )
     top.append(builder.let(bind, declared))
     top.append(
         builder.let(
             bind,
-            _def(
+            _js_define(
                 builder,
                 "func_impl",
                 builder.entry("dep", builder.use(bind)),
@@ -46,102 +48,117 @@ def _dep(builder, top, bind, params, ty_, code):
     )
 
 
-def _data(builder, top, bind, array, values):
-    ints = builder.list_new(builder.module_builder.types_int(), *[builder.int_of(v) for v in values])
-    dep = _def(
+def _data_dependency(builder, top, bind, array, values):
+    element_list = builder.list_new(builder.module_builder.types_int(), *[builder.int_of(value) for value in values])
+    dependency = _js_define(
         builder,
         "data_dep",
         builder.entry("name", builder.string(bind)),
-        builder.entry("ty", builder.field(_jsf(builder, array), "type")),
-        builder.entry("values", ints),
+        builder.entry("ty", builder.field(_js_field(builder, array), "type")),
+        builder.entry("values", element_list),
     )
-    top.append(builder.let(bind, dep))
+    top.append(builder.let(bind, dependency))
 
 
 def module(builder, part):
     top = [builder.let("js", builder.import_local("js", "js-es2020.atz"))]
-    number = lambda: _jsf(builder, "number")  # noqa: E731
-    lnum = lambda: builder.lower(_jsf(builder, "number"))  # noqa: E731
+    number = lambda: _js_field(builder, "number")  # noqa: E731
+    lowered_number = lambda: builder.lower(_js_field(builder, "number"))  # noqa: E731
     if part == "lib":
-        _data(builder, top, "bytes", "uint8array", BYTES)
-        _data(builder, top, "ints", "int32array", INTS)
-        _dep(
+        _data_dependency(builder, top, "bytes", "uint8array", BYTES)
+        _data_dependency(builder, top, "ints", "int32array", INTS)
+        _function_dependency(
             builder,
             top,
             "byte_at",
-            ["i"],
-            _fn(builder, [number()], number()),
+            ["index"],
+            _function_type(builder, [number()], number()),
             builder.sequence(
-                builder.return_(builder.call_method(builder.lower(builder.use("bytes")), "at", builder.use("i")))
+                builder.return_(builder.call_method(builder.lower(builder.use("bytes")), "at", builder.use("index")))
             ),
         )
-        _dep(
+        _function_dependency(
             builder,
             top,
-            "bytes_len",
+            "bytes_length",
             [],
-            _fn(builder, [], number()),
+            _function_type(builder, [], number()),
             builder.sequence(builder.return_(builder.field(builder.lower(builder.use("bytes")), "length"))),
         )
-        _dep(
+        _function_dependency(
             builder,
             top,
             "int_at",
-            ["i"],
-            _fn(builder, [number()], number()),
+            ["index"],
+            _function_type(builder, [number()], number()),
             builder.sequence(
-                builder.return_(builder.call_method(builder.lower(builder.use("ints")), "at", builder.use("i")))
+                builder.return_(builder.call_method(builder.lower(builder.use("ints")), "at", builder.use("index")))
             ),
         )
-        exports = [builder.entry(n, builder.use(n)) for n in ["ints", "byte_at", "bytes_len", "int_at"]]
+        exports = [builder.entry(name, builder.use(name)) for name in ["ints", "byte_at", "bytes_length", "int_at"]]
         top.append(builder.return_(builder.record(*exports)))
         return top
-    top.append(builder.let("lib", builder.import_local("lib", "js-const-test.atz")))
-    top.append(builder.let("m", builder.call(_jsf(builder, "new"), builder.tuple())))
-    string = _jsf(builder, "string")
-    for name, js_name, ty_ in [
-        ("log", "console.log", _fn(builder, [string], _jsf(builder, "void"))),
-        ("str", "String", _fn(builder, [number()], _jsf(builder, "string"))),
+    top.append(builder.let("library", builder.import_local("library", "js-const-test.atz")))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
+    string = _js_field(builder, "string")
+    for name, js_name, type_ in [
+        ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
+        ("to_string", "String", _function_type(builder, [number()], _js_field(builder, "string"))),
     ]:
         top.append(
             builder.let(
                 name,
-                _def(builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", ty_)),
+                _js_define(
+                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)
+                ),
             )
         )
 
-    def lib(name):
-        return builder.lower(builder.field(builder.use("lib"), name))
+    def library_field(name):
+        return builder.lower(builder.field(builder.use("library"), name))
 
-    def log(label, n):
+    def log(label, value):
         text = builder.module_builder.operator_add(
-            builder.module_builder.as_(builder.string(label + " "), builder.lower(_jsf(builder, "string"))),
-            builder.call(builder.lower(builder.use("str")), n),
+            builder.module_builder.as_(builder.string(label + " "), builder.lower(_js_field(builder, "string"))),
+            builder.call(builder.lower(builder.use("to_string")), value),
         )
         return builder.call(builder.lower(builder.use("log")), text)
 
     staged = builder.sequence(
         *[
-            log("byte %d" % i, builder.call(lib("byte_at"), builder.module_builder.as_(builder.number(i), lnum())))
+            log(
+                "byte %d" % i,
+                builder.call(library_field("byte_at"), builder.module_builder.as_(builder.number(i), lowered_number())),
+            )
             for i in range(len(BYTES))
         ],
-        log("bytes len", builder.call(lib("bytes_len"), builder.tuple())),
+        log("bytes len", builder.call(library_field("bytes_length"), builder.tuple())),
         *[
-            log("int %d" % i, builder.call(lib("int_at"), builder.module_builder.as_(builder.number(i), lnum())))
+            log(
+                "int %d" % i,
+                builder.call(library_field("int_at"), builder.module_builder.as_(builder.number(i), lowered_number())),
+            )
             for i in range(len(INTS))
         ],
         # the app's own body reads the library's array: the module's one constant
-        log("ints len", builder.field(lib("ints"), "length")),
-        log("ints[1]", builder.call_method(lib("ints"), "at", builder.module_builder.as_(builder.number(1), lnum()))),
+        log("ints len", builder.field(library_field("ints"), "length")),
+        log(
+            "ints[1]",
+            builder.call_method(
+                library_field("ints"), "at", builder.module_builder.as_(builder.number(1), lowered_number())
+            ),
+        ),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(staged))))
+    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
     top.append(
         builder.let(
             "out",
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )

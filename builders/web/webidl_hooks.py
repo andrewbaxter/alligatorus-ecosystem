@@ -30,8 +30,8 @@ as the triple of its call function's pointer, its object pointer and its destroy
 must be the callback's signature behind the object pointer (its optional or nullable arguments options likewise), and
 yields the owned handle of the callback's name, which owns the closure: the JS side holds the destroy with the handle's
 slot and calls it when the handle is released (webidl-js.atz). A listener for one event type (`callback` with the
-type as `member`, "" for any event) takes a callback over the event's static interface (webidl.atz `h_event_iface`):
-a handler of another interface does not convert.
+type as `member`, "" for any event) takes a callback over the event's static interface (webidl.atz
+`host_event_interface`): a handler of another interface does not convert.
 """
 
 from .. import target_mb as tm
@@ -117,15 +117,15 @@ from ..target_mb import (
     xx,
     xx_type,
 )
-from .webidl import CALLBACK_BOUNDARY, MKINDS, TKINDS, kind_eq, kind_name
+from .webidl import CALLBACK_BOUNDARY, HOOK_KINDS_ALL, TYPE_KINDS, kind_equal, kind_name
 
 
-def _callback_triple(builder, callt):
+def _callback_triple(builder, call_type):
     """The types of a callback hook's boundary parameters (`CALLBACK_BOUNDARY`, all i32 at the boundary): the
-    pointer to the call function of type `callt` (`ptr(callt)`: a function pointer, a table index on wasm32), the
-    object pointer, then the pointer to the object's destroy (`ptr(fn([ptr(void)], void))`)."""
+    pointer to the call function of type `call_type` (`ptr(call_type)`: a function pointer, a table index on wasm32),
+    the object pointer, then the pointer to the object's destroy (`ptr(fn([ptr(void)], void))`)."""
     typed = [
-        builder.call(builder.lower(builder.field(builder.use("target"), "h_ptr")), callt),
+        builder.call(builder.lower(builder.field(builder.use("target"), "h_ptr")), call_type),
         builder.lower_use("t_pv"),
         builder.call(
             builder.lower(builder.field(builder.use("target"), "h_ptr")),
@@ -161,14 +161,14 @@ def _target_of(builder):
     return lambda name: builder.field(builder.use("target"), name)
 
 
-# The hook kinds webidl-llvm.atz offers as const functions (`webidl.op`, ...): webidl.atz's `mkind` variants but
+# The hook kinds webidl-llvm.atz offers as const functions (`webidl.op`, ...): webidl.atz's `hook_kind` variants but
 # `global` (the global object is `webidl.global`'s own import, by name).
-HOOK_KINDS = [k for k in MKINDS if k != "global"]
+HOOK_KINDS = [k for k in HOOK_KINDS_ALL if k != "global"]
 
 # The wasm type of a scalar or handle parameter by its abi kind (a string or buffer is its pointer and length, or
 # the bytes record when it may be absent: the caller's choice), and of a result (a string or handle result is the
-# new handle's i32; a buffer result is refused by `sig`).
-WPARAM_TYPES = [
+# new handle's i32; a buffer result is refused by `signature`).
+WASM_PARAMETER_TYPES = [
     ("handle", "t_i32"),
     ("bool", "t_i1"),
     ("i8", "t_i8"),
@@ -182,7 +182,7 @@ WPARAM_TYPES = [
     ("f32", "t_f32"),
     ("f64", "t_f64"),
 ]
-WRET_TYPES = [("void", "t_void"), ("str", "t_i32")] + WPARAM_TYPES
+WASM_RESULT_TYPES = [("void", "t_void"), ("str", "t_i32")] + WASM_PARAMETER_TYPES
 
 
 def _kind_is(builder, *kinds):
@@ -194,54 +194,61 @@ def _kind_type(builder, kind, pairs, what):
     (the callers decide strings, buffers and void before)."""
     return builder.match_of(
         kind,
-        "__k",
+        "__kind",
         builder.module_builder.panic(builder.string("webidl: no " + what + " type for the kind")),
-        *[entry(k, builder.module_builder.as_(builder.lower_use(t), eval_type(builder))) for k, t in pairs],
+        *[
+            entry(variant, builder.module_builder.as_(builder.lower_use(type_name), eval_type(builder)))
+            for variant, type_name in pairs
+        ],
     )
 
 
-def _webidl(builder, fn):
-    return builder.lower(builder.field(builder.use("webidl"), fn))
+def _webidl(builder, member):
+    return builder.lower(builder.field(builder.use("webidl"), member))
 
 
-def _opt_str(builder):
+def _string_option_type(builder):
     return builder.call(builder.module_builder.types_option(), string_type(builder))
 
 
-def _opt_types(builder, elem, fail):
-    """In a hook's host code: option-llvm.atz's types record over the element type `elem` (option.types); its errors
+def _option_types(builder, element, fail):
+    """In a hook's host code: option-llvm.atz's types record over the element type `element` (option.types); its errors
     leave by `fail`."""
     return tm.unwrap_or(
         builder,
         builder.call(
             builder.lower(builder.field(builder.use("option"), "types")),
-            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("elem", elem)),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("elem", element)),
         ),
         fail,
     )
 
 
-def _opt_param(builder, out, ap, base, fail):
-    """Host statements pushing to `out` the parameter type of the argument `ap`: `base` (the argument's own type),
-    in an option when the argument is nullable, in another when it is optional (the import takes the pairs, the
-    optional's tag first); the options' errors leave by `fail`."""
+def _option_parameter(builder, out, signature_argument, base, fail):
+    """Host statements pushing to `out` the parameter type of the argument `signature_argument`: `base` (the argument's
+    own type), in an option when the argument is nullable, in another when it is optional (the import takes the pairs,
+    the optional's tag first); the options' errors leave by `fail`."""
     return builder.sequence(
-        builder.let("vt", builder.record(entry("v", base))),
+        builder.let("parameter_cell", builder.record(entry("value", base))),
         builder.if_only(
-            builder.call_method(ap, "nullable", builder.tuple()),
+            builder.call_method(signature_argument, "nullable", builder.tuple()),
             builder.module_builder.set(
-                builder.field(builder.use("vt"), "v"),
-                builder.field(_opt_types(builder, builder.field(builder.use("vt"), "v"), fail), "type"),
+                builder.field(builder.use("parameter_cell"), "value"),
+                builder.field(
+                    _option_types(builder, builder.field(builder.use("parameter_cell"), "value"), fail), "type"
+                ),
             ),
         ),
         builder.if_only(
-            builder.call_method(ap, "optional", builder.tuple()),
+            builder.call_method(signature_argument, "optional", builder.tuple()),
             builder.module_builder.set(
-                builder.field(builder.use("vt"), "v"),
-                builder.field(_opt_types(builder, builder.field(builder.use("vt"), "v"), fail), "type"),
+                builder.field(builder.use("parameter_cell"), "value"),
+                builder.field(
+                    _option_types(builder, builder.field(builder.use("parameter_cell"), "value"), fail), "type"
+                ),
             ),
         ),
-        push(builder, out, builder.field(builder.use("vt"), "v")),
+        push(builder, out, builder.field(builder.use("parameter_cell"), "value")),
     )
 
 
@@ -252,20 +259,23 @@ def _raw_of(builder, name):
     return builder.module_builder.as_(
         construct(
             builder,
-            "wi_raw",
+            "handle_raw",
             entry("name", name),
             entry("under", builder.lower(builder.use("t_i32"))),
             entry(
                 "ancestors",
                 builder.match_of(
                     name,
-                    "n",
+                    "interface_name",
                     None,
                     entry(
                         "some",
                         builder.call(
                             _webidl(builder, "ancestors"),
-                            builder.record(entry("table", _webidl(builder, "spec")), entry("iface", builder.use("n"))),
+                            builder.record(
+                                entry("table", _webidl(builder, "spec")),
+                                entry("interface", builder.use("interface_name")),
+                            ),
                         ),
                     ),
                     entry("none", builder.list_new(string_type(builder))),
@@ -288,84 +298,88 @@ def _handle_types(builder, name):
             entry("under", _raw_of(builder, name)),
             entry(
                 "destroy",
-                builder.stage(builder.call(lower_times(builder, builder.use("release_dep"), 2), builder.use("self"))),
+                builder.stage(
+                    builder.call(lower_times(builder, builder.use("release_dependency"), 2), builder.use("self"))
+                ),
             ),
         ),
     )
 
 
 def _handle_result(builder):
-    """The result of `webidl.handle`/`handle_any` over the host bindings `raw` and `hr` (`_handle_types`): the types
-    and the raw handle's option with its constructors (`some` converting its argument as the boundary does).
+    """The result of `webidl.handle`/`handle_any` over the host bindings `raw` and `handle_types` (`_handle_types`): the
+    types and the raw handle's option with its constructors (`some` converting its argument as the boundary does).
     """
     return [
-        builder.let("optr", _opt_types(builder, builder.use("raw"), tm.fail_return(builder))),
+        builder.let("option_types", _option_types(builder, builder.use("raw"), tm.fail_return(builder))),
         builder.let(
-            "some_w",
+            "some_wrapper",
             lower_wrapper(
                 builder,
                 construct(
                     builder,
-                    "wi_some",
+                    "handle_some",
                     entry("elem", builder.use("raw")),
-                    entry("some", builder.field(builder.use("optr"), "some")),
+                    entry("some", builder.field(builder.use("option_types"), "some")),
                 ),
             ),
         ),
         const_result(
             builder,
             ("raw", builder.use("raw")),
-            ("type", builder.field(builder.use("hr"), "type")),
-            ("ref", builder.field(builder.use("hr"), "ref")),
-            ("mut", builder.field(builder.use("hr"), "mut")),
-            ("opt", builder.field(builder.use("optr"), "type")),
-            ("some", builder.use("some_w")),
-            ("none", builder.field(builder.use("optr"), "none")),
+            ("type", builder.field(builder.use("handle_types"), "type")),
+            ("ref", builder.field(builder.use("handle_types"), "ref")),
+            ("mut", builder.field(builder.use("handle_types"), "mut")),
+            ("opt", builder.field(builder.use("option_types"), "type")),
+            ("some", builder.use("some_wrapper")),
+            ("none", builder.field(builder.use("option_types"), "none")),
         ),
     ]
 
 
-def _some_type(builder, x):
-    """`wi_some{elem, some}`: the constructor of an option over the raw handle type `elem` from a hook argument: its
+def _some_type(builder, out):
+    """`handle_some{elem, some}`: the constructor of an option over the raw handle type `elem` from a hook argument: its
     argument converted as a hook's argument of the handle type is (an owned handle or a borrow of one as the plain
-    handle: `boundary_arg`), then option-llvm.atz's `some`."""
-    define_interface(builder, x, "wi_some_m")
+    handle: `boundary_argument`), then option-llvm.atz's `some`."""
+    define_interface(builder, out, "aspect_handle_some")
     define_object(
         builder,
-        x,
-        "wi_some",
+        out,
+        "handle_some",
         "webidl handle option constructor",
         builder.record(entry("elem", eval_type(builder)), entry("some", builder.module_builder.eval_value())),
     )
     self_type(
         builder,
-        x,
-        "wi_some",
+        out,
+        "handle_some",
         builder.concatenate(builder.string("webidl some of "), type_description(builder, inner_field(builder, "elem"))),
         builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "wi_some_m"))),
+        body(
+            builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_handle_some"))
+        ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wi_some"),
+            builder.use("handle_some"),
             builder.module_builder.eval_aspect_bind(),
-            entry("bind", bind_empty(builder, "wiebinding")),
+            entry("bind", bind_empty(builder, "binding_hook")),
         )
     )
-    x.append(builder.implement_interface(builder.use("wi_some"), object_type(builder, "wi_some_m")))
-    x.append(
+    out.append(builder.implement_interface(builder.use("handle_some"), object_type(builder, "aspect_handle_some")))
+    out.append(
         builder.implement_interface(
-            builder.use("wi_some"),
+            builder.use("handle_some"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
-                    builder.let("pv", boundary_argument(builder, argument(builder, "argument"))),
+                    builder.let("boundary_value", boundary_argument(builder, argument(builder, "argument"))),
                     *call_result(
                         builder,
                         unwrap_code_value_method(
@@ -376,7 +390,8 @@ def _some_type(builder, x):
                                 loc(builder),
                                 builder.stage(
                                     builder.call(
-                                        builder.lower(inner_field(builder, "some")), graft(builder, builder.use("pv"))
+                                        builder.lower(inner_field(builder, "some")),
+                                        graft(builder, builder.use("boundary_value")),
                                     )
                                 ),
                             ),
@@ -389,12 +404,12 @@ def _some_type(builder, x):
     )
 
 
-def _name_arg(builder, what):
+def _name_argument(builder, what):
     """Host statements of a const function `what` taking an interface name: `name`, the constant string argument."""
     return [
-        builder.let("argv", argument(builder, "argument")),
+        builder.let("argument_value", argument(builder, "argument")),
         builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
             return_method(builder, error_code_value(builder, loc(builder), what + ": argument has no value")),
         ),
         builder.if_only(
@@ -402,7 +417,7 @@ def _name_arg(builder, what):
                 has_aspect_type(
                     builder,
                     xx(builder),
-                    code_value_value_type(builder, builder.use("argv")),
+                    code_value_value_type(builder, builder.use("argument_value")),
                     builder.module_builder.eval_aspect_string_const(),
                 )
             ),
@@ -424,65 +439,67 @@ def _name_arg(builder, what):
                 aspect_of_type(
                     builder,
                     xx(builder),
-                    code_value_value_type(builder, builder.use("argv")),
+                    code_value_value_type(builder, builder.use("argument_value")),
                     builder.module_builder.eval_aspect_string_const(),
                 ),
-                code_value_value(builder, builder.use("argv")),
+                code_value_value(builder, builder.use("argument_value")),
             ),
         ),
     ]
 
 
-def _handle_fn(builder, x):
+def _handle_function(builder, out):
     """`webidl.handle(name)`: a const function yielding the handle types of the interface `name`, `{raw, type, ref,
     mut, opt, some, none}`: the raw handle type (one per name: any two are the same type), destructor.atz's owned type
     over it (destroyed by the release import), its borrow types, and the raw handle's option with its constructors.
-    The adopting type stays here: a handle is made only by a hook (`wi_adopt`, `_handle_adopter`), the global's by
+    The adopting type stays here: a handle is made only by a hook (`handle_adopter`, `_handle_adopter`), the global's by
     `_global_hook`."""
     const_function(
         builder,
-        x,
+        out,
         "handle_b",
         "webidl.handle",
         body(
             builder,
-            *_name_arg(builder, "webidl.handle"),
+            *_name_argument(builder, "webidl.handle"),
             builder.let("raw", _raw_of(builder, builder.option_some(string_type(builder), builder.use("name")))),
-            builder.let("hr", _handle_types(builder, builder.option_some(string_type(builder), builder.use("name")))),
+            builder.let(
+                "handle_types", _handle_types(builder, builder.option_some(string_type(builder), builder.use("name")))
+            ),
             *_handle_result(builder),
         ),
-        definer_name="d_ops",
+        definer_name="definer_spec",
     )
     # `webidl.handle_any()`: the handle types of any interface (unions, mixins and the rest JS hands over as a
     # handle), above every named one.
     const_function(
         builder,
-        x,
+        out,
         "handle_any_b",
         "webidl.handle_any",
         body(
             builder,
             builder.let("raw", _raw_of(builder, builder.option_none(string_type(builder)))),
-            builder.let("hr", _handle_types(builder, builder.option_none(string_type(builder)))),
+            builder.let("handle_types", _handle_types(builder, builder.option_none(string_type(builder)))),
             *_handle_result(builder),
         ),
-        definer_name="d_ops",
+        definer_name="definer_spec",
     )
 
 
-def _global_hook(builder, x):
-    """`webidl.global_hook(())`: a const function of this module only yielding `{hook}`, the owning hook (`wret`) of
-    the `global` import (`() -> i32`, the JS global object's handle: a Window, adopted by `_handle_adopter` here, in
+def _global_hook(builder, out):
+    """`webidl.global_hook(())`: a const function of this module only yielding `{hook}`, the owning hook (`hook_owning`)
+    of the `global` import (`() -> i32`, the JS global object's handle: a Window, adopted by `_handle_adopter` here, in
     this module's own host code; no adopter leaves the module)."""
     const_function(
         builder,
-        x,
+        out,
         "global_hook_b",
         "webidl.global_hook",
         body(
             builder,
             builder.let(
-                "gty",
+                "global_function_type",
                 function_type_of(
                     builder,
                     builder.lower(builder.use("target")),
@@ -491,13 +508,13 @@ def _global_hook(builder, x):
                 ),
             ),
             builder.let(
-                "gity",
+                "global_import_type",
                 builder.call(
                     builder.lower(builder.field(builder.use("wasm32"), "h_import_t")),
                     builder.record(
                         entry("module", builder.string(MODULE)),
                         entry("name", builder.string(GLOBAL)),
-                        entry("ty", builder.use("gty")),
+                        entry("ty", builder.use("global_function_type")),
                     ),
                 ),
             ),
@@ -507,8 +524,8 @@ def _global_hook(builder, x):
                     "hook",
                     construct(
                         builder,
-                        "wret",
-                        entry("ity", builder.use("gity")),
+                        "hook_owning",
+                        entry("import_type", builder.use("global_import_type")),
                         entry("name", builder.string(GLOBAL)),
                         entry("take", builder.boolean(False)),
                         entry(
@@ -521,59 +538,61 @@ def _global_hook(builder, x):
                 ),
             ),
         ),
-        definer_name="d_ops",
+        definer_name="definer_spec",
     )
 
 
-def _raw_type(builder, x):
-    """`wi_raw`: a handle of an interface as a plain value: an i32 by representation (`under`) that converts to i32
+def _raw_type(builder, out):
+    """`handle_raw`: a handle of an interface as a plain value: an i32 by representation (`under`) that converts to i32
     and to the raw handle of any ancestor interface (the spec's `parent` chain; the any handle, name none, is above
-    all), and is made from nothing else: a handle value comes only from an import (`wi_adopt`). Two are the same type
-    when their names are."""
-    desc = "webidl handle"
-    define_interface(builder, x, "wi_raw_m", entry("name", _opt_str(builder)))
+    all), and is made from nothing else: a handle value comes only from an import (`handle_adopter`). Two are the same
+    type when their names are."""
+    description = "webidl handle"
+    define_interface(builder, out, "aspect_handle_raw", entry("name", _string_option_type(builder)))
     define_object(
         builder,
-        x,
-        "wi_raw",
-        desc,
+        out,
+        "handle_raw",
+        description,
         builder.record(
-            entry("name", _opt_str(builder)),
+            entry("name", _string_option_type(builder)),
             entry("under", eval_type(builder)),
             entry("ancestors", builder.list_type(string_type(builder))),
         ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wi_raw"), object_type(builder, "wi_raw_m"), entry("name", inner_field(builder, "name"))
+            builder.use("handle_raw"),
+            object_type(builder, "aspect_handle_raw"),
+            entry("name", inner_field(builder, "name")),
         )
     )
 
     def name_text(name):
         return builder.match_of(
-            name, "__n", None, entry("some", builder.use("__n")), entry("none", builder.string_constant("(any)"))
+            name, "__name", None, entry("some", builder.use("__name")), entry("none", builder.string_constant("(any)"))
         )
 
-    def same_name(x_, y_):
+    def same_name(first, second):
         return builder.match_of(
-            x_,
-            "__a",
+            first,
+            "__first",
             None,
             entry(
                 "some",
                 builder.match_of(
-                    y_,
-                    "__b",
+                    second,
+                    "__second",
                     None,
-                    entry("some", builder.equal(builder.use("__a"), builder.use("__b"))),
+                    entry("some", builder.equal(builder.use("__first"), builder.use("__second"))),
                     entry("none", bool_false(builder)),
                 ),
             ),
             entry(
                 "none",
                 builder.match_of(
-                    y_,
-                    "__b",
+                    second,
+                    "__second",
                     None,
                     entry("some", bool_false(builder)),
                     entry("none", builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
@@ -583,8 +602,8 @@ def _raw_type(builder, x):
 
     self_type(
         builder,
-        x,
-        "wi_raw",
+        out,
+        "handle_raw",
         builder.concatenate(builder.string("webidl handle "), name_text(inner_field(builder, "name"))),
         builder.module_builder.if_of(
             [
@@ -597,7 +616,7 @@ def _raw_type(builder, x):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "wi_raw_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "aspect_handle_raw_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
             ],
@@ -614,16 +633,16 @@ def _raw_type(builder, x):
                 return_method(builder, builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
             ),
             builder.if_only(
-                builder.not_(has_aspect(builder, xx(builder), argument(builder, "dest_type"), "wi_raw_m")),
+                builder.not_(has_aspect(builder, xx(builder), argument(builder, "dest_type"), "aspect_handle_raw")),
                 return_method(builder, bool_false(builder)),
             ),
             builder.let(
-                "of",
+                "destination_name",
                 builder.match_of(
-                    aspect_call(builder, xx(builder), argument(builder, "dest_type"), "wi_raw_m", "name"),
-                    "n",
+                    aspect_call(builder, xx(builder), argument(builder, "dest_type"), "aspect_handle_raw", "name"),
+                    "found_name",
                     None,
-                    entry("some", builder.use("n")),
+                    entry("some", builder.use("found_name")),
                     entry(
                         "none",
                         return_method(builder, builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
@@ -632,9 +651,9 @@ def _raw_type(builder, x):
             ),
             builder.foreach(
                 inner_field(builder, "ancestors"),
-                "an",
+                "ancestor",
                 builder.if_only(
-                    builder.equal(builder.use("an"), builder.use("of")),
+                    builder.equal(builder.use("ancestor"), builder.use("destination_name")),
                     return_method(builder, builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
                 ),
             ),
@@ -651,36 +670,36 @@ def _raw_type(builder, x):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "wi_raw_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_handle_raw"),
                     same_name(
                         inner_field(builder, "name"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "wi_raw_m", "name"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_handle_raw", "name"),
                     ),
                 )
             ),
         ),
     )
-    handle_binding(builder, x, "wi_raw_b", desc + " binding")
-    handle_binds(builder, x, "wi_raw", "under", "wi_raw_b", desc)
+    handle_binding(builder, out, "binding_handle_raw", description + " binding")
+    handle_binds(builder, out, "handle_raw", "under", "binding_handle_raw", description)
 
 
-def _adopt_type(builder, x):
-    """`wi_adopt{under, via, own}`: what a hook makes of an import's result, a callable of this module only (an app
-    never turns a value into a handle): its argument converted to `under` (the boundary's type), a runtime value
+def _adopt_type(builder, out):
+    """`handle_adopter{under, via, own}`: what a hook makes of an import's result, a callable of this module only (an
+    app never turns a value into a handle): its argument converted to `under` (the boundary's type), a dynamic value
     viewed as `via` (values.atz's retag: the raw handle type of the result's interface, an i32 by representation),
     then converted to `own` (the handle's adopting type: the result is the owned handle). A scalar result is all three
     its own type."""
     callable_type(
         builder,
-        x,
-        "wi_adopt",
+        out,
+        "handle_adopter",
         builder.concatenate(builder.string("webidl adopt "), type_description(builder, inner_field(builder, "own"))),
         [entry("under", eval_type(builder)), entry("via", eval_type(builder)), entry("own", eval_type(builder))],
         None,
-        "wiebinding",
+        "binding_hook",
         [
             builder.let(
-                "uv",
+                "under_value",
                 unwrap_code_value_method(
                     builder,
                     cast_value(
@@ -693,13 +712,15 @@ def _adopt_type(builder, x):
                     builder.call(
                         builder.lower(builder.field(builder.use("values"), "is_runtime_value")),
                         builder.record(
-                            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", builder.use("uv"))
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("cv", builder.use("under_value")),
                         ),
                     )
                 ),
                 return_method(
                     builder,
-                    error_code_value(builder, loc(builder), "webidl adopt: only a runtime value becomes a handle"),
+                    error_code_value(builder, loc(builder), "webidl adopt: only a dynamic value becomes a handle"),
                 ),
             ),
             builder.return_(
@@ -708,7 +729,7 @@ def _adopt_type(builder, x):
                     xx(builder),
                     loc(builder),
                     inner_field(builder, "own"),
-                    retag_values(builder, builder.use("uv"), inner_field(builder, "via")),
+                    retag_values(builder, builder.use("under_value"), inner_field(builder, "via")),
                 )
             ),
         ],
@@ -716,13 +737,13 @@ def _adopt_type(builder, x):
 
 
 def _adopter(builder, under, via, own):
-    """In a hook's host code: the `wi_adopt` type object over the host type expressions."""
-    return construct(builder, "wi_adopt", entry("under", under), entry("via", via), entry("own", own))
+    """In a hook's host code: the `handle_adopter` type object over the host type expressions."""
+    return construct(builder, "handle_adopter", entry("under", under), entry("via", via), entry("own", own))
 
 
 def _handle_adopter(builder, name):
-    """In a hook's host code: the `wi_adopt` making an owned handle of the interface `name` (an option: none is any
-    handle) of an import's i32."""
+    """In a hook's host code: the `handle_adopter` making an owned handle of the interface `name` (an option: none is
+    any handle) of an import's i32."""
     return _adopter(
         builder,
         builder.lower(builder.use("t_i32")),
@@ -731,43 +752,47 @@ def _handle_adopter(builder, name):
     )
 
 
-def _cast_ref_types(builder, x):
-    """The borrow cast: `wcref{ity, name, src, ptr, opt, some, none, under, owned}`, a `cast_ref` hook (the import
-    `ity` named `name`, testing whether any handle's object implements the interface), and `wi_cref{opt, elem}`, what
-    its call yields (`nonev` the option's `none` variant).
+def _cast_ref_types(builder, out):
+    """The borrow cast: `hook_cast_borrow{import_type, name, argument_type, pointer, option, some, none, under, owned}`,
+    a `cast_ref` hook (the import `import_type` named `name`, testing whether any handle's object implements the
+    interface), and `cast_borrow{option, elem}`, what its call yields (`none_variant` the option's `none` variant).
 
     The hook takes a borrow of any handle (a reference to an owned handle's binding, a borrow of one): the argument
-    converts to `src`, the shared borrow of the any handle (the pointer to a handle's place, an upcast keeping the
-    argument's provenance: lifetimes.atz), the import tests the handle that place holds, and the result is an option
-    of that pointer (`opt` over `ptr`, `some`/`none` its constructors' lowering wrappers): no new handle, one JS call.
-    The result's type is a `wi_cref` whose `some` payload is the shared borrow of the interface's owned handle
+    converts to `argument_type`, the shared borrow of the any handle (the pointer to a handle's place, an upcast keeping
+    the argument's provenance: lifetimes.atz), the import tests the handle that place holds, and the result is an option
+    of that pointer (`option` over `pointer`, `some`/`none` its constructors' lowering wrappers): no new handle, one JS
+    call. The result's type is a `cast_borrow` whose `some` payload is the shared borrow of the interface's owned handle
     (`under` its raw handle, `owned` its owned type) over the same place, with the argument's provenance: binding it
-    borrows the argument's root, so it cannot outlive the handle it was cast from. A bound `wi_cref` borrows that root
-    itself (`payload_borrow_bind`) until it drops, so `let` binds it; leaving the function, a frame or a call's argument
-    hold are the payload borrow's (refused or held as the borrow is)."""
+    borrows the argument's root, so it cannot outlive the handle it was cast from. A bound `cast_borrow` borrows that
+    root itself (`payload_borrow_bind`) until it drops, so `let` binds it; leaving the function, a frame or a call's
+    argument hold are the payload borrow's (refused or held as the borrow is)."""
     # The result: the option's representation and match, the `some` payload retagged as the borrow `elem`.
-    variant_t = builder.module_builder.builtin("types", "aspect_union_variant")
-    define_interface(builder, x, "wi_cref_m", entry("opt", eval_type(builder)), entry("elem", eval_type(builder)))
+    variant_type = builder.module_builder.builtin("types", "aspect_union_variant")
+    define_interface(
+        builder, out, "aspect_cast_borrow", entry("option", eval_type(builder)), entry("elem", eval_type(builder))
+    )
     define_object(
         builder,
-        x,
-        "wi_cref",
+        out,
+        "cast_borrow",
         "webidl borrow cast",
-        builder.record(entry("opt", eval_type(builder)), entry("elem", eval_type(builder)), entry("nonev", variant_t)),
+        builder.record(
+            entry("option", eval_type(builder)), entry("elem", eval_type(builder)), entry("none_variant", variant_type)
+        ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wi_cref"),
-            object_type(builder, "wi_cref_m"),
-            entry("opt", inner_field(builder, "opt")),
+            builder.use("cast_borrow"),
+            object_type(builder, "aspect_cast_borrow"),
+            entry("option", inner_field(builder, "option")),
             entry("elem", inner_field(builder, "elem")),
         )
     )
-    union_t = aspect_interface(builder, "union")
+    union_type = aspect_interface(builder, "union")
     self_type(
         builder,
-        x,
-        "wi_cref",
+        out,
+        "cast_borrow",
         builder.concatenate(
             builder.string("webidl borrow cast to "), type_description(builder, inner_field(builder, "elem"))
         ),
@@ -778,7 +803,7 @@ def _cast_ref_types(builder, x):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "wi_cref_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "aspect_cast_borrow_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 # bound tracked (borrows.py's `payload_borrow_bind`), never assigned (the new value's borrow would
@@ -799,14 +824,15 @@ def _cast_ref_types(builder, x):
                 *[
                     (
                         builder.equal(
-                            argument(builder, "key"), builder.lower(builder.field(builder.use("values"), aid))
+                            argument(builder, "key"),
+                            builder.lower(builder.field(builder.use("values"), aspect_id_name)),
                         ),
                         type_aspect(builder, xx(builder), inner_field(builder, "elem"), argument(builder, "key")),
                     )
-                    for aid in ["leaves_id", "escape_id", "arg_id"]
+                    for aspect_id_name in ["leaves_id", "escape_id", "arg_id"]
                 ],
             ],
-            type_aspect(builder, xx(builder), inner_field(builder, "opt"), argument(builder, "key")),
+            type_aspect(builder, xx(builder), inner_field(builder, "option"), argument(builder, "key")),
         ),
         can_cast_from_self(builder),
         cast_from_self(builder),
@@ -817,20 +843,22 @@ def _cast_ref_types(builder, x):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "wi_cref_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_cast_borrow"),
                     and_bool(
                         builder,
                         is_equal(
                             builder,
                             xx(builder),
-                            inner_field(builder, "opt"),
-                            aspect_call(builder, xx(builder), argument(builder, "other"), "wi_cref_m", "opt"),
+                            inner_field(builder, "option"),
+                            aspect_call(
+                                builder, xx(builder), argument(builder, "other"), "aspect_cast_borrow", "option"
+                            ),
                         ),
                         is_equal(
                             builder,
                             xx(builder),
                             inner_field(builder, "elem"),
-                            aspect_call(builder, xx(builder), argument(builder, "other"), "wi_cref_m", "elem"),
+                            aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_cast_borrow", "elem"),
                         ),
                     ),
                 )
@@ -839,26 +867,26 @@ def _cast_ref_types(builder, x):
     )
 
     def inner():
-        return aspect_of_type(builder, xx(builder), inner_field(builder, "opt"), union_t)
+        return aspect_of_type(builder, xx(builder), inner_field(builder, "option"), union_type)
 
     def inner_call(method):
         return interface_call(
             builder,
-            union_t,
+            union_type,
             method,
             inner(),
             builder.record(
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
-                entry("base", retag_values(builder, argument(builder, "base"), inner_field(builder, "opt"))),
+                entry("base", retag_values(builder, argument(builder, "base"), inner_field(builder, "option"))),
                 entry("variant_index", argument(builder, "variant_index")),
             ),
         )
 
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wi_cref"),
-            union_t,
+            builder.use("cast_borrow"),
+            union_type,
             entry(
                 "variants",
                 builder.list_new(
@@ -875,7 +903,7 @@ def _cast_ref_types(builder, x):
                             entry("type", inner_field(builder, "elem")),
                         ),
                     ),
-                    inner_field(builder, "nonev"),
+                    inner_field(builder, "none_variant"),
                 ),
             ),
             entry("test", body(builder, builder.return_(inner_call("test")))),
@@ -883,34 +911,36 @@ def _cast_ref_types(builder, x):
                 "extract",
                 body(
                     builder,
-                    builder.let("rx", unwrap_code_value_method(builder, inner_call("extract"))),
+                    builder.let("extracted", unwrap_code_value_method(builder, inner_call("extract"))),
                     builder.if_only(
                         builder.equal(argument(builder, "variant_index"), builder.int_of(0)),
                         return_method(
                             builder,
                             ok_code_value(
-                                builder, retag_values(builder, builder.use("rx"), inner_field(builder, "elem"))
+                                builder, retag_values(builder, builder.use("extracted"), inner_field(builder, "elem"))
                             ),
                         ),
                     ),
-                    builder.return_(ok_code_value(builder, builder.use("rx"))),
+                    builder.return_(ok_code_value(builder, builder.use("extracted"))),
                 ),
             ),
         )
     )
-    borrows.payload_borrow_bind(builder, x, "wi_cref", inner_field(builder, "opt"), inner_field(builder, "elem"))
-    define_interface(builder, x, "wcref_m")
+    borrows.payload_borrow_bind(
+        builder, out, "cast_borrow", inner_field(builder, "option"), inner_field(builder, "elem")
+    )
+    define_interface(builder, out, "aspect_hook_cast_borrow")
     define_object(
         builder,
-        x,
-        "wcref",
+        out,
+        "hook_cast_borrow",
         "webidl borrow cast hook",
         builder.record(
-            entry("ity", eval_type(builder)),
+            entry("import_type", eval_type(builder)),
             entry("name", string_type(builder)),
-            entry("src", eval_type(builder)),
-            entry("ptr", eval_type(builder)),
-            entry("opt", eval_type(builder)),
+            entry("argument_type", eval_type(builder)),
+            entry("pointer", eval_type(builder)),
+            entry("option", eval_type(builder)),
             entry("some", builder.module_builder.eval_value()),
             entry("none", builder.module_builder.eval_value()),
             entry("under", eval_type(builder)),
@@ -919,57 +949,65 @@ def _cast_ref_types(builder, x):
     )
     self_type(
         builder,
-        x,
-        "wcref",
+        out,
+        "hook_cast_borrow",
         builder.concatenate(builder.string("webidl borrow cast hook "), inner_field(builder, "name")),
         builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "wcref_m"))),
+        body(
+            builder,
+            builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_hook_cast_borrow")),
+        ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wcref"),
+            builder.use("hook_cast_borrow"),
             builder.module_builder.eval_aspect_bind(),
-            entry("bind", bind_empty(builder, "wiebinding")),
+            entry("bind", bind_empty(builder, "binding_hook")),
         )
     )
-    x.append(builder.implement_interface(builder.use("wcref"), object_type(builder, "wcref_m")))
-    x.append(
+    out.append(
+        builder.implement_interface(builder.use("hook_cast_borrow"), object_type(builder, "aspect_hook_cast_borrow"))
+    )
+    out.append(
         builder.implement_interface(
-            builder.use("wcref"),
+            builder.use("hook_cast_borrow"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
                     builder.let(
-                        "sb",
+                        "argument_borrow",
                         unwrap_code_value_method(
                             builder,
                             cast_value(
                                 builder,
                                 xx(builder),
                                 loc(builder),
-                                inner_field(builder, "src"),
+                                inner_field(builder, "argument_type"),
                                 argument(builder, "argument"),
                             ),
                         ),
                     ),
-                    builder.let("st", code_value_value_type(builder, builder.use("sb"))),
-                    builder.let("pcv", retag_values(builder, builder.use("sb"), inner_field(builder, "ptr"))),
+                    builder.let("argument_borrow_type", code_value_value_type(builder, builder.use("argument_borrow"))),
                     builder.let(
-                        "fnv",
+                        "pointer_code_value",
+                        retag_values(builder, builder.use("argument_borrow"), inner_field(builder, "pointer")),
+                    ),
+                    builder.let(
+                        "function_value",
                         code_value_of(
                             builder,
                             code_none(builder, loc(builder)),
-                            builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "ity")),
+                            builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "import_type")),
                         ),
                     ),
                     builder.let(
-                        "r",
+                        "result",
                         unwrap_code_value_method(
                             builder,
                             const_eval_in(
@@ -978,18 +1016,21 @@ def _cast_ref_types(builder, x):
                                 loc(builder),
                                 builder.stage(
                                     builder.module_builder.labeled(
-                                        "c",
+                                        "hook_call",
                                         builder.sequence(
-                                            builder.let("__p", graft(builder, builder.use("pcv"))),
+                                            builder.let("__pointer", graft(builder, builder.use("pointer_code_value"))),
                                             builder.module_builder.return_to(
-                                                "c",
+                                                "hook_call",
                                                 builder.if_else(
                                                     builder.call(
-                                                        graft(builder, builder.use("fnv")),
-                                                        tm.pointer_at(builder, builder.use("__p"), builder.number(0)),
+                                                        graft(builder, builder.use("function_value")),
+                                                        tm.pointer_at(
+                                                            builder, builder.use("__pointer"), builder.number(0)
+                                                        ),
                                                     ),
                                                     builder.call(
-                                                        builder.lower(inner_field(builder, "some")), builder.use("__p")
+                                                        builder.lower(inner_field(builder, "some")),
+                                                        builder.use("__pointer"),
                                                     ),
                                                     builder.call(
                                                         builder.lower(inner_field(builder, "none")), builder.tuple()
@@ -1003,34 +1044,34 @@ def _cast_ref_types(builder, x):
                         ),
                     ),
                     builder.let(
-                        "elem",
+                        "element",
                         borrows.lb(
                             builder,
-                            borrows.lb_acc(builder, builder.use("st"), "kind"),
+                            borrows.lb_acc(builder, builder.use("argument_borrow_type"), "kind"),
                             inner_field(builder, "under"),
                             builder.option_some(eval_type(builder), inner_field(builder, "owned")),
                             builder.boolean(True),
-                            borrows.lb_acc(builder, builder.use("st"), "origin"),
-                            borrows.lb_acc(builder, builder.use("st"), "path"),
+                            borrows.lb_acc(builder, builder.use("argument_borrow_type"), "origin"),
+                            borrows.lb_acc(builder, builder.use("argument_borrow_type"), "path"),
                             builder.option_none(int_type(builder)),
-                            loans=borrows.lb_acc(builder, builder.use("st"), "loans"),
+                            loans=borrows.lb_acc(builder, builder.use("argument_borrow_type"), "loans"),
                         ),
                     ),
                     # the converted argument is consumed: the payload borrow takes its provenance
-                    borrows.reservation_end(builder, builder.use("st")),
+                    borrows.reservation_end(builder, builder.use("argument_borrow_type")),
                     *call_result(
                         builder,
                         retag_values(
                             builder,
-                            builder.use("r"),
+                            builder.use("result"),
                             construct(
                                 builder,
-                                "wi_cref",
-                                entry("opt", inner_field(builder, "opt")),
-                                entry("elem", builder.use("elem")),
+                                "cast_borrow",
+                                entry("option", inner_field(builder, "option")),
+                                entry("elem", builder.use("element")),
                                 # the option's `none` variant, as it is
                                 entry(
-                                    "nonev",
+                                    "none_variant",
                                     builder.call_method(
                                         interface_call_no_argument(
                                             builder,
@@ -1039,7 +1080,7 @@ def _cast_ref_types(builder, x):
                                             aspect_of_type(
                                                 builder,
                                                 xx(builder),
-                                                inner_field(builder, "opt"),
+                                                inner_field(builder, "option"),
                                                 aspect_interface(builder, "union"),
                                             ),
                                         ),
@@ -1062,7 +1103,7 @@ def _hook_name(builder, name, fail):
     errors leave by `fail`."""
     return [
         builder.let(
-            name + "_cv",
+            name + "_code_value",
             tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string(name)), fail),
         ),
         builder.let(
@@ -1073,10 +1114,10 @@ def _hook_name(builder, name, fail):
                     builder,
                     host_call_record(
                         builder,
-                        "h_str",
+                        "host_string",
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
-                        entry("cv", builder.use(name + "_cv")),
+                        entry("cv", builder.use(name + "_code_value")),
                     ),
                     string_type(builder),
                 ),
@@ -1087,27 +1128,27 @@ def _hook_name(builder, name, fail):
 
 
 def module(builder):
-    x = []
-    x.extend(_target_imports(builder))
-    x.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    bind_types(builder, x, _target_of(builder))
-    x.append(
+    out = []
+    out.extend(_target_imports(builder))
+    out.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
+    out.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_types(builder, out, _target_of(builder))
+    out.append(
         builder.let(
-            "t_bytes",
+            "bytes_type",
             builder.call(
                 builder.field(builder.use("target"), "tuple"),
                 builder.tuple(builder.use("t_pu8"), builder.use("t_usize")),
             ),
         )
     )
-    # The release import's type, lifted (an import's type must be a constant), and the import.
-    setup0 = []
-    setup0.append(_target_imports(builder)[0])
-    bind_types(builder, setup0, _target_of(builder))
-    setup0.append(
+    # The release import's type, raised (an import's type must be a constant), and the import.
+    release_setup = []
+    release_setup.append(_target_imports(builder)[0])
+    bind_types(builder, release_setup, _target_of(builder))
+    release_setup.append(
         builder.let(
-            "release_t",
+            "release_type",
             builder.call(
                 builder.field(builder.use("target"), "fn"),
                 builder.record(
@@ -1116,10 +1157,10 @@ def module(builder):
             ),
         )
     )
-    setup0.append(builder.return_(builder.record(entry("release_t", builder.use("release_t")))))
-    x.append(builder.let("k0", builder.lower(builder.module_builder.sequence(setup0))))
-    x.append(builder.let("release_t", builder.field(builder.use("k0"), "release_t")))
-    x.append(
+    release_setup.append(builder.return_(builder.record(entry("release_type", builder.use("release_type")))))
+    out.append(builder.let("release_stage", builder.lower(builder.module_builder.sequence(release_setup))))
+    out.append(builder.let("release_type", builder.field(builder.use("release_stage"), "release_type")))
+    out.append(
         builder.let(
             "release",
             builder.call(
@@ -1127,87 +1168,97 @@ def module(builder):
                 builder.record(
                     entry("module", builder.string(MODULE)),
                     entry("name", builder.string("release")),
-                    entry("ty", builder.use("release_t")),
+                    entry("ty", builder.use("release_type")),
                 ),
             ),
         )
     )
     # The release as a dependency (a callable type, so owned handle types are made as plain types).
-    x.append(
+    out.append(
         builder.let(
-            "release_dep",
+            "release_dependency",
             builder.call(
                 builder.field(builder.use("target"), "func_dep"),
                 builder.record(
                     entry("name", builder.string("webidl_release")),
-                    entry("params", builder.tuple(builder.string("h"))),
-                    entry("ty", builder.use("release_t")),
-                    entry("body", builder.stage(builder.call(builder.lower(builder.use("release")), builder.use("h")))),
+                    entry("params", builder.tuple(builder.string("handle"))),
+                    entry("ty", builder.use("release_type")),
+                    entry(
+                        "body",
+                        builder.stage(builder.call(builder.lower(builder.use("release")), builder.use("handle"))),
+                    ),
                 ),
             ),
         )
     )
-    x.append(builder.let("d", builder.define()))
+    out.append(builder.let("d", builder.define()))
     # The definitions that read the spec table (the hook kinds, `webidl.handle`) are a set of their own: the hooks
     # and handle types a module makes and exports reach only `d`, so an importer never loads the table.
-    x.append(builder.let("d_ops", builder.define()))
-    x.append(builder.option_type_let())
-    define_empty_binding(builder, x, "wiebinding", "webidl hook binding")
-    mkind_t = builder.field(builder.use("webidl"), "mkind_t")
-    define_interface(builder, x, "wop_m", entry("kind", mkind_t), definer_name="d_ops")
-    define_object(
-        builder, x, "wop_t", "webidl binding hook", builder.record(entry("kind", mkind_t)), definer_name="d_ops"
-    )
-    # A hook returning a handle: calls the import (rebuilt from its type and name), then adopts the i32 as an owned
-    # handle of the returned interface (`adopt`, a `wi_adopt`). A callback hook (`take`) takes its argument, the owned
-    # callback (closure.callback_of), by move: the import gets its plain triple and the handle owns the closure.
-    define_interface(builder, x, "wret_m")
+    out.append(builder.let("definer_spec", builder.define()))
+    out.append(builder.option_type_let())
+    define_empty_binding(builder, out, "binding_hook", "webidl hook binding")
+    member_kind_type = builder.field(builder.use("webidl"), "hook_kind_type")
+    define_interface(builder, out, "aspect_hook_kind", entry("kind", member_kind_type), definer_name="definer_spec")
     define_object(
         builder,
-        x,
-        "wret",
+        out,
+        "hook_kind",
+        "webidl binding hook",
+        builder.record(entry("kind", member_kind_type)),
+        definer_name="definer_spec",
+    )
+    # A hook returning a handle: calls the import (rebuilt from its type and name), then adopts the i32 as an owned
+    # handle of the returned interface (`adopt`, a `handle_adopter`). A callback hook (`take`) takes its argument, the
+    # owned callback (closure.callback_of), by move: the import gets its plain triple and the handle owns the closure.
+    define_interface(builder, out, "aspect_hook_owning")
+    define_object(
+        builder,
+        out,
+        "hook_owning",
         "webidl owning hook",
         builder.record(
-            entry("ity", eval_type(builder)),
+            entry("import_type", eval_type(builder)),
             entry("name", string_type(builder)),
             entry("adopt", eval_type(builder)),
             entry("take", bool_type(builder)),
         ),
     )
-    _raw_type(builder, x)
-    _adopt_type(builder, x)
-    _some_type(builder, x)
-    x.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    x.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    _raw_type(builder, out)
+    _adopt_type(builder, out)
+    _some_type(builder, out)
+    out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    out.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     # The borrow machinery (lifetimes.atz) under the names borrows.py's builders use: the borrow cast's payload.
-    x.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
-    borrows.bind_exports(builder, x, builder.use("lifetimes"))
-    _handle_fn(builder, x)
-    _global_hook(builder, x)
-    _cast_ref_types(builder, x)
+    out.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
+    borrows.bind_exports(builder, out, builder.use("lifetimes"))
+    _handle_function(builder, out)
+    _global_hook(builder, out)
+    _cast_ref_types(builder, out)
     self_type(
         builder,
-        x,
-        "wret",
+        out,
+        "hook_owning",
         builder.concatenate(builder.string("webidl owning hook "), inner_field(builder, "name")),
         builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "wret_m"))),
+        body(
+            builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_hook_owning"))
+        ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wret"),
+            builder.use("hook_owning"),
             builder.module_builder.eval_aspect_bind(),
-            entry("bind", bind_empty(builder, "wiebinding")),
+            entry("bind", bind_empty(builder, "binding_hook")),
         )
     )
-    x.append(builder.implement_interface(builder.use("wret"), object_type(builder, "wret_m")))
-    x.append(
+    out.append(builder.implement_interface(builder.use("hook_owning"), object_type(builder, "aspect_hook_owning")))
+    out.append(
         builder.implement_interface(
-            builder.use("wret"),
+            builder.use("hook_owning"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
@@ -1215,11 +1266,11 @@ def module(builder):
                     builder,
                     # The caller's context may be a target function body (no builtins), so the string is made here.
                     builder.let(
-                        "fnv",
+                        "function_value",
                         code_value_of(
                             builder,
                             code_none(builder, loc(builder)),
-                            builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "ity")),
+                            builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "import_type")),
                         ),
                     ),
                     *call_result(
@@ -1235,20 +1286,22 @@ def module(builder):
                                     builder.module_builder.as_(
                                         builder.stage(
                                             builder.module_builder.labeled(
-                                                "c",
+                                                "hook_call",
                                                 builder.sequence(
-                                                    builder.let("__o", graft(builder, argument(builder, "argument"))),
+                                                    builder.let(
+                                                        "__callback", graft(builder, argument(builder, "argument"))
+                                                    ),
                                                     builder.module_builder.return_to(
-                                                        "c",
+                                                        "hook_call",
                                                         builder.call(
                                                             builder.lower(
                                                                 lower_wrapper(builder, inner_field(builder, "adopt"))
                                                             ),
                                                             builder.call(
-                                                                graft(builder, builder.use("fnv")),
+                                                                graft(builder, builder.use("function_value")),
                                                                 tm.sys_forget(
                                                                     builder,
-                                                                    builder.use("__o"),
+                                                                    builder.use("__callback"),
                                                                     lower_times(
                                                                         builder,
                                                                         builder.field(
@@ -1270,7 +1323,7 @@ def module(builder):
                                             builder.call(
                                                 builder.lower(lower_wrapper(builder, inner_field(builder, "adopt"))),
                                                 builder.call(
-                                                    graft(builder, builder.use("fnv")),
+                                                    graft(builder, builder.use("function_value")),
                                                     graft(builder, argument(builder, "argument")),
                                                 ),
                                             )
@@ -1287,54 +1340,57 @@ def module(builder):
         )
     )
     # A hook with a nullable result: calls the import (yielding the option's pair), adopts the payload (`adopt`, a
-    # `wi_adopt`: an owned handle, or the scalar as itself) and makes the option through its `of` constructor.
-    define_interface(builder, x, "wopt_m")
+    # `handle_adopter`: an owned handle, or the scalar as itself) and makes the option through its `of` constructor.
+    define_interface(builder, out, "aspect_hook_optional")
     define_object(
         builder,
-        x,
-        "wopt",
+        out,
+        "hook_optional",
         "webidl optional hook",
         builder.record(
-            entry("ity", eval_type(builder)),
+            entry("import_type", eval_type(builder)),
             entry("name", string_type(builder)),
-            entry("oft", builder.module_builder.eval_value()),
+            entry("option_of", builder.module_builder.eval_value()),
             entry("adopt", eval_type(builder)),
         ),
     )
     self_type(
         builder,
-        x,
-        "wopt",
+        out,
+        "hook_optional",
         builder.concatenate(builder.string("webidl optional hook "), inner_field(builder, "name")),
         builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "wopt_m"))),
+        body(
+            builder,
+            builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_hook_optional")),
+        ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wopt"),
+            builder.use("hook_optional"),
             builder.module_builder.eval_aspect_bind(),
-            entry("bind", bind_empty(builder, "wiebinding")),
+            entry("bind", bind_empty(builder, "binding_hook")),
         )
     )
-    x.append(builder.implement_interface(builder.use("wopt"), object_type(builder, "wopt_m")))
-    x.append(
+    out.append(builder.implement_interface(builder.use("hook_optional"), object_type(builder, "aspect_hook_optional")))
+    out.append(
         builder.implement_interface(
-            builder.use("wopt"),
+            builder.use("hook_optional"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
                     builder.let(
-                        "fnv",
+                        "function_value",
                         code_value_of(
                             builder,
                             code_none(builder, loc(builder)),
-                            builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "ity")),
+                            builder.call(builder.eval_builtin("value_empty"), inner_field(builder, "import_type")),
                         ),
                     ),
                     *call_result(
@@ -1347,29 +1403,29 @@ def module(builder):
                                 loc(builder),
                                 builder.stage(
                                     builder.module_builder.labeled(
-                                        "c",
+                                        "hook_call",
                                         builder.sequence(
                                             builder.let(
-                                                "__r",
+                                                "__result",
                                                 builder.call(
-                                                    graft(builder, builder.use("fnv")),
+                                                    graft(builder, builder.use("function_value")),
                                                     graft(builder, argument(builder, "argument")),
                                                 ),
                                             ),
                                             builder.module_builder.return_to(
-                                                "c",
+                                                "hook_call",
                                                 builder.call(
-                                                    builder.lower(inner_field(builder, "oft")),
+                                                    builder.lower(inner_field(builder, "option_of")),
                                                     builder.tuple(
                                                         builder.module_builder.field(
-                                                            builder.use("__r"), builder.number(0)
+                                                            builder.use("__result"), builder.number(0)
                                                         ),
                                                         builder.call(
                                                             builder.lower(
                                                                 lower_wrapper(builder, inner_field(builder, "adopt"))
                                                             ),
                                                             builder.module_builder.field(
-                                                                builder.use("__r"), builder.number(1)
+                                                                builder.use("__result"), builder.number(1)
                                                             ),
                                                         ),
                                                     ),
@@ -1388,11 +1444,13 @@ def module(builder):
     )
     self_type(
         builder,
-        x,
-        "wop_t",
-        builder.concatenate(builder.string("webidl "), kind_name(builder, inner_field(builder, "kind"), MKINDS)),
+        out,
+        "hook_kind",
+        builder.concatenate(
+            builder.string("webidl "), kind_name(builder, inner_field(builder, "kind"), HOOK_KINDS_ALL)
+        ),
         builder.aspect_dispatch(
-            lower_use(builder, "wop_m_id"), aspect_id(builder, "function"), aspect_id(builder, "bind")
+            lower_use(builder, "aspect_hook_kind_id"), aspect_id(builder, "function"), aspect_id(builder, "bind")
         ),
         can_cast_from_self(builder),
         cast_from_self(builder),
@@ -1401,51 +1459,53 @@ def module(builder):
         body(
             builder,
             builder.if_only(
-                builder.not_(has_aspect(builder, xx(builder), argument(builder, "other"), "wop_m")),
+                builder.not_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_hook_kind")),
                 return_method(builder, bool_false(builder)),
             ),
             builder.return_(
-                kind_eq(
+                kind_equal(
                     builder,
                     inner_field(builder, "kind"),
-                    aspect_call(builder, xx(builder), argument(builder, "other"), "wop_m", "kind"),
-                    MKINDS,
+                    aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_hook_kind", "kind"),
+                    HOOK_KINDS_ALL,
                 )
             ),
         ),
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wop_t"), object_type(builder, "wop_m"), entry("kind", inner_field(builder, "kind"))
+            builder.use("hook_kind"),
+            object_type(builder, "aspect_hook_kind"),
+            entry("kind", inner_field(builder, "kind")),
         )
     )
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wop_t"),
+            builder.use("hook_kind"),
             builder.module_builder.eval_aspect_bind(),
-            entry("bind", bind_empty(builder, "wiebinding")),
+            entry("bind", bind_empty(builder, "binding_hook")),
         )
     )
 
     function_definition(
         builder,
-        x,
+        out,
         "webidl",
-        "h_str",
+        "host_string",
         builder.record(
             entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
         ),
         string_type(builder),
     )
-    function_fails(builder, "h_str")
+    function_fails(builder, "host_string")
     function_implementation(
         builder,
-        x,
-        "h_str",
+        out,
+        "host_string",
         body(
             builder,
             builder.let(
-                "c",
+                "evaluated",
                 must_ok(
                     builder,
                     const_eval_in(
@@ -1454,16 +1514,16 @@ def module(builder):
                 ),
             ),
             builder.let(
-                "sk",
+                "string_aspect",
                 aspect_lookup(
                     builder,
                     xx(builder),
-                    code_value_value_type(builder, builder.use("c")),
+                    code_value_value_type(builder, builder.use("evaluated")),
                     builder.module_builder.eval_aspect_string_const(),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.field(builder.use("sk"), "is_some")),
+                builder.not_(builder.field(builder.use("string_aspect"), "is_some")),
                 fail_error(builder, loc(builder), "webidl: iface and member must be strings"),
             ),
             builder.return_(
@@ -1471,40 +1531,40 @@ def module(builder):
                     builder,
                     builder.module_builder.eval_aspect_string_const(),
                     "get",
-                    builder.field(builder.use("sk"), "value"),
-                    code_value_value(builder, builder.use("c")),
+                    builder.field(builder.use("string_aspect"), "value"),
+                    code_value_value(builder, builder.use("evaluated")),
                 )
             ),
         ),
     )
 
-    x.append(
+    out.append(
         builder.implement_interface(
-            builder.use("wop_t"),
+            builder.use("hook_kind"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
                     builder.let("kind", inner_field(builder, "kind")),
-                    builder.let("argv", argument(builder, "argument")),
+                    builder.let("argument_value", argument(builder, "argument")),
                     builder.if_only(
-                        builder.not_(code_value_has_value(builder, builder.use("argv"))),
+                        builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
                         return_method(
                             builder, error_code_value(builder, loc(builder), "webidl: hook argument has no value")
                         ),
                     ),
                     builder.let(
-                        "rk",
+                        "record_aspect",
                         aspect_lookup(
                             builder,
                             xx(builder),
-                            code_value_value_type(builder, builder.use("argv")),
+                            code_value_value_type(builder, builder.use("argument_value")),
                             aspect_interface(builder, "record"),
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(builder.use("rk"), "is_some")),
+                        builder.not_(builder.field(builder.use("record_aspect"), "is_some")),
                         return_method(
                             builder,
                             error_code_value(
@@ -1520,40 +1580,48 @@ def module(builder):
                             builder,
                             aspect_interface(builder, "record"),
                             "take_fields",
-                            builder.field(builder.use("rk"), "value"),
+                            builder.field(builder.use("record_aspect"), "value"),
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
-                                entry("value", code_value_value(builder, builder.use("argv"))),
+                                entry("value", code_value_value(builder, builder.use("argument_value"))),
                             ),
                         ),
                     ),
                     # the interface and the member are both read before any failure leaves: the errors of both
                     # are the call's
-                    tm.gather_let(builder, "__wpc"),
+                    tm.gather_let(builder, "__hook_argument_collector"),
                     tm.part_option(
-                        builder, "__wpc", "iface", string_type(builder), lambda fail: _hook_name(builder, "iface", fail)
+                        builder,
+                        "__hook_argument_collector",
+                        "iface",
+                        string_type(builder),
+                        lambda fail: _hook_name(builder, "iface", fail),
                     ),
-                    builder.let("mcell", builder.record(entry("v", builder.string_constant("constructor")))),
+                    builder.let("member_cell", builder.record(entry("value", builder.string_constant("constructor")))),
                     builder.if_only(
                         builder.not_(_kind_is(builder, "ctor", "cast", "cast_ref")),
                         builder.module_builder.labeled(
-                            "__wpm",
+                            "__hook_member",
                             builder.sequence(
                                 *_hook_name(
                                     builder,
                                     "member",
-                                    tm.fail_collect(builder, "__wpc", builder.module_builder.return_label("__wpm")),
+                                    tm.fail_collect(
+                                        builder,
+                                        "__hook_argument_collector",
+                                        builder.module_builder.return_label("__hook_member"),
+                                    ),
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("mcell"), "v"), builder.use("member")
+                                    builder.field(builder.use("member_cell"), "value"), builder.use("member")
                                 ),
                             ),
                         ),
                     ),
-                    tm.fail_gathered(builder, "__wpc", tm.fail_return(builder)),
+                    tm.fail_gathered(builder, "__hook_argument_collector", tm.fail_return(builder)),
                     tm.part_value(builder, "iface"),
-                    builder.let("member", builder.field(builder.use("mcell"), "v")),
+                    builder.let("member", builder.field(builder.use("member_cell"), "value")),
                     builder.if_only(
                         _kind_is(builder, "const"),
                         builder.sequence(
@@ -1566,7 +1634,7 @@ def module(builder):
                                             "table",
                                             builder.lower(builder.field(builder.use("webidl"), "spec")),
                                         ),
-                                        entry("iface", builder.use("iface")),
+                                        entry("interface", builder.use("iface")),
                                         entry("member", builder.use("member")),
                                     ),
                                 ),
@@ -1595,12 +1663,12 @@ def module(builder):
                         ),
                     ),
                     builder.let(
-                        "sig",
+                        "signature",
                         builder.call(
-                            _webidl(builder, "sig"),
+                            _webidl(builder, "signature"),
                             builder.record(
                                 entry("table", builder.lower(builder.field(builder.use("webidl"), "spec"))),
-                                entry("iface", builder.use("iface")),
+                                entry("interface", builder.use("iface")),
                                 # a callback's member is the event type of a listener for one ("": any event)
                                 entry(
                                     "member",
@@ -1623,7 +1691,7 @@ def module(builder):
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.call_method(builder.use("sig"), "ok", builder.tuple())),
+                        builder.not_(builder.call_method(builder.use("signature"), "ok", builder.tuple())),
                         return_method(
                             builder,
                             error_code_value(
@@ -1631,23 +1699,23 @@ def module(builder):
                                 loc(builder),
                                 builder.concatenate(
                                     builder.string("webidl: "),
-                                    builder.call_method(builder.use("sig"), "err", builder.tuple()),
+                                    builder.call_method(builder.use("signature"), "error", builder.tuple()),
                                 ),
                             ),
                         ),
                     ),
                     # The parameter types: handles as the raw handle type of their interface, the rest by kind.
-                    builder.let("params", builder.list_new(eval_type(builder))),
+                    builder.let("parameters", builder.list_new(eval_type(builder))),
                     builder.if_only(
-                        builder.call_method(builder.use("sig"), "self", builder.tuple()),
+                        builder.call_method(builder.use("signature"), "self", builder.tuple()),
                         push(
                             builder,
-                            builder.use("params"),
+                            builder.use("parameters"),
                             _raw_of(
                                 builder,
                                 builder.option_some(
                                     string_type(builder),
-                                    builder.call_method(builder.use("sig"), "iface", builder.tuple()),
+                                    builder.call_method(builder.use("signature"), "interface", builder.tuple()),
                                 ),
                             ),
                         ),
@@ -1660,25 +1728,31 @@ def module(builder):
                     builder.if_only(
                         _kind_is(builder, "callback"),
                         builder.sequence(
-                            builder.let("cparams", builder.list_new(eval_type(builder))),
+                            builder.let("callback_parameters", builder.list_new(eval_type(builder))),
                             # the arguments (the first buffer one) and the result are checked before any failure
                             # leaves: the errors of both are the hook's
-                            tm.gather_let(builder, "__cbc"),
+                            tm.gather_let(builder, "__callback_collector"),
                             builder.module_builder.labeled(
-                                "__cba",
+                                "__callback_arguments",
                                 builder.sequence(
                                     builder.foreach(
-                                        builder.call_method(builder.use("sig"), "cb_args", builder.tuple()),
-                                        "cp",
+                                        builder.call_method(
+                                            builder.use("signature"), "callback_arguments", builder.tuple()
+                                        ),
+                                        "callback_argument",
                                         builder.sequence(
                                             builder.if_only(
                                                 variant_is(
                                                     builder,
-                                                    builder.call_method(builder.use("cp"), "kind", builder.tuple()),
+                                                    builder.call_method(
+                                                        builder.use("callback_argument"), "kind", builder.tuple()
+                                                    ),
                                                     "buf",
                                                 ),
                                                 tm.fail_collect(
-                                                    builder, "__cbc", builder.module_builder.return_label("__cba")
+                                                    builder,
+                                                    "__callback_collector",
+                                                    builder.module_builder.return_label("__callback_arguments"),
                                                 )(
                                                     builder.concatenate(
                                                         builder.string(
@@ -1688,14 +1762,16 @@ def module(builder):
                                                     )
                                                 ),
                                             ),
-                                            _opt_param(
+                                            _option_parameter(
                                                 builder,
-                                                builder.use("cparams"),
-                                                builder.use("cp"),
+                                                builder.use("callback_parameters"),
+                                                builder.use("callback_argument"),
                                                 builder.if_else(
                                                     variant_is(
                                                         builder,
-                                                        builder.call_method(builder.use("cp"), "kind", builder.tuple()),
+                                                        builder.call_method(
+                                                            builder.use("callback_argument"), "kind", builder.tuple()
+                                                        ),
                                                         "handle",
                                                         "str",
                                                     ),
@@ -1703,71 +1779,87 @@ def module(builder):
                                                         _handle_types(
                                                             builder,
                                                             builder.call_method(
-                                                                builder.use("cp"), "iface", builder.tuple()
+                                                                builder.use("callback_argument"),
+                                                                "interface",
+                                                                builder.tuple(),
                                                             ),
                                                         ),
                                                         "type",
                                                     ),
                                                     _kind_type(
                                                         builder,
-                                                        builder.call_method(builder.use("cp"), "kind", builder.tuple()),
-                                                        WPARAM_TYPES,
+                                                        builder.call_method(
+                                                            builder.use("callback_argument"), "kind", builder.tuple()
+                                                        ),
+                                                        WASM_PARAMETER_TYPES,
                                                         "parameter",
                                                     ),
                                                 ),
                                                 tm.fail_collect(
-                                                    builder, "__cbc", builder.module_builder.return_label("__cba")
+                                                    builder,
+                                                    "__callback_collector",
+                                                    builder.module_builder.return_label("__callback_arguments"),
                                                 ),
                                             ),
                                         ),
                                     ),
                                 ),
                             ),
-                            builder.let("crk", builder.call_method(builder.use("sig"), "cb_ret", builder.tuple())),
+                            builder.let(
+                                "callback_result_kind",
+                                builder.call_method(builder.use("signature"), "callback_return", builder.tuple()),
+                            ),
                             builder.if_only(
-                                variant_is(builder, builder.use("crk"), "handle", "str", "buf"),
-                                tm.fail_collect(builder, "__cbc", builder.sequence())(
+                                variant_is(builder, builder.use("callback_result_kind"), "handle", "str", "buf"),
+                                tm.fail_collect(builder, "__callback_collector", builder.sequence())(
                                     builder.concatenate(
                                         builder.string("webidl: callback result of kind "),
-                                        kind_name(builder, builder.use("crk"), TKINDS),
+                                        kind_name(builder, builder.use("callback_result_kind"), TYPE_KINDS),
                                         builder.string(" is not supported: "),
                                         builder.use("iface"),
                                     )
                                 ),
                             ),
-                            tm.fail_gathered(builder, "__cbc", tm.fail_return(builder)),
-                            builder.let("cret", _kind_type(builder, builder.use("crk"), WRET_TYPES, "result")),
-                            count_let(builder, "ncp"),
-                            count_loop(builder, "ncp", builder.use("cparams")),
-                            builder.let("fparams", builder.list_new(eval_type(builder), builder.lower_use("t_pv"))),
+                            tm.fail_gathered(builder, "__callback_collector", tm.fail_return(builder)),
+                            builder.let(
+                                "callback_result_type",
+                                _kind_type(builder, builder.use("callback_result_kind"), WASM_RESULT_TYPES, "result"),
+                            ),
+                            count_let(builder, "callback_parameter_count"),
+                            count_loop(builder, "callback_parameter_count", builder.use("callback_parameters")),
+                            builder.let(
+                                "function_parameters", builder.list_new(eval_type(builder), builder.lower_use("t_pv"))
+                            ),
                             builder.if_only(
-                                builder.equal(builder.field(builder.use("ncp"), "v"), builder.int_of(1)),
+                                builder.equal(
+                                    builder.field(builder.use("callback_parameter_count"), "v"), builder.int_of(1)
+                                ),
                                 push(
                                     builder,
-                                    builder.use("fparams"),
-                                    builder.call_method(builder.use("cparams"), "get", builder.int_of(0)),
+                                    builder.use("function_parameters"),
+                                    builder.call_method(builder.use("callback_parameters"), "get", builder.int_of(0)),
                                 ),
                             ),
                             builder.if_only(
                                 builder.module_builder.operator_gt(
-                                    builder.field(builder.use("ncp"), "v"), builder.int_of(1)
+                                    builder.field(builder.use("callback_parameter_count"), "v"), builder.int_of(1)
                                 ),
                                 push(
                                     builder,
-                                    builder.use("fparams"),
+                                    builder.use("function_parameters"),
                                     builder.call(
                                         builder.lower(builder.field(builder.use("target"), "h_tuple")),
-                                        builder.use("cparams"),
+                                        builder.use("callback_parameters"),
                                     ),
                                 ),
                             ),
                             builder.let(
-                                "callt",
+                                "call_function_type",
                                 builder.call(
                                     builder.lower(builder.field(builder.use("target"), "h_fn")),
                                     builder.record(
-                                        entry("params", builder.use("fparams")),
-                                        entry("ret", builder.use("cret")),
+                                        entry("params", builder.use("function_parameters")),
+                                        entry("ret", builder.use("callback_result_type")),
                                     ),
                                 ),
                             ),
@@ -1775,11 +1867,12 @@ def module(builder):
                             # reference, the object pointer and the destroy's function reference
                             push(
                                 builder,
-                                builder.use("params"),
+                                builder.use("parameters"),
                                 builder.call(
                                     builder.lower(builder.field(builder.use("target"), "h_tuple")),
                                     builder.list_new(
-                                        eval_type(builder), *_callback_triple(builder, builder.use("callt"))
+                                        eval_type(builder),
+                                        *_callback_triple(builder, builder.use("call_function_type")),
                                     ),
                                 ),
                             ),
@@ -1787,46 +1880,57 @@ def module(builder):
                     ),
                     # every argument's parameter type is made before any failure leaves: the errors of all of them
                     # are the hook's
-                    tm.gather_let(builder, "__oac"),
+                    tm.gather_let(builder, "__argument_collector"),
                     builder.if_only(
                         builder.not_(_kind_is(builder, "callback")),
                         builder.foreach(
-                            builder.call_method(builder.use("sig"), "args", builder.tuple()),
-                            "ap",
+                            builder.call_method(builder.use("signature"), "args", builder.tuple()),
+                            "signature_argument",
                             builder.sequence(
-                                builder.let("ak", builder.call_method(builder.use("ap"), "kind", builder.tuple())),
-                                builder.let("abytes", variant_is(builder, builder.use("ak"), "str", "buf")),
+                                builder.let(
+                                    "argument_kind",
+                                    builder.call_method(builder.use("signature_argument"), "kind", builder.tuple()),
+                                ),
+                                builder.let(
+                                    "argument_bytes", variant_is(builder, builder.use("argument_kind"), "str", "buf")
+                                ),
                                 builder.let(
                                     "absent_able",
                                     or_bool(
                                         builder,
-                                        builder.call_method(builder.use("ap"), "optional", builder.tuple()),
-                                        builder.call_method(builder.use("ap"), "nullable", builder.tuple()),
+                                        builder.call_method(
+                                            builder.use("signature_argument"), "optional", builder.tuple()
+                                        ),
+                                        builder.call_method(
+                                            builder.use("signature_argument"), "nullable", builder.tuple()
+                                        ),
                                     ),
                                 ),
                                 # a required string or buffer is its two parameters; any other argument is one
                                 builder.if_else(
-                                    and_bool(builder, builder.use("abytes"), builder.not_(builder.use("absent_able"))),
+                                    and_bool(
+                                        builder, builder.use("argument_bytes"), builder.not_(builder.use("absent_able"))
+                                    ),
                                     builder.sequence(
-                                        push(builder, builder.use("params"), builder.lower_use("t_pu8")),
-                                        push(builder, builder.use("params"), builder.lower_use("t_usize")),
+                                        push(builder, builder.use("parameters"), builder.lower_use("t_pu8")),
+                                        push(builder, builder.use("parameters"), builder.lower_use("t_usize")),
                                     ),
                                     builder.module_builder.labeled(
-                                        "__oal",
+                                        "__argument_option",
                                         builder.sequence(
-                                            _opt_param(
+                                            _option_parameter(
                                                 builder,
-                                                builder.use("params"),
-                                                builder.use("ap"),
+                                                builder.use("parameters"),
+                                                builder.use("signature_argument"),
                                                 builder.if_else(
-                                                    builder.use("abytes"),
+                                                    builder.use("argument_bytes"),
                                                     builder.module_builder.as_(
-                                                        builder.lower_use("t_bytes"), eval_type(builder)
+                                                        builder.lower_use("bytes_type"), eval_type(builder)
                                                     ),
                                                     builder.if_else(
-                                                        variant_is(builder, builder.use("ak"), "handle"),
+                                                        variant_is(builder, builder.use("argument_kind"), "handle"),
                                                         # a borrow cast's import takes the handle its argument's
-                                                        # place holds as the i32 it is (wcref)
+                                                        # place holds as the i32 it is (hook_cast_borrow)
                                                         builder.if_else(
                                                             _kind_is(builder, "cast_ref"),
                                                             builder.module_builder.as_(
@@ -1835,20 +1939,24 @@ def module(builder):
                                                             _raw_of(
                                                                 builder,
                                                                 builder.call_method(
-                                                                    builder.use("ap"), "iface", builder.tuple()
+                                                                    builder.use("signature_argument"),
+                                                                    "interface",
+                                                                    builder.tuple(),
                                                                 ),
                                                             ),
                                                         ),
                                                         _kind_type(
                                                             builder,
-                                                            builder.use("ak"),
-                                                            WPARAM_TYPES,
+                                                            builder.use("argument_kind"),
+                                                            WASM_PARAMETER_TYPES,
                                                             "parameter",
                                                         ),
                                                     ),
                                                 ),
                                                 tm.fail_collect(
-                                                    builder, "__oac", builder.module_builder.return_label("__oal")
+                                                    builder,
+                                                    "__argument_collector",
+                                                    builder.module_builder.return_label("__argument_option"),
                                                 ),
                                             ),
                                         ),
@@ -1857,30 +1965,36 @@ def module(builder):
                             ),
                         ),
                     ),
-                    tm.fail_gathered(builder, "__oac", tm.fail_return(builder)),
-                    builder.let("ret_out", builder.call_method(builder.use("sig"), "ret_out", builder.tuple())),
-                    builder.let("rkind", builder.call_method(builder.use("sig"), "ret_kind", builder.tuple())),
-                    builder.let("rhandle", variant_is(builder, builder.use("rkind"), "handle", "str")),
+                    tm.fail_gathered(builder, "__argument_collector", tm.fail_return(builder)),
                     builder.let(
-                        "rty",
+                        "result_out", builder.call_method(builder.use("signature"), "return_out", builder.tuple())
+                    ),
+                    builder.let(
+                        "result_kind", builder.call_method(builder.use("signature"), "return_kind", builder.tuple())
+                    ),
+                    builder.let("result_handle", variant_is(builder, builder.use("result_kind"), "handle", "str")),
+                    builder.let(
+                        "result_type",
                         builder.if_else(
-                            builder.use("ret_out"),
+                            builder.use("result_out"),
                             builder.call(
                                 builder.lower(builder.field(builder.use("target"), "h_tuple")),
                                 builder.list_new(
                                     eval_type(builder),
                                     builder.module_builder.as_(builder.lower_use("t_i32"), eval_type(builder)),
-                                    _kind_type(builder, builder.use("rkind"), WRET_TYPES, "result"),
+                                    _kind_type(builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"),
                                 ),
                             ),
-                            _kind_type(builder, builder.use("rkind"), WRET_TYPES, "result"),
+                            _kind_type(builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"),
                         ),
                     ),
                     builder.let(
-                        "fnty",
+                        "function_type",
                         builder.call(
                             builder.lower(builder.field(builder.use("target"), "h_fn")),
-                            builder.record(entry("params", builder.use("params")), entry("ret", builder.use("rty"))),
+                            builder.record(
+                                entry("params", builder.use("parameters")), entry("ret", builder.use("result_type"))
+                            ),
                         ),
                     ),
                     builder.let(
@@ -1888,38 +2002,50 @@ def module(builder):
                         builder.call(
                             _webidl(builder, "mangle"),
                             builder.record(
-                                entry("iface", builder.call_method(builder.use("sig"), "iface", builder.tuple())),
-                                entry("member", builder.call_method(builder.use("sig"), "member", builder.tuple())),
+                                entry(
+                                    "interface",
+                                    builder.call_method(builder.use("signature"), "interface", builder.tuple()),
+                                ),
+                                entry(
+                                    "member", builder.call_method(builder.use("signature"), "member", builder.tuple())
+                                ),
                                 entry("kind", builder.use("kind")),
                             ),
                         ),
                     ),
                     builder.let(
-                        "ity",
+                        "import_type",
                         builder.call(
                             builder.lower(builder.field(builder.use("wasm32"), "h_import_t")),
                             builder.record(
                                 entry("module", builder.string(MODULE)),
                                 entry("name", builder.use("name")),
-                                entry("ty", builder.use("fnty")),
+                                entry("ty", builder.use("function_type")),
                             ),
                         ),
                     ),
-                    # A borrow cast: the `wcref` over the import, with the types its calls need (made here, where
-                    # the spec table is read).
+                    # A borrow cast: the `hook_cast_borrow` over the import, with the types its calls need (made here,
+                    # where the spec table is read).
                     builder.if_only(
                         _kind_is(builder, "cast_ref"),
                         builder.sequence(
                             builder.let(
-                                "crt",
+                                "cast_handle_types",
                                 _handle_types(builder, builder.option_some(string_type(builder), builder.use("iface"))),
                             ),
-                            builder.let("cra", _handle_types(builder, builder.option_none(string_type(builder)))),
-                            builder.let("crraw", _raw_of(builder, builder.option_none(string_type(builder)))),
                             builder.let(
-                                "crp", borrows.ref_type(builder, builder.use("crraw"), borrows.bk(builder, False))
+                                "cast_any_handle_types",
+                                _handle_types(builder, builder.option_none(string_type(builder))),
                             ),
-                            builder.let("cro", _opt_types(builder, builder.use("crp"), tm.fail_return(builder))),
+                            builder.let("cast_any_raw", _raw_of(builder, builder.option_none(string_type(builder)))),
+                            builder.let(
+                                "cast_pointer",
+                                borrows.ref_type(builder, builder.use("cast_any_raw"), borrows.bk(builder, False)),
+                            ),
+                            builder.let(
+                                "cast_option_types",
+                                _option_types(builder, builder.use("cast_pointer"), tm.fail_return(builder)),
+                            ),
                             return_method(
                                 builder,
                                 ok_code_value(
@@ -1934,14 +2060,26 @@ def module(builder):
                                                     "type",
                                                     construct(
                                                         builder,
-                                                        "wcref",
-                                                        entry("ity", builder.use("ity")),
+                                                        "hook_cast_borrow",
+                                                        entry("import_type", builder.use("import_type")),
                                                         entry("name", builder.use("name")),
-                                                        entry("src", builder.field(builder.use("cra"), "ref")),
-                                                        entry("ptr", builder.use("crp")),
-                                                        entry("opt", builder.field(builder.use("cro"), "type")),
-                                                        entry("some", builder.field(builder.use("cro"), "some")),
-                                                        entry("none", builder.field(builder.use("cro"), "none")),
+                                                        entry(
+                                                            "argument_type",
+                                                            builder.field(builder.use("cast_any_handle_types"), "ref"),
+                                                        ),
+                                                        entry("pointer", builder.use("cast_pointer")),
+                                                        entry(
+                                                            "option",
+                                                            builder.field(builder.use("cast_option_types"), "type"),
+                                                        ),
+                                                        entry(
+                                                            "some",
+                                                            builder.field(builder.use("cast_option_types"), "some"),
+                                                        ),
+                                                        entry(
+                                                            "none",
+                                                            builder.field(builder.use("cast_option_types"), "none"),
+                                                        ),
                                                         entry(
                                                             "under",
                                                             _raw_of(
@@ -1951,7 +2089,10 @@ def module(builder):
                                                                 ),
                                                             ),
                                                         ),
-                                                        entry("owned", builder.field(builder.use("crt"), "type")),
+                                                        entry(
+                                                            "owned",
+                                                            builder.field(builder.use("cast_handle_types"), "type"),
+                                                        ),
                                                     ),
                                                 ),
                                                 # The import's name: the data a lifted hook exports (as a string).
@@ -1964,29 +2105,38 @@ def module(builder):
                         ),
                     ),
                     builder.if_only(
-                        builder.use("ret_out"),
+                        builder.use("result_out"),
                         builder.sequence(
                             builder.let(
-                                "rhts",
+                                "result_handle_types",
                                 builder.if_else(
-                                    builder.use("rhandle"),
+                                    builder.use("result_handle"),
                                     _handle_types(
-                                        builder, builder.call_method(builder.use("sig"), "ret_iface", builder.tuple())
+                                        builder,
+                                        builder.call_method(
+                                            builder.use("signature"), "return_interface", builder.tuple()
+                                        ),
                                     ),
                                     builder.record(
                                         entry(
                                             "type",
-                                            _kind_type(builder, builder.use("rkind"), WRET_TYPES, "result"),
+                                            _kind_type(
+                                                builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"
+                                            ),
                                         ),
                                         entry(
                                             "own",
-                                            _kind_type(builder, builder.use("rkind"), WRET_TYPES, "result"),
+                                            _kind_type(
+                                                builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"
+                                            ),
                                         ),
                                         *[
                                             entry(
-                                                kname,
+                                                borrow_kind,
                                                 builder.call(
-                                                    builder.lower(builder.field(builder.use("destructor"), kname)),
+                                                    builder.lower(
+                                                        builder.field(builder.use("destructor"), borrow_kind)
+                                                    ),
                                                     builder.record(
                                                         entry("xx", xx(builder)),
                                                         entry("loc", loc(builder)),
@@ -1994,36 +2144,39 @@ def module(builder):
                                                             "type",
                                                             _kind_type(
                                                                 builder,
-                                                                builder.use("rkind"),
-                                                                WRET_TYPES,
+                                                                builder.use("result_kind"),
+                                                                WASM_RESULT_TYPES,
                                                                 "result",
                                                             ),
                                                         ),
                                                     ),
                                                 ),
                                             )
-                                            for kname in ["ref", "mut"]
+                                            for borrow_kind in ["ref", "mut"]
                                         ],
                                     ),
                                 ),
                             ),
                             builder.let(
-                                "radopt",
+                                "result_adopter",
                                 builder.if_else(
-                                    builder.use("rhandle"),
+                                    builder.use("result_handle"),
                                     _handle_adopter(
-                                        builder, builder.call_method(builder.use("sig"), "ret_iface", builder.tuple())
+                                        builder,
+                                        builder.call_method(
+                                            builder.use("signature"), "return_interface", builder.tuple()
+                                        ),
                                     ),
                                     _adopter(
                                         builder,
-                                        builder.field(builder.use("rhts"), "type"),
-                                        builder.field(builder.use("rhts"), "type"),
-                                        builder.field(builder.use("rhts"), "type"),
+                                        builder.field(builder.use("result_handle_types"), "type"),
+                                        builder.field(builder.use("result_handle_types"), "type"),
+                                        builder.field(builder.use("result_handle_types"), "type"),
                                     ),
                                 ),
                             ),
                             builder.let(
-                                "optr",
+                                "option_types",
                                 unwrap_method(
                                     builder,
                                     builder.call(
@@ -2031,7 +2184,7 @@ def module(builder):
                                         builder.record(
                                             entry("xx", xx(builder)),
                                             entry("loc", loc(builder)),
-                                            entry("elem", builder.field(builder.use("rhts"), "type")),
+                                            entry("elem", builder.field(builder.use("result_handle_types"), "type")),
                                         ),
                                     ),
                                     code_value_type(builder),
@@ -2051,14 +2204,14 @@ def module(builder):
                                                     "type",
                                                     construct(
                                                         builder,
-                                                        "wopt",
-                                                        entry("ity", builder.use("ity")),
+                                                        "hook_optional",
+                                                        entry("import_type", builder.use("import_type")),
                                                         entry("name", builder.use("name")),
                                                         entry(
-                                                            "oft",
-                                                            builder.field(builder.use("optr"), "of"),
+                                                            "option_of",
+                                                            builder.field(builder.use("option_types"), "of"),
                                                         ),
-                                                        entry("adopt", builder.use("radopt")),
+                                                        entry("adopt", builder.use("result_adopter")),
                                                     ),
                                                 ),
                                                 entry("data", builder.use("name")),
@@ -2070,7 +2223,7 @@ def module(builder):
                         ),
                     ),
                     builder.if_only(
-                        builder.use("rhandle"),
+                        builder.use("result_handle"),
                         return_method(
                             builder,
                             ok_code_value(
@@ -2085,8 +2238,8 @@ def module(builder):
                                                 "type",
                                                 construct(
                                                     builder,
-                                                    "wret",
-                                                    entry("ity", builder.use("ity")),
+                                                    "hook_owning",
+                                                    entry("import_type", builder.use("import_type")),
                                                     entry("name", builder.use("name")),
                                                     entry("take", _kind_is(builder, "callback")),
                                                     entry(
@@ -2094,7 +2247,9 @@ def module(builder):
                                                         _handle_adopter(
                                                             builder,
                                                             builder.call_method(
-                                                                builder.use("sig"), "ret_iface", builder.tuple()
+                                                                builder.use("signature"),
+                                                                "return_interface",
+                                                                builder.tuple(),
                                                             ),
                                                         ),
                                                     ),
@@ -2114,7 +2269,7 @@ def module(builder):
                             code_value_of(
                                 builder,
                                 code_none(builder, loc(builder)),
-                                builder.call(builder.eval_builtin("value_empty"), builder.use("ity")),
+                                builder.call(builder.eval_builtin("value_empty"), builder.use("import_type")),
                             ),
                         )
                     ),
@@ -2123,36 +2278,39 @@ def module(builder):
             entry("exception_type", builder.option_type_lowered_none()),
         )
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.finish(builder.use("d_ops")))
-    defs = []
-    defs.append(entry("wop_t_new", builder.field(builder.use("wop_t"), "new")))
-    defs.append(entry("handle", builder.field(builder.use("handle_b"), "func")))
-    defs.append(entry("handle_any", builder.field(builder.use("handle_any_b"), "func")))
-    defs.append(entry("global_hook", builder.field(builder.use("global_hook_b"), "func")))
-    defs.append(entry("t_i32", builder.use("t_i32")))
-    defs.append(entry("bytes_t", builder.use("t_bytes")))
-    defs.append(entry("release_t", builder.use("release_t")))
-    x.append(builder.return_(builder.record(*defs)))
+    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer_spec")))
+    definitions = []
+    definitions.append(entry("hook_kind_new", builder.field(builder.use("hook_kind"), "new")))
+    definitions.append(entry("handle", builder.field(builder.use("handle_b"), "func")))
+    definitions.append(entry("handle_any", builder.field(builder.use("handle_any_b"), "func")))
+    definitions.append(entry("global_hook", builder.field(builder.use("global_hook_b"), "func")))
+    definitions.append(entry("t_i32", builder.use("t_i32")))
+    definitions.append(entry("bytes_type", builder.use("bytes_type")))
+    definitions.append(entry("release_type", builder.use("release_type")))
+    out.append(builder.return_(builder.record(*definitions)))
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     top = []
     top.extend(_target_imports(builder))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
-    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(x))))
+    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(out))))
     exports = []
     exports.append(entry("module", builder.string(MODULE)))
-    top.append(builder.let("gfn_d", builder.define()))
+    top.append(builder.let("definer_hooks", builder.define()))
     # The hook kinds as const functions: each calls its kind object's function aspect with the caller's argument.
     for kind in HOOK_KINDS:
         top.append(
             builder.let(
-                kind + "_o",
+                kind + "_object",
                 builder.call(
-                    builder.field(builder.use("k"), "wop_t_new"),
+                    builder.field(builder.use("k"), "hook_kind_new"),
                     builder.record(
-                        entry("kind", builder.call(builder.field(builder.use("webidl"), "mk_" + kind), builder.tuple()))
+                        entry(
+                            "kind",
+                            builder.call(builder.field(builder.use("webidl"), "hook_kind_" + kind), builder.tuple()),
+                        )
                     ),
                 ),
             )
@@ -2166,7 +2324,7 @@ def module(builder):
                 builder,
                 aspect_interface(builder, "function"),
                 "call",
-                builder.lower(builder.use(kind + "_o")),
+                builder.lower(builder.use(kind + "_object")),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
@@ -2175,25 +2333,27 @@ def module(builder):
                         code_value_of(
                             builder,
                             code_none(builder, loc(builder)),
-                            builder.call(builder.eval_builtin("value_empty"), builder.lower(builder.use(kind + "_o"))),
+                            builder.call(
+                                builder.eval_builtin("value_empty"), builder.lower(builder.use(kind + "_object"))
+                            ),
                         ),
                     ),
                     entry("argument", argument(builder, "argument")),
                 ),
             ),
-            definer_name="gfn_d",
+            definer_name="definer_hooks",
         )
         exports.append(entry(kind, builder.field(builder.use(kind + "_b"), "func")))
     exports.append(entry("handle", builder.field(builder.use("k"), "handle")))
     exports.append(entry("handle_any", builder.field(builder.use("k"), "handle_any")))
-    exports.append(entry("bytes_t", builder.field(builder.use("k"), "bytes_t")))
+    exports.append(entry("bytes_t", builder.field(builder.use("k"), "bytes_type")))
     # `global` is a set of its own: code that calls it (in a function body) reaches only it, not the hook kinds
     # (whose definitions reach the spec table).
-    top.append(builder.let("gfn_global", builder.define()))
+    top.append(builder.let("definer_global", builder.define()))
     for special in [GLOBAL]:
         top.append(
             builder.let(
-                special + "_o",
+                special + "_object",
                 builder.field(builder.call(builder.field(builder.use("k"), "global_hook"), builder.tuple()), "hook"),
             )
         )
@@ -2206,7 +2366,7 @@ def module(builder):
                 builder,
                 aspect_interface(builder, "function"),
                 "call",
-                builder.lower(builder.use(special + "_o")),
+                builder.lower(builder.use(special + "_object")),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
@@ -2217,17 +2377,17 @@ def module(builder):
                             code_none(builder, loc(builder)),
                             builder.call(
                                 builder.eval_builtin("value_empty"),
-                                builder.lower(builder.use(special + "_o")),
+                                builder.lower(builder.use(special + "_object")),
                             ),
                         ),
                     ),
                     entry("argument", argument(builder, "argument")),
                 ),
             ),
-            definer_name="gfn_global",
+            definer_name="definer_global",
         )
         exports.append(entry(special, builder.field(builder.use(special + "_b"), "func")))
-    top.append(builder.finish(builder.use("gfn_d")))
-    top.append(builder.finish(builder.use("gfn_global")))
+    top.append(builder.finish(builder.use("definer_hooks")))
+    top.append(builder.finish(builder.use("definer_global")))
     top.append(builder.return_(builder.record(*exports)))
     return top

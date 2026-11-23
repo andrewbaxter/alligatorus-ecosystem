@@ -14,16 +14,20 @@ FILE = "crt-browser-heapcheck.atz"
 
 def module(builder):
     crt = crt_browser.Crt(builder)
-    k = crt.k
+    kit = crt.kit
     for name in heapcheck.HEAP_FNS:
-        ex = next(x for x in libc_core.EXTERNS if x.name == name)
-        crt.extern("dl" + name, "dl" + name, ex.params, ex.ret)
+        extern = next(candidate for candidate in libc_core.EXTERNS if candidate.name == name)
+        crt.extern("dl" + name, "dl" + name, extern.params, extern.ret)
     crt.global_("heap_live", "t_i32")
-    live = k.at(k.gptr("heap_live"))
-    for name, params, stmts in heapcheck.counting_fns(
-        builder, k, lambda name: "dl" + name, lambda delta: k.set(live, k.add(live, builder.number(delta))), k.ret
+    live = kit.at(kit.gptr("heap_live"))
+    for name, parameters, statements in heapcheck.counting_fns(
+        builder,
+        kit,
+        lambda name: "dl" + name,
+        lambda delta: kit.set(live, kit.add(live, builder.number(delta))),
+        kit.ret,
     ):
-        crt.fn(name, params, stmts)
-    crt.host_fn("heap_live", k.fn_t([], "t_i32"), [k.ret(live)])
+        crt.function(name, parameters, statements)
+    crt.host_function("heap_live", kit.fn_t([], "t_i32"), [kit.ret(live)])
     crt.dlmalloc_flags.append("-DUSE_DL_PREFIX")
     return crt.finish()

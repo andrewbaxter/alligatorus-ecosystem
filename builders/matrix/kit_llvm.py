@@ -7,22 +7,22 @@ from ..root_mode import APP, platform_let, root_mode_finish
 from . import kit_native, kits
 
 NATIVE = kit_native.Native(
-    lib="llvm-ir-22.atz",
-    mod="ll",
+    library_file="llvm-ir-22.atz",
+    module_binding="llvm_module",
     entry=lambda builder, fields: builder.call(
         builder.field(builder.use("platform"), "main_fn"), builder.record(*fields)
     ),
-    entry_ret="i32",
-    prims=kits.LLVM.types["int"] + kits.LLVM.types["uint"] + kits.LLVM.types["float"] + ["i1", "void"],
-    libraries={"option": "option-llvm.atz", "union": "union-llvm.atz", "iface": "iface-tagged-llvm.atz"},
+    entry_return="i32",
+    primitives=kits.LLVM.types["int"] + kits.LLVM.types["uint"] + kits.LLVM.types["float"] + ["i1", "void"],
+    libraries={"option": "option-llvm.atz", "union": "union-llvm.atz", "interface": "iface-tagged-llvm.atz"},
     fail=lambda builder, body, index: builder.return_(
-        builder.module_builder.as_(builder.number(index), body.ty("i32"))
+        builder.module_builder.as_(builder.number(index), body.type_("i32"))
     ),
-    exit_ok=lambda builder, body: [builder.return_(builder.module_builder.as_(builder.number(0), body.ty("i32")))],
+    exit_ok=lambda builder, body: [builder.return_(builder.module_builder.as_(builder.number(0), body.type_("i32")))],
     imports=lambda builder, top: top.append(platform_let(builder)),
-    finish=lambda builder: root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")),
+    finish=lambda builder: root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")),
 )
 
 
-def program(builder, matrix_file, decls, fns, stmts):
-    return kit_native.program(NATIVE, builder, matrix_file, decls, fns, stmts)
+def program(builder, matrix_file, declarations, functions, statements):
+    return kit_native.program(NATIVE, builder, matrix_file, declarations, functions, statements)
