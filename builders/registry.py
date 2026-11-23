@@ -683,6 +683,7 @@ WASI = {
     "llvm": [
         ("struct-test.atz", "struct_test", ()),
         ("struct-decl-test.atz", "struct_decl_test", ()),
+        ("llvm-wasm32-test.atz", "llvm_wasm32_test", ()),
     ],
     "core": [
         ("values-test.atz", "values_test", ()),
