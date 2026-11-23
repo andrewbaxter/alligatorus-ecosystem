@@ -58,12 +58,13 @@ def externs_module(builder, externs, reexport=()):
     llvm = llvm_top(builder)
     bind_types(builder, top, llvm)
     for extern, _ in externs:
-        top.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, llvm)))
+        top.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
     fields = []
     for extern, libraries in externs:
         fields.append(
             builder.entry(
-                extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_fn_t"), *libraries)
+                extern.name,
+                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), *libraries),
             )
         )
     fields += [builder.entry(name, builder.field(builder.use("core"), name)) for name in reexport]

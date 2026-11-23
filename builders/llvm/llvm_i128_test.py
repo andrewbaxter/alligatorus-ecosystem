@@ -30,7 +30,7 @@ def module(builder):
         )
     )
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
-    top.append(builder.let("s_unset", builder.call_method(builder.use("ll"), "cstr", builder.string(UNSET))))
+    top.append(builder.let("string_unset", builder.call_method(builder.use("ll"), "cstr", builder.string(UNSET))))
 
     module_builder = builder.module_builder
 
@@ -75,7 +75,9 @@ def module(builder):
             "zero",
             cast(
                 convert(
-                    "ptr_to_int", builder.call(lower_field("c", "getenv"), lower_use("s_unset")), lower_use("t_isize")
+                    "ptr_to_int",
+                    builder.call(lower_field("c", "getenv"), lower_use("string_unset")),
+                    lower_use("t_isize"),
                 ),
                 "t_i128",
             ),
@@ -83,15 +85,15 @@ def module(builder):
         builder.let("one", add(zero, builder.number(1))),
         # multiplication: (2^40 + 1)^2 = 2^80 + 2^41 + 1; -3 * 2^70 = -(2^71 + 2^70)
         builder.let(
-            "sq",
+            "square",
             module_builder.operator_mul(
                 add(power_of_two(40), builder.number(1)), add(power_of_two(40), builder.number(1))
             ),
         ),
-        check(equal(module_builder.operator_shr(builder.use("sq"), builder.number(80)), one)),
+        check(equal(module_builder.operator_shr(builder.use("square"), builder.number(80)), one)),
         check(
             equal(
-                module_builder.operator_sub(builder.use("sq"), power_of_two(80)),
+                module_builder.operator_sub(builder.use("square"), power_of_two(80)),
                 add(power_of_two(41), builder.number(1)),
             )
         ),
@@ -103,19 +105,41 @@ def module(builder):
         ),
         # division and remainder truncate toward zero: -(5 * 2^64 + 3) by 2^64; 7 * 2^100 + 1 by -7
         builder.let(
-            "a",
+            "negative_dividend",
             neg(add(module_builder.operator_mul(add(zero, builder.number(5)), power_of_two(64)), builder.number(3))),
         ),
-        check(equal(module_builder.operator_div(builder.use("a"), power_of_two(64)), neg(builder.number(5)))),
-        check(equal(module_builder.operator_mod(builder.use("a"), power_of_two(64)), neg(builder.number(3)))),
-        builder.let(
-            "b", add(module_builder.operator_mul(add(zero, builder.number(7)), power_of_two(100)), builder.number(1))
-        ),
-        check(equal(module_builder.operator_div(builder.use("b"), neg(builder.number(7))), neg(power_of_two(100)))),
-        check(equal(module_builder.operator_mod(builder.use("b"), neg(builder.number(7))), one)),
-        check(equal(module_builder.operator_div(neg(builder.use("b")), neg(builder.number(7))), power_of_two(100))),
         check(
-            equal(module_builder.operator_mod(neg(builder.use("b")), neg(builder.number(7))), neg(builder.number(1)))
+            equal(
+                module_builder.operator_div(builder.use("negative_dividend"), power_of_two(64)), neg(builder.number(5))
+            )
+        ),
+        check(
+            equal(
+                module_builder.operator_mod(builder.use("negative_dividend"), power_of_two(64)), neg(builder.number(3))
+            )
+        ),
+        builder.let(
+            "positive_dividend",
+            add(module_builder.operator_mul(add(zero, builder.number(7)), power_of_two(100)), builder.number(1)),
+        ),
+        check(
+            equal(
+                module_builder.operator_div(builder.use("positive_dividend"), neg(builder.number(7))),
+                neg(power_of_two(100)),
+            )
+        ),
+        check(equal(module_builder.operator_mod(builder.use("positive_dividend"), neg(builder.number(7))), one)),
+        check(
+            equal(
+                module_builder.operator_div(neg(builder.use("positive_dividend")), neg(builder.number(7))),
+                power_of_two(100),
+            )
+        ),
+        check(
+            equal(
+                module_builder.operator_mod(neg(builder.use("positive_dividend")), neg(builder.number(7))),
+                neg(builder.number(1)),
+            )
         ),
         # shifts: across the 64-bit boundary, the sign bit arithmetic and logical
         check(
@@ -150,9 +174,9 @@ def module(builder):
         check(equal(cast(neg(add(power_of_two(64), builder.number(1))), "t_i64"), builder.number(-1))),
         check(equal(cast(power_of_two(63), "t_i64"), builder.use("i64_min"))),
         # num_cast from and to f64: exact powers of two both ways, the minimum, truncation toward zero
-        builder.let("f100", cast(power_of_two(100), "t_f64")),
-        check(equal(builder.use("f100"), builder.number(2.0**100))),
-        check(equal(cast(builder.use("f100"), "t_i128"), power_of_two(100))),
+        builder.let("two_to_100_f64", cast(power_of_two(100), "t_f64")),
+        check(equal(builder.use("two_to_100_f64"), builder.number(2.0**100))),
+        check(equal(cast(builder.use("two_to_100_f64"), "t_i128"), power_of_two(100))),
         check(equal(cast(neg(power_of_two(126)), "t_f64"), builder.number(-(2.0**126)))),
         check(equal(cast(cast(power_of_two(127), "t_f64"), "t_i128"), power_of_two(127))),
         check(

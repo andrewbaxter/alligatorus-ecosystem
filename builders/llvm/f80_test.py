@@ -74,21 +74,21 @@ def module(builder, mode=APP):
         )
     signatures = [
         ("main_fn_t", [], "t_i32"),
-        ("p80_fn_t", ["t_pu8"], "t_void"),
-        ("div_fn_t", ["t_u16", "t_f80", "t_f80"], "t_f80"),
-        ("cw_fn_t", ["t_u16"], "t_void"),
-        ("trunc_fn_t", ["t_u16", "t_f80"], "t_f32"),
-        ("un_fn_t", ["t_f80"], "t_f80"),
-        ("bin_fn_t", ["t_f80", "t_f80"], "t_f80"),
-        ("cmp_fn_t", ["t_f80", "t_f80"], "t_i32"),
-        ("i2f_fn_t", ["t_i64"], "t_f80"),
-        ("f2i_fn_t", ["t_f80"], "t_i64"),
-        ("d2f_fn_t", ["t_f64"], "t_f80"),
-        ("dd_fn_t", ["t_f64", "t_f64"], "t_f64"),
-        ("ff_fn_t", ["t_f32", "t_f32"], "t_f32"),
-        ("asm_cw_fn_t", ["t_pu16"], "t_void"),
+        ("print_f80_fn_t", ["t_pu8"], "t_void"),
+        ("divide_fn_t", ["t_u16", "t_f80", "t_f80"], "t_f80"),
+        ("control_word_fn_t", ["t_u16"], "t_void"),
+        ("truncate_fn_t", ["t_u16", "t_f80"], "t_f32"),
+        ("unary_fn_t", ["t_f80"], "t_f80"),
+        ("binary_fn_t", ["t_f80", "t_f80"], "t_f80"),
+        ("compare_fn_t", ["t_f80", "t_f80"], "t_i32"),
+        ("integer_to_f80_fn_t", ["t_i64"], "t_f80"),
+        ("f80_to_integer_fn_t", ["t_f80"], "t_i64"),
+        ("f64_to_f80_fn_t", ["t_f64"], "t_f80"),
+        ("divide_f64_fn_t", ["t_f64", "t_f64"], "t_f64"),
+        ("divide_f32_fn_t", ["t_f32", "t_f32"], "t_f32"),
+        ("asm_control_word_fn_t", ["t_pu16"], "t_void"),
         ("plain_fn_t", ["t_f80", "t_f80"], "t_f80"),
-        ("if_fn_t", ["t_i64", "t_f80"], "t_f80"),
+        ("integer_f80_fn_t", ["t_i64", "t_f80"], "t_f80"),
     ]
     for name, parameter_types, result_type in signatures:
         top.append(builder.let(name, _function_type(builder, llvm, parameter_types, result_type)))
@@ -152,26 +152,26 @@ def module(builder, mode=APP):
     if mode == ERROR_PLAIN:
         func(
             "plain",
-            ["a", "b"],
+            ["left", "right"],
             "plain_fn_t",
-            builder.module_builder.operator_add(builder.use("a"), builder.use("b")),
+            builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
             "func_fn",
         )
         top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
         return top
 
     # Scratch globals: the f80 being printed, an f32 result, the control word fldcw loads and the one fnstcw stores.
-    global_definition("g_f", "t_f80", initializer("zero"))
-    global_definition("g_s", "t_f32", initializer("zero"))
-    global_definition("g_cw", "t_u16", initializer("zero"))
-    global_definition("g_cwr", "t_u16", initializer("zero"))
-    global_definition("g_init", "t_f80", initializer("float", builder.number(0.1)))
+    global_definition("global_f80", "t_f80", initializer("zero"))
+    global_definition("global_f32", "t_f32", initializer("zero"))
+    global_definition("global_control_word", "t_u16", initializer("zero"))
+    global_definition("global_control_word_read", "t_u16", initializer("zero"))
+    global_definition("global_initialized", "t_f80", initializer("float", builder.number(0.1)))
     # A constant f80 list (its literals encoded by the factory's host code): its declaration points to the data.
     declare(
-        "tbl",
+        "table",
         "const_list",
         builder.entry("mod", builder.use("ll")),
-        builder.entry("name", builder.string("tbl")),
+        builder.entry("name", builder.string("table")),
         builder.entry("elem", builder.use("t_f80")),
         builder.entry(
             "values",
@@ -185,28 +185,28 @@ def module(builder, mode=APP):
         builder.let("f80_align", builder.call(builder.field(builder.use("values"), "align"), builder.use("t_f80")))
     )
 
-    asm("fldcw", "fldcw $0", "*m,~{fpcr},~{memory}", "asm_cw_fn_t", [0])
-    asm("fnstcw", "fnstcw $0", "=*m,~{memory}", "asm_cw_fn_t", [0])
-    asm("fsin", "fsin", "={st},0", "un_fn_t", [])
-    asm("fyl2x", "fyl2x", "={st},0,{st(1)},~{st(1)}", "bin_fn_t", [])
+    asm("fldcw", "fldcw $0", "*m,~{fpcr},~{memory}", "asm_control_word_fn_t", [0])
+    asm("fnstcw", "fnstcw $0", "=*m,~{memory}", "asm_control_word_fn_t", [0])
+    asm("fsin", "fsin", "={st},0", "unary_fn_t", [])
+    asm("fyl2x", "fyl2x", "={st},0,{st(1)},~{st(1)}", "binary_fn_t", [])
 
-    c_string("s_x2", "%02x")
-    c_string("s_x8", "%08x\n")
-    c_string("s_d", "%d\n")
-    c_string("s_ld", "%lld\n")
-    c_string("s_nl", "\n")
+    c_string("string_hex_byte", "%02x")
+    c_string("string_hex_word", "%08x\n")
+    c_string("string_decimal", "%d\n")
+    c_string("string_long_decimal", "%lld\n")
+    c_string("string_newline", "\n")
 
-    # p80(label): prints the label and g_f's value bytes, most significant first.
-    printed_bytes = pointer(_lower_use(builder, "g_f"), "t_pu8")
+    # print_f80(label): prints the label and global_f80's value bytes, most significant first.
+    printed_bytes = pointer(_lower_use(builder, "global_f80"), "t_pu8")
     func(
-        "p80",
+        "print_f80",
         ["label"],
-        "p80_fn_t",
+        "print_f80_fn_t",
         builder.sequence(
             builder.call(printf, builder.tuple(builder.use("label"))),
             *[
                 print_formatted(
-                    "s_x2",
+                    "string_hex_byte",
                     builder.call(
                         builder.field(tm.pointer_at(builder, printed_bytes, builder.number(i)), "wrap"),
                         _lower_use(builder, "t_i32"),
@@ -214,60 +214,62 @@ def module(builder, mode=APP):
                 )
                 for i in range(9, -1, -1)
             ],
-            print_formatted("s_nl"),
+            print_formatted("string_newline"),
         ),
         "func_fn",
     )
 
     def load_control_word(control_word):
         return [
-            builder.module_builder.set(_lower_use(builder, "g_cw"), control_word),
-            call("fldcw", pointer(_lower_use(builder, "g_cw"), "t_pu16")),
+            builder.module_builder.set(_lower_use(builder, "global_control_word"), control_word),
+            call("fldcw", pointer(_lower_use(builder, "global_control_word"), "t_pu16")),
         ]
 
     restore = load_control_word(u16(CONTROL_WORD_NEAREST))
     # Strict functions: each loads its control word, computes, and restores round-to-nearest/64-bit precision.
     func(
-        "div_cw",
-        ["cw", "a", "b"],
-        "div_fn_t",
+        "divide_control_word",
+        ["control_word", "left", "right"],
+        "divide_fn_t",
         builder.sequence(
-            *load_control_word(builder.use("cw")),
-            builder.let("r", builder.module_builder.operator_div(builder.use("a"), builder.use("b"))),
+            *load_control_word(builder.use("control_word")),
+            builder.let("result", builder.module_builder.operator_div(builder.use("left"), builder.use("right"))),
             *restore,
-            builder.return_(builder.use("r")),
+            builder.return_(builder.use("result")),
         ),
         "func_strict_fn",
     )
     func(
-        "cw_read",
-        ["cw"],
-        "cw_fn_t",
+        "control_word_read",
+        ["control_word"],
+        "control_word_fn_t",
         builder.sequence(
-            *load_control_word(builder.use("cw")),
-            call("fnstcw", pointer(_lower_use(builder, "g_cwr"), "t_pu16")),
+            *load_control_word(builder.use("control_word")),
+            call("fnstcw", pointer(_lower_use(builder, "global_control_word_read"), "t_pu16")),
             *restore,
         ),
         "func_strict_fn",
     )
     func(
-        "trunc_cw",
-        ["cw", "a"],
-        "trunc_fn_t",
+        "truncate_control_word",
+        ["control_word", "left"],
+        "truncate_fn_t",
         builder.sequence(
-            *load_control_word(builder.use("cw")),
-            builder.let("r", builder.call(builder.field(builder.use("a"), "to_float"), _lower_use(builder, "t_f32"))),
+            *load_control_word(builder.use("control_word")),
+            builder.let(
+                "result", builder.call(builder.field(builder.use("left"), "to_float"), _lower_use(builder, "t_f32"))
+            ),
             *restore,
-            builder.return_(builder.use("r")),
+            builder.return_(builder.use("result")),
         ),
         "func_strict_fn",
     )
     func(
-        "lt",
-        ["a", "b"],
-        "cmp_fn_t",
+        "less_than",
+        ["left", "right"],
+        "compare_fn_t",
         builder.if_else(
-            builder.module_builder.operator_lt(builder.use("a"), builder.use("b")),
+            builder.module_builder.operator_lt(builder.use("left"), builder.use("right")),
             builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32")),
             builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32")),
         ),
@@ -275,70 +277,71 @@ def module(builder, mode=APP):
     )
     func(
         "i2f",
-        ["v"],
-        "i2f_fn_t",
-        builder.module_builder.as_(builder.use("v"), _lower_use(builder, "t_f80")),
+        ["value"],
+        "integer_to_f80_fn_t",
+        builder.module_builder.as_(builder.use("value"), _lower_use(builder, "t_f80")),
         "func_strict_fn",
     )
     func(
         "f2i",
-        ["v"],
-        "f2i_fn_t",
-        builder.call(builder.field(builder.use("v"), "trunc"), _lower_use(builder, "t_i64")),
+        ["value"],
+        "f80_to_integer_fn_t",
+        builder.call(builder.field(builder.use("value"), "trunc"), _lower_use(builder, "t_i64")),
         "func_strict_fn",
     )
     func(
         "d2f",
-        ["v"],
-        "d2f_fn_t",
-        builder.module_builder.as_(builder.use("v"), _lower_use(builder, "t_f80")),
+        ["value"],
+        "f64_to_f80_fn_t",
+        builder.module_builder.as_(builder.use("value"), _lower_use(builder, "t_f80")),
         "func_strict_fn",
     )
     # -((a * b - a) / b + a % b): every f80 operator in one strict function.
     func(
         "mix",
-        ["a", "b"],
-        "bin_fn_t",
+        ["left", "right"],
+        "binary_fn_t",
         builder.module_builder.operator_neg(
             builder.module_builder.operator_add(
                 builder.module_builder.operator_div(
                     builder.module_builder.operator_sub(
-                        builder.module_builder.operator_mul(builder.use("a"), builder.use("b")), builder.use("a")
+                        builder.module_builder.operator_mul(builder.use("left"), builder.use("right")),
+                        builder.use("left"),
                     ),
-                    builder.use("b"),
+                    builder.use("right"),
                 ),
-                builder.module_builder.operator_mod(builder.use("a"), builder.use("b")),
+                builder.module_builder.operator_mod(builder.use("left"), builder.use("right")),
             )
         ),
         "func_strict_fn",
     )
     # An i64 operand widens to the f80 (its 64-bit mantissa holds every i64).
     func(
-        "imix",
-        ["a", "b"],
-        "if_fn_t",
-        builder.module_builder.operator_add(builder.use("a"), builder.use("b")),
+        "integer_mix",
+        ["left", "right"],
+        "integer_f80_fn_t",
+        builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
         "func_strict_fn",
     )
     func(
-        "dd",
-        ["a", "b"],
-        "dd_fn_t",
-        builder.module_builder.operator_div(builder.use("a"), builder.use("b")),
+        "divide_f64",
+        ["left", "right"],
+        "divide_f64_fn_t",
+        builder.module_builder.operator_div(builder.use("left"), builder.use("right")),
         "func_strict_fn",
     )
     func(
-        "ff",
-        ["a", "b"],
-        "ff_fn_t",
-        builder.module_builder.operator_div(builder.use("a"), builder.use("b")),
+        "divide_f32",
+        ["left", "right"],
+        "divide_f32_fn_t",
+        builder.module_builder.operator_div(builder.use("left"), builder.use("right")),
         "func_strict_fn",
     )
 
     labels = []
 
     def label(text):
-        binding = "s_l" + str(len(labels))
+        binding = "string_label_" + str(len(labels))
         labels.append(binding)
         c_string(binding, text + " ")
         return binding
@@ -346,15 +349,16 @@ def module(builder, mode=APP):
     body = []
 
     def show(text, value):
-        body.append(builder.module_builder.set(_lower_use(builder, "g_f"), value))
-        body.append(call("p80", _lower_use(builder, label(text))))
+        body.append(builder.module_builder.set(_lower_use(builder, "global_f80"), value))
+        body.append(call("print_f80", _lower_use(builder, label(text))))
 
     def show_f32(text, value):
-        body.append(builder.module_builder.set(_lower_use(builder, "g_s"), value))
+        body.append(builder.module_builder.set(_lower_use(builder, "global_f32"), value))
         body.append(builder.call(printf, builder.tuple(_lower_use(builder, label(text)))))
         body.append(
             print_formatted(
-                "s_x8", tm.pointer_at(builder, pointer(_lower_use(builder, "g_s"), "t_pu32"), builder.number(0))
+                "string_hex_word",
+                tm.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
             )
         )
 
@@ -374,19 +378,21 @@ def module(builder, mode=APP):
     show(
         "zero", builder.call(builder.lower(builder.field(builder.use("values"), "zero")), _lower_use(builder, "t_f80"))
     )
-    show("global", _lower_use(builder, "g_init"))
+    show("global", _lower_use(builder, "global_initialized"))
     for i in range(len(LIST)):
-        show("list " + str(i), tm.pointer_at(builder, pointer(_lower_use(builder, "tbl"), "t_pf80"), builder.number(i)))
+        show(
+            "list " + str(i), tm.pointer_at(builder, pointer(_lower_use(builder, "table"), "t_pf80"), builder.number(i))
+        )
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("size")))))
     body.append(
         print_formatted(
-            "s_d", builder.module_builder.as_(_lower_use(builder, "f80_size"), _lower_use(builder, "t_i32"))
+            "string_decimal", builder.module_builder.as_(_lower_use(builder, "f80_size"), _lower_use(builder, "t_i32"))
         )
     )
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("align")))))
     body.append(
         print_formatted(
-            "s_d", builder.module_builder.as_(_lower_use(builder, "f80_align"), _lower_use(builder, "t_i32"))
+            "string_decimal", builder.module_builder.as_(_lower_use(builder, "f80_align"), _lower_use(builder, "t_i32"))
         )
     )
     control_words = [
@@ -399,49 +405,52 @@ def module(builder, mode=APP):
     for control_word_name, control_word in control_words:
         show(
             "1/3 " + control_word_name,
-            call("div_cw", u16(control_word), f80(builder.number(1)), f80(builder.number(3))),
+            call("divide_control_word", u16(control_word), f80(builder.number(1)), f80(builder.number(3))),
         )
         show(
             "-2/3 " + control_word_name,
-            call("div_cw", u16(control_word), f80(builder.number(-2)), f80(builder.number(3))),
+            call("divide_control_word", u16(control_word), f80(builder.number(-2)), f80(builder.number(3))),
         )
-    body.append(call("cw_read", u16(CONTROL_WORD_CHOP)))
+    body.append(call("control_word_read", u16(CONTROL_WORD_CHOP)))
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("fnstcw")))))
     body.append(
         print_formatted(
-            "s_d", builder.call(builder.field(_lower_use(builder, "g_cwr"), "wrap"), _lower_use(builder, "t_i32"))
+            "string_decimal",
+            builder.call(
+                builder.field(_lower_use(builder, "global_control_word_read"), "wrap"), _lower_use(builder, "t_i32")
+            ),
         )
     )
-    third_down = call("div_cw", u16(CONTROL_WORD_DOWN), f80(builder.number(1)), f80(builder.number(3)))
-    third_up = call("div_cw", u16(CONTROL_WORD_UP), f80(builder.number(1)), f80(builder.number(3)))
+    third_down = call("divide_control_word", u16(CONTROL_WORD_DOWN), f80(builder.number(1)), f80(builder.number(3)))
+    third_up = call("divide_control_word", u16(CONTROL_WORD_UP), f80(builder.number(1)), f80(builder.number(3)))
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("down<up")))))
-    body.append(print_formatted("s_d", call("lt", third_down, third_up)))
+    body.append(print_formatted("string_decimal", call("less_than", third_down, third_up)))
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("up<down")))))
-    body.append(print_formatted("s_d", call("lt", third_up, third_down)))
+    body.append(print_formatted("string_decimal", call("less_than", third_up, third_down)))
     # 2^53 + 1 (made in target code: host numbers are doubles): no f64 holds it, an f80 does.
     big = builder.module_builder.operator_add(
         builder.module_builder.as_(builder.number(2.0**53), _lower_use(builder, "t_i64")), builder.number(1)
     )
     show("i2f", call("i2f", big))
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("f2i")))))
-    body.append(print_formatted("s_ld", call("f2i", call("i2f", big))))
+    body.append(print_formatted("string_long_decimal", call("f2i", call("i2f", big))))
     show("d2f", call("d2f", builder.module_builder.as_(builder.number(0.1), _lower_use(builder, "t_f64"))))
-    third = call("div_cw", u16(CONTROL_WORD_NEAREST), f80(builder.number(1)), f80(builder.number(3)))
+    third = call("divide_control_word", u16(CONTROL_WORD_NEAREST), f80(builder.number(1)), f80(builder.number(3)))
     for control_word_name, control_word in [
         ("nearest", CONTROL_WORD_NEAREST),
         ("down", CONTROL_WORD_DOWN),
         ("up", CONTROL_WORD_UP),
     ]:
-        show_f32("f32 " + control_word_name, call("trunc_cw", u16(control_word), third))
+        show_f32("f32 " + control_word_name, call("truncate_control_word", u16(control_word), third))
     show("fsin 1", call("fsin", f80(builder.number(1))))
     show("fsin 3", call("fsin", f80(builder.number(3))))
     show("fyl2x", call("fyl2x", f80(builder.number(10)), f80(builder.number(1))))
     show("mix", call("mix", f80(builder.number(7)), f80(builder.number(3))))
     body.append(
         builder.module_builder.set(
-            _lower_use(builder, "g_s"),
+            _lower_use(builder, "global_f32"),
             call(
-                "ff",
+                "divide_f32",
                 builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_f32")),
                 builder.module_builder.as_(builder.number(3), _lower_use(builder, "t_f32")),
             ),
@@ -450,7 +459,8 @@ def module(builder, mode=APP):
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("f32 div")))))
     body.append(
         print_formatted(
-            "s_x8", tm.pointer_at(builder, pointer(_lower_use(builder, "g_s"), "t_pu32"), builder.number(0))
+            "string_hex_word",
+            tm.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
         )
     )
     show(
@@ -458,13 +468,13 @@ def module(builder, mode=APP):
         call(
             "d2f",
             call(
-                "dd",
+                "divide_f64",
                 builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_f64")),
                 builder.module_builder.as_(builder.number(3), _lower_use(builder, "t_f64")),
             ),
         ),
     )
-    show("i64+f80", call("imix", big, f80(builder.number(0.5))))
+    show("i64+f80", call("integer_mix", big, f80(builder.number(0.5))))
     body.append(builder.return_(builder.number(0)))
     top.append(main_func(builder, "ll", "main_fn_t", builder.sequence(*body)))
     top.append(

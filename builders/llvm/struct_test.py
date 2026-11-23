@@ -6,7 +6,12 @@ places too, and a tuple field assigns whole. The app exits with the number of fa
 from .. import target_mb as tm
 from .app import AppTest
 
-BLOCKS = [("sblk", "s_t"), ("nblk", "n_t"), ("tblk", "t_t"), ("cell", "t_i32")]
+BLOCKS = [
+    ("scalars_block", "scalars_t"),
+    ("nested_block", "nested_t"),
+    ("tuple_block", "tuple_field_t"),
+    ("cell", "t_i32"),
+]
 
 
 def _types(builder, app):
@@ -14,35 +19,37 @@ def _types(builder, app):
     lib = app.lib_v()
     app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     app.let(
-        "s_t",
+        "scalars_t",
         builder.call(
             builder.field(lib, "record"),
             builder.record(
-                builder.entry("a", builder.use("t_i1")),
-                builder.entry("b", builder.use("t_i32")),
-                builder.entry("c", builder.use("t_f64")),
-                builder.entry("d", builder.use("t_pi32")),
+                builder.entry("flag", builder.use("t_i1")),
+                builder.entry("integer", builder.use("t_i32")),
+                builder.entry("number", builder.use("t_f64")),
+                builder.entry("pointer", builder.use("t_pi32")),
             ),
         ),
     )
     app.let(
-        "n_t",
+        "nested_t",
         builder.call(
             builder.field(lib, "record"),
-            builder.record(builder.entry("inner", builder.use("s_t")), builder.entry("z", builder.use("t_i32"))),
+            builder.record(
+                builder.entry("inner", builder.use("scalars_t")), builder.entry("outer", builder.use("t_i32"))
+            ),
         ),
     )
     app.let(
         "pair_t", builder.call(builder.field(lib, "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32")))
     )
     app.let(
-        "t_t",
+        "tuple_field_t",
         builder.call(
             builder.field(lib, "record"),
-            builder.record(builder.entry("t", builder.use("pair_t")), builder.entry("w", builder.use("t_i32"))),
+            builder.record(builder.entry("pair", builder.use("pair_t")), builder.entry("word", builder.use("t_i32"))),
         ),
     )
-    for name in ["s_t", "n_t", "t_t", "f64", "u8"]:
+    for name in ["scalars_t", "nested_t", "tuple_field_t", "f64", "u8"]:
         app.ptr("t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name)
 
 
@@ -62,66 +69,86 @@ def _checks(builder, lower_use, check):
     one = builder.use("one")
     return [
         builder.let("one", builder.module_builder.as_(builder.number(1), lower_use("t_i32"))),
-        builder.let("p", block("sblk", "t_ps")),
-        builder.let("q", block("cell", "t_pi32")),
+        builder.let("scalars_pointer", block("scalars_block", "t_pscalars")),
+        builder.let("cell_pointer", block("cell", "t_pi32")),
         # scalar fields through the pointer: each a place with its own load/store
-        builder.module_builder.set(field_of(element_at(builder.use("p"), 0), "b"), builder.number(7)),
-        builder.module_builder.set(field_of(element_at(builder.use("p"), 0), "c"), builder.number(2.5)),
         builder.module_builder.set(
-            field_of(element_at(builder.use("p"), 0), "a"), builder.equal(one, builder.number(1))
+            field_of(element_at(builder.use("scalars_pointer"), 0), "integer"), builder.number(7)
         ),
-        builder.module_builder.set(field_of(element_at(builder.use("p"), 0), "d"), builder.use("q")),
-        check(builder.equal(field_of(element_at(builder.use("p"), 0), "b"), builder.number(7))),
-        check(builder.equal(field_of(element_at(builder.use("p"), 0), "c"), builder.number(2.5))),
-        check(field_of(element_at(builder.use("p"), 0), "a")),
-        check(builder.equal(field_of(element_at(builder.use("p"), 0), "d"), builder.use("q"))),
-        # C offsets in canonical key order: a at 0 (one byte), b at 4, c at 8
-        check(builder.equal(element_at(view("sblk", "t_pu8"), 0), builder.number(1))),
-        check(builder.equal(element_at(view("sblk", "t_pi32"), 1), builder.number(7))),
-        check(builder.equal(element_at(view("sblk", "t_pf64"), 1), builder.number(2.5))),
+        builder.module_builder.set(
+            field_of(element_at(builder.use("scalars_pointer"), 0), "number"), builder.number(2.5)
+        ),
+        builder.module_builder.set(
+            field_of(element_at(builder.use("scalars_pointer"), 0), "flag"), builder.equal(one, builder.number(1))
+        ),
+        builder.module_builder.set(
+            field_of(element_at(builder.use("scalars_pointer"), 0), "pointer"), builder.use("cell_pointer")
+        ),
+        check(builder.equal(field_of(element_at(builder.use("scalars_pointer"), 0), "integer"), builder.number(7))),
+        check(builder.equal(field_of(element_at(builder.use("scalars_pointer"), 0), "number"), builder.number(2.5))),
+        check(field_of(element_at(builder.use("scalars_pointer"), 0), "flag")),
+        check(
+            builder.equal(
+                field_of(element_at(builder.use("scalars_pointer"), 0), "pointer"), builder.use("cell_pointer")
+            )
+        ),
+        # C offsets in canonical key order: flag at 0 (one byte), integer at 4, number at 8
+        check(builder.equal(element_at(view("scalars_block", "t_pu8"), 0), builder.number(1))),
+        check(builder.equal(element_at(view("scalars_block", "t_pi32"), 1), builder.number(7))),
+        check(builder.equal(element_at(view("scalars_block", "t_pf64"), 1), builder.number(2.5))),
         # writing through the raw view reads back through the field
-        builder.module_builder.set(element_at(view("sblk", "t_pi32"), 1), builder.number(11)),
-        check(builder.equal(field_of(element_at(builder.use("p"), 0), "b"), builder.number(11))),
-        # a nested record: its fields are places inside the outer one; z follows the 24-byte inner at 24
-        builder.let("pn", block("nblk", "t_pn")),
+        builder.module_builder.set(element_at(view("scalars_block", "t_pi32"), 1), builder.number(11)),
+        check(builder.equal(field_of(element_at(builder.use("scalars_pointer"), 0), "integer"), builder.number(11))),
+        # a nested record: its fields are places inside the outer one; outer follows the 24-byte inner at 24
+        builder.let("nested_pointer", block("nested_block", "t_pnested")),
         builder.module_builder.set(
-            field_of(field_of(element_at(builder.use("pn"), 0), "inner"), "b"), builder.number(3)
+            field_of(field_of(element_at(builder.use("nested_pointer"), 0), "inner"), "integer"), builder.number(3)
         ),
         builder.module_builder.set(
-            field_of(field_of(element_at(builder.use("pn"), 0), "inner"), "c"), builder.number(1.5)
+            field_of(field_of(element_at(builder.use("nested_pointer"), 0), "inner"), "number"), builder.number(1.5)
         ),
-        builder.module_builder.set(field_of(element_at(builder.use("pn"), 0), "z"), builder.number(9)),
-        check(builder.equal(field_of(field_of(element_at(builder.use("pn"), 0), "inner"), "b"), builder.number(3))),
-        check(builder.equal(field_of(element_at(builder.use("pn"), 0), "z"), builder.number(9))),
-        check(builder.equal(element_at(view("nblk", "t_pi32"), 1), builder.number(3))),
-        check(builder.equal(element_at(view("nblk", "t_pf64"), 1), builder.number(1.5))),
-        check(builder.equal(element_at(view("nblk", "t_pi32"), 6), builder.number(9))),
-        # a tuple field: its components are places (t.0 at 0, t.1 at 4, w at 8); assigned whole too
-        builder.let("pt", block("tblk", "t_pt")),
+        builder.module_builder.set(field_of(element_at(builder.use("nested_pointer"), 0), "outer"), builder.number(9)),
+        check(
+            builder.equal(
+                field_of(field_of(element_at(builder.use("nested_pointer"), 0), "inner"), "integer"), builder.number(3)
+            )
+        ),
+        check(builder.equal(field_of(element_at(builder.use("nested_pointer"), 0), "outer"), builder.number(9))),
+        check(builder.equal(element_at(view("nested_block", "t_pi32"), 1), builder.number(3))),
+        check(builder.equal(element_at(view("nested_block", "t_pf64"), 1), builder.number(1.5))),
+        check(builder.equal(element_at(view("nested_block", "t_pi32"), 6), builder.number(9))),
+        # a tuple field: its components are places (pair.0 at 0, pair.1 at 4, word at 8); assigned whole too
+        builder.let("tuple_pointer", block("tuple_block", "t_ptuple_field")),
         builder.module_builder.set(
-            builder.module_builder.field(field_of(element_at(builder.use("pt"), 0), "t"), builder.number(1)),
+            builder.module_builder.field(
+                field_of(element_at(builder.use("tuple_pointer"), 0), "pair"), builder.number(1)
+            ),
             builder.number(5),
         ),
         builder.module_builder.set(
-            builder.module_builder.field(field_of(element_at(builder.use("pt"), 0), "t"), builder.number(0)),
+            builder.module_builder.field(
+                field_of(element_at(builder.use("tuple_pointer"), 0), "pair"), builder.number(0)
+            ),
             builder.number(4),
         ),
-        builder.module_builder.set(field_of(element_at(builder.use("pt"), 0), "w"), builder.number(6)),
+        builder.module_builder.set(field_of(element_at(builder.use("tuple_pointer"), 0), "word"), builder.number(6)),
         check(
             builder.equal(
-                builder.module_builder.field(field_of(element_at(builder.use("pt"), 0), "t"), builder.number(1)),
+                builder.module_builder.field(
+                    field_of(element_at(builder.use("tuple_pointer"), 0), "pair"), builder.number(1)
+                ),
                 builder.number(5),
             )
         ),
-        check(builder.equal(element_at(view("tblk", "t_pi32"), 0), builder.number(4))),
-        check(builder.equal(element_at(view("tblk", "t_pi32"), 1), builder.number(5))),
-        check(builder.equal(element_at(view("tblk", "t_pi32"), 2), builder.number(6))),
+        check(builder.equal(element_at(view("tuple_block", "t_pi32"), 0), builder.number(4))),
+        check(builder.equal(element_at(view("tuple_block", "t_pi32"), 1), builder.number(5))),
+        check(builder.equal(element_at(view("tuple_block", "t_pi32"), 2), builder.number(6))),
         builder.module_builder.set(
-            field_of(element_at(builder.use("pt"), 0), "t"),
+            field_of(element_at(builder.use("tuple_pointer"), 0), "pair"),
             builder.module_builder.as_(builder.tuple(builder.number(8), builder.number(9)), lower_use("pair_t")),
         ),
-        check(builder.equal(element_at(view("tblk", "t_pi32"), 1), builder.number(9))),
-        check(builder.equal(field_of(element_at(builder.use("pt"), 0), "w"), builder.number(6))),
+        check(builder.equal(element_at(view("tuple_block", "t_pi32"), 1), builder.number(9))),
+        check(builder.equal(field_of(element_at(builder.use("tuple_pointer"), 0), "word"), builder.number(6))),
     ]
 
 

@@ -1,7 +1,7 @@
 """hello-wasm32.atz: an llvm app for wasm32 (a WASI command) printing a message through WASI's `fd_write` and
 exiting through `proc_exit`, both imported from the host (llvm-wasm32.atz's `import_fn`, typed by wasi-0.1.atz:
 `fd_write(fd, iovs, iovs_len, nwritten) -> errno`, `proc_exit(code)`) rather than reached through libc: the iovec
-is a zeroed global of an llvm struct (`{buf, len}`, pointer-wide fields), the message a text dependency; the errno
+is a zeroed global of an llvm struct (`{buf, buf_len}`, pointer-wide fields), the message a text dependency; the errno
 is the exit code."""
 
 from ..llvm.kit import Kit
@@ -16,7 +16,7 @@ def module(builder):
     kit = Kit(builder)
     kit.bind(top)
     top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("t_iov", kit.struct_t("iovec", [("buf", "t_pu8"), ("len", "t_usize")])))
+    top.append(builder.let("iovec_type", kit.struct_t("iovec", [("buf", "t_pu8"), ("buf_len", "t_usize")])))
     top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(builder.let("wasi", builder.import_local("wasi", wasi.FILE)))
     top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
@@ -34,18 +34,18 @@ def module(builder):
                 ),
             )
         )
-    kit.global_(top, "iov", "t_iov")
+    kit.global_(top, "iovec", "iovec_type")
     kit.global_(top, "nwritten", "t_u32")
-    kit.text(top, "s_hello", MESSAGE)
+    kit.text(top, "hello_text", MESSAGE)
     body = builder.sequence(
-        kit.set(kit.fld(kit.gptr("iov"), "buf"), kit.cstr("s_hello")),
-        kit.set(kit.fld(kit.gptr("iov"), "len"), kit.num(len(MESSAGE.encode()), "t_usize")),
+        kit.set(kit.fld(kit.gptr("iovec"), "buf"), kit.cstr("hello_text")),
+        kit.set(kit.fld(kit.gptr("iovec"), "buf_len"), kit.num(len(MESSAGE.encode()), "t_usize")),
         builder.let(
             "errno",
             kit.call(
                 "fd_write",
                 kit.num(1, "t_i32"),
-                kit.cast(kit.gptr("iov"), "t_pv"),
+                kit.cast(kit.gptr("iovec"), "t_pv"),
                 kit.num(1, "t_u32"),
                 kit.gptr("nwritten"),
             ),

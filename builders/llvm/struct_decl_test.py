@@ -7,7 +7,12 @@ from .. import target_mb as tm
 from .app import AppTest
 
 ERROR = "err"
-BLOCKS = [("n1", "node"), ("n2", "node"), ("ba", "ra"), ("bb", "rb")]
+BLOCKS = [
+    ("first_node_block", "node"),
+    ("second_node_block", "node"),
+    ("record_a_block", "record_a"),
+    ("record_b_block", "record_b"),
+]
 
 
 def _types(builder, app, implement):
@@ -15,7 +20,7 @@ def _types(builder, app, implement):
     `node`'s)."""
     lib = app.lib_v()
     app.let("ptr_cast", builder.field(lib, "ptr_cast"))
-    for name in ["node", "ra", "rb"]:
+    for name in ["node", "record_a", "record_b"]:
         app.let(name, builder.call(builder.field(lib, "record_declare"), builder.string(name)))
         app.ptr("t_p" + name, name)
 
@@ -31,10 +36,16 @@ def _types(builder, app, implement):
 
     if implement:
         implement_record(
-            "node", [builder.entry("next", builder.use("t_pnode")), builder.entry("v", builder.use("t_i32"))]
+            "node", [builder.entry("next", builder.use("t_pnode")), builder.entry("value", builder.use("t_i32"))]
         )
-    implement_record("ra", [builder.entry("pb", builder.use("t_prb")), builder.entry("x", builder.use("t_i32"))])
-    implement_record("rb", [builder.entry("pa", builder.use("t_pra")), builder.entry("y", builder.use("t_i32"))])
+    implement_record(
+        "record_a",
+        [builder.entry("pointer_b", builder.use("t_precord_b")), builder.entry("number_a", builder.use("t_i32"))],
+    )
+    implement_record(
+        "record_b",
+        [builder.entry("pointer_a", builder.use("t_precord_a")), builder.entry("number_b", builder.use("t_i32"))],
+    )
 
 
 def _checks(builder, lower_use, check, error):
@@ -46,38 +57,42 @@ def _checks(builder, lower_use, check, error):
         return tm.convert(builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to))
 
     first_node, second_node, record_a_pointer, record_b_pointer = (
-        builder.use("p1"),
-        builder.use("p2"),
-        builder.use("pa"),
-        builder.use("pb"),
+        builder.use("first_node"),
+        builder.use("second_node"),
+        builder.use("record_a_pointer"),
+        builder.use("record_b_pointer"),
     )
     if error:
         return [
-            builder.let("p1", block("n1", "t_pnode")),
-            check(builder.equal(field_of(first_node, "v"), builder.number(1))),
+            builder.let("first_node", block("first_node_block", "t_pnode")),
+            check(builder.equal(field_of(first_node, "value"), builder.number(1))),
         ]
     return [
-        builder.let("p1", block("n1", "t_pnode")),
-        builder.let("p2", block("n2", "t_pnode")),
+        builder.let("first_node", block("first_node_block", "t_pnode")),
+        builder.let("second_node", block("second_node_block", "t_pnode")),
         # a self-referencing record: the pointer field is a place, and the pointee is read through it
-        builder.module_builder.set(field_of(first_node, "v"), builder.number(1)),
+        builder.module_builder.set(field_of(first_node, "value"), builder.number(1)),
         builder.module_builder.set(field_of(first_node, "next"), second_node),
-        builder.module_builder.set(field_of(second_node, "v"), builder.number(2)),
+        builder.module_builder.set(field_of(second_node, "value"), builder.number(2)),
         builder.module_builder.set(field_of(second_node, "next"), first_node),
         check(builder.equal(field_of(first_node, "next"), second_node)),
-        check(builder.equal(field_of(field_of(first_node, "next"), "v"), builder.number(2))),
-        check(builder.equal(field_of(field_of(field_of(first_node, "next"), "next"), "v"), builder.number(1))),
-        check(builder.equal(field_of(field_of(second_node, "next"), "v"), builder.number(1))),
+        check(builder.equal(field_of(field_of(first_node, "next"), "value"), builder.number(2))),
+        check(builder.equal(field_of(field_of(field_of(first_node, "next"), "next"), "value"), builder.number(1))),
+        check(builder.equal(field_of(field_of(second_node, "next"), "value"), builder.number(1))),
         # two mutually referencing records
-        builder.let("pa", block("ba", "t_pra")),
-        builder.let("pb", block("bb", "t_prb")),
-        builder.module_builder.set(field_of(record_a_pointer, "x"), builder.number(10)),
-        builder.module_builder.set(field_of(record_a_pointer, "pb"), record_b_pointer),
-        builder.module_builder.set(field_of(record_b_pointer, "y"), builder.number(20)),
-        builder.module_builder.set(field_of(record_b_pointer, "pa"), record_a_pointer),
-        check(builder.equal(field_of(field_of(record_a_pointer, "pb"), "y"), builder.number(20))),
-        check(builder.equal(field_of(field_of(record_b_pointer, "pa"), "x"), builder.number(10))),
-        check(builder.equal(field_of(field_of(field_of(record_a_pointer, "pb"), "pa"), "x"), builder.number(10))),
+        builder.let("record_a_pointer", block("record_a_block", "t_precord_a")),
+        builder.let("record_b_pointer", block("record_b_block", "t_precord_b")),
+        builder.module_builder.set(field_of(record_a_pointer, "number_a"), builder.number(10)),
+        builder.module_builder.set(field_of(record_a_pointer, "pointer_b"), record_b_pointer),
+        builder.module_builder.set(field_of(record_b_pointer, "number_b"), builder.number(20)),
+        builder.module_builder.set(field_of(record_b_pointer, "pointer_a"), record_a_pointer),
+        check(builder.equal(field_of(field_of(record_a_pointer, "pointer_b"), "number_b"), builder.number(20))),
+        check(builder.equal(field_of(field_of(record_b_pointer, "pointer_a"), "number_a"), builder.number(10))),
+        check(
+            builder.equal(
+                field_of(field_of(field_of(record_a_pointer, "pointer_b"), "pointer_a"), "number_a"), builder.number(10)
+            )
+        ),
     ]
 
 

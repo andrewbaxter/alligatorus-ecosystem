@@ -51,8 +51,10 @@ def _heap_externs(real):
 
 def counting_fns(builder, kit, real, count, return_statement):
     """The counting heap functions' (name, parameter names, statements): each forwards to the real one (the
-    module-level callable `real(name)`, called through the kit `k`) and keeps the count (the module's doc):
-    `count(delta)` is the statement changing it by the int `delta`, `ret(value)` the statement returning `value`."""
+    module-level callable `real(name)`, called through the kit `kit`) and keeps the count (the module's doc):
+    `count(delta)` is the statement changing it by the int `delta`, `return_statement(value)` the statement returning
+    `value`.
+    """
     use = builder.use
 
     def call(name, *arguments):
@@ -105,10 +107,11 @@ class HeapCheck:
         self.definitions = []
         bind_types(builder, self.definitions, self.llvm)
         for extern in [*EXTERNS, *_heap_externs(real), *externs]:
-            self.definitions.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, self.llvm)))
+            self.definitions.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, self.llvm)))
             self.definitions.append(
                 builder.let(
-                    extern.name, extern.declare(builder, self.llvm("extern_fn"), builder.use(extern.name + "_fn_t"))
+                    extern.name,
+                    extern.declare(builder, self.llvm("extern_fn"), builder.use(extern.name + "_function_type")),
                 )
             )
         self.global_("heap_live", "t_i64")
@@ -131,7 +134,7 @@ class HeapCheck:
         self.main_definitions = []
 
     def global_(self, name, type_):
-        """A zeroed global of the type `ty` (a binding name, or an expression), a dependency bound under `name`."""
+        """A zeroed global of the type `type_` (a binding name, or an expression), a dependency bound under `name`."""
         builder = self.builder
         type_expression = builder.use(type_) if isinstance(type_, str) else type_
         self.definitions.append(
@@ -171,7 +174,7 @@ class HeapCheck:
         )
 
     def export(self, name, parameters, type_name, body):
-        """The function `name` exported under that symbol, its parameter names, its type the binding `ty_name` (a
+        """The function `name` exported under that symbol, its parameter names, its type the binding `type_name` (a
         module-level function type) and its body (at depth 2)."""
         builder = self.builder
         self.main_definitions.append(
@@ -197,13 +200,13 @@ class HeapCheck:
         (at depth 2) changing the count by the int `delta`."""
         builder = self.builder
         for name, parameters, statements in counting_fns(builder, self.export_kit, self.real, count, builder.return_):
-            self.export(prefix + name, parameters, self.real(name) + "_fn_t", builder.sequence(*statements))
+            self.export(prefix + name, parameters, self.real(name) + "_function_type", builder.sequence(*statements))
 
     def module(
         self, triple, data_layout, entry, llc_arguments, compiler, compiler_arguments, c_runtime_libraries, executor
     ):
         """The layer's module over driver.py: the IR through `opt` (the heap functions disabled as library
-        functions) and `llc` (`llc_args` besides `-O2` and an object output), then linked by `cc`."""
+        functions) and `llc` (`llc_arguments` besides `-O2` and an object output), then linked by `compiler`."""
         passes = [
             ("opt", OPT_ARGS, "app.bc"),
             ("llc", ["-O2", *llc_arguments, "-filetype=obj"], "app.o"),

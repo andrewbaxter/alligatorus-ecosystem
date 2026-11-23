@@ -7,7 +7,7 @@ see nothing.
 - `vec`: an i32 vec (vec-llvm.atz) with an element pushed (its buffer), forgotten (destructor-sys's `forget`);
 - `box`: a box of an i32 (box-llvm.atz), forgotten;
 - `shared`: a shared i32 (shared-llvm.atz, the count beside the value), forgotten;
-- `record`: a heap record `{n: i32}` (record-llvm.atz), forgotten;
+- `record`: a heap record `{number: i32}` (record-llvm.atz), forgotten;
 - `option`: a zeroed static place of an option of a box (option-llvm.atz) given a value twice through values.atz's
   `elem_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
 - `json`: a json writer into a byte vec (json-llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
@@ -51,59 +51,70 @@ def module(builder, route):
         import_("vec", "vec", "vec-llvm.atz")
     if route in ["box", "option"]:
         import_("box", "box", "box-llvm.atz")
-        type_of("bi", "box", use("t_i32"))
+        type_of("box_i32", "box", use("t_i32"))
     if route == "vec":
         type_of("ints", "vec", use("t_i32"))
-        body = [builder.let("x", kit.lib("ints", "new", builder.tuple())), kit.m(use("x"), "push", i32(7)), forget("x")]
+        body = [
+            builder.let("lost", kit.lib("ints", "new", builder.tuple())),
+            kit.m(use("lost"), "push", i32(7)),
+            forget("lost"),
+        ]
     elif route == "box":
-        body = [builder.let("x", kit.lib("bi", "new", i32(5))), forget("x")]
+        body = [builder.let("lost", kit.lib("box_i32", "new", i32(5))), forget("lost")]
     elif route == "shared":
         import_("shared", "shared", "shared-llvm.atz")
-        type_of("si", "shared", use("t_i32"))
-        body = [builder.let("x", kit.lib("si", "new", i32(5))), forget("x")]
+        type_of("shared_i32", "shared", use("t_i32"))
+        body = [builder.let("lost", kit.lib("shared_i32", "new", i32(5))), forget("lost")]
     elif route == "record":
         import_("record", "record", "record-llvm.atz")
-        type_of("ri", "record", builder.record(entry("fields", builder.record(entry("n", use("t_i32"))))))
-        body = [builder.let("x", kit.lib("ri", "new", builder.record(entry("n", i32(5))))), forget("x")]
+        type_of("record_i32", "record", builder.record(entry("fields", builder.record(entry("number", use("t_i32"))))))
+        body = [
+            builder.let("lost", kit.lib("record_i32", "new", builder.record(entry("number", i32(5))))),
+            forget("lost"),
+        ]
     elif route == "option":
         import_("option", "option", "option-llvm.atz")
         import_("values", "values", "values.atz")
-        type_of("ob", "option", builder.field(use("bi"), "type"))
-        top.append(builder.let("t_ob", builder.field(use("ob"), "type")))
-        kit.global_(top, "cell", "t_ob")
+        type_of("option_box", "option", builder.field(use("box_i32"), "type"))
+        top.append(builder.let("option_box_type", builder.field(use("option_box"), "type")))
+        kit.global_(top, "cell", "option_box_type")
 
         def put(number):
             return kit.lib(
-                "values", "elem_put", kit.at(kit.gptr("cell")), kit.some("ob", kit.lib("bi", "new", i32(number)))
+                "values",
+                "elem_put",
+                kit.at(kit.gptr("cell")),
+                kit.some("option_box", kit.lib("box_i32", "new", i32(number))),
             )
 
-        body = [put(1), put(2), builder.let("x", kit.lib("values", "elem_take", kit.at(kit.gptr("cell"))))]
+        body = [put(1), put(2), builder.let("lost", kit.lib("values", "elem_take", kit.at(kit.gptr("cell"))))]
     elif route == "json":
         import_("json", "json", "json-llvm.atz")
         type_of("bytes", "vec", use("t_u8"))
         for function_name in ["new", "null"]:
             top.append(
                 builder.let(
-                    "jw_" + function_name, builder.field(builder.field(use("json"), "vec_writer"), function_name)
+                    "json_writer_" + function_name,
+                    builder.field(builder.field(use("json"), "vec_writer"), function_name),
                 )
             )
         body = [
-            builder.let("x", kit.call("jw_new", kit.lib("bytes", "new", builder.tuple()))),
-            kit.call("jw_null", use("x")),
-            forget("x"),
+            builder.let("lost", kit.call("json_writer_new", kit.lib("bytes", "new", builder.tuple()))),
+            kit.call("json_writer_null", use("lost")),
+            forget("lost"),
         ]
     elif route == "executor":
         tasks.bind_libs(builder, kit, top)
-        top.append(builder.let("lose_fn_t", kit.fn_t(["t_i32"], "t_void")))
+        top.append(builder.let("lose_function_type", kit.fn_t(["t_i32"], "t_void")))
         io = tasks.Io(builder, kit)
         tasks.coro(
             builder,
             kit,
             top,
             "lose",
-            ["n"],
-            "lose_fn_t",
-            builder.sequence(builder.let("b", io.ex("buf_new", kit.num(16, "t_usize"))), forget("b")),
+            ["argument"],
+            "lose_function_type",
+            builder.sequence(builder.let("buffer", io.ex("buf_new", kit.num(16, "t_usize"))), forget("buffer")),
         )
         body = [
             tasks.spawn(builder, kit, "lose", i32(0)),
@@ -112,23 +123,23 @@ def module(builder, route):
         ]
     elif route == "libc":
         import_("c", "libc", "libc-hosted.atz")
-        kit.text(top, "s_dot", ".")
-        body = [builder.let("x", kit.lib("c", "realpath", kit.cstr("s_dot"), kit.null("t_pu8")))]
+        kit.text(top, "dot_text", ".")
+        body = [builder.let("lost", kit.lib("c", "realpath", kit.cstr("dot_text"), kit.null("t_pu8")))]
     elif route == "uv":
         tasks.bind_libs(builder, kit, top)
-        kit.text(top, "s_host", "127.0.0.1")
-        top.append(builder.let("look_fn_t", kit.fn_t(["t_i32"], "t_void")))
+        kit.text(top, "host_text", "127.0.0.1")
+        top.append(builder.let("look_function_type", kit.fn_t(["t_i32"], "t_void")))
         io = tasks.Io(builder, kit)
         tasks.coro(
             builder,
             kit,
             top,
             "look",
-            ["n"],
-            "look_fn_t",
+            ["argument"],
+            "look_function_type",
             builder.sequence(
-                builder.let("h", io.text_buf("s_host")),
-                builder.let("r", io.resolve(use("h"), kit.num(80, "t_u16"), kit.num(5000, "t_u64"))),
+                builder.let("host_buffer", io.text_buf("host_text")),
+                builder.let("resolved", io.resolve(use("host_buffer"), kit.num(80, "t_u16"), kit.num(5000, "t_u64"))),
             ),
         )
         body = [tasks.spawn(builder, kit, "look", i32(0)), builder.let("left", io.ex("run", builder.tuple()))]

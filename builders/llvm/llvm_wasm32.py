@@ -173,10 +173,10 @@ def module(builder):
 
     def text(key):
         return builder.match_of(
-            builder.call_method(builder.use("mp"), "get", builder.string(key)),
-            "sv",
+            builder.call_method(builder.use("metadata_map"), "get", builder.string(key)),
+            "text_value",
             malformed,
-            ("str", builder.use("sv")),
+            ("str", builder.use("text_value")),
         )
 
     tm.function_definition(
@@ -195,20 +195,21 @@ def module(builder):
             builder.let("out", builder.list_new(builder.lower(_host_import_type(builder)))),
             builder.foreach(
                 builder.use("arg"),
-                "m0",
+                "metadata",
                 builder.match_of(
-                    builder.call_method_no_argument(builder.use("m0"), "k"),
-                    "mk",
+                    builder.call_method_no_argument(builder.use("metadata"), "k"),
+                    "metadata_kind",
                     builder.sequence(),
                     (
                         "other",
                         builder.if_only(
                             builder.equal(
-                                builder.field(builder.use("mk"), "type"), builder.string(IMPORT_METADATA_TYPE)
+                                builder.field(builder.use("metadata_kind"), "type"),
+                                builder.string(IMPORT_METADATA_TYPE),
                             ),
                             builder.match_of(
-                                builder.field(builder.use("mk"), "value"),
-                                "mp",
+                                builder.field(builder.use("metadata_kind"), "value"),
+                                "metadata_map",
                                 malformed,
                                 (
                                     "map",

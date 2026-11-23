@@ -13,8 +13,8 @@ from ..root_mode import APP, platform_let, root_mode_finish
 
 
 def func(builder, target, module_name, name, parameters, function_type, body, kind="func_fn"):
-    """A function `name` of the module binding `mod` (`func_fn`, or `export_fn` for an export) over the target
-    binding `lib`: its parameters' names, its type binding `fn_t` and its staged body.
+    """A function `name` of the module binding `module_name` (`func_fn`, or `export_fn` for an export) over the target
+    binding `target`: its parameters' names, its type binding `function_type` and its staged body.
     """
     return builder.let(
         name,
@@ -32,8 +32,10 @@ def func(builder, target, module_name, name, parameters, function_type, body, ki
 
 
 def main_func(builder, module_name, function_type, body):
-    """The app's C entry point `main` of the module binding `mod` (its platform's `main_fn` over the level's
-    `platform` binding, root_mode.py `platform_let`): no parameters, its type binding `fn_t` and its staged body."""
+    """The app's C entry point `main` of the module binding `module_name` (its platform's `main_fn` over the level's
+    `platform` binding, root_mode.py `platform_let`): no parameters, its type binding `function_type` and its staged
+    body.
+    """
     return builder.let(
         "main",
         builder.call(
@@ -90,7 +92,8 @@ def fn_types(builder, setup, target, specs):
 
 
 def frame_dep(builder, coroutine):
-    """The frame of the coroutine binding `co` as an allocation dependency `<co>_frame` (`llvm.alloc_dep`)."""
+    """The frame of the coroutine binding `coroutine` as an allocation dependency `<coroutine>_frame`
+    (`llvm.alloc_dep`)."""
     return builder.let(
         coroutine + "_frame",
         builder.call(
@@ -229,8 +232,8 @@ def coverage_app(builder, imports, instances):
 
 
 def typed_func_dep(builder, target, name, parameters, parameter_types, result, body):
-    """A function dependency `name` of the target `lib` (an expression) over the parameter names `params`, the
-    parameter type bindings `param_types` and the result type binding `ret`, with the staged body `body_`."""
+    """A function dependency `name` of the target `target` (an expression) over the parameter names `parameters`, the
+    parameter type bindings `parameter_types` and the result type binding `result`, with the staged body `body`."""
     return builder.let(
         name,
         builder.call(
@@ -255,7 +258,7 @@ def typed_func_dep(builder, target, name, parameters, parameter_types, result, b
 
 
 def opt_ptr_value(builder, lowered, option):
-    """In a test body: the value a container's `get` result `opt` points at (`some` of a pointer handle: its
+    """In a test body: the value a container's `get` result `option` points at (`some` of a pointer handle: its
     `at(0)`), or -1 as `t_i32` for `none`."""
     return builder.match_of(
         option,
@@ -268,9 +271,9 @@ def opt_ptr_value(builder, lowered, option):
 
 def lifetime_func_deps(builder, target, lifetimes, name, parameters, parameter_types, result, body):
     """Statements declaring the lifetime function `name` (lifetimes.atz, imported as the expression `lifetimes`)
-    over the target `lib` (an expression): each parameter type binding in `param_types` becomes an input at its own
-    level (`<name>_p<i>`), the result type binding `ret` the output at the level after them (`<name>_ret`), the
-    function dependency `<name>_dep` is declared over them with the staged body `body_`, and `name` is its callable
+    over the target `target` (an expression): each parameter type binding in `parameter_types` becomes an input at its
+    own level (`<name>_p<i>`), the result type binding `result` the output at the level after them (`<name>_ret`), the
+    function dependency `<name>_dep` is declared over them with the staged body `body`, and `name` is its callable
     (`lifetimes.call_of`): a call's result keeps the borrowed arguments borrowed while it is held, and the body can
     only reach the result from a borrowed parameter."""
 
@@ -336,7 +339,7 @@ class AppTest:
         fn_types(self.builder, self.setup, self.lib, [(name, parameters, result)])
 
     def block(self, name, type_name):
-        """A static block `name` of the type `ty_name`."""
+        """A static block `name` of the type `type_name`."""
         builder = self.builder
         self.let(
             name,

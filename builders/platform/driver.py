@@ -6,14 +6,15 @@ target's (the architecture's):
   runtime calls (`entry`).
 - `build(render)`: the rendered IR, under the platform's target triple and its data layout (`target triple`,
   `target datalayout`: the lines the render leaves to the platform), as `app.ll`, through each of `passes` in order (a
-  `(command, args, output)`: the command run with `args`, then its input file, `-o`, its output file, which is the next
-  step's input), then compiled and linked by the platform's compiler driver `cc` (its arguments `cc_args`, the last
-  file, `-o app`, then `-l` each library the render names, then `-l` each of `runtime_libs`, the libraries of the
-  platform's C runtime that hold part of the C library's core, libc-core.atz) into the app `executor` runs (none: the
-  app runs itself). Each step runs in a directory of its own holding only its input file.
+  `(command, arguments, output)`: the command run with `arguments`, then its input file, `-o`, its output file, which is
+  the next step's input), then compiled and linked by the platform's compiler driver `compiler` (its arguments
+  `compiler_arguments`, the last file, `-o app`, then `-l` each library the render names, then `-l` each of
+  `c_runtime_libraries`, the libraries of the platform's C runtime that hold part of the C library's core,
+  libc-core.atz) into the app `executor` runs (none: the app runs itself). Each step runs in a directory of its own
+  holding only its input file.
 
-A layer adds its own definitions: `defs` (module-level statements, after the `llvm` import) and `main_defs`
-(statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
+A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
+`main_definitions` (statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
 
 from .. import target_mb as tm
 from ..eco_mb import entry
@@ -85,7 +86,7 @@ def module(
     inner_statements.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
     statements = [
         builder.let(
-            "in_0",
+            "input_0",
             builder.call(
                 builder.module_builder.eval_str_utf8(), ir_of(builder, triple, data_layout, argument(builder, "ir"))
             ),
@@ -95,7 +96,7 @@ def module(
     inputs = ["app.ll"]
     for i, (command, arguments, output) in enumerate(steps):
         input_name = inputs[-1]
-        argument_list = "args_" + str(i)
+        argument_list = "arguments_" + str(i)
         statements.append(
             builder.let(
                 argument_list,
@@ -108,9 +109,11 @@ def module(
             statements.append(
                 builder.foreach(
                     argument(builder, "libs"),
-                    "l",
+                    "library",
                     tm.push(
-                        builder, builder.use(argument_list), builder.concatenate(builder.string("-l"), builder.use("l"))
+                        builder,
+                        builder.use(argument_list),
+                        builder.concatenate(builder.string("-l"), builder.use("library")),
                     ),
                 )
             )
@@ -120,7 +123,7 @@ def module(
             ]
         statements.append(
             builder.let(
-                "r_" + str(i),
+                "result_" + str(i),
                 builder.call(
                     builder.module_builder.builtin("exec"),
                     builder.record(
@@ -132,7 +135,7 @@ def module(
                             builder.map_new(
                                 string_type(builder),
                                 builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte()),
-                                entry(input_name, builder.use("in_" + str(i))),
+                                entry(input_name, builder.use("input_" + str(i))),
                             ),
                         ),
                         entry("success_codes", builder.option_none(builder.list_type(int_type(builder)))),
@@ -142,21 +145,23 @@ def module(
         )
         statements.append(
             builder.let(
-                "f_" + str(i),
+                "file_" + str(i),
                 builder.call_method(
-                    builder.call_method_no_argument(builder.use("r_" + str(i)), "dir"), "open", builder.string(output)
+                    builder.call_method_no_argument(builder.use("result_" + str(i)), "dir"),
+                    "open",
+                    builder.string(output),
                 ),
             )
         )
         statements.append(
             builder.let(
-                "in_" + str(i + 1),
+                "input_" + str(i + 1),
                 builder.call_method(
-                    builder.use("f_" + str(i)),
+                    builder.use("file_" + str(i)),
                     "read",
                     builder.record(
                         entry("offset", builder.int_of(0)),
-                        entry("len", builder.field(builder.use("f_" + str(i)), "len")),
+                        entry("len", builder.field(builder.use("file_" + str(i)), "len")),
                     ),
                 ),
             )
@@ -166,7 +171,9 @@ def module(
         builder.return_(
             builder.call(
                 builder.module_builder.builtin("app"),
-                builder.record(entry("executor", executor), entry("bytes", builder.use("in_" + str(len(inputs) - 1)))),
+                builder.record(
+                    entry("executor", executor), entry("bytes", builder.use("input_" + str(len(inputs) - 1)))
+                ),
             )
         )
     )

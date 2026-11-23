@@ -53,14 +53,14 @@ def module(builder, mode=APP):
                     builder.field(builder.use("llvm"), factory),
                     builder.record(
                         builder.entry("name", builder.string(name)),
-                        builder.entry("params", builder.tuple(builder.string("x"))),
+                        builder.entry("params", builder.tuple(builder.string("value"))),
                         builder.entry("ty", builder.use("half_fn_t")),
                         builder.entry(
                             "body",
                             builder.stage(
                                 builder.sequence(
                                     builder.return_(
-                                        builder.module_builder.operator_div(builder.use("x"), builder.number(2))
+                                        builder.module_builder.operator_div(builder.use("value"), builder.number(2))
                                     )
                                 )
                             ),
@@ -72,7 +72,7 @@ def module(builder, mode=APP):
     check = fails_check(builder)
     checks = []
     for name, _ in DEPENDENCIES:
-        pointer_name = name + "_p"
+        pointer_name = name + "_pointer"
         checks.append(builder.let(pointer_name, convert("fn_to_ptr", lower_use(name), lower_use("t_pv"))))
         called = builder.call(
             convert("ptr_to_fn", builder.use(pointer_name), lower_use("half_fn_t")),

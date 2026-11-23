@@ -32,18 +32,18 @@ def module(builder, variant):
     if variant in [LEAK, EXIT_LEAK]:
         body = [kit.lib("c", "malloc", size(8))]
     else:
-        kit.text(top, "s_dot", ".")
+        kit.text(top, "dot_text", ".")
         body = [
-            builder.let("p", kit.lib("c", "malloc", size(8))),
-            kit.lib("c", "free", use("p")),
-            builder.let("q", kit.lib("c", "calloc", size(4), size(8))),
-            kit.lib("c", "free", use("q")),
-            builder.let("r", kit.lib("c", "realloc", kit.null(), size(8))),
-            kit.set(use("r"), kit.lib("c", "realloc", use("r"), size(4096))),
+            builder.let("malloc_block", kit.lib("c", "malloc", size(8))),
+            kit.lib("c", "free", use("malloc_block")),
+            builder.let("calloc_block", kit.lib("c", "calloc", size(4), size(8))),
+            kit.lib("c", "free", use("calloc_block")),
+            builder.let("realloc_block", kit.lib("c", "realloc", kit.null(), size(8))),
+            kit.set(use("realloc_block"), kit.lib("c", "realloc", use("realloc_block"), size(4096))),
             # glibc frees the block and yields NULL; wasi-libc yields a block of its own, which the app frees
-            kit.lib("c", "free", kit.lib("c", "realloc", use("r"), size(0))),
+            kit.lib("c", "free", kit.lib("c", "realloc", use("realloc_block"), size(0))),
             kit.lib("c", "free", kit.null()),
-            kit.lib("c", "free", kit.cast(kit.lib("c", "realpath", kit.cstr("s_dot"), kit.null("t_pu8")), "t_pv")),
+            kit.lib("c", "free", kit.cast(kit.lib("c", "realpath", kit.cstr("dot_text"), kit.null("t_pu8")), "t_pv")),
         ]
     if variant in [EXIT, EXIT_LEAK]:
         body.append(kit.lib("c", "exit", kit.i32(3)))

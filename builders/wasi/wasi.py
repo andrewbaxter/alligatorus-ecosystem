@@ -71,11 +71,11 @@ def _function_implementation_void(builder, out, name, body_expression):
 
 
 def _s_expression_type(builder):
-    return object_type(builder, "sx")
+    return object_type(builder, "s_expression")
 
 
 def _type_map_type(builder):
-    return builder.map_type(string_type(builder), object_type(builder, "wt"))
+    return builder.map_type(string_type(builder), object_type(builder, "witx_type"))
 
 
 def _byte_is(builder, byte, character):
@@ -87,22 +87,22 @@ def _atom_of(builder, node):
 
 
 def _children_of(builder, node):
-    return builder.call_method(node, "kids", builder.tuple())
+    return builder.call_method(node, "children", builder.tuple())
 
 
 def _child(builder, node, index):
-    """`i`: expr or int literal."""
+    """`index`: expr or int literal."""
     if isinstance(index, int):
         index = builder.int_of(index)
-    return host_call_record(builder, "h_kid", entry("node", node), entry("i", index))
+    return host_call_record(builder, "host_child", entry("node", node), entry("index", index))
 
 
 def _head(builder, node):
-    return host_call(builder, "h_head", node)
+    return host_call(builder, "host_head", node)
 
 
 def _is_reference(builder, atom):
-    return host_call(builder, "h_is_ref", atom)
+    return host_call(builder, "host_is_reference", atom)
 
 
 def _target_field(builder, name):
@@ -118,7 +118,7 @@ def _pointer_of(builder, pointee):
 
 
 def _value_type(builder, node):
-    return host_call_record(builder, "h_value_type", entry("types", argument(builder, "types")), entry("node", node))
+    return host_call_record(builder, "host_value_type", entry("types", argument(builder, "types")), entry("node", node))
 
 
 def _kind_of(builder, witx_type):
@@ -127,7 +127,10 @@ def _kind_of(builder, witx_type):
 
 def _new_node(builder, atom):
     return construct(
-        builder, "sx", entry("atom", atom), entry("kids", builder.list_new(lowered_object_type(builder, "sx")))
+        builder,
+        "s_expression",
+        entry("atom", atom),
+        entry("children", builder.list_new(lowered_object_type(builder, "s_expression"))),
     )
 
 
@@ -136,7 +139,14 @@ def _put_type(builder, types, name, kind, representation, element):
         types,
         "put",
         builder.tuple(
-            name, construct(builder, "wt", entry("kind", kind), entry("repr", representation), entry("elem", element))
+            name,
+            construct(
+                builder,
+                "witx_type",
+                entry("kind", kind),
+                entry("representation", representation),
+                entry("element", element),
+            ),
         ),
     )
 
@@ -144,18 +154,18 @@ def _put_type(builder, types, name, kind, representation, element):
 def _spec_text(builder, file):
     return builder.sequence(
         builder.let(
-            "f",
-            builder.field(builder.import_git("w", SPEC_REPO, SPEC_COMMIT), "preview1", "witx", file),
+            "file",
+            builder.field(builder.import_git("witx", SPEC_REPO, SPEC_COMMIT), "preview1", "witx", file),
         ),
         builder.return_(
             _utf8(
                 builder,
                 builder.module_builder.as_(
                     builder.call_method(
-                        builder.use("f"),
+                        builder.use("file"),
                         "read",
                         builder.record(
-                            entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("f"), "len"))
+                            entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("file"), "len"))
                         ),
                     ),
                     builder.list_type(builder.module_builder.types_byte()),
@@ -168,25 +178,25 @@ def _spec_text(builder, file):
 def _utf8(builder, bytes_):
     return builder.match_of(
         builder.call(builder.eval_builtin("str_from_utf8"), bytes_),
-        "__s",
+        "__string",
         None,
-        entry("some", builder.use("__s")),
+        entry("some", builder.use("__string")),
         entry("none", builder.module_builder.panic(builder.string("witx: spec text is not valid UTF-8"))),
     )
 
 
 def _stack_top(builder):
     return builder.call_method(
-        builder.use("stack"), "get", to_string(builder, builder.field(builder.use("st"), "depth"))
+        builder.use("stack"), "get", to_string(builder, builder.field(builder.use("state"), "depth"))
     )
 
 
 def _set_state(builder, field, value):
-    return builder.module_builder.set(builder.field(builder.use("st"), field), value)
+    return builder.module_builder.set(builder.field(builder.use("state"), field), value)
 
 
 def _state_is(builder, field, value):
-    return builder.equal(builder.field(builder.use("st"), field), number(builder, value))
+    return builder.equal(builder.field(builder.use("state"), field), number(builder, value))
 
 
 def _entry(builder, key, value):
@@ -196,30 +206,32 @@ def _entry(builder, key, value):
 
 
 def _exports_const_function(builder, statements):
-    """`wasi.exports fns`: the module's export record, `module` and `<name>_t` for each function in the parsed map
-    `fns` (a constant `map(str, type)`), built as a record expression and evaluated in the caller's context.
+    """`wasi.exports functions`: the module's export record, `module` and `<name>_t` for each function in the parsed map
+    `functions` (a constant `map(str, type)`), built as a record expression and evaluated in the caller's context.
     """
     parts = [
-        builder.let("argv", argument(builder, "argument")),
+        builder.let("argument_value", argument(builder, "argument")),
         builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
             return_method(builder, error_code_value(builder, loc(builder), "wasi.exports: argument has no value")),
         ),
         builder.let(
-            "host",
+            "host_value",
             builder.field(
                 builder.call(
                     builder.module_builder.must_reinterpret(),
-                    builder.tuple(code_value_value(builder, builder.use("argv")), value_object_const_type(builder)),
+                    builder.tuple(
+                        code_value_value(builder, builder.use("argument_value")), value_object_const_type(builder)
+                    ),
                 ),
                 "data",
             ),
         ),
         builder.let(
-            "fns",
+            "functions",
             builder.call(
                 builder.module_builder.must_reinterpret(),
-                builder.tuple(builder.use("host"), builder.map_type(string_type(builder), eval_type(builder))),
+                builder.tuple(builder.use("host_value"), builder.map_type(string_type(builder), eval_type(builder))),
             ),
         ),
         builder.let("entries", builder.list_new(builder.module_builder.builtin("types", "expr_record_entry"))),
@@ -229,8 +241,8 @@ def _exports_const_function(builder, statements):
             _entry(builder, builder.stage(builder.string("module")), builder.stage(builder.string(MODULE))),
         ),
         builder.foreach(
-            builder.use("fns"),
-            "fn",
+            builder.use("functions"),
+            "function",
             push(
                 builder,
                 builder.use("entries"),
@@ -238,10 +250,10 @@ def _exports_const_function(builder, statements):
                     builder,
                     builder.stage(
                         builder.lower(
-                            builder.concatenate(builder.field(builder.use("fn"), "key"), builder.string("_t"))
+                            builder.concatenate(builder.field(builder.use("function"), "key"), builder.string("_t"))
                         )
                     ),
-                    builder.stage(builder.lower(builder.field(builder.use("fn"), "value"))),
+                    builder.stage(builder.lower(builder.field(builder.use("function"), "value"))),
                 ),
             ),
         ),
@@ -273,52 +285,52 @@ def module(builder):
     define_object(
         builder,
         inner_statements,
-        "sx",
+        "s_expression",
         "witx s-expression",
         builder.record(
-            entry("atom", string_type(builder)), entry("kids", builder.list_type(_s_expression_type(builder)))
+            entry("atom", string_type(builder)), entry("children", builder.list_type(_s_expression_type(builder)))
         ),
     )
-    accessor(builder, inner_statements, "sx", "atom", string_type(builder))
-    accessor(builder, inner_statements, "sx", "kids", builder.list_type(_s_expression_type(builder)))
+    accessor(builder, inner_statements, "s_expression", "atom", string_type(builder))
+    accessor(builder, inner_statements, "s_expression", "children", builder.list_type(_s_expression_type(builder)))
     define_object(
         builder,
         inner_statements,
-        "wt",
+        "witx_type",
         "witx type",
         builder.record(
             entry("kind", string_type(builder)),
-            entry("repr", string_type(builder)),
-            entry("elem", string_type(builder)),
+            entry("representation", string_type(builder)),
+            entry("element", string_type(builder)),
         ),
     )
-    accessor(builder, inner_statements, "wt", "kind", string_type(builder))
-    accessor(builder, inner_statements, "wt", "repr", string_type(builder))
-    accessor(builder, inner_statements, "wt", "elem", string_type(builder))
+    accessor(builder, inner_statements, "witx_type", "kind", string_type(builder))
+    accessor(builder, inner_statements, "witx_type", "representation", string_type(builder))
+    accessor(builder, inner_statements, "witx_type", "element", string_type(builder))
 
     _function_definition(
         builder,
         inner_statements,
-        "h_kid",
-        builder.record(entry("node", _s_expression_type(builder)), entry("i", int_type(builder))),
+        "host_child",
+        builder.record(entry("node", _s_expression_type(builder)), entry("index", int_type(builder))),
         _s_expression_type(builder),
     )
     function_implementation(
         builder,
         inner_statements,
-        "h_kid",
+        "host_child",
         body(
             builder,
-            builder.let("k", builder.record(entry("i", builder.int_of(0)))),
+            builder.let("counter", builder.record(entry("index", builder.int_of(0)))),
             builder.foreach(
                 _children_of(builder, argument(builder, "node")),
-                "c",
+                "child",
                 builder.sequence(
                     builder.if_only(
-                        builder.equal(builder.field(builder.use("k"), "i"), argument(builder, "i")),
-                        return_method(builder, builder.use("c")),
+                        builder.equal(builder.field(builder.use("counter"), "index"), argument(builder, "index")),
+                        return_method(builder, builder.use("child")),
                     ),
-                    builder.increment(builder.field(builder.use("k"), "i")),
+                    builder.increment(builder.field(builder.use("counter"), "index")),
                 ),
             ),
             builder.module_builder.panic(
@@ -326,73 +338,73 @@ def module(builder):
                     builder.string("witx: node "),
                     _atom_of(builder, argument(builder, "node")),
                     builder.string(" has no child "),
-                    to_string(builder, argument(builder, "i")),
+                    to_string(builder, argument(builder, "index")),
                 )
             ),
         ),
     )
-    _function_definition(builder, inner_statements, "h_head", _s_expression_type(builder), string_type(builder))
+    _function_definition(builder, inner_statements, "host_head", _s_expression_type(builder), string_type(builder))
     function_implementation(
         builder,
         inner_statements,
-        "h_head",
+        "host_head",
         body(
             builder,
             builder.foreach(
                 _children_of(builder, builder.use("arg")),
-                "c",
-                return_method(builder, _atom_of(builder, builder.use("c"))),
+                "child",
+                return_method(builder, _atom_of(builder, builder.use("child"))),
             ),
             builder.return_(builder.string_constant("")),
         ),
     )
-    _function_definition(builder, inner_statements, "h_is_ref", string_type(builder), bool_type(builder))
+    _function_definition(builder, inner_statements, "host_is_reference", string_type(builder), bool_type(builder))
     function_implementation(
         builder,
         inner_statements,
-        "h_is_ref",
+        "host_is_reference",
         body(
             builder,
             builder.foreach(
                 builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
-                "b",
-                return_method(builder, _byte_is(builder, builder.use("b"), "$")),
+                "byte",
+                return_method(builder, _byte_is(builder, builder.use("byte"), "$")),
             ),
             builder.return_(bool_false(builder)),
         ),
     )
 
-    _function_definition(builder, inner_statements, "h_parse", string_type(builder), _s_expression_type(builder))
+    _function_definition(builder, inner_statements, "host_parse", string_type(builder), _s_expression_type(builder))
 
     def flush():
         return builder.if_only(
-            builder.module_builder.operator_gt(builder.field(builder.use("st"), "n"), number(builder, 0)),
+            builder.module_builder.operator_gt(builder.field(builder.use("state"), "count"), number(builder, 0)),
             builder.sequence(
                 push(
                     builder,
                     _children_of(builder, _stack_top(builder)),
-                    _new_node(builder, _utf8(builder, builder.field(builder.use("st"), "tok"))),
+                    _new_node(builder, _utf8(builder, builder.field(builder.use("state"), "token"))),
                 ),
-                _set_state(builder, "tok", builder.list_new(builder.module_builder.types_byte())),
-                _set_state(builder, "n", builder.int_of(0)),
+                _set_state(builder, "token", builder.list_new(builder.module_builder.types_byte())),
+                _set_state(builder, "count", builder.int_of(0)),
             ),
         )
 
     def push_byte():
         return builder.sequence(
-            push(builder, builder.field(builder.use("st"), "tok"), builder.use("b")),
-            builder.increment(builder.field(builder.use("st"), "n")),
+            push(builder, builder.field(builder.use("state"), "token"), builder.use("byte")),
+            builder.increment(builder.field(builder.use("state"), "count")),
         )
 
     on_open = builder.sequence(
         flush(),
         builder.let("node", _new_node(builder, builder.string_constant(""))),
         push(builder, _children_of(builder, _stack_top(builder)), builder.use("node")),
-        builder.increment(builder.field(builder.use("st"), "depth")),
+        builder.increment(builder.field(builder.use("state"), "depth")),
         builder.call_method(
             builder.use("stack"),
             "put",
-            builder.tuple(to_string(builder, builder.field(builder.use("st"), "depth")), builder.use("node")),
+            builder.tuple(to_string(builder, builder.field(builder.use("state"), "depth")), builder.use("node")),
         ),
     )
     on_close = builder.sequence(
@@ -403,33 +415,35 @@ def module(builder):
         _set_state(
             builder,
             "depth",
-            builder.module_builder.operator_sub(builder.field(builder.use("st"), "depth"), builder.int_of(1)),
+            builder.module_builder.operator_sub(builder.field(builder.use("state"), "depth"), builder.int_of(1)),
         ),
     )
     is_space = or_bool(
         builder,
-        _byte_is(builder, builder.use("b"), " "),
+        _byte_is(builder, builder.use("byte"), " "),
         or_bool(
             builder,
-            _byte_is(builder, builder.use("b"), "\n"),
-            or_bool(builder, _byte_is(builder, builder.use("b"), "\t"), _byte_is(builder, builder.use("b"), "\r")),
+            _byte_is(builder, builder.use("byte"), "\n"),
+            or_bool(
+                builder, _byte_is(builder, builder.use("byte"), "\t"), _byte_is(builder, builder.use("byte"), "\r")
+            ),
         ),
     )
     plain = builder.if_else(
-        _byte_is(builder, builder.use("b"), ";"),
+        _byte_is(builder, builder.use("byte"), ";"),
         builder.sequence(flush(), _set_state(builder, "comment", builder.int_of(1))),
         builder.if_else(
-            _byte_is(builder, builder.use("b"), '"'),
+            _byte_is(builder, builder.use("byte"), '"'),
             builder.sequence(
                 flush(),
                 _set_state(builder, "quoted", builder.int_of(1)),
-                builder.increment(builder.field(builder.use("st"), "n")),
+                builder.increment(builder.field(builder.use("state"), "count")),
             ),
             builder.if_else(
-                _byte_is(builder, builder.use("b"), "("),
+                _byte_is(builder, builder.use("byte"), "("),
                 on_open,
                 builder.if_else(
-                    _byte_is(builder, builder.use("b"), ")"),
+                    _byte_is(builder, builder.use("byte"), ")"),
                     on_close,
                     builder.if_else(is_space, flush(), push_byte()),
                 ),
@@ -439,34 +453,34 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_parse",
+        "host_parse",
         body(
             builder,
             builder.let("root", _new_node(builder, builder.string_constant(""))),
-            builder.let("stack", builder.map_new(string_type(builder), lowered_object_type(builder, "sx"))),
+            builder.let("stack", builder.map_new(string_type(builder), lowered_object_type(builder, "s_expression"))),
             builder.call_method(builder.use("stack"), "put", builder.tuple(builder.string("0"), builder.use("root"))),
             builder.let(
-                "st",
+                "state",
                 builder.record(
                     entry("depth", builder.int_of(0)),
-                    entry("tok", builder.list_new(builder.module_builder.types_byte())),
-                    entry("n", builder.int_of(0)),
+                    entry("token", builder.list_new(builder.module_builder.types_byte())),
+                    entry("count", builder.int_of(0)),
                     entry("comment", builder.int_of(0)),
                     entry("quoted", builder.int_of(0)),
                 ),
             ),
             builder.foreach(
                 builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
-                "b",
+                "byte",
                 builder.if_else(
                     _state_is(builder, "comment", 1),
                     builder.if_only(
-                        _byte_is(builder, builder.use("b"), "\n"), _set_state(builder, "comment", builder.int_of(0))
+                        _byte_is(builder, builder.use("byte"), "\n"), _set_state(builder, "comment", builder.int_of(0))
                     ),
                     builder.if_else(
                         _state_is(builder, "quoted", 1),
                         builder.if_else(
-                            _byte_is(builder, builder.use("b"), '"'),
+                            _byte_is(builder, builder.use("byte"), '"'),
                             builder.sequence(_set_state(builder, "quoted", builder.int_of(0)), flush()),
                             push_byte(),
                         ),
@@ -486,29 +500,29 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_types",
+        "host_types",
         builder.record(entry("root", _s_expression_type(builder)), entry("types", _type_map_type(builder))),
         builder.tuple(),
     )
 
     def name():
-        return _atom_of(builder, _child(builder, builder.use("n"), 1))
+        return _atom_of(builder, _child(builder, builder.use("declaration"), 1))
 
     def definition():
-        return builder.use("def")
+        return builder.use("definition")
 
     _function_implementation_void(
         builder,
         inner_statements,
-        "h_types",
+        "host_types",
         builder.foreach(
             _children_of(builder, argument(builder, "root")),
-            "n",
+            "declaration",
             builder.if_only(
-                builder.equal(_head(builder, builder.use("n")), builder.string("typename")),
+                builder.equal(_head(builder, builder.use("declaration")), builder.string("typename")),
                 builder.sequence(
-                    builder.let("def", _child(builder, builder.use("n"), 2)),
-                    builder.let("dh", _head(builder, definition())),
+                    builder.let("definition", _child(builder, builder.use("declaration"), 2)),
+                    builder.let("definition_head", _head(builder, definition())),
                     builder.if_else(
                         builder.not_(builder.equal(_atom_of(builder, definition()), builder.string(""))),
                         _put_type(
@@ -520,7 +534,7 @@ def module(builder):
                             builder.string_constant(""),
                         ),
                         builder.if_else(
-                            builder.equal(builder.use("dh"), builder.string("handle")),
+                            builder.equal(builder.use("definition_head"), builder.string("handle")),
                             _put_type(
                                 builder,
                                 argument(builder, "types"),
@@ -532,19 +546,19 @@ def module(builder):
                             builder.if_else(
                                 or_bool(
                                     builder,
-                                    builder.equal(builder.use("dh"), builder.string("enum")),
-                                    builder.equal(builder.use("dh"), builder.string("flags")),
+                                    builder.equal(builder.use("definition_head"), builder.string("enum")),
+                                    builder.equal(builder.use("definition_head"), builder.string("flags")),
                                 ),
                                 _put_type(
                                     builder,
                                     argument(builder, "types"),
                                     name(),
-                                    builder.use("dh"),
+                                    builder.use("definition_head"),
                                     _atom_of(builder, _child(builder, _child(builder, definition(), 1), 2)),
                                     builder.string_constant(""),
                                 ),
                                 builder.if_else(
-                                    builder.equal(builder.use("dh"), builder.string("list")),
+                                    builder.equal(builder.use("definition_head"), builder.string("list")),
                                     _put_type(
                                         builder,
                                         argument(builder, "types"),
@@ -556,21 +570,21 @@ def module(builder):
                                     builder.if_else(
                                         or_bool(
                                             builder,
-                                            builder.equal(builder.use("dh"), builder.string("record")),
-                                            builder.equal(builder.use("dh"), builder.string("union")),
+                                            builder.equal(builder.use("definition_head"), builder.string("record")),
+                                            builder.equal(builder.use("definition_head"), builder.string("union")),
                                         ),
                                         _put_type(
                                             builder,
                                             argument(builder, "types"),
                                             name(),
-                                            builder.use("dh"),
+                                            builder.use("definition_head"),
                                             builder.string_constant(""),
                                             builder.string_constant(""),
                                         ),
                                         builder.module_builder.panic(
                                             builder.concatenate(
                                                 builder.string("witx: unsupported type definition "),
-                                                builder.use("dh"),
+                                                builder.use("definition_head"),
                                                 builder.string(" for "),
                                                 name(),
                                             )
@@ -585,7 +599,7 @@ def module(builder):
         ),
     )
 
-    _function_definition(builder, inner_statements, "h_scalar", string_type(builder), eval_type(builder))
+    _function_definition(builder, inner_statements, "host_scalar", string_type(builder), eval_type(builder))
     cases = []
     for witx_name, target_name in [
         ("u8", "u8"),
@@ -611,18 +625,18 @@ def module(builder):
             builder.concatenate(builder.string("witx: not a scalar type: "), builder.use("arg"))
         )
     )
-    function_implementation(builder, inner_statements, "h_scalar", body(builder, *cases))
+    function_implementation(builder, inner_statements, "host_scalar", body(builder, *cases))
     _function_definition(
         builder,
         inner_statements,
-        "h_value_type",
+        "host_value_type",
         builder.record(entry("types", _type_map_type(builder)), entry("node", _s_expression_type(builder))),
         eval_type(builder),
     )
     function_implementation(
         builder,
         inner_statements,
-        "h_value_type",
+        "host_value_type",
         body(
             builder,
             builder.let("atom", _atom_of(builder, argument(builder, "node"))),
@@ -657,10 +671,10 @@ def module(builder):
             ),
             builder.if_only(
                 builder.not_(_is_reference(builder, builder.use("atom"))),
-                return_method(builder, host_call(builder, "h_scalar", builder.use("atom"))),
+                return_method(builder, host_call(builder, "host_scalar", builder.use("atom"))),
             ),
-            builder.let("wt", builder.call_method(argument(builder, "types"), "get", builder.use("atom"))),
-            builder.let("kind", _kind_of(builder, builder.use("wt"))),
+            builder.let("witx_type", builder.call_method(argument(builder, "types"), "get", builder.use("atom"))),
+            builder.let("kind", _kind_of(builder, builder.use("witx_type"))),
             builder.if_only(
                 builder.equal(builder.use("kind"), builder.string("handle")),
                 return_method(builder, _target_type(builder, "i32")),
@@ -680,14 +694,18 @@ def module(builder):
                 ),
             ),
             builder.return_(
-                host_call(builder, "h_scalar", builder.call_method(builder.use("wt"), "repr", builder.tuple()))
+                host_call(
+                    builder,
+                    "host_scalar",
+                    builder.call_method(builder.use("witx_type"), "representation", builder.tuple()),
+                )
             ),
         ),
     )
     _function_definition(
         builder,
         inner_statements,
-        "h_param",
+        "host_parameter",
         builder.record(
             entry("types", _type_map_type(builder)),
             entry("node", _s_expression_type(builder)),
@@ -698,10 +716,10 @@ def module(builder):
     _function_implementation_void(
         builder,
         inner_statements,
-        "h_param",
+        "host_parameter",
         builder.sequence(
-            builder.let("tn", _child(builder, argument(builder, "node"), 2)),
-            builder.let("atom", _atom_of(builder, builder.use("tn"))),
+            builder.let("type_node", _child(builder, argument(builder, "node"), 2)),
+            builder.let("atom", _atom_of(builder, builder.use("type_node"))),
             builder.let(
                 "is_list",
                 and_bool(
@@ -725,7 +743,7 @@ def module(builder):
                         push(builder, argument(builder, "out"), _pointer_of(builder, _target_field(builder, "void"))),
                         push(builder, argument(builder, "out"), _target_field(builder, "u32")),
                     ),
-                    push(builder, argument(builder, "out"), _value_type(builder, builder.use("tn"))),
+                    push(builder, argument(builder, "out"), _value_type(builder, builder.use("type_node"))),
                 ),
             ),
         ),
@@ -733,7 +751,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_result",
+        "host_result",
         builder.record(
             entry("types", _type_map_type(builder)),
             entry("node", _s_expression_type(builder)),
@@ -744,129 +762,137 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_result",
+        "host_result",
         body(
             builder,
-            builder.let("ex", _child(builder, argument(builder, "node"), 2)),
+            builder.let("expected", _child(builder, argument(builder, "node"), 2)),
             builder.if_only(
-                builder.not_(builder.equal(_head(builder, builder.use("ex")), builder.string("expected"))),
+                builder.not_(builder.equal(_head(builder, builder.use("expected")), builder.string("expected"))),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("witx: unsupported result form "), _head(builder, builder.use("ex"))
+                        builder.string("witx: unsupported result form "), _head(builder, builder.use("expected"))
                     )
                 ),
             ),
-            count_let(builder, "nk"),
-            count_loop(builder, "nk", _children_of(builder, builder.use("ex"))),
-            builder.let("oks", builder.list_new(lowered_object_type(builder, "sx"))),
+            count_let(builder, "child_count"),
+            count_loop(builder, "child_count", _children_of(builder, builder.use("expected"))),
+            builder.let("ok_nodes", builder.list_new(lowered_object_type(builder, "s_expression"))),
             builder.if_only(
-                builder.equal(builder.field(builder.use("nk"), "v"), number(builder, 3)),
+                builder.equal(builder.field(builder.use("child_count"), "v"), number(builder, 3)),
                 builder.sequence(
-                    builder.let("okn", _child(builder, builder.use("ex"), 1)),
+                    builder.let("ok_node", _child(builder, builder.use("expected"), 1)),
                     builder.if_else(
-                        builder.equal(_head(builder, builder.use("okn")), builder.string("tuple")),
+                        builder.equal(_head(builder, builder.use("ok_node")), builder.string("tuple")),
                         builder.sequence(
-                            builder.let("ti", builder.record(entry("i", builder.int_of(0)))),
+                            builder.let("tuple_index", builder.record(entry("index", builder.int_of(0)))),
                             builder.foreach(
-                                _children_of(builder, builder.use("okn")),
-                                "tk",
+                                _children_of(builder, builder.use("ok_node")),
+                                "tuple_child",
                                 builder.sequence(
                                     builder.if_only(
                                         builder.module_builder.operator_gt(
-                                            builder.field(builder.use("ti"), "i"), number(builder, 0)
+                                            builder.field(builder.use("tuple_index"), "index"), number(builder, 0)
                                         ),
-                                        push(builder, builder.use("oks"), builder.use("tk")),
+                                        push(builder, builder.use("ok_nodes"), builder.use("tuple_child")),
                                     ),
-                                    builder.increment(builder.field(builder.use("ti"), "i")),
+                                    builder.increment(builder.field(builder.use("tuple_index"), "index")),
                                 ),
                             ),
                         ),
-                        push(builder, builder.use("oks"), builder.use("okn")),
+                        push(builder, builder.use("ok_nodes"), builder.use("ok_node")),
                     ),
                 ),
             ),
             builder.foreach(
-                builder.use("oks"),
-                "ok",
-                push(builder, argument(builder, "out"), _pointer_of(builder, _value_type(builder, builder.use("ok")))),
+                builder.use("ok_nodes"),
+                "ok_type_node",
+                push(
+                    builder,
+                    argument(builder, "out"),
+                    _pointer_of(builder, _value_type(builder, builder.use("ok_type_node"))),
+                ),
             ),
             builder.let(
-                "errn",
+                "error_node",
                 _child(
                     builder,
                     _child(
                         builder,
-                        builder.use("ex"),
-                        builder.module_builder.operator_sub(builder.field(builder.use("nk"), "v"), builder.int_of(1)),
+                        builder.use("expected"),
+                        builder.module_builder.operator_sub(
+                            builder.field(builder.use("child_count"), "v"), builder.int_of(1)
+                        ),
                     ),
                     1,
                 ),
             ),
-            builder.return_(_value_type(builder, builder.use("errn"))),
+            builder.return_(_value_type(builder, builder.use("error_node"))),
         ),
     )
     _function_definition(
         builder,
         inner_statements,
-        "h_fn_types",
+        "host_function_types",
         builder.record(
             entry("root", _s_expression_type(builder)),
             entry("types", _type_map_type(builder)),
-            entry("fns", builder.map_type(string_type(builder), eval_type(builder))),
+            entry("functions", builder.map_type(string_type(builder), eval_type(builder))),
         ),
         builder.tuple(),
     )
     _function_implementation_void(
         builder,
         inner_statements,
-        "h_fn_types",
+        "host_function_types",
         builder.foreach(
             _children_of(builder, argument(builder, "root")),
-            "m",
+            "module_node",
             builder.if_only(
-                builder.equal(_head(builder, builder.use("m")), builder.string("module")),
+                builder.equal(_head(builder, builder.use("module_node")), builder.string("module")),
                 builder.foreach(
-                    _children_of(builder, builder.use("m")),
-                    "f",
+                    _children_of(builder, builder.use("module_node")),
+                    "function_node",
                     builder.if_only(
                         and_bool(
                             builder,
-                            builder.equal(_head(builder, builder.use("f")), builder.string("@interface")),
+                            builder.equal(_head(builder, builder.use("function_node")), builder.string("@interface")),
                             builder.equal(
-                                _atom_of(builder, _child(builder, builder.use("f"), 1)), builder.string("func")
+                                _atom_of(builder, _child(builder, builder.use("function_node"), 1)),
+                                builder.string("func"),
                             ),
                         ),
                         builder.sequence(
                             builder.let(
-                                "name", _atom_of(builder, _child(builder, _child(builder, builder.use("f"), 2), 1))
+                                "name",
+                                _atom_of(builder, _child(builder, _child(builder, builder.use("function_node"), 2), 1)),
                             ),
-                            builder.let("params", builder.list_new(eval_type(builder))),
-                            builder.let("ret", builder.record(entry("v", builder.option_type_lowered_none()))),
+                            builder.let("parameters", builder.list_new(eval_type(builder))),
+                            builder.let("result", builder.record(entry("value", builder.option_type_lowered_none()))),
                             builder.foreach(
-                                _children_of(builder, builder.use("f")),
+                                _children_of(builder, builder.use("function_node")),
                                 "p",
                                 builder.sequence(
                                     builder.if_only(
                                         builder.equal(_head(builder, builder.use("p")), builder.string("param")),
                                         host_call_record(
                                             builder,
-                                            "h_param",
+                                            "host_parameter",
                                             entry("types", argument(builder, "types")),
                                             entry("node", builder.use("p")),
-                                            entry("out", builder.use("params")),
+                                            entry("out", builder.use("parameters")),
                                         ),
                                     ),
                                     builder.if_only(
                                         builder.equal(_head(builder, builder.use("p")), builder.string("result")),
                                         builder.module_builder.set(
-                                            builder.field(builder.use("ret"), "v"),
+                                            builder.field(builder.use("result"), "value"),
                                             builder.option_type_lowered_some(
                                                 host_call_record(
                                                     builder,
-                                                    "h_result",
+                                                    "host_result",
                                                     entry("types", argument(builder, "types")),
                                                     entry("node", builder.use("p")),
-                                                    entry("out", builder.use("params")),
+                                                    entry("out", builder.use("parameters")),
                                                 )
                                             ),
                                         ),
@@ -874,19 +900,19 @@ def module(builder):
                                 ),
                             ),
                             builder.call_method(
-                                argument(builder, "fns"),
+                                argument(builder, "functions"),
                                 "put",
                                 builder.tuple(
                                     builder.use("name"),
                                     builder.call(
                                         _target_field(builder, "h_fn"),
                                         builder.record(
-                                            entry("params", builder.use("params")),
+                                            entry("params", builder.use("parameters")),
                                             entry(
                                                 "ret",
                                                 builder.if_else(
-                                                    builder.field(builder.use("ret"), "v", "is_some"),
-                                                    builder.field(builder.use("ret"), "v", "value"),
+                                                    builder.field(builder.use("result"), "value", "is_some"),
+                                                    builder.field(builder.use("result"), "value", "value"),
                                                     _target_type(builder, "void"),
                                                 ),
                                             ),
@@ -905,11 +931,11 @@ def module(builder):
     inner_statements.append(
         builder.return_(
             builder.record(
-                entry("parse", builder.use("h_parse")),
-                entry("types", builder.use("h_types")),
-                entry("fn_types", builder.use("h_fn_types")),
+                entry("parse", builder.use("host_parse")),
+                entry("types", builder.use("host_types")),
+                entry("function_types", builder.use("host_function_types")),
                 entry("exports", builder.field(builder.use("exports_b"), "func")),
-                entry("wt_t", object_type(builder, "wt")),
+                entry("witx_type", object_type(builder, "witx_type")),
             )
         )
     )
@@ -917,52 +943,57 @@ def module(builder):
     # The witx parser runs at the stage above: `exports` is a const function and takes the parsed function types as
     # constants, so the parse (the next level) and the parsed types (this one) are constants to it.
     middle_statements = []
-    middle_statements.append(builder.let("k", builder.lower(builder.module_builder.sequence(inner_statements))))
+    middle_statements.append(builder.let("stage", builder.lower(builder.module_builder.sequence(inner_statements))))
     middle_statements.append(
         builder.let(
             "typenames",
-            builder.call(builder.field(builder.use("k"), "parse"), _spec_text(builder, "typenames.witx")),
+            builder.call(builder.field(builder.use("stage"), "parse"), _spec_text(builder, "typenames.witx")),
         )
     )
     middle_statements.append(
         builder.let(
             "preview1",
-            builder.call(builder.field(builder.use("k"), "parse"), _spec_text(builder, "wasi_snapshot_preview1.witx")),
+            builder.call(
+                builder.field(builder.use("stage"), "parse"), _spec_text(builder, "wasi_snapshot_preview1.witx")
+            ),
         )
     )
     middle_statements.append(
-        builder.let("types", builder.map_new(string_type(builder), builder.field(builder.use("k"), "wt_t")))
+        builder.let("types", builder.map_new(string_type(builder), builder.field(builder.use("stage"), "witx_type")))
     )
     middle_statements.append(
         builder.call(
-            builder.field(builder.use("k"), "types"),
+            builder.field(builder.use("stage"), "types"),
             builder.record(entry("root", builder.use("typenames")), entry("types", builder.use("types"))),
         )
     )
-    middle_statements.append(builder.let("fns", builder.map_new(string_type(builder), eval_type(builder))))
+    middle_statements.append(builder.let("functions", builder.map_new(string_type(builder), eval_type(builder))))
     middle_statements.append(
         builder.call(
-            builder.field(builder.use("k"), "fn_types"),
+            builder.field(builder.use("stage"), "function_types"),
             builder.record(
                 entry("root", builder.use("preview1")),
                 entry("types", builder.use("types")),
-                entry("fns", builder.use("fns")),
+                entry("functions", builder.use("functions")),
             ),
         )
     )
     middle_statements.append(
         builder.return_(
             builder.record(
-                entry("fns", builder.use("fns")), entry("exports", builder.field(builder.use("k"), "exports"))
+                entry("functions", builder.use("functions")),
+                entry("exports", builder.field(builder.use("stage"), "exports")),
             )
         )
     )
 
     top_statements = []
-    top_statements.append(builder.let("k", builder.lower(builder.module_builder.sequence(middle_statements))))
+    top_statements.append(builder.let("stage", builder.lower(builder.module_builder.sequence(middle_statements))))
     top_statements.append(
         builder.return_(
-            builder.call(builder.field(builder.use("k"), "exports"), builder.field(builder.use("k"), "fns"))
+            builder.call(
+                builder.field(builder.use("stage"), "exports"), builder.field(builder.use("stage"), "functions")
+            )
         )
     )
     return top_statements

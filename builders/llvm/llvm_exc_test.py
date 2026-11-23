@@ -102,7 +102,7 @@ def module(builder, mode=APP):
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
-            "tok_r",
+            "token_types",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -119,7 +119,7 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(builder.let("own_tok", builder.field(builder.use("tok_r"), "own")))
+    top.append(builder.let("own_token", builder.field(builder.use("token_types"), "own")))
     top.append(
         builder.let(
             "ttok_fn_t",
@@ -127,7 +127,7 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "fn_throws"),
                 builder.record(
                     builder.entry(
-                        "params", builder.tuple(builder.field(builder.use("tok_r"), "type"), builder.use("t_i32"))
+                        "params", builder.tuple(builder.field(builder.use("token_types"), "type"), builder.use("t_i32"))
                     ),
                     builder.entry("ret", builder.use("t_i32")),
                     builder.entry("throws", builder.use("t_i32")),
@@ -221,7 +221,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    builder.entry("labels", builder.use("uv_type")), builder.entry("tok", builder.use("blk_type"))
+                    builder.entry("labels", builder.use("uv_type")), builder.entry("token", builder.use("blk_type"))
                 ),
             ),
         )
@@ -431,7 +431,7 @@ def module(builder, mode=APP):
             ["n"],
             "check_fn_t",
             builder.sequence(
-                builder.let("t", builder.module_builder.as_(n, lower_use("own_tok"))),
+                builder.let("t", builder.module_builder.as_(n, lower_use("own_token"))),
                 builder.return_(
                     try_(
                         builder.call(lower_use("ttok"), builder.tuple(builder.use("t"), n)),
@@ -453,7 +453,7 @@ def module(builder, mode=APP):
             ["n"],
             "check_fn_t",
             builder.sequence(
-                builder.let("tok", builder.module_builder.as_(n, lower_use("own_tok"))),
+                builder.let("token", builder.module_builder.as_(n, lower_use("own_token"))),
                 builder.return_(
                     builder.module_builder.operator_add(builder.call(lower_use("check"), n), builder.number(1))
                 ),
@@ -615,7 +615,7 @@ def module(builder, mode=APP):
             ["n"],
             "ufn_t",
             builder.sequence(
-                builder.let("tok", builder.module_builder.as_(n, lower_use("own_tok"))),
+                builder.let("token", builder.module_builder.as_(n, lower_use("own_token"))),
                 builder.let(
                     "r",
                     builder.module_builder.try_catch_finally(
@@ -697,7 +697,7 @@ def module(builder, mode=APP):
                         builder.record(
                             builder.entry("labels", builder.use("va")),
                             builder.entry(
-                                "tok",
+                                "token",
                                 builder.module_builder.as_(
                                     builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("blk_own")
                                 ),
@@ -852,7 +852,7 @@ def module(builder, mode=APP):
         # A token bound before the try and moved into a throwing call in its body is the callee's on both edges:
         # dropped once (by ttok) whether ttok throws or returns, the catch swallowing or rethrowing.
         builder.module_builder.set(drops(), i32(0)),
-        builder.let("t13", builder.module_builder.as_(i32(13), lower_use("own_tok"))),
+        builder.let("t13", builder.module_builder.as_(i32(13), lower_use("own_token"))),
         builder.let(
             "v13",
             try_(

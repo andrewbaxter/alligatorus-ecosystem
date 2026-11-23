@@ -30,7 +30,7 @@ class Kit:
     # --- module-level (host) ---
 
     def bind(self, out):
-        """Binds `llvm` and the primitive types (extern.PRIMS, `bind_types`) into `out`."""
+        """Binds `llvm` and the primitive types (extern.PRIMITIVES, `bind_types`) into `out`."""
         builder = self.builder
         out.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
         bind_types(builder, out, llvm_top(builder))
@@ -70,7 +70,7 @@ class Kit:
 
     def dep(self, out, name, parameters, parameter_types, result, *statements):
         """A function dependency `name` (bound under that name in `out`), defined in the module that uses it: its
-        parameters (names and type bindings), its result type binding and its body, labeled `fn` (`ret` leaves it).
+        parameters (names and type bindings), its result type binding and its body, labeled `fn` (`result` leaves it).
         """
         builder = self.builder
         library_function_dependency(
@@ -118,7 +118,8 @@ class Kit:
         return builder.call(self.llvm("record"), builder.record(*[entry(f, builder.use(t)) for f, t in fields]))
 
     def global_(self, out, name, type_name):
-        """A zeroed global of the type binding `ty`, a dependency bound under `name` (`gptr(name)` its address)."""
+        """A zeroed global of the type binding `type_name`, a dependency bound under `name` (`gptr(name)` its
+        address)."""
         builder = self.builder
         out.append(
             builder.let(
@@ -152,12 +153,12 @@ class Kit:
         return self.lowered(self.builder.field(self.builder.use(base), name))
 
     def call(self, function, *arguments):
-        """A call of the module-level callable `f` (an extern, a dependency)."""
+        """A call of the module-level callable `function` (an extern, a dependency)."""
         builder = self.builder
         return builder.call(self.lo(function), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
     def lib(self, library, function, *arguments):
-        """A call of the callable `f` of the imported module `lib`."""
+        """A call of the callable `function` of the imported module `library`."""
         builder = self.builder
         return builder.call(
             self.lof(library, function), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
@@ -173,8 +174,8 @@ class Kit:
         return builder.module_builder.field(builder.call(self.lo(name), builder.tuple()), builder.number(0))
 
     def num(self, value, type_name):
-        """`v` (a Python number or an expression) as the type binding `ty`; an int past what a literal holds exactly
-        (`tm.LITERAL_MAX`) is built from two halves (`tm.int_const`)."""
+        """`value` (a Python number or an expression) as the type binding `type_name`; an int past what a literal holds
+        exactly (`tm.LITERAL_MAX`) is built from two halves (`tm.int_const`)."""
         builder = self.builder
         if isinstance(value, int):
             return tm.int_const(builder, value, lambda: self.lo(type_name))
@@ -201,8 +202,8 @@ class Kit:
         )
 
     def str_of(self, pointer, length):
-        """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `str_of`) over `ptr` (a `ptr(u8)`)
-        and `len_` (usize)."""
+        """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `str_of`) over `pointer` (a
+        `pointer(u8)`) and `length` (usize)."""
         builder = self.builder
         return builder.module_builder.as_(builder.tuple(pointer, length), self.lo("str_of"))
 
@@ -226,9 +227,9 @@ class Kit:
         return [builder.field(string, "data"), builder.field(string, "len")]
 
     def snprintf_length(self, name, buffer, size, text, *arguments):
-        """Statements: `buf` formatted by libc's `snprintf` (libc bound as `c`; at most `size` bytes with the NUL, the
-        format the text dependency `text`), its length (usize) bound as `name`: the bytes written, not the length the
-        text would have had. snprintf's count is a C `int`, negative only when formatting fails (a bug with a fixed
+        """Statements: `buffer` formatted by libc's `snprintf` (libc bound as `c`; at most `size` bytes with the NUL,
+        the format the text dependency `text`), its length (usize) bound as `name`: the bytes written, not the length
+        the text would have had. snprintf's count is a C `int`, negative only when formatting fails (a bug with a fixed
         format: it traps); a non-negative one converts losslessly."""
         builder = self.builder
         count = name + "_c"
@@ -245,12 +246,12 @@ class Kit:
         ]
 
     def ref(self, value, name):
-        """The reference `v` borrowed shared, as the type binding `<name>_ref` (lifetimes.atz's borrow type): bind
+        """The reference `value` borrowed shared, as the type binding `<name>_ref` (lifetimes.atz's borrow type): bind
         it to hold the borrow."""
         return self.builder.module_builder.as_(value, self.lo(name + "_ref"))
 
     def mut(self, value, name):
-        """The reference `v` borrowed mutably, as the type binding `<name>_mut`."""
+        """The reference `value` borrowed mutably, as the type binding `<name>_mut`."""
         return self.builder.module_builder.as_(value, self.lo(name + "_mut"))
 
     def to_f64(self, value):
@@ -285,32 +286,32 @@ class Kit:
         return self.builder.call(self.lof("llvm", "trap"), self.builder.tuple())
 
     def null(self, type_name="t_pv"):
-        """The null pointer of the pointer type binding `ty`."""
+        """The null pointer of the pointer type binding `type_name`."""
         return self.null_of_type(self.lo(type_name))
 
     def val(self, value, type_name):
-        """`v` (a place read through a borrow) as a value of the plain type binding `ty`: copied out, so a result
-        leaving its block or function borrows nothing (a borrow's result is refused past its root's drop)."""
+        """`value` (a place read through a borrow) as a value of the plain type binding `type_name`: copied out, so a
+        result leaving its block or function borrows nothing (a borrow's result is refused past its root's drop)."""
         return self.builder.module_builder.as_(value, self.lo(type_name))
 
     def cast(self, value, type_name):
-        """The pointer `value` retagged as the pointer type binding `ty`."""
+        """The pointer `value` retagged as the pointer type binding `type_name`."""
         return self.cast_to(value, self.lo(type_name))
 
     def cast_to(self, value, type_expression):
-        """The pointer `value` retagged as the pointer type `ty_expr` (an expression at this depth)."""
+        """The pointer `value` retagged as the pointer type `type_expression` (an expression at this depth)."""
         return convert(self.builder, self.lof("llvm", "ptr_cast"), value, type_expression)
 
     def null_of_type(self, type_expression):
-        """The null pointer of the pointer type `ty_expr` (an expression at this depth)."""
+        """The null pointer of the pointer type `type_expression` (an expression at this depth)."""
         return convert(self.builder, self.lof("llvm", "int_to_ptr"), self.num(0, "t_isize"), type_expression)
 
     def fn_ptr(self, function):
-        """The module-level function `f` as a `ptr(void)` (a C callback)."""
+        """The module-level function `function` as a `ptr(void)` (a C callback)."""
         return convert(self.builder, self.lof("llvm", "fn_to_ptr"), self.lo(function), self.lo("t_pv"))
 
     def fn_of(self, pointer, function_type):
-        """The function pointer `ptr` as the function type binding `fn_t` (callable: an indirect call)."""
+        """The function pointer `pointer` as the function type binding `function_type` (callable: an indirect call)."""
         return convert(self.builder, self.lof("llvm", "ptr_to_fn"), pointer, self.lo(function_type))
 
     def to_int(self, pointer):
@@ -318,29 +319,29 @@ class Kit:
         return convert(self.builder, self.lof("llvm", "ptr_to_int"), pointer, self.lo("t_isize"))
 
     def sizeof(self, pointer_type_expression):
-        """The byte size (`usize`) of the pointee of the pointer type `ptr_t_expr` (an expression at this depth): the
-        address one element past a null pointer."""
+        """The byte size (`usize`) of the pointee of the pointer type `pointer_type_expression` (an expression at this
+        depth): the address one element past a null pointer."""
         return self.numc(
             self.to_int(self.add(self.null_of_type(pointer_type_expression), self.builder.number(1))), "t_usize"
         )
 
     def wrap(self, value, type_name):
-        """`v` wrapped (truncated or extended) to the integer type binding `ty`."""
+        """`value` wrapped (truncated or extended) to the integer type binding `type_name`."""
         return self.builder.call(self.builder.field(value, "wrap"), self.lo(type_name))
 
     def numc(self, value, type_name):
-        """The C numeric conversion of `v` to the type binding `ty`."""
+        """The C numeric conversion of `value` to the type binding `type_name`."""
         return convert(self.builder, self.lof("llvm", "num_cast"), value, self.lo(type_name))
 
     def at(self, pointer, index=0):
-        """The place of element `index` after the typed pointer `ptr`."""
+        """The place of element `index` after the typed pointer `pointer`."""
         builder = self.builder
         if isinstance(index, int):
             index = builder.number(index)
         return tm.pointer_at(builder, pointer, index)
 
     def fld(self, pointer, *names):
-        """The place of field `names[0]` of the struct `ptr` points at, then on through each further field."""
+        """The place of field `names[0]` of the struct `pointer` points at, then on through each further field."""
         place = self.at(pointer)
         for name in names:
             place = self.builder.field(place, name)
@@ -405,11 +406,11 @@ class Kit:
         return self.builder.if_else(condition, then, else_)
 
     def some(self, option, value):
-        """`some(value)` of the option types bound as `opt` (option.type's, or webidl.handle's: `{some, none}`)."""
+        """`some(value)` of the option types bound as `option` (option.type's, or webidl.handle's: `{some, none}`)."""
         return self.builder.call(self.lof(option, "some"), value)
 
     def none(self, option):
-        """`none` of the option types bound as `opt`."""
+        """`none` of the option types bound as `option`."""
         return self.builder.call(self.lof(option, "none"), self.builder.tuple())
 
     def ret(self, value=None):
@@ -420,14 +421,14 @@ class Kit:
         return builder.module_builder.return_to("fn", value)
 
     def m(self, value, method, *arguments):
-        """A method call on a value: `v.method(args)`; no arguments pass `()`."""
+        """A method call on a value: `value.method(arguments)`; no arguments pass `()`."""
         builder = self.builder
         return builder.call(
             builder.field(value, method), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
         )
 
     def for_(self, variable, start, end, label, *body):
-        """`var` from `start` (a Python int: an i32, or an expression) up to (not including) `end`, stepping 1;
+        """`variable` from `start` (a Python int: an i32, or an expression) up to (not including) `end`, stepping 1;
         `brk`/`cont` with `label`."""
         builder = self.builder
         return builder.sequence(
@@ -453,11 +454,11 @@ class Kit:
         return self.builder.not_(operand)
 
     def and_(self, left, right):
-        """Both conditions (i1); `b` is evaluated only when `a` holds. On integers: the bitwise and."""
+        """Both conditions (i1); `right` is evaluated only when `left` holds. On integers: the bitwise and."""
         return self.builder.module_builder.operator_and(left, right)
 
     def or_(self, left, right):
-        """Either condition (i1); `b` is evaluated only when `a` fails. On integers: the bitwise or."""
+        """Either condition (i1); `right` is evaluated only when `left` fails. On integers: the bitwise or."""
         return self.builder.module_builder.operator_or(left, right)
 
     def shl(self, left, right):
@@ -471,7 +472,7 @@ class Kit:
 
 
 def library(builder, statements, type_exports, exports):
-    """A library module: its statements `x`, returning `type_exports` by name and the dependencies `exports` as
+    """A library module: its statements `statements`, returning `type_exports` by name and the dependencies `exports` as
     function values. Every dependency it made whose body failed fails the module (`llvm.deps_check`), used or not."""
     return statements + [
         builder.call(builder.field(builder.use("llvm"), "deps_check"), builder.tuple()),

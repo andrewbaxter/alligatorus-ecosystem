@@ -48,7 +48,7 @@ def module(builder, triple):
     heap_check.export(
         "__wrap___main_void",
         [],
-        "__real___main_void_fn_t",
+        "__real___main_void_function_type",
         builder.sequence(
             export_kit.call("__wasilibc_ensure_environ", builder.tuple()),
             export_kit.set(export_kit.at(export_kit.gptr("heap_base")), live),

@@ -16,12 +16,12 @@ Functions:
   holding a NUL byte throws `EAI_NONAME` (-2), as a name that does not resolve.
 - `unix_connect(path)`: a connected Unix domain stream socket to the socket file `path` (bytes); a path that does not
   fit `sockaddr_un` (107 bytes) or holds a NUL byte throws `ENAMETOOLONG`.
-- `read((s, b, at, len))` -> `usize`: up to `len` (`usize`) bytes into the byte vec `b` (a `ref`) from `at`, the
-  count read (0 at the end of the stream); a range past the vec's length traps.
-- `read_exact((s, b, at, len))`: exactly `len` (`usize`) bytes into `b` from `at` (throws 0 when the stream ends
-  first); a range past the vec's length traps.
-- `write_all((s, data))`: all of `data`.
-- `shutdown_write(s)`: the end of what is sent (the peer reads the end of the stream; reading continues).
+- `read((stream, buffer, at, length))` -> `usize`: up to `length` (`usize`) bytes into the byte vec `buffer` (a `ref`)
+  from `at`, the count read (0 at the end of the stream); a range past the vec's length traps.
+- `read_exact((stream, buffer, at, length))`: exactly `length` (`usize`) bytes into `buffer` from `at` (throws 0 when
+  the stream ends first); a range past the vec's length traps.
+- `write_all((stream, data))`: all of `data`.
+- `shutdown_write(stream)`: the end of what is sent (the peer reads the end of the stream; reading continues).
 - Constants: socket-raw's `eintr`, `enametoolong`.
 
 The NUL-terminated copy of a host name and the address blocks are heap blocks owned by the call; an allocation that
@@ -46,7 +46,7 @@ def _lowered_use(builder, name):
 
 
 def _raw_constant(builder, name, type_="t_i32"):
-    """The raw layer's constant `name` as the type binding `ty` (an `i32` unless given), in a body."""
+    """The raw layer's constant `name` as the type binding `type_` (an `i32` unless given), in a body."""
     return builder.module_builder.as_(
         builder.lower(builder.field(builder.use("raw"), name)), _lowered_use(builder, type_)
     )
@@ -71,7 +71,7 @@ def _cast(builder, value, type_):
 
 
 def _at(builder, base, offset, type_):
-    """The place of type `ty` (a pointer type binding) at byte `offset` of the block `base` (a `ptr(void)`)."""
+    """The place of type `type_` (a pointer type binding) at byte `offset` of the block `base` (a `ptr(void)`)."""
     return builder.call(
         builder.field(
             _cast(
@@ -96,8 +96,8 @@ def _usize(builder, number):
 
 
 def _count(builder, returned):
-    """The byte count `n` a successful `read`/`write` returned (an `isize`, ssize_t: non-negative once the -1 failure
-    is excluded) as a `usize`: the one conversion from C's signed count, lossless there."""
+    """The byte count `returned` a successful `read`/`write` returned (an `isize`, ssize_t: non-negative once the -1
+    failure is excluded) as a `usize`: the one conversion from C's signed count, lossless there."""
     return _wrap(builder, returned, "t_usize")
 
 
@@ -123,10 +123,10 @@ def _retrying(builder, label, call_, result, *on_ok):
         builder.if_else(
             builder.module_builder.operator_lt(builder.use(result), builder.number(0)),
             builder.sequence(
-                builder.let("err", _errno(builder)),
+                builder.let("error", _errno(builder)),
                 builder.if_only(
-                    builder.not_(builder.equal(builder.use("err"), _raw_constant(builder, "eintr"))),
-                    _throw(builder, builder.use("err")),
+                    builder.not_(builder.equal(builder.use("error"), _raw_constant(builder, "eintr"))),
+                    _throw(builder, builder.use("error")),
                 ),
             ),
             builder.sequence(*on_ok),
@@ -137,9 +137,9 @@ def _retrying(builder, label, call_, result, *on_ok):
 def _checked(builder, call_):
     """`call_` (0, or -1 setting errno); errno thrown on failure."""
     return builder.sequence(
-        builder.let("rc", call_),
+        builder.let("result_code", call_),
         builder.if_only(
-            builder.not_(builder.equal(builder.use("rc"), _i32(builder, 0))), _throw(builder, _errno(builder))
+            builder.not_(builder.equal(builder.use("result_code"), _i32(builder, 0))), _throw(builder, _errno(builder))
         ),
     )
 
@@ -159,106 +159,117 @@ def _functions(builder):
         ["host", "port"],
         ["bytes", "t_i32"],
         "socket",
-        builder.let("hb", builder.use("host")),
-        *scratch.cstr_copy(builder, "chost", "hb"),
+        builder.let("host_bytes", builder.use("host")),
+        *scratch.cstr_copy(builder, "c_host", "host_bytes"),
         builder.if_only(
-            builder.not_(builder.use("chost_whole")), _throw(builder, _raw_constant(builder, "eai_noname"))
+            builder.not_(builder.use("c_host_whole")), _throw(builder, _raw_constant(builder, "eai_noname"))
         ),
         *scratch.block(builder, "hints", 48),
         builder.module_builder.set(at("hints_p", 8, "t_pi32"), _raw_constant(builder, "sock_stream")),
-        *scratch.block(builder, "res", 8),
+        *scratch.block(builder, "result", 8),
         builder.let(
-            "rc",
+            "result_code",
             _raw_call(
                 builder,
                 "getaddrinfo",
-                builder.use("chost"),
-                _lowered_use(builder, "null_pu8"),
+                builder.use("c_host"),
+                _lowered_use(builder, "null_pointer_u8"),
                 builder.use("hints_p"),
-                builder.use("res_p"),
+                builder.use("result_p"),
             ),
         ),
         builder.if_only(
-            builder.not_(builder.equal(builder.use("rc"), _i32(builder, 0))), _throw(builder, builder.use("rc"))
+            builder.not_(builder.equal(builder.use("result_code"), _i32(builder, 0))),
+            _throw(builder, builder.use("result_code")),
         ),
-        builder.let("list", at("res_p", 0, "t_ppv")),
-        builder.let("ai", builder.use("list")),
+        builder.let("list", at("result_p", 0, "t_ppv")),
+        builder.let("address_info", builder.use("list")),
         builder.let("last", _i32(builder, 0)),
         builder.let("found", _i32(builder, -1)),
         _loop(
             builder,
-            "addrs",
+            "addresses",
             builder.if_only(
-                builder.equal(builder.use("ai"), _lowered_use(builder, "null_pv")),
-                builder.module_builder.return_label("addrs"),
+                builder.equal(builder.use("address_info"), _lowered_use(builder, "null_pointer_void")),
+                builder.module_builder.return_label("addresses"),
             ),
-            builder.let("addr", at("ai", 24, "t_ppv")),
+            builder.let("address", at("address_info", 24, "t_ppv")),
             # the port, big-endian at byte 2 of both sockaddr_in and sockaddr_in6
             builder.module_builder.set(
-                _at(builder, builder.use("addr"), 2, "t_pu8"),
+                _at(builder, builder.use("address"), 2, "t_pu8"),
                 _wrap(builder, builder.module_builder.operator_shr(builder.use("port"), _i32(builder, 8)), "t_u8"),
             ),
             builder.module_builder.set(
-                _at(builder, builder.use("addr"), 3, "t_pu8"),
+                _at(builder, builder.use("address"), 3, "t_pu8"),
                 _wrap(builder, builder.module_builder.operator_and(builder.use("port"), _i32(builder, 255)), "t_u8"),
             ),
             builder.let(
-                "fd",
+                "descriptor",
                 _raw_call(
                     builder,
                     "socket",
-                    at("ai", 4, "t_pi32"),
-                    builder.module_builder.operator_or(at("ai", 8, "t_pi32"), _raw_constant(builder, "sock_cloexec")),
-                    at("ai", 12, "t_pi32"),
+                    at("address_info", 4, "t_pi32"),
+                    builder.module_builder.operator_or(
+                        at("address_info", 8, "t_pi32"), _raw_constant(builder, "sock_cloexec")
+                    ),
+                    at("address_info", 12, "t_pi32"),
                 ),
             ),
             builder.if_else(
-                builder.module_builder.operator_lt(builder.use("fd"), _i32(builder, 0)),
+                builder.module_builder.operator_lt(builder.use("descriptor"), _i32(builder, 0)),
                 builder.module_builder.set(builder.use("last"), _errno(builder)),
                 builder.sequence(
                     builder.let(
-                        "crc",
-                        _raw_call(builder, "connect", builder.use("fd"), builder.use("addr"), at("ai", 16, "t_pu32")),
+                        "connect_result",
+                        _raw_call(
+                            builder,
+                            "connect",
+                            builder.use("descriptor"),
+                            builder.use("address"),
+                            at("address_info", 16, "t_pu32"),
+                        ),
                     ),
                     builder.if_only(
-                        builder.equal(builder.use("crc"), _i32(builder, 0)),
+                        builder.equal(builder.use("connect_result"), _i32(builder, 0)),
                         builder.sequence(
-                            builder.module_builder.set(builder.use("found"), builder.use("fd")),
-                            builder.module_builder.return_label("addrs"),
+                            builder.module_builder.set(builder.use("found"), builder.use("descriptor")),
+                            builder.module_builder.return_label("addresses"),
                         ),
                     ),
                     builder.module_builder.set(builder.use("last"), _errno(builder)),
-                    builder.let("closed", _raw_call(builder, "close", builder.use("fd"))),
+                    builder.let("closed", _raw_call(builder, "close", builder.use("descriptor"))),
                 ),
             ),
-            builder.module_builder.set(builder.use("ai"), at("ai", 40, "t_ppv")),
+            builder.module_builder.set(builder.use("address_info"), at("address_info", 40, "t_ppv")),
         ),
         _raw_call(builder, "freeaddrinfo", builder.use("list")),
         builder.if_only(
             builder.module_builder.operator_lt(builder.use("found"), _i32(builder, 0)),
             _throw(builder, builder.use("last")),
         ),
-        builder.let("s", builder.module_builder.as_(builder.use("found"), _lowered_use(builder, "own_socket"))),
-        builder.return_(builder.call(builder.field(builder.use("s"), "move"), builder.tuple())),
+        builder.let("stream", builder.module_builder.as_(builder.use("found"), _lowered_use(builder, "own_socket"))),
+        builder.return_(builder.call(builder.field(builder.use("stream"), "move"), builder.tuple())),
     )
     function(
         "unix_connect",
         ["path"],
         ["bytes"],
         "socket",
-        builder.let("pb", builder.use("path")),
+        builder.let("path_bytes", builder.use("path")),
         builder.if_only(
             builder.module_builder.operator_ge(
-                builder.field(builder.use("pb"), "len"), _raw_constant(builder, "unix_path_max", "t_usize")
+                builder.field(builder.use("path_bytes"), "len"), _raw_constant(builder, "unix_path_max", "t_usize")
             ),
             _throw(builder, _raw_constant(builder, "enametoolong")),
         ),
-        *scratch.cstr_copy(builder, "cpath", "pb"),
+        *scratch.cstr_copy(builder, "c_path", "path_bytes"),
         builder.if_only(
-            builder.not_(builder.use("cpath_whole")), _throw(builder, _raw_constant(builder, "enametoolong"))
+            builder.not_(builder.use("c_path_whole")), _throw(builder, _raw_constant(builder, "enametoolong"))
         ),
-        *scratch.block(builder, "sa", 110),
-        builder.module_builder.set(at("sa_p", 0, "t_pu16"), _wrap(builder, _raw_constant(builder, "af_unix"), "t_u16")),
+        *scratch.block(builder, "socket_address", 110),
+        builder.module_builder.set(
+            at("socket_address_p", 0, "t_pu16"), _wrap(builder, _raw_constant(builder, "af_unix"), "t_u16")
+        ),
         builder.let(
             "copied",
             builder.call(
@@ -267,21 +278,23 @@ def _functions(builder):
                     _cast(
                         builder,
                         builder.module_builder.operator_add(
-                            _cast(builder, builder.use("sa_p"), "t_pu8"), builder.number(2)
+                            _cast(builder, builder.use("socket_address_p"), "t_pu8"), builder.number(2)
                         ),
                         "t_pv",
                     ),
-                    _cast(builder, builder.use("cpath"), "t_pv"),
+                    _cast(builder, builder.use("c_path"), "t_pv"),
                     _TARGET.size(
                         builder,
-                        builder.module_builder.operator_add(builder.field(builder.use("pb"), "len"), builder.number(1)),
+                        builder.module_builder.operator_add(
+                            builder.field(builder.use("path_bytes"), "len"), builder.number(1)
+                        ),
                         _DEPTH,
                     ),
                 ),
             ),
         ),
         builder.let(
-            "fd",
+            "descriptor",
             _raw_call(
                 builder,
                 "socket",
@@ -293,41 +306,48 @@ def _functions(builder):
             ),
         ),
         builder.if_only(
-            builder.module_builder.operator_lt(builder.use("fd"), _i32(builder, 0)), _throw(builder, _errno(builder))
+            builder.module_builder.operator_lt(builder.use("descriptor"), _i32(builder, 0)),
+            _throw(builder, _errno(builder)),
         ),
-        builder.let("s", builder.module_builder.as_(builder.use("fd"), _lowered_use(builder, "own_socket"))),
+        builder.let(
+            "stream", builder.module_builder.as_(builder.use("descriptor"), _lowered_use(builder, "own_socket"))
+        ),
         _checked(
             builder,
             _raw_call(
                 builder,
                 "connect",
-                builder.use("s"),
-                builder.use("sa_p"),
+                builder.use("stream"),
+                builder.use("socket_address_p"),
                 # socklen_t: the path is shorter than unix_path_max (checked above), so the length fits
                 _wrap(
                     builder,
-                    builder.module_builder.operator_add(builder.field(builder.use("pb"), "len"), builder.number(3)),
+                    builder.module_builder.operator_add(
+                        builder.field(builder.use("path_bytes"), "len"), builder.number(3)
+                    ),
                     "t_u32",
                 ),
             ),
         ),
-        builder.return_(builder.call(builder.field(builder.use("s"), "move"), builder.tuple())),
+        builder.return_(builder.call(builder.field(builder.use("stream"), "move"), builder.tuple())),
     )
-    # buf_span(b, at, len): the `len` bytes of the byte vec `b` from `at`, a `ptr(u8)`; a range past its end traps
+    # buffer_span(buffer, at, length): the `length` bytes of the byte vec `buffer` from `at`, a `ptr(u8)`; a range past
+    # its end traps
     function(
-        "buf_span",
-        ["b", "at", "len"],
-        ["buf_ref", "t_usize", "t_usize"],
+        "buffer_span",
+        ["buffer", "at", "length"],
+        ["buffer_ref", "t_usize", "t_usize"],
         "t_pu8",
         builder.let(
-            "n", builder.module_builder.as_(builder.field(builder.use("b"), "len"), _lowered_use(builder, "t_usize"))
+            "count",
+            builder.module_builder.as_(builder.field(builder.use("buffer"), "len"), _lowered_use(builder, "t_usize")),
         ),
         builder.if_only(
-            builder.module_builder.operator_gt(builder.use("at"), builder.use("n")), _TARGET.trap(builder, _DEPTH)
+            builder.module_builder.operator_gt(builder.use("at"), builder.use("count")), _TARGET.trap(builder, _DEPTH)
         ),
         builder.if_only(
             builder.module_builder.operator_gt(
-                builder.use("len"), builder.module_builder.operator_sub(builder.use("n"), builder.use("at"))
+                builder.use("length"), builder.module_builder.operator_sub(builder.use("count"), builder.use("at"))
             ),
             _TARGET.trap(builder, _DEPTH),
         ),
@@ -335,7 +355,7 @@ def _functions(builder):
             builder.module_builder.operator_add(
                 _cast(
                     builder,
-                    builder.module_builder.field(builder.use("b"), _lowered_use(builder, "vec_data_key")),
+                    builder.module_builder.field(builder.use("buffer"), _lowered_use(builder, "vec_data_key")),
                     "t_pu8",
                 ),
                 builder.use("at"),
@@ -345,44 +365,45 @@ def _functions(builder):
 
     def span(buffer, at, length):
         return builder.call(
-            _lowered_use(builder, "buf_span"), builder.tuple(builder.use(buffer), builder.use(at), builder.use(length))
+            _lowered_use(builder, "buffer_span"),
+            builder.tuple(builder.use(buffer), builder.use(at), builder.use(length)),
         )
 
     function(
         "read",
-        ["s", "b", "at", "len"],
-        ["socket_ref", "buf_ref", "t_usize", "t_usize"],
+        ["stream", "buffer", "at", "length"],
+        ["socket_ref", "buffer_ref", "t_usize", "t_usize"],
         "t_usize",
-        builder.let("buf", span("b", "at", "len")),
-        builder.let("got", _usize(builder, 0)),
+        builder.let("destination", span("buffer", "at", "length")),
+        builder.let("received", _usize(builder, 0)),
         _retrying(
             builder,
             "reading",
             _raw_call(
                 builder,
                 "read",
-                builder.use("s"),
-                _cast(builder, builder.use("buf"), "t_pv"),
-                builder.use("len"),
+                builder.use("stream"),
+                _cast(builder, builder.use("destination"), "t_pv"),
+                builder.use("length"),
             ),
-            "n",
-            builder.module_builder.set(builder.use("got"), _count(builder, builder.use("n"))),
+            "count",
+            builder.module_builder.set(builder.use("received"), _count(builder, builder.use("count"))),
             builder.module_builder.return_label("reading"),
         ),
-        builder.return_(builder.use("got")),
+        builder.return_(builder.use("received")),
     )
     function(
         "read_exact",
-        ["s", "b", "at", "len"],
-        ["socket_ref", "buf_ref", "t_usize", "t_usize"],
+        ["stream", "buffer", "at", "length"],
+        ["socket_ref", "buffer_ref", "t_usize", "t_usize"],
         "t_void",
-        builder.let("buf", span("b", "at", "len")),
+        builder.let("destination", span("buffer", "at", "length")),
         builder.let("done", _usize(builder, 0)),
         _loop(
             builder,
             "all",
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("done"), builder.use("len")),
+                builder.module_builder.operator_ge(builder.use("done"), builder.use("length")),
                 builder.module_builder.return_label("all"),
             ),
             _retrying(
@@ -391,17 +412,21 @@ def _functions(builder):
                 _raw_call(
                     builder,
                     "read",
-                    builder.use("s"),
+                    builder.use("stream"),
                     _cast(
-                        builder, builder.module_builder.operator_add(builder.use("buf"), builder.use("done")), "t_pv"
+                        builder,
+                        builder.module_builder.operator_add(builder.use("destination"), builder.use("done")),
+                        "t_pv",
                     ),
-                    builder.module_builder.operator_sub(builder.use("len"), builder.use("done")),
+                    builder.module_builder.operator_sub(builder.use("length"), builder.use("done")),
                 ),
-                "n",
-                builder.if_only(builder.equal(builder.use("n"), builder.number(0)), _throw(builder, _i32(builder, 0))),
+                "count",
+                builder.if_only(
+                    builder.equal(builder.use("count"), builder.number(0)), _throw(builder, _i32(builder, 0))
+                ),
                 builder.module_builder.set(
                     builder.use("done"),
-                    builder.module_builder.operator_add(builder.use("done"), _count(builder, builder.use("n"))),
+                    builder.module_builder.operator_add(builder.use("done"), _count(builder, builder.use("count"))),
                 ),
                 builder.module_builder.return_label("reading"),
             ),
@@ -409,16 +434,18 @@ def _functions(builder):
     )
     function(
         "write_all",
-        ["s", "data"],
+        ["stream", "data"],
         ["socket_ref", "bytes"],
         "t_void",
-        builder.let("d", builder.use("data")),
+        builder.let("data_bytes", builder.use("data")),
         builder.let("done", _usize(builder, 0)),
         _loop(
             builder,
             "all",
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("done"), builder.field(builder.use("d"), "len")),
+                builder.module_builder.operator_ge(
+                    builder.use("done"), builder.field(builder.use("data_bytes"), "len")
+                ),
                 builder.module_builder.return_label("all"),
             ),
             _retrying(
@@ -427,20 +454,22 @@ def _functions(builder):
                 _raw_call(
                     builder,
                     "write",
-                    builder.use("s"),
+                    builder.use("stream"),
                     _cast(
                         builder,
                         builder.module_builder.operator_add(
-                            builder.field(builder.use("d"), "data"), builder.use("done")
+                            builder.field(builder.use("data_bytes"), "data"), builder.use("done")
                         ),
                         "t_pv",
                     ),
-                    builder.module_builder.operator_sub(builder.field(builder.use("d"), "len"), builder.use("done")),
+                    builder.module_builder.operator_sub(
+                        builder.field(builder.use("data_bytes"), "len"), builder.use("done")
+                    ),
                 ),
-                "n",
+                "count",
                 builder.module_builder.set(
                     builder.use("done"),
-                    builder.module_builder.operator_add(builder.use("done"), _count(builder, builder.use("n"))),
+                    builder.module_builder.operator_add(builder.use("done"), _count(builder, builder.use("count"))),
                 ),
                 builder.module_builder.return_label("writing"),
             ),
@@ -448,17 +477,17 @@ def _functions(builder):
     )
     function(
         "shutdown_write",
-        ["s"],
+        ["stream"],
         ["socket_ref"],
         "t_void",
-        _checked(builder, _raw_call(builder, "shutdown", builder.use("s"), _raw_constant(builder, "shut_wr"))),
+        _checked(builder, _raw_call(builder, "shutdown", builder.use("stream"), _raw_constant(builder, "shut_wr"))),
     )
     function(
         "pair",
         [],
         [],
         "socket_pair",
-        *scratch.block(builder, "fds", 8),
+        *scratch.block(builder, "descriptors", 8),
         _checked(
             builder,
             _raw_call(
@@ -469,17 +498,23 @@ def _functions(builder):
                     _raw_constant(builder, "sock_stream"), _raw_constant(builder, "sock_cloexec")
                 ),
                 _i32(builder, 0),
-                builder.use("fds_p"),
+                builder.use("descriptors_p"),
             ),
         ),
-        builder.let("sa", builder.module_builder.as_(at("fds_p", 0, "t_pi32"), _lowered_use(builder, "own_socket"))),
-        builder.let("sb", builder.module_builder.as_(at("fds_p", 4, "t_pi32"), _lowered_use(builder, "own_socket"))),
+        builder.let(
+            "socket_a",
+            builder.module_builder.as_(at("descriptors_p", 0, "t_pi32"), _lowered_use(builder, "own_socket")),
+        ),
+        builder.let(
+            "socket_b",
+            builder.module_builder.as_(at("descriptors_p", 4, "t_pi32"), _lowered_use(builder, "own_socket")),
+        ),
         builder.return_(
             builder.call(
                 _lowered_use(builder, "socket_pair_make"),
                 builder.record(
-                    entry("a", builder.call(builder.field(builder.use("sa"), "move"), builder.tuple())),
-                    entry("b", builder.call(builder.field(builder.use("sb"), "move"), builder.tuple())),
+                    entry("a", builder.call(builder.field(builder.use("socket_a"), "move"), builder.tuple())),
+                    entry("b", builder.call(builder.field(builder.use("socket_b"), "move"), builder.tuple())),
                 ),
             )
         ),
@@ -491,7 +526,7 @@ def module(builder):
     statements = []
     llvm = scratch.prelude(builder, statements, "raw", socket_raw.FILE, BLOCK_BYTES)
     # the reads' destination: a borrowed byte vec, its storage reached through the sys-only key the prelude binds
-    statements.append(builder.let("buf_ref", builder.field(builder.use("scratch_vec"), "ref")))
+    statements.append(builder.let("buffer_ref", builder.field(builder.use("scratch_vec"), "ref")))
     statements.append(builder.let("t_u16", llvm("u16")))
     for name, pointee in [
         ("t_ppv", "t_pv"),
@@ -500,7 +535,7 @@ def module(builder):
         ("t_pu16", "t_u16"),
     ]:
         statements.append(builder.let(name, builder.call(llvm("ptr"), builder.use(pointee))))
-    for name, type_ in [("null_pv", "t_pv"), ("null_pu8", "t_pu8")]:
+    for name, type_ in [("null_pointer_void", "t_pv"), ("null_pointer_u8", "t_pu8")]:
         statements.append(
             builder.let(
                 name,
@@ -514,7 +549,7 @@ def module(builder):
     statements.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
     statements.append(
         builder.let(
-            "socket_pair_r",
+            "socket_pair_record",
             builder.call(
                 builder.field(builder.use("record"), "type"),
                 builder.record(
@@ -526,7 +561,7 @@ def module(builder):
         )
     )
     for name, part in [("socket_pair", "type"), ("socket_pair_ref", "ref"), ("socket_pair_make", "new")]:
-        statements.append(builder.let(name, builder.field(builder.use("socket_pair_r"), part)))
+        statements.append(builder.let(name, builder.field(builder.use("socket_pair_record"), part)))
     for name, params, types, result_type, function_body in _functions(builder):
         function_type = builder.call(
             llvm("fn_throws"),
@@ -536,9 +571,9 @@ def module(builder):
                 entry("throws", builder.use("t_i32")),
             ),
         )
-        statements.append(builder.let(name + "_fn_t", function_type))
+        statements.append(builder.let(name + "_function_type", function_type))
         library_function_dependency(
-            builder, statements, "lib", name, params, builder.use(name + "_fn_t"), function_body
+            builder, statements, "lib", name, params, builder.use(name + "_function_type"), function_body
         )
     members = ["socket", "socket_ref", "socket_pair", "socket_pair_ref", "bytes", "bytes_of"]
     members += [

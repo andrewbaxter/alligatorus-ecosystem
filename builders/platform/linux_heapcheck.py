@@ -68,7 +68,7 @@ def module(builder, triple):
     heap_check.export(
         "__wrap_main",
         ["argc", "argv", "envp"],
-        "__real_main_fn_t",
+        "__real_main_function_type",
         builder.sequence(
             export_kit.call("atexit", export_kit.fn_ptr("heap_at_exit")),
             builder.return_(export_kit.call("__real_main", use("argc"), use("argv"), use("envp"))),

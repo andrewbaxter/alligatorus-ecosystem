@@ -53,7 +53,9 @@ def module(builder):
             ),
         )
     )
-    app.func("add", ["x", "y"], "add_fn_t", builder.sequence(builder.return_(kit.add(use("x"), use("y")))))
+    app.func(
+        "add", ["left", "right"], "add_fn_t", builder.sequence(builder.return_(kit.add(use("left"), use("right"))))
+    )
 
     def memory_call(name, *arguments):
         return builder.call(
@@ -62,9 +64,9 @@ def module(builder):
         )
 
     checks = [
-        builder.let("pr", builder.call(lower_use("pair_of"), builder.tuple())),
-        check(builder.equal(builder.field(use("pr"), "a"), builder.number(PAIR[0]))),
-        check(builder.equal(builder.field(use("pr"), "b"), builder.number(PAIR[1]))),
+        builder.let("pair", builder.call(lower_use("pair_of"), builder.tuple())),
+        check(builder.equal(builder.field(use("pair"), "a"), builder.number(PAIR[0]))),
+        check(builder.equal(builder.field(use("pair"), "b"), builder.number(PAIR[1]))),
         # the function's pointer through memory, called under its type
         kit.set(kit.at(kit.gptr("slot")), kit.fn_ptr("add")),
         builder.let(

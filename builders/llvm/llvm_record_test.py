@@ -14,10 +14,12 @@ def module(builder):
     llvm_setup(builder, top)
     top.append(
         builder.let(
-            "pt_t",
+            "point_t",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(builder.entry("x", builder.use("t_i32")), builder.entry("y", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("first", builder.use("t_i32")), builder.entry("second", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -30,9 +32,9 @@ def module(builder):
         )
     )
     for name, parameter_types, result_type in [
-        ("mk_fn_t", ["t_i32"], "pt_t"),
-        ("sum_fn_t", ["pt_t"], "t_i32"),
-        ("diff_fn_t", ["pair_t"], "t_i32"),
+        ("make_point_fn_t", ["t_i32"], "point_t"),
+        ("sum_fn_t", ["point_t"], "t_i32"),
+        ("difference_fn_t", ["pair_t"], "t_i32"),
         ("main_fn_t", [], "t_i32"),
     ]:
         top.append(
@@ -48,9 +50,9 @@ def module(builder):
             )
         )
     for name, parameter, function_type in [
-        ("mk", "n", "mk_fn_t"),
-        ("sum", "p", "sum_fn_t"),
-        ("diff", "q", "diff_fn_t"),
+        ("make_point", "number", "make_point_fn_t"),
+        ("sum", "point", "sum_fn_t"),
+        ("difference", "pair", "difference_fn_t"),
     ]:
         top.append(
             builder.let(
@@ -78,83 +80,100 @@ def module(builder):
     def i32(value):
         return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
-    number = builder.use("n")
-    # mk(n) = {x: n, y: n + 2} (the literal names y first: the record's layout is by name); sum(p) = p.x + p.y;
-    # diff(q) = q.1 - q.0.
+    number = builder.use("number")
+    # make_point(number) = {first: number, second: number + 2} (the literal names second first: the record's layout is
+    # by name); sum(point) = point.first + point.second;
+    # difference(pair) = pair.1 - pair.0.
     implement_record(
-        "mk",
+        "make_point",
         builder.module_builder.as_(
             builder.record(
-                builder.entry("y", builder.module_builder.operator_add(number, builder.number(2))),
-                builder.entry("x", number),
+                builder.entry("second", builder.module_builder.operator_add(number, builder.number(2))),
+                builder.entry("first", number),
             ),
-            lower_use("pt_t"),
+            lower_use("point_t"),
         ),
     )
     implement_record(
-        "sum", builder.module_builder.operator_add(field_of(builder.use("p"), "x"), field_of(builder.use("p"), "y"))
+        "sum",
+        builder.module_builder.operator_add(
+            field_of(builder.use("point"), "first"), field_of(builder.use("point"), "second")
+        ),
     )
     implement_record(
-        "diff",
+        "difference",
         builder.module_builder.operator_sub(
-            builder.module_builder.field(builder.use("q"), builder.number(1)),
-            builder.module_builder.field(builder.use("q"), builder.number(0)),
+            builder.module_builder.field(builder.use("pair"), builder.number(1)),
+            builder.module_builder.field(builder.use("pair"), builder.number(0)),
         ),
     )
 
     check = fails_check(builder)
 
     def make_point(value):
-        return builder.call(lower_use("mk"), i32(value))
+        return builder.call(lower_use("make_point"), i32(value))
 
     body = builder.sequence(
         builder.let("fails", i32(0)),
-        builder.let("r", make_point(5)),
-        check(builder.equal(field_of(builder.use("r"), "x"), builder.number(5))),
-        check(builder.equal(field_of(builder.use("r"), "y"), builder.number(7))),
+        builder.let("made", make_point(5)),
+        check(builder.equal(field_of(builder.use("made"), "first"), builder.number(5))),
+        check(builder.equal(field_of(builder.use("made"), "second"), builder.number(7))),
         check(builder.equal(builder.call(lower_use("sum"), make_point(10)), builder.number(22))),
-        builder.let("m", i32(3)),
+        builder.let("base", i32(3)),
         builder.let(
-            "s",
+            "scaled",
             builder.record(
-                builder.entry("x", builder.use("m")),
-                builder.entry("y", builder.module_builder.operator_mul(builder.use("m"), builder.number(4))),
+                builder.entry("first", builder.use("base")),
+                builder.entry("second", builder.module_builder.operator_mul(builder.use("base"), builder.number(4))),
             ),
         ),
-        check(builder.equal(field_of(builder.use("s"), "y"), builder.number(12))),
-        check(builder.equal(builder.call(lower_use("sum"), builder.use("s")), builder.number(15))),
-        builder.let("h", builder.record(builder.entry("x", builder.use("m")), builder.entry("y", builder.number(100)))),
-        check(builder.equal(field_of(builder.use("h"), "y"), builder.number(100))),
-        check(builder.equal(builder.call(lower_use("sum"), builder.use("h")), builder.number(103))),
+        check(builder.equal(field_of(builder.use("scaled"), "second"), builder.number(12))),
+        check(builder.equal(builder.call(lower_use("sum"), builder.use("scaled")), builder.number(15))),
+        builder.let(
+            "mixed",
+            builder.record(builder.entry("first", builder.use("base")), builder.entry("second", builder.number(100))),
+        ),
+        check(builder.equal(field_of(builder.use("mixed"), "second"), builder.number(100))),
+        check(builder.equal(builder.call(lower_use("sum"), builder.use("mixed")), builder.number(103))),
         check(
             builder.equal(
                 builder.call(
                     lower_use("sum"),
                     builder.module_builder.as_(
-                        builder.record(builder.entry("x", builder.number(1)), builder.entry("y", builder.number(2))),
-                        lower_use("pt_t"),
+                        builder.record(
+                            builder.entry("first", builder.number(1)), builder.entry("second", builder.number(2))
+                        ),
+                        lower_use("point_t"),
                     ),
                 ),
                 builder.number(3),
             )
         ),
         builder.let(
-            "t",
-            builder.tuple(builder.use("m"), builder.module_builder.operator_add(builder.use("m"), builder.number(2))),
+            "tuple_value",
+            builder.tuple(
+                builder.use("base"), builder.module_builder.operator_add(builder.use("base"), builder.number(2))
+            ),
         ),
-        check(builder.equal(builder.module_builder.field(builder.use("t"), builder.number(1)), builder.number(5))),
-        check(builder.equal(builder.call(lower_use("diff"), builder.use("t")), builder.number(2))),
+        check(
+            builder.equal(
+                builder.module_builder.field(builder.use("tuple_value"), builder.number(1)), builder.number(5)
+            )
+        ),
+        check(builder.equal(builder.call(lower_use("difference"), builder.use("tuple_value")), builder.number(2))),
         # A bound record and a bound tuple reassigned whole (the new value lands component by component), and a
         # bound record's field reassigned through the projection.
-        builder.module_builder.set(builder.use("r"), make_point(20)),
-        check(builder.equal(field_of(builder.use("r"), "y"), builder.number(22))),
+        builder.module_builder.set(builder.use("made"), make_point(20)),
+        check(builder.equal(field_of(builder.use("made"), "second"), builder.number(22))),
         builder.module_builder.set(
-            builder.use("t"),
-            builder.tuple(builder.use("m"), builder.module_builder.operator_mul(builder.use("m"), builder.number(5))),
+            builder.use("tuple_value"),
+            builder.tuple(
+                builder.use("base"), builder.module_builder.operator_mul(builder.use("base"), builder.number(5))
+            ),
         ),
-        check(builder.equal(builder.call(lower_use("diff"), builder.use("t")), builder.number(12))),
-        builder.module_builder.set(field_of(builder.use("r"), "x"), i32(1)),
-        check(builder.equal(builder.call(lower_use("sum"), builder.use("r")), builder.number(23))),
+        check(builder.equal(builder.call(lower_use("difference"), builder.use("tuple_value")), builder.number(12))),
+        builder.module_builder.set(field_of(builder.use("made"), "first"), i32(1)),
+        check(builder.equal(builder.call(lower_use("sum"), builder.use("made")), builder.number(23))),
         builder.return_(builder.use("fails")),
     )
     top.append(

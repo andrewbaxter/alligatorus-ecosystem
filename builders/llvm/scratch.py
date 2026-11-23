@@ -119,8 +119,8 @@ def block(builder, name, size):
 
 def cstr_copy(builder, name, bytes_name):
     """Statements binding `name` to a NUL-terminated copy (a `ptr(u8)` into the owned byte vec `<name>_v`, alive as
-    long as that binding) of the bound bytes `b`, and `<name>_whole` to whether the copy reads as all of them (no NUL
-    byte among them)."""
+    long as that binding) of the bound bytes `bytes_name`, and `<name>_whole` to whether the copy reads as all of them
+    (no NUL byte among them)."""
     length = builder.field(builder.use(bytes_name), "len")
     vector_name = name + "_v"
     return [

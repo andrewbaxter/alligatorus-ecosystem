@@ -12,7 +12,7 @@ def llvm_top(builder):
 
 
 def bind_types(builder, out, llvm):
-    """Binds `PRIMS` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
+    """Binds `PRIMITIVES` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
     for primitive in PRIMITIVES:
         out.append(builder.let("t_" + primitive, llvm(primitive)))
     out.append(builder.let("t_pv", builder.call(llvm("ptr"), builder.use("t_void"))))

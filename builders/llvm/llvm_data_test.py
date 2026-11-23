@@ -41,16 +41,16 @@ def module(builder):
     for name, base in [("t_i8", "i8"), ("t_u8", "u8"), ("t_f64", "f64")]:
         top.append(builder.let(name, llvm(base)))
     for name, to in [
-        ("p_i8", "t_i8"),
-        ("p_u8", "t_u8"),
-        ("p_i32", "t_i32"),
-        ("p_f64", "t_f64"),
+        ("pointer_i8", "t_i8"),
+        ("pointer_u8", "t_u8"),
+        ("pointer_i32", "t_i32"),
+        ("pointer_f64", "t_f64"),
     ]:
         top.append(builder.let(name, builder.call(llvm("ptr"), builder.use(to))))
-    top.append(builder.let("p_p_i32", builder.call(llvm("ptr"), builder.use("p_i32"))))
+    top.append(builder.let("pointer_pointer_i32", builder.call(llvm("ptr"), builder.use("pointer_i32"))))
     top.append(
         builder.let(
-            "arr3_t",
+            "array_3_t",
             builder.call(
                 llvm("array"),
                 builder.record(builder.entry("elem", builder.use("t_i32")), builder.entry("count", builder.number(3))),
@@ -59,24 +59,26 @@ def module(builder):
     )
     top.append(
         builder.let(
-            "pt_t",
+            "point_t",
             builder.call(
                 llvm("struct"),
                 builder.record(
-                    builder.entry("name", builder.string("pt")),
+                    builder.entry("name", builder.string("point")),
                     builder.entry(
                         "fields",
                         builder.tuple(
                             builder.call(
                                 llvm("field"),
                                 builder.record(
-                                    builder.entry("key", builder.string("x")), builder.entry("ty", builder.use("t_i32"))
+                                    builder.entry("key", builder.string("number")),
+                                    builder.entry("ty", builder.use("t_i32")),
                                 ),
                             ),
                             builder.call(
                                 llvm("field"),
                                 builder.record(
-                                    builder.entry("key", builder.string("p")), builder.entry("ty", builder.use("p_i32"))
+                                    builder.entry("key", builder.string("pointer")),
+                                    builder.entry("ty", builder.use("pointer_i32")),
                                 ),
                             ),
                         ),
@@ -99,22 +101,24 @@ def module(builder):
             "null_i32",
             builder.call(
                 llvm("ref_fn"),
-                builder.record(builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("p_i32"))),
+                builder.record(
+                    builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("pointer_i32"))
+                ),
             ),
         )
     )
-    data("global_def", "g_i", builder.use("t_i32"), initializer("int", builder.number(7)))
-    data("global_def", "g_f", builder.use("t_f64"), initializer("float", builder.number(2.5)))
-    data("const_list", "c_b", builder.use("t_i8"), initializer("bytes", builder.string("ab")))
+    data("global_def", "global_integer", builder.use("t_i32"), initializer("int", builder.number(7)))
+    data("global_def", "global_float", builder.use("t_f64"), initializer("float", builder.number(2.5)))
+    data("const_list", "constant_bytes", builder.use("t_i8"), initializer("bytes", builder.string("ab")))
     data(
         "const_list",
-        "c_ub",
+        "constant_unsigned_bytes",
         builder.use("t_u8"),
         initializer("ubytes", builder.list_new(builder.module_builder.builtin("types", "ubyte"), builder.number(200))),
     )
     data(
         "global_list",
-        "g_ints",
+        "global_integers",
         builder.use("t_i32"),
         initializer(
             "ints",
@@ -125,29 +129,29 @@ def module(builder):
     )
     data(
         "const_list",
-        "c_fl",
+        "constant_floats",
         builder.use("t_f64"),
         initializer("floats", builder.list_new(builder.types_double(), builder.number(1.5), builder.number(2.5))),
     )
     data(
         "const_list",
-        "c_ptrs",
-        builder.use("p_i32"),
-        initializer("ptrs", builder.list_new(builder.module_builder.eval_value(), builder.use("g_i"))),
+        "constant_pointers",
+        builder.use("pointer_i32"),
+        initializer("ptrs", builder.list_new(builder.module_builder.eval_value(), builder.use("global_integer"))),
     )
     data(
         "const_def",
-        "c_pt",
-        builder.use("pt_t"),
+        "constant_point",
+        builder.use("point_t"),
         initializer(
             "agg",
             builder.list_new(
-                llvm("init_t"), initializer("int", builder.number(9)), initializer("ptr", builder.use("g_i"))
+                llvm("init_t"), initializer("int", builder.number(9)), initializer("ptr", builder.use("global_integer"))
             ),
         ),
     )
-    data("const_def", "c_z", builder.use("arr3_t"), initializer("zero"))
-    data("const_def", "c_n", builder.use("p_i32"), initializer("null"))
+    data("const_def", "constant_zero", builder.use("array_3_t"), initializer("zero"))
+    data("const_def", "constant_null", builder.use("pointer_i32"), initializer("null"))
 
     def lower_use(name):
         return builder.lower(builder.use(name))
@@ -169,27 +173,29 @@ def module(builder):
     check = fails_check(builder)
     body = builder.sequence(
         builder.let("fails", i32(0)),
-        check(builder.equal(lower_use("g_i"), builder.number(7))),
-        builder.module_builder.set(lower_use("g_i"), i32(8)),
-        check(builder.equal(lower_use("g_i"), builder.number(8))),
-        check(builder.equal(lower_use("g_f"), builder.number(2.5))),
-        check(builder.equal(at(lower_use("c_b"), "p_i8", 1), builder.number(98))),
-        check(builder.equal(at(lower_use("c_ub"), "p_u8", 0), builder.number(200))),
-        check(builder.equal(at(lower_use("g_ints"), "p_i32", 2), builder.number(5))),
-        check(builder.equal(at(lower_use("c_fl"), "p_f64", 1), builder.number(2.5))),
+        check(builder.equal(lower_use("global_integer"), builder.number(7))),
+        builder.module_builder.set(lower_use("global_integer"), i32(8)),
+        check(builder.equal(lower_use("global_integer"), builder.number(8))),
+        check(builder.equal(lower_use("global_float"), builder.number(2.5))),
+        check(builder.equal(at(lower_use("constant_bytes"), "pointer_i8", 1), builder.number(98))),
+        check(builder.equal(at(lower_use("constant_unsigned_bytes"), "pointer_u8", 0), builder.number(200))),
+        check(builder.equal(at(lower_use("global_integers"), "pointer_i32", 2), builder.number(5))),
+        check(builder.equal(at(lower_use("constant_floats"), "pointer_f64", 1), builder.number(2.5))),
         check(
             builder.equal(
-                tm.pointer_at(builder, at(lower_use("c_ptrs"), "p_p_i32", 0), builder.number(0)), builder.number(8)
+                tm.pointer_at(builder, at(lower_use("constant_pointers"), "pointer_pointer_i32", 0), builder.number(0)),
+                builder.number(8),
             )
         ),
-        check(builder.equal(at(lower_use("c_pt"), "p_i32", 0), builder.number(9))),
+        check(builder.equal(at(lower_use("constant_point"), "pointer_i32", 0), builder.number(9))),
         check(
             builder.equal(
-                tm.pointer_at(builder, at(lower_use("c_pt"), "p_p_i32", 1), builder.number(0)), builder.number(8)
+                tm.pointer_at(builder, at(lower_use("constant_point"), "pointer_pointer_i32", 1), builder.number(0)),
+                builder.number(8),
             )
         ),
-        check(builder.equal(at(lower_use("c_z"), "p_i32", 2), builder.number(0))),
-        check(builder.equal(at(lower_use("c_n"), "p_p_i32", 0), lower_use("null_i32"))),
+        check(builder.equal(at(lower_use("constant_zero"), "pointer_i32", 2), builder.number(0))),
+        check(builder.equal(at(lower_use("constant_null"), "pointer_pointer_i32", 0), lower_use("null_i32"))),
         builder.return_(builder.use("fails")),
     )
     top.append(

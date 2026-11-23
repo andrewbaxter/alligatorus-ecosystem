@@ -47,9 +47,11 @@ def module(builder):
     bind_types(builder, statements, llvm)
     fields = []
     for extern in EXTERNS:
-        statements.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, llvm)))
+        statements.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
         fields.append(
-            builder.entry(extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_fn_t")))
+            builder.entry(
+                extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"))
+            )
         )
     for name, value in CONSTS:
         fields.append(
